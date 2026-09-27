@@ -30,7 +30,7 @@ target
 .direnv/
 
 # Local dev files
-opencode-dev
+/opencode-dev
 UPCOMING_CHANGELOG.md
 RELEASE_REVIEW.md
 logs/
