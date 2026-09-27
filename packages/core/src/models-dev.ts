@@ -279,9 +279,9 @@ const Cache = Schema.Struct({
   digest: Schema.optional(Schema.String),
   body: CatalogJson,
 })
-const defaultSource = "https://models.opencode.ai"
+const defaultSource = "https://models.dev"
 
-// Bundled snapshot of https://models.opencode.ai/api.json, committed at
+// Bundled snapshot of https://models.dev/api.json, committed at
 // packages/core/src/models-dev/snapshot.txt and refreshed via
 // `bun run script/update-models-snapshot.ts`. Decoded and normalized once per
 // process: the snapshot is a multi-MB module-level constant and one process can
@@ -326,7 +326,7 @@ export const layer = (options?: Options) =>
       )
 
       const source = options?.url || defaultSource
-      const fetch = options?.fetch ?? true
+      const fetch = options?.fetch ?? Boolean(options?.url)
       const userAgent = App.useragent(app)
       const key = cacheKey(source)
       const ttl = Duration.minutes(5)
@@ -361,7 +361,7 @@ export const layer = (options?: Options) =>
         : Effect.undefined
 
       // The bundled snapshot is the boot-time floor for the catalog; the
-      // periodic fetch below still refreshes on top.
+      // opt-in periodic fetch below refreshes on top.
       const loadSnapshot = options?.snapshot === false ? Effect.undefined : bundledSnapshot
 
       // Best-effort: a cache-write failure must never kill catalog

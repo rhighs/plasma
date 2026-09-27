@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Money } from "@opencode/schema/money"
-import { Effect, Fiber, Layer, Ref, Scope, Stream } from "effect"
+import { Effect, Fiber, Layer, Ref, Schedule, Scope, Stream } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/unstable/http"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
@@ -342,7 +342,40 @@ describe("ModelsDev Service", () => {
       yield* ModelsDev.Service.use((service) => service.get()).pipe(
         Effect.provide(buildLayer(state, cache, { url: "", fetch: true, snapshot: false })),
       )
-      expect((yield* Ref.get(state)).calls[0]?.url).toBe("https://models.opencode.ai/api.json")
+      expect((yield* Ref.get(state)).calls[0]?.url).toBe("https://models.dev/api.json")
+    }),
+  )
+
+  it.live("does not fetch without a configured source URL or fetch flag", () =>
+    Effect.gen(function* () {
+      const cache = makeCache()
+      const state = yield* Ref.make(initialState)
+      const result = yield* Effect.gen(function* () {
+        const svc = yield* ModelsDev.Service
+        const catalog = yield* svc.get()
+        yield* Effect.sleep("50 millis")
+        return catalog
+      }).pipe(Effect.provide(buildLayer(state, cache, {})))
+      expect(result.length).toBeGreaterThan(0)
+      expect((yield* Ref.get(state)).calls).toEqual([])
+    }),
+  )
+
+  it.live("refreshes in the background when a source URL is configured", () =>
+    Effect.gen(function* () {
+      const cache = makeCache()
+      const state = yield* Ref.make(initialState)
+      yield* ModelsDev.Service.pipe(
+        Effect.andThen(
+          Ref.get(state).pipe(
+            Effect.filterOrFail((value) => value.calls.length > 0),
+            Effect.retry(Schedule.spaced("10 millis")),
+            Effect.timeout("2 seconds"),
+          ),
+        ),
+        Effect.provide(buildLayer(state, cache, { url: "https://catalog.example" })),
+      )
+      expect((yield* Ref.get(state)).calls[0]?.url).toBe("https://catalog.example/api.json")
     }),
   )
 
