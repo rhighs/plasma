@@ -6,11 +6,13 @@ import { ChildProcess } from "effect/unstable/process"
 import type { ChildProcessHandle } from "effect/unstable/process/ChildProcessSpawner"
 import { Environment } from "../environment/index.js"
 
-/** Mirrors StdioClientTransport: wait this long for a graceful exit after stdin closes. */
-const CLOSE_GRACE = Duration.seconds(2)
-
-/** Mirrors StdioClientTransport: escalate SIGTERM to SIGKILL after this long. */
-const FORCE_KILL_AFTER = Duration.seconds(2)
+/**
+ * Wait this long for a graceful exit after stdin closes, then escalate SIGTERM to SIGKILL after as long
+ * again. Shorter than StdioClientTransport's 2s + 2s so a whole location closes well within the 3s the
+ * standalone server gets between SIGTERM and SIGKILL; detached children would otherwise orphan.
+ */
+const CLOSE_GRACE = Duration.seconds(1)
+const FORCE_KILL_AFTER = Duration.seconds(1)
 const OUTGOING_CAPACITY = 64
 const MAX_FRAME_BYTES = 16 * 1024 * 1024
 

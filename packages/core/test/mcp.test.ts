@@ -814,6 +814,59 @@ testMcpDescendants(
   15_000,
 )
 
+const testMcpShutdown = process.platform === "win32" ? testEffect(Layer.empty).live.skip : testEffect(Layer.empty).live
+testMcpShutdown(
+  "closes stdio MCP servers that ignore EOF and SIGTERM concurrently within the shutdown grace",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const names = ["first", "second", "third"]
+      const pidFile = (name: string) => path.join(tmp.path, `${name}.pid`)
+      const document = new Document({
+        type: "document",
+        info: new Info({
+          mcp: new ConfigMCP.Info({
+            servers: Object.fromEntries(
+              names.map((name) => [
+                name,
+                new ConfigMCP.Local({
+                  type: "local",
+                  command: [process.execPath, path.join(import.meta.dir, "fixture/mcp-stubborn.ts")],
+                  environment: { MCP_PID_FILE: pidFile(name) },
+                }),
+              ]),
+            ),
+          }),
+        }),
+      })
+      const scope = yield* Scope.make()
+      const context = yield* Layer.buildWithScope(
+        resourceMcpLayer("unused", undefined, undefined, { entries: () => Effect.succeed([document]) }),
+        scope,
+      )
+      const service = Context.get(context, Mcp.Service)
+      for (const name of names) expect(yield* settled(service, name)).toEqual({ status: "connected" })
+      const pids = yield* Effect.forEach(names, (name) =>
+        Effect.promise(() => fs.readFile(pidFile(name), "utf8")).pipe(Effect.map(Number)),
+      )
+      const alive = Effect.filter(pids, (pid) => Effect.try(() => process.kill(pid, 0)).pipe(Effect.isSuccess))
+      yield* Effect.addFinalizer(() =>
+        Effect.forEach(pids, (pid) => Effect.try(() => process.kill(pid, "SIGKILL")).pipe(Effect.ignore)),
+      )
+      expect(yield* alive).toEqual(pids)
+
+      const started = Date.now()
+      // Location shutdown closes plugin transforms under State.shutdown, so the layer scope owns teardown.
+      yield* State.shutdown(Scope.close(scope, Exit.void))
+      const elapsed = Date.now() - started
+
+      expect(yield* alive).toEqual([])
+      // The standalone server is SIGKILLed 3s after SIGTERM; children in their own groups would orphan.
+      expect(elapsed).toBeLessThan(3_000)
+    }),
+  30_000,
+)
+
 test("closes a stdio process that finishes spawning after close", async () => {
   const spawning = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()

@@ -150,6 +150,9 @@ export const layer = (options?: Options) =>
       const integration = yield* Integration.Service
       const credentials = yield* Credential.Service
       const root = yield* Effect.scope
+      // Server connections close concurrently so a stubborn server cannot delay the others past the
+      // shutdown deadline. Forked first so it closes last, after in-flight starts are interrupted.
+      const connections = yield* Scope.fork(root, "parallel")
       const fork = yield* FiberSet.makeRuntime<never, void, never>()
 
       const entries = new Map<ServerName, ServerEntry>()
@@ -419,7 +422,7 @@ export const layer = (options?: Options) =>
           // disabled/failed status for the duration of the connection attempt.
           entry.status = { status: "pending" }
           yield* bus.publish(McpEvent.StatusChanged, { server: name })
-          const scope = yield* Scope.fork(root)
+          const scope = yield* Scope.fork(connections)
           entry.scope = scope
           const authProvider = yield* connectProvider(entry)
           const { McpClient } = yield* Effect.promise(() => import("./client.js"))
