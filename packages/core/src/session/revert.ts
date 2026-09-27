@@ -28,16 +28,14 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
   const instances = yield* Instance.Service
   const database = yield* Database.Service
   const bus = yield* Bus.Service
+  // Resolve the boundary first so an unknown message fails without scanning the worktree.
+  const next = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
 
   return yield* Effect.gen(function* () {
     const snapshot = yield* Snapshot.Service
     const original = input.session.revert?.snapshot
       ? Snapshot.ID.make(input.session.revert.snapshot)
       : yield* snapshot.capture()
-    const next = yield* plan(database.db, snapshot, original, {
-      sessionID: input.session.id,
-      messageID: input.messageID,
-    })
     const restore = new Map<RelativePath, Snapshot.ID>()
     if (original) {
       for (const file of input.session.revert?.files ?? []) restore.set(RelativePath.make(file.file), original)
@@ -86,12 +84,7 @@ export const commit = Effect.fn("SessionRevert.commit")(function* (bus: Bus.Inte
   })
 })
 
-const plan = Effect.fn("SessionRevert.plan")(function* (
-  db: Database.Interface["db"],
-  snapshot: Snapshot.Interface,
-  current: Snapshot.ID | undefined,
-  input: BoundaryInput,
-) {
+const plan = Effect.fn("SessionRevert.plan")(function* (db: Database.Interface["db"], input: BoundaryInput) {
   const boundary = yield* db
     .select({ seq: SessionMessageTable.seq })
     .from(SessionMessageTable)
@@ -113,28 +106,12 @@ const plan = Effect.fn("SessionRevert.plan")(function* (
     .all()
     .pipe(Effect.orDie)
   const decode = Schema.decodeUnknownEffect(SessionMessage.Info)
-  const messages = yield* Effect.forEach(rows, (row) =>
-    decode({ ...row.data, id: row.id, type: row.type }).pipe(Effect.orDie),
-  )
-  const steps = messages.flatMap((message) =>
-    message.type === "assistant" && message.snapshot?.start
-      ? [
-          {
-            ...message.snapshot,
-            start: Snapshot.ID.make(message.snapshot.start),
-            tools: message.content.some((part) => part.type === "tool"),
-          },
-        ]
-      : [],
-  )
   const files = new Map<RelativePath, Snapshot.ID>()
-  for (const [index, step] of steps.entries()) {
-    // A stopped step can settle without its end snapshot; the next known tree bounds what its tools changed.
-    const to = step.files || step.end || !step.tools ? undefined : (steps[index + 1]?.start ?? current)
-    const changed = to
-      ? yield* snapshot.files({ from: step.start, to }).pipe(Effect.orElseSucceed(() => []))
-      : (step.files ?? [])
-    for (const file of changed) if (!files.has(file)) files.set(file, step.start)
+  for (const row of rows) {
+    const message = yield* decode({ ...row.data, id: row.id, type: row.type }).pipe(Effect.orDie)
+    if (message.type !== "assistant" || !message.snapshot?.start) continue
+    for (const file of message.snapshot.files ?? [])
+      if (!files.has(file)) files.set(file, Snapshot.ID.make(message.snapshot.start))
   }
   return files
 })

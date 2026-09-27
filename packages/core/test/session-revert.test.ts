@@ -22,6 +22,7 @@ import { Snapshot } from "@opencode/core/snapshot"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
+import { Hash } from "@opencode/util/hash"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
@@ -29,7 +30,14 @@ import { testEffect } from "./lib/effect"
 
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, SessionProjector.node, Session.node, LocationServiceMap.node]),
+    LayerNode.group([
+      Database.node,
+      Bus.node,
+      SessionProjector.node,
+      Session.node,
+      LocationServiceMap.node,
+      Global.node,
+    ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
       Global.node.replace(tempGlobalLayer),
@@ -116,6 +124,38 @@ describe("Session.revert files", () => {
         }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
       }),
     // Real Location/plugin startup and Git snapshots can exceed five seconds under CI load.
+    { timeout: 15_000 },
+  )
+
+  it.live(
+    "rejects an unknown boundary before capturing the worktree",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const directory = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(directory)
+          await Bun.write(path.join(directory, "tracked.txt"), "Tracked.\n")
+          await $`git init -q`.cwd(directory).quiet()
+        })
+        const session = yield* Session.Service
+        const global = yield* Global.Service
+        const created = yield* session.create({ location: { directory: AbsolutePath.make(directory) } })
+
+        const error = yield* session.revert
+          .stage({ sessionID: created.id, messageID: SessionMessage.ID.create() })
+          .pipe(Effect.flip)
+
+        expect(error._tag).toBe("Session.MessageNotFoundError")
+        // The snapshot store is created by the first capture of this worktree.
+        const store = path.join(
+          global.data,
+          "snapshot",
+          created.projectID,
+          Hash.fast(yield* Effect.promise(() => fs.realpath(directory))),
+        )
+        expect(yield* Effect.promise(() => fs.exists(store))).toBe(false)
+      }),
     { timeout: 15_000 },
   )
 
