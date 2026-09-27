@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { ClientError, OpenCode } from "@opencode/client/promise"
 import { OPENCODE_VERSION } from "../src/version"
 import path from "node:path"
-import { createMiniConnection, mergeInput as mergeInteractiveInput, resolveMiniTarget } from "../src/mini"
-import { mergeInput as mergeNonInteractiveInput, parseRunModel } from "../src/run/run"
+import { mergeInput, parseRunModel } from "../src/run/run"
 import { parseSessionTargetModel } from "../src/session-target"
 
 async function cli(args: string[]) {
@@ -20,96 +18,10 @@ async function cli(args: string[]) {
   return { stdout, stderr, exitCode }
 }
 
-describe("mini command", () => {
-  test("uses piped stdin as the initial prompt", () => {
-    expect(mergeInteractiveInput("from stdin", undefined)).toBe("from stdin")
-    expect(mergeInteractiveInput("from stdin", "from flag")).toBe("from stdin\nfrom flag")
-  })
-
-  test("constructs a fresh authenticated client for a replacement endpoint", async () => {
-    const authorization: Array<string | null> = []
-    const initial = Bun.serve({
-      port: 0,
-      fetch() {
-        return Response.json({
-          version: OPENCODE_VERSION,
-          pid: process.pid,
-          urls: [],
-          paths: { tmp: "/tmp/opencode" },
-        })
-      },
-    })
-    const replacement = Bun.serve({
-      port: 0,
-      fetch(request) {
-        authorization.push(request.headers.get("authorization"))
-        return Response.json({
-          version: OPENCODE_VERSION,
-          pid: process.pid,
-          urls: [],
-          paths: { tmp: "/tmp/opencode" },
-        })
-      },
-    })
-    const controller = new AbortController()
-    let signal: AbortSignal | undefined
-
-    try {
-      const connection = createMiniConnection({
-        endpoint: { url: initial.url.toString() },
-        reconnect: async (next) => {
-          signal = next
-          return {
-            url: replacement.url.toString(),
-            auth: { type: "basic", username: "replacement", password: "secret" },
-          }
-        },
-      })
-      const client = await connection.reconnect?.(controller.signal)
-      if (!client) throw new Error("Expected a replacement client")
-      await client.server.info()
-
-      expect(client).not.toBe(connection.sdk)
-      expect(signal).toBe(controller.signal)
-      expect(authorization).toEqual([`Basic ${btoa("replacement:secret")}`])
-      expect(createMiniConnection({ endpoint: { url: initial.url.toString() } }).reconnect).toBeUndefined()
-    } finally {
-      initial.stop(true)
-      replacement.stop(true)
-    }
-  })
-
-  test("re-resolves a managed target when the endpoint moves before transport construction", async () => {
-    const initial = OpenCode.make({ baseUrl: "https://initial.opencode.test" })
-    const replacement = OpenCode.make({ baseUrl: "https://replacement.opencode.test" })
-    const controller = new AbortController()
-    const seen: (typeof initial)[] = []
-    let reconnects = 0
-
-    const result = await resolveMiniTarget({
-      sdk: initial,
-      reconnect: async (signal) => {
-        expect(signal).toBe(controller.signal)
-        reconnects++
-        if (reconnects === 1) throw new Error("service still moving")
-        return replacement
-      },
-      signal: controller.signal,
-      resolve: async (sdk) => {
-        seen.push(sdk)
-        if (sdk === initial) throw new ClientError("Transport")
-        return "ses-replacement"
-      },
-    })
-
-    expect(seen).toEqual([initial, replacement])
-    expect(reconnects).toBe(2)
-    expect(result).toEqual({ sdk: replacement, value: "ses-replacement" })
-  })
-
+describe("run command", () => {
   test("merges non-interactive argument and stdin input", () => {
-    expect(mergeNonInteractiveInput("from args", "from stdin")).toBe("from args\nfrom stdin")
-    expect(mergeNonInteractiveInput(undefined, "from stdin")).toBe("from stdin")
+    expect(mergeInput("from args", "from stdin")).toBe("from args\nfrom stdin")
+    expect(mergeInput(undefined, "from stdin")).toBe("from stdin")
   })
 
   test("parses model variants from the model reference", () => {
@@ -127,8 +39,8 @@ describe("mini command", () => {
     const result = await cli(["--help"])
 
     expect(result.exitCode).toBe(0)
-    expect(result.stdout).toMatch(/^  mini[ \t]+Start the minimal interactive interface\r?$/m)
     expect(result.stdout).toMatch(/^  run[ \t]+Run OpenCode with a message\r?$/m)
+    expect(result.stdout).not.toMatch(/^  mini[ \t]/m)
   })
 
   test("exposes run without legacy interactive, attach, or command modes", async () => {
@@ -225,28 +137,6 @@ describe("mini command", () => {
       })
     } finally {
       server.stop(true)
-    }
-  })
-
-  test("uses the shared V2 server option instead of an attach command", async () => {
-    const result = await cli(["mini", "--help"])
-
-    expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("--server string")
-    expect(result.stdout).toContain("--prompt string")
-    expect(result.stdout).toContain("--replay")
-    expect(result.stdout).toContain("disable with --no-replay")
-    expect(result.stdout).toContain("--replay-limit integer")
-    expect(result.stdout).toContain("Limit replay to the newest N messages (default: 200)")
-    expect(result.stdout).not.toContain("SUBCOMMANDS")
-  })
-
-  test("routes local and explicit-server invocations into mini", async () => {
-    for (const args of [["mini"], ["mini", "--no-replay"], ["mini", "--server", "http://127.0.0.1:1"]]) {
-      const result = await cli(args)
-
-      expect(result.exitCode).toBe(1)
-      expect(result.stderr).toContain("opencode mini requires a TTY stdout")
     }
   })
 })

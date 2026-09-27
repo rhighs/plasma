@@ -30,9 +30,8 @@
     "./attention": "./src/attention.ts",
     "./editor": "./src/editor.ts",
     "./editor-zed": "./src/editor-zed.ts",
-    "./mini": "./src/mini/index.ts",
-    "./mini/tool": "./src/mini/tool.public.ts",
     "./model-preference": "./src/model-preference.ts",
+    "./tool-display": "./src/util/tool-display.ts",
     "./runtime": "./src/runtime.tsx",
     "./terminal-win32": "./src/terminal-win32.ts",
     "./context/keymap": "./src/context/keymap.tsx",
@@ -98,8 +97,7 @@
     "remeda": "catalog:",
     "solid-js": "catalog:",
     "string-width": "catalog:",
-    "strip-ansi": "7.1.2",
-    "uqr": "0.1.3"
+    "strip-ansi": "7.1.2"
   },
   "devDependencies": {
     "@tsconfig/bun": "catalog:",

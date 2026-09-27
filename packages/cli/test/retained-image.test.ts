@@ -45,21 +45,6 @@ windows("retain tolerates a directory it cannot link into", () =>
   }),
 )
 
-windows("relocate moves only retained links out of a directory", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-retained-" })
-    const cache = path.join(root, "cache")
-    const tmp = path.join(root, "tmp")
-    yield* fs.makeDirectory(cache)
-    yield* fs.writeFileString(path.join(cache, "opencode-upgrade-1-ab.exe"), "link")
-    yield* fs.writeFileString(path.join(cache, "models.json"), "{}")
-    yield* RetainedImage.relocate(cache, tmp)
-    expect(yield* fs.readDirectory(cache)).toEqual(["models.json"])
-    expect(yield* fs.readDirectory(tmp)).toEqual(["opencode-upgrade-1-ab.exe"])
-  }),
-)
-
 windows("installed accepts package-manager and curl binaries only", () =>
   Effect.gen(function* () {
     const home = path.join("C:", "Users", "someone")

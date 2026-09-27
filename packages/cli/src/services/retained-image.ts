@@ -38,21 +38,9 @@ export const retain = Effect.fnUntraced(function* (directory: string, role: "ser
   )
 })
 
-/** Move retained links out of `directory` so it can be removed; renaming a running image is allowed. */
-export const relocate = Effect.fnUntraced(function* (directory: string, destination: string) {
-  const fs = yield* FileSystem.FileSystem
-  const names = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed((): string[] => []))
-  const links = names.filter((name) => pattern.test(name))
-  if (links.length === 0) return
-  yield* fs.makeDirectory(destination, { recursive: true }).pipe(Effect.ignore)
-  yield* Effect.forEach(links, (name) =>
-    fs.rename(path.join(directory, name), path.join(destination, name)).pipe(Effect.ignore),
-  )
-})
-
 /**
  * Whether the running binary was installed by a package manager or the curl installer, the installs
- * bun can hang on. The updater decides the same question from the package manifest it already reads.
+ * bun can hang on.
  */
 export function installed(home: string) {
   const runtime = path.basename(process.execPath, path.extname(process.execPath)).toLowerCase()
