@@ -178,13 +178,20 @@ export function commands(info?: Readonly<Record<string, ConfigCommandV1.Info>>) 
   )
 }
 
+/** A legacy `providerID/modelID` reference, optionally with an embedded `#variant`. */
+export const MODEL_REFERENCE = /^[^/#]+\/[^#]+(?:#[^#]+)?$/
+
+// An embedded variant wins over a separate one, matching native selections.
 function modelSelection(input?: string, variant?: string) {
-  if (input === undefined || !/^[^/#]+\/[^#]+$/.test(input)) return undefined
-  const separator = input.indexOf("/")
+  if (input === undefined || !MODEL_REFERENCE.test(input)) return undefined
+  const [reference, embedded] = input.split("#")
+  const separator = reference.indexOf("/")
+  const selected =
+    embedded ?? (variant === undefined || variant.length === 0 || variant.includes("#") ? undefined : variant)
   return {
-    providerID: providerID(input.slice(0, separator)),
-    model: input.slice(separator + 1),
-    ...(variant === undefined || variant.length === 0 || variant.includes("#") ? {} : { variant }),
+    providerID: providerID(reference.slice(0, separator)),
+    model: reference.slice(separator + 1),
+    ...(selected === undefined ? {} : { variant: selected }),
   }
 }
 

@@ -603,7 +603,7 @@ function diagnoseSelectionMap(value: unknown, path: string[], diagnostics: Diagn
 }
 
 function diagnoseSelection(value: Record<string, unknown>, path: string[], diagnostics: Diagnostic[]) {
-  const modelValid = typeof value.model === "string" && /^[^/#]+\/[^#]+$/.test(value.model)
+  const modelValid = typeof value.model === "string" && ConfigMigrateV1.MODEL_REFERENCE.test(value.model)
   if (own(value, "model") && typeof value.model === "string" && !modelValid)
     diagnostics.push({
       kind: "unsupported",
@@ -613,7 +613,10 @@ function diagnoseSelection(value: Record<string, unknown>, path: string[], diagn
   if (
     own(value, "variant") &&
     typeof value.variant === "string" &&
-    (!modelValid || value.variant.length === 0 || value.variant.includes("#"))
+    (!modelValid ||
+      (typeof value.model === "string" && value.model.includes("#")) ||
+      value.variant.length === 0 ||
+      value.variant.includes("#"))
   )
     diagnostics.push({
       kind: "unsupported",

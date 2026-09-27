@@ -29,7 +29,12 @@ const decodeLegacyAgent = Schema.decodeUnknownOption(ConfigAgentV1.Info)
 const decodeConfig = Schema.decodeUnknownOption(Info)
 type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
 const pathActions = ["external_directory", "read", "edit"] as const satisfies readonly PathAction[]
-const agentKeys = new Set(["variant", ...Object.keys(ConfigAgent.Info.fields)])
+const agentKeys = new Set(["name", "variant", ...Object.keys(ConfigAgent.Info.fields)])
+// Native-only fields a legacy file may still carry. The body is always the system prompt.
+const nativeOnlyKeys = new Set(
+  Object.keys(ConfigAgent.Info.fields).filter((key) => key !== "system" && !ConfigAgentV1.KNOWN_KEYS.has(key)),
+)
+const decodeOptions = { errors: "all", propertyOrder: "original" } as const
 
 export const Plugin = define({
   id: "opencode.config.agent",
@@ -195,13 +200,8 @@ function decode(file: { directory: string; filepath: string; primary: boolean },
       ? { ...markdown.data, model: `${markdown.data.model}#${markdown.data.variant}` }
       : markdown.data
   const agent = legacy
-    ? Option.getOrUndefined(
-        Option.map(
-          decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all", propertyOrder: "original" }),
-          ConfigMigrateV1.migrateAgent,
-        ),
-      )
-    : Option.getOrUndefined(decodeAgent({ ...data, system: body }, { errors: "all", propertyOrder: "original" }))
+    ? legacyAgent(name, markdown.data, body)
+    : Option.getOrUndefined(decodeAgent({ ...data, system: body }, decodeOptions))
   if (!agent) return
   const info = Option.getOrUndefined(
     decodeConfig({
@@ -210,4 +210,37 @@ function decode(file: { directory: string; filepath: string; primary: boolean },
   )
   if (!info) return
   return new Document({ type: "document", path: AbsolutePath.make(file.filepath), info })
+}
+
+// Native-only fields in a legacy file apply natively instead of reaching the v1 `options`
+// catch-all, which would forward them into provider requests. Native permission rules follow the
+// migrated ones, so they win under last-match evaluation.
+function legacyAgent(name: string, data: Record<string, unknown>, body: string) {
+  const native = Object.fromEntries(Object.entries(data).filter(([key]) => nativeOnlyKeys.has(key)))
+  const migrated = Option.getOrUndefined(
+    Option.map(
+      decodeLegacyAgent(
+        { name, ...Object.fromEntries(Object.entries(data).filter(([key]) => !nativeOnlyKeys.has(key))), prompt: body },
+        decodeOptions,
+      ),
+      ConfigMigrateV1.migrateAgent,
+    ),
+  )
+  const overlay = Option.getOrUndefined(decodeAgent(native, decodeOptions))
+  if (!migrated || !overlay) return
+  return {
+    ...migrated,
+    ...native,
+    ...(overlay.request === undefined
+      ? {}
+      : {
+          request: {
+            headers: { ...migrated.request?.headers, ...overlay.request.headers },
+            body: { ...migrated.request?.body, ...overlay.request.body },
+          },
+        }),
+    ...(overlay.permissions === undefined
+      ? {}
+      : { permissions: [...(migrated.permissions ?? []), ...overlay.permissions] }),
+  }
 }

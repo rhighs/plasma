@@ -131,6 +131,57 @@ permissions:
     )
   }
 
+  for (const item of [
+    { name: "a name key", frontmatter: "name: reviewer" },
+    { name: "legacy tools", frontmatter: "tools:\n  write: false" },
+    { name: "a legacy permission map", frontmatter: "permission:\n  write: deny" },
+  ]) {
+    it.live(`applies native Markdown permissions alongside ${item.name}`, () =>
+      Effect.gen(function* () {
+        const agent = yield* loadMarkdownAgent(
+          `${item.frontmatter}
+mode: subagent
+permissions:
+  - action: read
+    resource: "*.secret"
+    effect: deny`,
+        )
+        expect(Permission.evaluate("read", "keys.secret", agent.permissions).effect).toBe("deny")
+        expect(Permission.evaluate("read", "notes.md", agent.permissions).effect).toBe("allow")
+        if (item.name !== "a name key")
+          expect(Permission.evaluate("edit", "notes.md", agent.permissions).effect).toBe("deny")
+        expect(agent.request.body).toEqual({})
+      }),
+    )
+  }
+
+  it.live("applies native Markdown request, timeout, and later permission rules in legacy files", () =>
+    Effect.gen(function* () {
+      const agent = yield* loadMarkdownAgent(`temperature: 0.5
+permission:
+  edit: deny
+timeout: 60000
+request:
+  headers:
+    x-agent: native
+permissions:
+  - action: edit
+    resource: "docs/*"
+    effect: allow`)
+      expect(agent.request).toEqual({ settings: {}, headers: { "x-agent": "native" }, body: { temperature: 0.5 } })
+      expect(agent.timeout).toBe(60_000)
+      expect(Permission.evaluate("edit", "docs/readme.md", agent.permissions).effect).toBe("allow")
+      expect(Permission.evaluate("edit", "src/index.ts", agent.permissions).effect).toBe("deny")
+    }),
+  )
+
+  it.live("keeps an embedded variant in a legacy Markdown model", () =>
+    Effect.gen(function* () {
+      const agent = yield* loadMarkdownAgent("temperature: 0.5\nmodel: example/chat#high")
+      expect(agent.model).toEqual(Model.Ref.parse("example/chat#high"))
+    }),
+  )
+
   it.live("loads a Markdown subagent time limit", () =>
     Effect.gen(function* () {
       const agent = yield* loadMarkdownAgent("mode: subagent\ntimeout: 900000")

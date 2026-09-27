@@ -424,6 +424,20 @@ describe("ConfigNormalize", () => {
     })
   })
 
+  test("keeps an embedded variant in a legacy agent model", () => {
+    const result = normalized({ agent: { reviewer: { model: "openai/gpt-5#high", variant: "low" } } })
+    expect(decoded({ agent: { reviewer: { model: "openai/gpt-5#high", variant: "low" } } })).toMatchObject({
+      agents: { reviewer: { model: { providerID: "openai", model: "gpt-5", variant: "high" } } },
+    })
+    expect(result.diagnostics).toEqual([
+      {
+        kind: "unsupported",
+        path: ["agent", "reviewer", "variant"],
+        message: "omitted unsupported legacy model variant",
+      },
+    ])
+  })
+
   test("keeps subagent time limits and rejects negative ones", () => {
     expect(
       decoded({ experimental: { subagent_timeout: 0 }, agents: { reviewer: { timeout: 120_000 } } }),
