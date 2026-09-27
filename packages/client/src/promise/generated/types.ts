@@ -2005,6 +2005,11 @@ export type ConfigEntry =
         $schema?: string
         shell?: string
         model?: string | { providerID: string; model: string; variant?: string }
+        model_tiers?: {
+          fast?: string | { providerID: string; model: string; variant?: string }
+          standard?: string | { providerID: string; model: string; variant?: string }
+          strong?: string | { providerID: string; model: string; variant?: string }
+        }
         default_agent?: string
         update?: "disable" | "notify" | "auto"
         share?: "manual" | "auto" | "disabled"

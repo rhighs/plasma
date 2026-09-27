@@ -148,7 +148,11 @@ const subagentPluginSupervisor = makeLocationNode({
   layer: Layer.effectDiscard(
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service
-      yield* registerToolPlugin(SubagentTool.Plugin, {}, (name, callback) => hooks.register("tool", name, callback))
+      yield* registerToolPlugin(
+        SubagentTool.Plugin,
+        { session: { hook: (name, callback, options) => hooks.register("session", name, callback, options) } },
+        (name, callback) => hooks.register("tool", name, callback),
+      )
     }),
   ),
   deps: [
@@ -590,6 +594,44 @@ describe("SubagentTool", () => {
           })
           yield* sessions.wait(childID)
           expect((yield* sessions.get(childID)).outcome).toBe("interrupted")
+        }),
+      ),
+    ),
+  )
+
+  completionIt.live("lists configured model tiers in the tool description", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(dir.path, "opencode.json"),
+              JSON.stringify({ model_tiers: { fast: "test/override#fast", strong: "test/parent" } }),
+            ),
+          )
+          const sessions = yield* Session.Service
+          const llm = yield* TestLLM.Test
+          const parent = yield* sessions.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+            model: parentModel,
+            title: "Tier listing",
+          })
+          yield* withSubagent(parent.location)
+
+          const descriptions: string[] = []
+          yield* llm.serve((request) => {
+            const tool = request.tools.find((tool) => tool.name === SubagentTool.name)
+            if (tool?.description !== undefined) descriptions.push(tool.description)
+            return TestLLM.text(childText, "completion")
+          })
+          yield* sessions.prompt({ sessionID: parent.id, text: "which tiers exist?" })
+          yield* sessions.wait(parent.id)
+          expect(descriptions[0]).toEndWith(
+            "\n\nModel tiers (pass the tier name as model):\n- fast: test/override#fast\n- strong: test/parent",
+          )
         }),
       ),
     ),
@@ -1235,7 +1277,10 @@ describe("SubagentTool", () => {
           })
 
           const failures = [
-            ["not-a-ref", 'Invalid model "not-a-ref". Use "providerID/modelID" or "providerID/modelID#variant".'],
+            [
+              "not-a-ref",
+              'Invalid model "not-a-ref". Use a model tier (fast, standard, strong), "providerID/modelID", or "providerID/modelID#variant".',
+            ],
             ["test/missing", 'Model "test/missing" is not available. Use the models tool to see what is available.'],
             ["test/override#slow", 'Variant "slow" is not available for "test/override". Available: fast.'],
             ["test/plain#high", 'Model "test/plain" has no variants. Omit the variant.'],
@@ -1246,6 +1291,64 @@ describe("SubagentTool", () => {
               error: { type: "tool.execution", message },
             })
           }
+        }),
+      ),
+    ),
+  )
+
+  it.live("runs the child on a configured model tier", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(dir.path, "opencode.json"),
+              JSON.stringify({ model_tiers: { fast: "test/override#fast", strong: "test/missing" } }),
+            ),
+          )
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const parent = yield* sessions.create({ location, model: parentModel })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const call = (id: string, model: string) =>
+            executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call" as const,
+                id,
+                name: SubagentTool.name,
+                input: { agent: "reviewer", description: "review", prompt: "review this", model },
+              },
+            })
+
+          // The tier wins over the agent's configured model, like an explicit model does.
+          const spawned = yield* call("call-tier", "fast")
+          expect(spawned).toMatchObject({ status: "completed", metadata: { status: "completed" } })
+          expect(yield* sessions.get(outputSessionID(spawned.metadata))).toMatchObject({
+            agent: "reviewer",
+            model: overrideModel,
+          })
+          expect(yield* call("call-unconfigured-tier", "standard")).toEqual({
+            status: "error",
+            error: {
+              type: "tool.execution",
+              message:
+                'Model tier "standard" is not configured. Set model_tiers.standard in the config, or omit the model to use the agent\'s model.',
+            },
+          })
+          expect(yield* call("call-unavailable-tier", "strong")).toEqual({
+            status: "error",
+            error: {
+              type: "tool.execution",
+              message: 'Model "test/missing" is not available. Use the models tool to see what is available.',
+            },
+          })
         }),
       ),
     ),

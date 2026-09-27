@@ -27,6 +27,15 @@ export const Selection = Schema.Union([Short, Explicit])
   )
   .annotate({ identifier: "Config.ModelSelection" })
 
+export const Tier = Schema.Literals(["fast", "standard", "strong"])
+export type Tier = typeof Tier.Type
+
+export class Tiers extends Schema.Class<Tiers>("Config.ModelTiers")({
+  fast: Selection.pipe(optional).annotate({ description: "Model for quick, simple subagent tasks" }),
+  standard: Selection.pipe(optional).annotate({ description: "Model for typical subagent tasks" }),
+  strong: Selection.pipe(optional).annotate({ description: "Model for demanding subagent tasks" }),
+}) {}
+
 function parse(input: string): Selection {
   const ref = Model.Ref.parse(input)
   return {

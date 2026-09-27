@@ -32,6 +32,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   model: ConfigModel.Selection.pipe(optional).annotate({
     description: "Default model to use when no session or agent model is selected",
   }),
+  model_tiers: ConfigModel.Tiers.pipe(optional).annotate({
+    description:
+      "Models the subagent tool can select by tier name (fast, standard, strong). Each tier resolves from the highest-priority config that sets it.",
+  }),
   default_agent: Schema.String.pipe(optional).annotate({
     description: "Default primary agent to use when no session agent is selected",
   }),

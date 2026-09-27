@@ -447,6 +447,15 @@ describe("ConfigNormalize", () => {
     expect(invalid.diagnostics).toMatchObject([{ kind: "invalid", path: ["experimental", "subagent_timeout"] }])
   })
 
+  test("keeps model tiers", () => {
+    const result = normalized({ model_tiers: { fast: "openai/gpt-5-mini", strong: "openai/gpt-5#high" } })
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded.model_tiers).toEqual({
+      fast: { providerID: "openai", model: "gpt-5-mini" },
+      strong: { providerID: "openai", model: "gpt-5", variant: "high" },
+    })
+  })
+
   test("reports unsupported legacy settings without including their values", () => {
     const secret = "do-not-log-this-value"
     const result = normalized({

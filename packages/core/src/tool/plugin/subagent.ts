@@ -3,6 +3,7 @@ export * as SubagentTool from "./subagent.js"
 import { ToolFailure } from "@opencode/ai"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
+import { ConfigModel } from "@opencode/schema/config/model"
 import { Effect, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
@@ -35,7 +36,7 @@ export const Input = Schema.Struct({
   prompt: Schema.String.annotate({ description: "The task for the subagent to perform" }),
   model: Schema.optionalKey(Schema.String).annotate({
     description:
-      'NEVER set this unless the user explicitly asks for a particular model or variant. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
+      'Omit to use the agent\'s model. Pass a model tier listed in this tool\'s description when the task clearly needs a faster or stronger model. Pass "providerID/modelID", or "providerID/modelID#variant" to include a variant, ONLY when the user explicitly asks for a particular model or variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
   }),
   sessionID: Schema.optionalKey(SessionSchema.ID).annotate({
     description:
@@ -89,14 +90,38 @@ export const Plugin = {
     const subagents = yield* SubagentJob.make
     yield* subagents.observe
 
-    const resolveModel = Effect.fn("SubagentTool.resolveModel")(function* (input: string) {
-      const ref = yield* Effect.try({
-        try: () => Model.Ref.parse(input),
-        catch: () =>
-          new ToolFailure({
-            message: `Invalid model "${input}". Use "providerID/modelID" or "providerID/modelID#variant".`,
-          }),
+    const tiers = Effect.map(config.entries(), (entries) =>
+      ConfigModel.Tier.literals.flatMap((tier) => {
+        const selection = entries
+          .flatMap((entry) => (entry.type === "document" ? [entry.info.model_tiers?.[tier]] : []))
+          .findLast((selection) => selection !== undefined)
+        return selection === undefined ? [] : [{ tier, selection }]
+      }),
+    )
+
+    const tierModel = Effect.fn("SubagentTool.tierModel")(function* (tier: ConfigModel.Tier) {
+      const configured = (yield* tiers).find((item) => item.tier === tier)
+      if (configured === undefined)
+        return yield* new ToolFailure({
+          message: `Model tier "${tier}" is not configured. Set model_tiers.${tier} in the config, or omit the model to use the agent's model.`,
+        })
+      return Model.Ref.make({
+        id: configured.selection.model,
+        providerID: configured.selection.providerID,
+        ...(configured.selection.variant === undefined ? {} : { variant: configured.selection.variant }),
       })
+    })
+
+    const resolveModel = Effect.fn("SubagentTool.resolveModel")(function* (input: string) {
+      const ref = Schema.is(ConfigModel.Tier)(input)
+        ? yield* tierModel(input)
+        : yield* Effect.try({
+            try: () => Model.Ref.parse(input),
+            catch: () =>
+              new ToolFailure({
+                message: `Invalid model "${input}". Use a model tier (fast, standard, strong), "providerID/modelID", or "providerID/modelID#variant".`,
+              }),
+          })
       const model = (yield* models.available()).find(
         (model) => model.providerID === ref.providerID && model.id === ref.id,
       )
@@ -347,6 +372,7 @@ export const Plugin = {
           )
           .toSorted((a, b) => a.id.localeCompare(b.id))
         if (available.length === 0) return
+        const configured = yield* tiers
         tool.description = [
           tool.description,
           "",
@@ -355,6 +381,16 @@ export const Plugin = {
             (agent) =>
               `- ${agent.id}: ${agent.description ?? "This subagent should only be called when explicitly requested."}`,
           ),
+          ...(configured.length === 0
+            ? []
+            : [
+                "",
+                "Model tiers (pass the tier name as model):",
+                ...configured.map(
+                  (item) =>
+                    `- ${item.tier}: ${item.selection.providerID}/${item.selection.model}${item.selection.variant === undefined ? "" : `#${item.selection.variant}`}`,
+                ),
+              ]),
         ].join("\n")
       })
     yield* ctx.session.hook("context", hook)
