@@ -18,7 +18,7 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
           const info = yield* ServerInfo.Service
           return {
             version: info.app.version ?? "unknown",
-            pid: process.pid ?? 0,
+            pid: process.pid,
             urls: info.urls(),
             paths: info.paths,
           }
