@@ -755,12 +755,12 @@ function chunkedStream(text: string, size: number) {
 }
 
 test("event.subscribe parses a multi-megabyte event in time linear in its size", async () => {
-  // The old parser re-normalized and re-searched the whole pending buffer on every chunk.
-  const event = { id: "evt_large", created: 1, type: "server.connected", data: { text: "x".repeat(8 * 1024 * 1024) } }
+  // Re-normalizing and re-searching the whole pending buffer on every chunk took ~3.4s here; linear is ~15ms.
+  const event = { id: "evt_large", created: 1, type: "server.connected", data: { text: "x".repeat(12 * 1024 * 1024) } }
   const client = OpenCode.make({
     baseUrl: "http://localhost:3000",
     fetch: async () =>
-      new Response(chunkedStream(`data: ${JSON.stringify(event)}\r\n\r\n`, 16 * 1024), {
+      new Response(chunkedStream(`data: ${JSON.stringify(event)}\r\n\r\n`, 4 * 1024), {
         headers: { "content-type": "text/event-stream" },
       }),
   })
