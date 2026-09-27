@@ -159,7 +159,26 @@ export async function runNonInteractivePrompt(input: Input) {
     }
   }
 
-  const replyPermission = async (request: { id: string; action: string; resources: ReadonlyArray<string> }) => {
+  // Subagents ask from their own child Sessions. Resolve an unknown asker by walking its parents, so a
+  // child's request is answered here instead of leaving the run waiting on it forever.
+  const family = new Set([input.sessionID])
+  const inFamily = async (sessionID: string): Promise<boolean> => {
+    if (family.has(sessionID)) return true
+    const parentID = await input.client.session
+      .get({ sessionID })
+      .then((session) => session.parentID)
+      .catch(() => undefined)
+    if (!parentID || !(await inFamily(parentID))) return false
+    family.add(sessionID)
+    return true
+  }
+
+  const replyPermission = async (request: {
+    id: string
+    sessionID: string
+    action: string
+    resources: ReadonlyArray<string>
+  }) => {
     if (!input.auto) {
       permissionRejected = true
       UI.println(
@@ -170,7 +189,7 @@ export async function runNonInteractivePrompt(input: Input) {
     }
     await input.client.permission
       .reply({
-        sessionID: input.sessionID,
+        sessionID: request.sessionID,
         requestID: request.id,
         decision: input.auto ? "once" : "reject",
       })
@@ -180,7 +199,11 @@ export async function runNonInteractivePrompt(input: Input) {
     }
   }
 
-  const cancelForm = async (request: Pick<FormRequest, "id" | "sessionID">) => {
+  const cancelForm = async (request: Pick<FormRequest, "id" | "sessionID" | "title">) => {
+    UI.println(
+      UI.Style.TEXT_WARNING_BOLD + "!",
+      UI.Style.TEXT_NORMAL + `question requested: ${request.title}; cancelling`,
+    )
     try {
       await input.client.session.form.cancel(
         { sessionID: request.sessionID, formID: request.id },
@@ -190,6 +213,9 @@ export async function runNonInteractivePrompt(input: Input) {
       if (!formAlreadySettled(error)) throw error
     }
     formCancelled = true
+    // A cancelled subagent question would only stop the child; stop the run as a root question does.
+    if (request.sessionID !== input.sessionID && request.sessionID !== GLOBAL_FORM_SESSION_ID)
+      await input.client.session.interrupt({ sessionID: input.sessionID }).catch(() => {})
   }
 
   const consume = async () => {
@@ -204,17 +230,16 @@ export async function runNonInteractivePrompt(input: Input) {
       }
       const event = next.value
 
-      if (event.type === "permission.asked" && submitted && event.data.sessionID === input.sessionID) {
+      if (event.type === "permission.asked" && submitted && (await inFamily(event.data.sessionID))) {
         await replyPermission(event.data)
         continue
       }
       if (
         event.type === "form.created" &&
         submitted &&
-        (event.data.form.sessionID === input.sessionID ||
-          (!input.attached &&
-            event.data.form.sessionID === GLOBAL_FORM_SESSION_ID &&
-            sameLocation(event.location, input.location)))
+        (event.data.form.sessionID === GLOBAL_FORM_SESSION_ID
+          ? !input.attached && sameLocation(event.location, input.location)
+          : await inFamily(event.data.form.sessionID))
       ) {
         await cancelForm(event.data.form)
         continue

@@ -28,6 +28,16 @@ function formCreated(info: FormInfo, eventLocation = location): V2Event {
   return { id: `evt_${info.id}`, created: 0, type: "form.created", location: eventLocation, data: { form: info } }
 }
 
+function permissionAsked(id: string, sessionID: string): V2Event {
+  return {
+    id: `evt_${id}`,
+    created: 0,
+    type: "permission.asked",
+    location,
+    data: { id, sessionID, action: "shell", resources: ["rm -rf build"] },
+  }
+}
+
 function prompted(inboxID: string): V2Event {
   return {
     id: "evt_prompted",
@@ -218,8 +228,11 @@ async function run(input: {
   messages?: (inboxID: string) => SessionMessageInfo[]
   wait?: () => Promise<void>
   terminalDelay?: number
+  auto?: boolean
+  parents?: Record<string, string>
+  sdk?: ReturnType<typeof OpenCode.make>
 }) {
-  const sdk = OpenCode.make({ baseUrl: "https://opencode.test" })
+  const sdk = input.sdk ?? OpenCode.make({ baseUrl: "https://opencode.test" })
   const values: V2Event[] = [{ id: "evt_connected", type: "server.connected", data: {} }]
   let wake: (() => void) | undefined
   const wait = Promise.withResolvers<void>()
@@ -252,6 +265,11 @@ async function run(input: {
       }) as never,
   )
   spyOn(sdk.session.form, "cancel").mockImplementation((request) => (input.cancel?.(request) ?? ok(undefined)) as never)
+  spyOn(sdk.permission, "reply").mockImplementation(() => ok(undefined) as never)
+  spyOn(sdk.session, "interrupt").mockImplementation(() => ok({ interrupted: true }) as never)
+  spyOn(sdk.session, "get").mockImplementation(
+    (request) => ok({ id: request.sessionID, parentID: input.parents?.[request.sessionID] }) as never,
+  )
   let promptID = "msg_prompt"
   spyOn(sdk.session, "wait").mockImplementation(() => input.wait?.() ?? wait.promise)
   spyOn(sdk.message, "list").mockImplementation(() =>
@@ -276,7 +294,7 @@ async function run(input: {
     files: [],
     thinking: false,
     format: input.format ?? "default",
-    auto: false,
+    auto: input.auto ?? false,
     attached: input.attached ?? false,
     compatibility: input.compatibility,
     renderTool: input.renderTool ?? (() => Promise.resolve()),
@@ -433,6 +451,57 @@ describe("runNonInteractivePrompt", () => {
     expect(sdk.form.list).toHaveBeenCalledWith({
       location: { directory: "/work tree" },
     })
+  })
+
+  test("rejects a subagent's permission request and stops the run instead of hanging", async () => {
+    const sdk = OpenCode.make({ baseUrl: "https://opencode.test" })
+    const output = await capture({
+      sdk,
+      parents: { ses_child: "ses_1", ses_grandchild: "ses_child" },
+      turn: (messageID) => [
+        prompted(messageID),
+        permissionAsked("per_unrelated", "ses_other"),
+        permissionAsked("per_grandchild", "ses_grandchild"),
+        settled("interrupted"),
+      ],
+    })
+
+    expect(sdk.permission.reply).toHaveBeenCalledTimes(1)
+    expect(sdk.permission.reply).toHaveBeenCalledWith({
+      sessionID: "ses_grandchild",
+      requestID: "per_grandchild",
+      decision: "reject",
+    })
+    expect(sdk.session.interrupt).toHaveBeenCalledWith({ sessionID: "ses_1" })
+    expect(output.stderr).toContain("permission requested: shell (rm -rf build); auto-rejecting")
+  })
+
+  test("approves a subagent's permission request with --auto", async () => {
+    const sdk = await run({
+      auto: true,
+      parents: { ses_child: "ses_1" },
+      turn: (messageID) => [prompted(messageID), permissionAsked("per_child", "ses_child"), settled()],
+    })
+
+    expect(sdk.permission.reply).toHaveBeenCalledWith({
+      sessionID: "ses_child",
+      requestID: "per_child",
+      decision: "once",
+    })
+    expect(sdk.session.interrupt).not.toHaveBeenCalled()
+  })
+
+  test("cancels a subagent's question and stops the run", async () => {
+    const sdk = OpenCode.make({ baseUrl: "https://opencode.test" })
+    const output = await capture({
+      sdk,
+      parents: { ses_child: "ses_1" },
+      turn: (messageID) => [prompted(messageID), formCreated(form("frm_child", "ses_child")), settled("interrupted")],
+    })
+
+    expect(sdk.session.form.cancel).toHaveBeenCalledWith({ sessionID: "ses_child", formID: "frm_child" })
+    expect(sdk.session.interrupt).toHaveBeenCalledWith({ sessionID: "ses_1" })
+    expect(output.stderr).toContain("question requested: Input requested; cancelling")
   })
 
   test("attach mode cancels only session-owned forms", async () => {
