@@ -389,7 +389,6 @@ export function createData(config: CreateDataInput) {
   // the durable echo with an optimistic placeholder — the durable payload and
   // times replace the client's guess.
   function admitLocal(item: SessionInboxInfo) {
-    if (!followed.has(item.sessionID)) return
     batch(() => {
       const pending = store.session.pending[item.sessionID] ?? []
       const at = pending.findIndex((entry) => entry.id === item.id)

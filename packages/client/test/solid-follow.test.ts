@@ -3,15 +3,15 @@ import { createRoot } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
 import { OpenCode, type OpenCodeEvent } from "../src/promise"
 
-test("events for a session this client does not follow leave no transcript or inbox", () => {
+test("events for a session this client does not follow leave no transcript", () => {
   const setup = fixture()
   try {
     setup.stream("ses_foreign")
     expect(setup.data.session.message.list("ses_foreign")).toEqual([])
     expect(setup.data.session.message.get("ses_foreign", "msg_step")).toBeUndefined()
-    expect(setup.data.session.pending.list("ses_foreign")).toEqual([])
-    // Status stays visible for tabs and session lists.
+    // Status and the small inbox list stay live for tab and session-list indicators.
     expect(setup.data.session.status("ses_foreign")).toBe("running")
+    expect(setup.data.session.pending.list("ses_foreign").map((item) => item.id)).toEqual(["msg_queued"])
   } finally {
     setup.dispose()
   }

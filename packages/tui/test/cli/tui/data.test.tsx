@@ -506,6 +506,8 @@ test("truncates committed revert messages without changing lifetime usage", asyn
 
   try {
     await data.session.sync(sessionID)
+    // Transcript events only project into sessions this client has opened.
+    await data.session.message.sync(sessionID)
     emitEvent(events, {
       id: "evt_revert_boundary_started",
       created: 1,
@@ -647,6 +649,8 @@ test("updates session location when moved", async () => {
   try {
     await mounted
     await data.session.sync("ses_test")
+    // Transcript events only project into sessions this client has opened.
+    await data.session.message.sync("ses_test")
     emitEvent(events, {
       id: "evt_moved_1",
       created: 1,
@@ -1186,6 +1190,8 @@ test("removes committed revert messages from local state", async () => {
   ))
 
   try {
+    // Transcript events only project into sessions this client has opened.
+    await data.session.message.sync(sessionID)
     for (const [seq, inboxID] of ["msg_001", "msg_002", "msg_003"].entries()) {
       emitEvent(events, {
         id: Event.ID.create(),
@@ -1336,6 +1342,8 @@ test("tracks session status from active sessions and execution events", async ()
     await wait(() => data.session.status("session-active") === "running")
     expect(data.session.status("session-idle")).toBe("idle")
     await data.session.sync("session-live")
+    // Transcript events only project into sessions this client has opened.
+    await data.session.message.sync("session-live")
 
     settled = true
     emitEvent(events, {
@@ -1404,6 +1412,7 @@ test("tracks session status from active sessions and execution events", async ()
     await wait(() => data.session.status("session-live") === "idle")
 
     await data.session.sync("session-failed")
+    await data.session.message.sync("session-failed")
     emitEvent(events, {
       id: "evt_failed_execution_started",
       created: 0,
@@ -2919,6 +2928,8 @@ test("settles pending tools when a live failure arrives", async () => {
 
   try {
     await mounted
+    // Transcript events only project into sessions this client has opened.
+    await sync.session.message.sync("session-1")
     emitEvent(events, {
       id: "evt_agent_1",
       created: 0,
@@ -3089,6 +3100,8 @@ test("renders admitted prompts immediately and tracks them until promoted", asyn
 
   try {
     await mounted
+    // Transcript events only project into sessions this client has opened.
+    await sync.session.message.sync(sessionID)
     const received: string[] = []
     const unsubscribe = sync.listen((event) => received.push(event.name))
     emitEvent(events, {
@@ -3102,7 +3115,7 @@ test("renders admitted prompts immediately and tracks them until promoted", asyn
         item: { type: "user", payload: { text: "hello" }, delivery: "steer" },
       },
     })
-    await wait(() => sync.session.message.list(sessionID)?.length === 1)
+    await wait(() => sync.session.input.has(sessionID, messageID))
     const admitted = sync.session.message.list(sessionID)?.[0]
     expect(admitted).toMatchObject({ id: messageID, ...Expected.user("hello") })
     expect(admitted?.metadata).toBeUndefined()
@@ -3181,6 +3194,8 @@ test("skips initial instruction state and projects later updates with their mess
 
   try {
     await mounted
+    // Transcript events only project into sessions this client has opened.
+    await sync.session.message.sync("session-1")
     emitEvent(events, {
       id: "evt_instructions_1",
       created: 0,
