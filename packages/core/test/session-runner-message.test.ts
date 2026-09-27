@@ -1034,6 +1034,56 @@ Earlier work
     ])
   })
 
+  test("drops reasoning cut off by a stop but keeps its visible text and tool calls", () => {
+    const messages = toLLMMessages(
+      [
+        SessionMessage.Assistant.make({
+          id: id("assistant-stopped"),
+          type: "assistant",
+          agent: build,
+          model,
+          content: [
+            SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "Plan the edit" }),
+            SessionMessage.AssistantText.make({ type: "text", text: "Editing now." }),
+            SessionMessage.AssistantTool.make({
+              type: "tool",
+              id: "call-stopped",
+              name: "edit",
+              state: SessionMessage.ToolStateError.make({
+                status: "error",
+                input: { path: "a.ts" },
+                error: { type: "aborted", message: "Tool execution interrupted" },
+              }),
+              time: { created, completed: created },
+            }),
+            SessionMessage.AssistantReasoning.make({ type: "reasoning", text: "Half a thou" }),
+          ],
+          finish: "error",
+          error: { type: "aborted", message: "Step interrupted" },
+          time: { created, completed: created },
+        }),
+      ],
+      model,
+    )
+
+    expect(messages.map((message) => message.content)).toEqual([
+      [
+        { type: "text", text: "Editing now.", providerMetadata: undefined },
+        { type: "tool-call", id: "call-stopped", name: "edit", input: { path: "a.ts" } },
+      ],
+      [
+        expect.objectContaining({
+          type: "tool-result",
+          id: "call-stopped",
+          result: {
+            type: "error",
+            value: { error: { type: "aborted", message: "Tool execution interrupted" }, content: [] },
+          },
+        }),
+      ],
+    ])
+  })
+
   test("drops model-scoped continuation metadata after a model switch but keeps hosted result payloads", () => {
     const messages = toLLMMessages(
       [

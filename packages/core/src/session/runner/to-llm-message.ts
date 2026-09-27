@@ -166,6 +166,8 @@ const assistant = (message: SessionMessage.Assistant, model: Model.Ref, provider
         },
       ]
     // Let the destination adapter handle readable reasoning after a model/provider switch.
+    // Reasoning cut off by a stop is dropped: lowered to text, the model reads its unfinished
+    // private thoughts as its own visible output and blames itself for the truncation.
     if (item.type === "reasoning")
       return reuseProviderMetadata
         ? [
@@ -175,7 +177,7 @@ const assistant = (message: SessionMessage.Assistant, model: Model.Ref, provider
               providerMetadata: providerMetadata(providerMetadataKey, item.state),
             },
           ]
-        : item.text.length > 0
+        : item.text.length > 0 && message.error?.type !== "aborted"
           ? [{ type: message.error === undefined ? "reasoning" : "text", text: item.text }]
           : []
     // Call-side metadata is model-scoped proof of generation (Gemini thought

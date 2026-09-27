@@ -342,6 +342,8 @@ describe("Session interrupt", () => {
       ])
       const second = (yield* h.test.requests())[1]
       expect(second && texts(second, "user")).toEqual(["First prompt", "Second prompt"])
+      // The stopped step's visible text survives; its unfinished reasoning must not become text.
+      expect(second && texts(second, "assistant")).toEqual(["partial answer"])
     }),
   )
 
