@@ -2,6 +2,7 @@
 // A tiny OpenAI-compatible chat completions server for end-to-end smoke tests.
 // The last user message selects the behavior:
 //   contains "tool"  -> first a shell tool call (echo smoke-tool-ok), then a text answer quoting the result
+//   contains "write" -> first a shell tool call creating undo.txt, then "file written" (for undo/redo tests)
 //   contains "hang"  -> streams one chunk, then never finishes (for interrupt tests)
 //   contains "long"  -> a shell tool call that sleeps for a long time (for tool interrupt tests)
 //   otherwise        -> streams "smoke-ok: <prompt>"
@@ -57,9 +58,11 @@ const server = Bun.serve({
         }
         const command = prompt.includes("long")
           ? "sleep 4242"
-          : prompt.includes("tool")
-            ? "echo smoke-tool-ok"
-            : undefined
+          : prompt.includes("write")
+            ? "printf undo-me > undo.txt"
+            : prompt.includes("tool")
+              ? "echo smoke-tool-ok"
+              : undefined
         if (command && toolResult === undefined) {
           send(
             chunk({
@@ -79,7 +82,11 @@ const server = Bun.serve({
           controller.close()
           return
         }
-        const answer = toolResult !== undefined ? `tool said: ${toolResult.trim().slice(0, 80)}` : `smoke-ok: ${prompt}`
+        const answer = prompt.includes("write")
+          ? "file written"
+          : toolResult !== undefined
+            ? `tool said: ${toolResult.trim().slice(0, 80)}`
+            : `smoke-ok: ${prompt}`
         for (const word of answer.split(" ")) send(chunk({ content: word + " " }))
         send(chunk({}, "stop"))
         send(usage)

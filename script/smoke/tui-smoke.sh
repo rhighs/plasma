@@ -129,4 +129,49 @@ type_prompt "after esc"
 wait_for "smoke-ok: after esc" 60
 ok $((SECONDS - t))
 
+wait_file() {
+  local state="$1" start=$SECONDS
+  while ((SECONDS - start < 20)); do
+    if [ "$state" = present ] && [ "$(cat "$root/project/undo.txt" 2>/dev/null)" = undo-me ]; then return 0; fi
+    if [ "$state" = absent ] && [ ! -e "$root/project/undo.txt" ]; then return 0; fi
+    sleep 0.5
+  done
+  echo "FAIL: undo.txt is not $state" >&2
+  screen >&2
+  exit 1
+}
+
+t=$SECONDS
+step "/undo reverts files, redo restores them"
+type_prompt "please write a file"
+wait_for "file written" 60
+wait_file present
+type_prompt "/undo"
+wait_for "1 message reverted" 30
+wait_file absent
+# The composer now holds the undone prompt, so redo through its key binding.
+tmux send-keys -t "$session" C-x r
+wait_file present
+for _ in $(seq 1 20); do
+  screen | grep -q "message reverted" || break
+  sleep 0.5
+done
+if screen | grep -q "message reverted"; then
+  echo "FAIL: revert banner still shown after redo" >&2
+  screen >&2
+  exit 1
+fi
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "undo keeps a file edited after the turn"
+printf mine >"$root/project/undo.txt"
+tmux send-keys -t "$session" C-x u
+wait_for "Kept 1 file changed since the turn" 30
+if [ "$(cat "$root/project/undo.txt")" != mine ]; then
+  echo "FAIL: undo overwrote a file edited after the turn" >&2
+  exit 1
+fi
+ok $((SECONDS - t))
+
 echo "smoke passed in $((SECONDS - t0))s"
