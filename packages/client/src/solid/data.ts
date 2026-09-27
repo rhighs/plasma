@@ -296,6 +296,18 @@ export function createData(config: CreateDataInput) {
     return true
   }
 
+  // Rejecting a permission or cancelling a form hides the prompt before the server confirms, so an
+  // unreachable server cannot trap the keyboard in it. Unconfirmed dismissals are resent after
+  // reconnecting, and until the server settles them a resync must not bring their prompts back.
+  const dismissals = new Map<string, () => Promise<void>>()
+
+  function dismiss(id: string, send: () => Promise<void>) {
+    dismissals.set(id, send)
+    return send().then(() => {
+      dismissals.delete(id)
+    })
+  }
+
   function settleForm(input: SessionFormCancelInput, ref: LocationRef | undefined, request: Promise<void>) {
     return request
       .catch((error: unknown) => {
@@ -1734,18 +1746,29 @@ export function createData(config: CreateDataInput) {
         },
         sync(sessionID: string) {
           return sync.run(`session.permission:${sessionID}`, async () => {
-            setStore("session", "permission", sessionID, await api().permission.list({ sessionID }))
+            setStore(
+              "session",
+              "permission",
+              sessionID,
+              (await api().permission.list({ sessionID })).filter((request) => !dismissals.has(request.id)),
+            )
           })
         },
         invalidate(sessionID: string) {
           sync.invalidate(`session.permission:${sessionID}`)
         },
         async reply(input: PermissionReplyInput) {
-          await api()
-            .permission.reply(input)
-            .catch((error: unknown) => {
-              if (!isPermissionNotFoundError(error)) throw error
-            })
+          const send = () =>
+            api()
+              .permission.reply(input)
+              .catch((error: unknown) => {
+                if (!isPermissionNotFoundError(error)) throw error
+              })
+          if (input.decision === "reject") {
+            removePermission(input.sessionID, input.requestID)
+            return dismiss(input.requestID, send)
+          }
+          await send()
           removePermission(input.sessionID, input.requestID)
         },
       },
@@ -1772,11 +1795,18 @@ export function createData(config: CreateDataInput) {
                 ...(store.session.form[sessionID] ?? []).filter(
                   (form) => form.location && locationKey(form.location) !== locationID,
                 ),
-                ...response.data.filter((form) => form.sessionID === "global").map((form) => ({ ...form, location })),
+                ...response.data
+                  .filter((form) => form.sessionID === "global" && !dismissals.has(form.id))
+                  .map((form) => ({ ...form, location })),
               ])
               return
             }
-            setStore("session", "form", sessionID, await api().session.form.list({ sessionID }))
+            setStore(
+              "session",
+              "form",
+              sessionID,
+              (await api().session.form.list({ sessionID })).filter((form) => !dismissals.has(form.id)),
+            )
           })
         },
         invalidate(sessionID: string, ref?: LocationRef) {
@@ -1788,7 +1818,10 @@ export function createData(config: CreateDataInput) {
           return settleForm(input, ref, api().session.form.reply(input, formRequestOptions(input.sessionID, ref)))
         },
         cancel(input: SessionFormCancelInput, ref?: LocationRef) {
-          return settleForm(input, ref, api().session.form.cancel(input, formRequestOptions(input.sessionID, ref)))
+          removeForm(input.sessionID, input.formID, ref)
+          return dismiss(input.formID, () =>
+            settleForm(input, ref, api().session.form.cancel(input, formRequestOptions(input.sessionID, ref))),
+          )
         },
       },
     },
@@ -1929,6 +1962,11 @@ export function createData(config: CreateDataInput) {
   createEffect(() => {
     if (config.connection?.status() === "connected") return
     sync.invalidate()
+  })
+
+  createEffect(() => {
+    if (config.connection?.status() !== "connected") return
+    dismissals.forEach((send, id) => void dismiss(id, send).catch(() => undefined))
   })
 
   onCleanup(

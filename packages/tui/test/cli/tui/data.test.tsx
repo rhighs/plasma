@@ -2438,6 +2438,115 @@ test("dismisses a permission that expired before its reply", async () => {
   }
 })
 
+test("a rejected permission leaves at once and is resent after an unreachable server reconnects", async () => {
+  const events = createEventStream()
+  const request = { id: "per_offline", sessionID: "ses_active", action: "shell", resources: ["rm -rf build"] }
+  let replies = 0
+  const calls = createFetch((url, init) => {
+    if (url.pathname === "/api/session/ses_active/permission") return json({ data: [request] })
+    if (url.pathname === "/api/session/ses_active/permission/per_offline/reply" && init.method === "POST") {
+      replies++
+      if (replies === 1) throw new TypeError("Unable to connect")
+      return new Response(null, { status: 204 })
+    }
+  }, events)
+  let data!: ReturnType<typeof useData>
+  let client!: ReturnType<typeof useClient>
+
+  function Probe() {
+    data = useData()
+    client = useClient()
+    return <box />
+  }
+
+  const app = await testRender(() => (
+    <TestTuiContexts>
+      <ClientProvider api={createApi(calls.fetch)}>
+        <ProjectProvider>
+          <DataProvider>
+            <Probe />
+          </DataProvider>
+        </ProjectProvider>
+      </ClientProvider>
+    </TestTuiContexts>
+  ))
+
+  try {
+    await wait(() => client.connection.status() === "connected")
+    await data.session.permission.sync(request.sessionID)
+    expect(data.session.permission.list(request.sessionID)?.map((item) => item.id)).toEqual([request.id])
+
+    const reply = data.session.permission.reply({
+      sessionID: request.sessionID,
+      requestID: request.id,
+      decision: "reject",
+    })
+    expect(data.session.permission.list(request.sessionID)).toEqual([])
+    await expect(reply).rejects.toThrow()
+
+    data.session.permission.invalidate(request.sessionID)
+    await data.session.permission.sync(request.sessionID)
+    expect(data.session.permission.list(request.sessionID)).toEqual([])
+
+    events.disconnect()
+    await wait(() => replies === 2)
+    data.session.permission.invalidate(request.sessionID)
+    await data.session.permission.sync(request.sessionID)
+    expect(data.session.permission.list(request.sessionID)?.map((item) => item.id)).toEqual([request.id])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("a cancelled form leaves before a stalled server answers", async () => {
+  const events = createEventStream()
+  const form = { id: "frm_stalled", sessionID: "ses_1", title: "Input requested", fields: formFields }
+  const stalled = Promise.withResolvers<Response>()
+  let cancellations = 0
+  const calls = createFetch((url, init) => {
+    if (url.pathname === "/api/session/ses_1/form") return json({ data: [form] })
+    if (url.pathname === "/api/session/ses_1/form/frm_stalled" && init.method === "DELETE") {
+      cancellations++
+      return stalled.promise
+    }
+  }, events)
+  let data!: ReturnType<typeof useData>
+
+  function Probe() {
+    data = useData()
+    return <box />
+  }
+
+  const app = await testRender(() => (
+    <TestTuiContexts>
+      <ClientProvider api={createApi(calls.fetch)}>
+        <ProjectProvider>
+          <DataProvider>
+            <Probe />
+          </DataProvider>
+        </ProjectProvider>
+      </ClientProvider>
+    </TestTuiContexts>
+  ))
+
+  try {
+    await data.session.form.sync(form.sessionID)
+    expect(data.session.form.list(form.sessionID)?.map((item) => item.id)).toEqual([form.id])
+
+    const cancel = data.session.form.cancel({ sessionID: form.sessionID, formID: form.id })
+    expect(data.session.form.list(form.sessionID)).toEqual([])
+    await wait(() => cancellations === 1)
+    data.session.form.invalidate(form.sessionID)
+    await data.session.form.sync(form.sessionID)
+    expect(data.session.form.list(form.sessionID)).toEqual([])
+
+    stalled.resolve(new Response(null, { status: 204 }))
+    await cancel
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("adds, dismisses, and refreshes form requests", async () => {
   const events = createEventStream()
   const calls = createFetch((url) => {

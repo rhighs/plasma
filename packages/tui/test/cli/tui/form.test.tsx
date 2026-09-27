@@ -21,7 +21,7 @@ async function mountForm(
   fields?: FormWithLocation["fields"],
   height = 20,
   clipboardText?: string,
-  response?: { reply?: 404 | 409; cancel?: 404 | 409; syncFailure?: boolean },
+  response?: { reply?: 404 | 409; cancel?: 404 | 409 | "stall"; syncFailure?: boolean },
 ) {
   const state = path.join(root, "state")
   await mkdir(state, { recursive: true })
@@ -69,6 +69,7 @@ async function mountForm(
       })
     if (url.pathname === "/api/session/ses_test/form/frm_test" && request.method === "DELETE") {
       cancellations.push(true)
+      if (response?.cancel === "stall") return new Promise<Response>(() => {})
       return response?.cancel ? failure(response.cancel) : new Response(null, { status: 204 })
     }
   }, events)
@@ -124,7 +125,10 @@ async function mountForm(
   return { app, cancellations, copied, replies }
 }
 
-function mountRecoveringForm(root: string, response: { reply?: 404 | 409; cancel?: 404 | 409; syncFailure?: boolean }) {
+function mountRecoveringForm(
+  root: string,
+  response: { reply?: 404 | 409; cancel?: 404 | 409 | "stall"; syncFailure?: boolean },
+) {
   return mountForm(
     root,
     80,
@@ -179,6 +183,19 @@ for (const status of [404, 409] as const) {
     }
   })
 }
+
+test("ctrl+c leaves a form while the server never answers", async () => {
+  await using tmp = await tmpdir()
+  const prompt = await mountRecoveringForm(tmp.path, { cancel: "stall" })
+  try {
+    prompt.app.mockInput.pressKey("c", { ctrl: true })
+    await prompt.app.waitForFrame((frame) => frame.includes("Composer ready"))
+
+    expect(prompt.cancellations).toHaveLength(1)
+  } finally {
+    prompt.app.renderer.destroy()
+  }
+})
 
 test("requires explicit acknowledgement before submitting an external field", async () => {
   await using tmp = await tmpdir()
