@@ -319,7 +319,7 @@ export const Plugin = {
       .transform((editor) =>
         editor.add({
           name: cancelName,
-          options: { codemode: false },
+          options: { codemode: false, permission: name },
           description: cancelDescription,
           input: CancelInput,
           output: CancelOutput,

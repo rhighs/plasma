@@ -885,6 +885,34 @@ describe("SubagentTool", () => {
     ),
   )
 
+  productionIt.live("hides subagent tools from agents that deny subagents", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          yield* withSubagent(location)
+          const locations = yield* LocationServiceMap.Service
+          const names = (id: string) =>
+            Effect.gen(function* () {
+              const agent = yield* Agent.Service.use((agents) => agents.get(Agent.ID.make(id)))
+              const registry = yield* Tool.Service
+              return (yield* registry.snapshot(agent?.permissions)).definitions.map((tool) => tool.name)
+            }).pipe(Effect.provide(locations.get(location)))
+
+          const general = yield* names("general")
+          expect(general).not.toContain(SubagentTool.name)
+          expect(general).not.toContain(SubagentTool.cancelName)
+          const build = yield* names("build")
+          expect(build).toContain(SubagentTool.name)
+          expect(build).toContain(SubagentTool.cancelName)
+        }),
+      ),
+    ),
+  )
+
   it.live("prevents subagents from launching subagents by default", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
