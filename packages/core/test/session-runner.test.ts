@@ -214,6 +214,7 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
     systemRemoved: false,
     systemUnavailable: false,
     systemLoadHook: Effect.void,
+    snapshotCapture: Effect.undefined as Effect.Effect<Snapshot.ID | undefined>,
     skillBaselines: new Map<Agent.ID, string>(),
     authorizations: new Array<Tool.Context>(),
     executions: new Array<string>(),
@@ -423,8 +424,14 @@ const layer = Layer.unwrap(
       default: () => Effect.undefined,
       small: () => Effect.undefined,
     })
+    const snapshots = Layer.effect(
+      Snapshot.Service,
+      Effect.map(Snapshot.Service, (noop) =>
+        Snapshot.Service.of({ ...noop, capture: () => Effect.suspend(() => state.snapshotCapture) }),
+      ),
+    ).pipe(Layer.provide(Snapshot.noopLayer))
     const replacements: LayerNode.Replacements = [
-      Snapshot.node.replace(Snapshot.noopLayer),
+      Snapshot.node.replace(snapshots),
       LayerNodePlatform.llmClient.replace(TestLLM.clientLayer.pipe(Layer.provide(testLLM))),
       SessionRunnerModel.node.replace(models),
       InstructionBuiltIns.node.replace(systemContext),
@@ -5230,6 +5237,27 @@ describe("SessionRunnerLLM", () => {
     ])
     expect(yield* recordedEventTypes(sessionID)).toContain("session.step.failed.1")
     yield* s.session.interrupt(sessionID)
+  })
+
+  scenario("bounds the end snapshot of an interrupted step", function* (s) {
+    yield* s.admit("Interrupt a slow snapshot")
+    const stream = yield* s.llm.gate
+    const capturing = yield* Deferred.make<void>()
+
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* stream.started
+    // A worktree too large to capture quickly must not hold the stop open.
+    s.snapshotCapture = Deferred.succeed(capturing, undefined).pipe(Effect.andThen(Effect.never))
+    yield* s.session.interrupt(sessionID)
+    yield* Deferred.await(capturing)
+    yield* TestClock.adjust("2 seconds")
+    const exit = yield* Fiber.await(run)
+
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBeTrue()
+    expect(yield* s.context).toMatchObject([
+      Expected.user("Interrupt a slow snapshot"),
+      { type: "assistant", finish: "error", error: { type: "aborted", message: "Step interrupted" } },
+    ])
   })
 
   scenario("durably fails blocked local tools when interrupted while awaiting settlement", function* (s) {

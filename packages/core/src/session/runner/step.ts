@@ -65,6 +65,7 @@ const STEP_INTERRUPTED = { type: "aborted", message: "Step interrupted" } as con
 const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not return a tool result" } as const
 // Silence longer than this between model stream events is treated as a dead transport.
 const streamIdleTimeout = Number(process.env.OPENCODE_STREAM_IDLE_TIMEOUT_MS) || 600_000
+const INTERRUPTED_SNAPSHOT_TIMEOUT = "2 seconds"
 
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */
 export const make = Effect.gen(function* () {
@@ -243,15 +244,29 @@ export const make = Effect.gen(function* () {
 
         const record = publisher.record()
         if (record.finish || record.failure) {
-          const snapshot = yield* snapshots.capture()
-          const files =
-            startSnapshot && snapshot
-              ? startSnapshot === snapshot
-                ? []
-                : yield* snapshots
-                    .files({ from: startSnapshot, to: snapshot })
-                    .pipe(Effect.orElseSucceed(() => undefined))
-              : undefined
+          const capture = Effect.gen(function* () {
+            const snapshot = yield* snapshots.capture()
+            const files =
+              startSnapshot && snapshot
+                ? startSnapshot === snapshot
+                  ? []
+                  : yield* snapshots
+                      .files({ from: startSnapshot, to: snapshot })
+                      .pipe(Effect.orElseSucceed(() => undefined))
+                : undefined
+            return { snapshot, files }
+          })
+          // A stopped step must settle promptly; a slow worktree capture only loses its changed-file summary.
+          const end = yield* interrupted
+            ? capture.pipe(
+                Effect.timeoutOrElse({
+                  duration: INTERRUPTED_SNAPSHOT_TIMEOUT,
+                  orElse: () => Effect.succeed({ snapshot: undefined, files: undefined }),
+                }),
+              )
+            : capture
+          const snapshot = end.snapshot
+          const files = end.files
           const usage = record.finish
             ? { cost: SessionUsage.calculateCost(input.model.cost, record.finish.tokens), tokens: record.finish.tokens }
             : undefined
