@@ -1,24 +1,17 @@
+This repository is a lean, TUI-first fork of OpenCode v2 (see `docs/upstream.md`). It ships one interface — the TUI — backed by a local server and the core runtime. Desktop, web, hosted-service, npm/Homebrew/Nix distribution and localization were removed on purpose; do not reintroduce them.
+
 - After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client`. Do not edit generated client files directly.
-- Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server; `sdk` composes Client, Core, and Server.
-- Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, and related generated client surfaces when required.
-- This repository does not use Changesets. Do not add `.changeset` files; follow the existing release workflow instead.
-- The default branch in this repo is `v2`.
-- Default new branches and worktrees to `v2`, or `origin/v2` when the local `v2` ref is unavailable, and default pull requests to target `v2`. Use another base or target branch when the requester explicitly instructs it.
-- Local `main` ref may not exist; use `v2` or `origin/v2` for diffs.
+- Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server. The TUI talks to the server only through Client.
+- Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, `packages/tui` and related generated client surfaces when required.
+- The default branch is `main`. The `upstream` remote tracks anomalyco/opencode `v2`; see `docs/upstream.md` before pulling upstream changes.
+- Never add runtime calls to Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update endpoints). Provider integrations run only when the user configures them.
+- Do not rename `@opencode/*` packages or internal symbols for branding; it makes upstream merges expensive.
 
-## Live V2 TUI Testing
+## Running the TUI
 
-- Run `bun run dev:live` from a development worktree to test its TUI against the currently elected `opencode` background server and live sessions.
-- Pass a directory after the script when needed, for example `bun run dev:live /path/to/project`.
-- The script discovers the server with `opencode service status`, injects its private local credential from `opencode service get password`, and uses the `dev` TUI storage channel so tabs and other client-local state match the installed client.
-- Prefer `dev:live` over plain `bun run dev` for this workflow. An implicit managed-service connection may replace the live server when the worktree client version differs; explicit `--server` warns and continues without replacing it.
-
-## V2 TUI Stories
-
-- When a user asks for a TUI story, add a fixture-driven story under `packages/tui/src/feature-plugins/system/storybook` and register it in `index.tsx`.
-- Render the real production component rather than a visual copy. Keep submissions and other side effects local to the story so it is safe to explore repeatedly.
-- Expose the meaningful state dimensions through story keybindings and list them in `StoryFooter`; include a reset command when combinations can leave the fixture in a confusing state.
-- Run a specific story with `OPENCODE_STORY=<story-id> bun run dev:live` from the development worktree, and exercise narrow and wide terminal sizes when layout is relevant.
+- `./install.sh` builds the `ocl` binary and links it into `~/.local/bin`. `bun run build` rebuilds it; `bun run link` / `bun run unlink` manage the symlink.
+- `bun run dev` runs the CLI from source; `bun run dev:vite` runs the TUI with hot reload (see `packages/cli/dev/README.md`).
+- Global data lives under `~/.local/share/ocl` (config `~/.config/ocl`), separate from an installed upstream `opencode`. Project `.opencode/` directories and `opencode.json` files are still read.
 
 ## TUI Theme Tokens
 
@@ -37,7 +30,7 @@ Examples: `session-recovery`, `fix-scroll-state`, `regenerate-sdk`.
 
 Use conventional commit-style messages and PR titles: `type(scope): summary`.
 
-Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes are optional; use the affected package or area when helpful, e.g. `core`, `opencode`, `tui`, `app`, `desktop`, `sdk`, or `plugin`.
+Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes are optional; use the affected package or area when helpful, e.g. `core`, `server`, `tui`, `cli`, or `plugin`.
 
 Examples: `fix(tui): simplify thinking toggle styling`, `docs: update contributing guide`, `chore(sdk): regenerate types`.
 

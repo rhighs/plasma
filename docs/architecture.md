@@ -1,0 +1,41 @@
+# Architecture
+
+```
+┌──────────────┐   typed HTTP + SSE    ┌──────────────┐        ┌──────────────────────────────────────┐
+│ TUI          │ ────────────────────▶ │ server       │ ─────▶ │ core                                 │
+│ packages/tui │ ◀──────────────────── │ packages/    │        │ packages/core                        │
+│ (renderer +  │   events, snapshots   │ server       │        │ sessions · agents · tools · MCP ·    │
+│  controller) │                       │ (HttpApi)    │        │ permissions · providers · storage    │
+└──────┬───────┘                       └──────────────┘        └───────────────┬──────────────────────┘
+       │ packages/client (generated from packages/protocol)                    │ packages/ai (model transports)
+       ▼                                                                       ▼
+   TUI state store (client/src/solid)                               SQLite (~/.local/share/ocl/opencode.db)
+```
+
+`packages/cli` is a thin launcher. `ocl` finds or starts one local background server (the "service"), then runs the TUI against it over the client. `ocl serve` runs only the server; `ocl run` is a headless client.
+
+Dependency direction (enforced by import-boundary tests): `schema → core, protocol → server`; `client` depends only on `schema` and `protocol`; the TUI talks to the server only through `client`.
+
+## Ownership
+
+| Concern | Owner | Notes |
+|---|---|---|
+| Sessions | core `Session`, `SessionStore`, `SessionProjector` (global) | Durable prompt admission goes through `session_inbox`; the projector writes `session_message` rows. History reads cache decoded rows between steps (`session/history.ts`). |
+| Execution | core `SessionExecution` + `SessionRunCoordinator` (process-global, keyed by Session ID) | One busy period per Session; interrupt is acknowledged immediately and settles asynchronously; a user stop or a declined permission releases the execution claim, a shutdown keeps it for restart recovery. |
+| Model steps | core `SessionStep` / runner | One `llm.stream` per attempt. Streams carry an abort signal and fail after `OPENCODE_STREAM_IDLE_TIMEOUT_MS` (default 10 min) without data, which feeds the retry and continuation policy. |
+| Tasks (subagents, background shells) | core `Job` (process-global) + child Sessions | Subagent state is derived from the job and the child Session; parent interrupt cascades to foreground children. |
+| Permissions and questions | core `Permission`, `Form` (per location) | Server-owned pending state; the TUI renders it and re-fetches on reconnect. Waits never expire through inactivity; a server restart resumes the Session, which re-asks. |
+| MCP | core `Mcp` | stdio children run in their own process group and are killed when their owning scope closes. |
+| Providers and models | core `Provider`, `Model`, `ModelsDev` (per location) + `packages/ai` | Catalog from a bundled models.dev snapshot; network refresh is opt-in. |
+| Storage | core `Database` (global) | Bun SQLite in WAL mode; migrations in `core/src/database/migration`. Tool output larger than 50 KB / 2000 lines is truncated in context and stored under `tool-output/` for 7 days. |
+| Locations | core `LocationServiceMap` + `LocationActivity` | Per-directory service graphs; idle graphs are evicted after 60 minutes unless they own running Sessions. |
+
+"Per location" services are instantiated once per project directory; "global" services once per server process.
+
+## Session data flow
+
+1. The TUI posts a prompt → server `session.prompt` → core admits it into `session_inbox` and wakes execution.
+2. The coordinator starts a drain; the runner delivers inbox items, assembles instructions + history + tools, and streams one model step.
+3. Stream events are published on the bus; the projector turns them into `session_message` updates; the server's event feed forwards them to the TUI, which updates its store.
+4. Tool calls run inside the step; permission checks create pending requests that the TUI answers.
+5. When the context nears the model window, compaction writes a checkpoint; history reads start at the latest completed checkpoint while older rows stay in the database.

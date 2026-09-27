@@ -36,3 +36,6 @@ RELEASE_REVIEW.md
 logs/
 *.bun-build
 tsconfig.tsbuildinfo
+
+# Agent worktrees
+.claude/

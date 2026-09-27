@@ -1,129 +1,54 @@
-<p align="center">
-  <a href="https://opencode.ai">
-    <picture>
-      <source srcset="packages/console/app/src/asset/logo-ornate-dark.svg" media="(prefers-color-scheme: dark)">
-      <source srcset="packages/console/app/src/asset/logo-ornate-light.svg" media="(prefers-color-scheme: light)">
-      <img src="packages/console/app/src/asset/logo-ornate-light.svg" alt="OpenCode logo">
-    </picture>
-  </a>
-</p>
-<p align="center">The open source AI coding agent.</p>
-<p align="center">
-  <a href="https://opencode.ai/discord"><img alt="Discord" src="https://img.shields.io/discord/1391832426048651334?style=flat-square&label=discord" /></a>
-  <a href="https://www.npmjs.com/package/opencode-ai"><img alt="npm" src="https://img.shields.io/npm/v/opencode-ai?style=flat-square" /></a>
-  <a href="https://github.com/anomalyco/opencode/actions/workflows/publish.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/anomalyco/opencode/publish.yml?style=flat-square&branch=dev" /></a>
-</p>
+# ocl
 
-<p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh.md">简体中文</a> |
-  <a href="README.zht.md">繁體中文</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.it.md">Italiano</a> |
-  <a href="README.da.md">Dansk</a> |
-  <a href="README.ja.md">日本語</a> |
-  <a href="README.pl.md">Polski</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.bs.md">Bosanski</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.no.md">Norsk</a> |
-  <a href="README.br.md">Português (Brasil)</a> |
-  <a href="README.th.md">ไทย</a> |
-  <a href="README.tr.md">Türkçe</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.bn.md">বাংলা</a> |
-  <a href="README.gr.md">Ελληνικά</a> |
-  <a href="README.vi.md">Tiếng Việt</a>
-</p>
+A lean, TUI-first coding agent: the OpenCode v2 runtime, its local server, and its terminal UI — nothing else.
 
-[![OpenCode Terminal UI](packages/web/src/assets/lander/screenshot.png)](https://opencode.ai)
+It is an internal fork of [OpenCode v2](https://github.com/anomalyco/opencode). The desktop and web apps, hosted services, installers, auto-updater, localization and upstream repository automation are gone; the TUI is the product. See [docs/upstream.md](docs/upstream.md) for what was removed and how upstream changes are evaluated.
 
----
+## Install
 
-### Installation
+Requires [Bun](https://bun.sh) 1.4.2+ (the version is pinned in `package.json`).
 
-```bash
-# YOLO
-curl -fsSL https://opencode.ai/install | bash
-
-# Package managers
-npm i -g opencode-ai@latest        # or bun/pnpm/yarn
-scoop install opencode             # Windows
-choco install opencode             # Windows
-brew install anomalyco/tap/opencode # macOS and Linux (recommended, always up to date)
-brew install opencode              # macOS and Linux (official brew formula, updated less)
-sudo pacman -S opencode            # Arch Linux (Stable)
-paru -S opencode-bin               # Arch Linux (Latest from AUR)
-mise use -g opencode               # Any OS
-nix run nixpkgs#opencode           # or github:anomalyco/opencode for latest dev branch
+```sh
+git clone <this repo> ocl && cd ocl
+./install.sh
 ```
 
-> [!TIP]
-> Remove versions older than 0.1.x before installing.
+`install.sh` installs dependencies, builds the `ocl` binary for your machine, and links it to `~/.local/bin/ocl`. Rebuild after pulling with `bun run build`. Remove the link with `bun run unlink` (data stays in `~/.local/share/ocl`).
 
-### Desktop App (BETA)
+No account, hosted service or network access is needed beyond the model providers you configure. Nothing contacts Anomaly/OpenCode infrastructure: there are no update checks and no telemetry. OTLP export happens only if you set `OTEL_EXPORTER_OTLP_ENDPOINT`; the models.dev catalog is refreshed only if you set `OPENCODE_MODELS_FETCH=1` (a bundled snapshot is used otherwise).
 
-OpenCode is also available as a desktop application. Download directly from the [releases page](https://github.com/anomalyco/opencode/releases) or [opencode.ai/download](https://opencode.ai/download).
+## Run
 
-| Platform              | Download                           |
-| --------------------- | ---------------------------------- |
-| macOS (Apple Silicon) | `opencode-desktop-mac-arm64.dmg`   |
-| macOS (Intel)         | `opencode-desktop-mac-x64.dmg`     |
-| Windows               | `opencode-desktop-windows-x64.exe` |
-| Linux                 | `.deb`, `.rpm`, or `.AppImage`     |
-
-```bash
-# macOS (Homebrew)
-brew install --cask opencode-desktop
-# Windows (Scoop)
-scoop bucket add extras; scoop install extras/opencode-desktop
+```sh
+ocl                  # TUI in the current directory
+ocl path/to/project  # TUI in another directory
+ocl -c               # continue the last session
+ocl run "prompt"     # one headless run
+ocl serve            # API server only
 ```
 
-#### Installation Directory
+Configuration is compatible with OpenCode: project `opencode.json` / `.opencode/` directories work as before. Global config and data live under `~/.config/ocl` and `~/.local/share/ocl`, so an installed upstream `opencode` keeps its own database. To reuse an existing global OpenCode config, symlink it: `ln -s ~/.config/opencode ~/.config/ocl`.
 
-The install script respects the following priority order for the installation path:
+## Architecture
 
-1. `$OPENCODE_INSTALL_DIR` - Custom installation directory
-2. `$XDG_BIN_DIR` - XDG Base Directory Specification compliant path
-3. `$HOME/bin` - Standard user binary directory (if it exists or can be created)
-4. `$HOME/.opencode/bin` - Default fallback
-
-```bash
-# Examples
-OPENCODE_INSTALL_DIR=/usr/local/bin curl -fsSL https://opencode.ai/install | bash
-XDG_BIN_DIR=$HOME/.local/bin curl -fsSL https://opencode.ai/install | bash
+```
+TUI (packages/tui)  ──  client (packages/client)  ──HTTP/SSE──  server (packages/server)  ──  core (packages/core)
 ```
 
-### Agents
+The TUI is a client; the server owns sessions and runtime state; core holds sessions, agents, tools, permissions, MCP, providers and storage. See [docs/architecture.md](docs/architecture.md).
 
-OpenCode includes two built-in agents you can switch between with the `Tab` key.
+## Develop
 
-- **build** - Default, full-access agent for development work
-- **plan** - Read-only agent for analysis and code exploration
-  - Denies file edits by default
-  - Asks permission before running bash commands
-  - Ideal for exploring unfamiliar codebases or planning changes
+```sh
+bun install
+bun run dev              # CLI + TUI from source
+bun run dev:vite         # TUI with hot reload
+bun run check            # lint + typecheck
+cd packages/core && bun run test   # tests run per package, never from the root
+```
 
-Also included is a **general** subagent for complex searches and multistep tasks.
-This is used internally and can be invoked using `@general` in messages.
+Repository conventions for humans and agents are in [AGENTS.md](AGENTS.md). Benchmarks and their baselines are in [docs/benchmarks.md](docs/benchmarks.md); upstream issues mined for this fork and their status are in [docs/issues.md](docs/issues.md).
 
-Learn more about [agents](https://opencode.ai/docs/agents).
+## What was removed on purpose
 
-### Documentation
-
-For more info on how to configure OpenCode, [**head over to our docs**](https://opencode.ai/docs).
-
-### Contributing
-
-If you're interested in contributing to OpenCode, please read our [contributing docs](./CONTRIBUTING.md) before submitting a pull request.
-
-### Building on OpenCode
-
-If you are working on a project that's related to OpenCode and is using "opencode" as part of its name, for example "opencode-dashboard" or "opencode-mobile", please add a note to your README to clarify that it is not built by the OpenCode team and is not affiliated with us in any way.
-
----
-
-**Join our community** [Discord](https://discord.gg/opencode) | [X.com](https://x.com/opencode)
+Desktop (Electron) and web apps, the shared web UI, Console/Enterprise/Stats hosted products, the marketing site and Storybook, the embedding SDK and Cloudflare workerd runtime, the ACP editor protocol, npm/Homebrew/AUR/Nix/Docker/curl distribution and the auto-updater, translated READMEs, GitHub issue/PR bots, and the OpenCode Console provider. Details: [docs/upstream.md](docs/upstream.md).
