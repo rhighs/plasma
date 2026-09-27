@@ -82,6 +82,14 @@ describe("WebSocket", () => {
 
   test("constructor recording forwards handshake options", async () => {
     using directory = tempDirectory("http-recorder-websocket-constructor-")
+    // A missing cassette records only outside CI; this test exercises the recording path.
+    const ci = process.env.CI
+    delete process.env.CI
+    using _ = {
+      [Symbol.dispose]: () => {
+        if (ci !== undefined) process.env.CI = ci
+      },
+    }
     let received: unknown
     const recorder = HttpRecorder.layerWebSocketConstructor("websocket/constructor-options", {
       directory: directory.path,

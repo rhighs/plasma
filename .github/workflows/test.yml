@@ -29,12 +29,12 @@ jobs:
           git config --global user.email "ci@localhost"
           git config --global user.name "ci"
 
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install --yes ffmpeg
+      - name: Install ffmpeg and ripgrep
+        run: sudo apt-get update && sudo apt-get install --yes ffmpeg ripgrep
 
       - name: Run tests
         timeout-minutes: 25
-        run: GITHUB_ACTIONS=false bun turbo test --concurrency=2
+        run: GITHUB_ACTIONS=false bun turbo test --concurrency=2 --continue
 
       - name: Build and smoke-test the binary
         timeout-minutes: 10
