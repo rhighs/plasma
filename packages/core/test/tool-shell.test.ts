@@ -1433,6 +1433,46 @@ describe("ShellTool", () => {
     { timeout: 15_000 },
   )
 
+  it.live("kills the command when the call is interrupted before its job owns the process", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const shell = yield* Shell.Service
+            const reported = yield* Deferred.make<ID>()
+            const running = yield* executeTool(registry, {
+              ...call({ command: idleCommand }, "call-interrupted-handoff"),
+              progress: (update) =>
+                Deferred.succeed(reported, ID.make(String(update.shellID))).pipe(Effect.andThen(Effect.never)),
+            }).pipe(Effect.forkChild)
+            const id = yield* Deferred.await(reported)
+            const started = yield* shell.get(id)
+            expect(started.status).toBe("running")
+
+            yield* Fiber.interrupt(running)
+
+            expect(yield* shell.list()).toEqual([])
+            expect(yield* shell.get(id).pipe(Effect.flip)).toBeInstanceOf(Shell.NotFoundError)
+            const pid = started.pid
+            if (pid === undefined) throw new Error("shell did not report a pid")
+            const alive = () => {
+              try {
+                return process.kill(pid, 0)
+              } catch {
+                return false
+              }
+            }
+            yield* Effect.sleep("20 millis").pipe(Effect.repeat({ while: alive, times: 150 }))
+            expect(alive()).toBe(false)
+          }),
+        )
+      },
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
+    ),
+  )
+
   it.live("returns the shell id for a background command", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

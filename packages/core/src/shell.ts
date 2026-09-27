@@ -293,7 +293,7 @@ const layer = () =>
         // the managing fiber keeps its scope open until the command terminates (it awaits `done` at the
         // end). `create` returns once `ready` resolves with the registered command.
         const ready = Deferred.makeUnsafe<Active, AppProcess.AppProcessError>()
-        runFork(
+        const manager = runFork(
           Effect.scoped(
             Effect.gen(function* () {
               const handle = yield* environment.spawner
@@ -430,7 +430,10 @@ const layer = () =>
           ).pipe(Effect.catchTag("AppProcessError", (error) => Deferred.fail(ready, error))),
         )
 
-        const command = yield* Deferred.await(ready)
+        // Until the caller receives the ID nothing else can stop the process, so a cancelled create kills it.
+        const command = yield* Deferred.await(ready).pipe(
+          Effect.onInterrupt(() => Fiber.interrupt(manager).pipe(Effect.andThen(removeCommand(id)))),
+        )
         return command.info
       })
 

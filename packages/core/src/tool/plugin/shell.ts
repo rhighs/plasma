@@ -213,7 +213,10 @@ export const Plugin = {
                     finalTimeout = yield* prepare(invocation, context)
                   }),
               )
-              yield* context.progress({ shellID: info.id })
+              // Until the job below starts, only this call knows the process exists.
+              yield* context
+                .progress({ shellID: info.id })
+                .pipe(Effect.onInterrupt(() => shell.remove(info.id).pipe(Effect.ignore)))
 
               const settled = yield* Deferred.make<Output>()
               const run = Effect.gen(function* () {
