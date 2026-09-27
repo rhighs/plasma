@@ -1,7 +1,7 @@
 export * as Git from "./git.js"
 
 import path from "path"
-import { Context, Duration, Effect, Layer, Schema } from "effect"
+import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { AbsolutePath, RelativePath } from "./schema.js"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -543,10 +543,35 @@ const layer = Layer.effect(
           input.repository,
           Effect.gen(function* () {
             yield* Effect.forEach(input.scopes, (scope) => refresh({ ...input, scope }), { discard: true })
-            return yield* writeTree(input.repository)
+            const tree = yield* writeTree(input.repository)
+            yield* freshen(input.repository, tree)
+            return tree
           }),
         ),
     )
+
+    // write-tree reuses a root still valid in the index cache without rewriting it, so Git never freshens its mtime
+    // and prune expires that capture once the index moves on. Freshen it as Git freshens a rewritten object (the loose
+    // file, else the local pack holding it); prune then keeps everything under it as reachable from a recent object.
+    // A root found only through alternates belongs to the project repository and is left alone. Failures are ignored:
+    // maintenance may repack concurrently, and it never expires objects the index still references.
+    const freshen = Effect.fnUntraced(function* (repository: Repository, tree: TreeID) {
+      const objects = path.join(repository.commonDirectory, "objects")
+      const now = new Date()
+      const loose = yield* fs.utimes(path.join(objects, tree.slice(0, 2), tree.slice(2)), now, now).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      )
+      if (loose) return
+      const packs = path.join(objects, "pack")
+      const oid = Buffer.from(tree, "hex")
+      const index = yield* Effect.findFirst(
+        (yield* fs.readDirectory(packs)).filter((file) => file.endsWith(".idx")),
+        (file) => Effect.tryPromise(() => packed(path.join(packs, file), oid)),
+      )
+      if (Option.isNone(index)) return
+      yield* fs.utimes(path.join(packs, index.value.slice(0, -".idx".length) + ".pack"), now, now)
+    }, Effect.ignore())
 
     const treeFiles = Effect.fn("Git.tree.files")(function* (input: {
       repository: Repository
@@ -834,4 +859,18 @@ function resolvePath(cwd: string, value: string) {
   const normalized = FSUtil.windowsPath(trimmed)
   if (path.isAbsolute(normalized)) return path.normalize(normalized)
   return path.resolve(cwd, normalized)
+}
+
+/** Whether a version 2 pack index lists `oid`: an 8-byte header, a 256-entry cumulative fanout, then sorted names. */
+async function packed(idx: string, oid: Buffer) {
+  const file = Bun.file(idx)
+  const fanout = Buffer.from(await file.slice(8, 8 + 256 * 4).arrayBuffer())
+  const first = oid[0]!
+  const start = first === 0 ? 0 : fanout.readUInt32BE((first - 1) * 4)
+  const end = fanout.readUInt32BE(first * 4)
+  const offset = 8 + 256 * 4
+  const names = Buffer.from(await file.slice(offset + start * oid.length, offset + end * oid.length).arrayBuffer())
+  return Array.from({ length: end - start }, (_, i) => names.subarray(i * oid.length, (i + 1) * oid.length)).some(
+    (name) => name.equals(oid),
+  )
 }

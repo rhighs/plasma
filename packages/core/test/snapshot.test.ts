@@ -235,6 +235,57 @@ describe("Snapshot", () => {
     { timeout: 15_000 },
   )
 
+  for (const packed of [false, true])
+    testEffect(Layer.empty).live(
+      `maintenance keeps a ${packed ? "packed" : "loose"} snapshot recaptured unchanged after it aged`,
+      () =>
+        Effect.acquireUseRelease(
+          Effect.promise(() => tmpdir()),
+          (tmp) =>
+            Effect.gen(function* () {
+              const project = path.join(tmp.path, "project")
+              const file = path.join(project, "a.txt")
+              yield* Effect.promise(async () => {
+                await fs.mkdir(project)
+                await fs.writeFile(file, "a0\n")
+                await initGit(project, true)
+              })
+
+              yield* Effect.gen(function* () {
+                const snapshot = yield* Snapshot.Service
+                yield* Effect.promise(() => fs.writeFile(file, "a1\n"))
+                const old = yield* snapshot.capture()
+                const repository = yield* Effect.promise(() => snapshotRepository(tmp.path))
+                const git = (...args: string[]) => $`git --git-dir ${repository} ${args}`.quiet()
+                // The project sat unchanged past retention, possibly after gc packed the index's objects.
+                yield* Effect.promise(async () => {
+                  if (packed) await git("repack", "-d", "-l", "-q")
+                  const objects = await listFiles(path.join(repository, "objects"))
+                  await Promise.all(objects.map((object) => age(path.join(repository, "objects", object))))
+                })
+                const reused = yield* snapshot.capture()
+                if (!old || !reused) throw new Error("capture failed")
+                expect(reused).toBe(old)
+                yield* Effect.promise(() => fs.writeFile(file, "a2\n"))
+                expect(yield* snapshot.capture()).toBeDefined()
+                // A second pack past gc.autoPackLimit makes maintenance repack everything and expire old packed objects.
+                if (packed)
+                  yield* Effect.promise(async () => {
+                    await git("repack", "-d", "-l", "-q")
+                    await git("config", "gc.autoPackLimit", "1")
+                  })
+                yield* Effect.promise(() => fs.writeFile(path.join(repository, "opencode-maintenance"), "0"))
+                yield* snapshot.maintain()
+
+                yield* snapshot.restore({ files: new Map([[RelativePath.make("a.txt"), reused]]) })
+                expect(yield* read(file)).toBe("a1\n")
+              }).pipe(Effect.provide(snapshotLayer(tmp.path, project)))
+            }),
+          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+        ),
+      { timeout: 15_000 },
+    )
+
   testEffect(Layer.empty).live("reports a pruned snapshot as unavailable without changing any file", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),
