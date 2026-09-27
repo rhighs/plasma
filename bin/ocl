@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+if [ ! -x "$root/packages/cli/dist/ocl" ]; then
+  echo "ocl is not built yet; run $root/install.sh" >&2
+  exit 1
+fi
+exec "$root/packages/cli/dist/ocl" "$@"

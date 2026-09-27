@@ -6,8 +6,7 @@
   "license": "MIT",
   "scripts": {
     "test": "bun test --only-failures",
-    "typecheck": "tsgo --noEmit",
-    "build": "tsc -p tsconfig.build.json"
+    "typecheck": "tsgo --noEmit"
   },
   "exports": {
     ".": "./src/promise/index.ts",

@@ -6,7 +6,7 @@ import { roots } from "./global-roots.js"
 import { Flock } from "./flock.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 
-const app = "opencode"
+const app = "ocl"
 const { data, cache, config, state, tmp } = roots(app)
 
 const paths = {
