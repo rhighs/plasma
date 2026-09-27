@@ -1,0 +1,48 @@
+name: release
+
+# Optional: builds ocl for the two supported targets and attaches them to a GitHub release.
+# The repository itself is the primary distribution (./install.sh); this only exists for
+# machines without a checkout.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+          - target: linux-x64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: ./.github/actions/setup-bun
+      - name: Build
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then export OPENCODE_VERSION="${GITHUB_REF_NAME#v}"; fi
+          bun run --cwd packages/cli build --target=${{ matrix.target }}
+          tar -czf ocl-${{ matrix.target }}.tar.gz -C packages/cli/dist/${{ matrix.target }}/bin ocl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ocl-${{ matrix.target }}
+          path: ocl-${{ matrix.target }}.tar.gz
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" ocl-*.tar.gz --repo "${{ github.repository }}" --generate-notes
