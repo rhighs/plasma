@@ -268,10 +268,10 @@ describe("Snapshot", () => {
                 ]),
               })
               .pipe(Effect.flip)
-            expect(restore).toMatchObject({ operation: "restore", unavailable: true })
-            expect(restore.message).toContain("No files were changed")
             expect(yield* read(path.join(project, "a.txt"))).toBe("a3\n")
             expect(yield* read(path.join(project, "b.txt"))).toBe("b3\n")
+            expect(restore).toMatchObject({ operation: "restore", unavailable: true })
+            expect(restore.message).toContain("No files were changed")
 
             expect(yield* snapshot.diff({ from: pruned, to: kept }).pipe(Effect.flip)).toMatchObject({
               operation: "diff",
