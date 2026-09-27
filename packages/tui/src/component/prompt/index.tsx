@@ -140,7 +140,7 @@ export function PromptInterruptStatus(props: {
     <text fg={props.armed ? armedColor() : props.text} wrapMode="none" truncate flexShrink={1}>
       esc{" "}
       <span style={{ fg: props.armed ? armedColor() : props.subdued }}>
-        {props.armed ? "again to interrupt" : "interrupt"}
+        {props.armed ? "interrupting" : "interrupt"}
       </span>
     </text>
   )
@@ -506,27 +506,17 @@ export function Prompt(props: PromptProps) {
         enabled: status() === "running",
         run: () => {
           if (auto()?.visible) return
-          if (!input.focused) return
           // TODO: this should be its own command
           if (store.mode === "shell") {
             setStore("mode", "normal")
             return
           }
           if (!props.sessionID) return
-
+          // One press interrupts; repeated presses resend the idempotent request.
           setStore("interrupt", store.interrupt + 1)
-
-          setTimeout(() => {
-            setStore("interrupt", 0)
-          }, 5000)
-
-          if (store.interrupt >= 2) {
-            void client.api.session.interrupt({
-              sessionID: props.sessionID,
-              resume: true,
-            })
-            setStore("interrupt", 0)
-          }
+          client.api.session
+            .interrupt({ sessionID: props.sessionID, resume: true })
+            .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
           dialog.clear()
         },
       },
@@ -1580,6 +1570,9 @@ export function Prompt(props: PromptProps) {
   )
   createEffect(() => {
     if (agentLabel()) revealedPromptMetadata.add(local)
+  })
+  createEffect(() => {
+    if (status() !== "running") setStore("interrupt", 0)
   })
   const borderHighlight = createMemo(() => tint(theme.border.base, highlight(), agentMetaAlpha()))
   const footerInput = () => ({
