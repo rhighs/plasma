@@ -102,20 +102,19 @@ test("one Esc interrupts a running session with resume disabled even when the pr
 test("Esc in a running subagent view interrupts that subagent before leaving it", async () => {
   await using view = await renderSession(child.id, [child.id])
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("Subagents"))
-  await setup.waitFor(() => view.messages.includes(child.id))
+  await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+  await setup.waitFor(() => view.messages.includes(child.id), { maxPasses: 100 })
 
   setup.mockInput.pressEscape()
-  await setup.waitFor(() => view.interrupts.length === 1)
+  await setup.waitFor(() => view.interrupts.length === 1, { maxPasses: 100 })
   expect(view.interrupts).toEqual([{ sessionID: child.id, resume: "false" }])
   await setup.renderOnce()
   expect(view.messages).not.toContain(parent.id)
 
   // Once the subagent is idle, Esc returns to the parent session as before.
   view.idle(child.id)
-  await setup.renderOnce()
-  await Bun.sleep(50)
+  await setup.waitForFrame((frame) => !frame.includes("Running"), { maxPasses: 100 })
   setup.mockInput.pressEscape()
-  await setup.waitFor(() => view.messages.includes(parent.id))
+  await setup.waitFor(() => view.messages.includes(parent.id), { maxPasses: 100 })
   expect(view.interrupts).toHaveLength(1)
 })
