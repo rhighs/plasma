@@ -273,6 +273,26 @@ describe("Permission", () => {
     }),
   )
 
+  it.effect("keeps a configured targeted ask above saved approvals", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "shell", resource: "*", effect: "ask" },
+        { action: "shell", resource: "ssh *", effect: "ask" },
+      ])
+      const saved = yield* PermissionSaved.Service
+      yield* saved.add({ projectID: Project.ID.global, action: "shell", resources: ["ssh *", "git status *"] })
+      const service = yield* Permission.Service
+
+      expect(yield* service.ask(assertion({ action: "shell", resources: ["git status"] }))).toMatchObject({
+        effect: "allow",
+      })
+      const ssh = yield* service.ask(assertion({ action: "shell", resources: ["ssh host"], save: ["ssh *"] }))
+      expect(ssh.effect).toBe("ask")
+      expect((yield* service.get(ssh.id))?.save).toBeUndefined()
+    }),
+  )
+
   it.effect("resolves an asked permission once", () =>
     Effect.gen(function* () {
       yield* setup()

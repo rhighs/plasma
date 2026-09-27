@@ -179,7 +179,15 @@ const layer = Layer.effect(
       const rules = yield* configured(input.sessionID, input.agent)
       if (denied(input, rules)) return { effect: "deny" as const, rules }
       const all = [...rules, ...(yield* savedRules())]
-      const effects = input.resources.map((resource) => evaluate(input.action, resource, all).effect)
+      // Saved "always" approvals only refine a blanket ask. An ask configured for a specific resource
+      // pattern is an approval boundary that a stored approval must not silently lift.
+      const targeted = input.resources.filter((resource) => {
+        const rule = evaluate(input.action, resource, rules)
+        return rule.effect === "ask" && rule.resource !== "*"
+      })
+      const effects = input.resources.map((resource) =>
+        targeted.includes(resource) ? "ask" : evaluate(input.action, resource, all).effect,
+      )
       const effect: Permission.Effect = effects.includes("ask") ? "ask" : "allow"
       const event = yield* hooks.trigger("permission", "evaluate", {
         sessionID: input.sessionID,
@@ -190,19 +198,20 @@ const layer = Layer.effect(
         source: input.source,
         effect,
       })
-      return { effect: event.effect, message: event.message, rules: all }
+      return { effect: event.effect, message: event.message, rules: all, savable: targeted.length === 0 }
     })
 
-    function request(input: AssertInput, message?: string): Request {
+    function request(input: AssertInput, result: { readonly message?: string; readonly savable?: boolean }): Request {
       return {
         id: input.id ?? ID.create(),
         sessionID: input.sessionID,
         action: input.action,
         resources: input.resources,
-        save: input.save,
+        // Without save patterns clients do not offer "always", which could not lift a targeted ask.
+        save: result.savable ? input.save : undefined,
         metadata: input.metadata,
         source: input.source,
-        message,
+        message: result.message,
       }
     }
 
@@ -228,7 +237,7 @@ const layer = Layer.effect(
     const ask = Effect.fn("Permission.ask")(function* (input: AssertInput) {
       if (closed) return { id: input.id ?? ID.create(), effect: "deny" as const }
       const result = yield* evaluateInput(input)
-      const value = request(input, result.message)
+      const value = request(input, result)
       if (result.effect === "ask") yield* create(value, input.agent)
       return { id: value.id, effect: result.effect }
     })
@@ -248,7 +257,7 @@ const layer = Layer.effect(
               })
             }
             if (result.effect === "allow") return
-            const item = yield* create(request(input, result.message), input.agent)
+            const item = yield* create(request(input, result), input.agent)
             return yield* restore(Deferred.await(item.deferred)).pipe(
               // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
               // must not convert a user's decline into model-facing tool output. The decline
