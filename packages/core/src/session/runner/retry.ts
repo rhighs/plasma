@@ -4,7 +4,7 @@ import { AIError, isRetryable } from "@opencode/ai"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { SessionError } from "@opencode/schema/session-error"
-import { Clock, Duration, Effect, Pull, Schedule } from "effect"
+import { Clock, Deferred, Duration, Effect, Pull, Schedule } from "effect"
 import { Bus } from "../../bus.js"
 import type { PluginHooks } from "../../plugin/hooks.js"
 import { SessionEvent } from "../event.js"
@@ -83,6 +83,17 @@ export const policy = (sessionID: SessionSchema.ID) =>
       })
   })
 
+// Steps waiting out a retry backoff, by Session. Like execution itself this is process-local, so a skip
+// reaches only a Step running in this process. The runner creates a retry per Step, hence module scope.
+const waiting = new Map<string, Deferred.Deferred<void>>()
+
+/** Ends a Session's pending retry backoff now. False when no Step of that Session is waiting. */
+export const skip = (sessionID: SessionSchema.ID) =>
+  Effect.suspend(() => {
+    const pending = waiting.get(sessionID)
+    return pending ? Deferred.succeed(pending, undefined) : Effect.succeed(false)
+  })
+
 export const make = (bus: Bus.Interface, sessionID: SessionSchema.ID) =>
   Effect.gen(function* () {
     const decide = yield* policy(sessionID)
@@ -91,17 +102,26 @@ export const make = (bus: Bus.Interface, sessionID: SessionSchema.ID) =>
       readonly assistantMessageID: SessionMessage.ID
       readonly error: SessionError.Error
     }) =>
-      Effect.gen(function* () {
-        const scheduled = yield* Clock.currentTimeMillis
-        yield* bus.publish(SessionEvent.RetryScheduled, {
-          sessionID,
-          assistantMessageID: input.assistantMessageID,
-          attempt: input.decision.attempt,
-          at: scheduled + input.decision.delay,
-          error: input.error,
-        })
-        const remaining = Math.max(0, scheduled + input.decision.delay - (yield* Clock.currentTimeMillis))
-        yield* Effect.sleep(Duration.millis(remaining))
-      })
+      Effect.acquireUseRelease(
+        // Registered before the schedule is published, so a skip sent on seeing it always lands.
+        Deferred.make<void>().pipe(Effect.tap((skipped) => Effect.sync(() => waiting.set(sessionID, skipped)))),
+        (skipped) =>
+          Effect.gen(function* () {
+            const scheduled = yield* Clock.currentTimeMillis
+            yield* bus.publish(SessionEvent.RetryScheduled, {
+              sessionID,
+              assistantMessageID: input.assistantMessageID,
+              attempt: input.decision.attempt,
+              at: scheduled + input.decision.delay,
+              error: input.error,
+            })
+            const remaining = Math.max(0, scheduled + input.decision.delay - (yield* Clock.currentTimeMillis))
+            yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(skipped))
+          }),
+        (skipped) =>
+          Effect.sync(() => {
+            if (waiting.get(sessionID) === skipped) waiting.delete(sessionID)
+          }),
+      )
     return { decide, wait }
   })

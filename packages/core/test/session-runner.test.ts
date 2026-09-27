@@ -5620,6 +5620,27 @@ describe("SessionRunnerLLM", () => {
     expect(events).not.toContain("session.synthetic.1")
   })
 
+  scenario("retries now when the user skips a pending retry backoff", function* (s) {
+    yield* s.admit("Skip retry backoff")
+    yield* s.llm.push(Stream.fail(rateLimited(600_000)))
+    yield* s.llm.push(TestLLM.text("Recovered", "retry-now-success"))
+
+    expect(yield* s.session.retry(sessionID)).toBe(false)
+    const scheduled = yield* subscribeRetries(s)
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* Queue.take(scheduled)
+    expect(s.requests).toHaveLength(1)
+    expect(yield* s.session.retry(sessionID)).toBe(true)
+    yield* Fiber.join(run)
+
+    expect(s.requests).toHaveLength(2)
+    expect(yield* s.session.retry(sessionID)).toBe(false)
+    expect(yield* s.context).toMatchObject([
+      { type: "user" },
+      Expected.assistant({ finish: "stop" }, [Expected.text("Recovered")]),
+    ])
+  })
+
   scenario("immediately rebuilds once after explicit continuation rejection", function* (s) {
     yield* s.llm.push(Stream.fail(continuationRejected("retry-full")))
     yield* s.llm.push(TestLLM.text("Recovered", "continuation-recovery"))
