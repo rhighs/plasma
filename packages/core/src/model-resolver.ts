@@ -122,8 +122,10 @@ export interface Resolved {
   readonly compaction?: Provider.Compaction
   /** Provider transport policy; omitted means HTTP. */
   readonly transport?: Provider.Transport
-  /** Milliseconds without streamed data before a WebSocket exchange fails. */
+  /** Milliseconds without streamed data before a model stream fails, on every transport. */
   readonly chunkTimeout?: number
+  /** Milliseconds one physical model request may take in total; `false` or omitted means unbounded. */
+  readonly timeout?: number | false
 }
 
 export interface Interface {
@@ -391,6 +393,7 @@ export const layer = Layer.effect(
         compaction: runtimeInfo.settings?.compaction,
         transport: provider?.settings?.transport,
         chunkTimeout: provider?.settings?.chunkTimeout,
+        timeout: provider?.settings?.timeout,
       }
     })
     return Service.of({

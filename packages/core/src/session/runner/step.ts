@@ -117,22 +117,31 @@ export const make = Effect.gen(function* () {
     // A local execution starts only after its Tool.Called publication completes.
     let overflowFailure: ProviderErrorEvent | undefined
     // Read to the end, not just the finish event, so the next request can reuse this response.
+    // A provider's chunkTimeout replaces the default idle bound; its timeout caps the whole attempt like the AI SDK signal.
+    const idle =
+      input.model.chunkTimeout !== undefined && input.model.chunkTimeout > 0
+        ? input.model.chunkTimeout
+        : streamIdleTimeout
+    const deadline =
+      typeof input.model.timeout === "number" && input.model.timeout > 0 ? input.model.timeout : undefined
     const providerStream = llm.stream(input.prepared.request, input.prepared.options).pipe(
       // A dead connection must fail the step (retryable) instead of leaving the session running forever.
       Stream.timeoutOrElse({
-        duration: streamIdleTimeout,
-        orElse: () =>
-          Stream.fail(
-            new AIError({
-              reason: new TransportError({
-                message: `Model stream produced no data for ${streamIdleTimeout / 1000}s`,
-                transport: "http",
-                operation: "read",
-                phase: "receive",
-              }),
-            }),
-          ),
+        duration: idle,
+        orElse: () => Stream.fail(streamTimeout(`Model stream produced no data for ${idle / 1000}s`)),
       }),
+      (stream) =>
+        deadline === undefined
+          ? stream
+          : stream.pipe(
+              Stream.interruptWhen(
+                Effect.sleep(deadline).pipe(
+                  Effect.andThen(
+                    Effect.fail(streamTimeout(`Model request exceeded the provider timeout of ${deadline / 1000}s`)),
+                  ),
+                ),
+              ),
+            ),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           if (overflowFailure || publisher.hasProviderError()) return
@@ -328,6 +337,9 @@ export const make = Effect.gen(function* () {
 
   return { attempt }
 })
+
+const streamTimeout = (message: string) =>
+  new AIError({ reason: new TransportError({ message, transport: "http", operation: "read", phase: "receive" }) })
 
 const isInterruptedStream = (failure: AIError) => {
   if (failure.reason._tag === "InvalidProviderOutput") return failure.reason.classification === "incomplete-stream"

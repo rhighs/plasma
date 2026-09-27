@@ -106,6 +106,29 @@ describe("ConfigProviderPlugin.Plugin", () => {
     }),
   )
 
+  it.effect("carries the provider chunkTimeout and timeout onto resolved native models", () =>
+    Effect.gen(function* () {
+      yield* addPlugin([
+        new Document({
+          type: "document",
+          info: decode({
+            providers: {
+              custom: {
+                package: "@opencode/ai/providers/openai-compatible",
+                settings: { baseURL: "http://127.0.0.1:9/v1", apiKey: "key", timeout: 60_000, chunkTimeout: 15_000 },
+                models: { chat: {} },
+              },
+            },
+          }),
+        }),
+      ])
+      const resolved = yield* ModelResolver.Service.use((resolver) =>
+        resolver.resolve(Model.Ref.make({ providerID: Provider.ID.make("custom"), id: Model.ID.make("chat") })),
+      ).pipe(Effect.provide(ModelResolver.layer))
+      expect(resolved).toMatchObject({ chunkTimeout: 15_000, timeout: 60_000 })
+    }),
+  )
+
   for (const builtin of [
     { id: "openai", model: "gpt-5.6-sol", package: "@opencode/ai/providers/openai/responses", plugin: OpenAIPlugin },
     { id: "xai", model: "grok-4.6", package: "@opencode/ai/providers/xai", plugin: XAIPlugin },
