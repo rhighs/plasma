@@ -28,9 +28,13 @@ export function failedMessageDecode(error: Session.MessageDecodeError) {
   )
 }
 
-/** Snapshot repositories are host state clients cannot repair, so surface only a log reference. */
+/**
+ * Snapshot repositories are host state clients cannot repair, so surface only a log reference. A snapshot
+ * pruned by retention is an expected outcome whose message tells the user what happened.
+ */
 export function failedSnapshot(operation: string, sessionID: Session.ID) {
   return (error: Snapshot.Error) => {
+    if (error.unavailable) return Effect.fail(new UnknownError({ message: error.message }))
     const ref = `err_${crypto.randomUUID().slice(0, 8)}`
     return Effect.logError(`failed to ${operation}`, { cause: error }).pipe(
       Effect.annotateLogs({ ref, sessionID }),
