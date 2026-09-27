@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type { PermissionRequest } from "@opencode/client"
-import type { TextareaRenderable } from "@opentui/core"
+import { DiffRenderable, type Renderable, type TextareaRenderable } from "@opentui/core"
 import { testRender, type JSX } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { createSignal, onMount } from "solid-js"
@@ -314,6 +314,35 @@ test("permission rejection text keeps its draft and regains focus when its scope
     panes.app.mockInput.pressEnter()
     await panes.app.waitFor(() => panes.replies.length === 1)
     expect(panes.replies).toEqual([{ decision: "reject", message: "choose another command" }])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("a large new-file diff in a permission prompt mounts only the chunks near its viewport", async () => {
+  await using tmp = await tmpdir()
+  const added = Array.from({ length: 5_000 }, (_, index) => `+line ${index}`)
+  const patch = `--- /dev/null\n+++ b/big.ts\n@@ -0,0 +1,5000 @@\n${added.join("\n")}\n`
+  const panes = await mountPanes(tmp.path, () => (
+    <PermissionPrompt
+      request={{
+        id: "per_big",
+        sessionID: "ses_scoped",
+        action: "edit",
+        resources: ["big.ts"],
+        metadata: { files: [{ patch }] },
+      }}
+    />
+  ))
+  const mounted = () => {
+    const find = (node: Renderable): DiffRenderable[] =>
+      node instanceof DiffRenderable ? [node] : node.getChildren().flatMap(find)
+    return find(panes.app.renderer.root).reduce((total, node) => total + node.diff.split("\n").length, 0)
+  }
+  try {
+    await panes.app.waitForFrame((frame) => frame.includes("line 0"))
+    expect(mounted()).toBeGreaterThan(0)
+    expect(mounted()).toBeLessThan(1_000)
   } finally {
     panes.app.renderer.destroy()
   }

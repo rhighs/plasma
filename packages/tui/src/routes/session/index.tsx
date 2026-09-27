@@ -68,6 +68,7 @@ import { DialogFork } from "./dialog-fork"
 import { DialogTimeline } from "./dialog-timeline"
 import { Composer } from "./composer"
 import { filetype } from "../../util/filetype"
+import { truncatePatch } from "../../util/diff"
 import { errorMessage } from "../../util/error"
 import { useToast } from "../../ui/toast"
 import stripAnsi from "strip-ansi"
@@ -3089,6 +3090,20 @@ function ShellDisplay(props: {
   )
 }
 
+// Inline tool previews mount every line they show; a generated file or whole-file rewrite would stall the transcript.
+const INLINE_PREVIEW_LINES = 200
+
+function PreviewLimit(props: { hidden: number; expanded: boolean; onToggle: () => void }) {
+  const theme = useTheme()
+  return (
+    <Show when={props.hidden > 0}>
+      <text fg={theme.text.action.secondary.base} onMouseUp={props.onToggle}>
+        {props.expanded ? "Show fewer lines" : `… ${Locale.number(props.hidden)} more lines, click to show all`}
+      </text>
+    </Show>
+  )
+}
+
 function Write(props: ToolProps) {
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
@@ -3096,6 +3111,8 @@ function Write(props: ToolProps) {
   const code = createMemo(() => {
     return stringValue(props.input.content) ?? ""
   })
+  const [expanded, setExpanded] = createSignal(false)
+  const lines = createMemo(() => code().split("\n"))
 
   return (
     <Switch>
@@ -3110,9 +3127,14 @@ function Write(props: ToolProps) {
               fg={theme.text.base}
               filetype={filetype(stringValue(props.input.path))}
               syntaxStyle={syntax()}
-              content={code()}
+              content={expanded() ? code() : lines().slice(0, INLINE_PREVIEW_LINES).join("\n")}
             />
           </line_number>
+          <PreviewLimit
+            hidden={lines().length - INLINE_PREVIEW_LINES}
+            expanded={expanded()}
+            onToggle={() => setExpanded((value) => !value)}
+          />
           <Diagnostics diagnostics={props.metadata.diagnostics} filePath={stringValue(props.input.path) ?? ""} />
         </BlockTool>
       </Match>
@@ -3387,6 +3409,8 @@ function Edit(props: ToolProps) {
 
   const file = createMemo(() => parseApplyPatchFiles(props.metadata.files)[0])
   const path = createMemo(() => file()?.relativePath ?? stringValue(props.input.path))
+  const [expanded, setExpanded] = createSignal(false)
+  const limited = createMemo(() => truncatePatch(file()?.patch ?? "", INLINE_PREVIEW_LINES))
 
   return (
     <Switch>
@@ -3395,7 +3419,7 @@ function Edit(props: ToolProps) {
           <BlockTool path={{ label: "← Edit", value: pathFormatter.format(path()) }} part={props.part}>
             <box paddingLeft={1}>
               <PatchDiff
-                diff={item().patch}
+                diff={expanded() ? item().patch : limited().patch}
                 hunkFg={theme.diff.text.hunkHeader}
                 view={view()}
                 filetype={filetype(path())}
@@ -3415,6 +3439,11 @@ function Edit(props: ToolProps) {
                 removedLineNumberBg={theme.diff.lineNumber.background.removed}
               />
             </box>
+            <PreviewLimit
+              hidden={limited().hidden}
+              expanded={expanded()}
+              onToggle={() => setExpanded((value) => !value)}
+            />
             <Diagnostics diagnostics={props.metadata.diagnostics} filePath={stringValue(props.input.path) ?? ""} />
           </BlockTool>
         )}
@@ -3441,6 +3470,10 @@ function ApplyPatch(props: ToolProps) {
   const { currentSyntax: syntax } = useThemes()
   const pathFormatter = usePathFormatter()
   const files = createMemo(() => parseApplyPatchFiles(props.metadata.files))
+  const [expanded, setExpanded] = createStore<Record<string, boolean>>({})
+  const limited = createMemo(
+    () => new Map(files().map((file) => [file.relativePath, truncatePatch(file.patch, INLINE_PREVIEW_LINES)])),
+  )
   const targets = createMemo(() => {
     const patch = stringValue(props.input.patchText)
     if (!patch) return []
@@ -3485,7 +3518,7 @@ function ApplyPatch(props: ToolProps) {
                 >
                   <box paddingLeft={1}>
                     <PatchDiff
-                      diff={file.patch}
+                      diff={expanded[file.relativePath] ? file.patch : (limited().get(file.relativePath)?.patch ?? "")}
                       hunkFg={theme.diff.text.hunkHeader}
                       view={view()}
                       filetype={filetype(file.relativePath)}
@@ -3505,6 +3538,11 @@ function ApplyPatch(props: ToolProps) {
                       removedLineNumberBg={theme.diff.lineNumber.background.removed}
                     />
                   </box>
+                  <PreviewLimit
+                    hidden={limited().get(file.relativePath)?.hidden ?? 0}
+                    expanded={expanded[file.relativePath] ?? false}
+                    onToggle={() => setExpanded(file.relativePath, (value) => !value)}
+                  />
                 </Show>
               </BlockTool>
             )}

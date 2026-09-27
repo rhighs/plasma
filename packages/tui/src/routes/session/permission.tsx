@@ -1,7 +1,7 @@
 import { createStore } from "solid-js/store"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
-import type { TextareaRenderable } from "@opentui/core"
+import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { useTheme, useThemes } from "../../context/theme"
 import type { PermissionReply, PermissionRequest } from "@opencode/client"
 import { SplitBorder } from "../../ui/border"
@@ -39,11 +39,13 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
 
   const ft = createMemo(() => filetype(filepath()))
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
+  let scroll: ScrollBoxRenderable | undefined
 
   return (
     <box flexDirection="column" gap={1}>
       <Show when={diff()}>
         <scrollbox
+          ref={(value: ScrollBoxRenderable) => (scroll = value)}
           height="100%"
           scrollAcceleration={scrollAcceleration()}
           verticalScrollbarOptions={{
@@ -55,6 +57,7 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
         >
           <PatchDiff
             diff={diff()}
+            scroll={() => scroll}
             hunkFg={theme.diff.text.hunkHeader}
             view={view()}
             filetype={ft()}

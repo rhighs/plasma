@@ -37,6 +37,47 @@ export function splitAddedPatch(patch: string, size: number): AddedPatchChunk[] 
   })
 }
 
+/**
+ * Keeps whole hunks while they fit in `maxLines` body lines and cuts the hunk that crosses the limit, rewriting its
+ * header counts so the result stays a valid patch. `hidden` counts the body lines left out.
+ */
+export function truncatePatch(patch: string, maxLines: number) {
+  const lines = patch.replace(/\n$/, "").split("\n")
+  const first = lines.findIndex((line) => HUNK_HEADER.test(line))
+  const body = lines.filter((line, index) => index > first && !HUNK_HEADER.test(line) && !line.startsWith("\\"))
+  if (first === -1 || body.length <= maxLines) return { patch, hidden: 0 }
+  const kept = lines.slice(0, first)
+  const hunk = { index: 0, old: 0, new: 0 }
+  let used = 0
+  for (const line of lines.slice(first)) {
+    if (HUNK_HEADER.test(line)) {
+      if (used === maxLines) break
+      hunk.index = kept.length
+      hunk.old = 0
+      hunk.new = 0
+      kept.push(line)
+      continue
+    }
+    if (line.startsWith("\\")) {
+      kept.push(line)
+      continue
+    }
+    if (used === maxLines) break
+    used++
+    if (line[0] !== "+") hunk.old++
+    if (line[0] !== "-") hunk.new++
+    kept.push(line)
+  }
+  kept[hunk.index] = kept[hunk.index].replace(
+    HUNK_HEADER,
+    (_, oldStart: string, newStart: string, suffix: string) =>
+      `@@ -${oldStart},${hunk.old} +${newStart},${hunk.new} @@${suffix}`,
+  )
+  return { patch: kept.join("\n") + "\n", hidden: body.length - used }
+}
+
+const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/
+
 export function splitPatchHunks(patch: string): PatchHunk[] {
   const starts = [...patch.matchAll(/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$/gm)].map((match) => match.index)
   if (starts.length <= 1) return [{ patch }]
