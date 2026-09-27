@@ -174,4 +174,27 @@ if [ "$(cat "$root/project/undo.txt")" != mine ]; then
 fi
 ok $((SECONDS - t))
 
+t=$SECONDS
+step "db vacuum refuses while the TUI is open"
+if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
+  echo "FAIL: db vacuum did not refuse a database in use" >&2
+  cat "$root/vacuum.log" >&2
+  exit 1
+fi
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "db vacuum runs once the TUI has exited"
+tmux kill-session -t "$session" 2>/dev/null || true
+for _ in $(seq 1 20); do
+  $cmd db vacuum >"$root/vacuum.log" 2>&1 && break
+  sleep 0.5
+done
+if ! grep -q "Vacuumed" "$root/vacuum.log"; then
+  echo "FAIL: db vacuum did not run after the TUI exited" >&2
+  cat "$root/vacuum.log" >&2
+  exit 1
+fi
+ok $((SECONDS - t))
+
 echo "smoke passed in $((SECONDS - t0))s"
