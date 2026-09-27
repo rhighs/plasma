@@ -90,6 +90,7 @@ import { useLocation } from "../../context/location"
 import { Slot } from "../../plugin/render"
 import { usePlugin } from "../../plugin/context"
 import {
+  beforeRevert,
   cacheReuseDrop,
   completeGroupBoundary,
   createSessionRows,
@@ -167,18 +168,9 @@ export function Session(props: {
   const messages = () => data.session.message.list(route.sessionID)
   const messageIndexes = createMemo(() => new Map(messages().map((message, index) => [message.id, index])))
   const legacy = createMemo(() => legacyTurns(messages()))
-  const messagesBeforeRevert = () => {
-    const messageID = session()?.revert?.messageID
-    if (!messageID) return messages()
-    const index = messages().findIndex((message) => message.id === messageID)
-    return index === -1 ? messages() : messages().slice(0, index)
-  }
-  const messagesFromRevert = () => {
-    const messageID = session()?.revert?.messageID
-    if (!messageID) return []
-    const index = messages().findIndex((message) => message.id === messageID)
-    return index === -1 ? [] : messages().slice(index)
-  }
+  const messagesBeforeRevert = () => beforeRevert(messages(), session()?.revert?.messageID)
+  const messagesFromRevert = () =>
+    session()?.revert?.messageID ? messages().slice(messagesBeforeRevert().length) : []
   const currentLocation = useLocation()
   const location = createMemo(() => session()?.location ?? currentLocation.ref)
 
@@ -629,6 +621,14 @@ export function Session(props: {
   const dialog = useDialog()
   const renderer = useRenderer()
   const runPendingAction = createSingleFlight<string>()
+  // Undo and redo wait on the server; a repeated press while one runs would act on the revert state it replaces.
+  const runRevert = createSingleFlight<string>()
+  const revertOnce = (sessionID: string, run: () => Promise<unknown>) =>
+    void runRevert(sessionID, run).catch((error) =>
+      toast.show({ message: errorMessage(error), variant: "error", duration: 5000 }),
+    )
+  const redo = () =>
+    revertOnce(route.sessionID, () => client.api.session.revert.clear({ sessionID: route.sessionID }))
   const mutatePending = async (action: PendingAction, inboxID: string, failureLabel?: string) => {
     const result = await runPendingAction(inboxID, async () => {
       const request =
@@ -1014,7 +1014,7 @@ export function Session(props: {
         }
         const sessionID = route.sessionID
         const target = prompt()
-        void (async () => {
+        revertOnce(sessionID, async () => {
           if (pendingDeliveries().has(message.id)) {
             if (!(await mutatePending("cancel", message.id))) return
           } else {
@@ -1026,7 +1026,7 @@ export function Session(props: {
             ...projectedPromptInput(message),
             pasted: [],
           })
-        })().catch((error) => toast.show({ message: errorMessage(error), variant: "error", duration: 5000 }))
+        })
         dialog.clear()
       },
     },
@@ -1037,14 +1037,8 @@ export function Session(props: {
       enabled: !!session()?.revert?.messageID,
       slash: { name: "redo" },
       run: () => {
-        void (async () => {
-          const error = await client.api.session.revert.clear({ sessionID: route.sessionID }).then(
-            () => undefined,
-            (error) => error,
-          )
-          if (error) toast.show({ message: errorMessage(error), variant: "error", duration: 5000 })
-          dialog.clear()
-        })()
+        redo()
+        dialog.clear()
       },
     },
     {
@@ -1444,6 +1438,7 @@ export function Session(props: {
                 <BackgroundToolHint messages={messages()} />
                 <Show when={session()?.revert?.messageID}>
                   <RevertMessage
+                    onRedo={redo}
                     count={messagesFromRevert().filter((message) => message.type === "user").length}
                     files={session()!.revert!.files ?? []}
                     conflicts={session()!.revert!.conflicts ?? []}
@@ -2126,6 +2121,7 @@ function statusLabel(status: "added" | "modified" | "deleted") {
 }
 
 function RevertMessage(props: {
+  onRedo: () => void
   count: number
   files: ReadonlyArray<{
     readonly file: string
@@ -2140,9 +2136,6 @@ function RevertMessage(props: {
 }) {
   const ctx = use()
   const theme = useTheme()
-  const route = useRouteData("session")
-  const client = useClient()
-  const toast = useToast()
   const renderer = useRenderer()
   const [hover, setHover] = createSignal(false)
   const redoKey = Keymap.useShortcut("session.redo")
@@ -2152,13 +2145,7 @@ function RevertMessage(props: {
       onMouseOut={() => setHover(false)}
       onMouseUp={() => {
         if (renderer.getSelection()?.getSelectedText()) return
-        void (async () => {
-          const error = await client.api.session.revert.clear({ sessionID: route.sessionID }).then(
-            () => undefined,
-            (error) => error,
-          )
-          if (error) toast.show({ message: errorMessage(error), variant: "error", duration: 5000 })
-        })()
+        props.onRedo()
       }}
       flexShrink={0}
       marginTop={1}

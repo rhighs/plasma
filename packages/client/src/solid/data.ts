@@ -1078,16 +1078,22 @@ export function createData(config: CreateDataInput) {
           setStore("session", "info", event.data.sessionID, "revert", undefined)
         }
         // The projector also deletes inbox items enqueued at or after the boundary without a cancel event.
+        // IDs only approximate that order, so reconcile the pending list with the server afterwards.
         setStore(
           "session",
           "pending",
           event.data.sessionID,
           (store.session.pending[event.data.sessionID] ?? []).filter((item) => item.id < event.data.to),
         )
+        if (store.session.pending[event.data.sessionID]) {
+          sync.invalidate(`session.pending:${event.data.sessionID}`)
+          refresh(() => result.session.pending.sync(event.data.sessionID))
+        }
+        // Delivered queued input keeps its admission ID, so cut by transcript position. Loaded messages are the
+        // newest part of the transcript, so a boundary missing from them precedes all of them.
         message.update(event.data.sessionID, (draft, index) => {
-          const position = draft.findIndex((item) => item.id >= event.data.to)
-          if (position === -1) return
-          for (const item of draft.splice(position)) index.delete(item.id)
+          const position = draft.findIndex((item) => item.id === event.data.to)
+          for (const item of draft.splice(position === -1 ? 0 : position)) index.delete(item.id)
         })
         return
       case "session.compaction.delta":

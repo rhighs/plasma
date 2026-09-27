@@ -43,6 +43,17 @@ export async function completeGroupBoundary(input: {
   }
 }
 
+/**
+ * The messages before a revert boundary, by transcript position: delivered queued input keeps its admission ID,
+ * so IDs do not follow transcript order. Loaded messages are the newest part of the transcript, so a boundary
+ * missing from them precedes all of them.
+ */
+export function beforeRevert<T extends { readonly id: string }>(messages: T[], boundary: string | undefined) {
+  if (!boundary) return messages
+  const index = messages.findIndex((message) => message.id === boundary)
+  return index === -1 ? [] : messages.slice(0, index)
+}
+
 export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessionID: string) => void) {
   const data = useData()
   const client = useClient()
@@ -60,13 +71,7 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
       pending.flatMap((item) => (item.type === "user" && item.delivery === "queue" ? [item.id] : [])),
     )
     const visible = queued.size === 0 ? messages : messages.filter((message) => !queued.has(message.id))
-    const boundary = revertBoundary()
-    const rows = reduceSessionRows(
-      boundary ? visible.filter((message) => message.id < boundary) : visible,
-      inputs,
-      turnTokens(),
-      verbosity(),
-    )
+    const rows = reduceSessionRows(beforeRevert(visible, revertBoundary()), inputs, turnTokens(), verbosity())
     partitionPending(rows, pendingPermissions())
     const position = rows.findIndex((row) => row.type === "message" && inputs.has(row.messageID))
     rows.splice(
