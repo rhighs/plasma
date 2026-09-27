@@ -100,6 +100,11 @@ export type PromptRef = {
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
+// Every spinner frame repaints the whole renderable tree, so the prompt scanner advances at a
+// modest rate and its holds are scaled down to keep the original ~2-3s sweep cycle.
+const PROMPT_SPINNER_INTERVAL = 120
+const PROMPT_SPINNER_HOLD_START = 10
+const PROMPT_SPINNER_HOLD_END = 3
 const revealedPromptMetadata = new WeakSet<object>()
 
 function randomIndex(count: number) {
@@ -1631,6 +1636,8 @@ export function Prompt(props: PromptProps) {
         inactiveFactor: 0.6,
         // enableFading: false,
         minAlpha: 0.3,
+        holdStart: PROMPT_SPINNER_HOLD_START,
+        holdEnd: PROMPT_SPINNER_HOLD_END,
       }),
       color: createColors({
         color,
@@ -1638,6 +1645,8 @@ export function Prompt(props: PromptProps) {
         inactiveFactor: 0.6,
         // enableFading: false,
         minAlpha: 0.3,
+        holdStart: PROMPT_SPINNER_HOLD_START,
+        holdEnd: PROMPT_SPINNER_HOLD_END,
       }),
     }
   })
@@ -1887,7 +1896,7 @@ export function Prompt(props: PromptProps) {
                     <box flexDirection="row" gap={1} flexGrow={1} justifyContent="flex-start">
                       <box marginLeft={1}>
                         <Show when={config.animations ?? true} fallback={<text fg={theme.text.muted}>[⋯]</text>}>
-                          <spinner color={spinnerDef().color} frames={spinnerDef().frames} interval={40} />
+                          <spinner color={spinnerDef().color} frames={spinnerDef().frames} interval={PROMPT_SPINNER_INTERVAL} />
                         </Show>
                       </box>
                       <PromptInterruptStatus

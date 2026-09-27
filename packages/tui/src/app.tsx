@@ -225,7 +225,9 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     Effect.gen(function* () {
       const options = {
         externalOutputMode: "passthrough",
-        targetFps: 60,
+        // Continuous ("live") animations such as the running tab pulse repaint the whole tree
+        // every frame. Input-driven renders still use maxFps (60).
+        targetFps: 30,
         gatherStats: false,
         exitOnCtrlC: false,
         useKittyKeyboard: {},
@@ -239,6 +241,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
       const renderer = yield* Effect.gen(function* () {
         if (handoff) {
           handoff.renderer.useMouse = options.useMouse
+          handoff.renderer.targetFps = options.targetFps
           return yield* Effect.acquireRelease(Effect.succeed(handoff.renderer), (renderer) =>
             Effect.sync(() => destroyRenderer(renderer)),
           )
