@@ -43,6 +43,20 @@ TUI settings live in `~/.config/ocl/cli.json` and in the Settings dialog (`/sett
 
 The transcript loads recent history first and pages older messages in on demand. `/search` (`<leader>f`; the leader is Ctrl+X) searches prompts, replies and tool output across the whole session, marks the match in the transcript, and F3 / Shift+F3 step through matches after the dialog closes. `/timeline` (`<leader>g`) lists every prompt, and `<leader>[` / `<leader>]` jump to the previous or next prompt.
 
+## Working in a session
+
+- **Esc** stops whatever is running — generation, a tool, a foreground subagent, a retry wait, a pending permission or question — and leaves the session idle and ready for the next prompt. Pressing it again is harmless.
+- **`/context`** breaks the next request down by category (system, instructions, skills, tools, MCP, conversation, tool results).
+- **`/goal set <text>`** keeps a goal in the instructions and lets the agent continue toward it a bounded number of times; `/goal done` clears it.
+- **Retry now** (`<leader>Shift+R`) skips a long provider retry backoff.
+- **Undo/redo** (`/undo`, `<leader>u` / `<leader>r`) never overwrite files edited after the turn; kept files are listed in the revert banner.
+
+## Local models and storage
+
+- LM Studio, Ollama and vLLM are discovered only when config names them, e.g. `"provider": { "ollama": {} }`; other OpenAI-compatible providers on localhost list their models automatically.
+- One server owns a data directory at a time. A second `ocl serve` against the same data fails with a clear message instead of sharing the database.
+- `ocl db vacuum` reclaims database space when no server is running; `ocl session prune --older-than <days> [--archived] [--dry-run]` deletes old sessions explicitly; `ocl session rename <id> <title>` renames one. Snapshot repositories used for undo are pruned past a retention window automatically.
+
 ## Architecture
 
 ```
