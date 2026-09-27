@@ -1460,6 +1460,18 @@ describe("Bedrock Converse route", () => {
     }),
   )
 
+  it.effect("classifies a too-many-tokens throttlingException as a rate limit, not an overflow", () =>
+    Effect.gen(function* () {
+      const body = concat([
+        eventFrame("messageStart", { role: "assistant" }),
+        exceptionFrame("throttlingException", { message: "Too many tokens, please wait before trying again." }),
+      ])
+      const error = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)), Effect.flip)
+
+      expect(error).toMatchObject({ reason: { _tag: "RateLimit" } })
+    }),
+  )
+
   it.effect("classifies input-too-long validation exceptions", () =>
     Effect.gen(function* () {
       const error = yield* LLMClient.generate(baseRequest).pipe(

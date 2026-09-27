@@ -52,6 +52,24 @@ describe("provider error classification", () => {
     expect(messages.some(isContextOverflow)).toBe(false)
   })
 
+  test("classifies throttled too-many-tokens failures as rate limits", () => {
+    const message = "Too many tokens, please wait before trying again."
+    expect(
+      [
+        classifyProviderFailure({ message, status: 429, rawBody: JSON.stringify({ message }) }),
+        classifyProviderFailure({
+          message,
+          rawBody: JSON.stringify({ exception: { type: "throttlingException", details: { message } } }),
+        }),
+        classifyProviderFailure({ message, status: 400, rawBody: JSON.stringify({ error: { code: "rate_limit" } }) }),
+      ].map((reason) => reason._tag),
+    ).toEqual(["RateLimit", "RateLimit", "RateLimit"])
+    expect(classifyProviderFailure({ message, status: 400 })).toMatchObject({
+      _tag: "InvalidRequest",
+      classification: "context-overflow",
+    })
+  })
+
   test("classifies V1 plain-text rate limit fallbacks", () => {
     expect(
       [

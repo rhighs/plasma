@@ -187,9 +187,15 @@ export function classifyProviderFailure(input: ProviderFailure): AIError["reason
   // (e.g. overflow phrases nested in a JSON error body) still classify.
   const text = [input.message, body].filter((value) => value.length > 0).join("\n")
   const clientScoped = input.status === undefined || (input.status >= 400 && input.status < 500)
+  const throttled =
+    input.status === 429 ||
+    codes.some((code) => code.includes("rate_limit") || code === "too_many_requests" || code === "throttlingexception")
 
+  // A throttle can say "too many tokens" (Bedrock: "Too many tokens, please wait before trying again"): that is a
+  // per-minute token budget, which waiting resolves, not a prompt too long for the window.
   if (
     clientScoped &&
+    !throttled &&
     (codes.includes("context_length_exceeded") ||
       codes.includes("model_context_window_exceeded") ||
       codes.includes("request_too_large") ||
@@ -208,13 +214,7 @@ export function classifyProviderFailure(input: ProviderFailure): AIError["reason
     return new QuotaExceededError(details)
   if (input.status === 401 || input.status === 403 || codes.some((code) => AUTH_CODES.has(code)))
     return new AuthenticationError(details)
-  if (
-    input.status === 429 ||
-    codes.some(
-      (code) => code.includes("rate_limit") || code === "too_many_requests" || code === "throttlingexception",
-    ) ||
-    RATE_LIMIT_TEXT.test(text)
-  )
+  if (throttled || RATE_LIMIT_TEXT.test(text))
     return new RateLimitError({
       ...details,
       retryAfterMs: input.retryAfterMs,
