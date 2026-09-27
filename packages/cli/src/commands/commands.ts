@@ -100,6 +100,14 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
       ],
     }),
+    Spec.make("db", {
+      description: "Maintain the local database",
+      commands: [
+        Spec.make("vacuum", {
+          description: "Reclaim free space in the database file (stop the service and close every TUI first)",
+        }),
+      ],
+    }),
     Spec.make("auth", {
       description: "manage integrations and credentials",
       commands: [
