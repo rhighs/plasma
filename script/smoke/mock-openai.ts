@@ -9,6 +9,7 @@
 //   restart note        -> repeats the guarded call when the conversation asked for one, like a model re-asking
 //   contains "hang"     -> streams one chunk, then never finishes (for interrupt and stall timeout tests)
 //   contains "ratelimit" -> the first request fails with 429 and retry-after: 600, later ones answer normally
+//   contains "session goal" -> a goal start gets "goal-seen", a goal continuation claims GOAL COMPLETE
 //   otherwise           -> streams "smoke-ok: <prompt>"
 // GET /models lists mock-model plus mock-discovered, which only model discovery can add.
 const port = Number(process.env.PORT ?? 0)
@@ -45,6 +46,13 @@ const usage = (body: unknown) => {
 }
 
 const limited = new Set<string>()
+
+// Goal prompts: the first reply keeps working, a continuation claims completion. Both check the goal reached context.
+const goalAnswer = (prompt: string, seen: boolean) => {
+  if (!seen) return "goal-missing"
+  if (prompt.includes("Continue working toward the session goal")) return "goal-reached\nGOAL COMPLETE"
+  return "goal-seen: working"
+}
 
 const server = Bun.serve({
   port,
@@ -127,7 +135,9 @@ const server = Bun.serve({
           ? "file written"
           : toolResult !== undefined
             ? `tool said: ${toolResult.trim().slice(0, 80)}`
-            : `smoke-ok: ${prompt}`
+            : prompt.includes("session goal")
+              ? goalAnswer(prompt, JSON.stringify(body.messages).includes("# Session goal"))
+              : `smoke-ok: ${prompt}`
         for (const word of answer.split(" ")) send(chunk({ content: word + " " }))
         send(chunk({}, "stop"))
         send(usage(body))

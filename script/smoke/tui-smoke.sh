@@ -177,6 +177,19 @@ wait_for "smoke-ok: ratelimit please" 15
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "/goal runs, continues once, completes"
+type_prompt "/goal set write a haiku"
+wait_for "goal: write a haiku" 30
+wait_for "goal-seen: working" 30
+wait_for "GOAL COMPLETE" 30
+sleep 2
+continued="$(screen | grep -c "Goal: continuing" || true)"
+[ "$continued" = 1 ] || { echo "FAIL: expected one goal continuation, saw $continued" >&2; screen >&2; exit 1; }
+type_prompt "/goal done"
+wait_for "goal: write a haiku (completed)" 15
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "chunkTimeout fails a stalled stream"
 type_prompt "hang until the chunk timeout"
 wait_for "produced no data for 4s" 30

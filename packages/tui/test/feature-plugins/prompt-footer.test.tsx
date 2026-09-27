@@ -142,3 +142,52 @@ test("prompt footer can hide details", async () => {
     app.renderer.destroy()
   }
 })
+
+test("prompt footer shows the session goal and its status", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const [metadata, setMetadata] = createSignal<Record<string, unknown>>({
+    goal: { text: "Ship the parser", status: "active" },
+  })
+  const [parentID, setParentID] = createSignal<string | undefined>()
+  const context = {
+    location: { directory: "/workspace" },
+    theme: { text: { base: color, muted: color } },
+    keymap: { shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : []) },
+    data: {
+      session: {
+        family: () => ["session"],
+        status: () => "idle",
+        get: () => ({
+          id: "session",
+          location: { directory: "/workspace" },
+          metadata: metadata(),
+          parentID: parentID(),
+        }),
+        cost: () => 0,
+        message: { list: () => [] },
+      },
+      shell: { list: () => [] },
+      location: { model: { list: () => [] } },
+    },
+  } as unknown as Context
+  const app = await testRender(
+    () => <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} />,
+    { width: 80, height: 1 },
+  )
+
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("goal: Ship the parser")
+    expect(app.captureCharFrame()).not.toContain("(active)")
+
+    setMetadata({ goal: { text: "Ship the parser", status: "paused" } })
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("goal: Ship the parser (paused)")
+
+    setParentID("parent")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain("goal:")
+  } finally {
+    app.renderer.destroy()
+  }
+})

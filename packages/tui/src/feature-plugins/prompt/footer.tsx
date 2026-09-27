@@ -1,6 +1,8 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
+import { SessionGoal } from "@opencode/schema/session-goal"
 import { contextUsage, formatContextUsage } from "../../util/session"
+import { Locale } from "../../util/locale"
 import { useTerminalDimensions } from "@opentui/solid"
 import { stringWidth } from "../../util/string-width"
 
@@ -41,7 +43,11 @@ export function PromptFooter(props: {
       session.revert?.messageID,
     )
     const cost = props.context.data.session.cost(props.sessionID)
+    const goal = session.parentID ? undefined : SessionGoal.fromMetadata(session.metadata)
     return [
+      goal
+        ? `goal: ${Locale.truncate(goal.text, 32)}${goal.status === "active" ? "" : ` (${goal.status})`}`
+        : undefined,
       usage ? formatContextUsage(usage.tokens, usage.percent) : undefined,
       cost > 0 ? money.format(cost) : undefined,
     ].filter((item): item is string => Boolean(item))

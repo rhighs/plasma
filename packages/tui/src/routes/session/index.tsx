@@ -52,6 +52,9 @@ import {
 import { DialogExecute } from "./dialog-execute"
 import { RetryProvider } from "../../component/retry-provider"
 import { DialogSessionContext } from "../../component/dialog-session-context"
+import { DialogSessionGoal } from "../../component/dialog-session-goal"
+import { SessionGoal } from "@opencode/schema/session-goal"
+import { goalChange, goalMetadata } from "../../util/goal"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { useClient } from "../../context/client"
 import { useEditorContext } from "../../context/editor"
@@ -915,6 +918,36 @@ export function Session(props: {
     },
   ]
 
+  const runGoal = (input?: string) => {
+    const info = session()
+    if (!info) return
+    if (info.parentID) {
+      toast.show({ message: "Goals apply to the parent session", variant: "error", duration: 4000 })
+      return
+    }
+    const current = SessionGoal.fromMetadata(info.metadata)
+    const change = goalChange(input, current)
+    if (change.type === "show") {
+      if (current) return DialogSessionGoal.show(dialog, current, runGoal)
+      toast.show({ message: "No goal is set. Use /goal set <text>.", variant: "info", duration: 4000 })
+      return
+    }
+    if (change.type === "error") {
+      toast.show({ message: change.message, variant: "error", duration: 4000 })
+      return
+    }
+    dialog.clear()
+    void client.api.session
+      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, change.goal) })
+      .then(() =>
+        change.start
+          ? client.api.session.synthetic({ sessionID: info.id, ...change.start, metadata: { goal: "start" } })
+          : undefined,
+      )
+      .then(() => toast.show({ message: change.message, variant: "success", duration: 3000 }))
+      .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
+  }
+
   const baseCommands = createMemo(() => [
     {
       title: "Share session",
@@ -994,6 +1027,13 @@ export function Session(props: {
           .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
         dialog.clear()
       },
+    },
+    {
+      title: "Session goal",
+      id: "session.goal",
+      group: "Session",
+      slash: { name: "goal", arguments: true as const },
+      run: runGoal,
     },
     {
       title: "Show context usage",

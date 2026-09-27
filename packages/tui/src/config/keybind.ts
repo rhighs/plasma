@@ -127,6 +127,7 @@ export const Definitions = {
   "session.background": keybind("ctrl+b", "Background blocking session tools"),
   "session.compact": keybind("<leader>c", "Compact the session"),
   "session.context": keybind("none", "Show what fills the context window"),
+  "session.goal": keybind("none", "Show or change the session goal"),
   "session.aside": keybind("none", "Ask a side question"),
   "session.cd": keybind("none", "Change working directory"),
   "session.queued_prompts": keybind("<leader>q", "Manage queued prompts"),
