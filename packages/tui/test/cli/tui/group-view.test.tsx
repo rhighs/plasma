@@ -230,6 +230,7 @@ function mount(input: {
                 config: input.config,
                 mutatePending: async () => true,
                 pendingDelivery: () => undefined,
+                searchHit: () => undefined,
               }}
             >
               <box paddingTop={2}>

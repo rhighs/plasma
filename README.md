@@ -39,6 +39,10 @@ TUI settings live in `~/.config/ocl/cli.json` and in the Settings dialog (`/sett
 - **Newlines.** Enter submits. Ctrl+J and Alt+Enter always insert a newline; Shift+Enter and Ctrl+Enter do so where the terminal reports them, through the Kitty keyboard protocol or xterm's modifyOtherKeys. Terminals that send a bare Enter for Shift+Enter (GNOME Terminal/VTE, Terminal.app, tmux without extended keys) submit instead; in tmux 3.2+ run `set -s extended-keys on`. Rebind with `keybinds` `input.submit` / `input.newline`.
 - **Kitty keyboard protocol.** Requested by default. If a terminal accepts it but then misreports keys (for example Shift+Enter submitting), set `"terminal": { "kitty_keyboard": false }` or use Settings → Kitty keyboard. The change applies immediately; the modifyOtherKeys fallback is negotiated at the next start.
 
+## Long sessions
+
+The transcript loads recent history first and pages older messages in on demand. `/search` (`<leader>f`; the leader is Ctrl+X) searches prompts, replies and tool output across the whole session, marks the match in the transcript, and F3 / Shift+F3 step through matches after the dialog closes. `/timeline` (`<leader>g`) lists every prompt, and `<leader>[` / `<leader>]` jump to the previous or next prompt.
+
 ## Architecture
 
 ```

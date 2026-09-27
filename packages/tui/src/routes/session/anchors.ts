@@ -5,7 +5,7 @@ export type AnchorTarget = { type: "part"; ref: PartRef } | { type: "group"; gro
 
 type Anchor = {
   target: AnchorTarget
-  node: Pick<Renderable, "y" | "height" | "isDestroyed">
+  node: Pick<Renderable, "y" | "height" | "isDestroyed"> & Partial<Pick<Renderable, "parent" | "updateFromLayout">>
 }
 
 export function anchorKey(target: AnchorTarget) {
@@ -49,6 +49,22 @@ export function containsAnchor(
   return target.type === "part" && ref?.messageID === target.ref.messageID && ref.partID === target.ref.partID
 }
 
+/** IDs of the nested groups that contain the target, outermost first. */
+export function groupPath(
+  nodes: readonly (SessionEntry | Extract<SessionNode, { type: "group" }>)[],
+  target: AnchorTarget,
+  level = 0,
+): string[] {
+  const node = nodes.find(
+    (node): node is Extract<SessionNode, { type: "group" }> =>
+      node.type === "group" && containsAnchor(node, target, level),
+  )
+  if (!node) return []
+  const id = groupID(node, level)
+  const children = node.children.map((child) => (child.type === "entry" ? child.entry : child))
+  return [...(id ? [id] : []), ...groupPath(children, target, level + 1)]
+}
+
 /** Only mounted parts and actual group headers register. Geometry stays in OpenTUI. */
 export function createTimelineAnchors() {
   const entries = new Map<string, Anchor>()
@@ -67,6 +83,19 @@ export function createTimelineAnchors() {
     get(target: AnchorTarget) {
       const anchor = entries.get(anchorKey(target))
       return anchor && !anchor.node.isDestroyed && anchor.node.height > 0 ? anchor : undefined
+    },
+    /**
+     * Like get, for anchors that may sit off-screen inside a row: OpenTUI refreshes only the row's own geometry until
+     * it is drawn, so its descendants report stale positions. Refresh the path from the root first.
+     */
+    measure(target: AnchorTarget) {
+      const anchor = entries.get(anchorKey(target))
+      if (!anchor || anchor.node.isDestroyed) return
+      const path: Pick<Renderable, "updateFromLayout">[] = []
+      for (let node = anchor.node.parent; node; node = node.parent) path.push(node)
+      path.reverse().forEach((node) => node.updateFromLayout())
+      anchor.node.updateFromLayout?.()
+      return anchor.node.height > 0 ? anchor : undefined
     },
     forMessage(messageID: string) {
       return list().find((anchor) => anchor.target.type === "part" && anchor.target.ref.messageID === messageID)

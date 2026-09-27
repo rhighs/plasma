@@ -1,0 +1,83 @@
+import { expect, test } from "bun:test"
+import { InputRenderable } from "@opentui/core"
+import { createTestRenderer } from "@opentui/core/testing"
+import { Effect, FileSystem } from "effect"
+import { Global } from "@opencode/util/global"
+import { createEventStream, createFetch } from "./fixture/tui-client"
+import { tmpdir } from "./fixture/fixture"
+import { longSession, longSessionFetch, longSessionMessages } from "./fixture/long-session"
+
+test("search finds replies and tool output outside the loaded window, jumps to them and steps between matches", async () => {
+  await using state = await tmpdir()
+  const setup = await createTestRenderer({ width: 100, height: 30, useThread: false, kittyKeyboard: true })
+  setup.renderer.start()
+  const messages = longSessionMessages(30, (index) => {
+    if (index === 4) return [{ type: "text", text: "Found the needle in the reply." }]
+    if (index !== 2) return []
+    return [
+      {
+        type: "tool",
+        id: "call_grep",
+        name: "grep",
+        time: { created: 21, completed: 22 },
+        state: {
+          status: "completed",
+          input: { pattern: "haystack-marker" },
+          content: [{ type: "text", text: "src/a.ts:1: needle-in-haystack" }],
+        },
+      },
+    ]
+  })
+  const requests: URL[] = []
+  const calls = createFetch(longSessionFetch(messages, requests), createEventStream())
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const { run } = await import("../src/app")
+  const task = Effect.runPromise(
+    run({
+      app: { name: "test", version: "test", channel: "test" },
+      server: { endpoint: { url: server.url.toString() } },
+      config: {
+        get: async () => ({ animations: false, tabs: { mode: "off" } }),
+        update: async () => ({}),
+      },
+      packages: { prepare: async () => ({ directory: "" }) },
+      args: { sessionID: longSession.id },
+      terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
+      log: () => {},
+    }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
+  )
+  try {
+    await setup.waitForFrame((frame) => frame.includes("Reply 30"))
+
+    setup.mockInput.pressKey("x", { ctrl: true })
+    setup.mockInput.pressKey("f")
+    await setup.waitForFrame((frame) => frame.includes("Search session"))
+    await setup.waitFor(() => setup.renderer.currentFocusedRenderable instanceof InputRenderable)
+    await setup.mockInput.typeText("needle")
+    await setup.waitForFrame((frame) => frame.includes("2 matches") && !frame.includes("indexing older messages"))
+    expect(setup.captureCharFrame()).toContain("needle-in-haystack")
+
+    // The newest match is selected first: the reply in pair 5, paged into the transcript on demand.
+    await setup.waitForFrame((frame) => frame.includes("Reply 05"))
+    setup.mockInput.pressArrow("down")
+    setup.mockInput.pressEnter()
+    // The grep output match sits in a collapsed exploration group, which opens for the jump; the match is marked.
+    const marked = (frame: string, text: string) =>
+      frame.split("\n").some((line) => line.startsWith("  ┃") && line.includes(text))
+    await setup.waitForFrame(
+      (frame) =>
+        !frame.includes("Search session") && marked(frame, 'Grep "haystack-marker"') && frame.includes("Reply 03"),
+    )
+    expect(setup.captureCharFrame()).not.toContain("Reply 30")
+
+    // F3 steps to the next match in list order, wrapping to the newest one.
+    setup.mockInput.pressKey("F3")
+    await setup.waitForFrame(
+      (frame) => marked(frame, "Found the needle in the reply.") && !marked(frame, 'Grep "haystack-marker"'),
+    )
+  } finally {
+    setup.renderer.destroy()
+    await task
+    await server.stop()
+  }
+}, 30_000)

@@ -66,6 +66,8 @@ import { DialogImagePreview } from "../../component/dialog-image-preview"
 import { DialogMessage } from "./dialog-message"
 import { DialogFork } from "./dialog-fork"
 import { DialogTimeline } from "./dialog-timeline"
+import { DialogSearch } from "./dialog-search"
+import { createSearchIndex, searchKey, type SearchHit, type SearchIndex } from "./search"
 import { Composer } from "./composer"
 import { filetype } from "../../util/filetype"
 import { truncatePatch } from "../../util/diff"
@@ -125,7 +127,7 @@ import { INLINE_TOOL_ICON_WIDTH, InlineToolRow, ReasoningPart, TextPart, toolDis
 import { defaultVerbosity, type GroupKind, type SessionEntry } from "./grouping/session"
 import { SessionGroupView } from "./group-view"
 import { useEntryAnchor } from "./anchor-view"
-import { containsAnchor, createTimelineAnchors } from "./anchors"
+import { containsAnchor, createTimelineAnchors, groupPath } from "./anchors"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
@@ -301,6 +303,7 @@ export function Session(props: {
   const boundaries = createMemo(() => messageBoundaryIDs(rows, messages()))
   const anchors = createTimelineAnchors()
   const [navigationMessage, setNavigationMessage] = createSignal<string>()
+  const [searchHit, setSearchHit] = createSignal<PartRef>()
   const [navigationSlack, setNavigationSlack] = createSignal(0)
   const [firstJump, setFirstJump] = createSignal<() => void>()
   const [synced, setSynced] = createSignal(false)
@@ -765,19 +768,74 @@ export function Session(props: {
       alignMessage(messageID, Math.max(0, y - (message?.type === "assistant" ? 1 : 0)))
     })
 
+  const jumpToPart = (ref: PartRef) => {
+    // A match inside collapsed groups opens each group on its path before the jump measures it.
+    groupPath(rows, { type: "part", ref }).forEach((groupID) => sessionTabs.setGroupExpanded(sessionID, groupID, true))
+    afterLayout(() =>
+      ensureAllRows(() => {
+        const anchor = anchors.measure({ type: "part", ref }) ?? anchors.forMessage(ref.messageID)
+        if (!anchor) return
+        const y = scroll.scrollTop + anchor.node.y - scroll.viewport.y
+        alignMessage(ref.messageID, Math.max(0, y - (ref.partID === "message" ? 0 : 1)))
+      }),
+    )
+  }
+
   // Pickers can list messages older than the loaded window; page history in up to the target, then jump.
   let revealTarget: string | undefined
-  const revealMessage = (messageID: string) => {
+  const revealMessage = (messageID: string, jump = () => jumpToMessage(messageID)) => {
     revealTarget = messageID
-    if (data.session.message.get(route.sessionID, messageID)) return jumpToMessage(messageID)
+    if (data.session.message.get(route.sessionID, messageID)) return jump()
     const sessionID = route.sessionID
     void data.session.message.loadMore(sessionID, { until: (message) => message.id === messageID }).then(
       () => {
         if (revealTarget !== messageID || route.sessionID !== sessionID) return
-        if (data.session.message.get(sessionID, messageID)) jumpToMessage(messageID)
+        if (data.session.message.get(sessionID, messageID)) return jump()
+        toast.show({ message: "That message is no longer in this session", variant: "warning" })
       },
       (error) => toast.error(error),
     )
+  }
+
+  // One index per open session: settled text is extracted once and older history is indexed on demand.
+  let search: { sessionID: string; index: SearchIndex; query: string; hits: SearchHit[]; selected?: string } | undefined
+  const searchState = () => {
+    if (search?.sessionID !== route.sessionID)
+      search = { sessionID: route.sessionID, index: createSearchIndex(), query: "", hits: [] }
+    return search
+  }
+  const showSearchHit = (hit: SearchHit) => {
+    searchState().selected = searchKey(hit.entry)
+    const ref = { messageID: hit.entry.messageID, partID: hit.entry.partID }
+    setSearchHit(ref)
+    revealMessage(ref.messageID, () => jumpToPart(ref))
+  }
+  const openSearch = () => {
+    const state = searchState()
+    dialog.replace(() => (
+      <DialogSearch
+        sessionID={state.sessionID}
+        index={state.index}
+        query={state.query}
+        selected={state.selected}
+        onQuery={(query, hits) => {
+          state.query = query
+          state.hits = hits
+        }}
+        onMove={showSearchHit}
+        onSelect={(hit) => {
+          showSearchHit(hit)
+          dialog.clear()
+        }}
+      />
+    ))
+  }
+  const stepSearch = (delta: 1 | -1) => {
+    const state = searchState()
+    if (!state.hits.length) return openSearch()
+    const current = state.hits.findIndex((hit) => searchKey(hit.entry) === state.selected)
+    const count = state.hits.length
+    showSearchHit(state.hits[current === -1 ? (delta === 1 ? 0 : count - 1) : (current + delta + count) % count])
   }
 
   function toBottom() {
@@ -1005,6 +1063,25 @@ export function Session(props: {
           />
         ))
       },
+    },
+    {
+      title: "Search session",
+      id: "session.search",
+      group: "Session",
+      slash: { name: "search" },
+      run: openSearch,
+    },
+    {
+      title: "Next search match",
+      id: "session.search.next",
+      group: "Session",
+      run: () => stepSearch(1),
+    },
+    {
+      title: "Previous search match",
+      id: "session.search.previous",
+      group: "Session",
+      run: () => stepSearch(-1),
     },
     {
       title: "Fork session",
@@ -1476,6 +1553,10 @@ export function Session(props: {
         config,
         mutatePending,
         pendingDelivery: (inboxID) => pendingDeliveries().get(inboxID),
+        searchHit: () => {
+          const hit = searchHit()
+          return hit && navigationMessage() === hit.messageID ? hit : undefined
+        },
       }}
     >
       <box flexDirection="row" flexGrow={1} minHeight={0}>
@@ -1675,7 +1756,16 @@ function SessionRowView(props: SessionRowViewProps) {
 }
 
 function SessionEntryView(props: { row: SessionEntry; message: SessionRowViewProps["message"]; images?: boolean }) {
-  return (
+  const ctx = use()
+  const theme = useTheme()
+  const hit = createMemo(() => {
+    const ref = ctx.searchHit()
+    if (!ref) return false
+    if (props.row.type === "part")
+      return props.row.ref.messageID === ref.messageID && props.row.ref.partID === ref.partID
+    return props.row.type === "message" && ref.partID === "message" && props.row.messageID === ref.messageID
+  })
+  const content = () => (
     <Switch>
       <Match when={props.row.type === "message" ? props.row : undefined}>
         {(row) => (
@@ -1705,6 +1795,24 @@ function SessionEntryView(props: { row: SessionEntry; message: SessionRowViewPro
         )}
       </Match>
     </Switch>
+  )
+  // The search match keeps a gutter marker while the transcript stays positioned at it.
+  return (
+    <Show when={hit()} fallback={content()}>
+      <box flexShrink={0}>
+        {content()}
+        <box
+          position="absolute"
+          left={0}
+          top={0}
+          width={1}
+          height="100%"
+          border={["left"]}
+          customBorderChars={SplitBorder.customBorderChars}
+          borderColor={theme.text.formfield.selected}
+        />
+      </box>
+    </Show>
   )
 }
 

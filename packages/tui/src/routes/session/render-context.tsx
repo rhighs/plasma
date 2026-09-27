@@ -4,7 +4,7 @@ import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { useConfig } from "../../config"
 import type { ThinkingMode } from "../../context/thinking"
 import type { createTimelineAnchors } from "./anchors"
-import type { GroupKind } from "./grouping/session"
+import type { GroupKind, PartRef } from "./grouping/session"
 
 export type PendingAction = "steer" | "queue" | "cancel"
 
@@ -33,6 +33,8 @@ export const context = createContext<{
   config: ReturnType<typeof useConfig>["data"]
   mutatePending: (action: PendingAction, inboxID: string) => Promise<boolean>
   pendingDelivery: (inboxID: string) => SessionInbox.Delivery | undefined
+  /** The search match the transcript is positioned at, if any. */
+  searchHit: () => PartRef | undefined
 }>()
 
 export function use() {
