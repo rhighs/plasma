@@ -274,6 +274,9 @@ if [ "$(cat "$root/project/undo.txt")" != mine ]; then
   echo "FAIL: undo overwrote a file edited after the turn" >&2
   exit 1
 fi
+# Undo puts the reverted prompt back in the composer; clear it so the next prompt starts empty.
+tmux send-keys -t "$session" C-c
+sleep 0.3
 ok $((SECONDS - t))
 
 t=$SECONDS
