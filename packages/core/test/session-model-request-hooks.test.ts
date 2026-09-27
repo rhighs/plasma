@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { LanguageModel } from "@opencode/ai"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
@@ -37,6 +38,35 @@ const transport = SessionModelTransport.Service.of({
   bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
   close: () => Effect.void,
   closeAll: Effect.void,
+})
+
+describe("SessionModelRequest headers", () => {
+  it.effect("sends OpenCode correlation headers only to OpenCode gateways", () =>
+    Effect.gen(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const headers = (provider: string) =>
+        requests
+          .primary({
+            session,
+            agent: Agent.ID.make("build"),
+            model: SessionRunnerModel.resolved(
+              LanguageModel.make({ id: "gpt-5.5", provider, route: OpenAIChat.route }),
+              model,
+            ),
+            system: [],
+            messages: [],
+          })
+          .pipe(Effect.map((prepared) => prepared.request.http?.headers ?? {}))
+
+      const thirdParty = yield* headers("openrouter")
+      expect(Object.keys(thirdParty).filter((key) => key.startsWith("x-opencode-"))).toEqual([])
+      expect(thirdParty).toMatchObject({ "x-session-affinity": session.id })
+      expect(yield* headers("opencode")).toMatchObject({
+        "x-opencode-project": Project.ID.global,
+        "x-opencode-session": session.id,
+      })
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
 })
 
 describe("SessionModelRequest HTTP hooks", () => {

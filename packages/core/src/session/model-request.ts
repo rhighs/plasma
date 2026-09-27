@@ -52,6 +52,8 @@ const SUMMARY_OUTPUT_MAX = 32_000
 const ESTIMATE_ERROR = 0.15
 // Never ask for less; only reachable with automatic compaction off, since it keeps the window from filling this far.
 const OUTPUT_TOKEN_MIN = 1_024
+// OpenCode Zen and Go, reachable only when the user connects them.
+const OPENCODE_GATEWAYS = new Set<string>(["opencode", "opencode-go"])
 
 /** Tool errors, plus the user declining a permission or dismissing a question. */
 export type ExecuteError = Tool.Error | Permission.DeclinedError | QuestionTool.CancelledError
@@ -277,9 +279,14 @@ export const layer = Layer.effect(
             "X-Session-Id": session.id,
             ...(session.parentID ? { "x-parent-session-id": session.parentID } : {}),
             "User-Agent": App.useragent(app),
-            "x-opencode-project": session.projectID,
-            "x-opencode-session": session.id,
-            "x-opencode-client": app.name,
+            // Only OpenCode's own gateways use these; other providers must not receive project identifiers.
+            ...(OPENCODE_GATEWAYS.has(model.model.provider)
+              ? {
+                  "x-opencode-project": session.projectID,
+                  "x-opencode-session": session.id,
+                  "x-opencode-client": app.name,
+                }
+              : {}),
           },
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.
