@@ -77,7 +77,9 @@ describe("global", () => {
     })
 
     expect(result.exitCode, result.stderr.toString()).toBe(0)
-    expect(result.stdout.toString()).toBe(fs.realpathSync(path.join(directories[4], "ocl")))
+    const tmp = path.join(directories[4], process.getuid ? `ocl-${process.getuid()}` : "ocl")
+    expect(result.stdout.toString()).toBe(fs.realpathSync(tmp))
+    if (process.platform !== "win32") expect(fs.statSync(tmp).mode & 0o777).toBe(0o700)
     const created = [
       path.join(directories[0], "ocl"),
       path.join(directories[1], "ocl", "bin"),
@@ -85,7 +87,7 @@ describe("global", () => {
       path.join(directories[3], "ocl"),
       path.join(directories[0], "ocl", "log"),
       path.join(directories[0], "ocl", "repos"),
-      path.join(directories[4], "ocl"),
+      tmp,
     ]
     created.forEach((directory) => expect(fs.statSync(directory).isDirectory()).toBe(true))
     fs.rmSync(root, { recursive: true, force: true })
