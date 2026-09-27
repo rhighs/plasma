@@ -86,6 +86,8 @@ import { Expected } from "./lib/session-message"
 import { permissionLayer } from "./lib/permission"
 import { agentHost, modelHost, host, noProviders } from "./plugin/host"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
+import { GoalPlugin } from "@opencode/core/plugin/goal"
+import { SessionGoal } from "@opencode/schema/session-goal"
 
 const emptyCodeMode = `\n\n${CodeModeInstructions.render({ total: 0, shown: 0, namespaces: [] })}`
 type ToolBarrier = {
@@ -6795,5 +6797,107 @@ describe("SessionRunnerLLM", () => {
     expect(defect).toBeInstanceOf(Error)
     if (!(defect instanceof Error)) return
     expect(defect.message).toBe("Tool input delta before start: call-1")
+  })
+})
+
+describe("session goal", () => {
+  const goal = (status: "active" | "paused", acceptance?: string[]) => ({
+    goal: { text: "Ship the parser", status, ...(acceptance ? { acceptance } : {}) },
+  })
+  const signals = (s: Scenario, definition: typeof SessionEvent.Step.Ended | typeof SessionEvent.MetadataUpdated) =>
+    Effect.gen(function* () {
+      const queue = yield* Queue.unbounded<void>()
+      yield* s.bus.subscribe(definition).pipe(
+        Stream.runForEach(() => Queue.offer(queue, undefined)),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      return queue
+    })
+  const continuations = (s: Scenario) =>
+    s.messages.pipe(
+      Effect.map(
+        (messages) =>
+          messages.filter((message) => message.type === "synthetic" && message.metadata?.goal === "continue").length,
+      ),
+    )
+  const status = (s: Scenario) =>
+    s.session.get(sessionID).pipe(Effect.map((session) => SessionGoal.fromMetadata(session.metadata)?.status))
+
+  scenario("adds an active goal to the instructions and announces when it stops applying", function* (s) {
+    yield* s.session.setMetadata({ sessionID, metadata: goal("active", ["tests pass"]) })
+    yield* s.llm.push(TestLLM.text("Working", "goal-working"))
+    yield* s.runPrompt("Begin")
+    const system = s.requests[0]?.system.map((part) => part.text).join("\n")
+    expect(system).toContain("# Session goal")
+    expect(system).toContain("Ship the parser")
+    expect(system).toContain("- tests pass")
+    expect(system).toContain(SessionGoal.COMPLETE)
+
+    yield* s.session.setMetadata({ sessionID, metadata: goal("paused") })
+    yield* s.llm.push(TestLLM.text("Stopped", "goal-stopped"))
+    yield* s.runPrompt("Next")
+    expect(systemTexts(s.requests[1]!)).toContainEqual(
+      expect.stringContaining('The session goal "Ship the parser" is no longer active'),
+    )
+  })
+
+  scenario(
+    "continues an active goal until the agent claims completion, and pauses on interruption or failure",
+    function* (s) {
+      yield* GoalPlugin.Plugin.effect(host())
+      const steps = yield* signals(s, SessionEvent.Step.Ended)
+      const metadata = yield* signals(s, SessionEvent.MetadataUpdated)
+      yield* s.session.setMetadata({ sessionID, metadata: goal("active") })
+      yield* Queue.take(metadata)
+      yield* s.llm.push(
+        TestLLM.text("Step one", "goal-step-one"),
+        TestLLM.text(`Done.\n**${SessionGoal.COMPLETE}**`, "goal-done"),
+      )
+      yield* s.runPrompt("Start")
+      yield* Queue.take(steps)
+
+      yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      yield* Queue.take(steps)
+      yield* s.session.wait(sessionID)
+      expect(s.requests).toHaveLength(2)
+      expect(userTexts(s.requests[1]!)).toContain(GoalPlugin.CONTINUE)
+      expect(yield* continuations(s)).toBe(1)
+
+      // The reply claims completion, so success does not continue; the interruption after it pauses the goal.
+      yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      yield* s.bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "user" })
+      yield* Queue.take(metadata)
+      expect(yield* status(s)).toBe("paused")
+      expect(yield* continuations(s)).toBe(1)
+      expect(s.requests).toHaveLength(2)
+
+      yield* s.session.setMetadata({ sessionID, metadata: goal("active") })
+      yield* Queue.take(metadata)
+      yield* s.bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "shutdown" })
+      yield* s.bus.publish(SessionEvent.Execution.Failed, { sessionID, error: { type: "unknown", message: "boom" } })
+      yield* Queue.take(metadata)
+      expect(yield* status(s)).toBe("paused")
+    },
+  )
+
+  scenario("pauses instead of continuing once the continuation allowance is spent", function* (s) {
+    yield* GoalPlugin.Plugin.effect(host())
+    const metadata = yield* signals(s, SessionEvent.MetadataUpdated)
+    yield* s.session.setMetadata({ sessionID, metadata: goal("active") })
+    yield* Queue.take(metadata)
+    yield* s.llm.push(TestLLM.text("Working", "goal-cap"))
+    yield* s.runPrompt("Start")
+    yield* Effect.forEach(
+      Array.from({ length: GoalPlugin.MAX_CONTINUATIONS }),
+      () =>
+        s.bus.publish(SessionEvent.Synthetic, { sessionID, text: GoalPlugin.CONTINUE, metadata: { goal: "continue" } }),
+      { discard: true },
+    )
+
+    yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+    yield* Queue.take(metadata)
+    expect(yield* status(s)).toBe("paused")
+    expect(yield* s.inbox).toEqual([])
+    expect(yield* continuations(s)).toBe(GoalPlugin.MAX_CONTINUATIONS)
   })
 })
