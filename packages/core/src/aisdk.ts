@@ -712,9 +712,15 @@ function streamLanguage(language: LanguageModelV3, options: LanguageModelV3CallO
     Stream.unwrap(
       Effect.gen(function* () {
         const context = yield* Effect.context<never>()
+        // Interrupting the stream must cancel the provider request, including before the first byte.
+        const controller = new AbortController()
+        yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
+        const call = {
+          ...options,
+          abortSignal: options.abortSignal ? AbortSignal.any([options.abortSignal, controller.signal]) : controller.signal,
+        }
         return yield* Effect.tryPromise({
-          try: () =>
-            http ? httpMiddleware.run({ http, context }, () => language.doStream(options)) : language.doStream(options),
+          try: () => (http ? httpMiddleware.run({ http, context }, () => language.doStream(call)) : language.doStream(call)),
           catch: (error) => llmError(error, "request"),
         })
       }).pipe(

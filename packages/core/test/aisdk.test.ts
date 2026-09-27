@@ -24,7 +24,7 @@ import {
 import { LLMClient, RequestExecutor } from "@opencode/ai/route"
 import { compileRequest } from "@opencode/ai/route/client"
 import { expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { testEffect } from "./lib/effect"
 
@@ -1173,5 +1173,39 @@ it.effect("falls back to the status alone for malformed response bodies", () =>
     expect(error.reason).toMatchObject({ _tag: "ProviderInternal" })
     expect(error.reason.http?.status).toBe(502)
     expect(error.message).toBe("Provider request failed with HTTP 502")
+  }),
+)
+
+it.effect("aborts a pending AI SDK request when the stream is interrupted before the first byte", () =>
+  Effect.gen(function* () {
+    const aisdk = yield* AISDK.Service
+    const aborted = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const hanging: LanguageModelV3 = {
+      specificationVersion: "v3",
+      provider: "test",
+      modelId: "test",
+      supportedUrls: {},
+      doGenerate: () => Promise.reject(new Error("Unexpected non-streaming request")),
+      doStream: (options) =>
+        new Promise((_, reject) => {
+          started.resolve()
+          options.abortSignal?.addEventListener("abort", () => {
+            aborted.resolve()
+            reject(options.abortSignal?.reason)
+          })
+        }),
+    }
+    yield* aisdk.hook.sdk((event) => {
+      event.sdk = { languageModel: () => hanging }
+    })
+    const resolved = yield* aisdk.model(model("test-ai-sdk"))
+    const fiber = yield* LLMClient.generate(LLM.request({ model: resolved, prompt: "Hello" })).pipe(
+      Effect.provide(client),
+      Effect.forkChild,
+    )
+    yield* Effect.promise(() => started.promise)
+    yield* Fiber.interrupt(fiber)
+    yield* Effect.promise(() => aborted.promise).pipe(Effect.timeout("1 second"))
   }),
 )
