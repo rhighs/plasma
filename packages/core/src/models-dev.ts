@@ -284,9 +284,8 @@ const defaultSource = "https://models.opencode.ai"
 // Bundled snapshot of https://models.opencode.ai/api.json, committed at
 // packages/core/src/models-dev/snapshot.txt and refreshed via
 // `bun run script/update-models-snapshot.ts`. Decoded and normalized once per
-// isolate: the snapshot is a multi-MB module-level constant and one isolate can
-// host many runtimes (Cloudflare colocates Durable Object instances), so
-// per-runtime decoding would multiply the cost.
+// process: the snapshot is a multi-MB module-level constant and one process can
+// host many runtimes, so per-runtime decoding would multiply the cost.
 let bundledCache: readonly Snapshot[] | undefined
 const bundledSnapshot = Effect.suspend(() =>
   bundledCache
@@ -366,9 +365,8 @@ export const layer = (options?: Options) =>
       const loadSnapshot = options?.snapshot === false ? Effect.undefined : bundledSnapshot
 
       // Best-effort: a cache-write failure must never kill catalog
-      // population. The payload has outgrown some KV backends' per-value
-      // limits (Durable Object SQLite caps values at 2 MB and api.json
-      // passed it in Aug 2026); a boot without a cache hit just refetches.
+      // population. The payload can outgrow a KV backend's per-value
+      // limits; a boot without a cache hit just refetches.
       const writeCache = Effect.fn("ModelsDev.writeCache")(function* (text: string, digest = bodyDigest(text)) {
         yield* kv.set(key, { updatedAt: Date.now(), digest, body: text }).pipe(
           Effect.catchCauseIf(
