@@ -3,7 +3,7 @@ import path from "path"
 import { AIError, LanguageModel, LLMEvent, LLMRequest, TransportError } from "@opencode/ai"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
-import { Effect, Fiber, Layer, Option, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from "effect"
 import { eq } from "drizzle-orm"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -342,6 +342,84 @@ describe("Session interrupt", () => {
       ])
       const second = (yield* h.test.requests())[1]
       expect(second && texts(second, "user")).toEqual(["First prompt", "Second prompt"])
+    }),
+  )
+
+  posix("parks a background completion that finishes after a user stop", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* h.test.push(
+        TestLLM.tool("call-background", "shell", {
+          command: "sleep 0.5",
+          background: true,
+        }),
+        partialStream("waiting"),
+        TestLLM.text("resumed with notification", "resumed"),
+      )
+      const streamed = yield* h.observe(h.bus.subscribe(SessionEvent.Text.Delta), forSession(h.session.id))
+      const notified = yield* h.observe(
+        h.bus.subscribe(SessionEvent.InboxEnqueued),
+        (event) => event.data.sessionID === h.session.id && event.data.item.type === "synthetic",
+      )
+      yield* h.prompt("Start background work")
+      yield* Fiber.join(streamed)
+
+      expect(yield* h.interrupt()).toBe(true)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "interrupted" })
+      yield* Fiber.join(notified)
+      yield* Effect.sleep("200 millis")
+      expect(yield* h.execution.isActive(h.session.id)).toBe(false)
+      expect(yield* h.requests).toBe(2)
+      expect((yield* h.sessions.inbox(h.session.id)).map((item) => item.type)).toEqual(["synthetic"])
+
+      yield* h.prompt("Continue")
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "succeeded" })
+      expect(yield* h.requests).toBe(3)
+      expect(yield* h.sessions.inbox(h.session.id)).toEqual([])
+    }),
+  )
+
+  it.live("parks a background subagent completion that finishes after a user stop", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const release = yield* Deferred.make<void>()
+      const parent = [
+        TestLLM.tool("call-background-subagent", "subagent", {
+          agent: "general",
+          description: "background child",
+          prompt: "Finish later",
+          background: true,
+        }),
+        partialStream("parent-waiting"),
+        TestLLM.text("parent resumed", "parent-resumed"),
+      ]
+      yield* h.test.serve((request) =>
+        texts(request, "user").some((text) => text.startsWith("You are a subagent"))
+          ? Stream.fromEffect(Deferred.await(release)).pipe(
+              Stream.flatMap(() => Stream.fromIterable(TestLLM.text("child done", "child-done"))),
+            )
+          : (parent.shift() ?? []),
+      )
+      const streamed = yield* h.observe(h.bus.subscribe(SessionEvent.Text.Delta), forSession(h.session.id))
+      const notified = yield* h.observe(
+        h.bus.subscribe(SessionEvent.InboxEnqueued),
+        (event) => event.data.sessionID === h.session.id && event.data.item.type === "synthetic",
+      )
+      yield* h.prompt("Start a background subagent")
+      yield* Fiber.join(streamed)
+
+      expect(yield* h.interrupt()).toBe(true)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "interrupted" })
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(notified)
+      yield* Effect.sleep("200 millis")
+      expect(yield* h.execution.isActive(h.session.id)).toBe(false)
+      expect(parent).toHaveLength(1)
+      expect((yield* h.sessions.inbox(h.session.id)).map((item) => item.type)).toEqual(["synthetic"])
+
+      yield* h.prompt("Continue")
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "succeeded" })
+      expect(parent).toHaveLength(0)
     }),
   )
 })

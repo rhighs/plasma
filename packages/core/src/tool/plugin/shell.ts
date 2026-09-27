@@ -13,6 +13,7 @@ import { FileAccess } from "../../file-access.js"
 import { Permission } from "../../permission.js"
 import { NonNegativeInt } from "../../schema.js"
 import { Session } from "../../session.js"
+import { SessionBackgroundNotice } from "../../session/background-notice.js"
 import { SessionSchema } from "../../session/schema.js"
 import { Shell } from "../../shell.js"
 import { ShellParse } from "../../shell/parse.js"
@@ -167,9 +168,11 @@ export const Plugin = {
           : info.status === "error"
             ? (info.error ?? "Command failed")
             : "Cancelled"
+        const resume = yield* SessionBackgroundNotice.wakes(sessions, sessionID)
         yield* sessions.synthetic({
           ...(info.notificationID ? { id: info.notificationID } : {}),
           sessionID,
+          ...(resume ? {} : { resume: false }),
           description: command,
           ...ShellResult.notification({
             jobID: id,
