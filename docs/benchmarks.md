@@ -30,6 +30,15 @@ Median per `SessionHistory.load`, alternating user / assistant(tool) messages:
 | Home screen, upstream-equivalent build | 3.5–5.4 s | 3.1–4.5 % | 830–860 MiB |
 | Idle inside a session after one reply | 4.0 s | 3.9 % | 774 MiB |
 
+## TUI (compiled `ocl` binary, `--standalone`, mock provider)
+
+TUI process plus its `serve --stdio` server; `OCL_BIN=./bin/ocl script/smoke/tui-bench.sh 10`.
+
+| State | Startup to render | Idle CPU | RSS (TUI + server) |
+|---|---|---|---|
+| Home screen | 1.4 s | 1.8–2.1 % | 390–510 MiB (~185 + ~330) |
+| Idle inside a session after one reply | 1.4 s | 1.8 % | 443 MiB |
+
 ## TUI render passes (render-budget test, 2 s window, test renderer at 60 fps)
 
 | State | Before | After |
