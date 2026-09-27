@@ -35,8 +35,8 @@ const databaseLayer = (lock: Effect.Effect<Semaphore.Semaphore>) =>
       yield* db.run("PRAGMA synchronous = NORMAL")
       yield* db.run("PRAGMA busy_timeout = 5000")
       yield* db.run("PRAGMA cache_size = -64000")
-      // Explicit because SQLite builds differ (Bun's bundled SQLite never truncates the WAL): checkpoint every
-      // ~4 MB of WAL, and once a checkpoint resets it, shrink the file back after a burst such as a large import.
+      // Explicit because SQLite builds differ (upstream SQLite never truncates the WAL, Apple's build caps it at
+      // 32 KiB): checkpoint every ~4 MB of WAL and, once a checkpoint resets it, shrink the file back after a burst.
       yield* db.run("PRAGMA wal_autocheckpoint = 1000")
       yield* db.run(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT}`)
       yield* db.run("PRAGMA wal_checkpoint(PASSIVE)")
