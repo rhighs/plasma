@@ -1,17 +1,11 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "version": "2.0.18",
+  "private": true,
   "name": "@opencode/http-recorder",
   "description": "Record and replay Effect HTTP and WebSocket traffic with deterministic cassettes",
   "type": "module",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/anomalyco/opencode.git",
-    "directory": "packages/http-recorder"
-  },
-  "homepage": "https://github.com/anomalyco/opencode/tree/dev/packages/http-recorder",
-  "bugs": "https://github.com/anomalyco/opencode/issues",
   "keywords": [
     "effect",
     "http",
@@ -23,9 +17,6 @@
   "engines": {
     "node": ">=22"
   },
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
     "test": "bun test --timeout 30000 --only-failures",
     "typecheck": "tsgo --noEmit && tsgo -p test/tsconfig.json --noEmit"
@@ -34,12 +25,6 @@
     ".": "./src/index.ts"
   },
   "sideEffects": false,
-  "files": [
-    "dist",
-    "README.md",
-    "CHANGELOG.md",
-    "LICENSE"
-  ],
   "devDependencies": {
     "@tsconfig/node22": "catalog:",
     "@types/bun": "catalog:",

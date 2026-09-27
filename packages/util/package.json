@@ -1,20 +1,10 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
+  "private": true,
   "name": "@opencode/util",
   "version": "2.0.18",
   "type": "module",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/anomalyco/opencode.git",
-    "directory": "packages/util"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "files": [
-    "dist"
-  ],
   "exports": {
     "./effect/layer-node": "./src/effect/layer-node.ts",
     "./*": "./src/*.ts"

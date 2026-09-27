@@ -1,20 +1,10 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "version": "2.0.18",
+  "private": true,
   "name": "@opencode/core",
   "type": "module",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/anomalyco/opencode.git",
-    "directory": "packages/core"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "files": [
-    "dist"
-  ],
   "scripts": {
     "db": "bun drizzle-kit",
     "migration": "bun run script/migration.ts",

@@ -1,5 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
+  "private": true,
   "name": "@opencode/cli",
   "version": "2.0.18",
   "type": "module",
