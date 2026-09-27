@@ -179,7 +179,9 @@ describe("Snapshot", () => {
             const file = path.join(project, "tracked.txt")
             const dangling = yield* Effect.promise(async () => {
               await fs.mkdir(project)
-              await fs.writeFile(file, "one\n")
+              // Sizes differ from the next write because the first capture's seeded index cannot see a
+              // same-size edit made within the commit's second.
+              await fs.writeFile(file, "initial\n")
               await initGit(project, true)
               await fs.writeFile(path.join(tmp.path, "dangling.txt"), "dangling\n")
               const oid = (
@@ -247,13 +249,15 @@ describe("Snapshot", () => {
               const file = path.join(project, "a.txt")
               yield* Effect.promise(async () => {
                 await fs.mkdir(project)
-                await fs.writeFile(file, "a0\n")
+                // Sizes differ from the next write because the first capture's seeded index cannot see a
+                // same-size edit made within the commit's second.
+                await fs.writeFile(file, "base\n")
                 await initGit(project, true)
               })
 
               yield* Effect.gen(function* () {
                 const snapshot = yield* Snapshot.Service
-                yield* Effect.promise(() => fs.writeFile(file, "a1\n"))
+                yield* Effect.promise(() => fs.writeFile(file, "first edit\n"))
                 const old = yield* snapshot.capture()
                 const repository = yield* Effect.promise(() => snapshotRepository(tmp.path))
                 const git = (...args: string[]) => $`git --git-dir ${repository} ${args}`.quiet()
@@ -266,7 +270,7 @@ describe("Snapshot", () => {
                 const reused = yield* snapshot.capture()
                 if (!old || !reused) throw new Error("capture failed")
                 expect(reused).toBe(old)
-                yield* Effect.promise(() => fs.writeFile(file, "a2\n"))
+                yield* Effect.promise(() => fs.writeFile(file, "second edit\n"))
                 expect(yield* snapshot.capture()).toBeDefined()
                 // A second pack past gc.autoPackLimit makes maintenance repack everything and expire old packed objects.
                 if (packed)
@@ -278,7 +282,7 @@ describe("Snapshot", () => {
                 yield* snapshot.maintain()
 
                 yield* snapshot.restore({ files: new Map([[RelativePath.make("a.txt"), reused]]) })
-                expect(yield* read(file)).toBe("a1\n")
+                expect(yield* read(file)).toBe("first edit\n")
               }).pipe(Effect.provide(snapshotLayer(tmp.path, project)))
             }),
           (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
@@ -298,8 +302,10 @@ describe("Snapshot", () => {
             )
           yield* Effect.promise(async () => {
             await fs.mkdir(project)
-            await fs.writeFile(path.join(project, "a.txt"), "a0\n")
-            await fs.writeFile(path.join(project, "b.txt"), "b0\n")
+            // Sizes differ from the next write because the first capture's seeded index cannot see a
+            // same-size edit made within the commit's second.
+            await fs.writeFile(path.join(project, "a.txt"), "a\n")
+            await fs.writeFile(path.join(project, "b.txt"), "b\n")
             await initGit(project, true)
           })
 
