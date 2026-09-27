@@ -2870,7 +2870,8 @@ describe("SessionRunnerLLM", () => {
 
   scenario("shrinks after payload too large on a compaction already sent as text", function* (s) {
     const service = yield* SessionCompaction.Service
-    yield* service.transform((editor) => editor.configure({ buffer: 3_000 }))
+    // Keep only the newest reply verbatim, so the summarized history is too large to send unchanged.
+    yield* service.transform((editor) => editor.configure({ buffer: 3_000, keep: 1_000 }))
     s.currentModel = testModel("large-history", { context: 1_000_000, output: 32_000 })
     yield* s.llm.push(...Array.from({ length: 6 }, (_, index) => TestLLM.text(`Answer ${index}`, `answer-${index}`)))
     yield* Effect.forEach(
@@ -3358,20 +3359,18 @@ describe("SessionRunnerLLM", () => {
     ])
   })
 
-  scenario("compacts before requesting an undersized configured context limit", function* (s) {
+  scenario("fails instead of requesting a context limit too small for the system prompt", function* (s) {
     yield* setupOverflowRecovery(s)
     s.currentModel = undersizedContextModel
-    yield* s.llm.push(
-      TestLLM.text("## Objective\n- Recover undersized limit", "text-summary-undersized-limit"),
-      TestLLM.text("Recovered", "text-final-undersized-limit"),
-    )
-    yield* s.runPrompt("Continue")
+    yield* s.admit("Continue")
 
-    expect(s.requests).toHaveLength(2)
-    expect(yield* s.context).toMatchObject([
-      { type: "compaction", summary: "## Objective\n- Recover undersized limit" },
-      { type: "assistant", finish: "stop" },
-    ])
+    expect((yield* s.resume.pipe(Effect.flip)).message).toContain(
+      "leaving no room for the conversation within this model's 1-token limit",
+    )
+    // Nothing was sent, and the history stays in place for a model with a larger window.
+    expect(s.requests).toHaveLength(0)
+    expect((yield* s.context).map((message) => message.type)).toEqual(["user", "assistant", "user", "compaction"])
+    expect((yield* s.context).at(-1)).toMatchObject({ type: "compaction", status: "failed" })
   })
 
   scenario("persists a second context overflow after one recovery", function* (s) {

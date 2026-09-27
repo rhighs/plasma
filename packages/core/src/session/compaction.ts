@@ -18,7 +18,7 @@ import type { StreamOptions } from "@opencode/ai/route"
 import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Context, Effect, Layer, Result, Stream } from "effect"
+import { Context, DateTime, Effect, Layer, Result, Stream } from "effect"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
@@ -27,7 +27,7 @@ import { Token } from "../util/token.js"
 import type { SessionContext } from "./context.js"
 import { SessionEvent } from "./event.js"
 import { SessionHistory } from "./history.js"
-import type { SessionMessage } from "./message.js"
+import { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
 import { SessionProviderContext } from "./provider-context.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
@@ -212,10 +212,35 @@ export const layer = Layer.effect(
       const budget =
         trigger.reason === "overflow" ? Math.min(cap, Math.floor(estimateContext(context) * SHRINK_STEPS[0])) : cap
 
+      // Every request carries the system prompt, instructions, and tool definitions, which compaction cannot shrink.
+      // What it leaves has to fit beside them under the ceiling, or the next request is over budget before it starts.
+      const fixed = estimateRequest({
+        system: transcript(context, []).system,
+        tools: context.tools.definitions,
+        messages: [],
+      })
+      if (fixed >= cap)
+        return yield* publish(
+          trigger,
+          overBudget(
+            `The system prompt, instructions, and tool definitions take about ${fixed} tokens, leaving no room for the conversation within this model's ${cap}-token limit`,
+          ),
+        )
+      // The summary may use its whole output limit; the verbatim recent part gets what is left.
+      const keep = Math.max(
+        0,
+        Math.min(
+          settings.keep,
+          cap -
+            fixed -
+            SessionModelRequest.outputLimit(context.model.limit, "compaction", { measured: budget, estimated: 0 }),
+        ),
+      )
+
       const compaction =
         context.model.compaction?.type === "native"
-          ? compactNatively(trigger, budget, settings.keep)
-          : summarize(trigger, budget, settings.keep)
+          ? compactNatively(trigger, budget, keep)
+          : summarize(trigger, budget, keep, cap - fixed)
       return yield* compaction.pipe(
         Effect.matchEffect({
           onSuccess: (result) => publish(trigger, result),
@@ -258,6 +283,7 @@ export const layer = Layer.effect(
       trigger: Trigger,
       budget: number,
       keep: number,
+      room: number,
     ): Effect.fn.Return<Result, Failure> {
       const context = trigger.context
       const split = splitConversation(context.messages, keep)
@@ -291,7 +317,33 @@ export const layer = Layer.effect(
         })
 
       const overhead = Token.estimate(prompt) + Token.estimate(NUDGE)
-      return yield* deliver(trigger, prepared, split.recent, budget - overhead, send)
+      const result = yield* deliver(trigger, prepared, split.recent, budget - overhead, send)
+      // Nothing is committed yet, so a checkpoint that would still not fit leaves the current context in place.
+      const size = estimateRequest({
+        system: [],
+        tools: [],
+        messages: toLLMMessages(
+          [
+            SessionMessage.CompactionCompleted.make({
+              id: SessionMessage.ID.create(),
+              type: "compaction",
+              status: "completed",
+              reason: "auto",
+              summary: result.text,
+              recent: result.recent,
+              time: { created: DateTime.makeUnsafe(0) },
+            }),
+          ],
+          context.model.ref,
+        ),
+      })
+      if (size > room)
+        return yield* Effect.fail(
+          overBudget(
+            `The compacted context takes about ${size} tokens, more than the ${room} tokens left beside the system prompt, instructions, and tool definitions`,
+          ),
+        )
+      return result
     })
 
     /**
@@ -673,6 +725,13 @@ const previousCompaction = (messages: ReadonlyArray<SessionMessage.Info>) => {
   const [first] = messages
   return first?.type === "compaction" && first.status === "completed" ? first : undefined
 }
+
+const overBudget = (reason: string): Failure => ({
+  error: {
+    type: "compaction.failed",
+    message: `${reason}. Reduce tools, MCP servers, or instructions, lower compaction.keep, or switch to a model with a larger context window.`,
+  },
+})
 
 const transcript = (context: SessionContext.Loaded, messages: ReadonlyArray<SessionMessage.Info>) =>
   SessionModelRequest.baseTranscript({

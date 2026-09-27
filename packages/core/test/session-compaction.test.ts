@@ -297,7 +297,8 @@ it.effect("auto compaction ignores provider usage larger than the model window",
     const compaction = yield* SessionCompaction.Service
     const session = yield* insertSession(Session.ID.make("ses_impossible_usage"))
     const time = { created: DateTime.makeUnsafe(0) }
-    const user = (text: string) => SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time })
+    const user = (text: string) =>
+      SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time })
     const answered = (input: number) => [
       user("Question"),
       Schema.decodeUnknownSync(SessionMessage.Assistant)({
@@ -537,7 +538,8 @@ it.effect("keeps the verbatim recent part within keep tokens", () =>
     const store = yield* SessionStore.Service
     yield* compaction.transform((editor) => editor.configure({ keep: 1_000 }))
     const time = { created: DateTime.makeUnsafe(0) }
-    const user = (text: string) => SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time })
+    const user = (text: string) =>
+      SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time })
     const assistant = (text: string) =>
       Schema.decodeUnknownSync(SessionMessage.Assistant)({
         id: SessionMessage.ID.create(),
@@ -550,7 +552,12 @@ it.effect("keeps the verbatim recent part within keep tokens", () =>
     // A long tool loop: every tenth message is synthetic, as background completions are.
     const loop = Array.from({ length: 50 }, (_, index) =>
       index % 10 === 9
-        ? SessionMessage.Synthetic.make({ id: SessionMessage.ID.create(), type: "synthetic", text: `Note ${index}`, time })
+        ? SessionMessage.Synthetic.make({
+            id: SessionMessage.ID.create(),
+            type: "synthetic",
+            text: `Note ${index}`,
+            time,
+          })
         : assistant(`Step ${index} ${"x".repeat(1_000)}`),
     )
     const checkpoint = Schema.decodeUnknownSync(SessionMessage.CompactionCompleted)({
@@ -586,6 +593,77 @@ it.effect("keeps the verbatim recent part within keep tokens", () =>
     ).toEqual({ status: "completed" })
     expect((yield* store.context(session.id))[0]).toMatchObject({ type: "compaction", recent: "" })
     expect(JSON.stringify(requests[0]?.messages)).toContain(oversized)
+  }),
+)
+
+it.effect("fits the compacted context beside the fixed prompt and summary within the ceiling", () =>
+  Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    const compaction = yield* SessionCompaction.Service
+    const store = yield* SessionStore.Service
+    const session = yield* insertSession(Session.ID.make("ses_keep_room"))
+    const time = { created: DateTime.makeUnsafe(0) }
+    // 100k tokens of history in small messages for a 16k window, with the default 15k-token keep.
+    const messages = Array.from({ length: 200 }, (_, index) =>
+      SessionMessage.User.make({
+        id: SessionMessage.ID.create(),
+        type: "user",
+        text: `Request ${index} ${"x".repeat(2_000)}`,
+        time,
+      }),
+    )
+    const context = {
+      ...loaded(session, messages),
+      model: SessionRunnerModel.resolved(model, {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        cost: [],
+        limit: { context: 16_000, output: 4_000 },
+      }),
+    }
+    const inputID = SessionMessage.ID.create()
+    yield* bus.publish(SessionEvent.Compaction.Started, {
+      sessionID: session.id,
+      reason: "manual",
+      recent: "",
+      inputID,
+    })
+    expect(yield* compaction.compact({ reason: "manual", context, inputID })).toEqual({ status: "completed" })
+
+    const next = { ...context, messages: yield* store.context(session.id) }
+    const [checkpoint] = next.messages
+    expect(checkpoint?.type === "compaction" && checkpoint.status === "completed" ? checkpoint.recent : "").toContain(
+      "Request 199",
+    )
+    // A 16k window keeps 1.6k free, so the request the runner sends next must fit in 14.4k.
+    expect(SessionCompaction.estimateContext(next)).toBeLessThanOrEqual(14_400)
+  }),
+)
+
+it.effect("fails without committing a summary that does not fit the window", () =>
+  Effect.gen(function* () {
+    requests = []
+    const hooks = yield* PluginHooks.Service
+    const store = yield* SessionStore.Service
+    const session = yield* insertSession(Session.ID.make("ses_oversized_summary"))
+    yield* hooks.register("session", "compaction", (event) =>
+      Effect.sync(() => {
+        event.result = { summary: `## Objective\n${"- detail\n".repeat(100_000)}` }
+      }),
+    )
+    const messages = [
+      SessionMessage.User.make({
+        id: SessionMessage.ID.create(),
+        type: "user",
+        text: "Compact this.",
+        time: { created: DateTime.makeUnsafe(0) },
+      }),
+    ]
+
+    expect(yield* compactManually(session, messages)).toMatchObject({
+      status: "failed",
+      error: { type: "compaction.failed", message: expect.stringContaining("The compacted context takes about") },
+    })
+    expect(yield* store.context(session.id)).toMatchObject([{ type: "compaction", status: "failed" }])
   }),
 )
 
