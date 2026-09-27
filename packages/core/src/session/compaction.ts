@@ -230,7 +230,7 @@ export const layer = Layer.effect(
       const last = messages.at(-1)
       if (last?.type === "compaction" && last.status === "completed") return false
       // An encrypted native window estimates as nothing, so wait for a response to measure it.
-      const measured = messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
+      const measured = messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model))
       if (measured < messages.findLastIndex(SessionProviderContext.isCheckpoint)) return false
       return estimateContext(context) >= ceiling
     }
@@ -856,7 +856,7 @@ export const estimateContext = (context: SessionContext.Loaded) => {
 
 /** The prompt size: `measured` is what the provider reported at the latest response, `estimated` is the text since. */
 export const estimatePrompt = (context: SessionContext.Loaded) => {
-  const anchorIndex = context.messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model.ref))
+  const anchorIndex = context.messages.findLastIndex((message) => hasMeasuredPrompt(message, context.model))
   const anchor = context.messages[anchorIndex]
   const base = transcript(context, context.messages.slice(Math.max(0, anchorIndex)))
   // TODO: Pass compaction history the runner has already shaped. This and `recentUserMessages` repeat the
@@ -898,13 +898,16 @@ const calculateCeiling = (limit: SessionContext.Loaded["model"]["limit"], buffer
 /**
  * Another provider's count may describe a native window this model cannot replay. History then holds the original
  * messages that window stood for, which the count leaves out, so only the current provider's counts are trusted.
+ * No provider accepts a prompt larger than the model's window either, so a larger count is a bad usage report rather
+ * than a measurement. Trusting it would make every later step look due for compaction, so the estimate is used.
  */
-const hasMeasuredPrompt = (message: SessionMessage.Info, model: SessionContext.Loaded["model"]["ref"]) =>
-  message.type === "assistant" &&
-  message.model.providerID === model.providerID &&
-  !message.error &&
-  message.tokens !== undefined &&
-  message.tokens.input + message.tokens.cache.read + message.tokens.cache.write > 0
+const hasMeasuredPrompt = (message: SessionMessage.Info, model: SessionContext.Loaded["model"]) => {
+  if (message.type !== "assistant" || message.model.providerID !== model.ref.providerID || message.error) return false
+  if (message.tokens === undefined) return false
+  const prompt = message.tokens.input + message.tokens.cache.read + message.tokens.cache.write
+  const window = model.limit.input || model.limit.context
+  return prompt > 0 && (window <= 0 || prompt <= window)
+}
 
 const estimateRequest = (request: Pick<LLMRequest, "system" | "tools" | "messages">) =>
   request.system.reduce((sum, part) => sum + Token.estimate(part.text), 0) +

@@ -291,6 +291,45 @@ it.effect("auto compaction estimates current content against the buffered prompt
   }),
 )
 
+it.effect("auto compaction ignores provider usage larger than the model window", () =>
+  Effect.gen(function* () {
+    requests = []
+    const compaction = yield* SessionCompaction.Service
+    const session = yield* insertSession(Session.ID.make("ses_impossible_usage"))
+    const time = { created: DateTime.makeUnsafe(0) }
+    const user = (text: string) => SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time })
+    const answered = (input: number) => [
+      user("Question"),
+      Schema.decodeUnknownSync(SessionMessage.Assistant)({
+        id: SessionMessage.ID.create(),
+        type: "assistant",
+        agent: Agent.defaultID,
+        model: { id: "summary-model", providerID: "test" },
+        content: [{ type: "text", text: "Answer" }],
+        tokens: { input, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created: 0, completed: 0 },
+      }),
+      user("Next question"),
+    ]
+    const context = (messages: readonly SessionMessage.Info[]) => ({
+      ...loaded(session, messages),
+      model: SessionRunnerModel.resolved(model, {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        cost: [],
+        limit: { context: 1_048_576, output: 32_000 },
+      }),
+    })
+
+    // A provider reported 25M input tokens for a 1M window: the count is wrong, so the prompt is estimated instead.
+    const inflated = context(answered(25_000_000))
+    expect(SessionCompaction.estimateContext(inflated)).toBeLessThan(1_000)
+    expect(yield* compaction.compact({ reason: "auto", context: inflated })).toEqual({ status: "skipped" })
+    expect(requests).toHaveLength(0)
+    // A count within the window is still trusted.
+    expect(SessionCompaction.estimateContext(context(answered(1_000_000)))).toBeGreaterThan(1_000_000)
+  }),
+)
+
 /** Seeds the global project plus one session row, returning the projected session. */
 const insertSession = (id: Session.ID, overrides?: Partial<typeof SessionTable.$inferInsert>) =>
   Effect.gen(function* () {
