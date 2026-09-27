@@ -159,13 +159,20 @@ export function diff(observed: ReadResult, previous?: Values): Effect.Effect<Adm
 }
 
 export function renderInitial(value: List, values: Readonly<Record<string, Schema.Json>>) {
-  return render(
-    value.flatMap((source) => {
-      if (!Object.hasOwn(values, source.key)) return []
-      const text = source.initial(values[source.key])
-      return text === undefined ? [] : [text]
-    }),
-  )
+  return renderParts(initialParts(value, values))
+}
+
+/** The baseline each source renders, in source order. `renderParts` joins them the way requests show them. */
+export function initialParts(value: List, values: Readonly<Record<string, Schema.Json>>) {
+  return value.flatMap((source) => {
+    if (!Object.hasOwn(values, source.key)) return []
+    const text = source.initial(values[source.key])
+    return text === undefined ? [] : [{ key: source.key, text }]
+  })
+}
+
+export function renderParts(parts: ReadonlyArray<{ readonly text: string }>) {
+  return render(parts.map((part) => part.text))
 }
 
 export function renderUpdate(

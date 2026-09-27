@@ -220,6 +220,7 @@ export const preview = Effect.fn("SessionHistory.preview")(function* (
         const assembled = yield* InstructionState.preview(db, sessionID, instructions, observed)
         return {
           initial: assembled.initial,
+          initialParts: assembled.parts,
           messages: settled.map((entry) => entry.message),
           instructionUpdate: assembled.update,
         }

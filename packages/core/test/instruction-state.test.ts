@@ -274,7 +274,11 @@ describe("InstructionState", () => {
 
       const assembled = yield* preview(db, sessionID, instructions)
 
-      expect(assembled).toEqual({ initial: "Changed context", update: "" })
+      expect(assembled).toEqual({
+        initial: "Changed context",
+        parts: [{ key: Instructions.Key.make("test/context"), text: "Changed context" }],
+        update: "",
+      })
       expect(yield* instructionEvents(db, sessionID)).toEqual(beforeEvents)
       expect(yield* db.select().from(InstructionBlobTable).all().pipe(Effect.orDie)).toEqual(beforeBlobs)
       expect(
@@ -394,6 +398,7 @@ describe("InstructionState", () => {
 
       expect(yield* preview(db, sessionID, instructions)).toEqual({
         initial: "Initial context",
+        parts: [{ key: Instructions.Key.make("test/context"), text: "Initial context" }],
         update: "",
       })
       expect(yield* instructionEvents(db, sessionID)).toEqual([])
@@ -419,6 +424,7 @@ describe("InstructionState", () => {
 
       expect(yield* preview(db, sessionID, instructions)).toEqual({
         initial: "Committed context",
+        parts: [{ key: Instructions.Key.make("test/context"), text: "Committed context" }],
         update: "",
       })
       expect(yield* instructionEvents(db, sessionID)).toEqual(beforeEvents)

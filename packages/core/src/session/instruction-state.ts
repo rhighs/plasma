@@ -193,12 +193,14 @@ export const preview = Effect.fn("InstructionState.preview")(function* (
     Object.entries(result.blobs).map(([hash, value]) => [Instructions.Hash.make(hash), value]),
   )
   if (!state) {
-    const values = dereference(result.current, observedBlobs)
-    return { initial: Instructions.renderInitial(instructions, values), update: "" }
+    const parts = Instructions.initialParts(instructions, dereference(result.current, observedBlobs))
+    return { initial: Instructions.renderParts(parts), parts, update: "" }
   }
   const stored = yield* loadBlobs(db, [...Object.values(state.initial_values), ...Object.values(state.current_values)])
+  const parts = Instructions.initialParts(instructions, dereference(state.initial_values, stored))
   return {
-    initial: Instructions.renderInitial(instructions, dereference(state.initial_values, stored)),
+    initial: Instructions.renderParts(parts),
+    parts,
     update: Instructions.renderUpdate(
       instructions,
       dereference(state.current_values, stored),
