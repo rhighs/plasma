@@ -79,6 +79,8 @@ type ServerEntry = {
   // Set when a remote server is registered as an OAuth integration; the credential lives in the global store.
   integrationID?: Integration.ID
   registration?: State.Registration
+  // Identifies the pending automatic retry; anything that stops or restarts the server clears it.
+  retry?: object
 }
 
 // MCP elicitations are Location-scoped, not Session-scoped: the server cannot attribute them to a
@@ -87,6 +89,11 @@ const GLOBAL_ELICITATION_SESSION_ID = "global"
 const URL_ELICITATION_FIELD_KEY = "elicitation"
 // Connections remain Location-scoped, but shared remote endpoints should not receive concurrent startup bursts.
 const endpointLoads = KeyedMutex.makeUnsafe<string>()
+// Cold stdio starts (npx installs, JIT warmup) compete for CPU and then time out together; bound them
+// process-wide. Waiting for a permit does not count against a server's startup timeout.
+const startups = Semaphore.makeUnsafe(4)
+// Backoff before each automatic retry of a start that timed out; exhausted retries leave the server failed.
+const STARTUP_RETRIES = ["2 seconds", "10 seconds"] as const
 
 type Data = {
   servers: Map<ServerName, Types.DeepMutable<Mcp.ServerConfig>>
@@ -423,11 +430,13 @@ export const layer = (options?: Options) =>
         connection.onResourcesChanged(() => live(bus.publish(McpEvent.ResourcesChanged, { server: name })))
       }
 
-      const startServer = (name: ServerName, entry: ServerEntry) =>
+      const startServer = (name: ServerName, entry: ServerEntry, attempt = 1): Effect.Effect<void> =>
         Effect.gen(function* () {
+          entry.retry = undefined
           // Announce the handshake so connect() and credential reconnects don't show a stale
-          // disabled/failed status for the duration of the connection attempt.
-          entry.status = { status: "pending" }
+          // disabled/failed status for the duration of the connection attempt. A retry keeps the
+          // attempt number and the failure that caused it visible.
+          if (attempt === 1) entry.status = { status: "pending" }
           yield* bus.publish(McpEvent.StatusChanged, { server: name })
           const scope = yield* Scope.fork(connections)
           entry.scope = scope
@@ -445,7 +454,10 @@ export const layer = (options?: Options) =>
             ).pipe(
               // A stdio server is spawned on this location's execution plane, not the host's.
               Effect.provideService(Environment.Service, environment),
-              (effect) => (entry.config.type === "remote" ? endpointLoads.withLock(entry.config.url)(effect) : effect),
+              (effect) =>
+                entry.config.type === "remote"
+                  ? endpointLoads.withLock(entry.config.url)(effect)
+                  : startups.withPermit(effect),
             )
           const connection: Effect.Effect<McpClient.Connection, Error, Scope.Scope> = entry.shared
             ? shared.connect({
@@ -479,10 +491,32 @@ export const layer = (options?: Options) =>
           yield* Scope.close(scope, Exit.void)
           entry.scope = undefined
           const error = Cause.squash(result.cause)
+          const message = error instanceof Error ? error.message : String(error)
+          const delay = McpClient.timedOut(error) ? STARTUP_RETRIES[attempt - 1] : undefined
+          if (delay) {
+            // A cold start under load is not a broken server: stay pending and try again shortly.
+            const retry = {}
+            entry.retry = retry
+            entry.status = { status: "pending", attempt: attempt + 1, error: message }
+            yield* Effect.logWarning("mcp connect timed out, retrying", { server: name, attempt, error: message })
+            yield* bus.publish(McpEvent.StatusChanged, { server: name })
+            fork(
+              Effect.sleep(delay).pipe(
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    entry.retry === retry && entries.get(name) === entry
+                      ? startServer(name, entry, attempt + 1)
+                      : Effect.void,
+                  ).pipe(locks.withLock(name)),
+                ),
+              ),
+            )
+            return
+          }
           entry.status =
             error instanceof McpClient.NeedsAuthError
               ? { status: "needs_auth", error: error.message }
-              : { status: "failed", error: error instanceof Error ? error.message : String(error) }
+              : { status: "failed", error: message }
           yield* Effect.logWarning("mcp connect failed", { server: name, status: entry.status })
           yield* bus.publish(McpEvent.StatusChanged, { server: name })
         }).pipe(
@@ -491,6 +525,7 @@ export const layer = (options?: Options) =>
         )
 
       const stopServer = Effect.fnUntraced(function* (name: ServerName, entry: ServerEntry) {
+        entry.retry = undefined
         const scope = entry.scope
         if (!scope) return
         entry.scope = undefined

@@ -69,7 +69,12 @@ export type ServerConfig = typeof ServerConfig.Type
 const Connected = Schema.Struct({ status: Schema.Literal("connected") }).annotate({
   identifier: "Mcp.Status.Connected",
 })
-const Pending = Schema.Struct({ status: Schema.Literal("pending") }).annotate({
+const Pending = Schema.Struct({
+  status: Schema.Literal("pending"),
+  // Set when an earlier attempt timed out and this one retries it; absent on a first start.
+  attempt: PositiveInt.pipe(optional),
+  error: Schema.String.pipe(optional),
+}).annotate({
   identifier: "Mcp.Status.Pending",
 })
 const Disabled = Schema.Struct({ status: Schema.Literal("disabled") }).annotate({

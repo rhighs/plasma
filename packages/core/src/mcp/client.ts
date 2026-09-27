@@ -4,6 +4,8 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import {
   Client,
+  SdkError,
+  SdkErrorCode,
   SdkHttpError,
   StreamableHTTPClientTransport,
   UnauthorizedError,
@@ -45,7 +47,13 @@ export class NeedsAuthError extends Schema.TaggedError<NeedsAuthError>()("MCP.Ne
 export class ConnectError extends Schema.TaggedError<ConnectError>()("MCP.ConnectError", {
   server: Schema.String,
   message: Schema.String,
+  timedOut: Schema.optional(Schema.Boolean),
 }) {}
+
+/** True when startup or discovery ran out of time, which a cold start under load can cause; worth retrying. */
+export const timedOut = (error: unknown) => (error instanceof ConnectError ? error.timedOut === true : isTimeout(error))
+
+const isTimeout = (error: unknown) => error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout
 
 /** A legacy Streamable HTTP server no longer recognizes this connection's session; the lifecycle reconnects. */
 export class SessionExpiredError extends Schema.TaggedError<SessionExpiredError>()("MCP.SessionExpiredError", {
@@ -313,7 +321,11 @@ export const connect = Effect.fnUntraced(function* (
       server,
       message: `${error.message}; the server supports ${error.supported.join(", ")}. Set "protocol" for this server to one of those or to "legacy".`,
     })
-  return yield* new ConnectError({ server, message: error instanceof Error ? error.message : String(error) })
+  return yield* new ConnectError({
+    server,
+    message: error instanceof Error ? error.message : String(error),
+    ...(isTimeout(error) ? { timedOut: true } : {}),
+  })
 })
 
 // Absent config is legacy: the SDK sends the plain initialize handshake with no discover probe.

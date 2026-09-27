@@ -968,6 +968,86 @@ testMcpShutdown(
   30_000,
 )
 
+testMcpShutdown(
+  "retries an MCP server whose cold start timed out instead of leaving it failed",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const launches = path.join(tmp.path, "launches")
+      const statuses: Array<Mcp.Status> = []
+      yield* Effect.gen(function* () {
+        const service = yield* Mcp.Service
+        const status = yield* Effect.gen(function* () {
+          const current = (yield* service.servers())[0]?.status
+          if (current) statuses.push(current)
+          if (!current || current.status === "pending") return yield* Effect.fail(current)
+          return current
+        }).pipe(Effect.retry({ times: 500, schedule: Schedule.spaced("20 millis") }))
+
+        expect(status).toEqual({ status: "connected" })
+        expect(statuses).toContainEqual({ status: "pending", attempt: 2, error: expect.stringContaining("timed out") })
+        expect((yield* service.tools()).map((tool) => tool.name)).toEqual(["warm"])
+        expect((yield* Effect.promise(() => fs.readFile(launches, "utf8"))).trim().split("\n")).toHaveLength(2)
+      }).pipe(
+        Effect.provide(
+          resourceMcpLayer(
+            new ConfigMCP.Local({
+              type: "local",
+              command: [process.execPath, path.join(import.meta.dir, "fixture/mcp-cold.ts")],
+              environment: { MCP_LAUNCH_FILE: launches },
+              timeout: new ConfigMCP.Timeout({ startup: 500 }),
+            }),
+          ),
+        ),
+      )
+    }),
+  30_000,
+)
+
+testMcpShutdown(
+  "starts at most four stdio MCP servers at once and queues the rest as pending",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const gate = path.join(tmp.path, "gate")
+      const spawns: Array<ChildProcess.Command> = []
+      const names = Array.from({ length: 6 }, (_, index) => `gated-${index}`)
+      const document = mcpDocument(
+        Object.fromEntries(
+          names.map((name) => [
+            name,
+            new ConfigMCP.Local({
+              type: "local",
+              command: [process.execPath, path.join(import.meta.dir, "fixture/mcp-gated.ts")],
+              environment: { MCP_GATE_FILE: gate },
+            }),
+          ]),
+        ),
+      )
+      yield* Effect.gen(function* () {
+        const service = yield* Mcp.Service
+        yield* Effect.sync(() => spawns.length).pipe(
+          Effect.repeat({ while: (count) => count < 4, schedule: Schedule.spaced("20 millis") }),
+        )
+        yield* Effect.sleep("500 millis")
+        expect(spawns).toHaveLength(4)
+        expect((yield* service.servers()).map((server) => server.status.status)).toEqual(names.map(() => "pending"))
+
+        yield* Effect.promise(() => fs.writeFile(gate, ""))
+        for (const name of names) expect(yield* settled(service, name)).toEqual({ status: "connected" })
+        expect(spawns).toHaveLength(6)
+      }).pipe(
+        Effect.provide(
+          resourceMcpLayer("unused", undefined, undefined, {
+            entries: () => Effect.succeed([document]),
+            environment: recordingEnvironmentLayer(spawns),
+          }),
+        ),
+      )
+    }),
+  30_000,
+)
+
 test("closes a stdio process that finishes spawning after close", async () => {
   const spawning = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()

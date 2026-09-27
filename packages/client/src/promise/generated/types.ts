@@ -277,7 +277,7 @@ export type IntegrationCommandAttemptStatus =
 
 export type McpStatusConnected = { status: "connected" }
 
-export type McpStatusPending = { status: "pending" }
+export type McpStatusPending = { status: "pending"; attempt?: number; error?: string }
 
 export type McpStatusDisabled = { status: "disabled" }
 
