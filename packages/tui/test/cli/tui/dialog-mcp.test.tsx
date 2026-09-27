@@ -61,10 +61,84 @@ test("opens an investigation draft for a failed MCP server at its originating lo
   }
 })
 
-async function renderMcp(options?: { failed?: boolean; location?: { directory: string; workspaceID?: string } }) {
+const fleet = [
+  { name: "context7", status: { status: "connected" }, scope: "global" },
+  { name: "docs", status: { status: "pending", attempt: 2, error: "Request timed out" }, scope: "global" },
+  { name: "linear", status: { status: "failed", error: "MCP error -32000: Connection closed" }, scope: "project" },
+  { name: "off", status: { status: "disabled" }, scope: "project" },
+]
+
+test("groups MCP servers by scope and shows each operational state", async () => {
+  const fixture = await renderMcp({ servers: fleet })
+
+  try {
+    await fixture.app.waitForFrame((frame) => frame.includes("Ready ✓"))
+    const frame = fixture.app.captureCharFrame()
+    expect(frame.indexOf("Global")).toBeLessThan(frame.indexOf("context7"))
+    expect(frame.indexOf("context7")).toBeLessThan(frame.indexOf("Project"))
+    expect(frame.indexOf("Project")).toBeLessThan(frame.indexOf("linear"))
+    expect(frame).toContain("Restarting (attempt 2)")
+    expect(frame).toContain("Failed !")
+    expect(frame).toContain("Disabled ○")
+    expect(frame).toContain("restart")
+  } finally {
+    fixture.app.renderer.destroy()
+  }
+})
+
+test("restarts, disables, and enables MCP servers from the dialog", async () => {
+  const fixture = await renderMcp({ servers: fleet })
+
+  try {
+    await fixture.app.waitForFrame((frame) => frame.includes("Ready ✓"))
+    fixture.app.mockInput.pressKey("r", { ctrl: true })
+    await waitFor(() => fixture.requests.length === 1)
+    fixture.app.mockInput.pressArrow("down")
+    await fixture.app.waitForFrame((frame) => frame.includes("disable space"))
+    fixture.app.mockInput.pressKey(" ")
+    await waitFor(() => fixture.requests.length === 2)
+    fixture.app.mockInput.pressArrow("down")
+    fixture.app.mockInput.pressArrow("down")
+    await fixture.app.waitForFrame((frame) => frame.includes("enable space"))
+    fixture.app.mockInput.pressKey(" ")
+    await waitFor(() => fixture.requests.length === 3)
+
+    expect(fixture.requests).toEqual(["context7/connect", "docs/disconnect", "off/connect"])
+  } finally {
+    fixture.app.renderer.destroy()
+  }
+})
+
+test("shows the failure that made an MCP server restart", async () => {
+  const fixture = await renderMcp({ servers: fleet })
+
+  try {
+    await fixture.app.waitForFrame((frame) => frame.includes("Ready ✓"))
+    fixture.app.mockInput.pressArrow("down")
+    await fixture.app.waitForFrame((frame) => frame.includes("enter to view error"))
+    fixture.app.mockInput.pressEnter()
+    await fixture.app.waitForFrame((frame) => frame.includes("MCP server: docs"))
+
+    expect(fixture.app.captureCharFrame()).toContain("Request timed out")
+  } finally {
+    fixture.app.renderer.destroy()
+  }
+})
+
+async function waitFor(condition: () => boolean) {
+  for (let attempt = 0; attempt < 200 && !condition(); attempt++) await Bun.sleep(10)
+  expect(condition()).toBe(true)
+}
+
+async function renderMcp(options?: {
+  failed?: boolean
+  location?: { directory: string; workspaceID?: string }
+  servers?: ReadonlyArray<Record<string, unknown>>
+}) {
   const events = createEventStream()
   let oauth = 0
   let connect = 0
+  const requests: string[] = []
   let route!: ReturnType<typeof useRoute>
   const calls = createFetch((url, request) => {
     const location = {
@@ -75,7 +149,7 @@ async function renderMcp(options?: { failed?: boolean; location?: { directory: s
     if (url.pathname === "/api/mcp")
       return json({
         location,
-        data: [
+        data: options?.servers ?? [
           {
             name: "linear",
             status: options?.failed
@@ -115,6 +189,11 @@ async function renderMcp(options?: { failed?: boolean; location?: { directory: s
     }
     if (url.pathname === "/api/experimental/mcp/linear/connect" && request.method === "POST") {
       connect++
+      return new Response(null, { status: 204 })
+    }
+    const action = url.pathname.match(/^\/api\/experimental\/mcp\/([^/]+)\/(connect|disconnect)$/)
+    if (action && request.method === "POST") {
+      requests.push(`${action[1]}/${action[2]}`)
       return new Response(null, { status: 204 })
     }
     return undefined
@@ -173,5 +252,6 @@ async function renderMcp(options?: { failed?: boolean; location?: { directory: s
     get connect() {
       return connect
     },
+    requests,
   }
 }

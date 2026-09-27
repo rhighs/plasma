@@ -13,17 +13,21 @@ import { DialogErrorDetails } from "./dialog-error-details"
 import { DialogIntegration } from "./dialog-integration"
 import { useLocation } from "../context/location"
 
+// A retrying server keeps the failure that caused the retry, so it stays inspectable while restarting.
 function statusError(status: McpServer["status"]) {
-  if (status.status === "failed" || status.status === "needs_auth") return status.error
+  if (status.status === "failed" || status.status === "needs_auth" || status.status === "pending") return status.error
   return undefined
 }
 
-function Status(props: { status: McpServer["status"]; loading: boolean }) {
-  if (props.loading || props.status.status === "pending") {
-    return <>Connecting …</>
+function Status(props: { status: McpServer["status"] }) {
+  if (props.status.status === "pending" && props.status.attempt) {
+    return <>Restarting (attempt {props.status.attempt}) …</>
+  }
+  if (props.status.status === "pending") {
+    return <>Starting …</>
   }
   if (props.status.status === "connected") {
-    return <span style={{ attributes: TextAttributes.BOLD }}>Connected ✓</span>
+    return <span style={{ attributes: TextAttributes.BOLD }}>Ready ✓</span>
   }
   if (props.status.status === "failed") {
     return <>Failed !</>
@@ -33,6 +37,8 @@ function Status(props: { status: McpServer["status"]; loading: boolean }) {
   }
   return <>Disabled ○</>
 }
+
+const scopes = { global: "Global", project: "Project" } as const
 
 export function DialogMcp(props: { initialServer?: string; details?: boolean } = {}) {
   const data = useData()
@@ -45,7 +51,10 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
   const servers = createMemo(() =>
     pipe(
       data.location.mcp.server.list(current()) ?? [],
-      sortBy((server) => server.name),
+      sortBy(
+        (server) => server.scope !== "global",
+        (server) => server.name,
+      ),
     ),
   )
   const initial = props.initialServer ? servers().find((server) => server.name === props.initialServer) : undefined
@@ -53,7 +62,8 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
   const [detail, setDetail] = createSignal<McpServer | undefined>(
     props.details && initial?.status.status === "failed" ? initial : undefined,
   )
-  const [loading, setLoading] = createSignal<ReadonlySet<string>>(new Set())
+  // Label shown while a request for the server is in flight.
+  const [loading, setLoading] = createSignal<ReadonlyMap<string, string>>(new Map())
 
   const statusColor = (status: McpServer["status"]) => {
     if (status.status === "connected") return theme.text.feedback.success.base
@@ -69,14 +79,16 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
   })
 
   const options = createMemo(() => {
-    const loadingMcp = loading()
+    const busy = loading()
     return servers().map((server) => {
-      const pending = loadingMcp.has(server.name) || server.status.status === "pending"
+      const label = busy.get(server.name)
       return {
         value: server.name,
         title: server.name,
-        footer: <Status status={server.status} loading={pending} />,
-        footerColor: pending ? theme.text.muted : statusColor(server.status),
+        category: server.scope ? scopes[server.scope] : undefined,
+        footer: label ?? <Status status={server.status} />,
+        footerColor:
+          label !== undefined || server.status.status === "pending" ? theme.text.muted : statusColor(server.status),
       }
     })
   })
@@ -85,10 +97,10 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
 
   const toggleTitle = createMemo(() => {
     const status = focusedServer()?.status.status
-    if (status === "connected") return "disconnect"
+    if (status === "connected" || status === "pending") return "disable"
     if (status === "failed") return "retry"
     if (status === "needs_auth") return "sign in"
-    return "connect"
+    return "enable"
   })
 
   const focusedError = createMemo(() => {
@@ -109,27 +121,39 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
     setDetail(server)
   }
 
-  // Auth-gated servers enter the integration flow; other inactive states retry the connection.
+  // Enable and disable apply to this location until the OpenCode server restarts; nothing is written to config.
   // The mcp.status.changed event refreshes the list, so no manual sync is needed.
-  const toggle = (name: string) => {
+  const request = (name: string, label: string, action: "connect" | "disconnect") => {
     if (loading().has(name)) return
-    const server = servers().find((entry) => entry.name === name)
-    if (!server || server.status.status === "pending") return
-    if (server.status.status === "needs_auth" && server.integrationID) {
-      select(name)
-      return
-    }
-    setLoading((prev) => new Set(prev).add(name))
-    const target = current()
-    const input = { server: name, location: { directory: target.directory } }
-    const call = server.status.status === "connected" ? client.api.mcp.disconnect(input) : client.api.mcp.connect(input)
+    setLoading((prev) => new Map(prev).set(name, label))
+    const input = { server: name, location: { directory: current().directory } }
+    const call = action === "disconnect" ? client.api.mcp.disconnect(input) : client.api.mcp.connect(input)
     void call.catch(toast.error).finally(() =>
       setLoading((prev) => {
-        const next = new Set(prev)
+        const next = new Map(prev)
         next.delete(name)
         return next
       }),
     )
+  }
+
+  // Auth-gated servers enter the integration flow; running or starting servers stop; others start.
+  const toggle = (name: string) => {
+    const server = servers().find((entry) => entry.name === name)
+    if (!server) return
+    if (server.status.status === "needs_auth" && server.integrationID) {
+      select(name)
+      return
+    }
+    if (server.status.status === "connected" || server.status.status === "pending")
+      return request(name, "Stopping …", "disconnect")
+    request(name, "Starting …", "connect")
+  }
+
+  // Restarting a global server restarts the one process every project shares.
+  const restartable = (name: unknown) => {
+    const status = servers().find((server) => server.name === name)?.status.status
+    return status === "connected" || status === "failed" || status === "pending"
   }
 
   return (
@@ -152,6 +176,15 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
                   toggle(option.value as string)
                 },
               },
+              {
+                title: "restart",
+                command: "dialog.mcp.restart",
+                disabled: (option) => !restartable(option?.value),
+                onTrigger: (option) => {
+                  setFocused(option.value as string)
+                  request(option.value as string, "Restarting …", "connect")
+                },
+              },
             ]}
             footer={
               <Show when={focusedError()}>
@@ -165,9 +198,13 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
           <DialogErrorDetails
             title={`MCP server: ${server().name}`}
             error={statusError(server().status) ?? "Unknown MCP connection error"}
-            context={`Status: ${server().status.status}\nConfiguration: mcp.servers.${server().name}${
-              server().integrationID ? `\nIntegration: ${server().integrationID}` : ""
-            }`}
+            context={[
+              `Status: ${server().status.status}`,
+              ...(server().scope === "global" ? ["Scope: global config, one process shared by every project"] : []),
+              ...(server().scope === "project" ? ["Scope: project config"] : []),
+              `Configuration: mcp.servers.${server().name}`,
+              ...(server().integrationID ? [`Integration: ${server().integrationID}`] : []),
+            ].join("\n")}
             onBack={() => {
               setDetail(undefined)
               dialog.setSize("medium")

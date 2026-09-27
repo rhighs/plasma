@@ -76,9 +76,10 @@ export function SidebarMcp(props: { context: Plugin.Context; sessionID: string }
                   flexShrink={0}
                 >
                   <Switch fallback={item.status.status}>
-                    <Match when={item.status.status === "connected"}>Connected</Match>
-                    <Match when={item.status.status === "pending"}>Connecting</Match>
-                    <Match when={item.status.status === "failed"}>Error</Match>
+                    <Match when={item.status.status === "connected"}>Ready</Match>
+                    <Match when={item.status.status === "pending" && item.status.attempt}>Restarting</Match>
+                    <Match when={item.status.status === "pending"}>Starting</Match>
+                    <Match when={item.status.status === "failed"}>Failed</Match>
                     <Match when={item.status.status === "disabled"}>Disabled</Match>
                     <Match when={item.status.status === "needs_auth"}>Sign in</Match>
                   </Switch>
