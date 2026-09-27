@@ -17,6 +17,7 @@ import { ReferenceInstructions } from "../reference/instructions.js"
 import { SkillInstructions } from "../skill/instructions.js"
 import { Tool } from "../tool.js"
 import { AgentNotFoundError } from "./error.js"
+import { SessionGoal } from "./goal.js"
 import { SessionHistory } from "./history.js"
 import { SessionProviderContext } from "./provider-context.js"
 import { InstructionEntry } from "./instruction-entry.js"
@@ -174,6 +175,7 @@ const layer = Layer.effect(
           loaded.mcp,
           loaded.entries,
           loaded.sessionBlock,
+          SessionGoal.instructions(session),
         ]),
         tools: loaded.tools,
       }

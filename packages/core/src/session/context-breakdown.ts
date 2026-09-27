@@ -107,7 +107,7 @@ export const inspect = Effect.fn("SessionContextBreakdown.inspect")(function* (s
 // Keys of the instruction sources the runner composes in `SessionContext.select`.
 const sourceCategory = (key: string): Category => {
   if (key === "core/environment" || key === "core/date") return "system"
-  if (key === "core/instructions" || key.startsWith("api/")) return "instructions"
+  if (key === "core/instructions" || key === "core/goal" || key.startsWith("api/")) return "instructions"
   if (key === "core/skill-guidance") return "skills"
   if (key === "core/mcp-guidance" || key === "core/codemode") return "mcp"
   return "other"
