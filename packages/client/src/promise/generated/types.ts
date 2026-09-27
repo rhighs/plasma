@@ -1283,6 +1283,7 @@ export type SessionStepEnded = {
     tokens: TokenUsageInfo
     snapshot?: string
     files?: Array<string>
+    snapshotFailed?: boolean
   }
 }
 
@@ -1304,6 +1305,7 @@ export type SessionStepFailed = {
     tokens?: TokenUsageInfo
     snapshot?: string
     files?: Array<string>
+    snapshotFailed?: boolean
   }
 }
 
@@ -2246,7 +2248,7 @@ export type SessionMessageAssistant = {
   agent: string
   model: ModelRef
   content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
-  snapshot?: { start?: string; end?: string; files?: Array<string> }
+  snapshot?: { start?: string; end?: string; files?: Array<string>; failed?: boolean }
   finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
   rawFinish?: string
   providerState?: SessionMessageProviderState
@@ -3200,7 +3202,12 @@ export type SessionImportInput = {
                 readonly time: { readonly created: number; readonly ran?: number; readonly completed?: number }
               }
           >
-          readonly snapshot?: { readonly start?: string; readonly end?: string; readonly files?: ReadonlyArray<string> }
+          readonly snapshot?: {
+            readonly start?: string
+            readonly end?: string
+            readonly files?: ReadonlyArray<string>
+            readonly failed?: boolean
+          }
           readonly finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
           readonly rawFinish?: string
           readonly providerState?: { readonly [x: string]: JsonValue }
@@ -3517,7 +3524,12 @@ export type SessionImportInput = {
                 readonly time: { readonly created: number; readonly ran?: number; readonly completed?: number }
               }
           >
-          readonly snapshot?: { readonly start?: string; readonly end?: string; readonly files?: ReadonlyArray<string> }
+          readonly snapshot?: {
+            readonly start?: string
+            readonly end?: string
+            readonly files?: ReadonlyArray<string>
+            readonly failed?: boolean
+          }
           readonly finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
           readonly rawFinish?: string
           readonly providerState?: { readonly [x: string]: JsonValue }
@@ -3834,7 +3846,12 @@ export type SessionImportInput = {
                 readonly time: { readonly created: number; readonly ran?: number; readonly completed?: number }
               }
           >
-          readonly snapshot?: { readonly start?: string; readonly end?: string; readonly files?: ReadonlyArray<string> }
+          readonly snapshot?: {
+            readonly start?: string
+            readonly end?: string
+            readonly files?: ReadonlyArray<string>
+            readonly failed?: boolean
+          }
           readonly finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
           readonly rawFinish?: string
           readonly providerState?: { readonly [x: string]: JsonValue }

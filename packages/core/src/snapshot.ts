@@ -43,10 +43,10 @@ export type Editor = {
 export interface Interface extends State.Transformable<Editor> {
   /**
    * Capture the current Location-scoped filesystem state as a content-addressed
-   * tree. Returns `undefined` when snapshots are disabled, unsupported, or the
-   * best-effort capture fails.
+   * tree. Returns `undefined` when snapshots are disabled or unsupported, and
+   * fails when an enabled capture cannot complete.
    */
-  readonly capture: () => Effect.Effect<ID | undefined>
+  readonly capture: () => Effect.Effect<ID | undefined, Error>
 
   /**
    * List project-relative paths changed between two captured trees without
@@ -126,9 +126,7 @@ const layer = Layer.effect(
             maximumUntrackedFileBytes: 2 * 1024 * 1024,
           }),
         )
-      }).pipe(
-        Effect.catch((cause) => Effect.logWarning("failed to capture snapshot", { cause }).pipe(Effect.as(undefined))),
-      )
+      }).pipe(Effect.mapError((cause) => failure("capture", cause)))
     })
 
     const comparison = Effect.fnUntraced(function* (operation: "files" | "diff", input: CompareInput) {

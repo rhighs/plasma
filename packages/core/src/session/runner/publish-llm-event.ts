@@ -379,6 +379,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     readonly tokens?: ReturnType<typeof SessionUsage.tokens>
     readonly snapshot?: Snapshot.ID
     readonly files?: readonly RelativePath[]
+    readonly snapshotFailed?: boolean
   }) {
     if (stepFailure === undefined) return
     const assistantMessageID = yield* startAssistant()

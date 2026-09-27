@@ -219,6 +219,8 @@ export const Assistant = Schema.Struct({
     start: Snapshot.ID.pipe(optional),
     end: Snapshot.ID.pipe(optional),
     files: Schema.Array(RelativePath).pipe(optional),
+    /** A checkpoint capture failed, so undo cannot restore this step's file changes. */
+    failed: Schema.Boolean.pipe(optional),
   }).pipe(optional),
   finish: FinishReason.pipe(optional),
   rawFinish: Schema.String.pipe(optional),

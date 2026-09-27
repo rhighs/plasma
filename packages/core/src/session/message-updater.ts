@@ -20,11 +20,12 @@ export interface Adapter {
 type DraftAssistant = WritableDraft<SessionMessage.Assistant>
 
 const projectTerminalSnapshot = (draft: DraftAssistant, event: SessionEvent.Step.Ended | SessionEvent.Step.Failed) => {
-  if (event.data.snapshot || event.data.files)
+  if (event.data.snapshot || event.data.files || event.data.snapshotFailed)
     draft.snapshot = {
       ...draft.snapshot,
       end: event.data.snapshot,
       files: event.data.files ? Array.from(event.data.files) : undefined,
+      failed: event.data.snapshotFailed,
     }
 }
 

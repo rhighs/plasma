@@ -368,6 +368,8 @@ export namespace Step {
       tokens: TokenUsage.Info,
       snapshot: Snapshot.ID.pipe(optional),
       files: Schema.Array(RelativePath).pipe(optional),
+      /** A checkpoint capture failed, so undo cannot restore this step's file changes. */
+      snapshotFailed: Schema.Boolean.pipe(optional),
     },
   })
   export type Ended = typeof Ended.Type
@@ -386,6 +388,8 @@ export namespace Step {
       tokens: TokenUsage.Info.pipe(optional),
       snapshot: Snapshot.ID.pipe(optional),
       files: Schema.Array(RelativePath).pipe(optional),
+      /** A checkpoint capture failed, so undo cannot restore this step's file changes. */
+      snapshotFailed: Schema.Boolean.pipe(optional),
     },
   })
   export type Failed = typeof Failed.Type

@@ -1446,6 +1446,12 @@ export function Session(props: {
                   <RevertMessage
                     count={messagesFromRevert().filter((message) => message.type === "user").length}
                     files={session()!.revert!.files ?? []}
+                    uncaptured={
+                      messagesFromRevert().filter(
+                        (message) =>
+                          message.type === "assistant" && !!message.snapshot && message.snapshot.files === undefined,
+                      ).length
+                    }
                   />
                 </Show>
                 <Show when={navigationSlack()}>
@@ -2126,6 +2132,8 @@ function RevertMessage(props: {
     readonly additions: number
     readonly deletions: number
   }>
+  /** Reverted steps whose file changes no checkpoint captured, so undo could not revert them. */
+  uncaptured: number
 }) {
   const ctx = use()
   const theme = useTheme()
@@ -2164,6 +2172,12 @@ function RevertMessage(props: {
         <text fg={theme.text.muted}>
           {props.count} message{props.count === 1 ? "" : "s"} reverted
         </text>
+        <Show when={props.uncaptured > 0}>
+          <text fg={theme.text.feedback.warning.base}>
+            File changes from {props.uncaptured} step{props.uncaptured === 1 ? "" : "s"} were not captured and were not
+            reverted
+          </text>
+        </Show>
         <Show when={props.files.length > 0}>
           <box paddingTop={1} paddingBottom={1} flexDirection="column">
             <For each={props.files}>

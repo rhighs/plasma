@@ -2,7 +2,8 @@ import { describe, expect } from "bun:test"
 import { $ } from "bun"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Git } from "@opencode/core/git"
 import { AbsolutePath, RelativePath } from "@opencode/core/schema"
@@ -232,6 +233,42 @@ describe("Git trees", () => {
       expect(diffs[2]?.patch).toBe(VcsPatch.emptyPatch("b-large.txt"))
       expect(diffs[3]?.patch).toBe("")
       expect(yield* git.tree.diff({ repository, from: before, to: after, paths: [] })).toEqual([])
+    }),
+  )
+
+  it.effect("fails a hung snapshot capture instead of waiting for it", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      yield* Effect.promise(async () => {
+        await initRepo(root.path)
+        await fs.writeFile(path.join(root.path, ".gitattributes"), "slow.txt filter=slow\n")
+        await fs.writeFile(path.join(root.path, "slow.txt"), "slow\n")
+      })
+      const git = yield* Git.Service
+      const source = yield* git.repo.discover(AbsolutePath.make(root.path))
+      if (!source) throw new Error("Repository not found")
+      const storage = AbsolutePath.make(path.join(root.path, ".snapshot storage"))
+      const repository = yield* git.repo.create({ worktree: source.worktree, gitDirectory: storage, seed: source })
+      // A clean filter that outlives the test stands in for any git command that stops making progress.
+      yield* Effect.promise(() => $`git --git-dir ${storage} config filter.slow.clean ${"sleep 5; cat"}`.quiet())
+
+      const capture = yield* git.tree
+        .capture({ repository, scopes: [RelativePath.make(".")] })
+        .pipe(Effect.flip, Effect.forkChild)
+      const started = Date.now()
+      yield* Effect.promise(() => Bun.sleep(20)).pipe(
+        Effect.andThen(TestClock.adjust("10 minutes")),
+        Effect.forever,
+        Effect.forkChild,
+      )
+      const error = yield* Fiber.join(capture)
+
+      expect(error).toBeInstanceOf(Git.OperationError)
+      expect(error.message).toContain("Timed out")
+      expect(Date.now() - started).toBeLessThan(4_000)
     }),
   )
 

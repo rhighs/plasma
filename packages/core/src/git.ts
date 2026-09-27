@@ -37,6 +37,10 @@ const snapshotConfig = `[core]
 	threads = true
 `
 
+// Snapshot storage commands run at every step boundary and during undo. A hung git (a stuck filter or
+// fsmonitor, a slow network mount) must fail that checkpoint instead of blocking the Session forever.
+const repositoryTimeout = "2 minutes"
+
 export const TreeID = Schema.String.pipe(Schema.brand("Git.TreeID"))
 export type TreeID = typeof TreeID.Type
 
@@ -319,7 +323,7 @@ const layer = Layer.effect(
             env: options?.env,
             extendEnv: true,
           }),
-          { stdin: options?.stdin, maxOutputBytes: options?.maxOutputBytes },
+          { stdin: options?.stdin, maxOutputBytes: options?.maxOutputBytes, timeout: repositoryTimeout },
         )
         .pipe(
           Effect.mapError(
@@ -450,7 +454,7 @@ const layer = Layer.effect(
               extendEnv: true,
             },
           ),
-          { stdin: input.paths.join("\0") + "\0" },
+          { stdin: input.paths.join("\0") + "\0", timeout: repositoryTimeout },
         )
         .pipe(
           Effect.mapError(

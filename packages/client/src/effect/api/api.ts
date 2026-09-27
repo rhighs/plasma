@@ -876,6 +876,7 @@ export type SessionLogOutput =
             }
             readonly snapshot?: (string & Brand.Brand<"Snapshot.ID">) | undefined
             readonly files?: ReadonlyArray<RelativePath> | undefined
+            readonly snapshotFailed?: boolean | undefined
           }
         }
       | {
@@ -908,6 +909,7 @@ export type SessionLogOutput =
               | undefined
             readonly snapshot?: (string & Brand.Brand<"Snapshot.ID">) | undefined
             readonly files?: ReadonlyArray<RelativePath> | undefined
+            readonly snapshotFailed?: boolean | undefined
           }
         }
       | {

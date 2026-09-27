@@ -33,18 +33,24 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
 
   return yield* Effect.gen(function* () {
     const snapshot = yield* Snapshot.Service
-    const original = input.session.revert?.snapshot
-      ? Snapshot.ID.make(input.session.revert.snapshot)
-      : yield* snapshot.capture()
+    const previous = input.session.revert?.snapshot ? Snapshot.ID.make(input.session.revert.snapshot) : undefined
     const restore = new Map<RelativePath, Snapshot.ID>()
-    if (original) {
-      for (const file of input.session.revert?.files ?? []) restore.set(RelativePath.make(file.file), original)
+    if (previous) {
+      for (const file of input.session.revert?.files ?? []) restore.set(RelativePath.make(file.file), previous)
     }
     if (input.files !== false) for (const [file, tree] of next) restore.set(file, tree)
+    // Never restore files without a checkpoint of the worktree to bring them back on redo.
+    const original =
+      previous ??
+      (yield* restore.size ? snapshot.capture() : snapshot.capture().pipe(Effect.orElseSucceed(() => undefined)))
     if (restore.size) yield* snapshot.restore({ files: restore })
     const paths = input.files === false ? [] : Array.from(next.keys())
     const files = original
-      ? yield* snapshot.diff({ from: original, to: (yield* snapshot.capture()) ?? original, paths })
+      ? yield* snapshot.diff({
+          from: original,
+          to: (yield* snapshot.capture().pipe(Effect.orElseSucceed(() => undefined))) ?? original,
+          paths,
+        })
       : []
     const revert = {
       messageID: input.messageID,

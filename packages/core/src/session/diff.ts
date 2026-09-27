@@ -127,7 +127,9 @@ export const turn = Effect.fn("SessionDiff.turn")(function* (
   return yield* Effect.gen(function* () {
     const snapshot = yield* Snapshot.Service
     const running = input.active && final.completed === null
-    const to = running ? ((yield* snapshot.capture()) ?? recorded) : recorded
+    const to = running
+      ? ((yield* snapshot.capture().pipe(Effect.orElseSucceed(() => undefined))) ?? recorded)
+      : recorded
     if (!to) return []
     return yield* snapshot.diff({
       from: Snapshot.ID.make(from),

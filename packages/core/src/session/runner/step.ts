@@ -73,9 +73,20 @@ export const make = Effect.gen(function* () {
   const llm = yield* LLMClient.Service
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
+  // A failed checkpoint must not fail the step; it is recorded so undo can report the changes it cannot restore.
+  const checkpoint = () =>
+    snapshots.capture().pipe(
+      Effect.map((snapshot) => ({ snapshot, failed: false })),
+      Effect.catch((cause) =>
+        Effect.logWarning("failed to capture snapshot", { cause }).pipe(
+          Effect.as({ snapshot: undefined, failed: true }),
+        ),
+      ),
+    )
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
-    const startSnapshot = yield* snapshots.capture()
+    const start = yield* checkpoint()
+    const startSnapshot = start.snapshot
     const publisher = createLLMEventPublisher(bus, {
       sessionID: input.sessionID,
       assistantMessageID: input.assistantMessageID,
@@ -245,32 +256,36 @@ export const make = Effect.gen(function* () {
         const record = publisher.record()
         if (record.finish || record.failure) {
           const capture = Effect.gen(function* () {
-            const snapshot = yield* snapshots.capture()
+            const end = yield* checkpoint()
             const files =
-              startSnapshot && snapshot
-                ? startSnapshot === snapshot
+              startSnapshot && end.snapshot
+                ? startSnapshot === end.snapshot
                   ? []
                   : yield* snapshots
-                      .files({ from: startSnapshot, to: snapshot })
+                      .files({ from: startSnapshot, to: end.snapshot })
                       .pipe(Effect.orElseSucceed(() => undefined))
                 : undefined
-            return { snapshot, files }
+            return { snapshot: end.snapshot, files, failed: end.failed }
           })
           // A stopped step must settle promptly; revert recovers its files from the next capture instead.
           const end = yield* interrupted
             ? capture.pipe(
                 Effect.timeoutOrElse({
                   duration: INTERRUPTED_SNAPSHOT_TIMEOUT,
-                  orElse: () => Effect.succeed({ snapshot: undefined, files: undefined }),
+                  orElse: () => Effect.succeed({ snapshot: undefined, files: undefined, failed: false }),
                 }),
               )
             : capture
           const snapshot = end.snapshot
           const files = end.files
+          const snapshotFailed =
+            start.failed || end.failed || (startSnapshot !== undefined && snapshot !== undefined && files === undefined)
+              ? true
+              : undefined
           const usage = record.finish
             ? { cost: SessionUsage.calculateCost(input.model.cost, record.finish.tokens), tokens: record.finish.tokens }
             : undefined
-          if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
+          if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files, snapshotFailed })
           if (record.finish && usage && !record.failure)
             yield* bus.publish(SessionEvent.Step.Ended, {
               sessionID: input.sessionID,
@@ -281,6 +296,7 @@ export const make = Effect.gen(function* () {
               ...usage,
               snapshot,
               files,
+              snapshotFailed,
             })
         }
 

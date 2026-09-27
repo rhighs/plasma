@@ -214,3 +214,66 @@ it.effect("fails a stalled model stream with a retryable transport error instead
     expect(String(Exit.isFailure(result) ? Cause.pretty(result.cause) : "")).toContain("produced no data")
   }),
 )
+
+it.effect("records a failed checkpoint without failing the step", () =>
+  Effect.gen(function* () {
+    const db = (yield* Database.Service).db
+    const llm = yield* TestLLM.Test
+    const sessionID = Session.ID.create()
+    const assistantMessageID = SessionMessage.ID.create()
+    let captures = 0
+    const steps = yield* SessionStep.make.pipe(
+      Effect.provide(
+        Layer.mock(Snapshot.Service)({
+          // The start checkpoint succeeds; the end checkpoint hits a locked snapshot index.
+          capture: () =>
+            captures++ === 0
+              ? Effect.succeed(Snapshot.ID.make("before"))
+              : Effect.fail(new Snapshot.Error({ operation: "capture", message: "index.lock exists" })),
+        }),
+      ),
+    )
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+      .run()
+    yield* db
+      .insert(SessionTable)
+      .values({ id: sessionID, project_id: Project.ID.global, slug: "lock", directory: "/project", version: "test" })
+      .run()
+    const model = SessionRunnerModel.resolved(
+      LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+      {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        limit: { context: 100_000, output: 1_000 },
+        cost: [],
+      },
+    )
+    yield* llm.push(TestLLM.text("Done", "text-done"))
+    const result = yield* steps.attempt({
+      isLocationClosed: () => false,
+      sessionID,
+      assistantMessageID,
+      agent: Agent.defaultID,
+      model,
+      prepared: {
+        retry: () => Effect.void,
+        request: LLM.request({ model: model.model, prompt: "hello" }),
+        options: {},
+        executeTool: () => Effect.succeed({ content: [] }),
+      },
+      retry: () => Effect.succeed({ retry: false }),
+      recoverContinuation: false,
+      recoverOverflow: Effect.succeed(false),
+    })
+
+    expect(result).toEqual(SessionStep.Outcome.Completed({ needsContinuation: false }))
+    const message = yield* db
+      .select()
+      .from(SessionMessageTable)
+      .where(eq(SessionMessageTable.id, assistantMessageID))
+      .get()
+    expect(message?.data).toMatchObject({ finish: "stop", snapshot: { start: "before", failed: true } })
+    expect(message?.data).not.toHaveProperty("snapshot.files")
+  }),
+)

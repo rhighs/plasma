@@ -154,7 +154,60 @@ describe("Session.revert files", () => {
           created.projectID,
           Hash.fast(yield* Effect.promise(() => fs.realpath(directory))),
         )
-        expect(yield* Effect.promise(() => fs.exists(store))).toBe(false)
+        expect(
+          yield* Effect.promise(() =>
+            fs.stat(store).then(
+              () => true,
+              () => false,
+            ),
+          ),
+        ).toBe(false)
+      }),
+    { timeout: 15_000 },
+  )
+
+  it.live(
+    "refuses to restore files when the worktree checkpoint cannot be captured",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const directory = path.join(tmp.path, "project")
+        const created = path.join(directory, "created.txt")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(directory)
+          await Bun.write(path.join(directory, "tracked.txt"), "Tracked.\n")
+          await $`git init -q`.cwd(directory).quiet()
+        })
+        const session = yield* Session.Service
+        const database = yield* Database.Service
+        const bus = yield* Bus.Service
+        const global = yield* Global.Service
+        const info = yield* session.create({ location: { directory: AbsolutePath.make(directory) } })
+        const prompt = yield* session.prompt({ sessionID: info.id, text: "Create a file", resume: false })
+        yield* SessionInbox.promote(database.db, bus, info.id, "steer")
+
+        yield* Effect.gen(function* () {
+          const plugins = yield* Plugin.Service
+          yield* plugins.awaitActivation
+          yield* recordStep(info.id, () => Bun.write(created, "Created by the turn.\n"))
+          // A crashed git left the private snapshot index locked, so every capture now fails.
+          const store = path.join(
+            global.data,
+            "snapshot",
+            info.projectID,
+            Hash.fast(yield* Effect.promise(() => fs.realpath(directory))),
+          )
+          yield* Effect.promise(async () => {
+            await Bun.write(path.join(store, "index.lock"), "")
+            await Bun.write(path.join(directory, "tracked.txt"), "Edited after the turn.\n")
+          })
+
+          const error = yield* session.revert.stage({ sessionID: info.id, messageID: prompt.id }).pipe(Effect.flip)
+
+          expect(error._tag).toBe("Snapshot.Error")
+          expect(yield* Effect.promise(() => Bun.file(created).text())).toBe("Created by the turn.\n")
+          expect((yield* session.get(info.id)).revert).toBeUndefined()
+        }).pipe(Effect.provide(LocationServiceMap.Service.get(info.location)))
       }),
     { timeout: 15_000 },
   )
