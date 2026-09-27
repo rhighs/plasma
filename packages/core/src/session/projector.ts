@@ -12,6 +12,7 @@ import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionMessageUpdater } from "./message-updater.js"
 import { SessionInbox } from "./inbox.js"
+import { SessionHistory } from "./history.js"
 import { Workspace } from "@opencode/schema/workspace"
 import { InstructionState } from "./instruction-state.js"
 import { SessionInboxTable, SessionMessageTable, SessionTable } from "./sql.js"
@@ -242,7 +243,10 @@ function run(db: DatabaseService, event: MessageEvent) {
           ),
         )
         .run()
-        .pipe(Effect.orDie)
+        .pipe(
+          Effect.orDie,
+          Effect.tap(() => Effect.sync(() => SessionHistory.invalidate(db, event.data.sessionID, id))),
+        )
     }
     const appendMessage = (message: SessionMessage.Info) => insertMessage(db, event, message)
     const adapter: SessionMessageUpdater.Adapter = {

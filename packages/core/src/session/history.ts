@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, getTableColumns, gte, inArray, or, sql } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 import { Database } from "../database/database.js"
 import { MessageDecodeError } from "./error.js"
@@ -75,27 +75,94 @@ export const decodeMessageRow = (row: typeof SessionMessageTable.$inferSelect) =
     ),
   )
 
+// Decoded messages are reused across model steps so each step only reads and decodes rows that are new
+// or changed. A row is reused only while both its time_updated and its stored JSON length still match;
+// the projector also invalidates rows it rewrites, which covers same-millisecond same-length updates.
+type Cached = { readonly updated: number; readonly size: number; readonly message: SessionMessage.Info }
+const cache = new WeakMap<DatabaseService, Map<SessionSchema.ID, Map<string, Cached>>>()
+const cachedSessions = 32
+const fullReadThreshold = 256
+
+function sessionCache(db: DatabaseService, sessionID: SessionSchema.ID) {
+  const sessions = cache.get(db) ?? new Map<SessionSchema.ID, Map<string, Cached>>()
+  cache.set(db, sessions)
+  const existing = sessions.get(sessionID) ?? new Map<string, Cached>()
+  sessions.delete(sessionID)
+  sessions.set(sessionID, existing)
+  if (sessions.size > cachedSessions) sessions.delete(sessions.keys().next().value!)
+  return existing
+}
+
+export function invalidate(db: DatabaseService, sessionID: SessionSchema.ID, messageID?: string) {
+  const sessions = cache.get(db)
+  if (!sessions) return
+  if (messageID === undefined) return void sessions.delete(sessionID)
+  sessions.get(sessionID)?.delete(messageID)
+}
+
 const messageEntries = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   boundary: Boundary,
 ) {
   const compaction = yield* latestCompaction(db, sessionID, boundary)
-  const rows = yield* db
-    .select()
+  const range = and(
+    eq(SessionMessageTable.session_id, sessionID),
+    compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
+  )
+  const size = sql<number>`octet_length(${SessionMessageTable.data})`
+  const heads = yield* db
+    .select({ id: SessionMessageTable.id, seq: SessionMessageTable.seq, updated: SessionMessageTable.time_updated, size })
     .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
-      ),
-    )
+    .where(range)
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  const entries = yield* Effect.forEach(rows, (row) =>
-    decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
+  const cached = sessionCache(db, sessionID)
+  const stale = heads.filter((head) => {
+    const entry = cached.get(head.id)
+    return !entry || entry.updated !== head.updated || entry.size !== head.size
+  })
+  const rows =
+    stale.length === 0
+      ? []
+      : yield* db
+          .select({ row: getTableColumns(SessionMessageTable), size })
+          .from(SessionMessageTable)
+          .where(
+            stale.length > fullReadThreshold
+              ? range
+              : and(
+                  eq(SessionMessageTable.session_id, sessionID),
+                  inArray(
+                    SessionMessageTable.id,
+                    stale.map((head) => head.id),
+                  ),
+                ),
+          )
+          .all()
+          .pipe(Effect.orDie)
+  yield* Effect.forEach(
+    rows,
+    (read) =>
+      decodeMessageRow(read.row).pipe(
+        Effect.map((message) =>
+          cached.set(read.row.id, { updated: read.row.time_updated, size: read.size, message }),
+        ),
+      ),
+    { discard: true },
   )
+  if (cached.size > heads.length) {
+    const live = new Set<string>(heads.map((head) => head.id))
+    cached.forEach((_, id) => {
+      if (!live.has(id)) cached.delete(id)
+    })
+  }
+  // A row deleted between the two reads (a concurrent revert) is simply absent.
+  const entries = heads.flatMap((head) => {
+    const entry = cached.get(head.id)
+    return entry ? [{ seq: head.seq, message: entry.message }] : []
+  })
   // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
   // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
   // at sequence 0 but retain parent sequences, so the copied checkpoint still retires them.
