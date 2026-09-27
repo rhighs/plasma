@@ -164,6 +164,27 @@ wait_for "smoke-ok: after esc" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "search finds tool output and its reply"
+tmux send-keys -t "$session" C-x
+sleep 0.2
+tmux send-keys -t "$session" f
+wait_for "Search session" 10
+sleep 0.3
+tmux send-keys -t "$session" -l "smoke-tool"
+wait_for "2 matches" 10
+tmux send-keys -t "$session" Escape
+for _ in $(seq 1 20); do
+  screen | grep -q "Search session" || break
+  sleep 0.25
+done
+if screen | grep -q "Search session"; then
+  echo "FAIL: search dialog still open after Esc" >&2
+  screen >&2
+  exit 1
+fi
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "/context shows the context breakdown"
 type_prompt "/context"
 wait_for "By category" 30
