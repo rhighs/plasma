@@ -273,6 +273,12 @@ export function createData(config: CreateDataInput) {
     setStore("session", "active", sessionID, status)
   }
 
+  function follow(sessionID: string) {
+    if (followed.has(sessionID)) return
+    followed.add(sessionID)
+    batch(() => store.session.pending[sessionID]?.forEach(materializeInboxMessage))
+  }
+
   function removePending(sessionID: string, inboxID?: string) {
     if (!inboxID) return
     pendingUpdates.get(sessionID)?.set(inboxID, undefined)
@@ -674,7 +680,7 @@ export function createData(config: CreateDataInput) {
         sessionOutbox.delete(event.data.sessionID)
         result.session.invalidate(event.data.sessionID)
         refresh(() => result.session.sync(event.data.sessionID))
-        if (event.data.parentID && followed.has(event.data.parentID)) followed.add(event.data.sessionID)
+        if (event.data.parentID && followed.has(event.data.parentID)) follow(event.data.sessionID)
         // Sessions nobody here follows are read like any other session once a view opens them.
         if (!followed.has(event.data.sessionID)) return
         // Band-aid: a newly created session starts empty, so live events can be its source of truth.
@@ -1492,7 +1498,7 @@ export function createData(config: CreateDataInput) {
           return store.session.pending[sessionID] ?? []
         },
         sync(sessionID: string) {
-          followed.add(sessionID)
+          follow(sessionID)
           return sync.run(`session.pending:${sessionID}`, async () => {
             const updates = new Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>()
             pendingUpdates.set(sessionID, updates)
@@ -1556,7 +1562,7 @@ export function createData(config: CreateDataInput) {
         if (fresh) {
           const now = Date.now()
           sessionOutbox.add(id)
-          followed.add(id)
+          follow(id)
           result.session.remember({
             id,
             projectID: projectID ?? store.location[locationKey(location)]?.info?.project.id ?? "",
@@ -1594,7 +1600,7 @@ export function createData(config: CreateDataInput) {
       compact(input: { sessionID: string; model?: ModelRef }) {
         const active = compacting.get(input.sessionID)
         if (active) return active.request
-        followed.add(input.sessionID)
+        follow(input.sessionID)
         // A known pending control ID may be consumed while setup waits. Propose
         // a fresh ID and let the server coalesce, without duplicating its row.
         const id = SessionMessage.ID.create()
@@ -1643,7 +1649,7 @@ export function createData(config: CreateDataInput) {
       prompt(input: SessionPromptInput & { gate?: Promise<unknown>; prepare?: () => Promise<unknown> }) {
         const { gate, prepare, ...request } = input
         const id = request.id ?? SessionMessage.ID.create()
-        followed.add(request.sessionID)
+        follow(request.sessionID)
         // A retry may reuse an ID that is already rendered — and possibly
         // already durable. Admit optimistically only for new IDs so a failed
         // retry cannot roll back acknowledged state.
@@ -1721,7 +1727,7 @@ export function createData(config: CreateDataInput) {
           return position === undefined ? undefined : messages?.[position]
         },
         sync(sessionID: string) {
-          followed.add(sessionID)
+          follow(sessionID)
           return sync.run(`session.message:${sessionID}`, async () => {
             const response = await api().message.list({
               sessionID,

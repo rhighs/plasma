@@ -53,8 +53,8 @@ test.each(["delivered", "cancelled"] as const)(
     const response = Promise.withResolvers<Response>()
     const setup = fixture(() => response.promise)
     try {
-      const reading = setup.data.session.pending.sync(item.sessionID)
       setup.emit(enqueued)
+      const reading = setup.data.session.pending.sync(item.sessionID)
       setup.emit({
         id: "evt_consumed",
         type: `session.inbox.${action}`,
@@ -75,6 +75,35 @@ test.each(["delivered", "cancelled"] as const)(
     }
   },
 )
+
+test("a prompt queued before the session is opened keeps its row when delivery lands between the two reads", async () => {
+  const inbox = Promise.withResolvers<Response>()
+  const setup = fixture((request) =>
+    new URL(request.url).pathname.endsWith("/inbox")
+      ? inbox.promise
+      : Promise.resolve(Response.json({ data: [], cursor: {} })),
+  )
+  try {
+    setup.emit(enqueued)
+    const pending = setup.data.session.pending.sync(item.sessionID)
+    await setup.data.session.message.sync(item.sessionID)
+    setup.emit({
+      id: "evt_delivered",
+      type: "session.inbox.delivered",
+      created: 2,
+      durable: { aggregateID: item.sessionID, seq: 2, version: 1 },
+      data: { sessionID: item.sessionID, inboxID: item.id },
+    })
+    inbox.resolve(Response.json({ data: [item] }))
+    await pending
+    expect(setup.data.session.input.has(item.sessionID, item.id)).toBe(false)
+    expect(setup.data.session.message.list(item.sessionID).map((message) => message.id)).toEqual([item.id])
+    expect(setup.data.session.message.get(item.sessionID, item.id)?.time.created).toBe(2)
+  } finally {
+    inbox.resolve(Response.json({ data: [] }))
+    setup.dispose()
+  }
+})
 
 test.each(["enqueue", "delivery"] as const)("inbox hydration retains a concurrent %s event", async (action) => {
   const response = Promise.withResolvers<Response>()
