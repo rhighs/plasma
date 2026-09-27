@@ -256,6 +256,24 @@ export function Session(props: {
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const toast = useToast()
   const client = useClient()
+  // A subagent view has no prompt: the interrupt key stops the running subagent before it leaves the view.
+  Keymap.createLayer(() => ({
+    mode: "composer",
+    priority: 2,
+    enabled: () => !!session()?.parentID && data.session.status(route.sessionID) === "running",
+    commands: [
+      {
+        id: "session.interrupt",
+        title: "Interrupt subagent",
+        group: "Session",
+        run: () => {
+          client.api.session
+            .interrupt({ sessionID: route.sessionID, resume: false })
+            .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
+        },
+      },
+    ],
+  }))
   const autoApproved = new Set<string>()
   createEffect(() => {
     if (local.permission.mode !== "autoaccept") return
