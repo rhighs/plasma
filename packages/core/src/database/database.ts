@@ -12,6 +12,8 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 const makeDatabase = EffectDrizzleSqlite.makeWithDefaults()
 type DatabaseShape = Effect.Success<typeof makeDatabase>
 
+const WAL_SIZE_LIMIT = 8 * 1024 * 1024
+
 export interface Interface {
   db: DatabaseShape
 }
@@ -33,6 +35,10 @@ const databaseLayer = (lock: Effect.Effect<Semaphore.Semaphore>) =>
       yield* db.run("PRAGMA synchronous = NORMAL")
       yield* db.run("PRAGMA busy_timeout = 5000")
       yield* db.run("PRAGMA cache_size = -64000")
+      // Explicit because SQLite builds differ (Bun's bundled SQLite never truncates the WAL): checkpoint every
+      // ~4 MB of WAL, and once a checkpoint resets it, shrink the file back after a burst such as a large import.
+      yield* db.run("PRAGMA wal_autocheckpoint = 1000")
+      yield* db.run(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT}`)
       yield* db.run("PRAGMA wal_checkpoint(PASSIVE)")
       yield* db.run("PRAGMA foreign_keys = ON")
       const semaphore = yield* lock
