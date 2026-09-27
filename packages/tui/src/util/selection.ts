@@ -76,7 +76,19 @@ export function handleSelectionKey(
 
   // Kitty can report a non-Latin key name with a Latin base-layout C.
   if (event.ctrl && (event.name === "c" || event.baseCode === 99 || event.baseCode === 67)) {
-    if ((copyOnSelect && !editing) || !copy(renderer, toast, clipboard)) {
+    if (copyOnSelect && !editing) {
+      // The release already copied. Ctrl+C reaches only a focused target that owns the selection (the terminal
+      // pane); elsewhere it would clear the prompt draft or exit.
+      const text = selection.isStart && selection.behavior === "cell" ? "" : selection.getSelectedText()
+      const target = renderer.currentFocusedRenderable
+      const owned = !!target && selection.selectedRenderables.includes(target)
+      renderer.clearSelection()
+      if (!text || owned) return
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (!copy(renderer, toast, clipboard)) {
       renderer.clearSelection()
       return
     }

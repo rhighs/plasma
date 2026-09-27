@@ -148,7 +148,7 @@ test.each(["manual", "select"].flatMap((mode) => ["textarea", "input"].map((kind
   },
 )
 
-test("copy-on-select does not treat output selection as editor selection when an editor is focused", async () => {
+test("copy-on-select consumes Ctrl+C for an output selection while an editor is focused", async () => {
   const app = await setup(true)
   const editor = new TextareaRenderable(app.renderer, { width: 24, height: 1, initialValue: "draft" })
   app.renderer.root.add(new TextRenderable(app.renderer, { width: 24, height: 1, content: "alpha beta gamma" }))
@@ -166,8 +166,12 @@ test("copy-on-select does not treat output selection as editor selection when an
 
     app.mockInput.pressCtrlC()
     expect(app.writes).toEqual([])
-    expect(forwarded).toEqual(["c"])
+    expect(forwarded).toEqual([])
     expect(app.renderer.hasSelection).toBeFalse()
+    expect(editor.plainText).toBe("draft")
+
+    app.mockInput.pressCtrlC()
+    expect(forwarded).toEqual(["c"])
   } finally {
     app.renderer.destroy()
   }
