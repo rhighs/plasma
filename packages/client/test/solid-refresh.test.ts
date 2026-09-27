@@ -248,3 +248,50 @@ test("invalidations that land before a queued reload starts are absorbed by it",
     setup.dispose()
   }
 })
+
+test("catalog reads that failed while plugins were activating reload when activation settles", async () => {
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const location = { directory: "/project" }
+  const catalog = ["/api/agent", "/api/command", "/api/model", "/api/provider"]
+  const state = { activating: true }
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
+      if (state.activating && catalog.includes(url.pathname))
+        return Response.json(
+          { _tag: "ServiceUnavailableError", service: "catalog", message: "The catalog is still loading" },
+          { status: 503 },
+        )
+      return Response.json({ location, data: [{ id: url.pathname }] })
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: location.directory,
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+      onError: () => {},
+    }),
+    dispose,
+  }))
+  const event: OpenCodeEvent = { id: "evt_plugins", created: 1, type: "plugin.updated", location, data: {} }
+  try {
+    await expect(setup.data.location.model.sync()).rejects.toThrow()
+    await expect(setup.data.location.agent.sync()).rejects.toThrow()
+    expect(setup.data.location.model.list()).toBeUndefined()
+    state.activating = false
+    listeners.forEach((listener) => listener({ name: event.type, details: event }))
+    for (let i = 0; i < 100 && setup.data.location.agent.list() === undefined; i++) await Bun.sleep(5)
+    expect(setup.data.location.model.list()).toEqual([{ id: "/api/model" }])
+    expect(setup.data.location.agent.list()).toEqual([{ id: "/api/agent" }])
+  } finally {
+    setup.dispose()
+  }
+})

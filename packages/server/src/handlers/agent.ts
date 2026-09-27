@@ -2,19 +2,21 @@ import { Agent } from "@opencode/core/agent"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Api } from "../api"
-import { response } from "../location"
+import { catalogReady, response } from "../location"
 import { AgentNotFoundError } from "@opencode/protocol/errors"
 
 export const AgentHandler = HttpApiBuilder.group(Api, "server.agent", (handlers) =>
   handlers
     .handle("agent.list", () =>
       Effect.gen(function* () {
+        yield* catalogReady
         return yield* response(Agent.Service.use((agent) => agent.list()))
       }),
     )
     .handle(
       "agent.get",
       Effect.fn(function* (ctx) {
+        yield* catalogReady
         const agent = yield* Agent.Service.use((service) => service.get(ctx.params.agentID))
         if (!agent)
           return yield* new AgentNotFoundError({

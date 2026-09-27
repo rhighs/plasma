@@ -1,19 +1,21 @@
 import { expect } from "bun:test"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
-import { Plugin } from "@opencode/plugin/effect"
+import { define } from "@opencode/plugin/effect/plugin"
+import { Plugin } from "@opencode/core/plugin"
+import { ServiceUnavailableError } from "@opencode/protocol/errors"
 import { Context, Deferred, Effect, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/unstable/http"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
+import { catalogReady } from "../src/location"
 import { createRoutes } from "../src/routes"
 
 it.live(
-  "provider reads stay nonblocking while authentication discovery waits for plugins",
+  "catalog reads wait for plugin activation instead of serving a partial catalog",
   () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped("opencode-provider-endpoints-")
-      const started = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
       const context = yield* Layer.build(
         createRoutes({
           password: "secret",
@@ -37,52 +39,76 @@ it.live(
         }).pipe(Layer.provide(HttpServer.layerServices)),
       )
       const sdk = Context.get(context, SdkPlugins.Service)
-      yield* sdk.register(
-        Plugin.define({
-          id: "slow-plugin",
-          effect: () =>
-            Effect.gen(function* () {
-              yield* Deferred.succeed(started, undefined)
-              yield* Deferred.await(release)
-            }),
-        }),
-      )
+      const slow = Effect.fnUntraced(function* (id: string) {
+        const started = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        yield* sdk.register(
+          define({
+            id,
+            effect: () =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(started, undefined)
+                yield* Deferred.await(release)
+              }),
+          }),
+        )
+        return { started: Deferred.await(started), release: Deferred.succeed(release, undefined) }
+      })
       const handler = Context.get(context, HttpRouter.HttpRouter)
         .asHttpEffect()
         .pipe(HttpEffect.toWebHandlerWith(context))
-      const request = (method: "GET" | "POST", route: string) =>
-        Effect.promise((signal) => {
+      const read = (route: string) =>
+        Effect.promise(async (signal) => {
           const url = new URL(route, "http://opencode.local")
           url.searchParams.set("location[directory]", tmp.path)
-          return handler(
-            new Request(url, {
-              method,
-              headers: { authorization: `Basic ${btoa("opencode:secret")}` },
-              signal,
-            }),
+          const response = await handler(
+            new Request(url, { headers: { authorization: `Basic ${btoa("opencode:secret")}` }, signal }),
           )
+          return { status: response.status, body: await response.json() }
         })
-      // Config providers activate after SDK plugins; reads must return the current snapshot without waiting.
-      const list = yield* request("GET", "/api/provider").pipe(Effect.timeout("2 seconds"))
-      yield* Deferred.await(started)
-      const integrations = yield* request("GET", "/api/integration").pipe(Effect.forkScoped)
-      expect(list.status).toBe(200)
-      expect(yield* Effect.promise(() => list.json())).toMatchObject({
-        location: { directory: tmp.path },
-        data: expect.not.arrayContaining([expect.objectContaining({ id: "custom" })]),
+      const catalog = ["/api/provider", "/api/provider/custom", "/api/model", "/api/agent", "/api/command"]
+
+      // Config providers activate after SDK plugins, so a read answered before activation settles would lack them.
+      const initial = yield* slow("slow-initial")
+      const cold = yield* Effect.forEach(catalog, (route) => read(route).pipe(Effect.forkScoped))
+      yield* initial.started
+      yield* Effect.sleep("200 millis")
+      expect(cold.map((fiber) => fiber.pollUnsafe())).toEqual(catalog.map(() => undefined))
+      yield* initial.release
+      const [providers, provider, models, agents, commands] = yield* Fiber.joinAll(cold)
+      expect(providers).toMatchObject({
+        status: 200,
+        body: { data: expect.arrayContaining([expect.objectContaining({ id: "custom" })]) },
       })
-      const get = yield* request("GET", "/api/provider/custom").pipe(Effect.timeout("2 seconds"))
-      expect(get.status).toBe(404)
-      expect(yield* Effect.promise(() => get.json())).toMatchObject({
-        _tag: "ProviderNotFoundError",
-        providerID: "custom",
+      expect(provider).toMatchObject({ status: 200, body: { data: { id: "custom" } } })
+      expect(models).toMatchObject({
+        status: 200,
+        body: { data: expect.arrayContaining([expect.objectContaining({ providerID: "custom", id: "chat" })]) },
       })
-      yield* Deferred.succeed(release, undefined)
-      const discovered = yield* Fiber.join(integrations)
-      expect(discovered.status).toBe(200)
-      expect(yield* Effect.promise(() => discovered.json())).toMatchObject({
-        data: expect.arrayContaining([expect.objectContaining({ id: "opencode" })]),
+      expect(agents.status).toBe(200)
+      expect(commands.status).toBe(200)
+
+      // A reload restarts the plugins after the inserted one, so its intermediate catalog lacks them as well.
+      const reload = yield* slow("slow-reload")
+      yield* reload.started
+      const warm = yield* read("/api/provider").pipe(Effect.forkScoped)
+      yield* Effect.sleep("200 millis")
+      expect(warm.pollUnsafe()).toBeUndefined()
+      yield* reload.release
+      expect(yield* Fiber.join(warm)).toMatchObject({
+        status: 200,
+        body: { data: expect.arrayContaining([expect.objectContaining({ id: "custom" })]) },
       })
     }),
   15_000,
+)
+
+it.effect("reports an unavailable catalog when plugin activation does not settle", () =>
+  Effect.gen(function* () {
+    const read = yield* catalogReady.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+    yield* TestClock.adjust("9 seconds")
+    expect(read.pollUnsafe()).toBeUndefined()
+    yield* TestClock.adjust("1 second")
+    expect(yield* Fiber.join(read)).toBeInstanceOf(ServiceUnavailableError)
+  }).pipe(Effect.provide(Layer.mock(Plugin.Service, { awaitActivation: Effect.never }))),
 )

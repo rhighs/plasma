@@ -18,7 +18,7 @@ export const ModelGroup = HttpApiGroup.make("server.model")
           identifier: "model.list",
           summary: "List models",
           description:
-            "Retrieve the current snapshot of available models ordered by release date. The snapshot may precede initial plugin settlement.",
+            "Retrieve available models ordered by release date. Waits for initial plugin activation and responds 503 while the catalog is still loading.",
         }),
       ),
   )

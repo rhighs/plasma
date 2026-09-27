@@ -1239,6 +1239,21 @@ export function createData(config: CreateDataInput) {
         result.location.command.invalidate(location)
         refresh(() => result.location.command.sync(location))
         break
+      // Catalog reads answer 503 until plugin activation settles, and settling publishes plugin.updated.
+      case "plugin.updated":
+        result.location.agent.invalidate(location)
+        result.location.command.invalidate(location)
+        result.location.model.invalidate(location)
+        result.location.provider.invalidate(location)
+        refresh(() =>
+          Promise.all([
+            result.location.agent.sync(location),
+            result.location.command.sync(location),
+            result.location.model.sync(location),
+            result.location.provider.sync(location),
+          ]),
+        )
+        break
       case "skill.updated":
         result.location.skill.invalidate(location)
         refresh(() => result.location.skill.sync(location))

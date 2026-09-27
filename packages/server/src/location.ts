@@ -1,8 +1,9 @@
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { AbsolutePath } from "@opencode/core/schema"
+import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
-import { InvalidRequestError } from "@opencode/protocol/errors"
+import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
 import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest } from "effect/unstable/http"
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
@@ -13,6 +14,23 @@ export type LocationServices = Layer.Success<ReturnType<(typeof LocationServiceM
 export class LocationMiddleware extends HttpApiMiddleware.Service<LocationMiddleware, { provides: LocationServices }>()(
   "@opencode/HttpApiLocation",
 ) {}
+
+/**
+ * Catalog reads (models, providers, agents, commands) wait for plugin activation to settle instead of answering with
+ * the partial catalog of a cold start or of a reload in progress, and report 503 while it is still loading.
+ */
+export const catalogReady = Plugin.awaitActivation.pipe(
+  Effect.timeoutOrElse({
+    duration: "10 seconds",
+    orElse: () =>
+      Effect.fail(
+        new ServiceUnavailableError({
+          service: "catalog",
+          message: "The catalog is still loading: plugins have not finished activating",
+        }),
+      ),
+  }),
+)
 
 export function response<A, E, R>(data: Effect.Effect<A, E, R>) {
   return Effect.gen(function* () {
