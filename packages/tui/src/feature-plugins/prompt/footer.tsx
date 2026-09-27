@@ -43,33 +43,53 @@ export function PromptFooter(props: {
       session.revert?.messageID,
     )
     const cost = props.context.data.session.cost(props.sessionID)
-    const goal = session.parentID ? undefined : SessionGoal.fromMetadata(session.metadata)
     return [
-      goal
-        ? `goal: ${Locale.truncate(goal.text, 32)}${goal.status === "active" ? "" : ` (${goal.status})`}`
-        : undefined,
       usage ? formatContextUsage(usage.tokens, usage.percent) : undefined,
       cost > 0 ? money.format(cost) : undefined,
     ].filter((item): item is string => Boolean(item))
+  })
+  const goal = createMemo(() => {
+    if (!props.sessionID) return
+    const session = props.context.data.session.get(props.sessionID)
+    if (!session || session.parentID) return
+    return SessionGoal.fromMetadata(session.metadata)
   })
   const live = createMemo(() => Boolean(subagents() || shells()))
   const shortcut = (id: string) => props.context.keymap.shortcuts(id)[0]
   const layout = createMemo(() => {
     const command = shortcut("command.palette.show")
-    if (status().length === 0) return { usage: false, shortcuts: dimensions().width >= 44 }
-    return promptFooterLayout({
-      width: Math.max(0, dimensions().width - 8),
-      usage: status(),
-      shortcuts: command ? [`${command} commands`] : [],
+    const width = Math.max(0, dimensions().width - 8)
+    const base =
+      status().length === 0
+        ? { usage: false, shortcuts: dimensions().width >= 44 }
+        : promptFooterLayout({ width, usage: status(), shortcuts: command ? [`${command} commands`] : [] })
+    const current = goal()
+    if (!current) return { ...base, goal: undefined }
+    return promptFooterGoal({
+      width,
+      base,
+      goal: current,
+      line: [
+        live()
+          ? [shortcut("session.child.first"), subagents(), subagents() && shells() ? "·" : undefined, shells()]
+              .filter(Boolean)
+              .join(" ")
+          : undefined,
+        base.usage ? status().join(" · ") : undefined,
+      ].filter((item): item is string => Boolean(item)),
+      shortcuts: base.shortcuts && command ? `${command} commands` : undefined,
     })
   })
+  const details = createMemo(() =>
+    [...(layout().usage ? status() : []), layout().goal].filter((item): item is string => Boolean(item)),
+  )
 
   return (
     <Switch>
       <Match when={props.mode === "normal"}>
         <Switch>
-          <Match when={live() || status().length > 0}>
-            <box flexDirection="row" flexShrink={props.showDetails && layout().usage ? 0 : 1} minWidth={0}>
+          <Match when={live() || status().length > 0 || layout().goal}>
+            <box flexDirection="row" flexShrink={props.showDetails && details().length > 0 ? 0 : 1} minWidth={0}>
               <Show when={live()}>
                 <box
                   flexShrink={0}
@@ -90,10 +110,10 @@ export function PromptFooter(props: {
                   </text>
                 </box>
               </Show>
-              <Show when={props.showDetails && layout().usage && status().length > 0}>
+              <Show when={props.showDetails && details().length > 0}>
                 <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
                   <Show when={live()}> · </Show>
-                  {status().join(" · ")}
+                  {details().join(" · ")}
                 </text>
               </Show>
             </box>
@@ -144,4 +164,24 @@ function promptFooterLayout(input: { width: number; usage: string[]; shortcuts: 
   if (usage && stringWidth(usage) <= available) return { usage: true, shortcuts: false }
   if (!usage && shortcuts && stringWidth(shortcuts) <= available) return { usage: false, shortcuts: true }
   return { usage: false, shortcuts: false }
+}
+
+// The goal only fills the room left after usage and cost; it drops the commands hint before it is cut or hidden.
+function promptFooterGoal(input: {
+  width: number
+  base: { usage: boolean; shortcuts: boolean }
+  goal: SessionGoal.Info
+  line: string[]
+  shortcuts?: string
+}) {
+  const suffix = input.goal.status === "active" ? "" : ` (${input.goal.status})`
+  const room =
+    Math.max(0, input.width - Math.min(28, Math.floor(input.width / 2))) -
+    input.line.reduce((sum, item) => sum + stringWidth(item) + 3, 0) -
+    stringWidth(`goal: ${suffix}`)
+  if (input.shortcuts && stringWidth(input.goal.text) <= room - stringWidth(input.shortcuts) - 3) {
+    return { ...input.base, goal: `goal: ${input.goal.text}${suffix}` }
+  }
+  if (room < 6) return { ...input.base, goal: undefined }
+  return { ...input.base, shortcuts: false, goal: `goal: ${Locale.truncateWidth(input.goal.text, room)}${suffix}` }
 }

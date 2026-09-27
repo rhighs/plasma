@@ -191,3 +191,71 @@ test("prompt footer shows the session goal and its status", async () => {
     app.renderer.destroy()
   }
 })
+
+test("prompt footer keeps usage and cost and truncates a long goal at 80 columns", async () => {
+  const color = RGBA.fromInts(200, 200, 200)
+  const [metadata, setMetadata] = createSignal<Record<string, unknown>>({
+    goal: { text: "Refactor the authentication module to use tokens", status: "paused" },
+  })
+  const context = {
+    location: { directory: "/workspace" },
+    theme: { text: { base: color, muted: color } },
+    keymap: { shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : []) },
+    data: {
+      session: {
+        family: () => ["session"],
+        status: () => "idle",
+        get: () => ({ id: "session", location: { directory: "/workspace" }, metadata: metadata() }),
+        cost: () => 1.23,
+        message: {
+          list: () => [
+            {
+              id: "message",
+              type: "assistant",
+              model: { providerID: "provider", id: "model" },
+              tokens: { input: 44_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            },
+          ],
+        },
+      },
+      shell: { list: () => [] },
+      location: {
+        model: { list: () => [{ providerID: "provider", id: "model", limit: { context: 200_000 } }] },
+      },
+    },
+  } as unknown as Context
+  const app = await testRender(
+    () => (
+      <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
+        <text>~/workspace</text>
+        <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} />
+      </box>
+    ),
+    { width: 80, height: 1 },
+  )
+
+  try {
+    await app.renderOnce()
+    const paused = app.captureCharFrame()
+    expect(paused).toContain("44.0K (22%) · $1.23 · goal: Refac")
+    expect(paused).toContain("… (paused)")
+    expect(paused).not.toContain("to use tokens")
+
+    setMetadata({ goal: { text: "Refactor the authentication module to use tokens", status: "active" } })
+    await app.renderOnce()
+    const active = app.captureCharFrame()
+    expect(active).toContain("44.0K (22%) · $1.23 · goal: Refactor the")
+    expect(active).toMatch(/goal: Refactor the[^·]*…/)
+
+    setMetadata({ goal: { text: "Fix it", status: "active" } })
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("44.0K (22%) · $1.23 · goal: Fix it")
+
+    setMetadata({})
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("44.0K (22%) · $1.23")
+    expect(app.captureCharFrame()).toContain("ctrl+p commands")
+  } finally {
+    app.renderer.destroy()
+  }
+})
