@@ -109,6 +109,7 @@ test("streaming reasoning text is visible before any highlight arrives", async (
                 diffWrapMode: () => "word",
                 models: () => [],
                 messageIndex: () => undefined,
+                searchHit: () => undefined,
                 config,
                 mutatePending: async () => true,
                 pendingDelivery: () => undefined,

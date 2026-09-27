@@ -246,6 +246,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve currently registered agents.",
@@ -344,6 +354,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AgentNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
                 }
               }
             }
@@ -3109,6 +3129,92 @@
         "summary": "Get session context"
       }
     },
+    "/api/session/{sessionID}/context/breakdown": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.contextBreakdown",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SessionContextBreakdown.Info"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Break down what the session's next model request holds by category, with the model's limits, the provider's latest measured usage, and the latest compaction. Read-only: pending instruction updates are previewed and request hooks are not run. Category sizes are estimates scaled to the measured usage.",
+        "summary": "Get context breakdown"
+      }
+    },
     "/api/session/{sessionID}/diff": {
       "get": {
         "tags": ["session"],
@@ -4075,6 +4181,75 @@
         },
         "description": "Interrupt active execution owned by this OpenCode process. Returns interrupted=true when an active execution was interrupted and false for the idle no-op. When resume=true, execution resumes pending steering input and next-in-line control items (manual compaction, moves) while queued prompts remain parked.",
         "summary": "Interrupt session execution"
+      }
+    },
+    "/api/session/{sessionID}/retry": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.retry",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "SessionRetryResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRetryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Skip the remaining retry backoff of a step waiting to retry a failed model request, so the attempt starts immediately. Returns retried=false when no step is waiting. The retry policy and attempt count are unchanged.",
+        "summary": "Retry now"
       }
     },
     "/api/session/{sessionID}/background": {
@@ -5065,7 +5240,7 @@
             }
           }
         },
-        "description": "Retrieve the current snapshot of available models ordered by release date. The snapshot may precede initial plugin settlement.",
+        "description": "Retrieve available models ordered by release date. Waits for initial plugin activation and responds 503 while the catalog is still loading.",
         "summary": "List models"
       }
     },
@@ -8630,6 +8805,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
                 }
               }
             }
@@ -13412,7 +13597,25 @@
             "type": "object"
           },
           "capabilities": {
-            "$ref": "#/components/schemas/Model.Capabilities"
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "boolean"
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
           },
           "variants": {
             "type": "array",
@@ -13525,6 +13728,9 @@
           },
           "transport": {
             "$ref": "#/components/schemas/Provider.Transport"
+          },
+          "discover": {
+            "type": "boolean"
           }
         },
         "allOf": [
@@ -16701,6 +16907,9 @@
           },
           "transport": {
             "$ref": "#/components/schemas/Provider.Transport"
+          },
+          "discover": {
+            "type": "boolean"
           }
         },
         "allOf": [
@@ -17437,6 +17646,9 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "failed": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false
@@ -18308,6 +18520,12 @@
             "items": {
               "$ref": "#/components/schemas/FileDiff.Info"
             }
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": ["messageID"],
@@ -18357,6 +18575,96 @@
           }
         },
         "required": ["_tag", "sessionID", "message"],
+        "additionalProperties": false
+      },
+      "SessionContextBreakdown.Category": {
+        "type": "string",
+        "enum": [
+          "system",
+          "instructions",
+          "skills",
+          "conversation",
+          "tool_results",
+          "compaction",
+          "tools",
+          "mcp",
+          "other"
+        ],
+        "description": "system: agent system prompt and built-in environment context. instructions: instruction files, API instruction entries, and instruction updates. skills: skill guidance and activated skills. conversation: user and assistant text. tool_results: tool calls and their results. compaction: the latest compaction checkpoint. tools: built-in tool definitions. mcp: MCP tool definitions, MCP server guidance, and the Code Mode catalog. other: everything else, such as reasoning, media, and synthetic notices."
+      },
+      "SessionContextBreakdown.Info": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "limit": {
+            "type": "object",
+            "properties": {
+              "context": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "input": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["context"],
+            "additionalProperties": false,
+            "description": "The model's catalog limits; 0 means unknown."
+          },
+          "measured": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Size of the next request: `measured` plus an estimate of everything added since."
+          },
+          "estimated": {
+            "type": "boolean",
+            "description": "Whether `total` includes an estimate."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "$ref": "#/components/schemas/SessionContextBreakdown.Category"
+                },
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": ["category", "tokens"],
+              "additionalProperties": false
+            },
+            "description": "Estimated share of `total` per category: characters over four per part, scaled so the categories add up to `total`."
+          },
+          "compaction": {
+            "type": "object",
+            "properties": {
+              "messageID": {
+                "type": "string",
+                "pattern": "^msg_"
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["auto", "manual"]
+              },
+              "time": {
+                "type": "number"
+              }
+            },
+            "required": ["messageID", "reason", "time"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["model", "limit", "total", "estimated", "categories"],
         "additionalProperties": false
       },
       "SessionGenerateResponse": {
@@ -18445,6 +18753,17 @@
           }
         },
         "required": ["_tag", "sessionID", "message"],
+        "additionalProperties": false
+      },
+      "SessionRetryResponse": {
+        "type": "object",
+        "properties": {
+          "retried": {
+            "type": "boolean",
+            "description": "Whether a step waiting out retry backoff in this OpenCode process was released to retry now."
+          }
+        },
+        "required": ["retried"],
         "additionalProperties": false
       },
       "SessionStats.Activity": {
