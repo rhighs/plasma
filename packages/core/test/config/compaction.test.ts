@@ -102,7 +102,8 @@ describe("ConfigCompactionPlugin.Plugin", () => {
           inputID: SessionMessage.ID.make("msg_compaction_manual"),
         }),
       ).toEqual({ status: "completed" })
-      expect(Option.getOrThrow(yield* Fiber.join(ended)).data.recent).toContain("Recent context")
+      // `keep: 0` keeps nothing verbatim; the default allowance would have kept "Recent context".
+      expect(Option.getOrThrow(yield* Fiber.join(ended)).data.recent).toBe("")
 
       yield* config.setEntries([
         new Document({
