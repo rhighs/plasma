@@ -23,9 +23,10 @@ const Background = Schema.Struct({
       childSessionID: SessionSchema.ID,
       agent: Schema.String,
       description: Schema.String,
+      timeout: Schema.optionalKey(Schema.Number),
     }),
   ]),
-  status: Schema.Literals(["running", "completed", "error", "cancelled"]),
+  status: Schema.Literals(["running", "completed", "error", "cancelled", "timed_out"]),
   output: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String),
 })
@@ -33,6 +34,11 @@ const Background = Schema.Struct({
 export type Background = typeof Background.Type
 export type Recovery = Background["recovery"]
 export type Status = Background["status"]
+
+/** A run that fails with this error settles its job as `timed_out`. */
+export class TimeoutError extends Schema.TaggedError<TimeoutError>()("Job.TimeoutError", {
+  message: Schema.String,
+}) {}
 
 const decodeBackground = Schema.decodeUnknownResult(Background)
 const backgroundPrefix = "job.background/"
@@ -183,17 +189,21 @@ export const make = Effect.gen(function* () {
     scope: yield* Scope.Scope,
   }
 
+  const retire = (jobs: Map<string, Active>, id: string, job: Active) => {
+    const next = new Map(jobs)
+    // Order history by first consumption, not by start time or subsequent reads.
+    next.delete(id)
+    next.set(id, { ...job, consumed: true })
+    const completed = [...next].filter(([, job]) => job.consumed && !job.info.notificationID)
+    for (const [id] of completed.slice(0, -COMPLETED_LIMIT)) next.delete(id)
+    return next
+  }
+
   const consume = (id: string, generation: Scope.Closeable) =>
     SynchronizedRef.update(state.jobs, (jobs) => {
       const job = jobs.get(id)
       if (!job || job.scope !== generation || job.info.status === "running" || job.consumed) return jobs
-      const next = new Map(jobs)
-      // Order history by first consumption, not by start time or subsequent reads.
-      next.delete(id)
-      next.set(id, { ...job, consumed: true })
-      const completed = [...next].filter(([, job]) => job.consumed && !job.info.notificationID)
-      for (const [id] of completed.slice(0, -COMPLETED_LIMIT)) next.delete(id)
-      return next
+      return retire(jobs, id, job)
     })
 
   const persistBackground = Effect.fnUntraced(function* (job: Active) {
@@ -221,7 +231,9 @@ export const make = Effect.gen(function* () {
           ? "completed"
           : Cause.hasInterruptsOnly(exit.cause)
             ? "cancelled"
-            : "error"
+            : Cause.squash(exit.cause) instanceof TimeoutError
+              ? "timed_out"
+              : "error"
         const next = {
           ...job,
           blockingSessions: new Map<SessionSchema.ID, number>(),
@@ -457,9 +469,8 @@ export const make = Effect.gen(function* () {
         yield* kv.remove(`${backgroundPrefix}${notificationID}`)
         const entry = [...jobs].find(([, job]) => job.info.notificationID === notificationID)
         if (!entry || entry[1].info.status === "running") return jobs
-        const next = new Map(jobs)
-        next.delete(entry[0])
-        return next
+        // Acknowledged work keeps its terminal outcome observable in the bounded history.
+        return retire(jobs, entry[0], { ...entry[1], info: { ...entry[1].info, notificationID: undefined } })
       }),
     ),
   )

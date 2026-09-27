@@ -131,6 +131,13 @@ permissions:
     )
   }
 
+  it.live("loads a Markdown subagent time limit", () =>
+    Effect.gen(function* () {
+      const agent = yield* loadMarkdownAgent("mode: subagent\ntimeout: 900000")
+      expect(agent).toMatchObject({ mode: "subagent", timeout: 900_000 })
+    }),
+  )
+
   it.effect("matches POSIX paths against home-relative permissions", () =>
     Effect.gen(function* () {
       const permissions = yield* loadHomePermissions("/home/test")

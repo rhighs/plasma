@@ -426,6 +426,15 @@ function normalizeExperimental(
         )
         if (value !== undefined) result.subagent_depth = value
       }
+      if (own(experimental, "subagent_timeout")) {
+        const value = decodeEncoded(
+          ConfigExperimental.Info.fields.subagent_timeout,
+          experimental.subagent_timeout,
+          ["experimental", "subagent_timeout"],
+          diagnostics,
+        )
+        if (value !== undefined) result.subagent_timeout = value
+      }
       native.push(
         ...decodeList(
           experimental.policies,

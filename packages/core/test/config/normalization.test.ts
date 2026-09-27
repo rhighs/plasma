@@ -424,6 +424,15 @@ describe("ConfigNormalize", () => {
     })
   })
 
+  test("keeps subagent time limits and rejects negative ones", () => {
+    expect(
+      decoded({ experimental: { subagent_timeout: 0 }, agents: { reviewer: { timeout: 120_000 } } }),
+    ).toMatchObject({ experimental: { subagent_timeout: 0 }, agents: { reviewer: { timeout: 120_000 } } })
+    const invalid = normalized({ experimental: { subagent_timeout: -1 } })
+    expect(invalid.encoded.experimental).toBeUndefined()
+    expect(invalid.diagnostics).toMatchObject([{ kind: "invalid", path: ["experimental", "subagent_timeout"] }])
+  })
+
   test("reports unsupported legacy settings without including their values", () => {
     const secret = "do-not-log-this-value"
     const result = normalized({

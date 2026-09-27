@@ -35,7 +35,9 @@ export const deliver = Effect.fnUntraced(function* (
       ? (input.output ?? NO_TEXT)
       : input.status === "error"
         ? (input.error ?? "Subagent failed")
-        : "Subagent cancelled"
+        : input.status === "timed_out"
+          ? `Subagent timed out and was interrupted: ${input.error ?? "time limit exceeded"}`
+          : "Subagent cancelled"
   if (input.status !== "completed" || input.output !== NO_NEW_RESULT)
     yield* sessions
       .synthetic({

@@ -1,6 +1,7 @@
 export * as ShellResult from "./result.js"
 
 import type { Shell } from "@opencode/schema/shell"
+import type { Job } from "../job.js"
 
 export type Result = {
   info: Shell.Info
@@ -46,7 +47,7 @@ export function notification(input: {
   shellID: string
   jobID?: string
   command: string
-  state: "completed" | "cancelled" | "error"
+  state: Exclude<Job.Status, "running">
   text: string
   output?: Output
 }) {

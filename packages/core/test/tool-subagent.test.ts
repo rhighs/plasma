@@ -216,6 +216,15 @@ const completionIt = testEffect(
   ),
 )
 
+// Replies to the child request whose transcript contains `marker`; other turns, including the parent's
+// own turns woken by notices, keep the default reply regardless of the order they reach the model.
+const replyTo =
+  (marker: string, reply: string): TestLLM.Responder =>
+  (request) =>
+    JSON.stringify(request.messages).includes(marker)
+      ? TestLLM.text(reply, "reply")
+      : TestLLM.text(childText, "completion")
+
 // Collects the next `count` synthetic notices admitted to the parent, failing fast when they never arrive.
 const parentNotices = (parentID: Session.ID, count: number) =>
   Bus.Service.use((bus) =>
@@ -375,7 +384,7 @@ describe("SubagentTool", () => {
 
           // A plugin or the user prompts the child directly; no subagent job observes that turn.
           const later = yield* parentNotices(parent.id, 1)
-          yield* llm.push(TestLLM.text("direct follow-up reply", "direct"))
+          yield* llm.serve(replyTo("one more thing", "direct follow-up reply"))
           yield* sessions.prompt({ sessionID: childID, text: "one more thing" })
           expect(yield* Fiber.join(later)).toMatchObject([
             {
@@ -425,7 +434,7 @@ describe("SubagentTool", () => {
 
           // The child's background shell finishes and wakes it the way the shell tool does.
           const later = yield* parentNotices(parent.id, 1)
-          yield* llm.push(TestLLM.text("FINAL", "final"))
+          yield* llm.serve(replyTo("Background command finished", "FINAL"))
           yield* sessions.synthetic({
             sessionID: childID,
             text: "Background command finished: DONE",
@@ -475,7 +484,7 @@ describe("SubagentTool", () => {
           // A wake with nothing to deliver runs a busy period that produces nothing new.
           yield* execution.wake(childID)
           yield* sessions.wait(childID)
-          yield* llm.push(TestLLM.text("direct follow-up reply", "direct"))
+          yield* llm.serve(replyTo("one more thing", "direct follow-up reply"))
           yield* sessions.prompt({ sessionID: childID, text: "one more thing" })
           // Busy periods are observed in order, so the first notice proves the earlier ones stayed quiet.
           expect(yield* Fiber.join(notices)).toMatchObject([
@@ -523,11 +532,120 @@ describe("SubagentTool", () => {
           // The user stops the parent while its foreground subagent is mid-turn.
           yield* Fiber.interrupt(call)
           yield* sessions.wait(childID)
-          yield* llm.push(TestLLM.text("direct follow-up reply", "direct"))
+          yield* llm.serve(replyTo("one more thing", "direct follow-up reply"))
           yield* sessions.prompt({ sessionID: childID, text: "one more thing" })
           expect(yield* Fiber.join(notices)).toMatchObject([
             { payload: { text: expect.stringContaining("direct follow-up reply"), metadata: { childID } } },
           ])
+        }),
+      ),
+    ),
+  )
+
+  completionIt.live("interrupts a foreground subagent that exceeds its agent's time limit", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const llm = yield* TestLLM.Test
+          const parent = yield* sessions.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+            model: parentModel,
+            title: "Timeout recipient",
+          })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          yield* Agent.Service.use((agents) =>
+            agents.transform((editor) =>
+              editor.update(Agent.ID.make("reviewer"), (agent) => {
+                agent.timeout = 50
+              }),
+            ),
+          ).pipe(Effect.provide(locations.get(parent.location)))
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+
+          yield* llm.push(TestLLM.hangAfter())
+          const settled = yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-foreground-timeout",
+              name: SubagentTool.name,
+              input: { agent: "reviewer", description: "slow review", prompt: "review" },
+            },
+          })
+          const childID = (yield* sessions.list({ parentID: parent.id })).data[0]?.id
+          if (childID === undefined) return yield* Effect.die("Expected a child session")
+          expect(settled).toEqual({
+            status: "error",
+            error: {
+              type: "tool.execution",
+              message: `Subagent timed out (sessionID: ${childID}): Exceeded the time limit of 50ms. The subagent was interrupted; pass its sessionID to continue it.`,
+            },
+          })
+          yield* sessions.wait(childID)
+          expect((yield* sessions.get(childID)).outcome).toBe("interrupted")
+        }),
+      ),
+    ),
+  )
+
+  completionIt.live("reports a background subagent that exceeds the default time limit as timed out", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { subagent_timeout: 50 } })),
+          )
+          const sessions = yield* Session.Service
+          const jobs = yield* Job.Service
+          const llm = yield* TestLLM.Test
+          const parent = yield* sessions.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+            model: parentModel,
+            title: "Background timeout recipient",
+          })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+
+          const notices = yield* parentNotices(parent.id, 2)
+          yield* llm.push(TestLLM.hangAfter())
+          const launched = yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-background-timeout",
+              name: SubagentTool.name,
+              input: { agent: "reviewer", description: "slow review", prompt: "review", background: true },
+            },
+          })
+          const childID = outputSessionID(launched.metadata)
+          yield* sessions.wait(childID)
+          expect((yield* sessions.get(childID)).outcome).toBe("interrupted")
+          // The interrupted busy period stays covered by the timed-out job: the next notice is a new turn.
+          yield* llm.serve(replyTo("one more thing", "direct follow-up reply"))
+          yield* sessions.prompt({ sessionID: childID, text: "one more thing" })
+          expect(yield* Fiber.join(notices)).toMatchObject([
+            {
+              payload: {
+                text: expect.stringContaining(
+                  "Subagent timed out and was interrupted: Exceeded the time limit of 50ms",
+                ),
+                metadata: { childID, state: "timed_out" },
+              },
+            },
+            { payload: { text: expect.stringContaining("direct follow-up reply"), metadata: { childID } } },
+          ])
+          yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0 }))
         }),
       ),
     ),

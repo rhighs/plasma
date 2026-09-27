@@ -1941,6 +1941,7 @@ export type AgentInfo = {
   hidden: boolean
   color?: AgentColor
   steps?: number
+  timeout?: number
   permissions: PermissionRuleset
 }
 
@@ -2020,6 +2021,7 @@ export type ConfigEntry =
             hidden?: boolean
             color?: string
             steps?: number
+            timeout?: number
             disabled?: boolean
             permissions?: PermissionRuleset
           }
@@ -2159,6 +2161,7 @@ export type ConfigEntry =
         experimental?: {
           portable_shell_scanner?: boolean
           subagent_depth?: number
+          subagent_timeout?: number
           policies?: Array<{ action: "provider.use" | "permission"; resource: string; effect: "allow" | "deny" }>
         }
       }

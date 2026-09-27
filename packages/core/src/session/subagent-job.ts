@@ -1,8 +1,9 @@
 export * as SubagentJob from "./subagent-job.js"
 
-import { DateTime, Effect, Exit, Scope, Stream } from "effect"
+import { DateTime, Duration, Effect, Exit, Option, Scope, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
+import { Config } from "../config.js"
 import { Job } from "../job.js"
 import { Session } from "../session.js"
 import { SessionEvent } from "./event.js"
@@ -11,6 +12,9 @@ import { SessionSchema } from "./schema.js"
 import { SubagentCompletion } from "./subagent-completion.js"
 
 type Recovery = Extract<Job.Recovery, { kind: "subagent" }>
+
+/** Wall-clock limit for one subagent run unless the agent or `experimental.subagent_timeout` sets one. */
+export const DEFAULT_TIMEOUT = 60 * 60 * 1000
 
 interface Runner {
   /** Runs `admit` (the child's prompt admission) and starts or joins the job observing the child. */
@@ -28,11 +32,12 @@ interface Runner {
 export const make: Effect.Effect<
   Runner,
   never,
-  Session.Service | Job.Service | Agent.Service | Bus.Service | Scope.Scope
+  Session.Service | Job.Service | Agent.Service | Config.Service | Bus.Service | Scope.Scope
 > = Effect.gen(function* () {
   const sessions = yield* Session.Service
   const jobs = yield* Job.Service
   const agents = yield* Agent.Service
+  const config = yield* Config.Service
   const bus = yield* Bus.Service
   const scope = yield* Scope.Scope
   // One observer per job generation, including continuations of the same child.
@@ -80,9 +85,19 @@ export const make: Effect.Effect<
     return SubagentCompletion.text(assistant)
   })
 
+  // The child's agent decides its wall-clock limit, falling back to the configured default.
+  const child = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+    const session = Option.getOrUndefined(yield* sessions.get(sessionID).pipe(Effect.option))
+    const agent = session?.agent === undefined ? undefined : yield* agents.get(session.agent)
+    const timeout =
+      agent?.timeout ?? Config.latest(yield* config.entries(), "experimental")?.subagent_timeout ?? DEFAULT_TIMEOUT
+    return { session, agent, timeout }
+  })
+
   const start = <E = never>(recovery: Recovery, admit: Effect.Effect<unknown, E> = Effect.void) =>
     Effect.gen(function* () {
       const sessionID = recovery.childSessionID
+      const bounded = { ...recovery, timeout: (yield* child(sessionID)).timeout }
       launching.set(sessionID, (launching.get(sessionID) ?? 0) + 1)
       return yield* admit.pipe(
         Effect.andThen(
@@ -91,16 +106,20 @@ export const make: Effect.Effect<
             type: "subagent",
             title: recovery.description,
             metadata: {},
-            recovery,
-            run: Effect.gen(function* () {
-              const exit = yield* Effect.exit(sessions.resume(sessionID))
-              // A doorbell rung while the joined execution settled (a continuation admitted in
-              // that window, or the child's own background work) starts a successor before
-              // `resume` returns. Follow it so the result covers the admitted work.
-              if ((yield* sessions.active).has(sessionID)) return yield* settled(sessionID)
-              if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
-              return SubagentCompletion.text(completed(yield* recent(sessionID)))
-            }),
+            recovery: bounded,
+            run: bound(
+              Effect.gen(function* () {
+                const exit = yield* Effect.exit(sessions.resume(sessionID))
+                // A doorbell rung while the joined execution settled (a continuation admitted in
+                // that window, or the child's own background work) starts a successor before
+                // `resume` returns. Follow it so the result covers the admitted work.
+                if ((yield* sessions.active).has(sessionID)) return yield* settled(sessionID)
+                if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
+                return SubagentCompletion.text(completed(yield* recent(sessionID)))
+              }),
+              bounded,
+              { jobs, sessions, scope },
+            ),
           }),
         ),
         Effect.ensuring(
@@ -114,15 +133,15 @@ export const make: Effect.Effect<
     })
 
   const recoveryOf = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-    const session = yield* sessions.get(sessionID).pipe(Effect.option)
-    if (session._tag === "None" || session.value.parentID === undefined) return undefined
-    const agent = session.value.agent === undefined ? undefined : yield* agents.resolve(session.value.agent)
+    const found = yield* child(sessionID)
+    if (found.session?.parentID === undefined) return undefined
     return {
       kind: "subagent" as const,
-      parentSessionID: session.value.parentID,
+      parentSessionID: found.session.parentID,
       childSessionID: sessionID,
-      agent: agent?.name ?? session.value.agent ?? "subagent",
-      description: session.value.title ?? "subagent",
+      agent: found.agent?.name ?? found.session.agent ?? "subagent",
+      description: found.session.title ?? "subagent",
+      timeout: found.timeout,
     }
   })
 
@@ -140,7 +159,7 @@ export const make: Effect.Effect<
       metadata: {},
       recovery,
       notificationID,
-      run: settled(sessionID, since),
+      run: bound(settled(sessionID, since), recovery, { jobs, sessions, scope }),
     })
     // Another start won the race; its owner observes and reports this busy period.
     if (info.notificationID !== notificationID) return
@@ -206,6 +225,41 @@ export const make: Effect.Effect<
   return { start, background, notify, observe }
 })
 
+/**
+ * Bounds a subagent run by the wall-clock limit its recovery records. The run fails first, so its job
+ * settles as timed out before the child is interrupted; that interruption then cannot turn the outcome
+ * into a cancellation.
+ */
+export function bound<E>(
+  run: Effect.Effect<string, E>,
+  recovery: Recovery,
+  services: {
+    readonly jobs: Pick<Job.Interface, "wait">
+    readonly sessions: Pick<Session.Interface, "interrupt">
+    readonly scope: Scope.Scope
+  },
+): Effect.Effect<string, E | Job.TimeoutError> {
+  const timeout = recovery.timeout
+  if (!timeout) return run
+  return run.pipe(
+    Effect.timeoutOrElse({
+      duration: Duration.millis(timeout),
+      orElse: () =>
+        services.jobs.wait({ id: recovery.childSessionID }).pipe(
+          Effect.andThen(services.sessions.interrupt(recovery.childSessionID)),
+          Effect.forkIn(services.scope),
+          Effect.andThen(
+            Effect.fail(
+              new Job.TimeoutError({
+                message: `Exceeded the time limit of ${Duration.format(Duration.millis(timeout))}`,
+              }),
+            ),
+          ),
+        ),
+    }),
+  )
+}
+
 function completed(messages: readonly SessionMessage.Info[]) {
   return messages.find(
     (message): message is SessionMessage.Assistant =>
@@ -214,12 +268,12 @@ function completed(messages: readonly SessionMessage.Info[]) {
 }
 
 // Jobs settle only after the busy period they observe has ended, so a job covers a busy period
-// that ended no later than it completed. A job cancelled while the busy period ran abandoned it
-// deliberately, and its own outcome already told the parent.
+// that ended no later than it completed. A job cancelled or timed out while the busy period ran
+// abandoned it deliberately, and its own outcome already told the parent.
 function covers(job: Job.Info, since: number, ended: number) {
   if (job.status === "running") return true
   const completed = job.completed_at ?? 0
-  return job.status === "cancelled" ? completed >= since : completed >= ended
+  return job.status === "cancelled" || job.status === "timed_out" ? completed >= since : completed >= ended
 }
 
 const logFailure = (sessionID: SessionSchema.ID, cause: unknown) =>

@@ -11,6 +11,7 @@ import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
 import { ShellResult } from "../../shell/result.js"
 import { SubagentCompletion } from "../subagent-completion.js"
+import { SubagentJob } from "../subagent-job.js"
 
 const CONTINUE_AFTER_SERVER_RESTART =
   "The server restarted while you were working. Continue from where you left off without repeating completed work."
@@ -171,15 +172,19 @@ export const layer = (options?: Options) =>
           title: recovery.description,
           notificationID: background.notificationID,
           recovery,
-          run: execution.resume(recovery.childSessionID).pipe(
-            Effect.andThen(store.context(recovery.childSessionID)),
-            Effect.map((messages) => {
-              const assistant = messages.findLast(
-                (message) =>
-                  message.type === "assistant" && message.time.completed !== undefined && message.error === undefined,
-              )
-              return SubagentCompletion.text(assistant)
-            }),
+          run: SubagentJob.bound(
+            execution.resume(recovery.childSessionID).pipe(
+              Effect.andThen(store.context(recovery.childSessionID)),
+              Effect.map((messages) => {
+                const assistant = messages.findLast(
+                  (message) =>
+                    message.type === "assistant" && message.time.completed !== undefined && message.error === undefined,
+                )
+                return SubagentCompletion.text(assistant)
+              }),
+            ),
+            recovery,
+            { jobs, sessions, scope },
           ),
         })
         yield* jobs.background(background.id)

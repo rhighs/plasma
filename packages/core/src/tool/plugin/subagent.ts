@@ -251,6 +251,10 @@ export const Plugin = {
                 })
               if (result?.info.status === "cancelled")
                 return yield* new ToolFailure({ message: `Subagent cancelled (sessionID: ${child.id})` })
+              if (result?.info.status === "timed_out")
+                return yield* new ToolFailure({
+                  message: `Subagent timed out (sessionID: ${child.id}): ${result.info.error ?? "time limit exceeded"}. The subagent was interrupted; pass its sessionID to continue it.`,
+                })
               return {
                 sessionID: child.id,
                 status: "completed" as const,
