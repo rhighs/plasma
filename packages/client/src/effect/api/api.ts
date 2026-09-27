@@ -349,6 +349,34 @@ export type SessionContextInput = { readonly sessionID: Session.ID }
 export type SessionContextOutput = ReadonlyArray<SessionMessage.Info>
 export type SessionContextOperation<E = never> = (input: SessionContextInput) => Effect.Effect<SessionContextOutput, E>
 
+export type SessionContextBreakdownInput = { readonly sessionID: Session.ID }
+export type SessionContextBreakdownOutput = {
+  readonly model: Model.Ref
+  readonly limit: { readonly context: number; readonly input?: number | undefined }
+  readonly measured?: number | undefined
+  readonly total: number
+  readonly estimated: boolean
+  readonly categories: ReadonlyArray<{
+    readonly category:
+      | "system"
+      | "instructions"
+      | "skills"
+      | "conversation"
+      | "tool_results"
+      | "compaction"
+      | "tools"
+      | "mcp"
+      | "other"
+    readonly tokens: number
+  }>
+  readonly compaction?:
+    | { readonly messageID: SessionMessage.ID; readonly reason: "auto" | "manual"; readonly time: DateTime.Utc }
+    | undefined
+}
+export type SessionContextBreakdownOperation<E = never> = (
+  input: SessionContextBreakdownInput,
+) => Effect.Effect<SessionContextBreakdownOutput, E>
+
 export type SessionDiffInput = {
   readonly sessionID: Session.ID
   readonly from?: SessionMessage.ID | undefined
@@ -1432,6 +1460,7 @@ export interface SessionApi<E = never> {
     readonly commit: SessionRevertCommitOperation<E>
   }
   readonly context: SessionContextOperation<E>
+  readonly contextBreakdown: SessionContextBreakdownOperation<E>
   readonly diff: SessionDiffOperation<E>
   readonly inbox: {
     readonly list: SessionInboxListOperation<E>

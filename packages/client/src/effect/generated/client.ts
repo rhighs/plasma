@@ -66,6 +66,8 @@ import type {
   SessionRevertCommitOutput,
   SessionContextInput,
   SessionContextOutput,
+  SessionContextBreakdownInput,
+  SessionContextBreakdownOutput,
   SessionDiffInput,
   SessionDiffOutput,
   SessionInboxListInput,
@@ -581,6 +583,14 @@ const EndpointSessionContext = (raw: RawClient["server.session"]) => (input: Ses
     ),
   )
 
+const EndpointSessionContextBreakdown = (raw: RawClient["server.session"]) => (input: SessionContextBreakdownInput) =>
+  preserveEffect<SessionContextBreakdownOutput>()(
+    raw["session.contextBreakdown"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointSessionDiff = (raw: RawClient["server.session"]) => (input: SessionDiffInput) =>
   preserveEffect<SessionDiffOutput>()(
     raw["session.diff"]({
@@ -771,6 +781,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
     commit: EndpointSessionRevertCommit(raw),
   },
   context: EndpointSessionContext(raw),
+  contextBreakdown: EndpointSessionContextBreakdown(raw),
   diff: EndpointSessionDiff(raw),
   inbox: {
     list: EndpointSessionInboxList(raw),

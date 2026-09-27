@@ -3,6 +3,7 @@ import { SessionInbox } from "@opencode/schema/session-inbox"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { Session } from "@opencode/schema/session"
 import { SessionStats } from "@opencode/schema/session-stats"
+import { SessionContextBreakdown } from "@opencode/schema/session-context-breakdown"
 import { InstructionEntry } from "@opencode/schema/instruction-entry"
 import { Project } from "@opencode/schema/project"
 import {
@@ -575,6 +576,22 @@ export const makeSessionGroup = <
           description: "Retrieve the active context messages for a session (all messages after the last compaction).",
         }),
       ),
+    )
+    .add(
+      HttpApiEndpoint.get("session.contextBreakdown", "/api/session/:sessionID/context/breakdown", {
+        params: { sessionID: Session.ID },
+        success: Schema.Struct({ data: SessionContextBreakdown.Info }),
+        error: [SessionNotFoundError, ServiceUnavailableError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.contextBreakdown",
+            summary: "Get context breakdown",
+            description:
+              "Break down what the session's next model request holds by category, with the model's limits, the provider's latest measured usage, and the latest compaction. Read-only: pending instruction updates are previewed and request hooks are not run. Category sizes are estimates scaled to the measured usage.",
+          }),
+        ),
     )
     .add(
       HttpApiEndpoint.get("session.diff", "/api/session/:sessionID/diff", {

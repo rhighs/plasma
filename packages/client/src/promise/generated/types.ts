@@ -167,6 +167,17 @@ export type SessionInboxSyntheticPayload = { text: string; description?: string;
 
 export type SessionInboxCompactionPayload = {}
 
+export type SessionContextBreakdownCategory =
+  | "system"
+  | "instructions"
+  | "skills"
+  | "conversation"
+  | "tool_results"
+  | "compaction"
+  | "tools"
+  | "mcp"
+  | "other"
+
 export type InstructionEntryKey = string
 
 export type SessionGenerateResponse = { data: { text: string } }
@@ -564,6 +575,16 @@ export type SessionInboxCompaction = {
   type: "compaction"
   payload: SessionInboxCompactionPayload
   delivery: SessionInboxDelivery
+}
+
+export type SessionContextBreakdownInfo = {
+  model: ModelRef
+  limit: { context: number; input?: number }
+  measured?: number
+  total: number
+  estimated: boolean
+  categories: Array<{ category: SessionContextBreakdownCategory; tokens: number }>
+  compaction?: { messageID: string; reason: "auto" | "manual"; time: number }
 }
 
 export type InstructionEntryInfo = { key: InstructionEntryKey; value: JsonValue }
@@ -4428,6 +4449,10 @@ export type SessionRevertCommitOutput = void
 export type SessionContextInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
 export type SessionContextOutput = { data: Array<SessionMessageInfo> }["data"]
+
+export type SessionContextBreakdownInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type SessionContextBreakdownOutput = { data: SessionContextBreakdownInfo }["data"]
 
 export type SessionDiffInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]

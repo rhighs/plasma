@@ -1,5 +1,6 @@
 import { Session } from "@opencode/core/session"
 import { SessionStats } from "@opencode/core/session/stats"
+import { SessionContextBreakdown } from "@opencode/core/session/context-breakdown"
 import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
@@ -511,6 +512,17 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
               ),
           }
+        }),
+      )
+      .handle(
+        "session.contextBreakdown",
+        Effect.fn(function* (ctx) {
+          const data = yield* SessionContextBreakdown.inspect(ctx.params.sessionID).pipe(
+            Effect.mapError(
+              (error) => new ServiceUnavailableError({ message: error.message, service: "context breakdown" }),
+            ),
+          )
+          return { data }
         }),
       )
       .handle(
