@@ -53,8 +53,8 @@ test.each(["delivered", "cancelled"] as const)(
     const response = Promise.withResolvers<Response>()
     const setup = fixture(() => response.promise)
     try {
-      setup.emit(enqueued)
       const reading = setup.data.session.pending.sync(item.sessionID)
+      setup.emit(enqueued)
       setup.emit({
         id: "evt_consumed",
         type: `session.inbox.${action}`,

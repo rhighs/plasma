@@ -165,6 +165,7 @@ test.each(["proposed", "canonical", "existing"])(
   "preserves acknowledged %s compaction after an HTTP error",
   async (kind) => {
     using fixture = setup()
+    await fixture.data.session.pending.sync(sessionID)
     if (kind === "existing") fixture.enqueue("msg_canonical")
     const request = fixture.data.session.compact({ sessionID })
     const failed = request.catch((error: unknown) => error)
@@ -187,6 +188,7 @@ test("uses a fresh control ID when the known pending compaction starts during mo
     if (body.id === "msg_existing") return Response.json({ message: "Control ID already consumed" }, { status: 409 })
     return Response.json({ data: item(body.id) })
   })
+  await fixture.data.session.pending.sync(sessionID)
   fixture.enqueue("msg_existing")
   const request = fixture.data.session.compact({ sessionID, model: { providerID: "demo", id: "model" } })
   const result = request.catch((error: unknown) => error)

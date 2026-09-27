@@ -250,6 +250,10 @@ export function createData(config: CreateDataInput) {
     Object.values(store.session.info).toSorted((a, b) => b.time.updated - a.time.updated),
   )
   const messageIndex = new Map<string, Map<string, number>>()
+  // Sessions whose transcript this client keeps: read here, created here, or children created
+  // under a followed session. Live events for any other session update only its info and status,
+  // so the store never rebuilds partial transcripts it does not show and eviction sticks.
+  const followed = new Set<string>()
   const sync = createSync()
   let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
@@ -385,6 +389,7 @@ export function createData(config: CreateDataInput) {
   // the durable echo with an optimistic placeholder — the durable payload and
   // times replace the client's guess.
   function admitLocal(item: SessionInboxInfo) {
+    if (!followed.has(item.sessionID)) return
     batch(() => {
       const pending = store.session.pending[item.sessionID] ?? []
       const at = pending.findIndex((entry) => entry.id === item.id)
@@ -430,6 +435,7 @@ export function createData(config: CreateDataInput) {
 
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
+      if (!followed.has(sessionID)) return
       setStore(
         "session",
         "message",
@@ -559,6 +565,7 @@ export function createData(config: CreateDataInput) {
     const messages = store.session.message[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
     messageIndex.delete(sessionID)
     if (messages.length) messageIndex.set(sessionID, new Map(messages.map((item, index) => [item.id, index])))
+    if (!messages.length && !pending.length) followed.delete(sessionID)
     setStore(
       "session",
       produce((draft) => {
@@ -576,6 +583,7 @@ export function createData(config: CreateDataInput) {
     activeUpdates?.set(sessionID, undefined)
     store.session.pending[sessionID]?.forEach((item) => outbox.delete(item.id))
     messageIndex.delete(sessionID)
+    followed.delete(sessionID)
     sync.invalidate(`session:${sessionID}`)
     sync.invalidate(`session.family:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
@@ -644,6 +652,9 @@ export function createData(config: CreateDataInput) {
         sessionOutbox.delete(event.data.sessionID)
         result.session.invalidate(event.data.sessionID)
         refresh(() => result.session.sync(event.data.sessionID))
+        if (event.data.parentID && followed.has(event.data.parentID)) followed.add(event.data.sessionID)
+        // Sessions nobody here follows are read like any other session once a view opens them.
+        if (!followed.has(event.data.sessionID)) return
         // Band-aid: a newly created session starts empty, so live events can be its source of truth.
         // Fetching pending inputs and projected messages separately lets promotion move an input between snapshots,
         // causing both requests to miss it and overwrite event-built state. Skip those racy initial reads until
@@ -677,7 +688,7 @@ export function createData(config: CreateDataInput) {
       case "session.model.selected":
         if (store.session.info[event.data.sessionID])
           setStore("session", "info", event.data.sessionID, "model", event.data.model)
-        if (!store.session.message[event.data.sessionID]) return
+        if (!followed.has(event.data.sessionID)) return
         message.insert(event.data.sessionID, {
           id: messageIDFromEvent(event.id),
           type: "model-switched",
@@ -1089,19 +1100,20 @@ export function createData(config: CreateDataInput) {
         if (store.session.info[event.data.sessionID])
           setStore("session", "info", event.data.sessionID, "revert", undefined)
         return
-      case "session.revert.committed":
+      case "session.revert.committed": {
         if (store.session.info[event.data.sessionID]) {
           setStore("session", "info", event.data.sessionID, "revert", undefined)
         }
         // The projector also deletes inbox items enqueued at or after the boundary without a cancel event.
         // IDs only approximate that order, so reconcile the pending list with the server afterwards.
-        setStore(
-          "session",
-          "pending",
-          event.data.sessionID,
-          (store.session.pending[event.data.sessionID] ?? []).filter((item) => item.id < event.data.to),
-        )
-        if (store.session.pending[event.data.sessionID]) {
+        const pending = store.session.pending[event.data.sessionID]
+        if (pending) {
+          setStore(
+            "session",
+            "pending",
+            event.data.sessionID,
+            pending.filter((item) => item.id < event.data.to),
+          )
           sync.invalidate(`session.pending:${event.data.sessionID}`)
           refresh(() => result.session.pending.sync(event.data.sessionID))
         }
@@ -1112,6 +1124,7 @@ export function createData(config: CreateDataInput) {
           for (const item of draft.splice(position === -1 ? 0 : position)) index.delete(item.id)
         })
         return
+      }
       case "session.compaction.delta":
         message.update(event.data.sessionID, (draft) => {
           const current = message.compaction(draft)
@@ -1433,6 +1446,7 @@ export function createData(config: CreateDataInput) {
           return store.session.pending[sessionID] ?? []
         },
         sync(sessionID: string) {
+          followed.add(sessionID)
           return sync.run(`session.pending:${sessionID}`, async () => {
             const updates = new Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>()
             pendingUpdates.set(sessionID, updates)
@@ -1496,6 +1510,7 @@ export function createData(config: CreateDataInput) {
         if (fresh) {
           const now = Date.now()
           sessionOutbox.add(id)
+          followed.add(id)
           result.session.remember({
             id,
             projectID: projectID ?? store.location[locationKey(location)]?.info?.project.id ?? "",
@@ -1533,6 +1548,7 @@ export function createData(config: CreateDataInput) {
       compact(input: { sessionID: string; model?: ModelRef }) {
         const active = compacting.get(input.sessionID)
         if (active) return active.request
+        followed.add(input.sessionID)
         // A known pending control ID may be consumed while setup waits. Propose
         // a fresh ID and let the server coalesce, without duplicating its row.
         const id = SessionMessage.ID.create()
@@ -1581,6 +1597,7 @@ export function createData(config: CreateDataInput) {
       prompt(input: SessionPromptInput & { gate?: Promise<unknown>; prepare?: () => Promise<unknown> }) {
         const { gate, prepare, ...request } = input
         const id = request.id ?? SessionMessage.ID.create()
+        followed.add(request.sessionID)
         // A retry may reuse an ID that is already rendered — and possibly
         // already durable. Admit optimistically only for new IDs so a failed
         // retry cannot roll back acknowledged state.
@@ -1658,6 +1675,7 @@ export function createData(config: CreateDataInput) {
           return position === undefined ? undefined : messages?.[position]
         },
         sync(sessionID: string) {
+          followed.add(sessionID)
           return sync.run(`session.message:${sessionID}`, async () => {
             const response = await api().message.list({
               sessionID,

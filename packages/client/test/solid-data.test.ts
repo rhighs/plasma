@@ -1080,9 +1080,10 @@ test("ignores activity snapshots from an older connection", async () => {
   }
 })
 
-test("projects background user shell metadata from durable shell data", () => {
+test("projects background user shell metadata from durable shell data", async () => {
   const setup = activityFixture(() => Response.json({ data: {} }))
   try {
+    await setup.data.session.message.sync("ses_refresh")
     setup.emit({
       id: "evt_user_shell",
       created: 1,
@@ -1136,6 +1137,7 @@ function activityFixture(read: () => Response | Promise<Response>) {
       if (path === "/api/session/active") return read()
       if (path === "/api/project") return Response.json([])
       if (path === "/api/location") return Response.json({ directory: "/project" })
+      if (path.endsWith("/message")) return Response.json({ data: [], cursor: {} })
       return Response.json({ location: { directory: "/project" }, data: { branch: "main" } })
     },
   })
