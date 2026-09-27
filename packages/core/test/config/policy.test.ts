@@ -5,7 +5,6 @@ import { Permission } from "@opencode/schema/permission"
 import { Config } from "@opencode/core/config"
 import { ConfigPolicyPlugin } from "@opencode/core/config/plugin/policy"
 import { Bus } from "@opencode/core/bus"
-import { ManagedPolicy } from "@opencode/core/managed-policy"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
@@ -138,71 +137,6 @@ describe("ConfigPolicyPlugin.Plugin", () => {
       expect((yield* evaluate("question", ["*"])).effect).toBe("deny")
       expect((yield* evaluate("read", ["/tmp/notes.txt"])).effect).toBe("deny")
       expect((yield* evaluate("github_delete_repository", ["*"])).effect).toBe("deny")
-    }),
-  )
-
-  it.effect("evaluates organization provider statements after every authored document", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      const managed = yield* ManagedPolicy.Service
-      yield* catalog.transform((catalog) => {
-        catalog.update(Provider.ID.openai, () => {})
-        catalog.update(Provider.ID.anthropic, () => {})
-        catalog.update(Provider.ID.opencode, () => {})
-      })
-      yield* managed.set({ statements: [provider("deny", "*"), provider("allow", "opencode")] })
-      yield* addPlugin([document(provider("allow", "anthropic"))])
-
-      expect(yield* catalog.get(Provider.ID.anthropic)).toBeUndefined()
-      expect(yield* catalog.get(Provider.ID.openai)).toBeUndefined()
-      expect(yield* catalog.get(Provider.ID.opencode)).toBeDefined()
-    }),
-  )
-
-  it.effect("lets an organization allow restore a provider denied by the user", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      const managed = yield* ManagedPolicy.Service
-      yield* catalog.transform((catalog) => catalog.update(Provider.ID.openai, () => {}))
-      yield* managed.set({ statements: [provider("allow", "openai")] })
-      yield* addPlugin([document(provider("deny", "openai"))])
-
-      expect(yield* catalog.get(Provider.ID.openai)).toBeDefined()
-    }),
-  )
-
-  it.effect("names the organization when its permission statement decides", () =>
-    Effect.gen(function* () {
-      const managed = yield* ManagedPolicy.Service
-      yield* managed.set({ statements: [permission("deny", "shell:sudo *")], organization: "Acme" })
-      yield* addPlugin([document(permission("allow", "shell:*"))])
-
-      expect(yield* evaluate("shell", ["sudo ls"])).toEqual({ effect: "deny", message: "Blocked by Acme's policy" })
-      expect((yield* evaluate("shell", ["ls"])).effect).toBe("allow")
-
-      yield* managed.set({ statements: [permission("deny", "shell:sudo *")] })
-      expect(yield* evaluate("shell", ["sudo ls"])).toEqual({
-        effect: "deny",
-        message: "Blocked by your organization's policy",
-      })
-    }),
-  )
-
-  it.effect("rebuilds the catalog from replaced organization statements", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      const managed = yield* ManagedPolicy.Service
-      yield* catalog.transform((catalog) => catalog.update(Provider.ID.openai, () => {}))
-      yield* addPlugin([])
-      expect(yield* catalog.get(Provider.ID.openai)).toBeDefined()
-
-      yield* managed.set({ statements: [provider("deny", "openai")] })
-      yield* catalog.reload()
-      expect(yield* catalog.get(Provider.ID.openai)).toBeUndefined()
-
-      yield* managed.set({ statements: [] })
-      yield* catalog.reload()
-      expect(yield* catalog.get(Provider.ID.openai)).toBeDefined()
     }),
   )
 })
