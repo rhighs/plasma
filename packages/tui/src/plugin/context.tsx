@@ -51,7 +51,10 @@ type RegisteredPlugin = {
 }
 
 type Value = {
+  /** The main view may mount: the first reconcile settled or its startup budget ran out. */
   readonly ready: () => boolean
+  /** The first reconcile settled; plugins still installing or starting fill their slots later. */
+  readonly settled: () => boolean
   readonly list: () => ReadonlyArray<State>
   readonly server: () => readonly PluginInfo[]
   readonly registered: () => ReadonlyArray<RegisteredPlugin>
@@ -84,6 +87,7 @@ type Desired = Pick<Registration, "plugin" | "source" | "target" | "version" | "
 type Trace = <T>(stage: string, tags: LogTags, task: () => Promise<T>) => Promise<T>
 
 const PluginContext = createContext<Value>()
+const pluginStartupBudget = 3_000
 
 export function PluginProvider(props: ParentProps<{ packages: PackageSource; directories: string[] }>) {
   const host = usePluginHost()
@@ -104,6 +108,7 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
   const directory = config.path ? path.dirname(config.path) : process.cwd()
   const [store, setStore] = createStore({
     ready: false,
+    settled: false,
     states: [] as ReadonlyArray<State>,
     registrations: {} as Record<string, Registration>,
   })
@@ -530,12 +535,15 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
       () => {
         npmFailures.clear()
         void enqueue(reconcile).then(
-          () => setStore("ready", true),
-          () => setStore("ready", true),
+          () => setStore({ ready: true, settled: true }),
+          () => setStore({ ready: true, settled: true }),
         )
       },
     ),
   )
+  // A package install or plugin setup that hangs must not keep the whole UI off screen.
+  const startupBudget = setTimeout(() => setStore("ready", true), pluginStartupBudget)
+  onCleanup(() => clearTimeout(startupBudget))
   const syncServerPlugins = () =>
     client.api.plugin
       .list({ location: data.location.default() })
@@ -573,8 +581,9 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
     const dispose = () => {
       if (disposing) return disposing
       stopWatching()
-      disposing = loading
-        .catch(() => undefined)
+      // Shutdown waits for a running reconcile, but not forever: a hung install or setup would block exit.
+      const settled = new Promise((resolve) => setTimeout(resolve, pluginStartupBudget).unref())
+      disposing = Promise.race([loading.catch(() => undefined), settled])
         .then(() =>
           Promise.all(
             Object.entries(store.registrations)
@@ -597,6 +606,7 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
     <PluginContext.Provider
       value={{
         ready: () => store.ready,
+        settled: () => store.settled,
         list: () => store.states,
         server: serverPlugins,
         registered: () =>

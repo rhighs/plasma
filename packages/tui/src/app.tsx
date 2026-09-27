@@ -106,6 +106,7 @@ import { createTuiClipboard } from "./clipboard"
 registerOpencodeSpinner()
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
+const startupRequestTimeout = 10_000
 
 const sessionTabBindingCommands = [
   "session.tab.next",
@@ -204,9 +205,23 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   })
   const options = { baseUrl: input.server.endpoint.url, headers: Service.headers(input.server.endpoint) }
   const api = OpenCode.make(options)
-  const location = yield* Effect.tryPromise(() => api.file.list({ location: { directory: process.cwd() } })).pipe(
+  // Nothing is on screen yet, so a server that accepts the connection but never answers must fail
+  // startup with a reason instead of leaving the terminal blank.
+  const startup = { signal: AbortSignal.timeout(startupRequestTimeout) }
+  const location = yield* Effect.tryPromise(() =>
+    api.file.list({ location: { directory: process.cwd() } }, startup),
+  ).pipe(
     Effect.map((response) => response.location),
-    Effect.catch(() => Effect.tryPromise(() => api.location.get())),
+    Effect.catch(() =>
+      Effect.tryPromise({
+        try: () => api.location.get(undefined, startup),
+        catch: (cause) =>
+          new Error(
+            `The server at ${input.server.endpoint.url} did not return the working directory (${cause instanceof Error ? cause.message : String(cause)})`,
+            { cause },
+          ),
+      }),
+    ),
   )
   const directory = location.directory
   const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
@@ -1348,7 +1363,7 @@ function App() {
         <DevToolsBar />
       </Show>
       <Show when={!startup.skipInitialLoading}>
-        <StartupLoading ready={plugins.ready} />
+        <StartupLoading ready={plugins.settled} />
       </Show>
       <Show when={showReconnecting()}>
         <Reconnecting managed={client.restart !== undefined} />
