@@ -206,6 +206,9 @@ describe("Snapshot", () => {
               )
 
               expect(yield* exists(looseObject(repository, old))).toBe(true)
+              // Last maintained long ago, even if the background sweep already visited the new repository.
+              const stamp = path.join(repository, "opencode-maintenance")
+              yield* Effect.promise(() => fs.writeFile(stamp, "0"))
               yield* snapshot.maintain()
               expect(yield* exists(looseObject(repository, old))).toBe(false)
               expect(yield* exists(looseObject(repository, recent))).toBe(true)
@@ -222,7 +225,7 @@ describe("Snapshot", () => {
               })
               yield* snapshot.maintain()
               expect(yield* exists(looseObject(repository, orphan))).toBe(true)
-              yield* Effect.promise(() => fs.writeFile(path.join(repository, "opencode-maintenance"), "0"))
+              yield* Effect.promise(() => fs.writeFile(stamp, "0"))
               yield* snapshot.maintain()
               expect(yield* exists(looseObject(repository, orphan))).toBe(false)
             }).pipe(Effect.provide(snapshotLayer(tmp.path, project)))
