@@ -101,6 +101,51 @@ describe("ToolOutput", () => {
     ),
   )
 
+  it.live("keeps a tool's own truncation framing within twice the limits", () =>
+    withStore(
+      (output) =>
+        Effect.gen(function* () {
+          // A page of two lines plus the tool's own header and continuation notice.
+          const content: Tool.NormalizedResult["content"] = [
+            { type: "text", text: "Read file a.ts, lines 1-2\n1: one\n2: two\n[Continue reading with offset: 3]" },
+          ]
+          const paged = { content, metadata: { truncated: true } }
+          expect(yield* output.truncate(paged)).toBe(paged)
+        }),
+      { maxLines: 2, maxBytes: 1_000 },
+    ),
+  )
+
+  it.live("bounds results that report their own truncation state beyond twice the limits", () =>
+    withStore(
+      (service, fs) =>
+        Effect.gen(function* () {
+          const text = Array.from({ length: 5 }, (_, index) => `match ${index}`).join("\n")
+          const result = yield* service.truncate({
+            content: [{ type: "text", text }],
+            metadata: { truncated: true, matches: 5 },
+          })
+          const outputPath = result.metadata?.outputPath
+          expect(typeof outputPath).toBe("string")
+          if (typeof outputPath !== "string") return
+          expect(yield* fs.readFileString(outputPath)).toBe(text)
+          expect(result.content).toEqual([
+            { type: "text", text: "match 0\nmatch 1" },
+            { type: "text", text: `[showing lines 1-2 of 5; full output saved to ${outputPath}]` },
+          ])
+          expect(result.metadata).toMatchObject({ truncated: true, matches: 5 })
+
+          const whole = yield* service.truncate({
+            content: [{ type: "text", text: "x".repeat(3_000) }],
+            metadata: { truncated: false },
+          })
+          expect(whole.metadata).toMatchObject({ truncated: true })
+          expect(whole.content.at(-1)).toMatchObject({ text: expect.stringContaining("full output saved to") })
+        }),
+      { maxLines: 2, maxBytes: 1_000 },
+    ),
+  )
+
   it.live("marks results that fit without changing their content", () =>
     withStore((output) =>
       Effect.gen(function* () {

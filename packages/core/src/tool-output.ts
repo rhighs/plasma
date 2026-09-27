@@ -63,15 +63,20 @@ const layer = Layer.effect(
     })
 
     const truncate = Effect.fnUntraced(function* (result: Result) {
-      if (result.metadata?.truncated !== undefined) return result
       const content = result.content
       const text = content.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n")
       const limits = state.get()
       const lines = text.split("\n")
       if (text.endsWith("\n")) lines.pop()
       const totalBytes = Buffer.byteLength(text, "utf-8")
-      if (lines.length <= limits.maxLines && totalBytes <= limits.maxBytes)
-        return { ...result, metadata: { ...result.metadata, truncated: false } }
+      // A tool that reports its own truncation state pages or tails its content to these limits itself, then adds
+      // framing such as line numbers and a notice on how to continue, which cutting again would lose. That framing
+      // never doubles the result, so a larger one did not bound itself (a search with a huge limit, a whole file of
+      // short lines) and is cut like any other.
+      const own = result.metadata?.truncated !== undefined
+      const allowance = own ? 2 : 1
+      if (lines.length <= limits.maxLines * allowance && totalBytes <= limits.maxBytes * allowance)
+        return own ? result : { ...result, metadata: { ...result.metadata, truncated: false } }
 
       const kept: string[] = []
       let bytes = 0
