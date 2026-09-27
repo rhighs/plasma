@@ -70,6 +70,24 @@ describe("ToolOutput", () => {
     ),
   )
 
+  it.live("shows the start of a first line longer than the byte limit", () =>
+    withStore(
+      (output) =>
+        Effect.gen(function* () {
+          const result = yield* output.truncate({ content: [{ type: "text", text: `${"😀".repeat(10)}\nsecond` }] })
+          // 10 bytes hold two 4-byte characters; the third is split, so it is left out rather than garbled.
+          expect(result.content).toEqual([
+            { type: "text", text: "😀😀" },
+            {
+              type: "text",
+              text: expect.stringMatching(/^\[showing part of line 1 of 2; full output saved to .+\]$/),
+            },
+          ])
+        }),
+      { maxLines: 100, maxBytes: 10 },
+    ),
+  )
+
   it.live("preserves mixed content ordering", () =>
     withStore(
       (output) =>

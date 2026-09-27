@@ -86,10 +86,15 @@ const layer = Layer.effect(
         kept.push(line)
         bytes += size
       }
+      // A first line longer than the byte limit (minified JSON, a one-line page) is cut rather than dropped, so the
+      // preview is not empty. Streaming decode leaves out a character the byte limit splits.
+      const partial = kept.length === 0 && limits.maxLines > 0
+      if (partial)
+        kept.push(new TextDecoder().decode(Buffer.from(lines[0]).subarray(0, limits.maxBytes), { stream: true }))
       const file = path.join(directory, Identifier.ascending("tool"))
       yield* fs.ensureDir(directory).pipe(Effect.orDie)
       yield* fs.writeFileString(file, text).pipe(Effect.orDie)
-      const shown = kept.length > 0 ? `lines 1-${kept.length}` : "0 lines"
+      const shown = partial ? "part of line 1" : kept.length > 0 ? `lines 1-${kept.length}` : "0 lines"
       const marker = `[showing ${shown} of ${lines.length}; full output saved to ${file}]`
       const bounded: Tool.Content[] = []
       let remaining = kept.join("\n").length
