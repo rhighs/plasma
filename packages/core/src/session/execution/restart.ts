@@ -13,6 +13,11 @@ import { ShellResult } from "../../shell/result.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
 
+// Permission and question waits are process-local and never survive a restart. Shutdown settles them
+// for clients and records the call as aborted ("Interaction cancelled because the location shut down";
+// after a crash, "Tool execution interrupted"), so the resumed turn sees the failed call and asks
+// again under a new request ID. Clients drop the old prompt when they re-fetch pending requests on
+// reconnect.
 const CONTINUE_AFTER_SERVER_RESTART =
   "The server restarted while you were working. Continue from where you left off without repeating completed work."
 
