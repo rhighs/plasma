@@ -80,6 +80,8 @@ import type {
   SessionLogOutput,
   SessionInterruptInput,
   SessionInterruptOutput,
+  SessionRetryInput,
+  SessionRetryOutput,
   SessionBackgroundInput,
   SessionBackgroundOutput,
   SessionMessageGetInput,
@@ -954,6 +956,17 @@ export function make(options: ClientOptions) {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/interrupt`,
             query: { resume: input["resume"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      retry: (input: SessionRetryInput, requestOptions?: RequestOptions) =>
+        request<SessionRetryOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/retry`,
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

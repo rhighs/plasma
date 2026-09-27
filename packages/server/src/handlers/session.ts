@@ -614,6 +614,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.retry",
+        Effect.fn(function* (ctx) {
+          return { retried: yield* session.retry(ctx.params.sessionID) }
+        }),
+      )
+      .handle(
         "session.background",
         Effect.fn(function* (ctx) {
           yield* session.background(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))

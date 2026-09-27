@@ -762,6 +762,26 @@ export const makeSessionGroup = <
         ),
     )
     .add(
+      HttpApiEndpoint.post("session.retry", "/api/session/:sessionID/retry", {
+        params: { sessionID: Session.ID },
+        success: Schema.Struct({
+          retried: Schema.Boolean.annotate({
+            description: "Whether a step waiting out retry backoff in this OpenCode process was released to retry now.",
+          }),
+        }).annotate({ identifier: "SessionRetryResponse" }),
+        error: SessionNotFoundError,
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.retry",
+            summary: "Retry now",
+            description:
+              "Skip the remaining retry backoff of a step waiting to retry a failed model request, so the attempt starts immediately. Returns retried=false when no step is waiting. The retry policy and attempt count are unchanged.",
+          }),
+        ),
+    )
+    .add(
       HttpApiEndpoint.post("session.background", "/api/session/:sessionID/background", {
         params: { sessionID: Session.ID },
         success: HttpApiSchema.NoContent,

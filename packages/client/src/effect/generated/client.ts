@@ -86,6 +86,8 @@ import type {
   SessionLogOutput,
   SessionInterruptInput,
   SessionInterruptOutput,
+  SessionRetryInput,
+  SessionRetryOutput,
   SessionBackgroundInput,
   SessionBackgroundOutput,
   SessionMessageGetInput,
@@ -667,6 +669,11 @@ const EndpointSessionInterrupt = (raw: RawClient["server.session"]) => (input: S
     ),
   )
 
+const EndpointSessionRetry = (raw: RawClient["server.session"]) => (input: SessionRetryInput) =>
+  preserveEffect<SessionRetryOutput>()(
+    raw["session.retry"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointSessionBackground = (raw: RawClient["server.session"]) => (input: SessionBackgroundInput) =>
   preserveEffect<SessionBackgroundOutput>()(
     raw["session.background"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
@@ -780,6 +787,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   generate: EndpointSessionGenerate(raw),
   log: EndpointSessionLog(raw),
   interrupt: EndpointSessionInterrupt(raw),
+  retry: EndpointSessionRetry(raw),
   background: EndpointSessionBackground(raw),
   message: { get: EndpointSessionMessageGet(raw) },
   form: {

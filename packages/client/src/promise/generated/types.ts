@@ -203,6 +203,8 @@ export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: nu
 
 export type SessionInterruptResponse = { interrupted: boolean }
 
+export type SessionRetryResponse = { retried: boolean }
+
 export type FormMetadata = { [x: string]: JsonValue }
 
 export type FormWhen = {
@@ -4507,6 +4509,10 @@ export type SessionInterruptInput = {
 }
 
 export type SessionInterruptOutput = SessionInterruptResponse
+
+export type SessionRetryInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type SessionRetryOutput = SessionRetryResponse
 
 export type SessionBackgroundInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 

@@ -1338,6 +1338,10 @@ export type SessionInterruptOperation<E = never> = (
   input: SessionInterruptInput,
 ) => Effect.Effect<SessionInterruptOutput, E>
 
+export type SessionRetryInput = { readonly sessionID: Session.ID }
+export type SessionRetryOutput = { readonly retried: boolean }
+export type SessionRetryOperation<E = never> = (input: SessionRetryInput) => Effect.Effect<SessionRetryOutput, E>
+
 export type SessionBackgroundInput = { readonly sessionID: Session.ID }
 export type SessionBackgroundOutput = void
 export type SessionBackgroundOperation<E = never> = (
@@ -1444,6 +1448,7 @@ export interface SessionApi<E = never> {
   readonly generate: SessionGenerateOperation<E>
   readonly log: SessionLogOperation<E>
   readonly interrupt: SessionInterruptOperation<E>
+  readonly retry: SessionRetryOperation<E>
   readonly background: SessionBackgroundOperation<E>
   readonly message: { readonly get: SessionMessageGetOperation<E> }
   readonly form: {
