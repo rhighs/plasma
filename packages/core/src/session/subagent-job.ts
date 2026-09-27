@@ -1,24 +1,46 @@
 export * as SubagentJob from "./subagent-job.js"
 
-import { Effect, Scope } from "effect"
+import { DateTime, Effect, Exit, Scope, Stream } from "effect"
+import { Agent } from "../agent.js"
+import { Bus } from "../bus.js"
 import { Job } from "../job.js"
 import { Session } from "../session.js"
+import { SessionEvent } from "./event.js"
+import { SessionMessage } from "./message.js"
+import { SessionSchema } from "./schema.js"
 import { SubagentCompletion } from "./subagent-completion.js"
 
 type Recovery = Extract<Job.Recovery, { kind: "subagent" }>
 
 interface Runner {
-  start: (recovery: Recovery) => Effect.Effect<Job.Info>
+  /** Runs `admit` (the child's prompt admission) and starts or joins the job observing the child. */
+  start: <E = never>(recovery: Recovery, admit?: Effect.Effect<unknown, E>) => Effect.Effect<Job.Info, E>
   background: (recovery: Recovery) => Effect.Effect<void>
   notify: (recovery: Recovery, startedAt: number) => Effect.Effect<void>
+  /**
+   * Reports child busy periods no subagent job observed: turns prompted directly by a user or
+   * plugin, turns woken by the child's own background work, and turns that started while the
+   * observing job was already settling. Fork once per Location.
+   */
+  observe: Effect.Effect<void>
 }
 
-export const make: Effect.Effect<Runner, never, Session.Service | Job.Service | Scope.Scope> = Effect.gen(function* () {
+export const make: Effect.Effect<
+  Runner,
+  never,
+  Session.Service | Job.Service | Agent.Service | Bus.Service | Scope.Scope
+> = Effect.gen(function* () {
   const sessions = yield* Session.Service
   const jobs = yield* Job.Service
+  const agents = yield* Agent.Service
+  const bus = yield* Bus.Service
   const scope = yield* Scope.Scope
   // One observer per job generation, including continuations of the same child.
   const notifications = new Set<string>()
+  // Children whose prompt admission is in flight; the busy period it starts belongs to the job it starts.
+  const launching = new Map<SessionSchema.ID, number>()
+  // Start time of each busy period in flight at this Location, keyed by Session.
+  const busy = new Map<SessionSchema.ID, number>()
 
   const notify = Effect.fn("SubagentJob.notify")(function* (recovery: Recovery, startedAt: number) {
     const key = `${recovery.childSessionID}:${startedAt}`
@@ -33,28 +55,172 @@ export const make: Effect.Effect<Runner, never, Session.Service | Job.Service | 
     )
   })
 
-  return {
-    start: (recovery: Recovery) =>
-      jobs.start({
-        id: recovery.childSessionID,
-        type: "subagent",
-        title: recovery.description,
-        metadata: {},
+  const background = Effect.fn("SubagentJob.background")(function* (recovery: Recovery) {
+    const info = yield* jobs.background(recovery.childSessionID)
+    if (info) yield* notify(recovery, info.started_at)
+  })
+
+  const recent = (sessionID: SessionSchema.ID) => sessions.messages({ sessionID, order: "desc", limit: 20 })
+
+  // Waits until the child is idle and reports its last busy period. `since` marks the first
+  // busy period this job covers; an assistant message older than it is a result already reported.
+  const settled = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, since = 0) {
+    yield* sessions.wait(sessionID)
+    const outcome = (yield* sessions.get(sessionID)).outcome
+    const messages = yield* recent(sessionID)
+    if (outcome === "failed") {
+      const failed = messages.find((message) => message.type === "assistant")
+      return yield* Effect.fail(
+        new Error(failed?.type === "assistant" && failed.error ? failed.error.message : "Subagent failed"),
+      )
+    }
+    const assistant = completed(messages)
+    if (assistant === undefined || DateTime.toEpochMillis(assistant.time.created) < since)
+      return SubagentCompletion.NO_NEW_RESULT
+    return SubagentCompletion.text(assistant)
+  })
+
+  const start = <E = never>(recovery: Recovery, admit: Effect.Effect<unknown, E> = Effect.void) =>
+    Effect.gen(function* () {
+      const sessionID = recovery.childSessionID
+      launching.set(sessionID, (launching.get(sessionID) ?? 0) + 1)
+      return yield* admit.pipe(
+        Effect.andThen(
+          jobs.start({
+            id: sessionID,
+            type: "subagent",
+            title: recovery.description,
+            metadata: {},
+            recovery,
+            run: Effect.gen(function* () {
+              const exit = yield* Effect.exit(sessions.resume(sessionID))
+              // A doorbell rung while the joined execution settled (a continuation admitted in
+              // that window, or the child's own background work) starts a successor before
+              // `resume` returns. Follow it so the result covers the admitted work.
+              if ((yield* sessions.active).has(sessionID)) return yield* settled(sessionID)
+              if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
+              return SubagentCompletion.text(completed(yield* recent(sessionID)))
+            }),
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            const count = launching.get(sessionID) ?? 0
+            if (count <= 1) launching.delete(sessionID)
+            else launching.set(sessionID, count - 1)
+          }),
+        ),
+      )
+    })
+
+  const recoveryOf = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+    const session = yield* sessions.get(sessionID).pipe(Effect.option)
+    if (session._tag === "None" || session.value.parentID === undefined) return undefined
+    const agent = session.value.agent === undefined ? undefined : yield* agents.resolve(session.value.agent)
+    return {
+      kind: "subagent" as const,
+      parentSessionID: session.value.parentID,
+      childSessionID: sessionID,
+      agent: agent?.name ?? session.value.agent ?? "subagent",
+      description: session.value.title ?? "subagent",
+    }
+  })
+
+  // A busy period that starts while no job observes the child gets its own background job, so
+  // its outcome is durably reported like any background subagent, including across restarts.
+  const adopt = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, since: number) {
+    if (launching.has(sessionID) || (yield* jobs.get(sessionID))?.status === "running") return
+    const recovery = yield* recoveryOf(sessionID)
+    if (recovery === undefined) return
+    const notificationID = SessionMessage.ID.create()
+    const info = yield* jobs.start({
+      id: sessionID,
+      type: "subagent",
+      title: recovery.description,
+      metadata: {},
+      recovery,
+      notificationID,
+      run: settled(sessionID, since),
+    })
+    // Another start won the race; its owner observes and reports this busy period.
+    if (info.notificationID !== notificationID) return
+    yield* background(recovery)
+  })
+
+  // Backstop for a busy period that started while the previous job was already settling: that job
+  // skipped adoption by still running, then completed before the busy period ended.
+  const report = Effect.fnUntraced(function* (
+    event:
+      | typeof SessionEvent.Execution.Succeeded.Type
+      | typeof SessionEvent.Execution.Failed.Type
+      | typeof SessionEvent.Execution.Interrupted.Type,
+    since: number,
+  ) {
+    const sessionID = event.data.sessionID
+    const job = yield* jobs.get(sessionID)
+    if (job !== undefined && covers(job, since, event.created)) return
+    const recovery = yield* recoveryOf(sessionID)
+    if (recovery === undefined) return
+    if (event.type === SessionEvent.Execution.Failed.type)
+      return yield* SubagentCompletion.deliver(sessions, jobs, {
+        status: "error",
+        error: event.data.error.message,
         recovery,
-        run: Effect.gen(function* () {
-          yield* sessions.resume(recovery.childSessionID)
-          const messages = yield* sessions.messages({ sessionID: recovery.childSessionID, order: "desc", limit: 20 })
-          const assistant = messages.find(
-            (message) =>
-              message.type === "assistant" && message.time.completed !== undefined && message.error === undefined,
-          )
-          return SubagentCompletion.text(assistant)
-        }),
+      })
+    if (event.type === SessionEvent.Execution.Interrupted.type)
+      return yield* SubagentCompletion.deliver(sessions, jobs, { status: "cancelled", recovery })
+    const assistant = completed(yield* recent(sessionID))
+    if (assistant === undefined || DateTime.toEpochMillis(assistant.time.created) < since) return
+    yield* SubagentCompletion.deliver(sessions, jobs, {
+      status: "completed",
+      output: SubagentCompletion.text(assistant),
+      recovery,
+    })
+  })
+
+  const observe = bus
+    .subscribe([
+      SessionEvent.Execution.Started,
+      SessionEvent.Execution.Succeeded,
+      SessionEvent.Execution.Failed,
+      SessionEvent.Execution.Interrupted,
+    ])
+    .pipe(
+      Stream.runForEach((event) => {
+        const sessionID = event.data.sessionID
+        if (event.type === SessionEvent.Execution.Started.type) {
+          busy.set(sessionID, event.created)
+          return adopt(sessionID, event.created).pipe(Effect.catchCause((cause) => logFailure(sessionID, cause)))
+        }
+        const since = busy.get(sessionID) ?? 0
+        busy.delete(sessionID)
+        // Shutdown keeps the execution claim; restart recovery owns what happens next.
+        if (event.type === SessionEvent.Execution.Interrupted.type && event.data.reason === "shutdown")
+          return Effect.void
+        return report(event, since).pipe(Effect.catchCause((cause) => logFailure(sessionID, cause)))
       }),
-    background: Effect.fn("SubagentJob.background")(function* (recovery: Recovery) {
-      const info = yield* jobs.background(recovery.childSessionID)
-      if (info) yield* notify(recovery, info.started_at)
-    }),
-    notify,
-  }
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.asVoid,
+    )
+
+  return { start, background, notify, observe }
 })
+
+function completed(messages: readonly SessionMessage.Info[]) {
+  return messages.find(
+    (message): message is SessionMessage.Assistant =>
+      message.type === "assistant" && message.time.completed !== undefined && message.error === undefined,
+  )
+}
+
+// Jobs settle only after the busy period they observe has ended, so a job covers a busy period
+// that ended no later than it completed. A job cancelled while the busy period ran abandoned it
+// deliberately, and its own outcome already told the parent.
+function covers(job: Job.Info, since: number, ended: number) {
+  if (job.status === "running") return true
+  const completed = job.completed_at ?? 0
+  return job.status === "cancelled" ? completed >= since : completed >= ended
+}
+
+const logFailure = (sessionID: SessionSchema.ID, cause: unknown) =>
+  Effect.logError("Failed to observe subagent busy period", cause).pipe(Effect.annotateLogs({ sessionID }))

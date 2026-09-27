@@ -7,6 +7,9 @@ import type { SessionMessage } from "./message.js"
 
 export const NO_TEXT = "Subagent completed without a text response."
 
+/** Completed output of a busy period that produced nothing the parent has not already seen. */
+export const NO_NEW_RESULT = ""
+
 export function text(message: SessionMessage.Info | undefined) {
   if (message?.type !== "assistant") return NO_TEXT
   return (
@@ -33,13 +36,17 @@ export const deliver = Effect.fnUntraced(function* (
       : input.status === "error"
         ? (input.error ?? "Subagent failed")
         : "Subagent cancelled"
-  yield* sessions.synthetic({
-    ...(input.notificationID ? { id: input.notificationID } : {}),
-    sessionID: recovery.parentSessionID,
-    ...(input.resume === false ? { resume: false } : {}),
-    description: recovery.description,
-    text: `<subagent sessionID="${recovery.childSessionID}" state="${input.status}" description="${recovery.description}">\n${text}\n</subagent>`,
-    metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },
-  })
+  if (input.status !== "completed" || input.output !== NO_NEW_RESULT)
+    yield* sessions
+      .synthetic({
+        ...(input.notificationID ? { id: input.notificationID } : {}),
+        sessionID: recovery.parentSessionID,
+        ...(input.resume === false ? { resume: false } : {}),
+        description: recovery.description,
+        text: `<subagent sessionID="${recovery.childSessionID}" state="${input.status}" description="${recovery.description}">\n${text}\n</subagent>`,
+        metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },
+      })
+      // A deleted parent has nobody left to notify; the durable marker must still be released.
+      .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
   if (input.notificationID) yield* jobs.completeBackground(input.notificationID)
 })
