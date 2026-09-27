@@ -13,8 +13,10 @@ import { Duration, Effect, Layer, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
-const it = testEffect(Layer.merge(PluginTestLayer, Config.testLayer()))
 const decode = Schema.decodeUnknownSync(Info)
+const declared = new Document({ type: "document", info: decode({ providers: { lmstudio: {} } }) })
+const it = testEffect(Layer.merge(PluginTestLayer, Config.testLayer([declared])))
+const undeclared = testEffect(Layer.merge(PluginTestLayer, Config.testLayer()))
 
 const addPlugin = Effect.fn(function* (origin: string, interval: Duration.Input = "1 hour") {
   const plugin = yield* Plugin.Service
@@ -339,6 +341,29 @@ describe("LMStudioPlugin", () => {
           expect(yield* modelState.get(providerID, Model.ID.make("static-model"))).toBeUndefined()
           expect(yield* integrations.get(Integration.ID.make("lmstudio"))).toBeDefined()
           expect((yield* providers.get(providerID))?.integrationID).toBe(Integration.ID.make("lmstudio"))
+        }),
+      ({ server }) => Effect.promise(() => server.stop(true)),
+    ),
+  )
+
+  undeclared.live("does not probe the local server unless config names the provider", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const hits = { count: 0 }
+        const server = Bun.serve({
+          port: 0,
+          fetch: () => {
+            hits.count++
+            return new Response("not found", { status: 404 })
+          },
+        })
+        return { server, hits }
+      }),
+      ({ server, hits }) =>
+        Effect.gen(function* () {
+          yield* addPlugin(server.url.origin, "5 millis")
+          yield* Effect.promise(() => Bun.sleep(100))
+          expect(hits.count).toBe(0)
         }),
       ({ server }) => Effect.promise(() => server.stop(true)),
     ),

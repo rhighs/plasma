@@ -155,7 +155,11 @@ function configured(entries: readonly Entry[], origin: string) {
     typeof settings?.baseURL === "string" ? settings.baseURL : `${origin.replace(/\/+$/, "")}/v1`
   ).replace(/\/+$/, "")
   const apiKey = typeof settings?.apiKey === "string" ? settings.apiKey : undefined
-  if (!URL.canParse(baseURL)) return { baseURL, apiKey }
+  // Probe the local server only when config names this provider, not every localhost port on every machine.
+  const declared = entries.some(
+    (entry) => entry.type === "document" && entry.info.providers?.[providerID] !== undefined,
+  )
+  if (!declared || !URL.canParse(baseURL)) return { baseURL, apiKey }
   const url = new URL(baseURL)
   if (url.protocol !== "http:" && url.protocol !== "https:") return { baseURL, apiKey }
   const prefix = url.pathname.endsWith("/v1") ? url.pathname.slice(0, -3) : url.pathname.replace(/\/+$/, "")
