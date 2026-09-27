@@ -324,6 +324,45 @@ test("updates authoritative cached project metadata from live events", async () 
   }
 })
 
+test("replaces cached session metadata from live events", async () => {
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const cached = { ...session(0), metadata: { goal: { text: "Ship it", status: "active" }, theme: "dark" } }
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async () => Response.json({ data: cached }),
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+
+  try {
+    await setup.data.session.sync(cached.id)
+    const event: OpenCodeEvent = {
+      id: "evt_metadata",
+      created: 1,
+      type: "session.metadata.updated",
+      durable: { aggregateID: cached.id, seq: 1, version: 1 },
+      data: { sessionID: cached.id, metadata: { goal: { text: "Ship it", status: "paused" } } },
+    }
+    listeners.forEach((listener) => listener({ name: event.type, details: event }))
+
+    expect(setup.data.session.get(cached.id)?.metadata).toEqual({ goal: { text: "Ship it", status: "paused" } })
+  } finally {
+    setup.dispose()
+  }
+})
+
 test("adopts cached directory-project sessions when their repository is resolved", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const refreshed: SessionInfo = {
