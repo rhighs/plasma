@@ -1,17 +1,20 @@
 import { expect, spyOn, test } from "bun:test"
 import { InputRenderable, TextareaRenderable } from "@opentui/core"
-import { createTestRenderer } from "@opentui/core/testing"
+import { createTerminalCapabilities, createTestRenderer } from "@opentui/core/testing"
 import { Effect, FileSystem } from "effect"
 import { Global } from "@opencode/util/global"
 import { createEventStream, createFetch, directory, json } from "./fixture/tui-client"
 import { tmpdir } from "./fixture/fixture"
 
-test.each(["success", "failure", "home"])("Copy session ID from Ctrl+P (%s)", async (mode) => {
+test.each(["success", "unconfirmed", "failure", "home"])("Copy session ID from Ctrl+P (%s)", async (mode) => {
   await using state = await tmpdir()
   const setup = await createTestRenderer({ width: 100, height: 30, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
-  Object.defineProperty(setup.renderer, "capabilities", { get: () => null })
-  const copy = spyOn(setup.renderer, "copyToClipboardOSC52").mockReturnValue(mode === "success")
+  // Remote, so only OSC 52 is attempted; only a terminal that reported OSC 52 support confirms the copy.
+  const capabilities =
+    mode === "success" ? createTerminalCapabilities({ remote: true, osc52_support: "supported" }) : null
+  Object.defineProperty(setup.renderer, "capabilities", { get: () => capabilities })
+  const copy = spyOn(setup.renderer, "copyToClipboardOSC52").mockReturnValue(mode !== "failure")
   const sessionID = "ses_copy_id"
   const events = createEventStream()
   const calls = createFetch((url) => {
@@ -58,9 +61,13 @@ test.each(["success", "failure", "home"])("Copy session ID from Ctrl+P (%s)", as
     }
     await setup.waitForFrame((frame) => /Copy session ID\s+Session/.test(frame))
     setup.mockInput.pressEnter()
-    const frame = await setup.waitForFrame((frame) =>
-      frame.includes(mode === "success" ? "Session ID copied to clipboard!" : "Failed to copy session ID"),
-    )
+    const expected = {
+      success: "Session ID copied to clipboard!",
+      unconfirmed: "Copy not confirmed",
+      failure: "Failed to copy session ID",
+    }[mode]
+    const frame = await setup.waitForFrame((frame) => !!expected && frame.includes(expected))
+    if (mode === "unconfirmed") expect(frame).not.toContain("Session ID copied to clipboard!")
     expect(copy).toHaveBeenCalledTimes(1)
     expect(copy.mock.calls[0]?.[0]).toBe(sessionID)
     expect(frame).not.toContain("Copy session ID")
