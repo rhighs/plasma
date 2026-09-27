@@ -249,6 +249,43 @@ describe("LocationServiceMap", () => {
     )
   }
 
+  testEffect(Layer.empty).live("finalizes a graph reloaded while borrowed once its last borrower releases", () =>
+    Effect.gen(function* () {
+      const builds = { started: 0 }
+      const finalized: number[] = []
+      const layer = AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node]), [
+        Global.node.replace(tempGlobalLayer),
+        offlineModels,
+        LocationWatcher.node.replace(
+          LocationWatcher.node.mapLayer((layer) =>
+            layer.pipe(
+              Layer.tap(() =>
+                Effect.gen(function* () {
+                  const build = ++builds.started
+                  yield* Effect.addFinalizer(() => Effect.sync(() => finalized.push(build)))
+                }),
+              ),
+            ),
+          ),
+        ),
+      ])
+      yield* Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const ref = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+        const locations = yield* LocationServiceMap.Service
+        // A running step or in-flight request keeps borrowing the first graph across the reload.
+        const borrower = yield* Scope.make()
+        const first = yield* locations.contextEffect(ref).pipe(Scope.provide(borrower))
+        yield* LocationServiceMap.reload()
+        expect(yield* locations.contextEffect(ref).pipe(Effect.scoped)).not.toBe(first)
+        expect(finalized).toEqual([])
+        yield* Scope.close(borrower, Exit.void)
+        expect(finalized).toEqual([1])
+      }).pipe(Effect.scoped, Effect.provide(layer))
+      expect(finalized).toEqual([1, 2])
+    }),
+  )
+
   itWithActivity.effect("does not refresh lifetime from inferred Session routing", () =>
     Effect.gen(function* () {
       const locations = yield* LocationServiceMap.Service
