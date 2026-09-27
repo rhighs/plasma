@@ -12588,6 +12588,10 @@
             "type": "integer",
             "exclusiveMinimum": 0
           },
+          "timeout": {
+            "type": "integer",
+            "minimum": 0
+          },
           "permissions": {
             "$ref": "#/components/schemas/Permission.Ruleset"
           }
@@ -12724,6 +12728,10 @@
           "steps": {
             "type": "integer",
             "exclusiveMinimum": 0
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 0
           },
           "disabled": {
             "type": "boolean"
@@ -12887,6 +12895,93 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "model_tiers": {
+            "type": "object",
+            "properties": {
+              "fast": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "providerID": {
+                        "type": "string",
+                        "pattern": "^[^/#]+$"
+                      },
+                      "model": {
+                        "type": "string",
+                        "pattern": "^[^#]+$"
+                      },
+                      "variant": {
+                        "type": "string",
+                        "pattern": "^[^#]+$"
+                      }
+                    },
+                    "required": ["providerID", "model"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "standard": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "providerID": {
+                        "type": "string",
+                        "pattern": "^[^/#]+$"
+                      },
+                      "model": {
+                        "type": "string",
+                        "pattern": "^[^#]+$"
+                      },
+                      "variant": {
+                        "type": "string",
+                        "pattern": "^[^#]+$"
+                      }
+                    },
+                    "required": ["providerID", "model"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "strong": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "providerID": {
+                        "type": "string",
+                        "pattern": "^[^/#]+$"
+                      },
+                      "model": {
+                        "type": "string",
+                        "pattern": "^[^#]+$"
+                      },
+                      "variant": {
+                        "type": "string",
+                        "pattern": "^[^#]+$"
+                      }
+                    },
+                    "required": ["providerID", "model"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
           },
           "default_agent": {
             "type": "string"
@@ -13161,6 +13256,10 @@
                 "type": "boolean"
               },
               "subagent_depth": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "subagent_timeout": {
                 "type": "integer",
                 "minimum": 0
               },
@@ -15326,6 +15425,10 @@
           },
           "integrationID": {
             "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "project"]
           }
         },
         "required": ["name", "status"],
@@ -15387,6 +15490,13 @@
           "status": {
             "type": "string",
             "enum": ["pending"]
+          },
+          "attempt": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "error": {
+            "type": "string"
           }
         },
         "required": ["status"],
@@ -18634,6 +18744,9 @@
           },
           "exit": {
             "type": "number"
+          },
+          "signal": {
+            "type": "string"
           },
           "metadata": {
             "type": "object"
