@@ -3,6 +3,7 @@ import fs from "fs/promises"
 import path from "path"
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schedule, Stream } from "effect"
 import { Bus } from "@opencode/core/bus"
+import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
@@ -10,6 +11,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionRunCoordinator } from "@opencode/core/session/run-coordinator"
 import { Shell } from "@opencode/core/shell"
 import { ToolOutput } from "@opencode/core/tool-output"
@@ -58,11 +60,14 @@ const executionLayer = Layer.effect(
 )
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Bus.node, Session.node, SessionExecution.node, LocationServiceMap.node]), [
-    Bus.node.replace(Bus.configured({ persist: true })),
-    SessionExecution.node.replace(executionLayer.pipe(Layer.provide(controlLayer))),
-    offlineModels,
-  ]).pipe(Layer.provideMerge(controlLayer)),
+  AppNodeBuilder.build(
+    LayerNode.group([Database.node, Bus.node, Session.node, SessionExecution.node, LocationServiceMap.node]),
+    [
+      Bus.node.replace(Bus.configured({ persist: true })),
+      SessionExecution.node.replace(executionLayer.pipe(Layer.provide(controlLayer))),
+      offlineModels,
+    ],
+  ).pipe(Layer.provideMerge(controlLayer)),
 )
 
 const setup = Effect.gen(function* () {
@@ -336,6 +341,27 @@ describe("Session.shell", () => {
       }),
     )
   }
+
+  it.live("commits a staged revert before recording the shell", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      const boundary = yield* fixture.session.prompt({ sessionID: fixture.created.id, text: "Undone", resume: false })
+      yield* SessionInbox.promote(database.db, bus, fixture.created.id, "steer")
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID: fixture.created.id,
+        revert: { messageID: boundary.id, files: [] },
+      })
+
+      yield* fixture.session.shell({ sessionID: fixture.created.id, command: "echo after-undo" })
+
+      expect((yield* fixture.session.get(fixture.created.id)).revert).toBeUndefined()
+      expect(yield* fixture.session.messages({ sessionID: fixture.created.id })).toMatchObject([
+        { type: "shell", command: "echo after-undo" },
+      ])
+    }),
+  )
 
   it.live("admits a spawn failure without waking the model before failing the caller", () =>
     Effect.gen(function* () {

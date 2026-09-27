@@ -1212,6 +1212,59 @@ describe("SessionRunnerLLM", () => {
     expect(yield* s.messages).toMatchObject([{ id: message.id, type: "user", text: "Run automatically" }])
   })
 
+  scenario("parks resumed and woken execution while a revert is staged", function* (s) {
+    yield* s.llm.push(TestLLM.text("First answer", "text-first"))
+    const first = yield* s.runPrompt("First question")
+    yield* s.session.revert.stage({ sessionID, messageID: first.id, files: false })
+    yield* s.llm.push(TestLLM.text("Must not run", "text-parked"))
+
+    yield* s.resume
+    yield* s.sessionInbox.admit({
+      id: SessionMessage.ID.create(),
+      sessionID,
+      item: { type: "user", payload: { text: "Steered behind the revert" }, delivery: "steer" },
+    })
+    const execution = yield* SessionExecution.Service
+    yield* execution.wake(sessionID)
+    yield* s.session.wait(sessionID)
+
+    expect(s.requests).toHaveLength(1)
+    expect((yield* s.messages).filter((message) => message.type === "assistant")).toHaveLength(1)
+    expect(yield* s.inbox).toMatchObject([{ type: "user", payload: { text: "Steered behind the revert" } }])
+  })
+
+  scenario("parks a drain woken while a revert is being staged", function* (s) {
+    yield* s.llm.push(TestLLM.text("First answer", "text-first"))
+    const first = yield* s.runPrompt("First question")
+    yield* s.llm.push(TestLLM.text("Must not run", "text-parked"))
+    const held = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    // Hold the Session's inbox lock the way staging does while its restore runs.
+    const staging = yield* SessionInbox.serialized(
+      sessionID,
+      Deferred.succeed(held, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.andThen(s.bus.publish(SessionEvent.RevertEvent.Staged, { sessionID, revert: { messageID: first.id } })),
+      ),
+    ).pipe(Effect.forkChild)
+    yield* Deferred.await(held)
+    yield* s.sessionInbox.admit({
+      id: SessionMessage.ID.create(),
+      sessionID,
+      item: { type: "user", payload: { text: "Woken during staging" }, delivery: "steer" },
+    })
+    const execution = yield* SessionExecution.Service
+    yield* execution.wake(sessionID)
+    expect(yield* execution.isActive(sessionID)).toBe(true)
+
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(staging)
+    yield* s.session.wait(sessionID)
+
+    expect(s.requests).toHaveLength(1)
+    expect(yield* s.inbox).toMatchObject([{ type: "user", payload: { text: "Woken during staging" } }])
+  })
+
   scenario("runs a follow-up when synthetic input arrives during an active continuation", function* (s) {
     const secondStarted = yield* Deferred.make<void>()
     const releaseSecond = yield* Deferred.make<void>()

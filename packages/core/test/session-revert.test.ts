@@ -2,7 +2,7 @@ import { $ } from "bun"
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
@@ -118,4 +118,89 @@ describe("Session.revert files", () => {
     // Real Location/plugin startup and Git snapshots can exceed five seconds under CI load.
     { timeout: 15_000 },
   )
+
+  it.live(
+    "serializes an undo issued while another undo is restoring files",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const directory = path.join(tmp.path, "project")
+        // Enough files that the first restore is still running when the second undo arrives.
+        const files = Array.from({ length: 120 }, (_, index) => `file-${index}.txt`)
+        yield* Effect.promise(async () => {
+          await fs.mkdir(directory)
+          await Promise.all(files.map((file) => Bun.write(path.join(directory, file), "before\n")))
+          await $`git init -q`.cwd(directory).quiet()
+          await $`git -c core.fsmonitor=false add .`.cwd(directory).quiet()
+        })
+
+        const session = yield* Session.Service
+        const database = yield* Database.Service
+        const bus = yield* Bus.Service
+        const created = yield* session.create({ location: { directory: AbsolutePath.make(directory) } })
+        const prompt = yield* session.prompt({ sessionID: created.id, text: "Edit every file", resume: false })
+        yield* SessionInbox.promote(database.db, bus, created.id, "steer")
+
+        yield* Effect.gen(function* () {
+          const plugins = yield* Plugin.Service
+          yield* plugins.awaitActivation
+          yield* recordStep(created.id, () =>
+            Promise.all(files.map((file) => Bun.write(path.join(directory, file), "after\n"))),
+          )
+          const read = (file: string) => Effect.promise(() => Bun.file(path.join(directory, file)).text())
+
+          const first = yield* session.revert
+            .stage({ sessionID: created.id, messageID: prompt.id })
+            .pipe(Effect.forkChild({ startImmediately: true }))
+          yield* Effect.promise(async () => {
+            while (
+              !(await Promise.all(files.map((file) => Bun.file(path.join(directory, file)).text()))).includes(
+                "before\n",
+              )
+            )
+              await Bun.sleep(2)
+          })
+          const second = yield* session.revert.stage({ sessionID: created.id, messageID: prompt.id })
+          yield* Fiber.join(first)
+
+          expect(second.files).toHaveLength(files.length)
+          expect((yield* session.get(created.id)).revert?.files).toHaveLength(files.length)
+          expect(yield* read(files[0])).toBe("before\n")
+
+          yield* session.revert.clear(created.id)
+          expect(yield* Effect.forEach(files, read)).toEqual(files.map(() => "after\n"))
+        }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
+      }),
+    { timeout: 30_000 },
+  )
+})
+
+/** Records one assistant step whose checkpoint captures the worktree before and after `change`. */
+const recordStep = Effect.fnUntraced(function* (sessionID: Session.ID, change: () => Promise<unknown>) {
+  const bus = yield* Bus.Service
+  const snapshot = yield* Snapshot.Service
+  const before = yield* snapshot.capture()
+  if (!before) throw new Error("Initial snapshot missing")
+  const assistantMessageID = SessionMessage.ID.create()
+  yield* bus.publish(SessionEvent.Step.Started, {
+    sessionID,
+    assistantMessageID,
+    agent: Agent.defaultID,
+    model: { id: Model.ID.make("test-model"), providerID: Provider.ID.make("test-provider") },
+    snapshot: before,
+    started: 0,
+  })
+  yield* Effect.promise(change)
+  const after = yield* snapshot.capture()
+  if (!after) throw new Error("Final snapshot missing")
+  yield* bus.publish(SessionEvent.Step.Ended, {
+    sessionID,
+    assistantMessageID,
+    finish: "stop",
+    cost: Money.USD.zero,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    snapshot: after,
+    files: yield* snapshot.files({ from: before, to: after }),
+  })
+  return assistantMessageID
 })

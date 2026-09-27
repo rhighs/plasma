@@ -137,6 +137,29 @@ describe("Session.skill", () => {
     }),
   )
 
+  it.effect("commits a staged revert before activating a skill", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const session = yield* sessions.create({ location })
+      const boundary = SessionMessage.ID.make("msg_skill_revert_boundary")
+      yield* sessions.prompt({ id: boundary, sessionID: session.id, text: "Undone prompt", resume: false })
+      yield* SessionInbox.promote(database.db, bus, session.id, "steer")
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID: session.id,
+        revert: { messageID: boundary, files: [] },
+      })
+
+      yield* sessions.skill({ sessionID: session.id, skill: info.id, resume: false })
+
+      expect((yield* sessions.get(session.id)).revert).toBeUndefined()
+      expect(yield* sessions.messages({ sessionID: session.id })).toEqual([
+        expect.objectContaining({ type: "skill", skill: "effect" }),
+      ])
+    }),
+  )
+
   it.effect("publishes raw standalone content under the caller-supplied ID without inbox admission", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service

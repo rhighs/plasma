@@ -80,6 +80,9 @@ const layer = Layer.effect(
               const pending = yield* SessionInbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
+                  // A staged revert parks execution until a commit or clear settles its boundary. Staging holds
+                  // this lock, so a drain woken concurrently observes the revert here instead of racing it.
+                  if ((yield* store.get(sessionID))?.revert) return "parked" as const
                   const next = yield* SessionInbox.nextPromotable(
                     db,
                     sessionID,
@@ -103,6 +106,7 @@ const layer = Layer.effect(
                   return next
                 }),
               )
+              if (pending === "parked") return DrainResult.Complete()
               if (!continuing && pending?.delivery !== "steer") {
                 entering = true
                 step = 1
