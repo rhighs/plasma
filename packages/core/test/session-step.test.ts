@@ -21,7 +21,8 @@ import { ToolOutput } from "@opencode/core/tool-output"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
-import { Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -158,3 +159,58 @@ for (const fixture of [
     }),
   )
 }
+
+it.effect("fails a stalled model stream with a retryable transport error instead of hanging", () =>
+  Effect.gen(function* () {
+    const db = (yield* Database.Service).db
+    const llm = yield* TestLLM.Test
+    const sessionID = Session.ID.create()
+    const steps = yield* SessionStep.make.pipe(
+      Effect.provide(
+        Layer.mock(Snapshot.Service)({
+          capture: () => Effect.succeed(Snapshot.ID.make("snap")),
+          files: () => Effect.succeed([]),
+        }),
+      ),
+    )
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+      .run()
+    yield* db
+      .insert(SessionTable)
+      .values({ id: sessionID, project_id: Project.ID.global, slug: "stall", directory: "/project", version: "test" })
+      .run()
+    const model = SessionRunnerModel.resolved(
+      LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+      {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        limit: { context: 100_000, output: 1_000 },
+        cost: [],
+      },
+    )
+    yield* llm.push(TestLLM.hangAfter())
+    const fiber = yield* steps
+      .attempt({
+        isLocationClosed: () => false,
+        sessionID,
+        assistantMessageID: SessionMessage.ID.create(),
+        agent: Agent.defaultID,
+        model,
+        prepared: {
+          retry: () => Effect.void,
+          request: LLM.request({ model: model.model, prompt: "hello" }),
+          options: {},
+          executeTool: () => Effect.succeed({ content: [] }),
+        },
+        retry: () => Effect.succeed({ retry: false }),
+        recoverContinuation: false,
+        recoverOverflow: Effect.succeed(false),
+      })
+      .pipe(Effect.exit, Effect.forkChild)
+    yield* TestClock.adjust("11 minutes")
+    const result = yield* Fiber.join(fiber)
+    expect(Exit.isFailure(result)).toBe(true)
+    expect(String(Exit.isFailure(result) ? Cause.pretty(result.cause) : "")).toContain("produced no data")
+  }),
+)

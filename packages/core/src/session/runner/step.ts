@@ -5,6 +5,7 @@ import {
   InvalidProviderOutputError,
   LLMClient,
   LLMEvent,
+  TransportError,
   isContextOverflowFailure,
   type ProviderErrorEvent,
   type ToolCall,
@@ -61,6 +62,8 @@ interface Input {
 const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupted" } as const
 const STEP_INTERRUPTED = { type: "aborted", message: "Step interrupted" } as const
 const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not return a tool result" } as const
+// Silence longer than this between model stream events is treated as a dead transport.
+const streamIdleTimeout = Number(process.env.OPENCODE_STREAM_IDLE_TIMEOUT_MS) || 600_000
 
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */
 export const make = Effect.gen(function* () {
@@ -102,6 +105,21 @@ export const make = Effect.gen(function* () {
     let overflowFailure: ProviderErrorEvent | undefined
     // Read to the end, not just the finish event, so the next request can reuse this response.
     const providerStream = llm.stream(input.prepared.request, input.prepared.options).pipe(
+      // A dead connection must fail the step (retryable) instead of leaving the session running forever.
+      Stream.timeoutOrElse({
+        duration: streamIdleTimeout,
+        orElse: () =>
+          Stream.fail(
+            new AIError({
+              reason: new TransportError({
+                message: `Model stream produced no data for ${streamIdleTimeout / 1000}s`,
+                transport: "http",
+                operation: "read",
+                phase: "receive",
+              }),
+            }),
+          ),
+      }),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           if (overflowFailure || publisher.hasProviderError()) return
