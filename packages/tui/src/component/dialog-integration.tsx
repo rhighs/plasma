@@ -13,7 +13,7 @@ import type {
 } from "@opencode/client"
 import { openUrl } from "@opencode/util/open"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
-import { useClipboard } from "../context/clipboard"
+import { copyNotice, useClipboard } from "../context/clipboard"
 import { useData } from "../context/data"
 import { useClient } from "../context/client"
 import { Keymap } from "../context/keymap"
@@ -606,7 +606,7 @@ function OAuthAuto(props: {
           const value = props.attempt.instructions.match(/[A-Z0-9]{4}-[A-Z0-9]{4,5}/)?.[0] ?? props.attempt.url
           clipboard
             .write(value)
-            .then(() => toast.show({ message: "Copied to clipboard", variant: "info" }))
+            .then((result) => toast.show(copyNotice(result, { message: "Copied to clipboard", variant: "info" })))
             .catch(toast.error)
         },
       },

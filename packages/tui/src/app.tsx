@@ -4,7 +4,7 @@ import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
 import { OpenCode, type SessionInfo } from "@opencode/client"
 import { Global } from "@opencode/util/global"
-import { ClipboardProvider, useClipboard } from "./context/clipboard"
+import { ClipboardProvider, copyNotice, useClipboard } from "./context/clipboard"
 import { LogProvider, useLog, type LogSink } from "./context/log"
 import { ExitProvider, useExit } from "./context/exit"
 import { EpilogueProvider } from "./context/epilogue"
@@ -569,7 +569,7 @@ function App() {
 
     await clipboard
       .write(text)
-      .then(() => toast.show({ message: "Copied to clipboard", variant: "info" }))
+      .then((result) => toast.show(copyNotice(result, { message: "Copied to clipboard", variant: "info" })))
       .catch(toast.error)
 
     renderer.clearSelection()

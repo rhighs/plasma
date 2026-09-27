@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { SelectionBehavior } from "@opentui/core"
-import type { ClipboardService } from "../../src/context/clipboard"
+import { unconfirmedCopy, type ClipboardService, type ClipboardWrite } from "../../src/context/clipboard"
 import { Selection, copy, copyOnSelectRelease } from "../../src/util/selection"
 
 function renderer() {
@@ -22,6 +22,7 @@ function setup(text: string, isStart: boolean, behavior: SelectionBehavior = "ce
     read: async () => undefined,
     write: async (value) => {
       writes.push(value)
+      return "copied"
     },
   }
   const renderer = {
@@ -54,7 +55,9 @@ test("copy writes selected text without clearing the highlight", () => {
       async read() {
         return undefined
       },
-      async write() {},
+      async write() {
+        return "copied"
+      },
     },
   )
   expect(copied).toBe(true)
@@ -69,6 +72,7 @@ test("copy-on-select ignores a later non-drag release", () => {
     },
     async write(value: string) {
       writes.push(value)
+      return "copied" as const
     },
   }
   const toast = { show: () => {}, error: () => {} }
@@ -112,4 +116,21 @@ test("copies a non-empty dragged selection without clearing its highlight", asyn
   await Promise.resolve()
   expect(value.clears()).toBe(0)
   expect(value.writes).toEqual(["selected"])
+})
+
+test("copy reports success only when the clipboard confirmed delivery", async () => {
+  const shown: { title?: string; message: string; variant: string }[] = []
+  const toast = { show: (input: (typeof shown)[number]) => void shown.push(input), error: () => {} }
+  const clipboard = (result: ClipboardWrite): ClipboardService => ({
+    read: async () => undefined,
+    write: async () => result,
+  })
+
+  expect(copy(renderer(), toast, clipboard("copied"))).toBeTrue()
+  expect(copy(renderer(), toast, clipboard("unconfirmed"))).toBeTrue()
+  await Bun.sleep(0)
+
+  expect(shown).toEqual([{ message: "Copied to clipboard", variant: "info" }, unconfirmedCopy])
+  expect(unconfirmedCopy.variant).toBe("warning")
+  expect(unconfirmedCopy.message).toContain("set-clipboard on")
 })

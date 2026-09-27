@@ -151,8 +151,8 @@ Upstream issues mined from anomalyco/opencode for this fork (base `c0d49f1`). Ea
 
 | Issue | Severity | Applies to v2 | Reproduced / verified | Existing PR/fix | Approach | Status |
 |---|---|---|---|---|---|---|
-| [#4283](https://github.com/anomalyco/opencode/issues/4283) Copy To Clipboard is not working | high | partially | code-read | PR #51657 (open (base: dev)); PR #41924 (closed (dev)); PR #12129 (open (dev, v1 era)) | not taken | backlog |
-| [#13984](https://github.com/anomalyco/opencode/issues/13984) can not copy and paste in opencode CLI | medium | partially | code-read | PR #45758 (merged (v2)); PR #51657 (open (dev)) | not taken | backlog |
+| [#4283](https://github.com/anomalyco/opencode/issues/4283) Copy To Clipboard is not working | high | partially | reproduced in clipboard adapter test | PR #51657 (open (base: dev)); PR #41924 (closed (dev)); PR #12129 (open (dev, v1 era)) | Clipboard writes report "copied" only for a host write or OSC 52 with reported support; otherwise a warning with the tmux/terminal hint | done |
+| [#13984](https://github.com/anomalyco/opencode/issues/13984) can not copy and paste in opencode CLI | medium | partially | code-read | PR #45758 (merged (v2)); PR #51657 (open (dev)) | Covered by the #4283 honest copy notice | done |
 | [#26459](https://github.com/anomalyco/opencode/issues/26459) Clipboard copy fails in web-based VSCode terminals (code-server, GitHub Codespaces) | medium | partially | code-read | PR #50326 (open (dev)) | not taken | backlog |
 | [#49288](https://github.com/anomalyco/opencode/issues/49288) Shift+Enter frequently submits unfinished prompts instead of inserting a newline, wasting tokens | medium | yes | code-read | PR #50326 (open (dev)) | not taken | backlog |
 | [#4714](https://github.com/anomalyco/opencode/issues/4714) [FEATURE]: TUI - Search for and find string in session buffer | medium | yes | code-read | PR #36526 (closed (dev, auto-cleanup)); PR #34297 (closed (dev)); PR #4898 (closed (v1)) | not taken | backlog |

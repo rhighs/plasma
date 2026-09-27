@@ -1,10 +1,26 @@
 import { createContext, type JSX, useContext } from "solid-js"
 
 export type ClipboardContent = Readonly<{ data: string; mime: string }>
+/**
+ * "copied": the host clipboard was written, or the terminal confirmed OSC 52 support.
+ * "unconfirmed": only an OSC 52 sequence was sent to a terminal that did not report support for it.
+ */
+export type ClipboardWrite = "copied" | "unconfirmed"
 export type ClipboardService = Readonly<{
   read(): Promise<ClipboardContent | undefined>
-  write(text: string): Promise<void>
+  write(text: string): Promise<ClipboardWrite>
 }>
+
+export const unconfirmedCopy = {
+  title: "Copy not confirmed",
+  message:
+    "Sent via OSC 52, but the terminal did not confirm clipboard support. Enable OSC 52 clipboard access in your terminal (tmux: set -g set-clipboard on).",
+  variant: "warning",
+} as const
+
+export function copyNotice(result: ClipboardWrite, copied: { message: string; variant: "info" | "success" }) {
+  return result === "copied" ? copied : unconfirmedCopy
+}
 
 const ClipboardContext = createContext<ClipboardService>()
 

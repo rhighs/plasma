@@ -12,7 +12,7 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
   const exit = useExit()
   const clipboard = useClipboard()
   const app = useTuiApp()
-  const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle")
+  const [copyState, setCopyState] = createSignal<"idle" | "copied" | "unconfirmed" | "failed">("idle")
 
   // Safe fallback palette per mode (mirrors theme/assets/opencode.json) since the
   // theme context may be the thing that crashed.
@@ -48,14 +48,17 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
   const copyReport = () => {
     void clipboard
       .write(report)
-      .then(() => setCopyState("copied"))
+      .then((result) => setCopyState(result))
       .catch(() => setCopyState("failed"))
   }
 
   const actions = [
     {
       key: "c",
-      label: () => ({ idle: "Copy report", copied: "✓ Copied", failed: "Copy failed" })[copyState()],
+      label: () =>
+        ({ idle: "Copy report", copied: "✓ Copied", unconfirmed: "Sent (unconfirmed)", failed: "Copy failed" })[
+          copyState()
+        ],
       copy: true,
       onUse: copyReport,
     },
@@ -206,9 +209,11 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
             <text fg={colors.muted}>
               {copyState() === "copied"
                 ? "Report copied — paste it into a new GitHub issue."
-                : copyState() === "failed"
-                  ? "Clipboard write failed. Try again or report the crash manually."
-                  : "Copy the report and open a GitHub issue to help us fix this."}
+                : copyState() === "unconfirmed"
+                  ? "Report sent via OSC 52, but the terminal did not confirm clipboard support."
+                  : copyState() === "failed"
+                    ? "Clipboard write failed. Try again or report the crash manually."
+                    : "Copy the report and open a GitHub issue to help us fix this."}
             </text>
             <text fg={colors.muted}>OpenCode {app.version}</text>
           </box>

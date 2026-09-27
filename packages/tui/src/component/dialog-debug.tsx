@@ -5,7 +5,7 @@ import { useTheme } from "../context/theme"
 import { useDialog } from "../ui/dialog"
 import { useRoute } from "../context/route"
 import { useLocal } from "../context/local"
-import { useClipboard } from "../context/clipboard"
+import { unconfirmedCopy, useClipboard } from "../context/clipboard"
 import { useToast } from "../ui/toast"
 import { describeOS, describeTerminal } from "../util/system"
 import { useTuiApp } from "../context/runtime"
@@ -40,7 +40,8 @@ export function DialogDebug() {
       .join("\n")
     void clipboard
       .write(text)
-      .then(() => {
+      .then((result) => {
+        if (result !== "copied") return toast.show(unconfirmedCopy)
         setCopied(true)
         toast.show({ message: "Debug info copied to clipboard", variant: "info" })
       })

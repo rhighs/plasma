@@ -31,6 +31,12 @@ ocl serve            # API server only
 
 Configuration is compatible with OpenCode: project `opencode.json` / `.opencode/` directories work as before. Global config and data live under `~/.config/ocl` and `~/.local/share/ocl`, so an installed upstream `opencode` keeps its own database. To reuse an existing global OpenCode config, symlink it: `ln -s ~/.config/opencode ~/.config/ocl`.
 
+## Terminal notes
+
+TUI settings live in `~/.config/ocl/cli.json` and in the Settings dialog (`/settings`).
+
+- **Clipboard.** Locally, copies go to the system clipboard. Over SSH, or when no system clipboard is reachable, the TUI can only send an OSC 52 sequence to the terminal, which never acknowledges it. The TUI says "Copied" only when the system clipboard was written or the terminal reported OSC 52 support; otherwise it shows a warning. In tmux, forward OSC 52 with `set -g set-clipboard on`. In browser terminals that drop OSC 52, `"mouse": false` hands selection back to the terminal.
+
 ## Architecture
 
 ```

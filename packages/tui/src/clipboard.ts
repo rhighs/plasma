@@ -56,7 +56,10 @@ export function createClipboardAdapter(clipboard: CoreClipboardService): OwnedCl
         destination: "all-available",
         selection: "clipboard",
       })
-      if (result.host.status === "written" || result.terminal.status === "attempted") return
+      if (result.host.status === "written") return "copied"
+      // OSC 52 has no acknowledgement: only a terminal that reported support is trusted to have stored the text.
+      if (result.terminal.status === "attempted")
+        return result.terminal.capability === "supported" ? "copied" : "unconfirmed"
       if (result.host.status === "failed") throw result.host.error
       throw new Error(`Clipboard write failed (host: ${result.host.status}, terminal: ${result.terminal.status})`)
     },

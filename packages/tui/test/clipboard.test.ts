@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import {
   createClipboard,
+  createRendererClipboardAdapter,
   type ClipboardReadOptions,
   type ClipboardReadResult,
   type ClipboardService as CoreClipboardService,
@@ -98,7 +99,7 @@ test("uses all available routes but skips the process host remotely", async () =
     }),
   )
 
-  expect(await clipboard.write("hello")).toBeUndefined()
+  expect(await clipboard.write("hello")).toBe("copied")
   expect(writes).toEqual({ host: 0, terminal: 1 })
 })
 
@@ -110,8 +111,8 @@ test("removes NUL characters before writing", async () => {
     }),
   )
 
-  expect(await clipboard.write("before\0after")).toBeUndefined()
-  expect(await clipboard.write("clean")).toBeUndefined()
+  expect(await clipboard.write("before\0after")).toBe("copied")
+  expect(await clipboard.write("clean")).toBe("copied")
   expect(writes).toEqual(["beforeafter", "clean"])
 })
 
@@ -136,7 +137,48 @@ test("rejects only when no clipboard route accepted the write", async () => {
     }),
   )
 
-  expect(await fallback.write("hello")).toBeUndefined()
+  expect(await fallback.write("hello")).toBe("copied")
   expect(await clipboard.write("hello").then(undefined, (error) => error)).toBe(failure)
   expect(writes).toEqual([["hello", { destination: "all-available", selection: "clipboard" }]])
+})
+
+test("reports OSC 52 delivery as confirmed only when the terminal reported support", async () => {
+  const host: HostClipboardService = {
+    maxWriteBytes: 8 * 1024 * 1024,
+    async read() {
+      return { status: "empty" }
+    },
+    async writeText() {
+      return { status: "unsupported" }
+    },
+    async clear() {
+      return { status: "unsupported" }
+    },
+    async dispose() {},
+  }
+  const sent: string[] = []
+  const clipboard = (remote: boolean, osc52_support: "supported" | "unsupported" | "unknown") =>
+    createClipboardAdapter(
+      createClipboard({
+        host,
+        terminal: createRendererClipboardAdapter({
+          capabilities: { remote, osc52_support },
+          copyToClipboardOSC52(text) {
+            sent.push(text)
+            return true
+          },
+          clearClipboardOSC52: () => true,
+        }),
+      }),
+    )
+
+  expect(await clipboard(true, "unknown").write("ssh")).toBe("unconfirmed")
+  expect(await clipboard(false, "unknown").write("headless")).toBe("unconfirmed")
+  expect(await clipboard(true, "supported").write("known")).toBe("copied")
+  expect(
+    await clipboard(false, "unsupported")
+      .write("none")
+      .then(undefined, (error: Error) => error.message),
+  ).toBe("Clipboard write failed (host: unsupported, terminal: not-attempted)")
+  expect(sent).toEqual(["ssh", "headless", "known"])
 })

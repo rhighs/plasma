@@ -2,7 +2,7 @@ import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
 import { useConfig } from "../config"
-import { useClipboard } from "../context/clipboard"
+import { unconfirmedCopy, useClipboard } from "../context/clipboard"
 import { Keymap } from "../context/keymap"
 import { useLocation } from "../context/location"
 import { useRoute } from "../context/route"
@@ -36,7 +36,7 @@ export function DialogErrorDetails(props: {
   const copy = () => {
     void clipboard
       .write(errorDetails(props).text)
-      .then(() => setCopied(true))
+      .then((result) => (result === "copied" ? setCopied(true) : toast.show(unconfirmedCopy)))
       .catch(toast.error)
   }
 
