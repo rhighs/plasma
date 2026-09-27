@@ -8,17 +8,23 @@ import { Provider } from "@opencode/core/provider"
 import { Document, Info } from "@opencode/schema/config"
 import { describe, expect } from "bun:test"
 import { Duration, Effect, Schedule, Schema } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/unstable/http"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
 const it = testEffect(PluginTestLayer)
 const decode = Schema.decodeUnknownSync(Info)
 
-const activate = Effect.fn(function* (providers: Record<string, unknown>, interval: Duration.Input = "1 hour") {
+const activate = Effect.fn(function* (
+  providers: Record<string, unknown>,
+  interval: Duration.Input = "1 hour",
+  http?: HttpClient.HttpClient,
+) {
   const host = yield* PluginHost.make(yield* Plugin.Service)
   const config = Config.testLayer([new Document({ type: "document", info: decode({ providers }) })])
   yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(config))
-  yield* make(interval).effect(host).pipe(Effect.provide(config))
+  const plugin = make(interval).effect(host).pipe(Effect.provide(config))
+  yield* http ? plugin.pipe(Effect.provideService(HttpClient.HttpClient, http)) : plugin
 })
 
 const eventually = <A>(effect: Effect.Effect<A>, predicate: (value: A) => boolean, remaining = 200) =>
@@ -82,18 +88,33 @@ describe("ProviderDiscoveryPlugin", () => {
     }),
   )
 
-  it.live("probes other endpoints only on opt-in and never when discovery is disabled", () =>
+  it.live("probes non-loopback endpoints only on opt-in and never when discovery is disabled", () =>
     Effect.gen(function* () {
-      const local = yield* serve(() => Response.json({ data: [{ id: "unused" }] }))
-      // The test harness fails the test if the remote endpoint is contacted.
-      yield* activate({
-        disabled: { package: `aisdk:@ai-sdk/openai-compatible`, settings: { baseURL: local.baseURL, discover: false } },
-        remote: { package: openAICompatible, settings: { baseURL: "https://gateway.example.test/v1" } },
-      })
-      expect(local.requests).toEqual([])
-      expect(
-        yield* Model.Service.use((models) => models.get(Provider.ID.make("disabled"), Model.ID.make("unused"))),
-      ).toBe(undefined)
+      const urls: string[] = []
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          urls.push(request.url)
+          return HttpClientResponse.fromWeb(request, Response.json({ data: [{ id: "listed" }] }))
+        }),
+      )
+      yield* activate(
+        {
+          remote: { package: openAICompatible, settings: { baseURL: "https://gateway.example.test/v1" } },
+          optin: { package: openAICompatible, settings: { baseURL: "https://opt-in.example.test/v1", discover: true } },
+          disabled: {
+            package: `aisdk:@ai-sdk/openai-compatible`,
+            settings: { baseURL: "http://127.0.0.1:1/v1", discover: false },
+          },
+        },
+        "1 hour",
+        http,
+      )
+      expect(urls).toEqual(["https://opt-in.example.test/v1/models"])
+      const models = yield* Model.Service
+      const get = (providerID: string) => models.get(Provider.ID.make(providerID), Model.ID.make("listed"))
+      expect(yield* get("optin")).toMatchObject({ modelID: "listed", name: "listed" })
+      expect(yield* get("remote")).toBeUndefined()
+      expect(yield* get("disabled")).toBeUndefined()
     }),
   )
 
