@@ -209,7 +209,8 @@ const provided = <A, E>(
   state: Ref.Ref<MockState>,
   cache: MockCache,
   eff: Effect.Effect<A, E, ModelsDev.Service | Bus.Service | Scope.Scope>,
-) => eff.pipe(Effect.provide(buildLayer(state, cache)))
+  options?: ModelsDev.Options,
+) => eff.pipe(Effect.provide(buildLayer(state, cache, options)))
 
 const initialState: MockState = {
   body: JSON.stringify(fixture),
@@ -223,14 +224,28 @@ describe("ModelsDev Service", () => {
       const cache = makeCache()
       writeCache(cache, fixture)
       const state = yield* Ref.make(initialState)
+      const result = yield* ModelsDev.Service.use((s) => s.get()).pipe(
+        Effect.provide(buildLayer(state, cache, { fetch: true })),
+      )
+      expect(result).toEqual(fixtureSnapshot)
+      const final = yield* Ref.get(state)
+      expect(final.calls).toEqual([])
+    }),
+  )
+
+  it.live("get() ignores a cached catalog when fetching is disabled", () =>
+    Effect.gen(function* () {
+      const cache = makeCache()
+      writeCache(cache, fixture)
+      const state = yield* Ref.make(initialState)
       const result = yield* provided(
         state,
         cache,
         ModelsDev.Service.use((s) => s.get()),
       )
-      expect(result).toEqual(fixtureSnapshot)
-      const final = yield* Ref.get(state)
-      expect(final.calls).toEqual([])
+      expect(result).not.toEqual(fixtureSnapshot)
+      expect(result.find((snapshot) => snapshot.info.id === "anthropic")).toBeDefined()
+      expect((yield* Ref.get(state)).calls).toEqual([])
     }),
   )
 
@@ -261,6 +276,7 @@ describe("ModelsDev Service", () => {
         state,
         cache,
         ModelsDev.Service.use((service) => service.get()),
+        { fetch: true },
       )
       expect(result[0]?.info.package).toBe("@opencode/ai/providers/openai-compatible")
       expect(result[0]?.models[0]?.package).toBe("@opencode/ai/providers/openai")
@@ -409,6 +425,7 @@ describe("ModelsDev Service", () => {
           const b = yield* svc.get()
           return { a, b }
         }),
+        { fetch: true },
       )
       expect(first.a).toEqual(fixtureSnapshot)
       expect(first.b).toEqual(fixtureSnapshot)
@@ -430,6 +447,7 @@ describe("ModelsDev Service", () => {
           const after = yield* svc.get()
           return { before, after }
         }),
+        { fetch: true },
       )
       expect(result.before).toEqual(fixtureSnapshot)
       expect(result.after).toEqual(fixture2Snapshot)
@@ -488,7 +506,8 @@ describe("ModelsDev Service", () => {
       )
       const final = yield* Ref.get(state)
       expect(final.calls.length).toBe(1)
-      expect(after).toEqual(fixture2Snapshot)
+      // With fetching disabled the catalog stays on the bundled snapshot; only the cache is refreshed.
+      expect(after).not.toEqual(fixture2Snapshot)
       expect(cache.values.get(cacheKey)).toMatchObject({
         body: JSON.stringify(fixture2),
         digest: bodyDigest(JSON.stringify(fixture2)),
@@ -575,6 +594,7 @@ describe("ModelsDev Service", () => {
           yield* svc.refresh(true)
           return yield* svc.get()
         }),
+        { fetch: true },
       )
       expect(result).toEqual(fixtureSnapshot)
       // retryTransient retries 5xx, so calls may be > 1.

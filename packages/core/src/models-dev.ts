@@ -386,7 +386,8 @@ export const layer = (options?: Options) =>
       const populate = Effect.gen(function* () {
         const fromFile = yield* loadFromFile
         if (fromFile) return normalize(fromFile)
-        const cached = options?.file ? undefined : yield* loadFromCache()
+        // Without fetching nothing refreshes the cache, so a stale one would shadow every newer bundled snapshot.
+        const cached = options?.file || !fetch ? undefined : yield* loadFromCache()
         if (cached) return normalize(cached.catalog)
         const bundled = yield* loadSnapshot
         if (bundled) return bundled
