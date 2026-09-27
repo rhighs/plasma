@@ -1,8 +1,8 @@
 export * as Snapshot from "./snapshot.js"
 
-import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import path from "path"
-import { Context, Effect, Fiber, Layer, Schema, Scope } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Schedule, Schema, Scope } from "effect"
 import { File } from "./file.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Git } from "./git.js"
@@ -18,6 +18,8 @@ export { ID }
 export class Error extends Schema.TaggedError<Error>()("Snapshot.Error", {
   operation: Schema.Literals(["capture", "files", "diff", "restore"]),
   message: Schema.String,
+  /** A requested snapshot was pruned by retention; the message is safe to show and nothing was changed. */
+  unavailable: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
@@ -75,9 +77,53 @@ export interface Interface extends State.Transformable<Editor> {
    * Returns the paths a guard kept unchanged.
    */
   readonly restore: (input: RestoreInput) => Effect.Effect<readonly RelativePath[], Error>
+
+  /**
+   * Maintain every snapshot repository not maintained within the last day: repack when Git's own
+   * thresholds say so and prune unreferenced snapshots older than the retention window. Runs hourly
+   * in the background; project repositories shared through alternates are never modified.
+   */
+  readonly maintain: () => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Snapshot") {}
+
+const DIRECTORY = "snapshot"
+const MAINTENANCE_STAMP = "opencode-maintenance"
+const MAINTENANCE_INTERVAL = Duration.days(1)
+const configuredRetentionDays = Number(process.env.OPENCODE_SNAPSHOT_RETENTION_DAYS)
+// Undo to a step whose snapshot is older than this may report the snapshot as unavailable.
+const retentionDays = configuredRetentionDays > 0 ? configuredRetentionDays : 14
+
+const maintain = Effect.fn("Snapshot.maintain")(function* (
+  fs: FSUtil.Interface,
+  git: Git.Interface,
+  directory: string,
+) {
+  const projects = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))
+  const repositories = yield* Effect.forEach(projects, (project) =>
+    fs.readDirectory(path.join(directory, project)).pipe(
+      Effect.map((entries) => entries.map((entry) => AbsolutePath.make(path.join(directory, project, entry)))),
+      Effect.orElseSucceed(() => []),
+    ),
+  )
+  yield* Effect.forEach(
+    repositories.flat(),
+    (gitDirectory) =>
+      Effect.gen(function* () {
+        if (!(yield* fs.existsSafe(path.join(gitDirectory, "HEAD")))) return
+        const stamp = path.join(gitDirectory, MAINTENANCE_STAMP)
+        const last = Number(yield* fs.readFileStringSafe(stamp))
+        if (Date.now() - last < Duration.toMillis(MAINTENANCE_INTERVAL)) return
+        // Claim the run first so other processes sharing the data directory skip this repository.
+        yield* fs.writeFileString(stamp, String(Date.now()))
+        yield* git.repo.maintain({ gitDirectory, expire: Duration.days(retentionDays) })
+      }).pipe(
+        Effect.catch((cause) => Effect.logWarning("failed to maintain snapshot repository", { gitDirectory, cause })),
+      ),
+    { discard: true },
+  )
+})
 
 const layer = Layer.effect(
   Service,
@@ -103,7 +149,7 @@ const layer = Layer.effect(
         if (!source) return yield* new Error({ operation: "capture", message: "Project is not a Git repository" })
         const worktree = AbsolutePath.make(yield* fs.realPath(source.worktree).pipe(Effect.orDie))
         const gitDirectory = AbsolutePath.make(
-          path.join(global.data, "snapshot", location.project.id, Hash.fast(worktree)),
+          path.join(global.data, DIRECTORY, location.project.id, Hash.fast(worktree)),
         )
         const snapshotRepository = (yield* fs.existsSafe(path.join(gitDirectory, "HEAD")))
           ? new Git.Repository({ worktree, gitDirectory, commonDirectory: gitDirectory })
@@ -149,6 +195,15 @@ const layer = Layer.effect(
       }
     })
 
+    // Git fails on a pruned tree; report that as unavailable rather than as a repository fault.
+    const compareFailure =
+      (operation: "files" | "diff", compared: { repository: Git.Repository; from: Git.TreeID; to: Git.TreeID }) =>
+      (cause: Git.OperationError) =>
+        git.tree.missing({ repository: compared.repository, trees: [compared.from, compared.to] }).pipe(
+          Effect.orElseSucceed(() => []),
+          Effect.flatMap((missing) => Effect.fail(missing.length ? unavailable(operation) : failure(operation, cause))),
+        )
+
     // Snapshots track every scoped file; the source repository's ignore rules decide what callers see.
     const ignored = Effect.fnUntraced(function* (
       operation: "files" | "diff",
@@ -164,7 +219,7 @@ const layer = Layer.effect(
       const compared = yield* comparison("files", input)
       const changed = yield* git.tree
         .files({ repository: compared.repository, from: compared.from, to: compared.to })
-        .pipe(Effect.mapError((cause) => failure("files", cause)))
+        .pipe(Effect.catch(compareFailure("files", compared)))
       const skipped = yield* ignored("files", compared.source, changed)
       return changed.filter((file) => !skipped.has(file))
     })
@@ -181,7 +236,7 @@ const layer = Layer.effect(
           context: input.context,
           paths: input.paths,
         })
-        .pipe(Effect.mapError((cause) => failure("diff", cause)))
+        .pipe(Effect.catch(compareFailure("diff", compared)))
       const skipped = yield* ignored(
         "diff",
         compared.source,
@@ -205,6 +260,11 @@ const layer = Layer.effect(
       if (!enabled()) return yield* new Error({ operation: "restore", message: "Snapshots are disabled" })
       const repo = yield* repository.pipe(Effect.mapError((cause) => failure("restore", cause)))
       const files = yield* plan(repo.worktree, input)
+      // Check every tree before touching the worktree so a pruned snapshot never leaves a partial restore.
+      const missing = yield* git.tree
+        .missing({ repository: repo.snapshotRepository, trees: Array.from(new Set(files.values())) })
+        .pipe(Effect.mapError((cause) => failure("restore", cause)))
+      if (missing.length) return yield* unavailable("restore")
       const kept = input.guard ? yield* changed(repo.snapshotRepository, files, input.guard) : []
       for (const file of kept) files.delete(file)
       yield* git.tree
@@ -239,14 +299,40 @@ const layer = Layer.effect(
       })
     })
 
-    return Service.of({ transform: state.transform, reload: state.reload, capture, files, diff, restore })
+    return Service.of({
+      transform: state.transform,
+      reload: state.reload,
+      capture,
+      files,
+      diff,
+      restore,
+      maintain: () => maintain(fs, git, path.join(global.data, DIRECTORY)),
+    })
   }).pipe(Effect.withSpan("Snapshot.boot")),
 )
+
+const maintenanceLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const fs = yield* FSUtil.Service
+    const git = yield* Git.Service
+    const global = yield* Global.Service
+    yield* maintain(fs, git, path.join(global.data, DIRECTORY)).pipe(
+      Effect.repeat(Schedule.spaced(Duration.hours(1))),
+      Effect.forkScoped,
+    )
+  }),
+)
+
+const maintenanceNode = makeGlobalNode({
+  name: "snapshot-maintenance",
+  layer: maintenanceLayer,
+  deps: [FSUtil.node, Git.node, Global.node],
+})
 
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [FSUtil.node, Git.node, Global.node, Location.node],
+  deps: [FSUtil.node, Git.node, Global.node, Location.node, maintenanceNode],
 })
 
 export const noopLayer = Layer.succeed(
@@ -258,8 +344,21 @@ export const noopLayer = Layer.succeed(
     files: () => Effect.succeed([]),
     diff: () => Effect.succeed([]),
     restore: () => Effect.succeed([]),
+    maintain: () => Effect.void,
   }),
 )
+
+function unavailable(operation: Error["operation"]) {
+  const kept = `snapshots are kept for ${retentionDays} days`
+  return new Error({
+    operation,
+    unavailable: true,
+    message:
+      operation === "restore"
+        ? `Cannot undo: the snapshot is no longer available (${kept}). No files were changed.`
+        : `The snapshot is no longer available (${kept}).`,
+  })
+}
 
 function failure(operation: Error["operation"], cause: unknown) {
   if (cause instanceof Error && cause.operation === operation) return cause

@@ -169,6 +169,128 @@ describe("Snapshot", () => {
   )
 
   testEffect(Layer.empty).live(
+    "maintenance prunes snapshots past retention at most daily and never touches the project repository",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) =>
+          Effect.gen(function* () {
+            const project = path.join(tmp.path, "project")
+            const file = path.join(project, "tracked.txt")
+            const dangling = yield* Effect.promise(async () => {
+              await fs.mkdir(project)
+              await fs.writeFile(file, "one\n")
+              await initGit(project, true)
+              await fs.writeFile(path.join(tmp.path, "dangling.txt"), "dangling\n")
+              const oid = (
+                await $`git hash-object -w ${path.join(tmp.path, "dangling.txt")}`.cwd(project).text()
+              ).trim()
+              await age(looseObject(path.join(project, ".git"), oid))
+              return oid
+            })
+            const projectObjects = () => Effect.promise(() => listFiles(path.join(project, ".git", "objects")))
+            const before = yield* projectObjects()
+
+            yield* Effect.gen(function* () {
+              const snapshot = yield* Snapshot.Service
+              yield* Effect.promise(() => fs.writeFile(file, "two\n"))
+              const old = yield* snapshot.capture()
+              if (!old) throw new Error("capture failed")
+              const repository = yield* Effect.promise(() => snapshotRepository(tmp.path))
+              const oldObjects = yield* Effect.promise(() => listFiles(path.join(repository, "objects")))
+              yield* Effect.promise(() => fs.writeFile(file, "three\n"))
+              const recent = yield* snapshot.capture()
+              if (!recent) throw new Error("capture failed")
+              yield* Effect.promise(() =>
+                Promise.all(oldObjects.map((object) => age(path.join(repository, "objects", object)))),
+              )
+
+              expect(yield* exists(looseObject(repository, old))).toBe(true)
+              yield* snapshot.maintain()
+              expect(yield* exists(looseObject(repository, old))).toBe(false)
+              expect(yield* exists(looseObject(repository, recent))).toBe(true)
+              expect(yield* projectObjects()).toEqual(before)
+              expect(yield* exists(looseObject(path.join(project, ".git"), dangling))).toBe(true)
+
+              const orphan = yield* Effect.promise(async () => {
+                await fs.writeFile(path.join(tmp.path, "orphan.txt"), "orphan\n")
+                const oid = (
+                  await $`git --git-dir ${repository} hash-object -w ${path.join(tmp.path, "orphan.txt")}`.text()
+                ).trim()
+                await age(looseObject(repository, oid))
+                return oid
+              })
+              yield* snapshot.maintain()
+              expect(yield* exists(looseObject(repository, orphan))).toBe(true)
+              yield* Effect.promise(() => fs.writeFile(path.join(repository, "opencode-maintenance"), "0"))
+              yield* snapshot.maintain()
+              expect(yield* exists(looseObject(repository, orphan))).toBe(false)
+            }).pipe(Effect.provide(snapshotLayer(tmp.path, project)))
+          }),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+    { timeout: 15_000 },
+  )
+
+  testEffect(Layer.empty).live("reports a pruned snapshot as unavailable without changing any file", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          const project = path.join(tmp.path, "project")
+          const write = (a: string, b: string) =>
+            Effect.promise(() =>
+              Promise.all([fs.writeFile(path.join(project, "a.txt"), a), fs.writeFile(path.join(project, "b.txt"), b)]),
+            )
+          yield* Effect.promise(async () => {
+            await fs.mkdir(project)
+            await fs.writeFile(path.join(project, "a.txt"), "a0\n")
+            await fs.writeFile(path.join(project, "b.txt"), "b0\n")
+            await initGit(project, true)
+          })
+
+          yield* Effect.gen(function* () {
+            const snapshot = yield* Snapshot.Service
+            yield* write("a1\n", "b1\n")
+            const pruned = yield* snapshot.capture()
+            yield* write("a2\n", "b2\n")
+            const kept = yield* snapshot.capture()
+            if (!pruned || !kept) throw new Error("capture failed")
+            yield* write("a3\n", "b3\n")
+            const repository = yield* Effect.promise(() => snapshotRepository(tmp.path))
+            yield* Effect.promise(() => fs.rm(looseObject(repository, pruned)))
+
+            const restore = yield* snapshot
+              .restore({
+                files: new Map([
+                  [RelativePath.make("a.txt"), kept],
+                  [RelativePath.make("b.txt"), pruned],
+                ]),
+              })
+              .pipe(Effect.flip)
+            expect(restore).toMatchObject({ operation: "restore", unavailable: true })
+            expect(restore.message).toContain("No files were changed")
+            expect(yield* read(path.join(project, "a.txt"))).toBe("a3\n")
+            expect(yield* read(path.join(project, "b.txt"))).toBe("b3\n")
+
+            expect(yield* snapshot.diff({ from: pruned, to: kept }).pipe(Effect.flip)).toMatchObject({
+              operation: "diff",
+              unavailable: true,
+            })
+            expect(yield* snapshot.files({ from: pruned, to: kept }).pipe(Effect.flip)).toMatchObject({
+              operation: "files",
+              unavailable: true,
+            })
+
+            yield* snapshot.restore({ files: new Map([[RelativePath.make("a.txt"), kept]]) })
+            expect(yield* read(path.join(project, "a.txt"))).toBe("a2\n")
+          }).pipe(Effect.provide(snapshotLayer(tmp.path, project)))
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
+  testEffect(Layer.empty).live(
     "isolates snapshot indexes by canonical Git worktree",
     () =>
       Effect.acquireUseRelease(
@@ -221,6 +343,35 @@ function snapshotLayer(data: string, directory: string) {
 
 function read(file: string) {
   return Effect.promise(() => fs.readFile(file, "utf8")).pipe(Effect.map((content) => content.replaceAll("\r\n", "\n")))
+}
+
+function exists(file: string) {
+  return Effect.promise(() =>
+    fs.stat(file).then(
+      () => true,
+      () => false,
+    ),
+  )
+}
+
+function looseObject(gitDirectory: string, oid: string) {
+  return path.join(gitDirectory, "objects", oid.slice(0, 2), oid.slice(2))
+}
+
+// Makes an object look older than the default 14-day snapshot retention.
+function age(file: string) {
+  const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+  return fs.utimes(file, old, old)
+}
+
+async function snapshotRepository(data: string) {
+  const [repository] = await Array.fromAsync(new Bun.Glob("snapshot/*/*").scan({ cwd: data, onlyFiles: false }))
+  if (!repository) throw new Error("snapshot repository not found")
+  return path.join(data, repository)
+}
+
+async function listFiles(directory: string) {
+  return (await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: directory }))).toSorted()
 }
 
 async function initGit(directory: string, commit = false) {

@@ -1,7 +1,7 @@
 export * as Git from "./git.js"
 
 import path from "path"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Duration, Effect, Layer, Schema } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { AbsolutePath, RelativePath } from "./schema.js"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -56,6 +56,8 @@ export class OperationError extends Schema.TaggedError<OperationError>()("Git.Op
     "list_files",
     "diff",
     "restore",
+    "cat_file",
+    "maintain",
   ]),
   message: Schema.String,
   directory: Schema.optional(AbsolutePath),
@@ -89,6 +91,15 @@ export interface Interface {
       gitDirectory: AbsolutePath
       seed?: Repository
     }) => Effect.Effect<Repository, OperationError>
+    /**
+     * Bounded housekeeping for a Git directory made by `create`: unreachable loose objects older than
+     * `expire` are pruned whatever their count, then `gc --auto` repacks only past Git's own thresholds.
+     * Objects borrowed from the seed through alternates are never packed or pruned here.
+     */
+    readonly maintain: (input: {
+      gitDirectory: AbsolutePath
+      expire: Duration.Duration
+    }) => Effect.Effect<void, OperationError>
   }
   readonly remote: {
     readonly get: (repository: Repository, name?: string) => Effect.Effect<string | undefined>
@@ -145,6 +156,11 @@ export interface Interface {
       maximumUntrackedFileBytes?: number
     }) => Effect.Effect<TreeID, OperationError>
     readonly write: (repository: Repository) => Effect.Effect<TreeID, OperationError>
+    /** The subset of `trees` whose objects are absent, for example because maintenance pruned them. */
+    readonly missing: (input: {
+      repository: Repository
+      trees: readonly TreeID[]
+    }) => Effect.Effect<readonly TreeID[], OperationError>
     readonly files: (input: {
       repository: Repository
       from: TreeID
@@ -391,6 +407,19 @@ const layer = Layer.effect(
       return repository
     })
 
+    // Not serialized with captures: concurrent writers stay safe because objects younger than `expire` are never pruned.
+    // prune runs first and also drops stale tmp_pack_* files. It fails before anything is written when the index
+    // references objects the seed has since pruned, which keeps gc from leaking a temporary pack on every run.
+    const maintain = Effect.fn("Git.repo.maintain")(function* (input: {
+      gitDirectory: AbsolutePath
+      expire: Duration.Duration
+    }) {
+      const expire = `${Math.floor(Duration.toSeconds(input.expire))}.seconds.ago`
+      const args = ["--git-dir", input.gitDirectory, "-c", "gc.autoDetach=false"]
+      yield* operation("maintain", input.gitDirectory, [...args, "prune", `--expire=${expire}`])
+      yield* operation("maintain", input.gitDirectory, [...args, "gc", "--auto", "--quiet", `--prune=${expire}`])
+    })
+
     const refresh = Effect.fn("Git.index.refresh")(function* (input: {
       repository: Repository
       scope: RelativePath
@@ -484,6 +513,23 @@ const layer = Layer.effect(
 
     const writeTree = Effect.fn("Git.tree.write")(function* (repository: Repository) {
       return TreeID.make((yield* repositoryOperation("write_tree", repository, ["write-tree"])).text.trim())
+    })
+
+    const missing = Effect.fn("Git.tree.missing")(function* (input: {
+      repository: Repository
+      trees: readonly TreeID[]
+    }) {
+      if (!input.trees.length) return []
+      const result = yield* repositoryOperation(
+        "cat_file",
+        input.repository,
+        ["cat-file", "--batch-check=%(objectname)"],
+        { stdin: input.trees.join("\n") + "\n" },
+      )
+      return result.text
+        .split("\n")
+        .filter((line) => line.endsWith(" missing"))
+        .map((line) => TreeID.make(line.slice(0, -" missing".length)))
     })
 
     const captureTree = Effect.fn("Git.tree.capture")(
@@ -725,7 +771,7 @@ const layer = Layer.effect(
     })
 
     return Service.of({
-      repo: { discover, clone, create },
+      repo: { discover, clone, create, maintain },
       remote: { get: remote },
       history: { head, branch, defaultRemoteBranch: remoteHead, rootCommits: roots },
       sync: { fetchRemotes: fetch, fetchBranch, checkoutRemoteBranch: checkout, resetHard: reset },
@@ -734,6 +780,7 @@ const layer = Layer.effect(
       tree: {
         capture: captureTree,
         write: writeTree,
+        missing,
         files: treeFiles,
         entries: treeEntries,
         diff: treeDiff,
