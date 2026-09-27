@@ -718,6 +718,35 @@ it.effect("compaction hooks can supply the summary instead of the model", () =>
   }),
 )
 
+it.effect("rejects an empty hook-supplied summary without moving the boundary", () =>
+  Effect.gen(function* () {
+    requests = []
+    const hooks = yield* PluginHooks.Service
+    const store = yield* SessionStore.Service
+    const session = yield* insertSession(Session.ID.make("ses_empty_hook_summary"))
+    yield* hooks.register("session", "compaction", (event) =>
+      Effect.sync(() => {
+        event.result = { summary: " \n" }
+      }),
+    )
+    const messages = [
+      SessionMessage.User.make({
+        id: SessionMessage.ID.create(),
+        type: "user",
+        text: "Keep this conversation.",
+        time: { created: DateTime.makeUnsafe(0) },
+      }),
+    ]
+
+    expect(yield* compactManually(session, messages)).toEqual({
+      status: "failed",
+      error: { type: "compaction.failed", message: "The compaction hook supplied an empty summary" },
+    })
+    expect(requests).toHaveLength(0)
+    expect(yield* store.context(session.id)).toMatchObject([{ type: "compaction", status: "failed" }])
+  }),
+)
+
 it.effect("native compaction fails without a model call on a route that cannot compact", () =>
   Effect.gen(function* () {
     requests = []

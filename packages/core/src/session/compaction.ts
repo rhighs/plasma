@@ -660,6 +660,11 @@ export const layer = Layer.effect(
 
     /** A request hook supplied the summary itself, so no model call happens. */
     const fromHook = (context: SessionContext.Loaded, supplied: SessionCompactionResult, recent: string) => {
+      // The checkpoint replaces the history it covers, so an empty one would leave the next request without it.
+      if (!supplied.summary.trim())
+        return Effect.fail<Failure>({
+          error: { type: "compaction.failed", message: "The compaction hook supplied an empty summary" },
+        })
       const usage = supplied.tokens && {
         tokens: supplied.tokens,
         cost: SessionUsage.calculateCost(context.model.cost, supplied.tokens),
