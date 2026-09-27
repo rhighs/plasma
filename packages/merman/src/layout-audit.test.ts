@@ -78,4 +78,4 @@ test("audits deterministic flowchart and state layout families", () => {
       },
     }),
   )
-}, 40_000)
+}, process.env.CI ? 180_000 : 40_000)
