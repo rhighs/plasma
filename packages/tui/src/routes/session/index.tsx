@@ -310,6 +310,12 @@ export function Session(props: {
   createEffect(() => {
     if (!awayFromBottom()) setLatestHovered(false)
   })
+  // The client store trims long transcripts to a window of recent messages. Keep older ones while
+  // the reader is away from the bottom; returning to it lets the window trim again.
+  createEffect(() => {
+    if (!awayFromBottom() && !firstJump() && !navigationMessage()) return
+    onCleanup(data.session.message.hold(sessionID))
+  })
 
   const clearMessageNavigation = () => {
     ensureAllRowsPending?.splice(0)

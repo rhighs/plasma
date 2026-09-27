@@ -59,6 +59,8 @@ export type CreateDataInput = {
   readonly directory: string
   /** Raw-message window used for an initial transcript read. Older pages retain their normal size. */
   readonly initialMessageLimit?: () => number
+  /** Newest messages kept per session once its transcript outgrows twice this many (default 200). */
+  readonly messageWindow?: number
   readonly event: {
     readonly on: <Type extends OpenCodeEvent["type"]>(
       type: Type,
@@ -75,6 +77,7 @@ export type CreateDataInput = {
 
 const messageIDFromEvent = (eventID: string) => eventID.replace(/^evt_/, "msg_")
 const messagePageLimit = 20
+const messageWindowDefault = 200
 // Trailing window for event bursts that each ask for the same refetch.
 export const settleMs = 150
 
@@ -112,7 +115,9 @@ type Store = {
     family: Record<string, string[]>
     active: Record<string, DataSessionStatus>
     message: Record<string, SessionMessageInfo[]>
-    messageCursor: Record<string, string | undefined>
+    // `true` marks a transcript trimmed from the front: older messages exist, and the next page
+    // read first finds where the retained window starts on the server.
+    messageCursor: Record<string, string | true | undefined>
     messageLoading: Record<string, boolean>
     pending: Record<string, SessionInboxInfo[]>
     permission: Record<string, PermissionRequest[]>
@@ -254,6 +259,11 @@ export function createData(config: CreateDataInput) {
   // under a followed session. Live events for any other session update only its info and status,
   // so the store never rebuilds partial transcripts it does not show and eviction sticks.
   const followed = new Set<string>()
+  // Views reading older messages hold their session so the window is not trimmed under them.
+  const holds = new Map<string, number>()
+  // Bumped on every trim so an older-page read started before it cannot publish across the gap.
+  const trims = new Map<string, number>()
+  const messageWindow = config.messageWindow ?? messageWindowDefault
   const sync = createSync()
   let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
@@ -435,13 +445,26 @@ export function createData(config: CreateDataInput) {
   const message = {
     update(sessionID: string, fn: (messages: SessionMessageInfo[], index: Map<string, number>) => void) {
       if (!followed.has(sessionID)) return
+      let trimmed = false
       setStore(
         "session",
         "message",
         produce((draft) => {
-          fn((draft[sessionID] ??= []), index(sessionID))
+          const messages = (draft[sessionID] ??= [])
+          fn(messages, index(sessionID))
+          trimmed = message.trim(sessionID, messages)
         }),
       )
+      if (!trimmed) return
+      trims.set(sessionID, (trims.get(sessionID) ?? 0) + 1)
+      setStore("session", "messageCursor", sessionID, true)
+    },
+    // Past twice the window, drop the oldest messages back to the window unless a view holds them.
+    trim(sessionID: string, messages: SessionMessageInfo[]) {
+      if (messages.length <= messageWindow * 2 || holds.has(sessionID)) return false
+      messages.splice(0, messages.length - messageWindow)
+      messageIndex.set(sessionID, new Map(messages.map((item, position) => [item.id, position])))
+      return true
     },
     append(messages: SessionMessageInfo[], index: Map<string, number>, item: SessionMessageInfo) {
       if (index.has(item.id)) return
@@ -1369,6 +1392,30 @@ export function createData(config: CreateDataInput) {
     }
   }
 
+  // After a trim the retained window is a contiguous suffix of the server transcript, but no cursor
+  // points at its start. Scan pages newest-first until they pass the last retained message; the
+  // rest of that page is the next older page, and its cursor continues from there.
+  async function olderThanWindow(sessionID: string, into: SessionMessageInfo[], signal?: AbortSignal) {
+    const retained = new Set((store.session.message[sessionID] ?? []).map((item) => item.id))
+    let cursor: string | undefined
+    let seen = false
+    do {
+      const response = await api().message.list(
+        cursor ? { sessionID, limit: 200, cursor } : { sessionID, limit: 200, order: "desc" },
+        { signal },
+      )
+      if (signal?.aborted) return
+      const last = response.data.findLastIndex((item) => retained.has(item.id))
+      seen ||= last !== -1
+      if (seen && last < response.data.length - 1) {
+        into.push(...response.data.slice(last + 1))
+        return response.cursor.next ?? undefined
+      }
+      cursor = response.cursor.next ?? undefined
+    } while (cursor)
+    return undefined
+  }
+
   const vcs = locationResource("vcs", (location) => api().vcs.get({ location }))
   const shells = locationResource("shell", async (location) => {
     const response = await api().shell.list({ location })
@@ -1704,6 +1751,19 @@ export function createData(config: CreateDataInput) {
         more(sessionID: string) {
           return store.session.messageCursor[sessionID] !== undefined
         },
+        /** Keeps older messages while a view shows them; the returned release lets the window trim again. */
+        hold(sessionID: string) {
+          holds.set(sessionID, (holds.get(sessionID) ?? 0) + 1)
+          return () => {
+            const count = (holds.get(sessionID) ?? 1) - 1
+            if (count > 0) {
+              holds.set(sessionID, count)
+              return
+            }
+            holds.delete(sessionID)
+            message.update(sessionID, () => {})
+          }
+        },
         loading(sessionID: string) {
           return store.session.messageLoading[sessionID] ?? false
         },
@@ -1736,10 +1796,12 @@ export function createData(config: CreateDataInput) {
           const cursor = store.session.messageCursor[sessionID]
           if (!cursor || signal?.aborted) return
           setStore("session", "messageLoading", sessionID, true)
+          const trim = trims.get(sessionID)
           const request = (async () => {
             const fetched: SessionMessageInfo[] = []
-            let next: string | undefined = cursor
-            do {
+            let next = cursor === true ? await olderThanWindow(sessionID, fetched, signal) : cursor
+            if (signal?.aborted) return
+            while (next && (options?.all || fetched.length === 0)) {
               const response = await api().message.list(
                 {
                   sessionID,
@@ -1751,8 +1813,9 @@ export function createData(config: CreateDataInput) {
               if (signal?.aborted) return
               fetched.push(...response.data)
               next = response.cursor.next ?? undefined
-              if (!options?.all) break
-            } while (next)
+            }
+            // A trim while reading left a gap between these pages and the retained window.
+            if (trims.get(sessionID) !== trim) return
             // A jump through history publishes once, not once per page of offscreen messages.
             const existing = store.session.message[sessionID] ?? []
             const ids = new Set(existing.map((item) => item.id))
