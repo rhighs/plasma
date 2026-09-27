@@ -3056,6 +3056,37 @@ describe("SessionRunnerLLM", () => {
     })
   })
 
+  scenario("fails instead of compacting every step when compaction leaves the prompt over the ceiling", function* (s) {
+    yield* s.llm.push(TestLLM.textWithUsage("Earlier answer", "text-first", 3_950))
+    yield* s.runPrompt("Earlier question ".repeat(180))
+    s.currentModel = compactModel
+    s.requests.length = 0
+    // Every response measures a prompt over the 3,600-token ceiling, even the first one after compaction.
+    const echo = (id: string) =>
+      TestLLM.complete(
+        { reason: { normalized: "tool-calls" }, usage: { inputTokens: 3_950, nonCachedInputTokens: 3_950 } },
+        LLMEvent.toolCall({ id, name: "echo", input: { text: id } }),
+      )
+    yield* s.llm.push(
+      TestLLM.text("## Objective\n- Keep going", "summary-first"),
+      echo("first"),
+      TestLLM.text("## Objective\n- Keep going again", "summary-second"),
+      echo("second"),
+    )
+    yield* s.admit("Loop with tools")
+
+    expect((yield* s.resume.pipe(Effect.flip)).message).toContain(
+      "The last compaction left a 3950-token prompt, over this model's 3600-token limit",
+    )
+    expect(s.requests).toHaveLength(2)
+    expect(s.executions).toEqual(["first"])
+    const compactions = (yield* s.messages).flatMap((message) => (message.type === "compaction" ? [message] : []))
+    expect(compactions.map((message) => message.status).toSorted()).toEqual(["completed", "failed"])
+    expect(compactions.find((message) => message.status === "completed")).toMatchObject({
+      summary: "## Objective\n- Keep going",
+    })
+  })
+
   scenario("automatically compacts into a completed summary and retained recent turn", function* (s) {
     const store = yield* SessionStore.Service
     yield* s.llm.push(TestLLM.textWithUsage("Earlier answer", "text-first", 3_950))

@@ -226,6 +226,16 @@ export const layer = Layer.effect(
             `The system prompt, instructions, and tool definitions take about ${fixed} tokens, leaving no room for the conversation within this model's ${cap}-token limit`,
           ),
         )
+      // The first response after the last compaction measured what that compaction left. If it was already over the
+      // ceiling, compacting again rebuilds about the same context and would repeat on every step.
+      const left = trigger.reason === "auto" ? measuredAfterCompaction(context) : undefined
+      if (left !== undefined && left >= ceiling)
+        return yield* publish(
+          trigger,
+          overBudget(
+            `The last compaction left a ${left}-token prompt, over this model's ${ceiling}-token limit, so compacting again cannot make room`,
+          ),
+        )
       // The summary may use its whole output limit; the verbatim recent part gets what is left.
       const keep = Math.max(
         0,
@@ -724,6 +734,21 @@ export const node = makeLocationNode({
 const previousCompaction = (messages: ReadonlyArray<SessionMessage.Info>) => {
   const [first] = messages
   return first?.type === "compaction" && first.status === "completed" ? first : undefined
+}
+
+/**
+ * The prompt the provider measured for the first response after the latest compaction, when only instruction updates
+ * came between them: the context that compaction left. Undefined when other input or an unmeasured response came
+ * first, and once the user has prompted again, which gives one more compaction a chance.
+ */
+const measuredAfterCompaction = (context: SessionContext.Loaded) => {
+  const messages = context.messages
+  if (messages[0]?.type !== "compaction" || messages[0].status !== "completed") return
+  const index = messages.findIndex((message, index) => index > 0 && message.type !== "system")
+  const first = messages[index]
+  if (first?.type !== "assistant" || !first.tokens || !hasMeasuredPrompt(first, context.model)) return
+  if (messages.slice(index + 1).some((message) => message.type === "user")) return
+  return first.tokens.input + first.tokens.cache.read + first.tokens.cache.write
 }
 
 const overBudget = (reason: string): Failure => ({
