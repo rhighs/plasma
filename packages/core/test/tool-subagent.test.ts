@@ -1,5 +1,5 @@
-import { describe, expect } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { describe, expect, test } from "bun:test"
+import { Deferred, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect"
 import { LanguageModel } from "@opencode/ai"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
@@ -33,6 +33,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Permission } from "@opencode/core/permission"
+import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { Tool } from "@opencode/core/tool"
 import { tmpdir } from "./fixture/tmpdir"
@@ -651,6 +652,131 @@ describe("SubagentTool", () => {
     ),
   )
 
+  completionIt.live("reports a background subagent waiting on permission and cancels it", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { subagent_depth: 2 } })),
+          )
+          const sessions = yield* Session.Service
+          const llm = yield* TestLLM.Test
+          const parent = yield* sessions.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+            model: parentModel,
+            title: "Cancellation recipient",
+          })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const location = locations.get(parent.location)
+          // The child's own nested subagent call must be approved first, so it parks on a permission ask.
+          yield* Agent.Service.use((agents) =>
+            agents.transform((editor) =>
+              editor.update(Agent.ID.make("reviewer"), (agent) => {
+                agent.permissions.push({ action: "subagent", resource: "*", effect: "ask" })
+              }),
+            ),
+          ).pipe(Effect.provide(location))
+          const registry = yield* Tool.Service.pipe(Effect.provide(location))
+
+          const notices = yield* parentNotices(parent.id, 2)
+          yield* llm.push(
+            TestLLM.tool("call-nested", SubagentTool.name, { agent: "reviewer", description: "nested", prompt: "go" }),
+          )
+          const launched = yield* executeTool(registry, {
+            sessionID: parent.id,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-background-cancel",
+              name: SubagentTool.name,
+              input: { agent: "reviewer", description: "gated review", prompt: "review", background: true },
+            },
+          })
+          const childID = outputSessionID(launched.metadata)
+          const status = SubagentJob.status(childID).pipe(Effect.provide(location))
+          expect(
+            yield* status.pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("5 millis"),
+                until: (state) => state === "waiting_permission",
+              }),
+              Effect.timeout("3 seconds"),
+            ),
+          ).toBe("waiting_permission")
+
+          expect(
+            yield* executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-cancel",
+                name: SubagentTool.cancelName,
+                input: { sessionID: childID },
+              },
+            }),
+          ).toMatchObject({ status: "completed", output: { sessionID: childID, state: "cancelled" } })
+          yield* sessions.wait(childID)
+          expect(yield* status).toBe("cancelled")
+          expect((yield* sessions.get(childID)).outcome).toBe("interrupted")
+
+          // The parent gets exactly one cancellation notice before later work on the child.
+          yield* llm.serve(replyTo("one more thing", "direct follow-up reply"))
+          yield* sessions.prompt({ sessionID: childID, text: "one more thing" })
+          expect(yield* Fiber.join(notices)).toMatchObject([
+            {
+              payload: {
+                text: expect.stringContaining('state="cancelled"'),
+                metadata: { childID, state: "cancelled" },
+              },
+            },
+            { payload: { text: expect.stringContaining("direct follow-up reply"), metadata: { childID } } },
+          ])
+        }),
+      ),
+    ),
+  )
+
+  it.live("cancels only children of the calling session", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const parent = yield* sessions.create({ location })
+          const other = yield* sessions.create({ location })
+          const unrelated = yield* sessions.create({ parentID: other.id, title: "other" })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const cancel = (sessionID: string, id: string) =>
+            executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: { type: "tool-call" as const, id, name: SubagentTool.cancelName, input: { sessionID } },
+            })
+
+          expect(yield* cancel(unrelated.id, "call-cancel-unrelated")).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: `Session ${unrelated.id} is not a child of the current session` },
+          })
+          const missing = Session.ID.create()
+          expect(yield* cancel(missing, "call-cancel-missing")).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: `Subagent session not found: ${missing}` },
+          })
+        }),
+      ),
+    ),
+  )
+
   followIt.live("returns the result of a successor turn started while the joined turn settled", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
@@ -1223,4 +1349,24 @@ describe("SubagentTool", () => {
       ),
     ),
   )
+})
+
+describe("SubagentJob.state", () => {
+  test("derives task state from the job, the child's execution, and pending asks", () => {
+    const cases = [
+      [{ active: false, waiting: false }, "queued"],
+      [{ job: { status: "running" }, active: false, waiting: false }, "queued"],
+      [{ job: { status: "running" }, active: true, waiting: false }, "running"],
+      [{ job: { status: "running" }, active: true, waiting: true }, "waiting_permission"],
+      [{ job: { status: "completed" }, active: true, waiting: false }, "completed"],
+      [{ job: { status: "error" }, active: false, waiting: false }, "failed"],
+      [{ job: { status: "cancelled" }, active: true, waiting: true }, "cancelled"],
+      [{ job: { status: "timed_out" }, active: false, waiting: false }, "timed_out"],
+      [{ active: true, waiting: false }, "running"],
+      [{ active: false, waiting: false, outcome: "succeeded" }, "completed"],
+      [{ active: false, waiting: false, outcome: "failed" }, "failed"],
+      [{ active: false, waiting: false, outcome: "interrupted" }, "cancelled"],
+    ] as const
+    for (const [input, state] of cases) expect(SubagentJob.state(input)).toBe(state)
+  })
 })

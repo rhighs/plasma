@@ -1,10 +1,12 @@
 export * as SubagentJob from "./subagent-job.js"
 
-import { DateTime, Duration, Effect, Exit, Option, Scope, Stream } from "effect"
+import { DateTime, Duration, Effect, Exit, Option, Schema, Scope, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Config } from "../config.js"
+import { Form } from "../form.js"
 import { Job } from "../job.js"
+import { Permission } from "../permission.js"
 import { Session } from "../session.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
@@ -16,11 +18,60 @@ type Recovery = Extract<Job.Recovery, { kind: "subagent" }>
 /** Wall-clock limit for one subagent run unless the agent or `experimental.subagent_timeout` sets one. */
 export const DEFAULT_TIMEOUT = 60 * 60 * 1000
 
+export const State = Schema.Literals([
+  "queued",
+  "running",
+  "waiting_permission",
+  "completed",
+  "failed",
+  "cancelled",
+  "timed_out",
+])
+export type State = typeof State.Type
+
+/**
+ * A subagent task's state. A finished job decides it. While the job runs, or when no job observes
+ * the child, the child's execution decides it, and a pending permission ask or form marks it waiting.
+ */
+export function state(input: {
+  readonly job?: Pick<Job.Info, "status">
+  readonly active: boolean
+  readonly waiting: boolean
+  readonly outcome?: SessionSchema.Info["outcome"]
+}): State {
+  if (input.job !== undefined && input.job.status !== "running")
+    return input.job.status === "error" ? "failed" : input.job.status
+  if (input.active) return input.waiting ? "waiting_permission" : "running"
+  if (input.job !== undefined || input.outcome === undefined) return "queued"
+  if (input.outcome === "succeeded") return "completed"
+  if (input.outcome === "failed") return "failed"
+  return "cancelled"
+}
+
+/** A child's current task state, read from its Location's permission and form services. */
+export const status = Effect.fn("SubagentJob.status")(function* (sessionID: SessionSchema.ID) {
+  const jobs = yield* Job.Service
+  const sessions = yield* Session.Service
+  const permission = yield* Permission.Service
+  const forms = yield* Form.Service
+  return state({
+    job: yield* jobs.get(sessionID),
+    active: (yield* sessions.active).has(sessionID),
+    waiting: (yield* permission.forSession(sessionID)).length > 0 || (yield* forms.list({ sessionID })).length > 0,
+    outcome: Option.getOrUndefined(yield* sessions.get(sessionID).pipe(Effect.option))?.outcome,
+  })
+})
+
 interface Runner {
   /** Runs `admit` (the child's prompt admission) and starts or joins the job observing the child. */
   start: <E = never>(recovery: Recovery, admit?: Effect.Effect<unknown, E>) => Effect.Effect<Job.Info, E>
   background: (recovery: Recovery) => Effect.Effect<void>
   notify: (recovery: Recovery, startedAt: number) => Effect.Effect<void>
+  /**
+   * Ends the child's task as cancelled and interrupts its execution. A background task's parent
+   * receives the cancellation notice; a finished task keeps its terminal state.
+   */
+  cancel: (sessionID: SessionSchema.ID) => Effect.Effect<State>
   /**
    * Reports child busy periods no subagent job observed: turns prompted directly by a user or
    * plugin, turns woken by the child's own background work, and turns that started while the
@@ -222,7 +273,17 @@ export const make: Effect.Effect<
       Effect.asVoid,
     )
 
-  return { start, background, notify, observe }
+  // The job settles as cancelled before the interruption lands, so the child's own settlement
+  // cannot race it into another outcome and the busy period stays covered by the cancelled job.
+  const cancel = Effect.fn("SubagentJob.cancel")(function* (sessionID: SessionSchema.ID) {
+    const job = yield* jobs.cancel(sessionID)
+    const interrupted = yield* sessions.interrupt(sessionID)
+    if (job === undefined && interrupted) return "cancelled" as const
+    const outcome = Option.getOrUndefined(yield* sessions.get(sessionID).pipe(Effect.option))?.outcome
+    return state({ job, active: false, waiting: false, outcome })
+  })
+
+  return { start, background, notify, cancel, observe }
 })
 
 /**

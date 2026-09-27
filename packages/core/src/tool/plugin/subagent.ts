@@ -52,6 +52,22 @@ export const Output = Schema.Struct({
   status: Schema.Literals(["completed", "running"]),
   output: Schema.String,
 })
+export const cancelName = "subagent_cancel"
+
+export const CancelInput = Schema.Struct({
+  sessionID: SessionSchema.ID.annotate({ description: "The sessionID of a subagent this session started." }),
+})
+
+export const CancelOutput = Schema.Struct({
+  sessionID: SessionSchema.ID,
+  state: SubagentJob.State,
+})
+
+export const cancelDescription = [
+  "Cancels a subagent this session started, typically one running in the background, when its work is no longer needed.",
+  "The subagent is interrupted and its task ends as cancelled. Its session keeps the partial work; pass its sessionID to the subagent tool to continue it later.",
+].join("\n")
+
 export const description = [
   "Spawns an agent in a child session to work on the specified task.",
   "The output includes a sessionID you can pass back later to continue that specific conversation with the subagent.",
@@ -268,6 +284,37 @@ export const Plugin = {
                     ? `<subagent sessionID="${output.sessionID}" state="completed">\n${output.output}\n</subagent>`
                     : output.output,
                 metadata: { sessionID: output.sessionID, status: output.status },
+              })),
+            ),
+        }),
+      )
+      .pipe(Effect.orDie)
+
+    yield* ctx.tool
+      .transform((editor) =>
+        editor.add({
+          name: cancelName,
+          options: { codemode: false },
+          description: cancelDescription,
+          input: CancelInput,
+          output: CancelOutput,
+          execute: (input, context) =>
+            Effect.gen(function* () {
+              const child = yield* sessions
+                .get(input.sessionID)
+                .pipe(
+                  Effect.mapError(
+                    (error) => new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
+                  ),
+                )
+              if (child.parentID !== context.sessionID)
+                return yield* new ToolFailure({ message: `Session ${child.id} is not a child of the current session` })
+              return { sessionID: child.id, state: yield* subagents.cancel(child.id) }
+            }).pipe(
+              Effect.map((output) => ({
+                output,
+                content: `Subagent ${output.sessionID} is ${output.state}.`,
+                metadata: output,
               })),
             ),
         }),
