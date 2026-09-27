@@ -82,6 +82,7 @@ const it = testEffect(
       InstructionBuiltIns.node.replace(
         Layer.mock(InstructionBuiltIns.Service, {
           load: () => Effect.succeed(source("core/environment", () => "<env>working directory</env>")),
+          session: (sessionID) => Effect.succeed(source("core/session", () => `Session ID: ${sessionID}`)),
         }),
       ),
       InstructionDiscovery.node.replace(
