@@ -320,9 +320,22 @@ const layer = Layer.unwrap(
     const echoNode = makeLocationNode({ name: "test/session-runner-tools", layer: echo, deps: [Tool.node] })
     const models = Layer.mock(SessionRunnerModel.Service)({
       resolve: (session) =>
-        state.modelResolveHook.pipe(
+        (session.model?.id === "missing"
+          ? Effect.fail(
+              new SessionRunnerModel.ModelUnavailableError({
+                providerID: session.model.providerID,
+                modelID: session.model.id,
+              }),
+            )
+          : state.modelResolveHook
+        ).pipe(
           Effect.map(() => {
-            const selected = session.model?.id === "replacement" ? replacementModel : state.currentModel
+            const selected =
+              session.model?.id === "replacement"
+                ? replacementModel
+                : session.model?.id === "compact"
+                  ? compactModel
+                  : state.currentModel
             return SessionRunnerModel.resolved(selected, {
               capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
               cost: [],
@@ -3030,6 +3043,93 @@ describe("SessionRunnerLLM", () => {
         (type) => type === Bus.versionedType(SessionEvent.Compaction.Failed.type, 1),
       ),
     ).toHaveLength(1)
+  })
+
+  const configureCompactionModel = (id: string, variant?: string) =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      yield* agents.transform((editor) =>
+        editor.update(Agent.ID.make("compaction"), (agent) => {
+          agent.hidden = true
+          agent.model = {
+            providerID: Provider.ID.make("fake"),
+            id: Model.ID.make(id),
+            ...(variant === undefined ? {} : { variant: Model.VariantID.make(variant) }),
+          }
+        }),
+      )
+    })
+
+  scenario("writes summaries with the compaction agent's model and variant", function* (s) {
+    yield* configureCompactionModel("replacement", "low")
+    yield* s.llm.push(TestLLM.text("Earlier answer", "history"))
+    yield* s.runPrompt("Earlier question")
+    s.requests.length = 0
+    yield* s.llm.push(TestLLM.text("## Objective\n- Summarized by the compaction model", "summary"))
+    const compaction = yield* s.session.compact({ sessionID })
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(1)
+    expect(s.requests[0]?.model).toBe(replacementModel)
+    expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
+      status: "completed",
+      model: { providerID: "fake", id: "replacement", variant: "low" },
+    })
+    // The session keeps answering with its own model.
+    yield* s.llm.push(TestLLM.text("Continued", "continued"))
+    yield* s.runPrompt("Continue")
+    expect(s.requests[1]?.model).toBe(model)
+  })
+
+  scenario("fits the summary request to a smaller compaction model window", function* (s) {
+    yield* configureCompactionModel("compact")
+    yield* s.llm.push(...Array.from({ length: 4 }, (_, index) => TestLLM.text(`Answer ${index}`, `answer-${index}`)))
+    yield* Effect.forEach(
+      Array.from({ length: 4 }, (_, index) => index),
+      (index) => s.runPrompt(`Request ${index}: ${"x".repeat(8_000)}`),
+    )
+    s.requests.length = 0
+    yield* s.llm.push(TestLLM.text("## Objective\n- Summarized in a small window", "summary"))
+    const compaction = yield* s.session.compact({ sessionID })
+    yield* s.resume
+
+    // The session model's window holds the whole history; the 4k compaction model's does not.
+    expect(s.requests).toHaveLength(1)
+    expect(s.requests[0]?.model).toBe(compactModel)
+    expect(userTexts(s.requests[0])[0]).toContain("older exchanges omitted")
+    expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({ status: "completed" })
+  })
+
+  scenario("summarizes with the session model when the compaction model is unavailable", function* (s) {
+    yield* configureCompactionModel("missing")
+    yield* s.llm.push(TestLLM.text("Earlier answer", "history"))
+    yield* s.runPrompt("Earlier question")
+    s.requests.length = 0
+    yield* s.llm.push(TestLLM.text("## Objective\n- Summarized by the session model", "summary"))
+    const compaction = yield* s.session.compact({ sessionID })
+    yield* s.resume
+
+    expect(s.requests[0]?.model).toBe(model)
+    expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({
+      status: "completed",
+      model: { providerID: "fake", id: "fake-model" },
+    })
+  })
+
+  scenario("keeps the context when the compaction model fails", function* (s) {
+    yield* configureCompactionModel("replacement")
+    yield* s.llm.push(TestLLM.text("Earlier answer", "history"))
+    yield* s.runPrompt("Earlier question")
+    s.requests.length = 0
+    yield* s.llm.push(Stream.fail(invalidRequest()))
+    const compaction = yield* s.session.compact({ sessionID })
+    yield* s.resume
+
+    expect(s.requests.map((request) => request.model)).toEqual([replacementModel])
+    expect((yield* s.messages).find((message) => message.id === compaction.id)).toMatchObject({ status: "failed" })
+    yield* s.llm.push(TestLLM.text("Continued", "continued"))
+    yield* s.runPrompt("Continue")
+    expect(userTexts(s.requests[1])).toContain("Earlier question")
   })
 
   scenario("records manual compaction model resolution failures without calling the model", function* (s) {

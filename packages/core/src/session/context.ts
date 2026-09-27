@@ -65,6 +65,11 @@ export interface Interface {
       }
     | undefined
   >
+  /**
+   * Resolves the model configured on the compaction agent. Undefined when none is configured or it cannot be
+   * resolved, in which case summaries use the session model.
+   */
+  readonly selectCompaction: (session: SessionSchema.Info) => Effect.Effect<SessionRunnerModel.Resolved | undefined>
   readonly request: SessionModelRequest.Interface
 }
 
@@ -116,6 +121,21 @@ const layer = Layer.effect(
       const selected = preferred ?? primary
       if (!selected) return
       return { agent, primary, selected }
+    })
+
+    const selectCompaction = Effect.fn("SessionContext.selectCompaction")(function* (session: SessionSchema.Info) {
+      const agent = yield* agents.get(Agent.ID.make("compaction"))
+      if (!agent?.model) return
+      const configured = agent.model
+      return yield* resolveModel({ ...session, model: configured }).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("compaction model is unavailable; summarizing with the session model", {
+            model: `${configured.providerID}/${configured.id}`,
+            error: error.message,
+          }),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      )
     })
 
     const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
@@ -177,7 +197,7 @@ const layer = Layer.effect(
       }
     })
 
-    return Service.of({ select, load, resolveModel, selectTitle, request })
+    return Service.of({ select, load, resolveModel, selectTitle, selectCompaction, request })
   }),
 )
 

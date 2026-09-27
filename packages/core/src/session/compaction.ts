@@ -49,9 +49,20 @@ export type Editor = {
 
 export type Trigger =
   /** `overflow`: the provider just rejected this context as too long. */
-  | { readonly reason: "auto" | "overflow"; readonly context: SessionContext.Loaded }
+  | { readonly reason: "auto" | "overflow"; readonly context: SessionContext.Loaded; readonly summaryModel?: Writer }
   /** `inputID` is the `/compact` inbox item, whose message shows the outcome. */
-  | { readonly reason: "manual"; readonly context: SessionContext.Loaded; readonly inputID: SessionMessage.ID }
+  | {
+      readonly reason: "manual"
+      readonly context: SessionContext.Loaded
+      readonly inputID: SessionMessage.ID
+      readonly summaryModel?: Writer
+    }
+
+/**
+ * Resolves the model configured to write summaries, only once a summary is about to be written. Without one, the
+ * session model writes it. Native compaction always uses the session model.
+ */
+type Writer = Effect.Effect<SessionContext.Loaded["model"] | undefined>
 
 export type Outcome =
   /** Only `auto` skips: the context fits, or automatic compaction is off. */
@@ -236,6 +247,11 @@ export const layer = Layer.effect(
             `The last compaction left a ${left}-token prompt, over this model's ${ceiling}-token limit, so compacting again cannot make room`,
           ),
         )
+      // A native compaction only replays on the endpoint that made it, so only a summary can come from another model,
+      // and then its request has to fit that model's window too.
+      const native = context.model.compaction?.type === "native"
+      const writer = native ? undefined : yield* trigger.summaryModel ?? Effect.undefined
+      const aim = writer ? Math.min(budget, calculateCeiling(writer.limit, undefined)) : budget
       // The summary may use its whole output limit; the verbatim recent part gets what is left.
       const keep = Math.max(
         0,
@@ -243,18 +259,19 @@ export const layer = Layer.effect(
           settings.keep,
           cap -
             fixed -
-            SessionModelRequest.outputLimit(context.model.limit, "compaction", { measured: budget, estimated: 0 }),
+            SessionModelRequest.outputLimit((writer ?? context.model).limit, "compaction", {
+              measured: aim,
+              estimated: 0,
+            }),
         ),
       )
 
-      const compaction =
-        context.model.compaction?.type === "native"
-          ? compactNatively(trigger, budget, keep)
-          : summarize(trigger, budget, keep, cap - fixed)
+      const target = writer ? { ...trigger, context: { ...context, model: writer } } : trigger
+      const compaction = native ? compactNatively(target, budget, keep) : summarize(target, aim, keep, cap - fixed)
       return yield* compaction.pipe(
         Effect.matchEffect({
-          onSuccess: (result) => publish(trigger, result),
-          onFailure: (failure) => publish(trigger, failure),
+          onSuccess: (result) => publish(target, result),
+          onFailure: (failure) => publish(target, failure),
         }),
       )
     })
