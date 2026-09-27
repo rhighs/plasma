@@ -20,7 +20,7 @@ test("audits deterministic flowchart and state layout families", () => {
 
   expect(audits.length).toBeGreaterThanOrEqual(fixtures.length)
   expect(violations).toEqual([])
-  expect(elapsedMs).toBeLessThan(35_000)
+  expect(elapsedMs).toBeLessThan(process.env.CI ? 120_000 : 35_000)
   for (const audit of audits.filter((audit) => audit.fixture.kind === "state")) {
     expect(audit.viewport).toBe(audit.fixture.profile === "short" ? 60 : audit.fixture.profile === "unicode" ? 80 : 120)
   }

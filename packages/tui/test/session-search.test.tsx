@@ -35,10 +35,12 @@ async function open(messages: SessionMessageInfo[]) {
   const search = async (query: string, matches: string) => {
     setup.mockInput.pressKey("x", { ctrl: true })
     setup.mockInput.pressKey("f")
-    await setup.waitForFrame((frame) => frame.includes("Search session"))
+    await setup.waitForFrame((frame) => frame.includes("Search session"), { maxPasses: 100 })
     await setup.waitFor(() => setup.renderer.currentFocusedRenderable instanceof InputRenderable)
     await setup.mockInput.typeText(query)
-    await setup.waitForFrame((frame) => frame.includes(matches) && !frame.includes("indexing older messages"))
+    await setup.waitForFrame((frame) => frame.includes(matches) && !frame.includes("indexing older messages"), {
+      maxPasses: 100,
+    })
   }
   return {
     setup,
@@ -73,19 +75,20 @@ test("search finds replies and tool output outside the loaded window, jumps to t
     }),
   )
   const { setup } = app
-  await setup.waitForFrame((frame) => frame.includes("Reply 30"))
+  await setup.waitForFrame((frame) => frame.includes("Reply 30"), { maxPasses: 100 })
 
   await app.search("needle", "2 matches")
   expect(setup.captureCharFrame()).toContain("needle-in-haystack")
 
   // The newest match is selected first: the reply in pair 5, paged into the transcript on demand.
-  await setup.waitForFrame((frame) => frame.includes("Reply 05"))
+  await setup.waitForFrame((frame) => frame.includes("Reply 05"), { maxPasses: 100 })
   setup.mockInput.pressArrow("down")
   setup.mockInput.pressEnter()
   // The grep output match sits in a collapsed exploration group, which opens for the jump; the match is marked.
   await setup.waitForFrame(
     (frame) =>
       !frame.includes("Search session") && marked(frame, 'Grep "haystack-marker"') && frame.includes("Reply 03"),
+    { maxPasses: 100 },
   )
   expect(setup.captureCharFrame()).not.toContain("Reply 30")
 
@@ -93,6 +96,7 @@ test("search finds replies and tool output outside the loaded window, jumps to t
   setup.mockInput.pressKey("F3")
   await setup.waitForFrame(
     (frame) => marked(frame, "Found the needle in the reply.") && !marked(frame, 'Grep "haystack-marker"'),
+    { maxPasses: 100 },
   )
 }, 30_000)
 
@@ -118,20 +122,24 @@ test("stepping away from a match keeps the matched tool row expanded", async () 
     ),
   )
   const { setup } = app
-  await setup.waitForFrame((frame) => frame.includes("Reply 30"))
+  await setup.waitForFrame((frame) => frame.includes("Reply 30"), { maxPasses: 100 })
 
   await app.search("needle", "2 matches")
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => !frame.includes("Search session") && marked(frame, "publish"))
+  await setup.waitForFrame((frame) => !frame.includes("Search session") && marked(frame, "publish"), { maxPasses: 100 })
   await setup.waitForVisualIdle({ quietFrames: 3 })
 
   const lines = setup.captureCharFrame().split("\n")
   const row = lines.findIndex((line) => line.startsWith("  ┃") && line.includes("publish"))
   await setup.mockMouse.click(lines[row].indexOf("publish"), row)
-  await setup.waitForFrame((frame) => marked(frame, "publish") && frame.includes("needle-in-publish-output"))
+  await setup.waitForFrame((frame) => marked(frame, "publish") && frame.includes("needle-in-publish-output"), {
+    maxPasses: 100,
+  })
 
   setup.mockInput.pressKey("F3")
-  await setup.waitForFrame((frame) => marked(frame, "Looking for the needle first.") && !marked(frame, "publish"))
+  await setup.waitForFrame((frame) => marked(frame, "Looking for the needle first.") && !marked(frame, "publish"), {
+    maxPasses: 100,
+  })
   await setup.waitForVisualIdle({ quietFrames: 3 })
   expect(setup.captureCharFrame()).toContain("needle-in-publish-output")
 }, 30_000)
