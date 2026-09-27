@@ -39,7 +39,8 @@ async function render(revert: Record<string, unknown>, messages: unknown[]) {
     fetch: (url) => {
       if (url.pathname === `/api/session/${session.id}`) return json({ data: { ...session, revert } })
       // Pages are newest first.
-      if (url.pathname === `/api/session/${session.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+      if (url.pathname === `/api/session/${session.id}/message`)
+        return json({ data: messages.toReversed(), cursor: {} })
       if (
         url.pathname === `/api/session/${session.id}/inbox` ||
         url.pathname === `/api/session/${session.id}/permission`
@@ -71,4 +72,18 @@ test("warns when reverted steps have file changes no checkpoint captured", async
   expect(frame).toContain("File changes from 1 step were not captured and were not reverted")
   expect(frame).toContain("Kept input")
   expect(frame).not.toContain("Reverted input")
+})
+
+test("lists files the revert kept because they changed after the turn", async () => {
+  await using fixture = await render({ messageID: "msg_0002", files: [], conflicts: ["src/shared.ts", "notes.md"] }, [
+    { id: "msg_0000", type: "user", text: "Kept input", time: { created: 100 } },
+    { id: "msg_0002", type: "user", text: "Reverted input", time: { created: 1000 } },
+    assistant("msg_0003", "Captured step", { start: "tree-1", end: "tree-2", files: ["src/shared.ts"] }),
+  ])
+
+  const frame = await fixture.setup.waitForFrame((frame) => frame.includes("1 message reverted"))
+
+  expect(frame).toContain("Kept 2 files changed since the turn")
+  expect(frame).toContain("src/shared.ts")
+  expect(frame).toContain("notes.md")
 })

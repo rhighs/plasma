@@ -11,7 +11,7 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { Provider } from "@opencode/core/provider"
-import { AbsolutePath } from "@opencode/core/schema"
+import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
@@ -124,6 +124,68 @@ describe("Session.revert files", () => {
         }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
       }),
     // Real Location/plugin startup and Git snapshots can exceed five seconds under CI load.
+    { timeout: 15_000 },
+  )
+
+  it.live(
+    "keeps files changed after the turn and reports them as conflicts",
+    () =>
+      withTurn(
+        { "shared.txt": "Before.\n", "own.txt": "Before.\n", "cache.txt": "Before.\n" },
+        (directory) =>
+          Promise.all([
+            Bun.write(path.join(directory, "shared.txt"), "Turn edit.\n"),
+            Bun.write(path.join(directory, "own.txt"), "Turn edit.\n"),
+            fs.rm(path.join(directory, "cache.txt")),
+          ]),
+        Effect.fnUntraced(function* (turn) {
+          // Another session edits a file the turn changed, and the user regenerates the file the turn deleted as an
+          // ignored file, which no capture records.
+          yield* Effect.promise(async () => {
+            await Bun.write(path.join(turn.directory, "shared.txt"), "Other session edit.\n")
+            await Bun.write(path.join(turn.directory, ".gitignore"), "cache.txt\n")
+            await Bun.write(path.join(turn.directory, "cache.txt"), "Regenerated.\n")
+          })
+
+          const reverted = yield* turn.session.revert.stage({ sessionID: turn.sessionID, messageID: turn.boundary })
+
+          expect(yield* turn.read("own.txt")).toBe("Before.\n")
+          expect(yield* turn.read("shared.txt")).toBe("Other session edit.\n")
+          expect(yield* turn.read("cache.txt")).toBe("Regenerated.\n")
+          expect(reverted.conflicts).toEqual([RelativePath.make("cache.txt"), RelativePath.make("shared.txt")])
+          expect(reverted.files?.map((file) => file.file)).toEqual(["own.txt"])
+
+          yield* turn.session.revert.clear(turn.sessionID)
+          expect(yield* turn.read("own.txt")).toBe("Turn edit.\n")
+          expect(yield* turn.read("shared.txt")).toBe("Other session edit.\n")
+          expect(yield* turn.read("cache.txt")).toBe("Regenerated.\n")
+        }),
+      ),
+    { timeout: 15_000 },
+  )
+
+  it.live(
+    "redo keeps a file edited after the undo",
+    () =>
+      withTurn(
+        { "notes.txt": "Before.\n", "other.txt": "Before.\n" },
+        (directory) =>
+          Promise.all([
+            Bun.write(path.join(directory, "notes.txt"), "Turn edit.\n"),
+            Bun.write(path.join(directory, "other.txt"), "Turn edit.\n"),
+          ]),
+        Effect.fnUntraced(function* (turn) {
+          yield* turn.session.revert.stage({ sessionID: turn.sessionID, messageID: turn.boundary })
+          expect(yield* turn.read("notes.txt")).toBe("Before.\n")
+          yield* Effect.promise(() => Bun.write(path.join(turn.directory, "notes.txt"), "Edited after undo.\n"))
+
+          yield* turn.session.revert.clear(turn.sessionID)
+
+          expect(yield* turn.read("notes.txt")).toBe("Edited after undo.\n")
+          expect(yield* turn.read("other.txt")).toBe("Turn edit.\n")
+          expect((yield* turn.session.get(turn.sessionID)).revert).toBeUndefined()
+        }),
+      ),
     { timeout: 15_000 },
   )
 
@@ -267,6 +329,47 @@ describe("Session.revert files", () => {
     { timeout: 30_000 },
   )
 })
+
+/** Runs `body` in the Location of a fresh Git project whose one prompt was answered by a step running `change`. */
+const withTurn = <A, E>(
+  files: Record<string, string>,
+  change: (directory: string) => Promise<unknown>,
+  body: (turn: {
+    readonly directory: string
+    readonly session: Session.Interface
+    readonly sessionID: Session.ID
+    readonly boundary: SessionMessage.ID
+    readonly read: (file: string) => Effect.Effect<string>
+  }) => Effect.Effect<A, E, Snapshot.Service>,
+) =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const directory = path.join(tmp.path, "project")
+    yield* Effect.promise(async () => {
+      await fs.mkdir(directory)
+      await Promise.all(Object.entries(files).map(([file, text]) => Bun.write(path.join(directory, file), text)))
+      await $`git init -q`.cwd(directory).quiet()
+      await $`git -c core.fsmonitor=false add .`.cwd(directory).quiet()
+    })
+    const session = yield* Session.Service
+    const database = yield* Database.Service
+    const bus = yield* Bus.Service
+    const created = yield* session.create({ location: { directory: AbsolutePath.make(directory) } })
+    const prompt = yield* session.prompt({ sessionID: created.id, text: "Change files", resume: false })
+    yield* SessionInbox.promote(database.db, bus, created.id, "steer")
+    return yield* Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      yield* plugins.awaitActivation
+      yield* recordStep(created.id, () => change(directory))
+      return yield* body({
+        directory,
+        session,
+        sessionID: created.id,
+        boundary: prompt.id,
+        read: (file) => Effect.promise(() => Bun.file(path.join(directory, file)).text()),
+      })
+    }).pipe(Effect.provide(LocationServiceMap.Service.get(created.location)))
+  })
 
 /** Records one assistant step whose checkpoint captures the worktree before and after `change`. */
 const recordStep = Effect.fnUntraced(function* (sessionID: Session.ID, change: () => Promise<unknown>) {

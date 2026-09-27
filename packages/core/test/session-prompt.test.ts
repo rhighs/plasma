@@ -80,7 +80,7 @@ const locations = makeGlobalNode({
             }),
             Layer.mock(Snapshot.Service, {
               capture: () => Effect.undefined,
-              restore: () => Effect.void,
+              restore: () => Effect.succeed([]),
             }),
             Layer.mock(Plugin.Service, { awaitActivation: Effect.void }),
           ).pipe(Layer.fresh) as unknown as Layer.Layer<LocationServices>,

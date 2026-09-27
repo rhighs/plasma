@@ -1446,6 +1446,7 @@ export function Session(props: {
                   <RevertMessage
                     count={messagesFromRevert().filter((message) => message.type === "user").length}
                     files={session()!.revert!.files ?? []}
+                    conflicts={session()!.revert!.conflicts ?? []}
                     uncaptured={
                       messagesFromRevert().filter(
                         (message) =>
@@ -2132,6 +2133,8 @@ function RevertMessage(props: {
     readonly additions: number
     readonly deletions: number
   }>
+  /** Files the revert kept because they changed after the reverted turn wrote them. */
+  conflicts: ReadonlyArray<string>
   /** Reverted steps whose file changes no checkpoint captured, so undo could not revert them. */
   uncaptured: number
 }) {
@@ -2203,6 +2206,16 @@ function RevertMessage(props: {
                   </Show>
                 </box>
               )}
+            </For>
+          </box>
+        </Show>
+        <Show when={props.conflicts.length > 0}>
+          <box paddingBottom={1} flexDirection="column">
+            <text fg={theme.text.feedback.warning.base}>
+              Kept {props.conflicts.length} file{props.conflicts.length === 1 ? "" : "s"} changed since the turn
+            </text>
+            <For each={props.conflicts}>
+              {(file) => <FilePath value={file} maxWidth={Math.max(2, ctx.width - 3)} fg={theme.text.base} />}
             </For>
           </box>
         </Show>

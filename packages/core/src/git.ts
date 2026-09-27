@@ -150,6 +150,12 @@ export interface Interface {
       from: TreeID
       to: TreeID
     }) => Effect.Effect<readonly RelativePath[], OperationError>
+    /** Mode and object of each listed path present in the tree; absent paths are omitted. */
+    readonly entries: (input: {
+      repository: Repository
+      tree: TreeID
+      paths: readonly RelativePath[]
+    }) => Effect.Effect<ReadonlyMap<RelativePath, string>, OperationError>
     readonly diff: (input: {
       repository: Repository
       from: TreeID
@@ -514,6 +520,27 @@ const layer = Layer.effect(
       ).map((file) => RelativePath.make(file))
     })
 
+    const treeEntries = Effect.fn("Git.tree.entries")(function* (input: {
+      repository: Repository
+      tree: TreeID
+      paths: readonly RelativePath[]
+    }) {
+      if (!input.paths.length) return new Map<RelativePath, string>()
+      const listed = yield* repositoryOperation("list_files", input.repository, [
+        "ls-tree",
+        "-z",
+        input.tree,
+        "--",
+        ...input.paths,
+      ])
+      return new Map(
+        nuls(listed.text).flatMap((record) => {
+          const tab = record.indexOf("\t")
+          return tab === -1 ? [] : [[RelativePath.make(record.slice(tab + 1)), record.slice(0, tab)] as const]
+        }),
+      )
+    })
+
     /**
      * Three batched invocations over the tree pair instead of three per file. An
      * explicit empty selection diffs nothing; an absent one diffs every changed path.
@@ -708,6 +735,7 @@ const layer = Layer.effect(
         capture: captureTree,
         write: writeTree,
         files: treeFiles,
+        entries: treeEntries,
         diff: treeDiff,
         restore,
       },

@@ -34,6 +34,15 @@ export interface DiffInput extends CompareInput {
 export interface RestoreInput {
   /** Paths are relative to the project root. */
   readonly files: ReadonlyMap<RelativePath, ID>
+  /**
+   * Restore a path only while its content in `current`, a fresh capture of the worktree, still matches its
+   * content in its `expected` tree. A path with no expectation or with other content is left untouched, as is
+   * a path both trees omit that exists on disk anyway, since no capture recorded what it holds.
+   */
+  readonly guard?: {
+    readonly current: ID
+    readonly expected: ReadonlyMap<RelativePath, ID>
+  }
 }
 
 export type Editor = {
@@ -63,8 +72,9 @@ export interface Interface extends State.Transformable<Editor> {
   /**
    * Restore selected project-relative paths from their associated trees. A path
    * absent from its selected tree is removed; paths outside the map are untouched.
+   * Returns the paths a guard kept unchanged.
    */
-  readonly restore: (input: RestoreInput) => Effect.Effect<void, Error>
+  readonly restore: (input: RestoreInput) => Effect.Effect<readonly RelativePath[], Error>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Snapshot") {}
@@ -194,9 +204,39 @@ const layer = Layer.effect(
     const restore = Effect.fn("Snapshot.restore")(function* (input: RestoreInput) {
       if (!enabled()) return yield* new Error({ operation: "restore", message: "Snapshots are disabled" })
       const repo = yield* repository.pipe(Effect.mapError((cause) => failure("restore", cause)))
+      const files = yield* plan(repo.worktree, input)
+      const kept = input.guard ? yield* changed(repo.snapshotRepository, files, input.guard) : []
+      for (const file of kept) files.delete(file)
       yield* git.tree
-        .restore({ repository: repo.snapshotRepository, files: yield* plan(repo.worktree, input) })
+        .restore({ repository: repo.snapshotRepository, files })
         .pipe(Effect.mapError((cause) => failure("restore", cause)))
+      return kept
+    })
+
+    const changed = Effect.fnUntraced(function* (
+      repository: Git.Repository,
+      files: ReadonlyMap<RelativePath, Git.TreeID>,
+      guard: NonNullable<RestoreInput["guard"]>,
+    ) {
+      const entries = (tree: ID, paths: readonly RelativePath[]) =>
+        git.tree
+          .entries({ repository, tree: Git.TreeID.make(tree), paths })
+          .pipe(Effect.mapError((cause) => failure("restore", cause)))
+      const paths = Array.from(files.keys())
+      const current = yield* entries(guard.current, paths)
+      const groups = new Map<ID, RelativePath[]>()
+      for (const file of paths) {
+        const tree = guard.expected.get(file)
+        if (tree) groups.set(tree, [...(groups.get(tree) ?? []), file])
+      }
+      const expected = new Map(
+        (yield* Effect.forEach(groups, ([tree, group]) => entries(tree, group))).flatMap((found) => Array.from(found)),
+      )
+      return yield* Effect.filter(paths, (file) => {
+        if (!guard.expected.has(file) || current.get(file) !== expected.get(file)) return Effect.succeed(true)
+        if (current.has(file)) return Effect.succeed(false)
+        return fs.existsSafe(path.join(repository.worktree, file))
+      })
     })
 
     return Service.of({ transform: state.transform, reload: state.reload, capture, files, diff, restore })
@@ -217,7 +257,7 @@ export const noopLayer = Layer.succeed(
     capture: () => Effect.undefined,
     files: () => Effect.succeed([]),
     diff: () => Effect.succeed([]),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed([]),
   }),
 )
 

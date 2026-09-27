@@ -373,6 +373,7 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* reverting(sessionID, (session) =>
       SessionRevert.clear(session).pipe(
         Effect.provideService(Instance.Service, instances),
+        Effect.provideService(Database.Service, database),
         Effect.provideService(Bus.Service, bus),
       ),
     )

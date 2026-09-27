@@ -480,7 +480,13 @@ export type PermissionRule = { action: string; resource: string; effect: Permiss
 
 export type PluginInfo = { id?: string; source: PluginSource; features: PluginFeatures; state: PluginState }
 
-export type SessionRevert = { messageID: string; partID?: string; snapshot?: string; files?: Array<FileDiffInfo> }
+export type SessionRevert = {
+  messageID: string
+  partID?: string
+  snapshot?: string
+  files?: Array<FileDiffInfo>
+  conflicts?: Array<string>
+}
 
 export type SessionStatsTools =
   | { mode: "none" }
@@ -3019,6 +3025,7 @@ export type SessionImportInput = {
           readonly deletions: number
           readonly status: "added" | "deleted" | "modified"
         }>
+        readonly conflicts?: ReadonlyArray<string>
       }
       readonly location: { readonly directory: string }
     }
@@ -3341,6 +3348,7 @@ export type SessionImportInput = {
           readonly deletions: number
           readonly status: "added" | "deleted" | "modified"
         }>
+        readonly conflicts?: ReadonlyArray<string>
       }
       readonly location: { readonly directory: string }
     }
@@ -3663,6 +3671,7 @@ export type SessionImportInput = {
           readonly deletions: number
           readonly status: "added" | "deleted" | "modified"
         }>
+        readonly conflicts?: ReadonlyArray<string>
       }
       readonly location: { readonly directory: string }
     }

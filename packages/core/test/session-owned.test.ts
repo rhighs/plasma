@@ -766,7 +766,7 @@ describe("SessionPrompt preparation", () => {
 })
 
 describe("SessionRevert operations", () => {
-  it.live("captures snapshots when staging and restores them when clearing", () =>
+  it.live("captures the redo checkpoint when staging and restores nothing it did not revert", () =>
     Effect.gen(function* () {
       const calls: string[] = []
       const fixture = yield* setup({
@@ -785,6 +785,7 @@ describe("SessionRevert operations", () => {
             restore: () =>
               Effect.sync(() => {
                 calls.push("restore")
+                return []
               }),
           }),
       })
@@ -796,7 +797,7 @@ describe("SessionRevert operations", () => {
       yield* SessionRevert.stage({ session, messageID: boundary.id, files: false }).pipe(
         Effect.provideService(Instance.Service, fixture.instances),
       )
-      expect(calls).toEqual(["capture", "capture", "diff"])
+      expect(calls).toEqual(["capture"])
 
       const staged = yield* handle.get()
       expect(staged.revert?.snapshot).toBe(Snapshot.ID.make("captured-tree"))
@@ -804,7 +805,7 @@ describe("SessionRevert operations", () => {
       const cleared = yield* handle.get()
       expect(cleared.revert).toBeUndefined()
       yield* SessionRevert.clear(cleared).pipe(Effect.provideService(Instance.Service, fixture.instances))
-      expect(calls).toEqual(["capture", "capture", "diff", "restore"])
+      expect(calls).toEqual(["capture"])
     }),
   )
 })
