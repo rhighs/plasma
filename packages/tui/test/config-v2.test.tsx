@@ -17,17 +17,8 @@ test("validates the explicit diff source defaults", () => {
   expect(() => decodeInfo({ diffs: { source: "auto" } })).toThrow()
 })
 
-test("validates mini replay and work spinner settings", () => {
-  expect(decodeInfo({ mini: { tools: "hide", replay: false, replay_limit: 50 } })).toEqual({
-    mini: { tools: "hide", replay: false, replay_limit: 50 },
-  })
-  expect(() => decodeInfo({ mini: { tools: "quiet" } })).toThrow()
-  expect(() => decodeInfo({ mini: { replay_limit: 0 } })).toThrow()
-  expect(() => decodeInfo({ mini: { replay_limit: 1.5 } })).toThrow()
-  expect(decodeInfo({ mini: { work_spinner: "quadrant-orbit" } })).toEqual({
-    mini: { work_spinner: "quadrant-orbit" },
-  })
-  expect(() => decodeInfo({ mini: { work_spinner: "unknown" } })).toThrow()
+test("ignores a saved mini block now that the mini interface is gone", () => {
+  expect(decodeInfo({ mini: { tools: "hide" } })).toEqual({})
 })
 
 test("validates the session tabs setting", () => {

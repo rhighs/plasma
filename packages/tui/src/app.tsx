@@ -1361,7 +1361,7 @@ function App() {
           <PaneResizeHandle resize={tabsResize} left={tabsResize.size() - 1} />
         </Show>
       </box>
-      <Show when={devtools() && !(route.data.type === "plugin" && route.data.id === "opencode.stats")}>
+      <Show when={devtools()}>
         <DevToolsBar />
       </Show>
       <Show when={!startup.skipInitialLoading}>
