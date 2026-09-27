@@ -1777,13 +1777,17 @@ export function createData(config: CreateDataInput) {
           sessionID: string,
           options?: {
             all?: boolean
+            /** Pages in bulk, like `all`, but stops after the page that loads a matching message. */
+            until?: (message: SessionMessageInfo) => boolean
             signal?: AbortSignal
             /** Runs synchronously inside the store-publication batch. */
             beforePublish?: () => void
           },
         ) {
           const signal = options?.signal
-          if (signal?.aborted) return
+          const until = options?.until
+          const loaded = () => until !== undefined && (store.session.message[sessionID] ?? []).some(until)
+          if (signal?.aborted || loaded()) return
           while (messageLoads.has(sessionID)) {
             const published = await (() => {
               const pending = messageLoads.get(sessionID)
@@ -1797,21 +1801,22 @@ export function createData(config: CreateDataInput) {
                 })
                 .finally(() => signal.removeEventListener("abort", cancel))
             })()
-            if ((!options?.all && published) || signal?.aborted) return
+            if ((!options?.all && !until && published) || signal?.aborted || loaded()) return
           }
           const cursor = store.session.messageCursor[sessionID]
           if (!cursor || signal?.aborted) return
+          const bulk = options?.all || until !== undefined
           setStore("session", "messageLoading", sessionID, true)
           const trim = trims.get(sessionID)
           const request = (async () => {
             const fetched: SessionMessageInfo[] = []
             let next = cursor === true ? await olderThanWindow(sessionID, fetched, signal) : cursor
             if (signal?.aborted) return
-            while (next && (options?.all || fetched.length === 0)) {
+            while (next && (bulk || fetched.length === 0)) {
               const response = await api().message.list(
                 {
                   sessionID,
-                  limit: options?.all ? 200 : messagePageLimit,
+                  limit: bulk ? 200 : messagePageLimit,
                   cursor: next,
                 },
                 { signal },
@@ -1819,6 +1824,7 @@ export function createData(config: CreateDataInput) {
               if (signal?.aborted) return
               fetched.push(...response.data)
               next = response.cursor.next ?? undefined
+              if (!options?.all && until && response.data.some(until)) break
             }
             // A trim while reading left a gap between these pages and the retained window.
             if (trims.get(sessionID) !== trim) return

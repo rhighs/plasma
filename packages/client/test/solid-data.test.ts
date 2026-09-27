@@ -900,6 +900,65 @@ test("loads bounded message pages", async () => {
   }
 })
 
+test("loads bulk history only until a requested message arrives", async () => {
+  const pages: Record<string, { ids: number[]; next?: string }> = {
+    "": { ids: [5], next: "p1" },
+    p1: { ids: [4, 3], next: "p2" },
+    p2: { ids: [2], next: "p3" },
+    p3: { ids: [1] },
+  }
+  const requests: { cursor: string | null; limit: string | null }[] = []
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
+      const cursor = url.searchParams.get("cursor")
+      requests.push({ cursor, limit: url.searchParams.get("limit") })
+      const page = pages[cursor ?? ""]
+      return Response.json({
+        data: page.ids.map((index) => ({
+          id: `msg_${index}`,
+          type: "user",
+          text: `Message ${index}`,
+          time: { created: index },
+        })),
+        cursor: page.next ? { next: page.next } : {},
+      })
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: { on: () => () => {}, listen: () => () => {} },
+    }),
+    dispose,
+  }))
+  const ids = () => setup.data.session.message.list("ses_refresh").map((message) => message.id)
+
+  try {
+    await setup.data.session.message.sync("ses_refresh")
+    await setup.data.session.message.loadMore("ses_refresh", { until: (message) => message.id === "msg_3" })
+    expect(ids()).toEqual(["msg_3", "msg_4", "msg_5"])
+    expect(setup.data.session.message.more("ses_refresh")).toBe(true)
+
+    await setup.data.session.message.loadMore("ses_refresh", { until: (message) => message.id === "msg_4" })
+    expect(requests).toHaveLength(2)
+
+    await setup.data.session.message.loadMore("ses_refresh", { until: (message) => message.id === "msg_1" })
+    expect(ids()).toEqual(["msg_1", "msg_2", "msg_3", "msg_4", "msg_5"])
+    expect(setup.data.session.message.more("ses_refresh")).toBe(false)
+    expect(requests).toEqual([
+      { cursor: null, limit: "20" },
+      { cursor: "p1", limit: "200" },
+      { cursor: "p2", limit: "200" },
+      { cursor: "p3", limit: "200" },
+    ])
+  } finally {
+    setup.dispose()
+  }
+})
+
 test.each(["success", "failure", "cancel", "cancel-retry", "cancel-page", "join-cancel", "join-failure"])(
   "bulk history (%s)",
   async (mode) => {

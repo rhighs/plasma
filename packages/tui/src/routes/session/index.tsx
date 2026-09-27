@@ -765,6 +765,21 @@ export function Session(props: {
       alignMessage(messageID, Math.max(0, y - (message?.type === "assistant" ? 1 : 0)))
     })
 
+  // Pickers can list messages older than the loaded window; page history in up to the target, then jump.
+  let revealTarget: string | undefined
+  const revealMessage = (messageID: string) => {
+    revealTarget = messageID
+    if (data.session.message.get(route.sessionID, messageID)) return jumpToMessage(messageID)
+    const sessionID = route.sessionID
+    void data.session.message.loadMore(sessionID, { until: (message) => message.id === messageID }).then(
+      () => {
+        if (revealTarget !== messageID || route.sessionID !== sessionID) return
+        if (data.session.message.get(sessionID, messageID)) jumpToMessage(messageID)
+      },
+      (error) => toast.error(error),
+    )
+  }
+
   function toBottom() {
     clearMessageNavigation()
     ensureAllRowsPending = undefined
@@ -985,7 +1000,7 @@ export function Session(props: {
         dialog.replace(() => (
           <DialogTimeline
             sessionID={route.sessionID}
-            onMove={jumpToMessage}
+            onMove={(messageID) => revealMessage(messageID)}
             setPrompt={(value) => promptRef.current?.set(value)}
           />
         ))
