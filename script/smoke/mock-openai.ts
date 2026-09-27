@@ -2,7 +2,8 @@
 // A tiny OpenAI-compatible chat completions server for end-to-end smoke tests.
 // The last user message selects the behavior:
 //   contains "tool"     -> first a shell tool call (echo smoke-tool-ok), then a text answer quoting the result
-//   contains "write"    -> first a shell tool call creating undo.txt, then "file written" (for undo/redo tests)
+//   contains "write a file" -> first a shell tool call creating undo.txt, then "file written" (for undo/redo tests)
+//   contains "write big" -> first a write tool call with a 450-line file, then a text answer quoting the result
 //   contains "long"     -> a shell tool call that sleeps for a long time (for tool interrupt tests)
 //   contains "guard"    -> a shell tool call the smoke config makes ask for permission (touch smoke-guarded)
 //   contains "quiz"     -> a question tool call
@@ -112,7 +113,12 @@ const server = Bun.serve({
         }
         if (toolResult === undefined && prompt.includes("long"))
           return call("shell", { command: "sleep 4242", description: "smoke" })
-        if (toolResult === undefined && prompt.includes("write"))
+        if (toolResult === undefined && prompt.includes("write big"))
+          return call("write", {
+            path: "big.txt",
+            content: Array.from({ length: 450 }, (_, line) => `generated line ${line}`).join("\n"),
+          })
+        if (toolResult === undefined && prompt.includes("write a file"))
           return call("shell", { command: "printf undo-me > undo.txt", description: "smoke" })
         if (toolResult === undefined && prompt.includes("tool"))
           return call("shell", { command: "echo smoke-tool-ok", description: "smoke" })
@@ -131,7 +137,7 @@ const server = Bun.serve({
               },
             ],
           })
-        const answer = prompt.includes("write")
+        const answer = prompt.includes("write a file")
           ? "file written"
           : toolResult !== undefined
             ? `tool said: ${toolResult.trim().slice(0, 80)}`

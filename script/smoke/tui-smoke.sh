@@ -112,6 +112,13 @@ wait_for "tool said: smoke-tool-ok" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "large write preview is bounded"
+type_prompt "write big file"
+wait_for "tool said: Created file" 60
+wait_for "more lines, click to show all" 10
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "Esc interrupts a hanging stream"
 type_prompt "hang now"
 wait_for "working on it" 60
