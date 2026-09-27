@@ -1,13 +1,16 @@
+import { existsSync } from "node:fs"
 import path from "node:path"
 
 const entrypoint = process.argv[1] ? path.resolve(process.argv[1]) : undefined
 
-export function selfCommand() {
+export function selfCommand(entry = entrypoint) {
   const runtime = path.basename(process.execPath, path.extname(process.execPath)).toLowerCase()
   if (runtime !== "bun" && runtime !== "node" && runtime !== "nodejs") return [process.execPath]
-  if (!entrypoint) throw new Error("Failed to resolve CLI entrypoint")
-  if (runtime === "node" || runtime === "nodejs") return [process.execPath, ...nodeFlags(), entrypoint]
-  return [process.execPath, entrypoint]
+  if (!entry) throw new Error("Failed to resolve CLI entrypoint")
+  if (runtime === "node" || runtime === "nodejs") return [process.execPath, ...nodeFlags(), entry]
+  // Source runs get their JSX preload from the CLI's bunfig, which Bun only finds relative to the cwd.
+  const config = path.join(path.dirname(entry), "..", "bunfig.toml")
+  return existsSync(config) ? [process.execPath, `--config=${config}`, entry] : [process.execPath, entry]
 }
 
 function nodeFlags() {
