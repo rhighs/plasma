@@ -340,6 +340,14 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             ),
           },
         }),
+        Spec.make("rename", {
+          description: "Rename a session",
+          params: {
+            ...ServerParams,
+            sessionID: Argument.string("sessionID").pipe(Argument.withDescription("Session ID to rename")),
+            title: Argument.string("title").pipe(Argument.withDescription("New session title")),
+          },
+        }),
         Spec.make("export", {
           description: "Export session data as JSON",
           params: {
