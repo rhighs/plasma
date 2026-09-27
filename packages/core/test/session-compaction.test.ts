@@ -308,7 +308,7 @@ it.effect("auto compaction ignores provider usage larger than the model window",
     const time = { created: DateTime.makeUnsafe(0) }
     const user = (text: string) =>
       SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time })
-    const answered = (input: number) => [
+    const answered = (input: number, output = 10) => [
       user("Question"),
       Schema.decodeUnknownSync(SessionMessage.Assistant)({
         id: SessionMessage.ID.create(),
@@ -316,7 +316,7 @@ it.effect("auto compaction ignores provider usage larger than the model window",
         agent: Agent.defaultID,
         model: { id: "summary-model", providerID: "test" },
         content: [{ type: "text", text: "Answer" }],
-        tokens: { input, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+        tokens: { input, output, reasoning: 0, cache: { read: 0, write: 0 } },
         time: { created: 0, completed: 0 },
       }),
       user("Next question"),
@@ -334,6 +334,10 @@ it.effect("auto compaction ignores provider usage larger than the model window",
     const inflated = context(answered(25_000_000))
     expect(SessionCompaction.estimateContext(inflated)).toBeLessThan(1_000)
     expect(yield* compaction.compact({ reason: "auto", context: inflated })).toEqual({ status: "skipped" })
+    // So is an output count that makes the call larger than the whole context window.
+    const runaway = context(answered(1_000, 25_000_000))
+    expect(SessionCompaction.estimateContext(runaway)).toBeLessThan(1_000)
+    expect(yield* compaction.compact({ reason: "auto", context: runaway })).toEqual({ status: "skipped" })
     expect(requests).toHaveLength(0)
     // A count within the window is still trusted.
     expect(SessionCompaction.estimateContext(context(answered(1_000_000)))).toBeGreaterThan(1_000_000)

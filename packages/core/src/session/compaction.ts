@@ -1006,15 +1006,17 @@ const calculateCeiling = (limit: SessionContext.Loaded["model"]["limit"], buffer
 /**
  * Another provider's count may describe a native window this model cannot replay. History then holds the original
  * messages that window stood for, which the count leaves out, so only the current provider's counts are trusted.
- * No provider accepts a prompt larger than the model's window either, so a larger count is a bad usage report rather
- * than a measurement. Trusting it would make every later step look due for compaction, so the estimate is used.
+ * No provider accepts a prompt larger than the model's window or a call larger than its context either, so a larger
+ * count is a bad usage report rather than a measurement. Trusting it would make every later step look due for
+ * compaction, so the estimate is used.
  */
 const hasMeasuredPrompt = (message: SessionMessage.Info, model: SessionContext.Loaded["model"]) => {
   if (message.type !== "assistant" || message.model.providerID !== model.ref.providerID || message.error) return false
   if (message.tokens === undefined) return false
   const prompt = message.tokens.input + message.tokens.cache.read + message.tokens.cache.write
   const window = model.limit.input || model.limit.context
-  return prompt > 0 && (window <= 0 || prompt <= window)
+  const total = prompt + message.tokens.output + message.tokens.reasoning
+  return prompt > 0 && (window <= 0 || prompt <= window) && (model.limit.context <= 0 || total <= model.limit.context)
 }
 
 const estimateRequest = (request: Pick<LLMRequest, "system" | "tools" | "messages">) =>
