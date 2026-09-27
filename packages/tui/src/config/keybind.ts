@@ -126,6 +126,7 @@ export const Definitions = {
   "session.retry": keybind("<leader>shift+r", "Retry now instead of waiting out retry backoff"),
   "session.background": keybind("ctrl+b", "Background blocking session tools"),
   "session.compact": keybind("<leader>c", "Compact the session"),
+  "session.context": keybind("none", "Show what fills the context window"),
   "session.aside": keybind("none", "Ask a side question"),
   "session.cd": keybind("none", "Change working directory"),
   "session.queued_prompts": keybind("<leader>q", "Manage queued prompts"),

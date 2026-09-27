@@ -31,14 +31,18 @@ const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
     choices: [{ index: 0, delta, finish_reason: finish }],
   })}\n\n`
 
-const usage = `data: ${JSON.stringify({
-  id: "chatcmpl-smoke",
-  object: "chat.completion.chunk",
-  created: Math.floor(Date.now() / 1000),
-  model: "mock-model",
-  choices: [],
-  usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-})}\n\n`
+// Report prompt usage the way a real provider roughly would, so context sizes in the TUI stay realistic.
+const usage = (body: unknown) => {
+  const prompt = Math.ceil(JSON.stringify(body).length / 4)
+  return `data: ${JSON.stringify({
+    id: "chatcmpl-smoke",
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model: "mock-model",
+    choices: [],
+    usage: { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 },
+  })}\n\n`
+}
 
 const limited = new Set<string>()
 
@@ -94,7 +98,7 @@ const server = Bun.serve({
             }),
           )
           send(chunk({}, "tool_calls"))
-          send(usage)
+          send(usage(body))
           send("data: [DONE]\n\n")
           controller.close()
         }
@@ -126,7 +130,7 @@ const server = Bun.serve({
             : `smoke-ok: ${prompt}`
         for (const word of answer.split(" ")) send(chunk({ content: word + " " }))
         send(chunk({}, "stop"))
-        send(usage)
+        send(usage(body))
         send("data: [DONE]\n\n")
         controller.close()
       },

@@ -157,6 +157,16 @@ wait_for "smoke-ok: after esc" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "/context shows the context breakdown"
+type_prompt "/context"
+wait_for "By category" 30
+screen | grep -q "Conversation" || { echo "FAIL: context breakdown has no conversation row" >&2; screen >&2; exit 1; }
+screen | grep -q "Next request" || { echo "FAIL: context breakdown has no total" >&2; screen >&2; exit 1; }
+tmux send-keys -t "$session" Escape
+sleep 0.5
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "retry now skips a long retry backoff"
 type_prompt "ratelimit please"
 wait_for "retry now" 60

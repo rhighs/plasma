@@ -51,6 +51,7 @@ import {
 } from "../../util/tool-display"
 import { DialogExecute } from "./dialog-execute"
 import { RetryProvider } from "../../component/retry-provider"
+import { DialogSessionContext } from "../../component/dialog-session-context"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { useClient } from "../../context/client"
 import { useEditorContext } from "../../context/editor"
@@ -993,6 +994,13 @@ export function Session(props: {
           .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
         dialog.clear()
       },
+    },
+    {
+      title: "Show context usage",
+      id: "session.context",
+      group: "Session",
+      slash: { name: "context" },
+      run: () => DialogSessionContext.show(dialog, route.sessionID),
     },
     {
       title: "Retry now",
