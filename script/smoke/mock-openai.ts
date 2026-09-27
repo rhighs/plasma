@@ -3,6 +3,7 @@
 // The last user message selects the behavior:
 //   contains "tool"  -> first a shell tool call (echo smoke-tool-ok), then a text answer quoting the result
 //   contains "hang"  -> streams one chunk, then never finishes (for interrupt tests)
+//   contains "long"  -> a shell tool call that sleeps for a long time (for tool interrupt tests)
 //   otherwise        -> streams "smoke-ok: <prompt>"
 const port = Number(process.env.PORT ?? 0)
 
@@ -54,7 +55,12 @@ const server = Bun.serve({
           send(chunk({ content: "working on it" }))
           return
         }
-        if (prompt.includes("tool") && toolResult === undefined) {
+        const command = prompt.includes("long")
+          ? "sleep 4242"
+          : prompt.includes("tool")
+            ? "echo smoke-tool-ok"
+            : undefined
+        if (command && toolResult === undefined) {
           send(
             chunk({
               tool_calls: [
@@ -62,7 +68,7 @@ const server = Bun.serve({
                   index: 0,
                   id: "call_smoke",
                   type: "function",
-                  function: { name: "shell", arguments: JSON.stringify({ command: "echo smoke-tool-ok", description: "smoke" }) },
+                  function: { name: "shell", arguments: JSON.stringify({ command, description: "smoke" }) },
                 },
               ],
             }),

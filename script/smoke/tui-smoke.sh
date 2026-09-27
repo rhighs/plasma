@@ -103,6 +103,27 @@ fi
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "Esc kills a running shell tool"
+type_prompt "run a long command"
+wait_for "sleep 4242" 60
+for _ in $(seq 1 20); do
+  pgrep -f "sleep 4242" >/dev/null && break
+  sleep 0.25
+done
+pgrep -f "sleep 4242" >/dev/null || { echo "FAIL: shell tool process never started" >&2; exit 1; }
+tmux send-keys -t "$session" Escape
+for _ in $(seq 1 40); do
+  screen | grep -q "esc interrupt" || pgrep -f "sleep 4242" >/dev/null || break
+  sleep 0.25
+done
+if screen | grep -q "esc interrupt" || pgrep -f "sleep 4242" >/dev/null; then
+  echo "FAIL: shell tool still running after Esc" >&2
+  screen >&2
+  exit 1
+fi
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "new prompt after Esc works"
 type_prompt "after esc"
 wait_for "smoke-ok: after esc" 60
