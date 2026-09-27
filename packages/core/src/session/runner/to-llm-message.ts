@@ -294,7 +294,7 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
         Message.make({
           id: message.id,
           role: "user",
-          content: `The following shell command was executed by the user:\n\nCommand:\n${message.command}\n\nOutput:\n${message.output?.output ?? ""}`,
+          content: `The following shell command was executed by the user:\n\nCommand:\n${message.command}\n\nOutput${message.output?.truncated ? " (last part only)" : ""}:\n${message.output?.output ?? ""}`,
           metadata: message.metadata,
         }),
       ]

@@ -12,6 +12,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRunCoordinator } from "@opencode/core/session/run-coordinator"
 import { Shell } from "@opencode/core/shell"
+import { ToolOutput } from "@opencode/core/tool-output"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { location } from "./fixture/location"
 import { offlineModels } from "./fixture/models"
@@ -215,6 +216,21 @@ describe("Session.shell", () => {
         { id: prompt.id, type: "user" },
         { type: "synthetic", payload: { metadata: { source: "shell" } } },
       ])
+    }),
+  )
+
+  it.live("keeps only the tail of large shell output within the tool output budget", () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return
+      const fixture = yield* setup
+      const command = `head -c ${ToolOutput.MAX_BYTES * 3} /dev/zero | tr '\\0' 'a'; printf '\\nthe-end\\n'`
+      yield* fixture.session.shell({ sessionID: fixture.created.id, command })
+      const messages = yield* fixture.session.messages({ sessionID: fixture.created.id })
+      const message = messages[0]
+      if (message?.type !== "shell") return yield* Effect.die("Missing shell projection")
+      expect(message.output?.truncated).toBe(true)
+      expect(message.output?.output.length).toBeLessThanOrEqual(ToolOutput.MAX_BYTES)
+      expect(message.output?.output).toContain("the-end")
     }),
   )
 

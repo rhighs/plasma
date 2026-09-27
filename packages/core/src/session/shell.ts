@@ -6,6 +6,7 @@ import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import { Shell } from "../shell.js"
 import { ShellResult } from "../shell/result.js"
+import { ToolOutput } from "../tool-output.js"
 
 export const start = Effect.fn("SessionShell.start")(function* (input: { session: Session.Info; command: string }) {
   const instances = yield* Instance.Service
@@ -20,8 +21,17 @@ export const start = Effect.fn("SessionShell.start")(function* (input: { session
   return {
     info,
     result: shell.result(info),
-    output: shell
-      .output(info.id, { limit: 1024 * 1024 })
-      .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(ShellResult.unavailable))),
+    // The output enters model context, so keep the tail within the tool output budget.
+    output: shell.output(info.id, { cursor: Number.MAX_SAFE_INTEGER }).pipe(
+      Effect.flatMap((latest) =>
+        shell
+          .output(info.id, {
+            cursor: Math.max(0, latest.size - ToolOutput.MAX_BYTES),
+            limit: ToolOutput.MAX_BYTES,
+          })
+          .pipe(Effect.map((page) => ({ ...page, truncated: latest.size > ToolOutput.MAX_BYTES }))),
+      ),
+      Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(ShellResult.unavailable)),
+    ),
   }
 })
