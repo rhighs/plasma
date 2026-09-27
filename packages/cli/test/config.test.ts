@@ -4,6 +4,7 @@ import { Global } from "@opencode/util/global"
 import { Effect, FileSystem, Option, Schema } from "effect"
 import { expect, test } from "bun:test"
 import { parse } from "jsonc-parser"
+import fs from "fs/promises"
 import path from "path"
 import { Config } from "../src/config"
 import { tmpdir } from "./fixture/tmpdir"
@@ -35,7 +36,7 @@ test("generates reusable keybind schemas and preserves descriptions and numeric 
   )
 })
 
-test("includes the published schema when creating cli.json", async () => {
+test("creates cli.json without a remote schema URL", async () => {
   await using directory = await tmpdir()
 
   const config = await run(
@@ -48,7 +49,7 @@ test("includes the published schema when creating cli.json", async () => {
     }),
   )
 
-  expect(config).toEqual({ $schema: "https://opencode.ai/v2/cli.json", animations: false })
+  expect(config).toEqual({ animations: false })
   expect(await Bun.file(path.join(directory.path, "cli.json")).json()).toEqual(config)
 })
 
@@ -189,7 +190,6 @@ test("migrates tui and kv config into cli.json", async () => {
   )
 
   expect(config).toMatchObject({
-    $schema: "https://opencode.ai/v2/cli.json",
     theme: { name: "legacy", mode: "light" },
     keybinds: {
       leader: "ctrl+o",
@@ -243,13 +243,11 @@ test("migrates before the first update and does not remigrate afterward", async 
   )
 
   expect(config).toEqual({
-    $schema: "https://opencode.ai/v2/cli.json",
     theme: { name: "legacy" },
     animations: false,
     mouse: false,
   })
   expect(await Bun.file(path.join(directory.path, "cli.json")).json()).toEqual({
-    $schema: "https://opencode.ai/v2/cli.json",
     theme: { name: "legacy" },
     animations: false,
     mouse: false,
@@ -587,3 +585,24 @@ async function waitForFile(file: string, exited: Promise<number>) {
   ])
   if (!found) throw new Error(`timed out waiting for ${file}`)
 }
+
+test("writes through a symlinked cli.json instead of replacing the link", async () => {
+  await using directory = await tmpdir()
+  const target = path.join(directory.path, "real-cli.json")
+  const link = path.join(directory.path, "cli.json")
+  await Bun.write(target, JSON.stringify({ animations: true }))
+  await fs.symlink(target, link)
+
+  await run(
+    directory.path,
+    Effect.gen(function* () {
+      const service = yield* Config.Service
+      return yield* service.update((draft) => {
+        draft.animations = false
+      })
+    }),
+  )
+
+  expect((await fs.lstat(link)).isSymbolicLink()).toBe(true)
+  expect(await Bun.file(target).json()).toEqual({ animations: false })
+})

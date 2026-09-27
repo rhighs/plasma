@@ -4,10 +4,10 @@ import { TuiConfigV1 } from "@opencode/tui/config/v1"
 import { TuiKeybind } from "@opencode/tui/config/v1/keybind"
 import { Definitions } from "@opencode/tui/config/keybind"
 import { Effect, FileSystem, Option, Schema } from "effect"
-import { randomUUID } from "crypto"
 import { applyEdits, createScanner, modify, parse, parseTree, type Node, type ParseError } from "jsonc-parser"
 import path from "path"
-import { Info, SchemaURL } from "./schema"
+import { ConfigPersistence } from "./persist"
+import { Info } from "./schema"
 
 const decodeV1 = Schema.decodeUnknownOption(TuiConfigV1.Info)
 const decodeInfo = Schema.decodeUnknownOption(Info)
@@ -21,15 +21,10 @@ export const run = Effect.fn("cli.config.migrate")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem
   const persist = Effect.fnUntraced(function* (text: string, info: Info) {
-    const temp = `${input.file}.${process.pid}.${randomUUID()}.tmp`
-    const cause = yield* Effect.gen(function* () {
-      yield* fs.makeDirectory(path.dirname(input.file), { recursive: true })
-      yield* fs.writeFileString(temp, text, { mode: 0o600 })
-      yield* fs.rename(temp, input.file)
-    }).pipe(
+    const cause = yield* ConfigPersistence.write(input.file, text).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
       Effect.as(undefined),
       Effect.catchCause((cause) => Effect.succeed(cause)),
-      Effect.ensuring(fs.remove(temp).pipe(Effect.ignore)),
     )
     return cause === undefined ? { info } : { info, cause }
   })
@@ -102,7 +97,7 @@ export const run = Effect.fn("cli.config.migrate")(function* (input: {
   const kv = yield* readJson(path.join(input.state, "kv.json"))
   const values = migrateV1(legacy, kv ?? {})
   if (!Object.keys(values).length) return
-  const migrated = { $schema: SchemaURL, ...values }
+  const migrated = values
 
   const result = yield* persist(JSON.stringify(migrated, null, 2) + "\n", migrated)
   if (result.cause === undefined)
