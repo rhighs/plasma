@@ -515,7 +515,7 @@ export function Prompt(props: PromptProps) {
           // One press interrupts; repeated presses resend the idempotent request.
           setStore("interrupt", store.interrupt + 1)
           client.api.session
-            .interrupt({ sessionID: props.sessionID, resume: true })
+            .interrupt({ sessionID: props.sessionID, resume: false })
             .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
           dialog.clear()
         },
