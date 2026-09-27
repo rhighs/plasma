@@ -52,7 +52,8 @@
     "./ui/spinner": "./src/ui/spinner.ts",
     "./ui/toast": "./src/ui/toast.tsx",
     "./component/spinner": "./src/component/spinner.tsx",
-    "./component/register-spinner": "./src/component/register-spinner.ts"
+    "./component/register-spinner": "./src/component/register-spinner.ts",
+    "./audio/*": "./src/assets/audio/*"
   },
   "imports": {
     "#attention-sounds": {
@@ -85,7 +86,6 @@
     "@opencode/schema": "workspace:*",
     "@opencode/simulation": "workspace:*",
     "@opencode/theme": "workspace:*",
-    "@opencode/ui": "workspace:*",
     "@opencode/util": "workspace:*",
     "@opentui/core": "catalog:",
     "@opentui/keymap": "catalog:",
