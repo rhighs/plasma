@@ -306,6 +306,35 @@ describe("Permission", () => {
     }),
   )
 
+  it.effect("settles an interrupted wait for clients exactly once", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const bus = yield* Bus.Service
+      const replied: unknown[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        event.type === Permission.Event.Replied.type ? Effect.sync(() => replied.push(event.data)) : Effect.void,
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      const interrupted = yield* waitForRequest()
+      yield* Fiber.interrupt(interrupted.fiber)
+      expect(replied).toEqual([
+        { sessionID: interrupted.request.sessionID, requestID: interrupted.request.id, reply: "reject" },
+      ])
+      expect(yield* interrupted.service.list()).toEqual([])
+
+      const answered = yield* waitForRequest({ id: Permission.ID.create("per_answered") })
+      yield* answered.service.reply({ requestID: answered.request.id, reply: "once" })
+      yield* Fiber.interrupt(answered.fiber)
+      expect(replied).toHaveLength(2)
+      expect(replied[1]).toEqual({
+        sessionID: answered.request.sessionID,
+        requestID: answered.request.id,
+        reply: "once",
+      })
+    }),
+  )
+
   it.effect("stores and removes saved resources for a project", () =>
     Effect.gen(function* () {
       yield* setup()

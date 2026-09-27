@@ -132,7 +132,9 @@ const layer = Layer.effect(
 
     const close = Effect.gen(function* () {
       closed = true
-      yield* Effect.forEach(Array.from(pending.values()), (item) =>
+      const items = Array.from(pending.values())
+      pending.clear()
+      yield* Effect.forEach(items, (item) =>
         bus
           .publish(Permission.Event.Replied, {
             sessionID: item.request.sessionID,
@@ -141,7 +143,6 @@ const layer = Layer.effect(
           })
           .pipe(Effect.ensuring(Deferred.fail(item.deferred, new DeclinedError()))),
       )
-      pending.clear()
     }).pipe(Effect.uninterruptible)
     yield* Effect.addFinalizer(() => close)
 
@@ -251,7 +252,8 @@ const layer = Layer.effect(
               // WITH feedback (CorrectedError) intentionally stays typed so the leaf can turn
               // it into ToolFailure and the model continues.
               Effect.catchTag("Permission.DeclinedError", (error) => Effect.die(error)),
-              // An interrupted ask is withdrawn: clients drop prompts only when a reply is published.
+              // A stopped wait (user interrupt, a parent cancelling its subagent) still settles the
+              // request for clients; otherwise their prompt outlives the call that asked for it.
               Effect.onInterrupt(() =>
                 pending.delete(item.request.id)
                   ? bus.publish(Permission.Event.Replied, {
@@ -277,6 +279,8 @@ const layer = Layer.effect(
         Effect.gen(function* () {
           const existing = pending.get(input.requestID)
           if (!existing) return yield* new NotFoundError({ requestID: input.requestID })
+          // Claim each request before publishing, so an interrupted waiter cannot settle it twice.
+          pending.delete(input.requestID)
           yield* bus.publish(Permission.Event.Replied, {
             sessionID: existing.request.sessionID,
             requestID: existing.request.id,
@@ -288,16 +292,15 @@ const layer = Layer.effect(
               existing.deferred,
               input.message ? new CorrectedError({ feedback: input.message }) : new DeclinedError(),
             )
-            pending.delete(input.requestID)
             for (const [id, item] of pending) {
               if (item.request.sessionID !== existing.request.sessionID) continue
+              pending.delete(id)
               yield* bus.publish(Permission.Event.Replied, {
                 sessionID: item.request.sessionID,
                 requestID: item.request.id,
                 reply: "reject",
               })
               yield* Deferred.fail(item.deferred, new DeclinedError())
-              pending.delete(id)
             }
             return
           }
@@ -310,21 +313,19 @@ const layer = Layer.effect(
             })
           }
           yield* Deferred.succeed(existing.deferred, undefined)
-          pending.delete(input.requestID)
           if (input.reply !== "always" || !existing.request.save?.length) return
 
           for (const [id, item] of pending) {
             const result = yield* evaluateInput({ ...item.request, agent: item.agent }).pipe(
               Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
             )
-            if (result?.effect !== "allow") continue
+            if (result?.effect !== "allow" || !pending.delete(id)) continue
             yield* bus.publish(Permission.Event.Replied, {
               sessionID: item.request.sessionID,
               requestID: item.request.id,
               reply: "always",
             })
             yield* Deferred.succeed(item.deferred, undefined)
-            pending.delete(id)
           }
         }),
       ),
