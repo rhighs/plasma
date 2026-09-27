@@ -94,7 +94,11 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
     try {
       record(attempt === 0 ? "connecting" : "reconnecting", attempt)
       options.log?.info?.("event stream connecting", { attempt })
-      const iterator = api.event.subscribe({ signal: request.signal, onActivity: touch })[Symbol.asyncIterator]()
+      // A dropped event leaves state stale; reconnecting makes views read their state again.
+      const oversized = () => resync("Dropped an event larger than the stream limit")
+      const iterator = api.event
+        .subscribe({ signal: request.signal, onActivity: touch, onOversized: oversized })
+        [Symbol.asyncIterator]()
       const first = await iterator.next()
       if (signal.aborted) return { error: undefined, connectedAt }
       if (first.done)

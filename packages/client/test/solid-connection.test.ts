@@ -151,3 +151,29 @@ test("a stream the server closes reconnects and reports the disconnect", async (
     ctx.dispose()
   }
 })
+
+test("an event past the stream size limit is dropped and the stream replaced at once to resync state", async () => {
+  const fake = server()
+  const ctx = setup(fake, 10_000)
+  try {
+    await until(() => fake.streams.length === 1)
+    fake.streams[0].write(`data: ${JSON.stringify(connected)}\n\n`)
+    await until(() => ctx.connection.status() === "connected")
+
+    const started = Date.now()
+    fake.streams[0].write(`data: {"id":"evt_huge","created":2,"type":"server.connected","data":{"text":"`)
+    const text = "x".repeat(1024 * 1024)
+    for (let written = 0; written <= 16; written++) fake.streams[0].write(text)
+    fake.streams[0].write(`"}}\n\n`)
+
+    await until(() => fake.streams.length === 2)
+    // No reconnect backoff: the stream was healthy, only its state is stale.
+    expect(Date.now() - started).toBeLessThan(900)
+    expect(fake.streams[0].aborted).toBe(true)
+    expect(ctx.events.map((event) => event.id)).toEqual(["evt_connected"])
+    fake.streams[1].write(`data: ${JSON.stringify({ ...connected, id: "evt_connected_2" })}\n\n`)
+    await until(() => ctx.connection.status() === "connected" && ctx.events.length === 2)
+  } finally {
+    ctx.dispose()
+  }
+})

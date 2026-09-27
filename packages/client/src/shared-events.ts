@@ -4,16 +4,19 @@ export type SubscribeOptions = {
   readonly signal?: AbortSignal
   /** Reports transport activity on the shared stream, including keepalive frames that carry no event. */
   readonly onActivity?: () => void
+  /** Reports an event the shared stream dropped for exceeding its size limit. */
+  readonly onOversized?: () => void
 }
 
 export function make<A extends { readonly type: string }>(
-  connect: (signal: AbortSignal, onActivity: () => void) => AsyncIterable<A>,
+  connect: (signal: AbortSignal, onActivity: () => void, onOversized: () => void) => AsyncIterable<A>,
 ) {
   type Completion = { readonly error: unknown } | Record<string, never>
   type Subscriber = {
     push: (value: A) => void
     finish: (completion: Completion) => void
     activity?: () => void
+    oversized?: () => void
   }
   type Connection = {
     controller: AbortController
@@ -35,9 +38,11 @@ export function make<A extends { readonly type: string }>(
     let completion: Completion = {}
     try {
       if (connection.controller.signal.aborted) return
-      iterator = connect(connection.controller.signal, () => {
-        connection.subscribers.forEach((subscriber) => subscriber.activity?.())
-      })[Symbol.asyncIterator]()
+      iterator = connect(
+        connection.controller.signal,
+        () => connection.subscribers.forEach((subscriber) => subscriber.activity?.()),
+        () => connection.subscribers.forEach((subscriber) => subscriber.oversized?.()),
+      )[Symbol.asyncIterator]()
       while (!connection.controller.signal.aborted) {
         const item = await iterator.next()
         if (item.done || connection.controller.signal.aborted) break
@@ -84,6 +89,7 @@ export function make<A extends { readonly type: string }>(
 
           const subscriber: Subscriber = {
             activity: options?.onActivity,
+            oversized: options?.onOversized,
             finish(result) {
               finish(result, false)
             },

@@ -744,6 +744,55 @@ test("event.subscribe parses split JSON and a split multibyte code point", async
   await expect(client.event.subscribe()[Symbol.asyncIterator]().next()).resolves.toEqual({ done: false, value: event })
 })
 
+function chunkedStream(text: string, size: number) {
+  const bytes = new TextEncoder().encode(text)
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let start = 0; start < bytes.length; start += size) controller.enqueue(bytes.slice(start, start + size))
+      controller.close()
+    },
+  })
+}
+
+test("event.subscribe parses a multi-megabyte event in time linear in its size", async () => {
+  // The old parser re-normalized and re-searched the whole pending buffer on every chunk.
+  const event = { id: "evt_large", created: 1, type: "server.connected", data: { text: "x".repeat(8 * 1024 * 1024) } }
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async () =>
+      new Response(chunkedStream(`data: ${JSON.stringify(event)}\r\n\r\n`, 16 * 1024), {
+        headers: { "content-type": "text/event-stream" },
+      }),
+  })
+  const started = performance.now()
+  const received = []
+  for await (const item of client.event.subscribe()) received.push(item)
+  expect(received).toEqual([event])
+  expect(performance.now() - started).toBeLessThan(1_000)
+})
+
+test("event.subscribe skips an oversized event and keeps the stream", async () => {
+  const before = { id: "evt_before", created: 1, type: "server.connected", data: {} }
+  const after = { id: "evt_after", created: 2, type: "server.connected", data: {} }
+  const huge = { id: "evt_huge", created: 1, type: "server.connected", data: { text: "x".repeat(17 * 1024 * 1024) } }
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async () =>
+      new Response(
+        chunkedStream(
+          [before, huge, after].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+          64 * 1024,
+        ),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  })
+  let oversized = 0
+  const received = []
+  for await (const item of client.event.subscribe({ onOversized: () => oversized++ })) received.push(item)
+  expect(received).toEqual([before, after])
+  expect(oversized).toBe(1)
+})
+
 // Moved from packages/app/e2e/regression/session-timeline-transport.spec.ts
 test("event.subscribe ignores server heartbeat comments", async () => {
   const event = { id: "evt_sentinel", created: 1, type: "server.connected", data: {} }
@@ -893,21 +942,6 @@ test("event.subscribe accepts a fragmented SSE event below the size limit", asyn
   })
 
   await expect(client.event.subscribe()[Symbol.asyncIterator]().next()).resolves.toEqual({ done: false, value: event })
-})
-
-test("event.subscribe rejects an SSE event above the size limit", async () => {
-  const client = OpenCode.make({
-    baseUrl: "http://localhost:3000",
-    fetch: async () =>
-      new Response(`data: ${JSON.stringify({ output: "x".repeat(16 * 1024 * 1024) })}`, {
-        headers: { "content-type": "text/event-stream" },
-      }),
-  })
-
-  await expect(client.event.subscribe()[Symbol.asyncIterator]().next()).rejects.toMatchObject({
-    name: "ClientError",
-    reason: "SseEventTooLarge",
-  })
 })
 
 test("session methods use the public HTTP contract", async () => {

@@ -275,6 +275,8 @@ export interface RequestOptions {
   readonly headers?: RequestInit["headers"]
   /** Reports every chunk a streaming response receives, including keepalive comments that yield no event. */
   readonly onActivity?: () => void
+  /** Reports an event dropped for exceeding the size limit. The stream continues with the next event. */
+  readonly onOversized?: () => void
 }
 
 interface RequestDescriptor {
@@ -368,7 +370,20 @@ export function make(options: ClientOptions) {
       if (response.body === null) throw new ClientError("MalformedResponse")
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
-      let buffer = ""
+      // The event being received stays in parts, so every chunk is normalized and searched once.
+      let parts: string[] = []
+      let size = 0
+      let oversized = false
+      let newline = false
+      let carriageReturn = false
+      const blocks: string[] = []
+      const complete = (tail: string) => {
+        if (oversized) requestOptions?.onOversized?.()
+        else blocks.push(parts.join("") + tail)
+        parts = []
+        size = 0
+        oversized = false
+      }
       try {
         while (true) {
           let next
@@ -378,17 +393,32 @@ export function make(options: ClientOptions) {
             throw new ClientError("Transport", { cause })
           }
           if (!next.done) requestOptions?.onActivity?.()
-          buffer += decoder.decode(next.value, { stream: !next.done })
-          if (buffer.length > maxSseEventBytes) throw new ClientError("SseEventTooLarge")
-          const trailingCarriageReturn = !next.done && buffer.endsWith("\r")
-          if (trailingCarriageReturn) buffer = buffer.slice(0, -1)
-          buffer = buffer.replaceAll("\r\n", "\n").replaceAll("\r", "\n")
-          if (trailingCarriageReturn) buffer += "\r"
-          if (next.done && buffer !== "") buffer += "\n\n"
-          let boundary = buffer.indexOf("\n\n")
+          const decoded: string = (carriageReturn ? "\r" : "") + decoder.decode(next.value, { stream: !next.done })
+          // A trailing CR may be the first half of a CRLF split across chunks.
+          carriageReturn = !next.done && decoded.endsWith("\r")
+          const normalized = (carriageReturn ? decoded.slice(0, -1) : decoded)
+            .replaceAll("\r\n", "\n")
+            .replaceAll("\r", "\n")
+          const text = next.done && (size > 0 || normalized !== "") ? normalized + "\n\n" : normalized
+          // The previous chunk may have ended on the first newline of the blank line.
+          let from: number = newline && text.startsWith("\n") ? 1 : 0
+          if (from === 1) complete("")
+          let boundary = text.indexOf("\n\n", from)
           while (boundary >= 0) {
-            const block = buffer.slice(0, boundary)
-            buffer = buffer.slice(boundary + 2)
+            complete(text.slice(from, boundary))
+            from = boundary + 2
+            boundary = text.indexOf("\n\n", from)
+          }
+          const rest: string = text.slice(from)
+          if (from > 0 || rest !== "") newline = rest.endsWith("\n")
+          size += rest.length
+          if (!oversized && rest !== "") parts.push(rest)
+          // Past the limit, drop what arrived and skip to the event's end instead of failing the stream.
+          if (!oversized && size > maxSseEventBytes) {
+            oversized = true
+            parts = []
+          }
+          for (const block of blocks.splice(0)) {
             const data = block
               .split("\n")
               .flatMap((line) => (line.startsWith("data:") ? [line.slice(5).trimStart()] : []))
@@ -400,7 +430,6 @@ export function make(options: ClientOptions) {
                 throw new ClientError("MalformedResponse", { cause })
               }
             }
-            boundary = buffer.indexOf("\n\n")
           }
           if (next.done) return
         }
