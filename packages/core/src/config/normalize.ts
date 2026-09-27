@@ -268,13 +268,13 @@ function normalizeMcp(input: Record<string, unknown>, encoded: Record<string, un
           return
         }
         if (name === "servers" && !isDirectLegacyMcp(value)) {
-          Object.entries(decodeMap(value, ConfigMCP.Server, path, diagnostics, decodeEncoded)).forEach(
-            ([key, server]) => setOwn(nativeServers, key, server),
-          )
+          Object.entries(
+            decodeMap(numericServerTimeouts(value), ConfigMCP.Server, path, diagnostics, decodeEncoded),
+          ).forEach(([key, server]) => setOwn(nativeServers, key, server))
           return
         }
         if (name === "timeout" && !isDirectLegacyMcp(value)) {
-          normalizeMcpTimeout(value, timeout, path, diagnostics)
+          normalizeMcpTimeout(numericTimeout(value), timeout, path, diagnostics)
           return
         }
         const server = decodeValue(ConfigMCPV1.Info, value, path, diagnostics)
@@ -292,6 +292,22 @@ function normalizeMcp(input: Record<string, unknown>, encoded: Record<string, un
     ...(Object.keys(timeout).length ? { timeout } : {}),
     ...(Object.keys(servers).length ? { servers } : {}),
   }
+}
+
+// A bare number is the legacy request timeout. Widen startup and discovery with it rather than dropping the
+// server, and leave the long execution default alone so it cannot silently cap tool calls.
+function numericTimeout(value: unknown) {
+  return typeof value === "number" ? { startup: value, catalog: value } : value
+}
+
+function numericServerTimeouts(value: unknown) {
+  if (!isRecord(value)) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([name, server]) => [
+      name,
+      isRecord(server) && own(server, "timeout") ? { ...server, timeout: numericTimeout(server.timeout) } : server,
+    ]),
+  )
 }
 
 function normalizeMcpTimeout(
