@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises"
 import { Service, type EnsureReason } from "../src/effect/service"
 import { serviceFixture } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
+import { withEnsureTiming } from "../src/service-timing"
 
 const ensure = accelerate(Service.ensure)
 
@@ -147,6 +148,26 @@ test("evicts an unresponsive registered service before starting its replacement"
   expect(replacement.pid).not.toBe(original.pid)
   expect(endpoint.url).toBe(replacement.url)
   expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
+})
+
+test("keeps a slow registered service alive until it has been unresponsive for the whole window", async () => {
+  await using fixture = await serviceFixture()
+  const registration = fixture.registration
+  const existing = fixture.spawn("hanging")
+  await fixture.waitForFile()
+
+  await expect(
+    run(
+      Service.ensure(
+        withEnsureTiming(
+          { file: registration, version: "test", command: fixture.command("delayed", "10") },
+          { pollInterval: 20, requestTimeout: 100, spawnDelay: 5_000, promiseTimeout: 800, unresponsiveTimeout: 10_000 },
+        ),
+      ),
+    ),
+  ).rejects.toThrow("Timed out waiting for the background service to start")
+  expect((await Bun.file(registration + ".requests").text()).trim().split("\n").length).toBeGreaterThan(3)
+  expect(existing.exitCode).toBe(null)
 })
 
 test("signals an unresponsive registered service process", async () => {
