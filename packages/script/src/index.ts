@@ -16,8 +16,15 @@ if (!semver.satisfies(process.versions.bun, expectedBunVersionRange)) {
   throw new Error(`This script requires bun@${expectedBunVersionRange}, but you are using bun@${process.versions.bun}`)
 }
 
-const CHANNEL = process.env["OPENCODE_CHANNEL"] || "local"
-const VERSION: string = process.env["OPENCODE_VERSION"] || rootPkg.version
+const CHANNEL = process.env["OPENCODE_CHANNEL"] || "stable"
+const VERSION: string = process.env["OPENCODE_VERSION"] || `${rootPkg.version}+${build()}`
+
+function build() {
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: path.dirname(rootPkgPath) }).stdout.toString().trim()
+  const sha = git("rev-parse", "--short", "HEAD")
+  return git("status", "--porcelain", "--untracked-files=no") ? `${sha}.dirty.${Date.now()}` : sha
+}
 
 export const Script = {
   get channel() {

@@ -13,7 +13,9 @@ git clone <this repo> ocl && cd ocl
 ./install.sh
 ```
 
-`install.sh` installs dependencies, builds the `ocl` binary for your machine, and links it to `~/.local/bin/ocl`. Rebuild after pulling with `bun run build`. Remove the link with `bun run unlink` (data stays in `~/.local/share/ocl`).
+`install.sh` installs dependencies, builds the `ocl` binary for your machine, and links it to `~/.local/bin/ocl`. Rebuild after pulling with `bun run build`; every build gets its own version (`0.1.0+<commit>`), so the next `ocl` launch replaces the background server still running the previous build. Remove the link with `bun run unlink` (data stays in `~/.local/share/ocl`).
+
+The installed binary (channel `stable`) and source runs (`bun run dev`, channel `local`) keep separate databases, background servers and ports, so you can work on ocl with ocl.
 
 No account, hosted service or network access is needed beyond the model providers you configure. Nothing contacts Anomaly/OpenCode infrastructure: there are no update checks and no telemetry. OTLP export happens only if you set `OTEL_EXPORTER_OTLP_ENDPOINT`; the models.dev catalog is refreshed only if you set `OPENCODE_MODELS_FETCH=1` (a bundled snapshot is used otherwise).
 

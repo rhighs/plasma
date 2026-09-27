@@ -9,7 +9,7 @@
 └──────┬───────┘                       └──────────────┘        └───────────────┬──────────────────────┘
        │ packages/client (generated from packages/protocol)                    │ packages/ai (model transports)
        ▼                                                                       ▼
-   TUI state store (client/src/solid)                               SQLite (~/.local/share/ocl/opencode.db)
+   TUI state store (client/src/solid)                               SQLite (~/.local/share/ocl/opencode-<channel>.db)
 ```
 
 `packages/cli` is a thin launcher. `ocl` finds or starts one local background server (the "service"), then runs the TUI against it over the client. `ocl serve` runs only the server; `ocl run` is a headless client.

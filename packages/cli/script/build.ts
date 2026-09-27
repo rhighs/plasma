@@ -56,7 +56,7 @@ const result = await Bun.build({
   format: "esm",
   minify: true,
   bytecode: true,
-  sourcemap: Script.channel === "dev" || Script.channel === "local" ? "inline" : "none",
+  sourcemap: "inline",
   splitting: true,
   compile: {
     autoloadBunfig: false,

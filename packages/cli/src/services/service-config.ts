@@ -33,6 +33,7 @@ export function filename(channel = OPENCODE_CHANNEL) {
 
 export function defaultPort(channel = OPENCODE_CHANNEL) {
   if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0de
+  if (channel === "stable") return 0xc0e0
   if (channel === "local") return 0xc0e1
   return 10_000 + (Number.parseInt(Hash.fast(channel).slice(0, 8), 16) % 50_000)
 }
