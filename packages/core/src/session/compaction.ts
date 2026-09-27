@@ -706,15 +706,11 @@ const recentStart = (
   keep: number,
   previous: SessionMessage.CompactionCompleted | undefined,
 ) => {
-  // Drop the oldest entries until the rest fit the allowance, but always keep the newest one.
-  const dropped = Math.min(
-    oldestToDrop(entries, (entry) => Token.estimate(entry.text), keep),
-    entries.length - 1,
-  )
-
-  // Start at a user message so an assistant's tool calls and results stay together.
-  const userBoundary = entries.findLastIndex((entry, index) => index <= dropped && entry.message.type === "user")
-  if (userBoundary > 0) return userBoundary
+  // The newest entries within the allowance, counting the blank line that joins them. Never walk back past it to a
+  // user message: the recent part is text and an assistant message carries its own tool calls and results, so any
+  // message boundary is safe. A newest entry larger than the whole allowance is summarized rather than kept.
+  const start = oldestToDrop(entries, (entry) => Token.estimate(entry.text) + 1, keep)
+  if (start > 0) return start
 
   // Everything fits. Keep only the latest exchange so there is an older part left to summarize.
   const latestUser = entries.findLastIndex((entry) => entry.message.type === "user")

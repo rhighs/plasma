@@ -2781,6 +2781,9 @@ describe("SessionRunnerLLM", () => {
   }
 
   scenario("stops after three smaller compaction inputs overflow", function* (s) {
+    // Keep only the newest reply verbatim, so every request is part of the summarized history.
+    const service = yield* SessionCompaction.Service
+    yield* service.transform((editor) => editor.configure({ keep: 1_000 }))
     // Large enough that the conversation, not the system prompt, is most of the request.
     const filler = "context ".repeat(1_000)
     yield* s.llm.push(...Array.from({ length: 8 }, (_, index) => TestLLM.text(`Answer ${index}`, `answer-${index}`)))

@@ -27,6 +27,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Money } from "@opencode/schema/money"
 import { Skill } from "@opencode/schema/skill"
 import { Shell } from "@opencode/schema/shell"
+import { Token } from "@opencode/core/util/token"
 import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { asc, eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
@@ -488,6 +489,64 @@ it.effect("manual compaction summarizes short context instead of no-op", () =>
       { type: Bus.versionedType(SessionEvent.UsageRecorded.type, 1) },
       { type: Bus.versionedType(SessionEvent.Compaction.Ended.type, 1) },
     ])
+  }),
+)
+
+it.effect("keeps the verbatim recent part within keep tokens", () =>
+  Effect.gen(function* () {
+    const compaction = yield* SessionCompaction.Service
+    const store = yield* SessionStore.Service
+    yield* compaction.transform((editor) => editor.configure({ keep: 1_000 }))
+    const time = { created: DateTime.makeUnsafe(0) }
+    const user = (text: string) => SessionMessage.User.make({ id: SessionMessage.ID.create(), type: "user", text, time })
+    const assistant = (text: string) =>
+      Schema.decodeUnknownSync(SessionMessage.Assistant)({
+        id: SessionMessage.ID.create(),
+        type: "assistant",
+        agent: Agent.defaultID,
+        model: { id: "summary-model", providerID: "test" },
+        content: [{ type: "text", text }],
+        time: { created: 0, completed: 0 },
+      })
+    // A long tool loop: every tenth message is synthetic, as background completions are.
+    const loop = Array.from({ length: 50 }, (_, index) =>
+      index % 10 === 9
+        ? SessionMessage.Synthetic.make({ id: SessionMessage.ID.create(), type: "synthetic", text: `Note ${index}`, time })
+        : assistant(`Step ${index} ${"x".repeat(1_000)}`),
+    )
+    const checkpoint = Schema.decodeUnknownSync(SessionMessage.CompactionCompleted)({
+      id: SessionMessage.ID.create(),
+      type: "compaction",
+      status: "completed",
+      reason: "auto",
+      summary: "## Objective\n- earlier",
+      recent: "[User]: Earlier request",
+      time: { created: 0, completed: 0 },
+    })
+    const cases = [
+      [user("Start the loop"), ...loop],
+      [checkpoint, ...loop],
+      [user("Earlier request"), assistant("Earlier answer"), user("Start the loop"), ...loop],
+    ]
+    for (const [index, messages] of cases.entries()) {
+      const session = yield* insertSession(Session.ID.make(`ses_keep_tail_${index}`))
+      expect(yield* compactManually(session, messages)).toEqual({ status: "completed" })
+      const stored = (yield* store.context(session.id))[0]
+      const recent = stored?.type === "compaction" && stored.status === "completed" ? stored.recent : undefined
+      expect(recent).toContain("Step 48")
+      expect(recent).toEndWith("[Synthetic context]: Note 49")
+      expect(Token.estimate(recent ?? "")).toBeLessThanOrEqual(1_000)
+    }
+
+    // A newest message larger than the whole allowance is summarized instead of kept.
+    requests = []
+    const session = yield* insertSession(Session.ID.make("ses_keep_tail_oversized"))
+    const oversized = `Oversized request ${"y".repeat(8_000)}`
+    expect(
+      yield* compactManually(session, [user("Earlier request"), assistant("Earlier answer"), user(oversized)]),
+    ).toEqual({ status: "completed" })
+    expect((yield* store.context(session.id))[0]).toMatchObject({ type: "compaction", recent: "" })
+    expect(JSON.stringify(requests[0]?.messages)).toContain(oversized)
   }),
 )
 
