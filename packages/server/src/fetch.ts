@@ -19,8 +19,7 @@ export interface BootOptions {
 /**
  * Builds a web-standard fetch handler — `(request: Request) => Promise<Response>` — serving the
  * same HttpApi routes as the Node server process without binding a port, owning a listener, or
- * installing signal handlers. This is the entry for runtimes that hand requests to the embedder
- * instead of letting it listen: Deno.serve, Bun.serve, or a test harness.
+ * installing signal handlers. Tests use it to exercise the routes in process.
  *
  * The application layer builds EAGERLY, inside the caller's `Scope`, before the handler is
  * returned. Do not convert this to a lazy first-request build: a first request that aborts
