@@ -31,9 +31,13 @@ These were deleted on purpose. Upstream changes that only touch them can be igno
 ## Intentional divergences
 
 - Binary is `ocl`; global data/config live under `ocl` XDG directories so this build never shares a database with an installed upstream `opencode`.
-- Install from the repository (`./install.sh`); no release channels.
+- Install from the repository (`./install.sh`); no release channels. Builds use channel `stable` and version `<pkg>+<sha>`; source runs use channel `local`, so the two never share a background server or database.
+- Every server process takes an exclusive lock on its database (`packages/cli/src/server-process.ts`); a second server on the same data dir fails fast instead of resuming the first one's sessions.
+- Clients evict a registered background service only after it has failed every health probe for 30s (`packages/client/src/service-timing.ts`).
 - Session history keeps decoded messages between model steps (`packages/core/src/session/history.ts`).
-- AI SDK streams pass an abort signal owned by the stream scope (`packages/core/src/aisdk.ts`).
+- AI SDK streams pass an abort signal owned by the stream scope (`packages/core/src/aisdk.ts`); a silent model stream fails after `OPENCODE_STREAM_IDLE_TIMEOUT_MS` (default 10 min).
+- The session ID is its own trailing instruction block, so the prompt prefix stays cacheable across sessions.
+- The agent's scratch tmp dir is `<tmpdir>/ocl-<uid>`, mode 0700.
 - Esc interrupts with a single press regardless of prompt focus.
 
 Further divergences are listed per commit in `git log upstream/v2..main`.
