@@ -222,6 +222,10 @@ export function Session(props: {
   const lastAssistant = createMemo(() => {
     return messages().findLast((x) => x.type === "assistant")
   })
+  const pendingRetry = createMemo(() => {
+    const last = lastAssistant()
+    return last?.type === "assistant" ? last.retry : undefined
+  })
 
   const dimensions = useTerminalDimensions()
   const thinkingMode = createMemo<ThinkingMode>(() => config.session?.thinking ?? "hide")
@@ -985,6 +989,21 @@ export function Session(props: {
                   variant: local.model.variant.current(),
                 }
               : undefined,
+          })
+          .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
+        dialog.clear()
+      },
+    },
+    {
+      title: "Retry now",
+      id: "session.retry",
+      group: "Session",
+      enabled: pendingRetry() !== undefined,
+      run: () => {
+        void client.api.session
+          .retry({ sessionID: route.sessionID })
+          .then((result) => {
+            if (!result.retried) toast.show({ message: "Nothing is waiting to retry", variant: "info", duration: 3000 })
           })
           .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
         dialog.clear()
@@ -2394,6 +2413,7 @@ function QueuedPromptDock(props: { prompts: { id: string; text: string }[]; onOp
 
 function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
   const theme = useTheme()
+  const shortcut = Keymap.useShortcut("session.retry")
   const [seconds, setSeconds] = createSignal(0)
   createEffect(() => {
     const at = props.retry?.at
@@ -2410,9 +2430,21 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
       {(retry) => (
         <box paddingLeft={3}>
           <text fg={theme.text.feedback.warning.base}>
-            ⚠ {seconds() > 0 ? `Retrying in ${seconds()}s` : "Retry due"} · attempt {retry().attempt} ·{" "}
-            {retry().error.message}
+            ⚠{" "}
+            {seconds() >= 60
+              ? `Retrying in ${Locale.duration(seconds() * 1_000)} (at ${Locale.time(retry().at)})`
+              : seconds() > 0
+                ? `Retrying in ${seconds()}s`
+                : "Retry due"}{" "}
+            · attempt {retry().attempt} · {retry().error.message}
           </text>
+          <Show when={seconds() > 0 && shortcut()}>
+            {(key) => (
+              <text fg={theme.text.muted}>
+                <span style={{ fg: theme.text.base }}>{key()}</span> retry now
+              </text>
+            )}
+          </Show>
         </box>
       )}
     </Show>

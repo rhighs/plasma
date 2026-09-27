@@ -8,6 +8,7 @@
 //   contains "quiz"     -> a question tool call
 //   restart note        -> repeats the guarded call when the conversation asked for one, like a model re-asking
 //   contains "hang"     -> streams one chunk, then never finishes (for interrupt and stall timeout tests)
+//   contains "ratelimit" -> the first request fails with 429 and retry-after: 600, later ones answer normally
 //   otherwise           -> streams "smoke-ok: <prompt>"
 // GET /models lists mock-model plus mock-discovered, which only model discovery can add.
 const port = Number(process.env.PORT ?? 0)
@@ -39,6 +40,8 @@ const usage = `data: ${JSON.stringify({
   usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
 })}\n\n`
 
+const limited = new Set<string>()
+
 const server = Bun.serve({
   port,
   idleTimeout: 0,
@@ -57,6 +60,13 @@ const server = Bun.serve({
     const lastUser = [...body.messages].reverse().find((message) => message.role === "user")
     const prompt = text(lastUser?.content)
     const toolResult = body.messages.at(-1)?.role === "tool" ? text(body.messages.at(-1)?.content) : undefined
+    if (prompt.includes("ratelimit") && !limited.has(prompt)) {
+      limited.add(prompt)
+      return Response.json(
+        { error: { message: "Rate limit reached", type: "rate_limit_error" } },
+        { status: 429, headers: { "retry-after": "600" } },
+      )
+    }
     const encoder = new TextEncoder()
     const stream = new ReadableStream({
       async start(controller) {

@@ -123,6 +123,7 @@ export const Definitions = {
   "session.share": keybind("none", "Share current session"),
   "session.unshare": keybind("none", "Unshare current session"),
   "session.interrupt": keybind("escape", "Interrupt current session"),
+  "session.retry": keybind("<leader>shift+r", "Retry now instead of waiting out retry backoff"),
   "session.background": keybind("ctrl+b", "Background blocking session tools"),
   "session.compact": keybind("<leader>c", "Compact the session"),
   "session.aside": keybind("none", "Ask a side question"),

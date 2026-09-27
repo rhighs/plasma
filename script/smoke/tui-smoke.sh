@@ -157,6 +157,16 @@ wait_for "smoke-ok: after esc" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "retry now skips a long retry backoff"
+type_prompt "ratelimit please"
+wait_for "retry now" 60
+screen | grep -q "Retrying in" || { echo "FAIL: retry status missing" >&2; screen >&2; exit 1; }
+tmux send-keys -t "$session" C-x
+tmux send-keys -t "$session" R
+wait_for "smoke-ok: ratelimit please" 15
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "chunkTimeout fails a stalled stream"
 type_prompt "hang until the chunk timeout"
 wait_for "produced no data for 4s" 30
