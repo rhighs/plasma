@@ -332,6 +332,29 @@ const layer = Layer.effect(
       ...args,
     ]
 
+    // A git that exits before reading stdin (for example on a broken config) fails the stdin write with EPIPE,
+    // which hides git's own error; rerun a stdin-free command to report that instead.
+    const explainBrokenPipe = Effect.fnUntraced(function* (
+      operation: OperationError["operation"],
+      repository: Repository,
+    ) {
+      const probe = yield* proc
+        .run(
+          ChildProcess.make(gitExecutable, repositoryArgs(repository, ["rev-parse", "--git-dir"]), {
+            cwd: repository.worktree,
+            extendEnv: true,
+          }),
+          { timeout: repositoryTimeout },
+        )
+        .pipe(Effect.option)
+      const stderr = Option.isSome(probe) ? probe.value.stderr.toString("utf8").trim() : ""
+      return yield* new OperationError({
+        operation,
+        directory: repository.worktree,
+        message: stderr || "git exited before reading its input",
+      })
+    })
+
     const repositoryOperation = Effect.fnUntraced(function* (
       operationName: OperationError["operation"],
       repository: Repository,
@@ -356,6 +379,10 @@ const layer = Layer.effect(
                 message: cause.message,
                 cause,
               }),
+          ),
+          Effect.catchIf(
+            (error) => brokenPipe(error.cause),
+            () => explainBrokenPipe(operationName, repository),
           ),
         )
       const text = result.stdout.toString("utf8")
@@ -500,6 +527,10 @@ const layer = Layer.effect(
                 message: cause.message,
                 cause,
               }),
+          ),
+          Effect.catchIf(
+            (error) => brokenPipe(error.cause),
+            () => explainBrokenPipe("list_files", input.repository),
           ),
         )
       if (result.exitCode !== 0 && result.exitCode !== 1)
@@ -873,4 +904,10 @@ async function packed(idx: string, oid: Buffer) {
   return Array.from({ length: end - start }, (_, i) => names.subarray(i * oid.length, (i + 1) * oid.length)).some(
     (name) => name.equals(oid),
   )
+}
+
+function brokenPipe(cause: unknown, depth = 0): boolean {
+  if (typeof cause !== "object" || cause === null || depth > 5) return false
+  if ("code" in cause && cause.code === "EPIPE") return true
+  return "cause" in cause && brokenPipe(cause.cause, depth + 1)
 }

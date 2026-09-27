@@ -107,6 +107,29 @@ describe("Git worktrees", () => {
 })
 
 describe("Git trees", () => {
+  it.live("reports git's own error when it exits before reading a large stdin", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      const project = path.join(root.path, "project")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(project, { recursive: true })
+        await initRepo(project)
+      })
+      const git = yield* Git.Service
+      const source = yield* git.repo.discover(AbsolutePath.make(project))
+      if (!source) throw new Error("Repository not found")
+      yield* Effect.promise(() => Bun.write(path.join(source.gitDirectory, "config"), "[broken\n"))
+      // Far more than a pipe buffer, so the write fails with EPIPE once git exits on the config error.
+      const paths = Array.from({ length: 20_000 }, (_, i) => RelativePath.make(`dir/file-${i}-${"x".repeat(40)}.txt`))
+      const error = yield* git.index.ignored({ repository: source, paths }).pipe(Effect.flip)
+      expect(error).toBeInstanceOf(Git.OperationError)
+      expect(error.message).toContain("bad config line")
+    }),
+  )
+
   ;[0, 1, 128].forEach((exitCode) => {
     it.live(`refresh handles check-ignore exit ${exitCode}`, () =>
       Effect.gen(function* () {
