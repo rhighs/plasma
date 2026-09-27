@@ -321,6 +321,25 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
             sessionID: Argument.string("sessionID").pipe(Argument.withDescription("Session ID to delete")),
           },
         }),
+        Spec.make("prune", {
+          description:
+            "Delete top-level sessions, with their child sessions, not updated in the last N days, across all projects",
+          params: {
+            ...ServerParams,
+            olderThan: Flag.integer("older-than").pipe(
+              Flag.withSchema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+              Flag.withDescription("Only sessions not updated in the last N days"),
+            ),
+            archived: Flag.boolean("archived").pipe(
+              Flag.withDescription("Only archived sessions"),
+              Flag.withDefault(false),
+            ),
+            dryRun: Flag.boolean("dry-run").pipe(
+              Flag.withDescription("List the sessions that would be deleted without deleting them"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
         Spec.make("export", {
           description: "Export session data as JSON",
           params: {
