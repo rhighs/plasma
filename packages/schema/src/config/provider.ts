@@ -12,6 +12,8 @@ export const Settings = Schema.StructWithRest(
     chunkTimeout: Schema.Finite.pipe(optional),
     compaction: Provider.Compaction.pipe(optional),
     transport: Provider.Transport.pipe(optional),
+    /** List the models of an OpenAI-compatible endpoint; defaults to true for loopback base URLs only. */
+    discover: Schema.Boolean.pipe(optional),
   }),
   [Schema.Record(Schema.String, Schema.UndefinedOr(Schema.Json))],
 ).annotate({ identifier: "Config.Provider.Settings" })

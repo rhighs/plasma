@@ -467,6 +467,7 @@ export type ProviderSettings = {
   chunkTimeout?: number
   compaction?: ProviderCompaction
   transport?: ProviderTransport
+  discover?: boolean
 } & { [x: string]: any }
 
 export type ConfigProviderSettings = {
@@ -474,6 +475,7 @@ export type ConfigProviderSettings = {
   chunkTimeout?: number
   compaction?: ProviderCompaction
   transport?: ProviderTransport
+  discover?: boolean
 } & { [x: string]: JsonValue | null }
 
 export type PermissionRule = { action: string; resource: string; effect: PermissionEffect }

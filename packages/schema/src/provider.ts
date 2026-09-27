@@ -50,6 +50,7 @@ export const Settings = Schema.StructWithRest(
     chunkTimeout: Schema.Finite.pipe(optional),
     compaction: Compaction.pipe(optional),
     transport: Transport.pipe(optional),
+    discover: Schema.Boolean.pipe(optional),
   }),
   [Schema.Record(Schema.String, Schema.Any)],
 ).annotate({ identifier: "Provider.Settings" })
