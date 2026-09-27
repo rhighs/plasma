@@ -13,7 +13,7 @@ opencode V2 is a client/server system, not a single monolithic process:
 
 - **Server process** runs the Effect HTTP API (`packages/server`) and owns all domain state: sessions, database, plugins, permissions, Location services. It's started by the `serve` command (`packages/cli/src/commands/handlers/serve.ts`).
 - **TUI process** is a separate process that runs no application logic itself — it's an HTTP/SSE client of the server via the generated SDK (`createOpencodeClient` / `sdk.client.v2`).
-- **Discovery**: CLI processes find the shared server through a JSON registration file at `~/.local/state/opencode/service.json` (or `service-local.json` for the local/dev channel) containing `{id, version, url, pid}`. A separate password file under `~/.config/opencode/service.json` provides HTTP Basic auth. Before reusing a registration, the client calls `GET /health` to confirm the server is alive, authenticated, and version-compatible.
+- **Discovery**: CLI processes find the shared server through a JSON registration file at `~/.local/state/ocl/service.json` (or `service-local.json` for the local/dev channel) containing `{id, version, url, pid}`. A separate password file under `~/.config/opencode/service.json` provides HTTP Basic auth. Before reusing a registration, the client calls `GET /health` to confirm the server is alive, authenticated, and version-compatible.
 - **Sharing**: because of this registration/health-check dance, many concurrent `opencode`/TUI invocations converge on one shared background daemon rather than each spawning their own. If no compatible healthy daemon is found, a new one is spawned detached (`serve --service`) and registers itself.
 - **`bun dev service start|status|stop|restart`** manages this shared background daemon's lifecycle directly — useful when you need to force a fresh server, confirm one is running, or kill a stuck one.
 - **Standalone mode** (`--standalone`) opts a single invocation out of the shared daemon: it spawns a private one-off `serve --stdio --port 0` child tied to that invocation's lifetime, with its own random password. Use this to isolate a debugging session from your other running opencode sessions.
@@ -23,6 +23,12 @@ opencode V2 is a client/server system, not a single monolithic process:
 
 - This package is the V2 CLI adapter. Run its `dev` script when testing the TUI; do not use the repository-root `bun dev`, which launches the legacy `packages/opencode` CLI.
 - Run commands from `packages/cli`. Use `bun dev` for most debugging so the TUI starts with a private V2 server.
+
+## Smoke test (no credentials)
+
+- `script/smoke/tui-smoke.sh` drives the real TUI in tmux against a local mock OpenAI-compatible provider with isolated XDG directories: render, streamed reply, shell tool call, single-Esc interrupt, prompt after Esc. `OCL_BIN=./bin/ocl` runs it against the built binary.
+- `script/smoke/tui-bench.sh` reports startup time, idle CPU and RSS (`SESSION=1` idles inside a session).
+- Extend `script/smoke/mock-openai.ts` when a new user-visible behavior needs an end-to-end check.
 
 ## Interactive debugging with termctrl
 
@@ -99,13 +105,13 @@ bun dev api <operationId> --param key=value
 - If no compatible background server is registered, `bun dev api` starts one through the daemon service. Use `bun dev service status`, `bun dev service restart`, and `bun dev service stop` when you need explicit lifecycle control.
 - Prefer raw method/path calls for quick server debugging and operation IDs when exercising documented OpenAPI routes with path or query parameters.
 
-## Auditing installed `opencode2` sessions
+## Auditing installed `ocl` sessions
 
-Installed next-channel sessions normally use `~/.local/share/opencode/opencode-next.db` and `~/.local/share/opencode/log/opencode.log`; `OPENCODE_DB` can override the database. Before calling `opencode2 api`, inspect `~/.local/state/opencode/service.json` because the command may start a daemon when none is healthy.
+Installed and dev builds use `~/.local/share/ocl/opencode-local.db` and `~/.local/share/ocl/log/opencode.log`; `OPENCODE_DB` can override the database. Before calling `ocl api`, inspect `~/.local/state/ocl/service.json` because the command may start a daemon when none is healthy.
 
 For a supplied `ses_...` ID, compare three sources:
 
-- `opencode2 api get /api/session/active` and the Session/message endpoints for live server state.
+- `ocl api get /api/session/active` and the Session/message endpoints for live server state.
 - The database's ordered `event` rows for durable history.
 - `packages/tui/src/context/data.tsx` and the relevant route for client projection and rendering.
 
@@ -113,26 +119,26 @@ Locate an uncertain database without modifying it:
 
 ```bash
 SESSION=ses_...
-for db in ~/.local/share/opencode/*.db; do
+for db in ~/.local/share/ocl/*.db; do
   sqlite3 "file:$db?mode=ro" "select 1 from session where id='$SESSION' limit 1" 2>/dev/null | grep -q 1 && printf '%s\n' "$db"
 done
 ```
 
 ## Logs
 
-- Log files live under `~/.local/share/opencode/log/`. In a local/dev checkout the active file is `opencode-local.log`; `opencode.log` is used for non-local (released) channel installs. Both are append-only, shared across every CLI and server process on the machine.
+- Log files live under `~/.local/share/ocl/log/`. In a local/dev checkout the active file is `opencode-local.log`; release builds use the same file. Both are append-only, shared across every CLI and server process on the machine.
 - Each line is structured `key=value` text: `timestamp`, `level`, `run=<id>` (per-process run ID), `message`, and a `role=cli` or `role=server` tag. Use `run=` to isolate one process's activity and `role=` to separate client-side from server-side log lines, since a shared daemon interleaves many processes' output in one file.
 - Tail the live file while reproducing an issue instead of guessing from stale output:
 
 ```bash
-tail -f ~/.local/share/opencode/log/opencode-local.log
+tail -f ~/.local/share/ocl/log/opencode-local.log
 ```
 
 - Filter to one run or role when the file is noisy:
 
 ```bash
-grep 'run=8fc3b1d5' ~/.local/share/opencode/log/opencode-local.log
-grep 'role=server' ~/.local/share/opencode/log/opencode-local.log
+grep 'run=8fc3b1d5' ~/.local/share/ocl/log/opencode-local.log
+grep 'role=server' ~/.local/share/ocl/log/opencode-local.log
 ```
 
 - `OPENCODE_LOG_LEVEL` controls verbosity (default `INFO`); set it before starting `bun dev` or `serve` to get `DEBUG` output for a specific repro.
@@ -141,16 +147,16 @@ grep 'role=server' ~/.local/share/opencode/log/opencode-local.log
 
 ## Heap snapshots
 
-The CLI installs a `SIGUSR1` listener on non-Windows processes in `packages/cli/src/heap.ts`. Use it to capture the installed `opencode2` server without restarting it or attaching an inspector.
+The CLI installs a `SIGUSR1` listener on non-Windows processes in `packages/cli/src/heap.ts`. Use it to capture the installed `ocl` server without restarting it or attaching an inspector.
 
 1. Find the processes and inspect their roles and memory:
 
 ```bash
-pgrep -a -f 'opencode2\.exe|opencode2'
+pgrep -a -f 'ocl'
 ps -o pid,ppid,rss,vsz,lstart,etime,cmd -p <pid>,<pid>
 ```
 
-2. Signal the process whose heap needs investigation. For shared-service memory, target the `opencode2.exe serve --service` child, not the short wrapper/TUI process:
+2. Signal the process whose heap needs investigation. For shared-service memory, target the `ocl serve --service` child, not the short wrapper/TUI process:
 
 ```bash
 kill -USR1 <server-pid>
@@ -159,8 +165,8 @@ kill -USR1 <server-pid>
 3. Wait for `heap snapshot written` in the channel's log before opening the file. Snapshots are written to the same log directory as `heap-<pid>-<timestamp>.heapsnapshot`; writing a large heap can take several seconds and the file is incomplete until the completion message appears:
 
 ```bash
-grep 'heap snapshot' ~/.local/share/opencode/log/opencode.log | tail
-find ~/.local/share/opencode/log -maxdepth 1 -name 'heap-<server-pid>-*.heapsnapshot' -printf '%T@ %s %p\n' | sort -nr | head
+grep 'heap snapshot' ~/.local/share/ocl/log/opencode.log | tail
+find ~/.local/share/ocl/log -maxdepth 1 -name 'heap-<server-pid>-*.heapsnapshot' -printf '%T@ %s %p\n' | sort -nr | head
 ```
 
 Use `opencode-local.log` instead for a local/dev channel process. The log's `path=` field is authoritative.
@@ -192,7 +198,7 @@ The CLI installs a `SIGPROF` listener on non-Windows processes in `packages/cli/
 1. Get the PID from the health endpoint. For shared-service performance, target the server PID returned here rather than the short wrapper or TUI process:
 
 ```bash
-opencode2 api get /api/health
+ocl api get /api/health
 ```
 
 Use `bun dev api get /api/health` instead when targeting the local/dev channel.
@@ -206,8 +212,8 @@ kill -PROF <server-pid>
 3. Wait for `CPU profile written` in the channel's log before opening the file. Profiles are written to the same log directory as `cpu-<pid>-<timestamp>.cpuprofile`; the log's `path=` field is authoritative:
 
 ```bash
-grep 'CPU profile' ~/.local/share/opencode/log/opencode.log | tail
-find ~/.local/share/opencode/log -maxdepth 1 -name 'cpu-<server-pid>-*.cpuprofile' -printf '%T@ %s %p\n' | sort -nr | head
+grep 'CPU profile' ~/.local/share/ocl/log/opencode.log | tail
+find ~/.local/share/ocl/log -maxdepth 1 -name 'cpu-<server-pid>-*.cpuprofile' -printf '%T@ %s %p\n' | sort -nr | head
 ```
 
 Use `opencode-local.log` for a local/dev process. Load the completed `.cpuprofile` in Chrome DevTools or another V8 CPU profile viewer and inspect the hottest functions, call stacks, and self time during the controlled workload.
