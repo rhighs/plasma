@@ -35,13 +35,7 @@ describe("SkillPlugin.Plugin", () => {
       const skills = yield* skill.list()
       const report = skills.find((item) => item.id === "report")
 
-      expect(skills).toContainEqual(
-        expect.objectContaining({
-          id: "opencode",
-          name: "OpenCode",
-          description: expect.stringContaining("any question about OpenCode itself"),
-        }),
-      )
+      expect(skills.map((item) => item.id)).not.toContain("opencode")
       expect(skills).toContainEqual(
         expect.objectContaining({
           id: "report",
