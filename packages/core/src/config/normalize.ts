@@ -166,7 +166,14 @@ export function normalize(input: unknown): Result {
   )
 
   const legacyProviders = migrateProviders(input.provider, diagnostics)
-  const nativeProviders = decodeMap(input.providers, ConfigProvider.Info, ["providers"], diagnostics, decodeEncoded)
+  const nativeProviders = decodeMap(
+    input.providers,
+    ConfigProvider.Info,
+    ["providers"],
+    diagnostics,
+    (schema, raw, path) =>
+      decodeEncoded(schema, withoutInvalidModels(raw, ConfigProvider.Model, path, diagnostics), path, diagnostics),
+  )
   mergeMap(
     encoded,
     "providers",
@@ -557,7 +564,12 @@ function migrateProviders(value: unknown, diagnostics: Diagnostic[]) {
     const path = ["provider", name]
     diagnoseProviderUnsupported(raw, path, diagnostics)
     if (invalidProviderOverlays(raw, path, diagnostics)) return []
-    const provider = decodeValue(ConfigProviderV1.Info, raw, path, diagnostics)
+    const provider = decodeValue(
+      ConfigProviderV1.Info,
+      withoutInvalidModels(raw, ConfigProviderV1.Model, path, diagnostics),
+      path,
+      diagnostics,
+    )
     if (provider === undefined) return []
     const destination = ConfigMigrateV1.providerID(name)
     return [
@@ -575,6 +587,22 @@ function migrateProviders(value: unknown, diagnostics: Diagnostic[]) {
     setOwn(result, item.destination, item.provider)
   })
   return result
+}
+
+// A malformed model entry skips only that model; decoding the provider as a unit would drop all of it.
+function withoutInvalidModels<S extends Schema.Codec<unknown, unknown, never, never>>(
+  value: unknown,
+  schema: S,
+  path: string[],
+  diagnostics: Diagnostic[],
+) {
+  if (!isRecord(value) || !isRecord(value.models)) return value
+  const valid = Object.entries(value.models).filter(([name, model]) => {
+    if (Option.isSome(Schema.decodeUnknownOption(schema, options)(model))) return true
+    invalid([...path, "models", name], diagnostics)
+    return false
+  })
+  return { ...value, models: Object.fromEntries(valid) }
 }
 
 function invalidProviderOverlays(value: unknown, path: string[], diagnostics: Diagnostic[]) {

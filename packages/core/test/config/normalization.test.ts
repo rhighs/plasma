@@ -203,6 +203,47 @@ describe("ConfigNormalize", () => {
     ])
   })
 
+  test("accepts partial model capabilities without reporting a diagnostic", () => {
+    const result = normalized({
+      providers: {
+        demo: { name: "Demo", models: { demo: { name: "Demo", capabilities: { input: ["text"], output: ["text"] } } } },
+      },
+    })
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded.providers).toEqual({
+      demo: { name: "Demo", models: { demo: { name: "Demo", capabilities: { input: ["text"], output: ["text"] } } } },
+    })
+  })
+
+  test("skips only a malformed model and keeps the rest of its provider", () => {
+    const result = normalized({
+      providers: {
+        local: {
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL: "http://127.0.0.1:1234/v1" },
+          models: { good: { name: "Good" }, bad: { limit: { context: "large" } } },
+        },
+      },
+      provider: {
+        legacy: {
+          npm: "@ai-sdk/openai-compatible",
+          options: { baseURL: "http://127.0.0.1:8080/v1" },
+          models: { good: { name: "Good" }, bad: { limit: { context: "large" } } },
+        },
+      },
+    })
+    expect(result.encoded.providers).toMatchObject({
+      local: { settings: { baseURL: "http://127.0.0.1:1234/v1" }, models: { good: { name: "Good" } } },
+      legacy: { settings: { baseURL: "http://127.0.0.1:8080/v1" }, models: { good: { name: "Good" } } },
+    })
+    expect(result.encoded.providers).not.toHaveProperty("local.models.bad")
+    expect(result.encoded.providers).not.toHaveProperty("legacy.models.bad")
+    expect(result.diagnostics.filter((item) => item.kind === "invalid").map((item) => item.path)).toEqual([
+      ["provider", "legacy", "models", "bad"],
+      ["providers", "local", "models", "bad"],
+    ])
+  })
+
   test("uses a valid retired provider alias when the canonical legacy entry is malformed", () => {
     const result = normalized({
       provider: {
