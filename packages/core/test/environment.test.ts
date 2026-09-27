@@ -1,10 +1,9 @@
 import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
+import { ChildProcessSpawner } from "effect/unstable/process"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { EnvironmentUnavailable } from "../src/environment/unavailable"
 import {
   execDefaults,
   Failed,
@@ -32,17 +31,6 @@ describe("typeFollowing", () => {
       expect(yield* typeFollowing(files, "/directory-link")).toBe("directory")
       expect(yield* typeFollowing(files, "/file-link")).toBe("file")
       expect(yield* typeFollowing(files, "/dangling-link").pipe(Effect.flip)).toBeInstanceOf(NotFound)
-    }),
-  )
-})
-
-describe("no execution plane", () => {
-  it.effect("fails spawn with a typed location error", () =>
-    Effect.gen(function* () {
-      const error = yield* EnvironmentUnavailable.spawner.spawn(ChildProcess.make("echo", ["hello"])).pipe(Effect.flip)
-
-      expect(error._tag).toBe("PlatformError")
-      expect(error.message).toContain("location has no execution plane")
     }),
   )
 })

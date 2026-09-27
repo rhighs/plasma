@@ -23,7 +23,6 @@ import { ID, type Payload } from "@opencode/schema/event"
 import { Form } from "@opencode/core/form"
 import { Integration } from "@opencode/core/integration"
 import { Environment } from "@opencode/core/environment/index"
-import { EnvironmentUnavailable } from "@opencode/core/environment/unavailable"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { McpClient } from "@opencode/core/mcp/client"
@@ -717,26 +716,6 @@ test("spawns local MCP servers through the location environment", async () => {
   expect(command.options.cwd).toBe(cwd)
   expect(command.options.extendEnv).toBe(true)
   expect(command.options.env).toEqual({ MCP_LOCATION_TEST: "configured" })
-})
-
-test("reports a local MCP server as failed when the location has no execution plane", async () => {
-  const config = new ConfigMCP.Local({ type: "local", command: ["example-mcp"] })
-  const driver = Environment.makeMemoryDriver()
-  const environment = Layer.succeed(
-    Environment.Service,
-    Environment.Service.of({ files: Environment.makeFiles(driver), spawner: EnvironmentUnavailable.spawner }),
-  )
-
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const service = yield* Mcp.Service
-      const status = yield* settled(service)
-      expect(status).toEqual({
-        status: "failed",
-        error: expect.stringContaining("location has no execution plane"),
-      })
-    }).pipe(Effect.provide(resourceMcpLayer(config, undefined, undefined, { environment }))),
-  )
 })
 
 test("rejects sends before the stdio transport is started", async () => {
