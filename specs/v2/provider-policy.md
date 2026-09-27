@@ -4,7 +4,7 @@ Status: **Implemented.**
 
 ## Purpose
 
-Policies control whether an operation on a named resource is allowed. Statements are authored in configuration files or delivered by the connected OpenCode Console, and applied by a terminal plugin.
+Policies control whether an operation on a named resource is allowed. Statements are authored in configuration files and applied by a terminal plugin.
 
 Two consumers exist:
 
@@ -197,49 +197,13 @@ The relative policy precedence of direct project files and `.opencode` files is 
 
 ## Organization-Managed Policy
 
-Organization-managed policy is not ordinary authored config. Managed statements are appended after the reversed authored statements so they have final authority: an organization `deny` cannot be lifted by a repository or user `allow`, and an organization `allow` lifts a lower-authority `deny`.
+This fork has no Console connection, so there are no organization-managed statements; only authored statements apply.
 
-```text
-repository policy -> user-global policy -> organization-managed policy
-```
-
-### Delivery
-
-The OpenCode Console compiles a workspace's Providers and Tools policies into statements for the authenticated caller and returns them from `GET /api/v2/config` alongside managed providers:
-
-```jsonc
-{
-  "providers": { "opencode": {} },
-  "experimental": {
-    "policies": [
-      { "action": "provider.use", "resource": "*", "effect": "deny" },
-      { "action": "provider.use", "resource": "opencode", "effect": "allow" },
-      { "action": "permission", "resource": "shell:sudo *", "effect": "deny" },
-    ],
-  },
-}
-```
-
-- `experimental` is omitted when the caller has no statements; omission and an empty array are equivalent.
-- The list is per caller and its order is significant. The client stores it exactly as received; it never reorders, dedupes, or normalizes statements.
-- Every request the Console plugin makes, this fetch and the token refresh included, carries the `User-Agent` `opencode/<channel>/<version>/<app>`. The Console reads it to tell which OpenCode a member runs and whether it evaluates the statements it is being sent; older builds that drop them are otherwise indistinguishable from ones that enforce.
-- `ManagedPolicy` (`packages/core/src/managed-policy.ts`) is the process-global home for the current statements and the organization name. The Console plugin (`opencode.provider.opencode`) writes it whenever its config snapshot is applied; the policy plugin reads it synchronously when evaluating.
-- Statements ride on the Console plugin's snapshot, so they follow the connection: a credential switch replaces them, and a disconnect or a 404 from the Console clears them. Statements from different connections never merge.
-- Freshness is the snapshot's freshness: the next poll (about one minute) or the next credential switch.
-
-### Failure
-
-A config fetch or credential refresh that fails for the connection already in place keeps that connection's last config, providers and statements alike, and logs a warning. Dropping the config would fail closed for managed providers but open for policy, because a member's personal credentials keep working while the organization's restrictions vanish. A disconnect, a credential switch, or a 404 still replaces the snapshot. There is no durable offline cache.
-
-### Messages
-
-When the deciding `permission` statement is organization-managed, the denial reads `Blocked by <organization>'s policy`, or `Blocked by your organization's policy` when the connection has no organization name. Authored statements produce `Blocked by configuration policy`.
-
-### Protection
+## Protection
 
 Plugins must not be allowed to add, remove, or override policy statements. Plugins can contribute functionality or configured providers; policy determines whether opencode permits an operation through its managed execution paths.
 
-Plugin `remove` operations in config ignore `opencode.config.policy` and `opencode.provider.opencode`, whatever the selector (`-*`, `-opencode.*`, or the exact ID). Otherwise a repository could switch off enforcement or the fetch that delivers organization statements.
+Plugin `remove` operations in config ignore `opencode.config.policy`, whatever the selector (`-*`, `-opencode.*`, or the exact ID). Otherwise a repository could switch off enforcement.
 
 Provider policy is not a full sandbox for executable plugins. A denied provider must not be usable through the normal provider/model path, but arbitrary plugin code requires separate governance if that becomes a compliance requirement.
 
@@ -291,12 +255,12 @@ Provider records and model overrides are assembled before checking provider poli
 
 Flow:
 
-1. Build provider/model catalog entries, including providers managed by the connected Console.
+1. Build provider/model catalog entries.
 2. Apply configured provider and model overrides.
-3. Run the terminal config policy transform over the reversed authored statements followed by the organization-managed statements.
+3. Run the terminal config policy transform over the reversed authored statements.
 4. Remove providers denied by the final matching `provider.use` statement.
 
-Config reload refreshes the plugin's policy snapshot and rebuilds the catalog. A changed Console snapshot rebuilds the catalog through the Console plugin's own reload, which re-runs the terminal transform.
+Config reload refreshes the plugin's policy snapshot and rebuilds the catalog.
 
 ## Legacy Migration
 
