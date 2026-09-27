@@ -15,6 +15,8 @@ import { ServiceConfig } from "./services/service-config"
 import { RetainedImage } from "./services/retained-image"
 import { ServiceRegistration } from "./services/service-registration"
 import { databasePath } from "./database-path"
+import { Flock } from "@opencode/util/flock"
+import path from "node:path"
 
 export type Mode = "default" | "service" | "stdio"
 
@@ -64,6 +66,21 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ? yield* Service.incumbent({ ...serviceOptions, url: serviceURL(hostname, port) })
           : undefined
       if (incumbent !== undefined) return
+      const database = databasePath(global.data)
+      const lock = lockDatabase(database, global.state).pipe(Effect.as(true))
+      const owned =
+        database === ":memory:" ||
+        (yield* serviceOptions === undefined || port === undefined
+          ? lock
+          : Effect.raceFirst(
+              lock,
+              Service.incumbent({ ...serviceOptions, url: serviceURL(hostname, port) }).pipe(
+                Effect.filterOrFail((value) => value !== undefined),
+                Effect.retry(Schedule.spaced("100 millis")),
+                Effect.as(false),
+              ),
+            ))
+      if (!owned) return
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
         yield* RetainedImage.retain(global.cache, "service")
@@ -96,7 +113,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),
           database: {
-            path: databasePath(global.data),
+            path: database,
           },
           models: {
             url: process.env.OPENCODE_MODELS_URL,
@@ -167,6 +184,20 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
     }).pipe(Effect.annotateLogs({ role: "server" })),
   )
 })
+
+const lockDatabase = (database: string, state: string) =>
+  Effect.acquireRelease(
+    Effect.tryPromise({
+      try: (signal) =>
+        Flock.acquire(database, { dir: path.join(state, "locks"), staleMs: 10_000, timeoutMs: 20_000, signal }),
+      catch: (cause) =>
+        new Error(
+          `Another ocl server is already using ${database}. Stop it with \`ocl service stop\`, or connect to it instead of starting a second server.`,
+          { cause },
+        ),
+    }).pipe(Effect.interruptible),
+    (lease) => Effect.promise(() => lease.release()).pipe(Effect.ignore),
+  )
 
 const recognizeIncumbent = Effect.fnUntraced(function* (options: DiscoverOptions, hostname: string, port: number) {
   const found = yield* Service.incumbent({ ...options, url: serviceURL(hostname, port) }).pipe(
