@@ -415,6 +415,33 @@ describe("Session interrupt", () => {
     }),
   )
 
+  it.live("keeps edits made after a stopped text-only step whose end snapshot timed out", () =>
+    Effect.gen(function* () {
+      const h = yield* harness(undefined, async (dir) => {
+        await Bun.write(path.join(dir, "notes.txt"), "original\n")
+        await $`git init -q`.cwd(dir).quiet()
+        await $`git -c core.fsmonitor=false add .`.cwd(dir).quiet()
+      })
+      const notes = path.join(h.dir, "notes.txt")
+      yield* h.test.push(partialStream("text-only"))
+      const streamed = yield* h.observe(h.bus.subscribe(SessionEvent.Text.Delta), forSession(h.session.id))
+      const prompt = yield* h.prompt("Stream until stopped")
+      yield* Fiber.join(streamed)
+
+      const stalled = yield* Deferred.make<void>()
+      slowCapture.next = stalled
+      expect(yield* h.interrupt()).toBe(true)
+      yield* Deferred.await(stalled)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "interrupted" })
+      expect((yield* h.assistants())[0]?.snapshot).toEqual({ start: expect.any(String) })
+
+      // Without tools the stopped step changed nothing, so undo must not claim the user's own edit.
+      yield* Effect.promise(() => Bun.write(notes, "edited by hand\n"))
+      yield* h.sessions.revert.stage({ sessionID: h.session.id, messageID: prompt.id })
+      expect(yield* Effect.promise(() => Bun.file(notes).text())).toBe("edited by hand\n")
+    }),
+  )
+
   posix("parks a background completion that finishes after a user stop", () =>
     Effect.gen(function* () {
       const h = yield* harness()

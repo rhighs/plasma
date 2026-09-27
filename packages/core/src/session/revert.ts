@@ -118,13 +118,19 @@ const plan = Effect.fn("SessionRevert.plan")(function* (
   )
   const steps = messages.flatMap((message) =>
     message.type === "assistant" && message.snapshot?.start
-      ? [{ ...message.snapshot, start: Snapshot.ID.make(message.snapshot.start) }]
+      ? [
+          {
+            ...message.snapshot,
+            start: Snapshot.ID.make(message.snapshot.start),
+            tools: message.content.some((part) => part.type === "tool"),
+          },
+        ]
       : [],
   )
   const files = new Map<RelativePath, Snapshot.ID>()
   for (const [index, step] of steps.entries()) {
-    // A stopped step can settle without its end snapshot; the next known tree still bounds what it changed.
-    const to = step.files || step.end ? undefined : (steps[index + 1]?.start ?? current)
+    // A stopped step can settle without its end snapshot; the next known tree bounds what its tools changed.
+    const to = step.files || step.end || !step.tools ? undefined : (steps[index + 1]?.start ?? current)
     const changed = to
       ? yield* snapshot.files({ from: step.start, to }).pipe(Effect.orElseSucceed(() => []))
       : (step.files ?? [])
