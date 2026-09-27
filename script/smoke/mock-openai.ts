@@ -1,0 +1,88 @@
+#!/usr/bin/env bun
+// A tiny OpenAI-compatible chat completions server for end-to-end smoke tests.
+// The last user message selects the behavior:
+//   contains "tool"  -> first a shell tool call (echo smoke-tool-ok), then a text answer quoting the result
+//   contains "hang"  -> streams one chunk, then never finishes (for interrupt tests)
+//   otherwise        -> streams "smoke-ok: <prompt>"
+const port = Number(process.env.PORT ?? 0)
+
+type Message = { role: string; content?: unknown; tool_calls?: unknown }
+
+const text = (value: unknown): string =>
+  typeof value === "string"
+    ? value
+    : Array.isArray(value)
+      ? value.map((part) => (typeof part === "object" && part && "text" in part ? String(part.text) : "")).join("")
+      : ""
+
+const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
+  `data: ${JSON.stringify({
+    id: "chatcmpl-smoke",
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model: "mock-model",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  })}\n\n`
+
+const usage = `data: ${JSON.stringify({
+  id: "chatcmpl-smoke",
+  object: "chat.completion.chunk",
+  created: Math.floor(Date.now() / 1000),
+  model: "mock-model",
+  choices: [],
+  usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+})}\n\n`
+
+const server = Bun.serve({
+  port,
+  idleTimeout: 0,
+  async fetch(req) {
+    const url = new URL(req.url)
+    if (url.pathname.endsWith("/models"))
+      return Response.json({ object: "list", data: [{ id: "mock-model", object: "model", owned_by: "smoke" }] })
+    if (!url.pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 })
+    const body = (await req.json()) as { messages: Message[] }
+    const lastUser = [...body.messages].reverse().find((message) => message.role === "user")
+    const prompt = text(lastUser?.content)
+    const toolResult = body.messages.at(-1)?.role === "tool" ? text(body.messages.at(-1)?.content) : undefined
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream({
+      async start(controller) {
+        const send = (value: string) => controller.enqueue(encoder.encode(value))
+        send(chunk({ role: "assistant", content: "" }))
+        if (prompt.includes("hang")) {
+          send(chunk({ content: "working on it" }))
+          return
+        }
+        if (prompt.includes("tool") && toolResult === undefined) {
+          send(
+            chunk({
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_smoke",
+                  type: "function",
+                  function: { name: "shell", arguments: JSON.stringify({ command: "echo smoke-tool-ok", description: "smoke" }) },
+                },
+              ],
+            }),
+          )
+          send(chunk({}, "tool_calls"))
+          send(usage)
+          send("data: [DONE]\n\n")
+          controller.close()
+          return
+        }
+        const answer = toolResult !== undefined ? `tool said: ${toolResult.trim().slice(0, 80)}` : `smoke-ok: ${prompt}`
+        for (const word of answer.split(" ")) send(chunk({ content: word + " " }))
+        send(chunk({}, "stop"))
+        send(usage)
+        send("data: [DONE]\n\n")
+        controller.close()
+      },
+    })
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } })
+  },
+})
+
+console.log(`mock-openai listening on ${server.port}`)
