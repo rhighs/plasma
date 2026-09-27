@@ -23,6 +23,7 @@ async function mountPanes(root: string, render: () => JSX.Element, parentID?: st
   const [active, setActive] = createSignal(false)
   const replies: unknown[] = []
   const cancellations: string[] = []
+  const interrupts: string[] = []
   const submissions: string[] = []
   const ready = Promise.withResolvers<void>()
   let peer!: TextareaRenderable
@@ -46,9 +47,13 @@ async function mountPanes(root: string, render: () => JSX.Element, parentID?: st
         replies.push(body)
         return new Response(null, { status: 204 })
       })
-    if (url.pathname.endsWith("/cancel")) {
+    if (url.pathname.endsWith("/cancel") || (request.method === "DELETE" && url.pathname.includes("/form/"))) {
       cancellations.push(url.pathname)
       return new Response(null, { status: 204 })
+    }
+    if (url.pathname.endsWith("/interrupt")) {
+      interrupts.push(url.pathname)
+      return json({ interrupted: true })
     }
   }, createEventStream())
 
@@ -96,7 +101,7 @@ async function mountPanes(root: string, render: () => JSX.Element, parentID?: st
   app.renderer.start()
   await ready.promise
   await app.renderOnce()
-  return { app, setActive, replies, cancellations, submissions, peer, keymap }
+  return { app, setActive, replies, cancellations, interrupts, submissions, peer, keymap }
 }
 
 function form(fields: FormWithLocation["fields"]): FormWithLocation {
@@ -250,12 +255,48 @@ test("permission layers leave the focused peer's Enter and navigation alone unti
   }
 })
 
-test("permission rejection text keeps its draft and regains focus when its scope resumes", async () => {
+test("Esc on a subagent's permission rejects it and interrupts the root turn", async () => {
   await using tmp = await tmpdir()
   const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />, "ses_parent")
   try {
     panes.setActive(true)
     panes.app.mockInput.pressEscape()
+    await panes.app.waitFor(() => panes.replies.length === 1 && panes.interrupts.length === 1)
+    expect(panes.replies).toEqual([{ decision: "reject" }])
+    expect(panes.interrupts).toEqual(["/api/session/ses_parent/interrupt"])
+    expect(panes.app.captureCharFrame()).not.toContain("Tell OpenCode what to do differently")
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("Esc on a subagent's question cancels it and interrupts the root turn", async () => {
+  await using tmp = await tmpdir()
+  const panes = await mountPanes(
+    tmp.path,
+    () => (
+      <FormPrompt form={form([{ key: "target", type: "string", options: [{ value: "staging", label: "Staging" }] }])} />
+    ),
+    "ses_parent",
+  )
+  try {
+    panes.setActive(true)
+    panes.app.mockInput.pressEscape()
+    await panes.app.waitFor(() => panes.cancellations.length === 1 && panes.interrupts.length === 1)
+    expect(panes.cancellations).toEqual(["/api/session/ses_scoped/form/frm_scoped"])
+    expect(panes.interrupts).toEqual(["/api/session/ses_parent/interrupt"])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("permission rejection text keeps its draft and regains focus when its scope resumes", async () => {
+  await using tmp = await tmpdir()
+  const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />, "ses_parent")
+  try {
+    panes.setActive(true)
+    panes.app.mockInput.pressArrow("right")
+    panes.app.mockInput.pressEnter()
     await panes.app.waitForFrame((frame) => frame.includes("Reject permission"))
     const input = panes.app.renderer.currentFocusedEditor
     expect(input).not.toBeNull()

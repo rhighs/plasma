@@ -6,6 +6,7 @@ import { useTheme, useThemes } from "../../context/theme"
 import type { PermissionReply, PermissionRequest } from "@opencode/client"
 import { SplitBorder } from "../../ui/border"
 import { useData } from "../../context/data"
+import { useClient } from "../../context/client"
 import { filetype } from "../../util/filetype"
 import { permissionAlwaysLines, permissionOptionLabel, permissionPresentation } from "../../util/permission"
 import { getScrollAcceleration } from "../../util/scroll"
@@ -112,6 +113,7 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
 
 export function PermissionPrompt(props: { request: PermissionRequest; directory?: string }) {
   const data = useData()
+  const client = useClient()
   const toast = useToast()
   const [store, setStore] = createStore({
     stage: "permission" as PermissionStage,
@@ -137,6 +139,19 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
     void data.session.permission
       .reply({ sessionID: props.request.sessionID, requestID: props.request.id, decision: value, message })
       .catch((error: unknown) => toast.error(error))
+  }
+
+  // Esc is the universal stop: reject this request and interrupt the whole turn, including a
+  // parent that would otherwise continue after its subagent is declined.
+  function stop() {
+    void Promise.all([
+      data.session.permission.reply({
+        sessionID: props.request.sessionID,
+        requestID: props.request.id,
+        decision: "reject",
+      }),
+      client.api.session.interrupt({ sessionID: data.session.root(props.request.sessionID), resume: false }),
+    ]).catch((error: unknown) => toast.error(error))
   }
 
   return (
@@ -238,7 +253,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                     }
                   : { once: permissionOptionLabel("once"), reject: permissionOptionLabel("reject") }
               }
-              escapeKey="reject"
+              onEscape={stop}
               fullscreen
               onSelect={(option) => {
                 if (option === "always") {
@@ -414,7 +429,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
   header?: JSX.Element
   body: JSX.Element | ((option: keyof T) => JSX.Element)
   options: T
-  escapeKey?: keyof T
+  onEscape?: () => void
   fullscreen?: boolean
   onSelect: (option: keyof T) => void
 }) {
@@ -434,13 +449,13 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
       setStore("expanded", false)
       return
     }
-    if (props.escapeKey) props.onSelect(props.escapeKey)
+    props.onEscape?.()
   }
 
   Keymap.createLayer(() => ({
     mode: "base",
     commands: [
-      ...(props.escapeKey
+      ...(props.onEscape
         ? [
             {
               id: "app.exit",
@@ -490,9 +505,9 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
         group: group(),
         run: () => props.onSelect(store.selected),
       },
-      ...(props.escapeKey ? [{ bind: "escape", title: "Reject permission", group: group(), run: dismiss }] : []),
+      ...(props.onEscape ? [{ bind: "escape", title: "Reject permission", group: group(), run: dismiss }] : []),
     ],
-    bindings: [...(props.escapeKey ? ["app.exit"] : []), ...(props.fullscreen ? ["permission.prompt.fullscreen"] : [])],
+    bindings: [...(props.onEscape ? ["app.exit"] : []), ...(props.fullscreen ? ["permission.prompt.fullscreen"] : [])],
   }))
 
   const hint = createMemo(() => (store.expanded ? "minimize" : "fullscreen"))

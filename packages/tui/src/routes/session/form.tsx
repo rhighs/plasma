@@ -13,6 +13,7 @@ import { openUrl } from "@opencode/util/open"
 import { useTheme } from "../../context/theme"
 import type { FormAnswer, FormField, FormValue } from "@opencode/client"
 import { useData, type FormWithLocation } from "../../context/data"
+import { useClient } from "../../context/client"
 import { useClipboard } from "../../context/clipboard"
 import { SplitBorder } from "../../ui/border"
 import { useToast } from "../../ui/toast"
@@ -58,6 +59,7 @@ const drafts = new Map<string, FormDraft>()
 
 export function FormPrompt(props: { form: FormWithLocation }) {
   const data = useData()
+  const client = useClient()
   const theme = useTheme()
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
@@ -464,10 +466,15 @@ export function FormPrompt(props: { form: FormWithLocation }) {
     move()
   }
 
+  // Dismissing is the universal stop: the form leaves at once and the turn that asked is interrupted,
+  // including a parent that would otherwise continue after its subagent's question is cancelled.
   function cancel() {
-    void data.session.form
-      .cancel({ sessionID: props.form.sessionID, formID: props.form.id }, props.form.location)
-      .catch(showError)
+    void Promise.all([
+      data.session.form.cancel({ sessionID: props.form.sessionID, formID: props.form.id }, props.form.location),
+      props.form.sessionID === "global"
+        ? undefined
+        : client.api.session.interrupt({ sessionID: data.session.root(props.form.sessionID), resume: false }),
+    ]).catch(toast.error)
   }
 
   function showError(error: unknown) {
