@@ -307,6 +307,15 @@ export const settings: Setting[] = [
     keywords: ["selection", "clipboard"],
   },
   {
+    title: "Kitty keyboard",
+    category: "Terminal",
+    path: ["terminal", "kitty_keyboard"],
+    default: true,
+    values: [false, true],
+    labels: ["off", "on"],
+    keywords: ["keyboard protocol", "shift+enter", "newline", "modified keys"],
+  },
+  {
     title: "Developer tools",
     category: "Debug",
     path: ["debug", "devtools"],

@@ -131,6 +131,10 @@ export const Info = Schema.Struct({
       copy: Schema.optional(Schema.Literals(["manual", "select"])).annotate({
         description: "Copy text manually or immediately after selecting it",
       }),
+      kitty_keyboard: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "Request the Kitty keyboard protocol so modified keys such as Shift+Enter are reported (default: true). Turn off for terminals that accept the protocol but misreport keys",
+      }),
     }),
   ).annotate({ description: "Terminal integration settings" }),
   prompt: Schema.optional(

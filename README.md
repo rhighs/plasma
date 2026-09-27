@@ -36,6 +36,8 @@ Configuration is compatible with OpenCode: project `opencode.json` / `.opencode/
 TUI settings live in `~/.config/ocl/cli.json` and in the Settings dialog (`/settings`).
 
 - **Clipboard.** Locally, copies go to the system clipboard. Over SSH, or when no system clipboard is reachable, the TUI can only send an OSC 52 sequence to the terminal, which never acknowledges it. The TUI says "Copied" only when the system clipboard was written or the terminal reported OSC 52 support; otherwise it shows a warning. In tmux, forward OSC 52 with `set -g set-clipboard on`. In browser terminals that drop OSC 52, `"mouse": false` hands selection back to the terminal.
+- **Newlines.** Enter submits. Ctrl+J and Alt+Enter always insert a newline; Shift+Enter and Ctrl+Enter do so where the terminal reports them, through the Kitty keyboard protocol or xterm's modifyOtherKeys. Terminals that send a bare Enter for Shift+Enter (GNOME Terminal/VTE, Terminal.app, tmux without extended keys) submit instead; in tmux 3.2+ run `set -s extended-keys on`. Rebind with `keybinds` `input.submit` / `input.newline`.
+- **Kitty keyboard protocol.** Requested by default. If a terminal accepts it but then misreports keys (for example Shift+Enter submitting), set `"terminal": { "kitty_keyboard": false }` or use Settings → Kitty keyboard. The change applies immediately; the modifyOtherKeys fallback is negotiated at the next start.
 
 ## Architecture
 

@@ -141,6 +141,15 @@ test("validates terminal copy behavior", () => {
   expect(setting?.default).toBe(process.platform === "win32" ? "manual" : "select")
 })
 
+test("validates the Kitty keyboard protocol toggle", () => {
+  expect(decodeInfo({ terminal: { kitty_keyboard: false } })).toEqual({ terminal: { kitty_keyboard: false } })
+  expect(() => decodeInfo({ terminal: { kitty_keyboard: "off" } })).toThrow()
+
+  const setting = settings.find((setting) => setting.path.join(".") === "terminal.kitty_keyboard")
+  expect(setting?.values).toEqual([false, true])
+  expect(setting?.default).toBe(true)
+})
+
 test("uses command IDs as keybind keys", () => {
   const config = resolve({ keybinds: { "session.list": "ctrl+l" } }, { terminalSuspend: true })
 

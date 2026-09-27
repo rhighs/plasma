@@ -94,7 +94,7 @@ import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
 import { DialogVariant } from "./component/dialog-variant"
-import { destroyRenderer } from "./util/renderer"
+import { applyKittyKeyboard, destroyRenderer, kittyKeyboardOptions } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
 import { StorageProvider, useStorage } from "./context/storage"
@@ -247,7 +247,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         targetFps: 30,
         gatherStats: false,
         exitOnCtrlC: false,
-        useKittyKeyboard: {},
+        useKittyKeyboard: kittyKeyboardOptions(config.terminal?.kitty_keyboard ?? true),
         autoFocus: false,
         openConsoleOnError: false,
         useMouse: config.mouse,
@@ -597,6 +597,8 @@ function App() {
   createEffect(() => {
     renderer.useMouse = config.data.mouse
   })
+
+  createEffect(() => applyKittyKeyboard(renderer, config.data.terminal?.kitty_keyboard ?? true))
 
   let active: { id: string; title?: string } | undefined
   // Update terminal window title based on current route and session
