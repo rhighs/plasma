@@ -1,7 +1,7 @@
 import { createMemo } from "solid-js"
 import { useData } from "../../context/data"
 import { DialogSelect } from "../../ui/dialog-select"
-import { useClipboard } from "../../context/clipboard"
+import { unconfirmedCopy, useClipboard } from "../../context/clipboard"
 import { useToast } from "../../ui/toast"
 import { useClient } from "../../context/client"
 import { errorMessage } from "../../util/error"
@@ -67,7 +67,7 @@ export function DialogMessage(props: {
                     ? value.text
                     : ""
             try {
-              await clipboard.write(text)
+              if ((await clipboard.write(text)) === "unconfirmed") toast.show(unconfirmedCopy)
               dialog.clear()
             } catch (error) {
               toast.error(error)

@@ -14,7 +14,7 @@ import { useTheme } from "../../context/theme"
 import type { FormAnswer, FormField, FormValue } from "@opencode/client"
 import { useData, type FormWithLocation } from "../../context/data"
 import { useClient } from "../../context/client"
-import { useClipboard } from "../../context/clipboard"
+import { copyNotice, useClipboard } from "../../context/clipboard"
 import { SplitBorder } from "../../ui/border"
 import { useToast } from "../../ui/toast"
 import { Keymap } from "../../context/keymap"
@@ -495,9 +495,9 @@ export function FormPrompt(props: { form: FormWithLocation }) {
     if (!current) return
     void clipboard
       .write(current.url)
-      .then(() => {
+      .then((result) => {
         setStore("externalReady", { ...store.externalReady, [current.key]: true })
-        toast.show({ message: "Copied URL to clipboard", variant: "info" })
+        toast.show(copyNotice(result, { message: "Copied URL to clipboard", variant: "info" }))
       })
       .catch(toast.error)
   }

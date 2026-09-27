@@ -9,7 +9,8 @@ import { ClientProvider } from "../../../src/context/client"
 import { ThemeProvider } from "../../../src/context/theme"
 import { Keymap } from "../../../src/context/keymap"
 import { ConfigProvider } from "../../../src/config"
-import { ToastProvider } from "../../../src/ui/toast"
+import { Toast, ToastProvider } from "../../../src/ui/toast"
+import type { ClipboardWrite } from "../../../src/context/clipboard"
 import { emptyThemeSource, tmpdir } from "../../fixture/fixture"
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
@@ -22,6 +23,7 @@ async function mountForm(
   height = 20,
   clipboardText?: string,
   response?: { reply?: 404 | 409; cancel?: 404 | 409 | "stall"; syncFailure?: boolean },
+  clipboardResult: ClipboardWrite = "copied",
 ) {
   const state = path.join(root, "state")
   await mkdir(state, { recursive: true })
@@ -100,7 +102,7 @@ async function mountForm(
           },
           write(text) {
             copied.push(text)
-            return Promise.resolve("copied")
+            return Promise.resolve(clipboardResult)
           },
         }}
       >
@@ -109,7 +111,10 @@ async function mountForm(
             <ClientProvider api={createApi(transport.fetch)}>
               <DataProvider directory={process.cwd()}>
                 <ThemeProvider mode="dark" source={emptyThemeSource}>
-                  <ToastProvider>{response ? <CurrentForm /> : <FormPrompt form={form} />}</ToastProvider>
+                  <ToastProvider>
+                    {response ? <CurrentForm /> : <FormPrompt form={form} />}
+                    <Toast />
+                  </ToastProvider>
                 </ThemeProvider>
               </DataProvider>
             </ClientProvider>
@@ -220,6 +225,19 @@ test("requires explicit acknowledgement before submitting an external field", as
     prompt.app.mockInput.pressEnter()
     await prompt.app.waitFor(() => prompt.replies.length === 1)
     expect(prompt.replies).toEqual([{ answer: { authorization: true } }])
+  } finally {
+    prompt.app.renderer.destroy()
+  }
+})
+
+test("warns instead of confirming when the external URL copy is unconfirmed", async () => {
+  await using tmp = await tmpdir()
+  const prompt = await mountForm(tmp.path, 80, undefined, 20, undefined, undefined, "unconfirmed")
+  try {
+    prompt.app.mockInput.pressKey("c")
+    await prompt.app.waitForFrame((frame) => frame.includes("Copy not confirmed"))
+    expect(prompt.copied).toEqual(["https://example.com/authorize"])
+    expect(prompt.app.captureCharFrame()).not.toContain("Copied URL to clipboard")
   } finally {
     prompt.app.renderer.destroy()
   }

@@ -5,7 +5,7 @@ import { Option, Schema } from "effect"
 import { createMemo, createSignal, Show } from "solid-js"
 import stripAnsi from "strip-ansi"
 import { useConfig } from "../../config"
-import { useClipboard } from "../../context/clipboard"
+import { unconfirmedCopy, useClipboard } from "../../context/clipboard"
 import { Keymap } from "../../context/keymap"
 import { useTheme, useThemes } from "../../context/theme"
 import { dialogWidth, useDialog } from "../../ui/dialog"
@@ -79,7 +79,7 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
     if (!value) return
     void clipboard
       .write(value)
-      .then(() => setCopied(kind))
+      .then((result) => (result === "copied" ? setCopied(kind) : toast.show(unconfirmedCopy)))
       .catch(toast.error)
   }
 
