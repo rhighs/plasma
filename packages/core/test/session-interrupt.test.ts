@@ -282,6 +282,27 @@ describe("Session interrupt", () => {
     }),
   )
 
+  it.live("withdraws a pending permission request on interrupt", () =>
+    Effect.gen(function* () {
+      const h = yield* harness([{ action: "shell", resource: "*", effect: "ask" }])
+      yield* h.test.push(TestLLM.tool("call-ask", "shell", { command: "echo asked" }))
+      const asked = yield* h.observe(h.bus.subscribe(Permission.Event.Asked), forSession(h.session.id))
+      const replied = yield* h.observe(h.bus.subscribe(Permission.Event.Replied), forSession(h.session.id))
+      yield* h.prompt("Run something that needs approval")
+      const request = yield* Fiber.join(asked)
+
+      expect(yield* h.interrupt()).toBe(true)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "interrupted" })
+      expect((yield* Fiber.join(replied)).data).toEqual({
+        sessionID: h.session.id,
+        requestID: request.data.id,
+        reply: "reject",
+      })
+      expect(yield* h.local(Permission.Service.use((permissions) => permissions.forSession(h.session.id)))).toEqual([])
+      expect(yield* h.requests).toBe(1)
+    }),
+  )
+
   it.live("treats repeated interrupts as idempotent no-ops", () =>
     Effect.gen(function* () {
       const h = yield* harness()

@@ -251,6 +251,16 @@ const layer = Layer.effect(
               // WITH feedback (CorrectedError) intentionally stays typed so the leaf can turn
               // it into ToolFailure and the model continues.
               Effect.catchTag("Permission.DeclinedError", (error) => Effect.die(error)),
+              // An interrupted ask is withdrawn: clients drop prompts only when a reply is published.
+              Effect.onInterrupt(() =>
+                pending.delete(item.request.id)
+                  ? bus.publish(Permission.Event.Replied, {
+                      sessionID: item.request.sessionID,
+                      requestID: item.request.id,
+                      reply: "reject",
+                    })
+                  : Effect.void,
+              ),
               Effect.ensuring(
                 Effect.sync(() => {
                   pending.delete(item.request.id)
