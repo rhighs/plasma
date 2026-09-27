@@ -102,6 +102,15 @@ test("compaction prompt preserves detailed work state and relevant files", () =>
   expect(prompt).toContain("## Relevant Files")
 })
 
+it.effect("keeps recent tool calls as a past-tense record rather than call syntax", () =>
+  Effect.gen(function* () {
+    const recent = yield* recentWithToolOutput(Session.ID.make("ses_tool_record"), [{ type: "text", text: "a.ts" }])
+
+    expect(recent).toContain("[Assistant used the read tool with input: {}]\n[Tool result]: a.ts")
+    expect(recent).not.toContain("read({})")
+  }),
+)
+
 it.effect("compaction describes tool media without embedding base64", () =>
   Effect.gen(function* () {
     const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"

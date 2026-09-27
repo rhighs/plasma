@@ -196,6 +196,7 @@ Earlier work
 <recent-context>
 Recent work
 </recent-context>
+The tool calls in the recent context were already made and are written out only as a record. Make any new tool call through the tool interface, never by writing it out as text.
 </conversation-checkpoint>`,
         },
       ],

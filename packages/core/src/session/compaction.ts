@@ -870,7 +870,9 @@ const messageToText = (message: SessionMessage.Info): string => {
           if (part.type === "reasoning") return part.text ? [`[Assistant reasoning]: ${part.text}`] : []
 
           const input = typeof part.state.input === "string" ? part.state.input : JSON.stringify(part.state.input)
-          const call = `[Assistant tool call]: ${part.name}(${input})`
+          // A record in the past tense, not call syntax: models that read their earlier calls as `name(input)` text
+          // tend to write new calls the same way instead of making them.
+          const call = `[Assistant used the ${part.name} tool with input: ${input}]`
           if (part.state.status === "completed") {
             return [call, `[Tool result]: ${truncateToolOutput(serializeToolContent(part.state.content))}`]
           }
