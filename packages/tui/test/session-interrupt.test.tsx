@@ -102,7 +102,7 @@ test("one Esc interrupts a running session with resume disabled even when the pr
 test("Esc in a running subagent view interrupts that subagent before leaving it", async () => {
   await using view = await renderSession(child.id, [child.id])
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("Subagents"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Subagents") && frame.includes("Running"), { maxPasses: 100 })
   await setup.waitFor(() => view.messages.includes(child.id), { maxPasses: 100 })
 
   setup.mockInput.pressEscape()
