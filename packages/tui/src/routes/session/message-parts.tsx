@@ -95,12 +95,11 @@ export function ReasoningPart(props: {
               borderColor={theme.decrease(theme.background.base)}
               paddingLeft={inMinimal() ? 3 : 1}
             >
-              <code
-                filetype="markdown"
-                drawUnstyledText={false}
-                streaming={true}
+              <markdown
                 syntaxStyle={thinkingSyntax()}
                 content={content()}
+                streaming={!isDone()}
+                internalBlockMode="top-level"
                 conceal={ctx.markdownMode() === "rendered"}
                 fg={theme.text.muted}
               />

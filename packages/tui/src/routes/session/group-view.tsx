@@ -388,12 +388,11 @@ function ThoughtEntry(props: { entry: SessionEntry; message: Renderers["message"
           borderColor={theme.decrease(theme.background.raised.base)}
           paddingLeft={1}
         >
-          <code
-            filetype="markdown"
-            drawUnstyledText={false}
-            streaming={part()?.time?.completed === undefined && message()?.time.completed === undefined}
+          <markdown
             syntaxStyle={thinkingSyntax()}
             content={content()}
+            streaming={part()?.time?.completed === undefined && message()?.time.completed === undefined}
+            internalBlockMode="top-level"
             conceal={ctx.markdownMode() === "rendered"}
             fg={theme.text.muted}
           />

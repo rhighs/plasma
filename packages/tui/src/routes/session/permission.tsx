@@ -95,14 +95,7 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
                 },
               }}
             >
-              <code
-                filetype="diff"
-                drawUnstyledText={false}
-                streaming={true}
-                syntaxStyle={syntax()}
-                content={patch()}
-                fg={theme.text.muted}
-              />
+              <code filetype="diff" syntaxStyle={syntax()} content={patch()} fg={theme.text.muted} />
             </scrollbox>
           )}
         </Show>
