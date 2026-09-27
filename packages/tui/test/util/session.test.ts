@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionMessageInfo } from "@opencode/client"
-import { lastAssistantWithUsage, sessionFamily } from "../../src/util/session"
+import { contextUsage, lastAssistantWithUsage, sessionFamily } from "../../src/util/session"
+import { model } from "../fixture/local"
 
 const assistant = (id: string, input: number): SessionMessageInfo => ({
   id,
@@ -59,5 +60,15 @@ describe("util.session", () => {
 
     messages.push(assistant("msg_after", 5))
     expect(lastAssistantWithUsage(messages)?.tokens.input).toBe(5)
+  })
+
+  test("measures context usage against the input window of split-window models", () => {
+    const messages = [assistant("msg_a", 272_000)]
+    const split = { ...model("model"), limit: { context: 400_000, input: 272_000, output: 128_000 } }
+    const unified = { ...model("model"), limit: { context: 400_000, output: 128_000 } }
+
+    expect(contextUsage(messages, [split])).toEqual({ tokens: 272_000, percent: 100 })
+    expect(contextUsage(messages, [unified])).toEqual({ tokens: 272_000, percent: 68 })
+    expect(contextUsage(messages, [])).toEqual({ tokens: 272_000, percent: undefined })
   })
 })
