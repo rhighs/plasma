@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end TUI smoke test against a mock OpenAI-compatible provider, driven through tmux.
-# Uses isolated XDG directories; never touches the user's real config or data.
+# Covers streaming, tool calls, Esc interrupts, and Esc on permission and question prompts. With
+# OCL_BIN it also restarts the background service while a permission is pending (a background
+# service cannot be spawned from source).
+# Uses isolated XDG directories and service port; never touches the user's real config or data.
 #   script/smoke/tui-smoke.sh            # runs the CLI from source
 #   OCL_BIN=./bin/ocl script/smoke/tui-smoke.sh
 set -euo pipefail
@@ -9,10 +12,12 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 root="$(mktemp -d "${TMPDIR:-/tmp}/ocl-smoke.XXXXXX")"
 session="ocl-smoke-$$"
 port="${SMOKE_PORT:-48123}"
+service_port=$((port + 1))
 log="$root/screen.log"
 
 cleanup() {
   tmux kill-session -t "$session" 2>/dev/null || true
+  [ -n "${service_started:-}" ] && "$cmd" service stop >/dev/null 2>&1 || true
   [ -n "${mock_pid:-}" ] && kill "$mock_pid" 2>/dev/null || true
   [ "${KEEP:-0}" = 1 ] || rm -rf "$root"
 }
@@ -34,7 +39,8 @@ cat >"$root/opencode.json" <<EOF
       "models": { "mock-model": { "name": "Mock", "tool_call": true, "limit": { "context": 128000, "output": 8000 } } }
     }
   },
-  "model": "mock/mock-model"
+  "model": "mock/mock-model",
+  "permissions": [{ "action": "shell", "resource": "touch *", "effect": "ask" }]
 }
 EOF
 
@@ -42,8 +48,11 @@ EOF
 
 cmd="${OCL_BIN:+$(cd "$repo" && realpath "$OCL_BIN")}"
 cmd="${cmd:-bun run --cwd $repo/packages/cli src/index.ts}"
-tmux new-session -d -s "$session" -x 120 -y 36 \
-  "cd '$root/project' && XDG_CONFIG_HOME='$XDG_CONFIG_HOME' XDG_DATA_HOME='$XDG_DATA_HOME' XDG_STATE_HOME='$XDG_STATE_HOME' XDG_CACHE_HOME='$XDG_CACHE_HOME' OPENCODE_CONFIG='$root/opencode.json' $cmd '$root/project' --standalone --dangerously-skip-permissions 2>'$root/stderr.log'; sleep 30"
+launch() {
+  tmux new-session -d -s "$session" -x 120 -y 36 \
+    "cd '$root/project' && XDG_CONFIG_HOME='$XDG_CONFIG_HOME' XDG_DATA_HOME='$XDG_DATA_HOME' XDG_STATE_HOME='$XDG_STATE_HOME' XDG_CACHE_HOME='$XDG_CACHE_HOME' OPENCODE_CONFIG='$root/opencode.json' $cmd '$root/project' $* 2>>'$root/stderr.log'; sleep 30"
+}
+launch --standalone
 
 screen() { tmux capture-pane -p -t "$session" -S -200; }
 wait_for() {
@@ -64,7 +73,17 @@ type_prompt() {
   sleep 0.3
   tmux send-keys -t "$session" Enter
 }
-step() { printf '%-44s' "$1"; }
+wait_gone() {
+  local pattern="$1" timeout="${2:-20}" start=$SECONDS
+  while ((SECONDS - start < timeout)); do
+    if ! screen | grep -q -- "$pattern"; then return 0; fi
+    sleep 0.5
+  done
+  echo "FAIL: '$pattern' still shown after ${timeout}s" >&2
+  screen >&2
+  exit 1
+}
+step() { printf '%-52s' "$1"; }
 ok() { printf 'ok (%ss)\n' "$1"; }
 
 t0=$SECONDS
@@ -175,6 +194,49 @@ fi
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "Esc on a permission rejects it and stops the turn"
+type_prompt "guard this"
+wait_for "Permission required" 60
+tmux send-keys -t "$session" Escape
+wait_gone "Permission required" 10
+wait_gone "esc interrupt" 20
+[ ! -e "$root/project/smoke-guarded" ] || { echo "FAIL: rejected command ran" >&2; exit 1; }
+type_prompt "after permission"
+wait_for "smoke-ok: after permission" 60
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "Esc on a question cancels it and stops the turn"
+type_prompt "quiz time"
+wait_for "Which smoke color?" 60
+tmux send-keys -t "$session" Escape
+wait_gone "Which smoke color?" 10
+wait_gone "esc interrupt" 20
+type_prompt "after dismissal"
+wait_for "smoke-ok: after dismissal" 60
+ok $((SECONDS - t))
+
+if [ -n "${OCL_BIN:-}" ]; then
+  t=$SECONDS
+  step "service restart with a pending permission re-asks"
+  tmux kill-session -t "$session"
+  "$cmd" service set port "$service_port" >/dev/null
+  service_started=1
+  launch --continue
+  wait_for "smoke-ok: after dismissal" 90
+  type_prompt "guard across restart"
+  wait_for "Permission required" 60
+  "$cmd" service restart >/dev/null
+  wait_for "Continuing after restart" 90
+  wait_for "Permission required" 60
+  tmux send-keys -t "$session" Escape
+  wait_gone "Permission required" 10
+  wait_gone "esc interrupt" 20
+  [ ! -e "$root/project/smoke-guarded" ] || { echo "FAIL: rejected command ran" >&2; exit 1; }
+  ok $((SECONDS - t))
+fi
+
+t=$SECONDS
 step "db vacuum refuses while the TUI is open"
 if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
   echo "FAIL: db vacuum did not refuse a database in use" >&2
@@ -186,6 +248,7 @@ ok $((SECONDS - t))
 t=$SECONDS
 step "db vacuum runs once the TUI has exited"
 tmux kill-session -t "$session" 2>/dev/null || true
+[ -n "${service_started:-}" ] && "$cmd" service stop >/dev/null 2>&1 || true
 for _ in $(seq 1 20); do
   $cmd db vacuum >"$root/vacuum.log" 2>&1 && break
   sleep 0.5

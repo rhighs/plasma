@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
 // A tiny OpenAI-compatible chat completions server for end-to-end smoke tests.
 // The last user message selects the behavior:
-//   contains "tool"  -> first a shell tool call (echo smoke-tool-ok), then a text answer quoting the result
-//   contains "write" -> first a shell tool call creating undo.txt, then "file written" (for undo/redo tests)
-//   contains "hang"  -> streams one chunk, then never finishes (for interrupt tests)
-//   contains "long"  -> a shell tool call that sleeps for a long time (for tool interrupt tests)
-//   otherwise        -> streams "smoke-ok: <prompt>"
+//   contains "tool"     -> first a shell tool call (echo smoke-tool-ok), then a text answer quoting the result
+//   contains "write"    -> first a shell tool call creating undo.txt, then "file written" (for undo/redo tests)
+//   contains "long"     -> a shell tool call that sleeps for a long time (for tool interrupt tests)
+//   contains "guard"    -> a shell tool call the smoke config makes ask for permission (touch smoke-guarded)
+//   contains "quiz"     -> a question tool call
+//   restart note        -> repeats the guarded call when the conversation asked for one, like a model re-asking
+//   contains "hang"     -> streams one chunk, then never finishes (for interrupt tests)
+//   otherwise           -> streams "smoke-ok: <prompt>"
 const port = Number(process.env.PORT ?? 0)
 
 type Message = { role: string; content?: unknown; tool_calls?: unknown }
@@ -56,22 +59,19 @@ const server = Bun.serve({
           send(chunk({ content: "working on it" }))
           return
         }
-        const command = prompt.includes("long")
-          ? "sleep 4242"
-          : prompt.includes("write")
-            ? "printf undo-me > undo.txt"
-            : prompt.includes("tool")
-              ? "echo smoke-tool-ok"
-              : undefined
-        if (command && toolResult === undefined) {
+        const guarded =
+          prompt.includes("guard") ||
+          (prompt.includes("server restarted") &&
+            body.messages.some((message) => message.role === "user" && text(message.content).includes("guard")))
+        const call = (name: string, input: unknown) => {
           send(
             chunk({
               tool_calls: [
                 {
                   index: 0,
-                  id: "call_smoke",
+                  id: `call_smoke_${Date.now()}`,
                   type: "function",
-                  function: { name: "shell", arguments: JSON.stringify({ command, description: "smoke" }) },
+                  function: { name, arguments: JSON.stringify(input) },
                 },
               ],
             }),
@@ -80,8 +80,28 @@ const server = Bun.serve({
           send(usage)
           send("data: [DONE]\n\n")
           controller.close()
-          return
         }
+        if (toolResult === undefined && prompt.includes("long"))
+          return call("shell", { command: "sleep 4242", description: "smoke" })
+        if (toolResult === undefined && prompt.includes("write"))
+          return call("shell", { command: "printf undo-me > undo.txt", description: "smoke" })
+        if (toolResult === undefined && prompt.includes("tool"))
+          return call("shell", { command: "echo smoke-tool-ok", description: "smoke" })
+        if (toolResult === undefined && guarded)
+          return call("shell", { command: "touch smoke-guarded", description: "smoke guard" })
+        if (toolResult === undefined && prompt.includes("quiz"))
+          return call("question", {
+            questions: [
+              {
+                question: "Which smoke color?",
+                header: "Color",
+                options: [
+                  { label: "Grey", description: "grey smoke" },
+                  { label: "White", description: "white smoke" },
+                ],
+              },
+            ],
+          })
         const answer = prompt.includes("write")
           ? "file written"
           : toolResult !== undefined
