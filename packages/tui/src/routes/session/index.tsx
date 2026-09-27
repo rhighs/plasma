@@ -1765,7 +1765,7 @@ function SessionEntryView(props: { row: SessionEntry; message: SessionRowViewPro
       return props.row.ref.messageID === ref.messageID && props.row.ref.partID === ref.partID
     return props.row.type === "message" && ref.partID === "message" && props.row.messageID === ref.messageID
   })
-  const content = () => (
+  const content = (
     <Switch>
       <Match when={props.row.type === "message" ? props.row : undefined}>
         {(row) => (
@@ -1796,11 +1796,12 @@ function SessionEntryView(props: { row: SessionEntry; message: SessionRowViewPro
       </Match>
     </Switch>
   )
-  // The search match keeps a gutter marker while the transcript stays positioned at it.
+  // The search match keeps a gutter marker while the transcript stays positioned at it. Only the marker toggles, so
+  // the entry keeps its state; it is absolute against the row or anchor box that wraps exactly this entry.
   return (
-    <Show when={hit()} fallback={content()}>
-      <box flexShrink={0}>
-        {content()}
+    <>
+      {content}
+      <Show when={hit()}>
         <box
           position="absolute"
           left={0}
@@ -1811,8 +1812,8 @@ function SessionEntryView(props: { row: SessionEntry; message: SessionRowViewPro
           customBorderChars={SplitBorder.customBorderChars}
           borderColor={theme.text.formfield.selected}
         />
-      </box>
-    </Show>
+      </Show>
+    </>
   )
 }
 
