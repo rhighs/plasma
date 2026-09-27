@@ -51,8 +51,8 @@ export function layer(
   ).pipe(Layer.catchCause(() => local))
 }
 
-// Layer.suspend: constructing the loggers eagerly at module scope performs
-// I/O (file logger, run id) that workerd forbids in global scope.
+// Layer.suspend: read the environment and construct the loggers when the
+// layer is built, not on import.
 export const node = LayerNode.make({
   name: "observability",
   layer: Layer.suspend(() => layer()),
