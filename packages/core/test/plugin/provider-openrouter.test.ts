@@ -22,27 +22,6 @@ describe("OpenRouterPlugin", () => {
     expect(ProviderPlugins.map((item) => item.id)).toContain("opencode.provider.openrouter")
   })
 
-  it.effect("applies legacy referer headers only to openrouter", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      yield* catalog.transform((catalog) => {
-        catalog.update(Provider.ID.openrouter, (provider) => {
-          provider.package = "@opencode/ai/providers/openrouter"
-          provider.headers = { Existing: "value" }
-        })
-        catalog.update(Provider.ID.make("nvidia"), () => {})
-      })
-      yield* addPlugin()
-
-      expect((yield* catalog.get(Provider.ID.openrouter))?.headers).toEqual({
-        Existing: "value",
-        "HTTP-Referer": "https://opencode.ai/",
-        "X-Title": "opencode",
-      })
-      expect((yield* catalog.get(Provider.ID.make("nvidia")))?.headers).toBeUndefined()
-    }),
-  )
-
   it.effect("filters OpenRouter's gpt-5 chat alias", () =>
     Effect.gen(function* () {
       const catalog = yield* Provider.Service

@@ -18,38 +18,6 @@ const addPlugin = Effect.fn(function* () {
 })
 
 describe("VercelPlugin", () => {
-  it.effect("applies legacy lower-case referer headers", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      yield* catalog.transform((catalog) => {
-        catalog.update(Provider.ID.make("vercel"), (provider) => {
-          provider.package = Provider.aisdk("@ai-sdk/vercel")
-          provider.headers = { ...provider.headers, Existing: "1" }
-        })
-      })
-      yield* addPlugin()
-      expect((yield* catalog.get(Provider.ID.make("vercel")))?.headers).toEqual({
-        Existing: "1",
-        "http-referer": "https://opencode.ai/",
-        "x-title": "opencode",
-      })
-    }),
-  )
-
-  it.effect("does not add legacy upper-case referer headers", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      yield* catalog.transform((catalog) =>
-        catalog.update(Provider.ID.make("vercel"), (provider) => {
-          provider.package = Provider.aisdk("@ai-sdk/vercel")
-        }),
-      )
-      yield* addPlugin()
-      expect((yield* catalog.get(Provider.ID.make("vercel")))?.headers).not.toHaveProperty("HTTP-Referer")
-      expect((yield* catalog.get(Provider.ID.make("vercel")))?.headers).not.toHaveProperty("X-Title")
-    }),
-  )
-
   it.effect("creates @ai-sdk/vercel SDKs for custom provider IDs", () =>
     Effect.gen(function* () {
       const aisdk = yield* AISDK.Service
@@ -65,15 +33,6 @@ describe("VercelPlugin", () => {
       })
       expect(event.sdk).toBeDefined()
       expect(event.sdk.languageModel("v0-1.0-md").provider).toBe("vercel.chat")
-    }),
-  )
-
-  it.effect("ignores non-Vercel providers", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Provider.Service
-      yield* catalog.transform((catalog) => catalog.update(Provider.ID.make("gateway"), () => {}))
-      yield* addPlugin()
-      expect((yield* catalog.get(Provider.ID.make("gateway")))?.headers).toBeUndefined()
     }),
   )
 })
