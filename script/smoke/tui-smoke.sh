@@ -35,7 +35,7 @@ cat >"$root/opencode.json" <<EOF
     "mock": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Mock",
-      "options": { "baseURL": "http://127.0.0.1:$port/v1", "apiKey": "smoke" },
+      "options": { "baseURL": "http://127.0.0.1:$port/v1", "apiKey": "smoke", "chunkTimeout": 4000 },
       "models": { "mock-model": { "name": "Mock", "tool_call": true, "limit": { "context": 128000, "output": 8000 } } }
     }
   },
@@ -92,6 +92,14 @@ wait_for "Mock" 90
 ok $((SECONDS - t0))
 
 t=$SECONDS
+step "discovered model is listed"
+type_prompt "/models"
+wait_for "mock-discovered" 30
+tmux send-keys -t "$session" Escape
+sleep 0.5
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "prompt streams a reply"
 type_prompt "hello"
 wait_for "smoke-ok: hello" 60
@@ -146,6 +154,13 @@ t=$SECONDS
 step "new prompt after Esc works"
 type_prompt "after esc"
 wait_for "smoke-ok: after esc" 60
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "chunkTimeout fails a stalled stream"
+type_prompt "hang until the chunk timeout"
+wait_for "produced no data for 4s" 30
+tmux send-keys -t "$session" Escape
 ok $((SECONDS - t))
 
 wait_file() {

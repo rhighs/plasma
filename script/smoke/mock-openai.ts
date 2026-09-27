@@ -7,8 +7,9 @@
 //   contains "guard"    -> a shell tool call the smoke config makes ask for permission (touch smoke-guarded)
 //   contains "quiz"     -> a question tool call
 //   restart note        -> repeats the guarded call when the conversation asked for one, like a model re-asking
-//   contains "hang"     -> streams one chunk, then never finishes (for interrupt tests)
+//   contains "hang"     -> streams one chunk, then never finishes (for interrupt and stall timeout tests)
 //   otherwise           -> streams "smoke-ok: <prompt>"
+// GET /models lists mock-model plus mock-discovered, which only model discovery can add.
 const port = Number(process.env.PORT ?? 0)
 
 type Message = { role: string; content?: unknown; tool_calls?: unknown }
@@ -44,7 +45,13 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url)
     if (url.pathname.endsWith("/models"))
-      return Response.json({ object: "list", data: [{ id: "mock-model", object: "model", owned_by: "smoke" }] })
+      return Response.json({
+        object: "list",
+        data: [
+          { id: "mock-model", object: "model", owned_by: "smoke" },
+          { id: "mock-discovered", object: "model", owned_by: "smoke" },
+        ],
+      })
     if (!url.pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 })
     const body = (await req.json()) as { messages: Message[] }
     const lastUser = [...body.messages].reverse().find((message) => message.role === "user")
