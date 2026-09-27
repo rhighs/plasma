@@ -18,6 +18,7 @@ import { Location } from "../location.js"
 import { waitForAbort } from "@opencode/util/process"
 import { State } from "../state.js"
 import type { McpClient } from "./client.js"
+import { McpShared } from "./shared.js"
 
 export const ServerName = Schema.String.pipe(Schema.brand("MCP.ServerName"))
 export type ServerName = typeof ServerName.Type
@@ -66,6 +67,9 @@ export class ToolCallError extends Schema.TaggedError<ToolCallError>()("MCP.Tool
 
 type ServerEntry = {
   readonly config: Mcp.ServerConfig
+  readonly global: boolean
+  // Identity under which a global server's connection is shared across locations.
+  readonly shared?: string
   status: Status
   readonly startup: Latch.Latch
   scope?: Scope.Closeable
@@ -86,13 +90,15 @@ const endpointLoads = KeyedMutex.makeUnsafe<string>()
 
 type Data = {
   servers: Map<ServerName, Types.DeepMutable<Mcp.ServerConfig>>
+  // Servers defined in global config, shared by every location that resolves them identically.
+  global: Set<ServerName>
   removed: Set<ServerName>
 }
 
 export type Editor = {
   list: () => readonly [ServerName, Types.DeepMutable<Mcp.ServerConfig>][]
   get: (server: ServerName | string) => Types.DeepMutable<Mcp.ServerConfig> | undefined
-  set: (server: ServerName | string, config: Mcp.ServerConfig) => void
+  set: (server: ServerName | string, config: Mcp.ServerConfig, options?: { readonly global?: boolean }) => void
   update: (server: ServerName | string, update: (config: Types.DeepMutable<Mcp.ServerConfig>) => void) => void
   remove: (server: ServerName | string) => void
 }
@@ -149,6 +155,7 @@ export const layer = (options?: Options) =>
       const forms = yield* Form.Service
       const integration = yield* Integration.Service
       const credentials = yield* Credential.Service
+      const shared = yield* McpShared.Service
       const root = yield* Effect.scope
       // Server connections close concurrently so a stubborn server cannot delay the others past the
       // shutdown deadline. Forked first so it closes last, after in-flight starts are interrupted.
@@ -426,24 +433,35 @@ export const layer = (options?: Options) =>
           entry.scope = scope
           const authProvider = yield* connectProvider(entry)
           const { McpClient } = yield* Effect.promise(() => import("./client.js"))
+          const open = (binding?: McpShared.Binding) =>
+            McpClient.connect(
+              name,
+              entry.config,
+              binding?.directory ?? location.directory,
+              authProvider,
+              binding?.elicitation ?? elicitation,
+              options?.clientInfo,
+              binding?.roots,
+            ).pipe(
+              // A stdio server is spawned on this location's execution plane, not the host's.
+              Effect.provideService(Environment.Service, environment),
+              (effect) => (entry.config.type === "remote" ? endpointLoads.withLock(entry.config.url)(effect) : effect),
+            )
+          const connection: Effect.Effect<McpClient.Connection, Error, Scope.Scope> = entry.shared
+            ? shared.connect({
+                key: entry.shared,
+                integrationID: entry.integrationID,
+                borrower: { directory: location.directory, elicitation },
+                open,
+              })
+            : open()
           // List tools as part of connect so a failure here marks the server failed rather than
           // leaving it connected with a silently empty tool list and no path to recover.
-          const load = McpClient.connect(
-            name,
-            entry.config,
-            location.directory,
-            authProvider,
-            elicitation,
-            options?.clientInfo,
-          ).pipe(
+          const result = yield* connection.pipe(
             Effect.flatMap((connection) => connection.tools().pipe(Effect.map((tools) => ({ connection, tools })))),
-            // A stdio server is spawned on this location's execution plane, not the host's.
-            Effect.provideService(Environment.Service, environment),
             Scope.provide(scope),
+            Effect.exit,
           )
-          const result = yield* (
-            entry.config.type === "remote" ? endpointLoads.withLock(entry.config.url)(load) : load
-          ).pipe(Effect.exit)
           if (Exit.isSuccess(result)) {
             entry.client = result.value.connection
             entry.tools = result.value.tools.map((tool) => toTool(name, entry, tool))
@@ -491,14 +509,24 @@ export const layer = (options?: Options) =>
         if (entry.registration) yield* entry.registration.dispose
       })
 
-      const replaceServer = Effect.fnUntraced(function* (name: ServerName, serverConfig: Mcp.ServerConfig) {
+      // Global servers share one connection across the host's locations; a workspace placement runs its
+      // own copy on its execution plane.
+      const makeEntry = (name: ServerName, config: Mcp.ServerConfig, global: boolean): ServerEntry => ({
+        config,
+        global,
+        shared: global && !location.workspaceID ? sharedKey(name, config) : undefined,
+        status: { status: "pending" },
+        startup: Latch.makeUnsafe(),
+      })
+
+      const replaceServer = Effect.fnUntraced(function* (
+        name: ServerName,
+        serverConfig: Mcp.ServerConfig,
+        global: boolean,
+      ) {
         const previous = entries.get(name)
         if (previous) yield* disposeServer(name, previous)
-        const entry: ServerEntry = {
-          config: serverConfig,
-          status: { status: "pending" },
-          startup: Latch.makeUnsafe(),
-        }
+        const entry = makeEntry(name, serverConfig, global)
         entries.set(name, entry)
         yield* Effect.gen(function* () {
           yield* register(name, entry)
@@ -527,15 +555,10 @@ export const layer = (options?: Options) =>
       const overrides = new Map<ServerName, Mcp.ServerConfig | false>()
       const reconcileLock = Semaphore.makeUnsafe(1)
       const reconcile = Effect.fnUntraced(function* () {
-        const servers = state.get().servers
+        const data = state.get()
+        const servers = data.servers
         if (!applied && entries.size === 0) {
-          for (const [name, server] of servers) {
-            entries.set(name, {
-              config: server,
-              status: { status: "pending" },
-              startup: Latch.makeUnsafe(),
-            })
-          }
+          for (const [name, server] of servers) entries.set(name, makeEntry(name, server, data.global.has(name)))
           yield* Effect.forEach(entries, ([name, entry]) => register(name, entry), { discard: true })
           applied = servers
 
@@ -556,12 +579,13 @@ export const layer = (options?: Options) =>
         for (const name of names) {
           const previous = applied?.get(name)
           const updated = servers.get(name)
-          if (isDeepStrictEqual(previous, updated)) continue
+          const global = data.global.has(name)
+          if (isDeepStrictEqual(previous, updated) && entries.get(name)?.global === global) continue
           if (!updated) {
             yield* removeServer(name).pipe(locks.withLock(name))
             continue
           }
-          yield* replaceServer(name, updated).pipe(locks.withLock(name))
+          yield* replaceServer(name, updated, global).pipe(locks.withLock(name))
         }
         applied = servers
       })
@@ -578,6 +602,8 @@ export const layer = (options?: Options) =>
             const entry = entries.get(name)
             if (!entry || entry.integrationID !== integrationID) return
             if (entry.status.status === "disabled") return
+            // The shared owner moves a live shared connection to the new credential once for every location.
+            if (entry.shared && entry.client) return
             yield* stopServer(name, entry)
             yield* startServer(name, entry)
           }).pipe(locks.withLock(name))
@@ -596,22 +622,28 @@ export const layer = (options?: Options) =>
               config === false ? [] : [[name, cloneConfig(config)] as const],
             ),
           ),
+          global: new Set(),
           removed: new Set(Array.from(overrides).flatMap(([name, config]) => (config === false ? [name] : []))),
         }),
         editor: (editor) => ({
           list: () => Array.from(editor.servers),
           get: (server) => editor.servers.get(ServerName.make(server)),
-          set: (server, serverConfig) => {
+          set: (server, serverConfig, options) => {
             const name = ServerName.make(server)
             if (editor.removed.has(name)) return
             editor.servers.set(name, cloneConfig(serverConfig))
+            if (options?.global) editor.global.add(name)
+            else editor.global.delete(name)
           },
           update: (server, update) => {
             const current = editor.servers.get(ServerName.make(server))
             if (!current) return
             update(current)
           },
-          remove: (server) => editor.servers.delete(ServerName.make(server)),
+          remove: (server) => {
+            editor.global.delete(ServerName.make(server))
+            editor.servers.delete(ServerName.make(server))
+          },
         }),
         notify: () => State.reconcile(root, fork, () => reconcileLock.withPermit(reconcile())),
       })
@@ -622,7 +654,14 @@ export const layer = (options?: Options) =>
         servers: Effect.fn("MCP.servers")(function* () {
           return Array.from(entries)
             .toSorted(([a], [b]) => a.localeCompare(b))
-            .map(([name, entry]): ServerInfo => ({ name, status: entry.status, integrationID: entry.integrationID }))
+            .map(
+              ([name, entry]): ServerInfo => ({
+                name,
+                status: entry.status,
+                integrationID: entry.integrationID,
+                scope: entry.global ? "global" : "project",
+              }),
+            )
         }),
         add: Effect.fn("MCP.add")(function* (server, config) {
           const name = ServerName.make(server)
@@ -633,6 +672,8 @@ export const layer = (options?: Options) =>
           const name = ServerName.make(server)
           yield* Effect.gen(function* () {
             const target = yield* requireServer(name)
+            // Restarting a shared server moves every location onto the new process, not just this one.
+            if (target.entry.shared && target.entry.client) yield* shared.restart(target.entry.shared)
             yield* stopServer(name, target.entry)
             yield* startServer(name, target.entry)
           }).pipe(locks.withLock(name))
@@ -740,6 +781,15 @@ export const layer = (options?: Options) =>
     }),
   )
 
+// A shared server's identity: its name and fully resolved configuration, whatever the key order.
+function sharedKey(name: ServerName, config: Mcp.ServerConfig) {
+  return JSON.stringify([name, config], (_, value: unknown) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => a.localeCompare(b)))
+      : value,
+  )
+}
+
 function mergeCatalogs(catalogs: ReadonlyArray<ResourceCatalog>) {
   return ResourceCatalog.make({
     resources: catalogs
@@ -762,7 +812,7 @@ export function configured(options?: Options) {
   return makeLocationNode({
     service: Service,
     layer: layer(options),
-    deps: [Location.node, Environment.node, Bus.node, Form.node, Integration.node, Credential.node],
+    deps: [Location.node, Environment.node, Bus.node, Form.node, Integration.node, Credential.node, McpShared.node],
   })
 }
 

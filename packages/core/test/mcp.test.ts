@@ -1,5 +1,6 @@
 import path from "node:path"
 import fs from "node:fs/promises"
+import { pathToFileURL } from "node:url"
 import { describe, expect, test } from "bun:test"
 import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import {
@@ -26,9 +27,11 @@ import { EnvironmentUnavailable } from "@opencode/core/environment/unavailable"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { McpClient } from "@opencode/core/mcp/client"
+import { McpShared } from "@opencode/core/mcp/shared"
 import { McpStdio } from "@opencode/core/mcp/stdio"
 import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
+import { Global } from "@opencode/util/global"
 import { Session } from "@opencode/core/session"
 import { State } from "@opencode/core/state"
 import { McpTool } from "@opencode/core/tool/mcp"
@@ -273,9 +276,12 @@ function resourceMcpLayer(
     subscribe?: Bus.Interface["subscribe"]
     environment?: Layer.Layer<Environment.Service>
     published?: string[]
+    directory?: AbsolutePath
+    shared?: Layer.Layer<McpShared.Service>
+    global?: Global.Interface
   },
 ) {
-  const directory = AbsolutePath.make(import.meta.dir)
+  const directory = overrides?.directory ?? AbsolutePath.make(import.meta.dir)
   const unusedIntegration = () => Effect.die("unused integration service")
   return Layer.effectDiscard(
     Effect.gen(function* () {
@@ -285,8 +291,10 @@ function resourceMcpLayer(
   ).pipe(
     Layer.provideMerge(Mcp.layer(options)),
     Layer.provideMerge(Form.layer),
+    Layer.provideMerge(overrides?.shared ?? McpShared.layer),
     Layer.provide(
       Layer.mergeAll(
+        Layer.succeed(Global.Service, overrides?.global ?? Global.make()),
         overrides?.entries
           ? Layer.succeed(
               Config.Service,
@@ -863,6 +871,99 @@ testMcpShutdown(
       expect(yield* alive).toEqual([])
       // The standalone server is SIGKILLed 3s after SIGTERM; children in their own groups would orphan.
       expect(elapsed).toBeLessThan(3_000)
+    }),
+  30_000,
+)
+
+const mcpDocument = (servers: Record<string, typeof ConfigMCP.Server.Type>, file?: string) =>
+  new Document({
+    type: "document",
+    ...(file ? { path: AbsolutePath.make(file) } : {}),
+    info: new Info({ mcp: new ConfigMCP.Info({ servers }) }),
+  })
+
+testMcpShutdown(
+  "runs a global MCP server once for every location and a project server once per location",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const [home, config, first, second] = ["home", "config", "first", "second"].map((name) =>
+        path.join(tmp.path, name),
+      )
+      yield* Effect.promise(() => Promise.all([home, config, first, second].map((dir) => fs.mkdir(dir))))
+      const server = new ConfigMCP.Local({
+        type: "local",
+        command: [process.execPath, path.join(import.meta.dir, "fixture/mcp-roots.ts")],
+      })
+      const global = Global.make({ home, config })
+      const spawns: Array<ChildProcess.Command> = []
+      const shared = Layer.succeedContext(
+        yield* Layer.build(
+          McpShared.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(Global.Service, global),
+                Layer.mock(Bus.Service, { subscribe: () => Stream.never }),
+              ),
+            ),
+          ),
+        ),
+      )
+      const open = (directory: string) =>
+        Effect.gen(function* () {
+          const scope = yield* Scope.make()
+          const context = yield* Layer.buildWithScope(
+            resourceMcpLayer("unused", undefined, undefined, {
+              entries: () =>
+                Effect.succeed([
+                  mcpDocument({ global: server }, path.join(config, "opencode.json")),
+                  mcpDocument({ project: server }, path.join(directory, "opencode.json")),
+                ]),
+              directory: AbsolutePath.make(directory),
+              shared,
+              global,
+              environment: recordingEnvironmentLayer(spawns),
+            }),
+            scope,
+          )
+          const service = Context.get(context, Mcp.Service)
+          for (const name of ["global", "project"])
+            expect(yield* settled(service, name)).toEqual({ status: "connected" })
+          return { scope, service }
+        })
+      const where = (service: Mcp.Interface, server: string) =>
+        service.callTool({ server, name: "where" }).pipe(
+          Effect.map((result) => {
+            const content = result.content[0]
+            if (content?.type !== "text") throw new Error("Expected a text result")
+            return JSON.parse(content.text) as { pid: number; cwd: string; roots: string[] }
+          }),
+        )
+      const root = (directory: string) => pathToFileURL(directory).href
+
+      const a = yield* open(first)
+      const b = yield* open(second)
+      expect(spawns).toHaveLength(3)
+      expect((yield* a.service.servers()).map((item) => [item.name, item.scope])).toEqual([
+        ["global", "global"],
+        ["project", "project"],
+      ])
+      expect((yield* b.service.tools()).map((tool) => String(tool.server))).toEqual(["global", "project"])
+
+      const globalServer = yield* where(a.service, "global")
+      expect(yield* where(b.service, "global")).toEqual(globalServer)
+      // A global server belongs to no project: it runs from home and sees every borrowing location as a root.
+      expect(globalServer.cwd).toBe(home)
+      expect(globalServer.roots).toEqual([root(first), root(second)])
+      const projectServer = yield* where(a.service, "project")
+      expect(projectServer).toMatchObject({ cwd: first, roots: [root(first)] })
+      expect((yield* where(b.service, "project")).pid).not.toBe(projectServer.pid)
+
+      // The shared process outlives one location and stops with the last.
+      yield* State.shutdown(Scope.close(a.scope, Exit.void))
+      expect(yield* where(b.service, "global")).toEqual({ ...globalServer, roots: [root(second)] })
+      yield* State.shutdown(Scope.close(b.scope, Exit.void))
+      expect(yield* Effect.try(() => process.kill(globalServer.pid, 0)).pipe(Effect.isSuccess)).toBe(false)
     }),
   30_000,
 )
@@ -2041,7 +2142,15 @@ testEffect(Layer.empty).live("keeps MCP config snapshots stable during an in-fli
 
 const shutdownIt = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Bus.node, Integration.node, Credential.node, Form.node, Environment.node, Location.node]),
+    LayerNode.group([
+      Bus.node,
+      Integration.node,
+      Credential.node,
+      Form.node,
+      Environment.node,
+      Location.node,
+      McpShared.node,
+    ]),
     [
       Location.node.replace(
         Layer.succeed(

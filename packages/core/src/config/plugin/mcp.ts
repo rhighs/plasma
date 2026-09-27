@@ -1,9 +1,11 @@
 export * as ConfigMcpPlugin from "./mcp.js"
 
+import path from "path"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Document, type Entry } from "@opencode/schema/config"
 import type { ServerConfig } from "@opencode/schema/mcp"
 import { Effect, Stream } from "effect"
+import { Global } from "@opencode/util/global"
 import { Config } from "../../config.js"
 import { Mcp } from "../../mcp/index.js"
 
@@ -19,6 +21,7 @@ export const register = Effect.fn("ConfigMCPPlugin.register")(function* (
 ) {
   const config = yield* Config.Service
   const mcp = yield* Mcp.Service
+  const global = yield* Global.Service
   const loaded = { entries: [] as Entry[] }
 
   yield* events.pipe(
@@ -43,15 +46,17 @@ export const register = Effect.fn("ConfigMCPPlugin.register")(function* (
       {},
       ...documents.flatMap((entry) => (entry.info.mcp?.timeout ? [entry.info.mcp.timeout] : [])),
     )
-    const servers = new Map<string, ServerConfig>()
+    const servers = new Map<string, { server: ServerConfig; global: boolean }>()
     for (const document of documents) {
+      // A later project definition of the same name takes the server over as a project server.
+      const isGlobal = document.path !== undefined && path.dirname(document.path) === path.resolve(global.config)
       for (const [name, server] of Object.entries(document.info.mcp?.servers ?? {})) {
-        servers.set(name, server)
+        servers.set(name, { server, global: isGlobal })
       }
     }
-    for (const [name, server] of servers) {
+    for (const [name, item] of servers) {
       if (editor.get(name)) continue
-      editor.set(name, { ...server, timeout: { ...timeout, ...server.timeout } })
+      editor.set(name, { ...item.server, timeout: { ...timeout, ...item.server.timeout } }, { global: item.global })
     }
   })
 })

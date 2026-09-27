@@ -94,6 +94,8 @@ export const Server = Schema.Struct({
   // Set for remote servers registered as OAuth integrations; lets clients act on the right integration
   // without matching by name, which could collide with provider or plugin integrations.
   integrationID: optional(IntegrationID),
+  // Global servers come from global config and share one connection across locations.
+  scope: optional(Schema.Literals(["global", "project"])),
 }).annotate({ identifier: "Mcp.Server" })
 
 export interface Resource extends Schema.Schema.Type<typeof Resource> {}

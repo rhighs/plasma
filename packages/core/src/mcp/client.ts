@@ -112,6 +112,8 @@ export interface Connection {
   readonly onToolsChanged: (callback: () => void) => void
   readonly onPromptsChanged: (callback: () => void) => void
   readonly onResourcesChanged: (callback: () => void) => void
+  /** Tells a legacy server that `roots/list` would now answer differently. */
+  readonly rootsChanged: () => Effect.Effect<void>
 }
 
 /**
@@ -127,6 +129,8 @@ export const connect = Effect.fnUntraced(function* (
   authProvider?: OAuthClientProvider,
   elicitation?: ElicitationHandler,
   clientInfo: Implementation = { name: "opencode", version: "unknown" },
+  // Advertised roots when they change over the connection's life; defaults to `directory` alone.
+  roots?: () => ReadonlyArray<string>,
 ) {
   // The SDK takes list-changed handlers at construction, but consumers register after connect. On a
   // modern connection the SDK opens the subscriptions/listen stream behind these itself.
@@ -143,7 +147,7 @@ export const connect = Effect.fnUntraced(function* (
         ...(elicitation ? { elicitation: { form: { applyDefaults: true }, url: {} } } : {}),
         // Legacy era only: roots are deprecated as of 2026-07-28 and modern servers cannot request them.
         // Some legacy servers refuse to run without one (https://github.com/anomalyco/opencode/issues/2308).
-        roots: {},
+        roots: roots ? { listChanged: true } : {},
       },
       versionNegotiation: negotiation(config.protocol),
       listChanged: {
@@ -152,7 +156,9 @@ export const connect = Effect.fnUntraced(function* (
         resources: listChanged("resources"),
       },
     })
-    client.setRequestHandler("roots/list", () => ({ roots: [{ uri: pathToFileURL(directory).href }] }))
+    client.setRequestHandler("roots/list", () => ({
+      roots: (roots?.() ?? [directory]).map((root) => ({ uri: pathToFileURL(root).href })),
+    }))
     if (elicitation) {
       client.setRequestHandler("elicitation/create", (request, ctx) =>
         Effect.runPromise(elicitation.create({ server, params: request.params, signal: ctx.mcpReq.signal })),
@@ -296,6 +302,7 @@ export const connect = Effect.fnUntraced(function* (
       onResourcesChanged: (callback) => {
         changed.resources = callback
       },
+      rootsChanged: () => Effect.tryPromise(() => client.sendRootsListChanged()).pipe(Effect.ignore),
     } satisfies Connection
   }
 
