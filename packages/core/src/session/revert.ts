@@ -34,7 +34,10 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
     const original = input.session.revert?.snapshot
       ? Snapshot.ID.make(input.session.revert.snapshot)
       : yield* snapshot.capture()
-    const next = yield* plan(database.db, { sessionID: input.session.id, messageID: input.messageID })
+    const next = yield* plan(database.db, snapshot, original, {
+      sessionID: input.session.id,
+      messageID: input.messageID,
+    })
     const restore = new Map<RelativePath, Snapshot.ID>()
     if (original) {
       for (const file of input.session.revert?.files ?? []) restore.set(RelativePath.make(file.file), original)
@@ -83,7 +86,12 @@ export const commit = Effect.fn("SessionRevert.commit")(function* (bus: Bus.Inte
   })
 })
 
-const plan = Effect.fn("SessionRevert.plan")(function* (db: Database.Interface["db"], input: BoundaryInput) {
+const plan = Effect.fn("SessionRevert.plan")(function* (
+  db: Database.Interface["db"],
+  snapshot: Snapshot.Interface,
+  current: Snapshot.ID | undefined,
+  input: BoundaryInput,
+) {
   const boundary = yield* db
     .select({ seq: SessionMessageTable.seq })
     .from(SessionMessageTable)
@@ -105,12 +113,22 @@ const plan = Effect.fn("SessionRevert.plan")(function* (db: Database.Interface["
     .all()
     .pipe(Effect.orDie)
   const decode = Schema.decodeUnknownEffect(SessionMessage.Info)
+  const messages = yield* Effect.forEach(rows, (row) =>
+    decode({ ...row.data, id: row.id, type: row.type }).pipe(Effect.orDie),
+  )
+  const steps = messages.flatMap((message) =>
+    message.type === "assistant" && message.snapshot?.start
+      ? [{ ...message.snapshot, start: Snapshot.ID.make(message.snapshot.start) }]
+      : [],
+  )
   const files = new Map<RelativePath, Snapshot.ID>()
-  for (const row of rows) {
-    const message = yield* decode({ ...row.data, id: row.id, type: row.type }).pipe(Effect.orDie)
-    if (message.type !== "assistant" || !message.snapshot?.start) continue
-    for (const file of message.snapshot.files ?? [])
-      if (!files.has(file)) files.set(file, Snapshot.ID.make(message.snapshot.start))
+  for (const [index, step] of steps.entries()) {
+    // A stopped step can settle without its end snapshot; the next known tree still bounds what it changed.
+    const to = step.files || step.end ? undefined : (steps[index + 1]?.start ?? current)
+    const changed = to
+      ? yield* snapshot.files({ from: step.start, to }).pipe(Effect.orElseSucceed(() => []))
+      : (step.files ?? [])
+    for (const file of changed) if (!files.has(file)) files.set(file, step.start)
   }
   return files
 })

@@ -1,3 +1,4 @@
+import { $ } from "bun"
 import { describe, expect } from "bun:test"
 import path from "path"
 import { AIError, LanguageModel, LLMEvent, LLMRequest, TransportError } from "@opencode/ai"
@@ -22,6 +23,7 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionTable } from "@opencode/core/session/sql"
 import { Shell } from "@opencode/core/shell"
+import { Snapshot } from "@opencode/core/snapshot"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { tempGlobalLayer } from "./fixture/global"
@@ -33,6 +35,8 @@ import { testEffect } from "./lib/effect"
 // provider (TestLLM) and model resolution are substituted, so every interrupt below travels the
 // same path as a TUI Esc: Session.interrupt -> SessionExecution -> runner -> step -> tools.
 const llm = TestLLM.testLayer()
+// The next capture hangs when armed, like a worktree too large to snapshot quickly.
+const slowCapture: { next?: Deferred.Deferred<void> } = {}
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, Job.node, Session.node, SessionExecution.node, LocationServiceMap.node]),
@@ -40,6 +44,25 @@ const it = testEffect(
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       LayerNodePlatform.llmClient.replace(llm),
+      Snapshot.node.replace(
+        Snapshot.node.mapLayer((layer) =>
+          Layer.effect(
+            Snapshot.Service,
+            Effect.map(Snapshot.Service, (snapshots) =>
+              Snapshot.Service.of({
+                ...snapshots,
+                capture: () =>
+                  Effect.suspend(() => {
+                    const hang = slowCapture.next
+                    if (!hang) return snapshots.capture()
+                    slowCapture.next = undefined
+                    return Deferred.succeed(hang, undefined).pipe(Effect.andThen(Effect.never))
+                  }),
+              }),
+            ),
+          ).pipe(Layer.provide(layer)),
+        ),
+      ),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
           resolve: () =>
@@ -62,9 +85,10 @@ const it = testEffect(
 // Process assertions use POSIX shell commands and signals.
 const posix = process.platform === "win32" ? it.live.skip : it.live
 
-const harness = (permissions?: Permission.Ruleset) =>
+const harness = (permissions?: Permission.Ruleset, init?: (dir: string) => Promise<void>) =>
   Effect.gen(function* () {
     const dir = yield* tmpdirScoped()
+    if (init) yield* Effect.promise(() => init(dir.path))
     const sessions = yield* Session.Service
     const execution = yield* SessionExecution.Service
     const bus = yield* Bus.Service
@@ -344,6 +368,50 @@ describe("Session interrupt", () => {
       expect(second && texts(second, "user")).toEqual(["First prompt", "Second prompt"])
       // The stopped step's visible text survives; its unfinished reasoning must not become text.
       expect(second && texts(second, "assistant")).toEqual(["partial answer"])
+    }),
+  )
+
+  it.live("reverts the edits of a stopped step whose end snapshot timed out", () =>
+    Effect.gen(function* () {
+      const h = yield* harness(undefined, async (dir) => {
+        await Bun.write(path.join(dir, "notes.txt"), "original\n")
+        await $`git init -q`.cwd(dir).quiet()
+        await $`git -c core.fsmonitor=false add .`.cwd(dir).quiet()
+      })
+      const notes = path.join(h.dir, "notes.txt")
+      const later = path.join(h.dir, "later.txt")
+      yield* h.test.push(
+        TestLLM.hangAfter(
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.toolCall({ id: "call-edit", name: "write", input: { path: "notes.txt", content: "edited\n" } }),
+        ),
+        TestLLM.text("second answer", "second"),
+      )
+      const edited = yield* h.observe(h.bus.subscribe(SessionEvent.Tool.Success), forSession(h.session.id))
+      const first = yield* h.prompt("Edit then keep going")
+      yield* Fiber.join(edited)
+      expect(yield* Effect.promise(() => Bun.file(notes).text())).toBe("edited\n")
+
+      const stalled = yield* Deferred.make<void>()
+      slowCapture.next = stalled
+      expect(yield* h.interrupt()).toBe(true)
+      yield* Deferred.await(stalled)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "interrupted" })
+      expect((yield* h.assistants())[0]?.snapshot).toEqual({ start: expect.any(String) })
+
+      // Esc then undo: the stopped step's edit is reverted although its end snapshot never landed.
+      yield* h.sessions.revert.stage({ sessionID: h.session.id, messageID: first.id })
+      expect(yield* Effect.promise(() => Bun.file(notes).text())).toBe("original\n")
+      yield* h.sessions.revert.clear(h.session.id)
+      expect(yield* Effect.promise(() => Bun.file(notes).text())).toBe("edited\n")
+
+      // A later step bounds the stopped step, so edits made after it are not attributed to the stopped step.
+      yield* h.prompt("Second prompt")
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "succeeded" })
+      yield* Effect.promise(() => Bun.write(later, "kept\n"))
+      yield* h.sessions.revert.stage({ sessionID: h.session.id, messageID: first.id })
+      expect(yield* Effect.promise(() => Bun.file(notes).text())).toBe("original\n")
+      expect(yield* Effect.promise(() => Bun.file(later).text())).toBe("kept\n")
     }),
   )
 

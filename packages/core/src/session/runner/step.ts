@@ -256,7 +256,7 @@ export const make = Effect.gen(function* () {
                 : undefined
             return { snapshot, files }
           })
-          // A stopped step must settle promptly; a slow worktree capture only loses its changed-file summary.
+          // A stopped step must settle promptly; revert recovers its files from the next capture instead.
           const end = yield* interrupted
             ? capture.pipe(
                 Effect.timeoutOrElse({
