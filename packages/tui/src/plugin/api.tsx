@@ -196,7 +196,8 @@ export function createPluginContext(input: {
           host.route.navigate(destination)
         },
         current() {
-          return host.route.data
+          const cur = host.route.data
+          return cur.type === "settings" ? cur.back : cur
         },
       },
       panel: {

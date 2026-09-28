@@ -24,7 +24,13 @@ export type PluginRoute = {
   data?: Record<string, unknown>
 }
 
-export type Route = HomeRoute | SessionRoute | PluginRoute
+export type SettingsRoute = {
+  type: "settings"
+  focus?: string
+  back: HomeRoute | SessionRoute | PluginRoute
+}
+
+export type Route = HomeRoute | SessionRoute | PluginRoute | SettingsRoute
 
 export const { use: useRoute, provider: RouteProvider } = createSimpleContext({
   name: "Route",

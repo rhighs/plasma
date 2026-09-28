@@ -6,13 +6,14 @@ import { onMount } from "solid-js"
 import { ConfigProvider, resolve, type Info, type Interface } from "../../../src/config"
 import { CommandPaletteDialog } from "../../../src/component/command-palette"
 import { Keymap } from "../../../src/context/keymap"
+import { RouteProvider, useRoute } from "../../../src/context/route"
 import { ThemeProvider } from "../../../src/context/theme"
 import { DialogProvider, useDialog } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { emptyThemeSource } from "../../fixture/fixture"
 
-test("searches settings globally and opens the matching setting", async () => {
+test("searches settings globally and opens the settings page on the matching row", async () => {
   let current: Info = {}
   const service: Interface = {
     get: async () => current,
@@ -26,6 +27,7 @@ test("searches settings globally and opens the matching setting", async () => {
 
   function Fixture() {
     const dialog = useDialog()
+    const route = useRoute()
     Keymap.createLayer(() => ({
       mode: "global",
       commands: [
@@ -46,23 +48,25 @@ test("searches settings globally and opens the matching setting", async () => {
       ],
     }))
     onMount(() => dialog.replace(() => <CommandPaletteDialog />))
-    return null
+    return <text>{route.data.type === "settings" ? `ROUTE settings ${route.data.focus}` : "ROUTE other"}</text>
   }
 
   const app = await testRender(
     () => (
       <TestTuiContexts>
-        <ConfigProvider config={resolve(current, { terminalSuspend: true })} service={service}>
-          <Keymap.Provider>
-            <ThemeProvider source={emptyThemeSource}>
-              <ToastProvider>
-                <DialogProvider>
-                  <Fixture />
-                </DialogProvider>
-              </ToastProvider>
-            </ThemeProvider>
-          </Keymap.Provider>
-        </ConfigProvider>
+        <RouteProvider initialRoute={{ type: "home" }}>
+          <ConfigProvider config={resolve(current, { terminalSuspend: true })} service={service}>
+            <Keymap.Provider>
+              <ThemeProvider source={emptyThemeSource}>
+                <ToastProvider>
+                  <DialogProvider>
+                    <Fixture />
+                  </DialogProvider>
+                </ToastProvider>
+              </ThemeProvider>
+            </Keymap.Provider>
+          </ConfigProvider>
+        </RouteProvider>
       </TestTuiContexts>
     ),
     { width: 80, height: 24, kittyKeyboard: true },
@@ -75,11 +79,10 @@ test("searches settings globally and opens the matching setting", async () => {
     await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
 
     app.mockInput.pressArrow("down")
-    for (const key of "image preview") app.mockInput.pressKey(key)
+    for (const key of "animations") app.mockInput.pressKey(key)
+    await app.waitForFrame((frame) => frame.includes("Settings · Appearance"))
     app.mockInput.pressEnter()
-    await app.waitForFrame((frame) => frame.includes("Settings") && frame.includes("Image previews"))
-    app.mockInput.pressEnter()
-    await app.waitFor(() => current.prompt?.image_preview === true)
+    await app.waitForFrame((frame) => frame.includes("ROUTE settings animations") && !frame.includes("New session"))
   } finally {
     app.renderer.destroy()
   }

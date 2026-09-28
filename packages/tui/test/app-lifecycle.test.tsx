@@ -1263,8 +1263,9 @@ test("configured app binding opens settings", async () => {
   await setup.waitForFrame((frame) => frame.includes("commands"))
 
   setup.mockInput.pressKey("F6")
-  const settings = await setup.waitForFrame((frame) => frame.includes("Settings"))
-  expect(settings).toContain("Theme")
+  await setup.waitForFrame((frame) => frame.includes("Settings") && frame.includes("[General]"))
+  setup.mockInput.pressArrow("right")
+  const settings = await setup.waitForFrame((frame) => frame.includes("[Appearance]"))
   expect(settings).not.toContain("Color mode")
   expect(settings).toContain("Animations")
 })

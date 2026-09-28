@@ -73,7 +73,7 @@ import {
 import { useConnected } from "./component/use-connected"
 import { DialogMcp } from "./component/dialog-mcp"
 import { DialogStatus } from "./component/dialog-status"
-import { DialogConfig } from "./component/dialog-config"
+import { openSettings, SettingsPage } from "./component/settings/page"
 import { DialogDebug } from "./component/dialog-debug"
 import { DialogThemeList } from "./component/dialog-theme-list"
 import { DialogHelp } from "./ui/dialog-help"
@@ -580,7 +580,11 @@ function App() {
   const pasteSummaryEnabled = () => config.data.prompt?.paste !== "full"
   const tabsVertical = () =>
     config.data.tabs.layout === "vertical" && sessionTabsFitVertically(dimensions().width, tabsResize.size())
-  const tabsAvailable = () => sessionTabs.enabled() && sessionTabs.tabs().length > 0 && route.data.type !== "plugin"
+  const tabsAvailable = () =>
+    sessionTabs.enabled() &&
+    sessionTabs.tabs().length > 0 &&
+    route.data.type !== "plugin" &&
+    route.data.type !== "settings"
   const fullscreenPanel = () =>
     route.data.type === "session" &&
     panels.current()?.sessionID === route.data.sessionID &&
@@ -627,7 +631,10 @@ function App() {
 
     if (route.data.type === "plugin") {
       renderer.setTerminalTitle(`SC | ${route.data.name}`)
+      return
     }
+
+    if (route.data.type === "settings") renderer.setTerminalTitle("SC | Settings")
   })
 
   const args = useArgs()
@@ -991,7 +998,8 @@ function App() {
         suggested: true,
         slash: { name: "settings" },
         run: () => {
-          dialog.replace(() => <DialogConfig />)
+          dialog.clear()
+          openSettings(route)
         },
         category: "System",
       },
@@ -1351,6 +1359,9 @@ function App() {
                       <PluginRouteMissing id={id} name={name} onHome={() => route.navigate({ type: "home" })} />
                     )}
                   />
+                </Match>
+                <Match when={route.data.type === "settings"}>
+                  <SettingsPage />
                 </Match>
               </Switch>
             </box>

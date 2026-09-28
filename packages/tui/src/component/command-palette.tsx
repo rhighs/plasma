@@ -2,7 +2,9 @@ import { createMemo } from "solid-js"
 import { DialogSelect, type DialogSelectRef } from "../ui/dialog-select"
 import { type DialogContext } from "../ui/dialog"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "../context/keymap"
-import { DialogConfig, settingID, settings } from "./dialog-config"
+import { useRoute } from "../context/route"
+import { titles } from "./settings/registry"
+import { openSettings, searchable } from "./settings/page"
 
 function isSuggestedPaletteCommand(command: KeymapCommand) {
   const suggested = command.suggested
@@ -13,6 +15,7 @@ function isSuggestedPaletteCommand(command: KeymapCommand) {
 
 export function CommandPaletteDialog() {
   const commands = Keymap.useCommands()
+  const route = useRoute()
   const shortcuts = Keymap.useShortcuts()
   const options = createMemo(() =>
     commands().flatMap((command) => {
@@ -34,14 +37,15 @@ export function CommandPaletteDialog() {
       }
     }),
   )
-  const settingOptions = settings.map((setting) => ({
-    title: setting.title,
-    category: setting.category,
+  const settingOptions = searchable().map((setting) => ({
+    title: setting.label,
+    category: setting.group,
     searchText: setting.keywords?.join(" "),
-    searchFooter: `Settings · ${setting.category}`,
-    value: `setting:${settingID(setting)}`,
+    searchFooter: `Settings · ${titles[setting.tab]} · ${setting.group}`,
+    value: `setting:${setting.id}`,
     onSelect: (dialog: DialogContext) => {
-      dialog.replace(() => <DialogConfig current={settingID(setting)} />)
+      dialog.clear()
+      openSettings(route, setting.id)
     },
   }))
 
