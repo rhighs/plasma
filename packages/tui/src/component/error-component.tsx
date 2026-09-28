@@ -14,31 +14,31 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
   const app = useTuiApp()
   const [copyState, setCopyState] = createSignal<"idle" | "copied" | "unconfirmed" | "failed">("idle")
 
-  // Safe fallback palette per mode (mirrors theme/assets/supercode.json) since the
+  // Safe fallback palette per mode (mirrors theme/assets/supercode-{dark,light}.json) since the
   // theme context may be the thing that crashed.
   const isLight = props.mode === "light"
   const colors = isLight
     ? {
-        bg: "#ffffff",
-        element: "#f5f5f5",
-        borderSubtle: "#d4d4d4",
-        text: "#1a1a1a",
-        muted: "#8a8a8a",
-        primary: "#3b7dd8",
+        bg: "#fafaf8",
+        element: "#f4f4f5",
+        borderSubtle: "#e4e4e7",
+        text: "#18181b",
+        muted: "#71717a",
+        primary: "#3d5afe",
         onPrimary: "#ffffff",
-        error: "#d1383d",
-        success: "#3d9a57",
+        error: "#d14343",
+        success: "#1f8a5b",
       }
     : {
-        bg: "#0a0a0a",
-        element: "#1e1e1e",
-        borderSubtle: "#3c3c3c",
-        text: "#eeeeee",
-        muted: "#808080",
-        primary: "#fab283",
-        onPrimary: "#0a0a0a",
-        error: "#e06c75",
-        success: "#7fd88f",
+        bg: "#0b0c0e",
+        element: "#1c1e22",
+        borderSubtle: "#2a2c31",
+        text: "#fafaf8",
+        muted: "#a1a1aa",
+        primary: "#3d5afe",
+        onPrimary: "#fafaf8",
+        error: "#e5605a",
+        success: "#2fbe7c",
       }
 
   const message = props.error.message || "An unknown error occurred."

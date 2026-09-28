@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test"
 import { resolveThemeDocument, type HueScale, type ResolvedTheme } from "@supercode/theme/tui"
 import { terminalPalette } from "../../src/component/terminal-pane"
-import { getSupercodeTheme } from "../../src/theme"
+import { supercodeV2 } from "../fixture/themes"
 
 test.each(["light", "dark"] as const)("builds the %s ANSI palette from semantic colors", (mode) => {
-  const theme = resolveThemeDocument(getSupercodeTheme(), mode)
+  const theme = resolveThemeDocument(supercodeV2, mode)
   const hues = allHues(theme)
   const black = theme.hue.neutral[mode === "dark" ? 800 : 200]
   const white = theme.hue.neutral[mode === "dark" ? 200 : 800]
@@ -38,7 +38,7 @@ test.each(["light", "dark"] as const)("builds the %s ANSI palette from semantic 
 })
 
 test("falls back to accent when no hue is confidently blue or magenta", () => {
-  const resolved = resolveThemeDocument(getSupercodeTheme(), "dark")
+  const resolved = resolveThemeDocument(supercodeV2, "dark")
   const hues = allHues(resolved)
   const hue = {
     ...Object.fromEntries(Object.keys(hues).map((name) => [name, hues.red])),

@@ -10,10 +10,11 @@ import {
   type ResolvedTheme,
   type ThemeDefinition,
 } from "@supercode/theme/tui"
-import { getSupercodeTheme, parseTheme, type ThemeDocumentSource } from "../../../src/theme"
+import { parseTheme, type ThemeDocumentSource } from "../../../src/theme"
+import { supercodeV2 } from "../../fixture/themes"
 
-const supercodeLight = selectTheme(getSupercodeTheme(), "light")
-const supercodeDark = selectTheme(getSupercodeTheme(), "dark")
+const supercodeLight = selectTheme(supercodeV2, "light")
+const supercodeDark = selectTheme(supercodeV2, "dark")
 const chromaticHues = ["gray", "red", "orange", "green", "cyan", "blue", "purple"] as const
 const light: ThemeDefinition = {
   ...supercodeLight,
@@ -95,10 +96,10 @@ test("resolves arbitrary hue names across aliases, categorical colors, and token
 })
 
 test("validates hue relationships in every provided mode while parsing", () => {
-  const source = structuredClone(getSupercodeTheme()) as ThemeDocumentSource
+  const source = structuredClone(supercodeV2) as ThemeDocumentSource
   const darkMode = source.dark as Record<string, unknown>
   darkMode.hue = { ...(darkMode.hue as Record<string, unknown>), accent: "$hue.missing" }
-  const missingSemantic = structuredClone(getSupercodeTheme()) as ThemeDocumentSource
+  const missingSemantic = structuredClone(supercodeV2) as ThemeDocumentSource
   const lightMode = missingSemantic.light as Record<string, unknown>
   const lightHues = lightMode.hue as Record<string, unknown>
   delete lightHues.neutral

@@ -3,7 +3,7 @@ import { migrateV1, resolveThemeDocument } from "../src/tui/index.js"
 import type { ThemeV1Json } from "../src/tui/v1.js"
 
 const source: ThemeV1Json = await Bun.file(
-  new URL("../../tui/src/theme/assets/supercode.json", import.meta.url),
+  new URL("../../tui/test/fixture/themes/supercode-v1.json", import.meta.url),
 ).json()
 const document = migrateV1(source)
 

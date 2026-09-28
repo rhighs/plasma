@@ -3,9 +3,7 @@ import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
-import { getSupercodeTheme } from "../../../src/theme"
-import supercodeSource from "../../../src/theme/assets/supercode.json" with { type: "json" }
-import type { ThemeV1Json } from "@supercode/theme/tui/v1"
+import { supercodeV1, supercodeV2 } from "../../fixture/themes"
 import { ConfigProvider } from "../../../src/config"
 import { ThemeContextProvider, ThemeProvider, type ThemeError, useTheme, useThemes } from "../../../src/context/theme"
 
@@ -18,7 +16,6 @@ async function wait(fn: () => boolean) {
 }
 
 test("uses an available mode while retaining the pinned preference", async () => {
-  const supercodeV1 = supercodeSource as ThemeV1Json
   const lightOnly = structuredClone(supercodeV1)
   lightOnly.theme.background = "#eeeeee"
   lightOnly.theme.text = "#111111"
@@ -29,8 +26,8 @@ test("uses an available mode while retaining the pinned preference", async () =>
   darkOnly.theme.background = "#111111"
   darkOnly.theme.text = "#eeeeee"
   const native = {
-    base: { ...getSupercodeTheme().base, text: { ...getSupercodeTheme().base.text, base: "#abcdef" } },
-    dark: { hue: getSupercodeTheme().dark.hue },
+    base: { ...supercodeV2.base, text: { ...supercodeV2.base.text, base: "#abcdef" } },
+    dark: { hue: supercodeV2.dark.hue },
   } as const
   let themes: ReturnType<typeof useThemes> | undefined
 
@@ -89,8 +86,8 @@ test.each([
   [
     "token reference",
     {
-      base: { ...getSupercodeTheme().base, text: { ...getSupercodeTheme().base.text, base: "$missing" } },
-      light: getSupercodeTheme().light,
+      base: { ...supercodeV2.base, text: { ...supercodeV2.base.text, base: "$missing" } },
+      light: supercodeV2.light,
     },
   ],
 ] as const)("falls back to Supercode when configured V2 theme %s is invalid", async (_label, source) => {
@@ -121,7 +118,7 @@ test.each([
 
   try {
     await wait(() => themes?.ready === true)
-    expect(themes?.selected).toBe("supercode")
+    expect(themes?.selected).toBe("supercode-dark")
     expect(failure?.name).toBe("invalid")
     expect(failure?.error).toBeInstanceOf(Error)
     expect(failure?.error.message.length).toBeGreaterThan(0)
@@ -153,7 +150,7 @@ test("dialog surfaces are absolute and can be inherited through the theme contex
 
   const app = await testRender(
     () => (
-      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "supercode", mode: "dark" } })}>
+      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "supercode-dark", mode: "dark" } })}>
         <ThemeProvider mode="dark" source={{ discover: async () => ({}) }}>
           <Probe />
         </ThemeProvider>

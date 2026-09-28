@@ -1,6 +1,6 @@
 import { selectTheme } from "@supercode/theme/tui"
 import type { BackgroundDefinition, TextDefinition, ThemeDefinition, ThemeDocument } from "@supercode/theme/tui"
-import { getSupercodeTheme } from "../../../src/theme"
+import { supercodeV2 } from "../../fixture/themes"
 
 const text = {
   base: "$hue.neutral.900",
@@ -40,17 +40,17 @@ const background = {
 } satisfies BackgroundDefinition
 
 const definition = {
-  ...selectTheme(getSupercodeTheme(), "light"),
+  ...selectTheme(supercodeV2, "light"),
   "@dialog": { background: { base: "$background.raised.base" } },
 } satisfies ThemeDefinition
 
 export const document = {
-  base: getSupercodeTheme().base,
+  base: supercodeV2.base,
   light: { hue: definition.hue },
   dark: definition,
 } satisfies ThemeDocument
-export const lightOnly = { base: getSupercodeTheme().base, light: { hue: definition.hue } } satisfies ThemeDocument
-export const darkOnly = { base: getSupercodeTheme().base, dark: definition } satisfies ThemeDocument
+export const lightOnly = { base: supercodeV2.base, light: { hue: definition.hue } } satisfies ThemeDocument
+export const darkOnly = { base: supercodeV2.base, dark: definition } satisfies ThemeDocument
 // @ts-expect-error A theme document must provide at least one mode.
 export const empty = {} satisfies ThemeDocument
 // @ts-expect-error A base mode must be complete; partial tokens are only valid under @dialog.

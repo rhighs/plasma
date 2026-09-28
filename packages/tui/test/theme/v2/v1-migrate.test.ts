@@ -7,13 +7,11 @@ import {
   type HueScale,
   type ResolvedTheme,
 } from "@supercode/theme/tui"
-import { DEFAULT_THEMES, getSupercodeTheme, resolveTheme as resolveV1 } from "../../../src/theme"
-import supercodeSource from "../../../src/theme/assets/supercode.json" with { type: "json" }
-import type { ThemeV1Json } from "@supercode/theme/tui/v1"
+import { resolveTheme as resolveV1 } from "../../../src/theme"
+import { supercodeV1, supercodeV2, v1Themes } from "../../fixture/themes"
 
-const supercodeV1 = supercodeSource as ThemeV1Json
-const supercodeLight = resolveThemeDocument(getSupercodeTheme(), "light")
-const supercodeDark = resolveThemeDocument(getSupercodeTheme(), "dark")
+const supercodeLight = resolveThemeDocument(supercodeV2, "light")
+const supercodeDark = resolveThemeDocument(supercodeV2, "dark")
 const supercodeLightHues = allHues(supercodeLight)
 
 test("migrates resolved V1 modes into V2 tokens", () => {
@@ -248,8 +246,8 @@ test("retains V1 circular reference errors", () => {
   expect(() => migrateV1(source)).toThrow("Circular color reference: one -> two -> one")
 })
 
-test("migrates every built-in V1 theme in its supported modes", () => {
-  for (const source of Object.values(DEFAULT_THEMES)) {
+test("migrates every fixture V1 theme in its supported modes", () => {
+  for (const source of Object.values(v1Themes)) {
     const migrated = migrateV1(source)
     for (const mode of themeModes(migrated)) {
       expect(resolveThemeDocument(migrated, mode).text.base).toBeDefined()

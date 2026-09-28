@@ -2,24 +2,22 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { TerminalColors } from "@opentui/core"
-import { allThemes, hasTheme, getSupercodeTheme, parseTheme, resolveTheme } from "../src/theme"
+import { allThemes, builtinTheme, hasTheme, parseTheme, resolveTheme } from "../src/theme"
 import { discoverThemes } from "../src/theme/discovery"
 import { configDirectories } from "../src/util/config-directories"
 import { terminalMode } from "../src/theme/system"
-import supercodeSource from "../src/theme/assets/supercode.json" with { type: "json" }
-import type { ThemeV1Json } from "@supercode/theme/tui/v1"
 import { tmpdir } from "./fixture/fixture"
-
-const supercodeV1 = supercodeSource as ThemeV1Json
+import { supercodeV1, supercodeV2 } from "./fixture/themes"
 
 test("rejects unrecognized theme structures", () => {
   expect(() => parseTheme({})).toThrow()
   expect(() => parseTheme({ version: 3 })).toThrow("Invalid theme")
 })
 
-test("registers supercode as a native V2 theme", () => {
-  expect(allThemes().supercode).toBe(getSupercodeTheme())
-  expect(parseTheme(getSupercodeTheme()).base).toBeDefined()
+test("registers the supercode pair as native V2 themes", () => {
+  expect(allThemes()["supercode-dark"]).toBe(builtinTheme("supercode-dark"))
+  expect(allThemes()["supercode-light"]).toBe(builtinTheme("supercode-light"))
+  expect(parseTheme(builtinTheme("supercode-dark")).base).toBeDefined()
 })
 
 test("detects V1 themes from their theme field and caches migrations", () => {
@@ -36,8 +34,8 @@ test("detects V1 themes from their theme field and caches migrations", () => {
 
 test("decodes native V2 themes lazily once", () => {
   const source = {
-    base: getSupercodeTheme().base,
-    light: { ...getSupercodeTheme().light, categorical: ["red"] },
+    base: supercodeV2.base,
+    light: { ...supercodeV2.light, categorical: ["red"] },
   } as const
 
   const document = parseTheme(source)
@@ -72,7 +70,9 @@ test("replacement sources receive independent parse caches", () => {
 
 test("hasTheme checks theme presence", () => {
   expect(hasTheme("missing-theme")).toBe(false)
-  expect(hasTheme("supercode")).toBe(true)
+  expect(hasTheme("supercode-dark")).toBe(true)
+  expect(hasTheme("supercode-light")).toBe(true)
+  expect(hasTheme("supercode")).toBe(false)
 })
 
 test("resolveTheme rejects circular color refs", () => {

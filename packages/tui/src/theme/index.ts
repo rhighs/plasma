@@ -3,45 +3,47 @@ import {
   parseThemeDocument,
   resolveThemeDocument,
   type ThemeDocument,
-  type ModeDefinition,
 } from "@supercode/theme/tui"
 import { resolveThemeColors } from "./resolve"
-import { DEFAULT_THEMES, type Theme, type ThemeV1Json } from "./v1"
-import supercode from "./assets/v2/supercode.json" with { type: "json" }
+import type { Theme, ThemeV1Json } from "./v1"
+import supercodeDark from "./assets/supercode-dark.json" with { type: "json" }
+import supercodeLight from "./assets/supercode-light.json" with { type: "json" }
 
-export { DEFAULT_THEMES, generateSyntax, selectedForeground, type Theme, type ThemeV1Json } from "./v1"
+export { generateSyntax, selectedForeground, type Theme, type ThemeV1Json } from "./v1"
 export { resolveThemeDocument, type ThemeDocument }
 
 export type ThemeDocumentSource = Record<string, unknown>
+
+const builtins = { "supercode-dark": supercodeDark, "supercode-light": supercodeLight }
+export type BuiltinTheme = keyof typeof builtins
+export const DEFAULT_THEME: BuiltinTheme = "supercode-dark"
 
 const pluginThemes: Record<string, ThemeDocumentSource> = {}
 let customThemes: Record<string, ThemeDocumentSource> = {}
 let systemTheme: ThemeDocumentSource | undefined
 const listeners = new Set<(themes: Record<string, ThemeDocumentSource>) => void>()
 const parsed = new WeakMap<object, ThemeDocument>()
-let supercodeTheme: (ThemeDocument & {
-  readonly light: ModeDefinition
-  readonly dark: ModeDefinition
-}) | undefined
+const builtinDocs = new Map<BuiltinTheme, ThemeDocument>()
 
-export function getSupercodeTheme() {
-  if (supercodeTheme) return supercodeTheme
-  const document = parseThemeDocument(supercode, "supercode") as NonNullable<typeof supercodeTheme>
-  supercodeTheme = document
+export function builtinTheme(name: BuiltinTheme) {
+  const cached = builtinDocs.get(name)
+  if (cached) return cached
+  const document = parseThemeDocument(builtins[name], name)
+  builtinDocs.set(name, document)
   return document
 }
 
 function listThemes(): Record<string, ThemeDocumentSource> {
-  // Priority: defaults < plugin installs < custom files < generated system.
+  // Priority: built-ins < plugin installs < custom files < generated system.
   const themes: Record<string, ThemeDocumentSource> = {
-    ...DEFAULT_THEMES,
-    supercode: getSupercodeTheme(),
+    "supercode-dark": builtinTheme("supercode-dark"),
+    "supercode-light": builtinTheme("supercode-light"),
     ...pluginThemes,
     ...customThemes,
   }
   return {
     ...themes,
-    system: systemTheme ?? themes.system ?? themes.supercode,
+    system: systemTheme ?? themes.system ?? themes[DEFAULT_THEME],
   }
 }
 
