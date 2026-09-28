@@ -13,4 +13,8 @@ describe("hasConnectedProvider", () => {
     ).toBe(true)
     expect(hasConnectedProvider([{ connections: [{ type: "env", name: "OPENAI_API_KEY" }] }])).toBe(true)
   })
+
+  test("counts models configured without an integration connection", () => {
+    expect(hasConnectedProvider([{ connections: [] }], [{ id: "mock-model" }])).toBe(true)
+  })
 })

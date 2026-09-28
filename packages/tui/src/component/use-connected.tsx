@@ -4,5 +4,5 @@ import { hasConnectedProvider } from "../util/connected-provider"
 
 export function useConnected() {
   const data = useData()
-  return createMemo(() => hasConnectedProvider(data.location.integration.list() ?? []))
+  return createMemo(() => hasConnectedProvider(data.location.integration.list() ?? [], data.location.model.list() ?? []))
 }

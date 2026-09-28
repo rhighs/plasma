@@ -19,7 +19,8 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
     if (dimensions().height < 22) return false
     const list = integrations()
     if (!list) return false
-    return !onboarding.dismissed && !hasConnectedProvider(list)
+    const location = session()?.location ?? props.context.location
+    return !onboarding.dismissed && !hasConnectedProvider(list, props.context.data.location.model.list(location) ?? [])
   })
 
   return (
@@ -54,9 +55,9 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
               ✕
             </text>
           </box>
-          <text fg={props.context.theme.text.muted}>OpenCode includes free models so you can start immediately.</text>
+          <text fg={props.context.theme.text.muted}>Connect a provider or configure a local model server to start.</text>
           <text fg={props.context.theme.text.muted}>
-            Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc
+            Supports 75+ providers, including Claude, GPT, Gemini and OpenAI-compatible endpoints.
           </text>
           <box
             id="sidebar.footer.getting-started.connect"

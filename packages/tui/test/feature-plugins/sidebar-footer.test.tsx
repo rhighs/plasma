@@ -9,6 +9,7 @@ import { SidebarOnboarding } from "../../src/feature-plugins/sidebar/footer"
 function context(options?: {
   dismissed?: boolean
   integrations?: Array<{ connections: unknown[] }>
+  models?: unknown[]
   dispatched?: string[]
 }) {
   const color = RGBA.fromInts(200, 200, 200)
@@ -41,6 +42,7 @@ function context(options?: {
       },
       location: {
         integration: { list: () => options?.integrations },
+        model: { list: () => options?.models ?? [] },
         vcs: { info: () => undefined },
       },
     },
@@ -86,7 +88,7 @@ test("sidebar shows onboarding without a connected integration", async () => {
   try {
     const frame = app.captureCharFrame()
     expect(frame).toContain("Getting started")
-    expect(frame).toContain("OpenCode includes free models")
+    expect(frame).toContain("Connect a provider")
     expect(frame).toContain("Connect provider")
     expect(frame).toContain("/connect")
   } finally {
@@ -97,13 +99,16 @@ test("sidebar shows onboarding without a connected integration", async () => {
 test("sidebar hides onboarding after an integration is connected or the card is dismissed", async () => {
   const connected = await render(context({ integrations: [{ connections: [{}] }] }))
   const dismissed = await render(context({ integrations: [], dismissed: true }))
+  const configured = await render(context({ integrations: [], models: [{ id: "local" }] }))
 
   try {
     expect(connected.captureCharFrame()).not.toContain("Getting started")
     expect(dismissed.captureCharFrame()).not.toContain("Getting started")
+    expect(configured.captureCharFrame()).not.toContain("Getting started")
   } finally {
     connected.renderer.destroy()
     dismissed.renderer.destroy()
+    configured.renderer.destroy()
   }
 })
 
