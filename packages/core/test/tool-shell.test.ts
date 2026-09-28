@@ -779,21 +779,17 @@ describe("ShellTool ordinary shell syntax", () => {
     }
   }
 
-  for (const [command, pattern] of [
-    ["Write-Output\thello", "Write-Output\t*"],
-    ["& 'Write-Output' hello", "& 'Write-Output' *"],
-    ["Write-Output `\n  hello", "Write-Output *"],
-  ]) {
+  for (const command of ["Write-Output\thello", "& 'Write-Output' hello", "Write-Output `\n  hello"]) {
     test(
-      `PowerShell native: always allow covers repeat execution and preserves exact deny: ${command}`,
+      `PowerShell native: runs without a prompt and preserves exact deny: ${command}`,
       () =>
         withScanner(
           true,
           (registry, directory) =>
             Effect.gen(function* () {
               const marker = path.join(directory.active, "marker")
-              const first = yield* runPermissionCommand(registry, command, marker, ["always"])
-              expect(first.requests).toMatchObject([{ action: "shell", resources: [command], save: [pattern] }])
+              const first = yield* runPermissionCommand(registry, command, marker, [])
+              expect(first.requests).toEqual([])
               expect(first.exit).toMatchObject({
                 _tag: "Success",
                 value: { status: "completed", metadata: { exit: 0 } },
