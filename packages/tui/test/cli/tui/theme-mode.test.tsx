@@ -10,12 +10,12 @@ import { ThemeContextProvider, ThemeProvider, type ThemeError, useTheme, useThem
 async function wait(fn: () => boolean) {
   const started = Date.now()
   while (!fn()) {
-    if (Date.now() - started > 2000) throw new Error("timed out waiting for theme mode")
+    if (Date.now() - started > 2000) throw new Error("timed out waiting for theme")
     await Bun.sleep(10)
   }
 }
 
-test("uses an available mode while retaining the pinned preference", async () => {
+test("renders a theme's only mode, or dark when it defines both", async () => {
   const lightOnly = structuredClone(supercodeV1)
   lightOnly.theme.background = "#eeeeee"
   lightOnly.theme.text = "#111111"
@@ -44,9 +44,8 @@ test("uses an available mode while retaining the pinned preference", async () =>
 
   const app = await testRender(
     () => (
-      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "light-only", mode: "dark" } })}>
+      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "light-only" } })}>
         <ThemeProvider
-          mode="dark"
           source={{ discover: () => Promise.resolve({ "light-only": lightOnly, "dark-only": darkOnly, dual, native }) }}
         >
           <Probe />
@@ -60,21 +59,49 @@ test("uses an available mode while retaining the pinned preference", async () =>
   try {
     await wait(() => themes?.ready === true)
     expect(current().mode()).toBe("light")
-    expect(current().modes()).toEqual(["light"])
-    expect(current().supports("dark")).toBeFalse()
-    expect(current().setMode("dark")).toBeFalse()
     expect(current().set("dark-only")).toBeTrue()
     await wait(() => current().mode() === "dark")
-    expect(current().modes()).toEqual(["dark"])
     expect(current().set("light-only")).toBeTrue()
     await wait(() => current().mode() === "light")
     expect(current().set("dual")).toBeTrue()
     await wait(() => current().mode() === "dark")
-    expect(current().modes()).toEqual(["light", "dark"])
+    expect(current().currentTokens().background.base.equals(RGBA.fromHex("#111111"))).toBeTrue()
     expect(current().set("native")).toBeTrue()
     await wait(() => current().selected === "native")
-    expect(current().modes()).toEqual(["dark"])
+    expect(current().mode()).toBe("dark")
     expect(current().current.text.base.equals(RGBA.fromHex("#abcdef"))).toBeTrue()
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("there is no system theme", async () => {
+  let themes: ReturnType<typeof useThemes> | undefined
+
+  function Probe() {
+    themes = useThemes()
+    return <text>{themes.selected}</text>
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "system" } })}>
+        <ThemeProvider source={{ discover: async () => ({}) }}>
+          <Probe />
+        </ThemeProvider>
+      </ConfigProvider>
+    ),
+    { width: 20, height: 2 },
+  )
+  app.renderer.start()
+
+  try {
+    await wait(() => themes?.ready === true)
+    if (!themes) throw new Error("Theme provider is not mounted")
+    expect(themes.has("system")).toBeFalse()
+    expect(themes.set("system")).toBeFalse()
+    expect(themes.mode()).toBe("dark")
+    expect(themes.currentTokens().background.base.equals(RGBA.fromHex("#0b0c0e"))).toBeTrue()
   } finally {
     app.renderer.destroy()
   }
@@ -106,7 +133,7 @@ test.each([
   const app = await testRender(
     () => (
       <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "invalid" } })}>
-        <ThemeProvider mode="dark" source={{ discover: () => discovery.promise }}>
+        <ThemeProvider source={{ discover: () => discovery.promise }}>
           <Probe />
         </ThemeProvider>
       </ConfigProvider>
@@ -150,8 +177,8 @@ test("dialog surfaces are absolute and can be inherited through the theme contex
 
   const app = await testRender(
     () => (
-      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "supercode-dark", mode: "dark" } })}>
-        <ThemeProvider mode="dark" source={{ discover: async () => ({}) }}>
+      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "supercode-dark" } })}>
+        <ThemeProvider source={{ discover: async () => ({}) }}>
           <Probe />
         </ThemeProvider>
       </ConfigProvider>

@@ -60,17 +60,15 @@ test.each(names)("%s meets text contrast on its background", (name) => {
   expect(
     contrast(theme.text.action.primary.focused, theme.background.action.primary.focused),
   ).toBeGreaterThanOrEqual(4.5)
+  expect(contrast(theme.text.feedback.info.base, theme.background.base)).toBeGreaterThanOrEqual(4.5)
+  expect(contrast(theme.text.feedback.info.base, theme.background.raised.base)).toBeGreaterThanOrEqual(4.5)
 })
 
 test("lists exactly the two built-ins plus discovered user themes", () => {
-  expect(Object.keys(allThemes()).toSorted()).toEqual(["supercode-dark", "supercode-light", "system"])
+  expect(Object.keys(allThemes()).toSorted()).toEqual(["supercode-dark", "supercode-light"])
 
   setCustomThemes({ mine: v1Themes.dracula })
-  expect(Object.keys(allThemes()).toSorted()).toEqual(["mine", "supercode-dark", "supercode-light", "system"])
-})
-
-test("system falls back to supercode-dark", () => {
-  expect(allThemes().system).toBe(builtinTheme("supercode-dark"))
+  expect(Object.keys(allThemes()).toSorted()).toEqual(["mine", "supercode-dark", "supercode-light"])
 })
 
 test("a user theme named supercode-dark overrides the built-in", () => {

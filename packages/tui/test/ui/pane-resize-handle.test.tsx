@@ -47,8 +47,8 @@ for (const mode of ["dark", "light"] as const) {
     const app = await testRender(
       () => (
         <TestTuiContexts>
-          <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "supercode-dark", mode } })}>
-            <ThemeProvider mode={mode} source={emptyThemeSource}>
+          <ConfigProvider config={createTuiResolvedConfig({ theme: { name: `supercode-${mode}` } })}>
+            <ThemeProvider source={emptyThemeSource}>
               <Pane />
             </ThemeProvider>
           </ConfigProvider>

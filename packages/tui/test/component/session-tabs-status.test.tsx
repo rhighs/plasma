@@ -89,7 +89,7 @@ for (const orientation of ["horizontal", "vertical"] as const) {
                     <DataProvider directory={temporary.path}>
                       <LocationProvider>
                         <SessionTabsProvider>
-                          <ThemeProvider mode="dark" source={emptyThemeSource}>
+                          <ThemeProvider source={emptyThemeSource}>
                             <Colors />
                             <Keymap.Provider>
                               <ToastProvider>

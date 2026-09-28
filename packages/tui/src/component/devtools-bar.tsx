@@ -38,7 +38,7 @@ export function DevToolsBar() {
   const keymap = Keymap.use()
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
-  const { current: theme, mode, supports, setMode } = themes
+  const { current: theme, mode } = themes
   const elevatedTheme = useTheme()
   const [panel, setPanel] = createSignal<Panel>()
   const [dumping, setDumping] = createSignal(false)
@@ -76,8 +76,6 @@ export function DevToolsBar() {
     }
     setPanel(next)
   }
-  const nextMode = () => (mode() === "dark" ? "light" : "dark")
-  const canSwitchMode = () => supports(nextMode())
   const runtime = createMemo(() => runtimeStatus(frontendSamples()))
   const timing = () => config.data.debug?.timing ?? false
   const turnTokens = () => config.data.debug?.turn_tokens ?? false
@@ -346,11 +344,6 @@ export function DevToolsBar() {
             <Row label="Name" value={themes.selected} />
             <Row label="Mode" value={mode()} />
             <For each={themePerformance()}>{(entry) => <Row label={entry.key} value={String(entry.value)} />}</For>
-            <Show when={canSwitchMode()}>
-              <Action onClick={() => setMode(nextMode())} hoverBackground>
-                Switch to {nextMode()}
-              </Action>
-            </Show>
           </PanelBox>
         </Show>
       </BarItem>

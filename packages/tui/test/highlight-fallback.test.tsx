@@ -93,7 +93,7 @@ test("streaming reasoning text is visible before any highlight arrives", async (
     () => (
       <TestTuiContexts>
         <ConfigProvider config={config}>
-          <ThemeProvider mode="dark" source={emptyThemeSource}>
+          <ThemeProvider source={emptyThemeSource}>
             <context.Provider
               value={{
                 width: 60,

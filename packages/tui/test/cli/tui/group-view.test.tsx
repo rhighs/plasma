@@ -211,7 +211,7 @@ function mount(input: {
     () => (
       <TestTuiContexts>
         <ConfigProvider config={input.config}>
-          <ThemeProvider mode="dark" source={emptyThemeSource}>
+          <ThemeProvider source={emptyThemeSource}>
             <context.Provider
               value={{
                 width: 40,

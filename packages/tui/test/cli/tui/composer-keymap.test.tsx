@@ -109,7 +109,7 @@ async function renderComposer(
               <DataProvider directory={process.cwd()}>
                 <LocationProvider>
                   <RouteProvider initialRoute={{ type: "session", sessionID: "parent" }}>
-                    <ThemeProvider mode="dark" source={{ discover: async () => ({}) }}>
+                    <ThemeProvider source={{ discover: async () => ({}) }}>
                       <ToastProvider>
                         <DialogProvider>
                           <Content />

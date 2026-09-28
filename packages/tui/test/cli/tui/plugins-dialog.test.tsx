@@ -98,7 +98,7 @@ async function renderPlugins(
               <DataProvider directory={root}>
                 <LocationProvider>
                   <Keymap.Provider>
-                    <ThemeProvider mode="dark" source={emptyThemeSource}>
+                    <ThemeProvider source={emptyThemeSource}>
                       <ToastProvider>
                         <DialogProvider>
                           <Content />

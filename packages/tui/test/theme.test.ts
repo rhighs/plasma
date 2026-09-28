@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
-import type { TerminalColors } from "@opentui/core"
 import { allThemes, builtinTheme, hasTheme, parseTheme, resolveTheme } from "../src/theme"
 import { discoverThemes } from "../src/theme/discovery"
 import { configDirectories } from "../src/util/config-directories"
-import { terminalMode } from "../src/theme/system"
 import { tmpdir } from "./fixture/fixture"
 import { supercodeV1, supercodeV2 } from "./fixture/themes"
 
@@ -91,30 +89,6 @@ test("resolveTheme preserves full theme numeric color and marker semantics", () 
   expect(theme.primary.intent).toBe("rgb")
   expect(theme.selectedListItemText).toBe(theme.background)
   expect(theme._hasSelectedListItemText).toBe(false)
-})
-
-function terminalColors(defaultBackground: string | null, palette: Array<string | null> = []): TerminalColors {
-  return {
-    palette,
-    defaultForeground: null,
-    defaultBackground,
-    cursorColor: null,
-    mouseForeground: null,
-    mouseBackground: null,
-    tekForeground: null,
-    tekBackground: null,
-    highlightBackground: null,
-    highlightForeground: null,
-  }
-}
-
-test("terminalMode derives mode from refreshed background", () => {
-  expect(terminalMode(terminalColors("#fbf1c7"))).toBe("light")
-  expect(terminalMode(terminalColors("#1a1b26"))).toBe("dark")
-})
-
-test("terminalMode does not derive mode from ANSI slot zero", () => {
-  expect(terminalMode(terminalColors(null, ["#000000"]))).toBeUndefined()
 })
 
 test("custom theme precedence follows directory order", async () => {

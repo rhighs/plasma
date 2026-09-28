@@ -897,7 +897,7 @@ async function renderOpen(
                       <DataProvider directory={process.cwd()}>
                         <LocationProvider>
                           <SessionTabsProvider>
-                            <ThemeProvider mode="dark" source={emptyThemeSource}>
+                            <ThemeProvider source={emptyThemeSource}>
                               <DialogProvider>
                                 <Probe />
                               </DialogProvider>

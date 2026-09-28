@@ -394,7 +394,7 @@ async function renderMove(input: {
                 <ClientProvider api={createApi(calls.fetch)}>
                   <DataProvider directory={launch}>
                     <LocationProvider>
-                      <ThemeProvider mode="dark" source={emptyThemeSource}>
+                      <ThemeProvider source={emptyThemeSource}>
                         <DialogProvider>
                           <Probe />
                         </DialogProvider>

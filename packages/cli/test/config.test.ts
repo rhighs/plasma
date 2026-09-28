@@ -117,6 +117,28 @@ test("merges inline CLI config content over the global config", async () => {
   }
 })
 
+test("loads a cli.json with the removed theme.mode and ignores it", async () => {
+  await using directory = await tmpdir()
+  const file = path.join(directory.path, "cli.json")
+  await Bun.write(file, JSON.stringify({ theme: { name: "supercode-light", mode: "light" } }))
+
+  const [loaded, updated] = await run(
+    directory.path,
+    Effect.gen(function* () {
+      const service = yield* Config.Service
+      const loaded = yield* service.get()
+      const updated = yield* service.update((draft) => {
+        draft.theme = { ...draft.theme, name: "supercode-dark" }
+      })
+      return [loaded, updated] as const
+    }),
+  )
+
+  expect(loaded).toEqual({ theme: { name: "supercode-light" } })
+  expect(updated).toEqual({ theme: { name: "supercode-dark" } })
+  expect((await Bun.file(file).json()).theme.name).toBe("supercode-dark")
+})
+
 test("reads the legacy tabs toggle without rewriting it", async () => {
   await using directory = await tmpdir()
   const file = path.join(directory.path, "cli.json")
@@ -189,8 +211,9 @@ test("migrates tui and kv config into cli.json", async () => {
     }),
   )
 
+  expect(config.theme).toEqual({ name: "legacy" })
   expect(config).toMatchObject({
-    theme: { name: "legacy", mode: "light" },
+    theme: { name: "legacy" },
     keybinds: {
       leader: "ctrl+o",
       "app.exit": "ctrl+q",

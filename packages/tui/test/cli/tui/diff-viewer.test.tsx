@@ -1906,7 +1906,7 @@ async function renderDiffViewer(
   const turnDiffRequests: URL[] = []
   const branchesRequests: URL[] = []
   const mutationRequests: URL[] = []
-  const config = createTuiResolvedConfig(stored.info)
+  const config = createTuiResolvedConfig({ ...stored.info, theme: { name: `supercode-${options.mode ?? "dark"}` } })
   const transport = createFetch(async (url, request) => {
     if (request.method !== "GET") mutationRequests.push(url)
     if (url.pathname.startsWith("/api/fs/read/")) {
@@ -2053,7 +2053,7 @@ async function renderDiffViewer(
             >
               <Keymap.Provider>
                 <ToastProvider>
-                  <ThemeProvider mode={options.mode ?? "dark"} source={emptyThemeSource}>
+                  <ThemeProvider source={emptyThemeSource}>
                     <DialogProvider>
                       <Content />
                     </DialogProvider>

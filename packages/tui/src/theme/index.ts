@@ -20,7 +20,6 @@ export const DEFAULT_THEME: BuiltinTheme = "supercode-dark"
 
 const pluginThemes: Record<string, ThemeDocumentSource> = {}
 let customThemes: Record<string, ThemeDocumentSource> = {}
-let systemTheme: ThemeDocumentSource | undefined
 const listeners = new Set<(themes: Record<string, ThemeDocumentSource>) => void>()
 const parsed = new WeakMap<object, ThemeDocument>()
 const builtinDocs = new Map<BuiltinTheme, ThemeDocument>()
@@ -34,16 +33,11 @@ export function builtinTheme(name: BuiltinTheme) {
 }
 
 function listThemes(): Record<string, ThemeDocumentSource> {
-  // Priority: built-ins < plugin installs < custom files < generated system.
-  const themes: Record<string, ThemeDocumentSource> = {
+  return {
     "supercode-dark": builtinTheme("supercode-dark"),
     "supercode-light": builtinTheme("supercode-light"),
     ...pluginThemes,
     ...customThemes,
-  }
-  return {
-    ...themes,
-    system: systemTheme ?? themes.system ?? themes[DEFAULT_THEME],
   }
 }
 
@@ -80,11 +74,6 @@ export function setCustomThemes(themes: Record<string, unknown>) {
   customThemes = Object.fromEntries(
     Object.entries(themes).filter((entry): entry is [string, ThemeDocumentSource] => isThemeSource(entry[1])),
   )
-  syncThemes()
-}
-
-export function setSystemTheme(theme: ThemeDocumentSource | undefined) {
-  systemTheme = theme
   syncThemes()
 }
 

@@ -66,11 +66,11 @@ async function setup(width: number, output = "") {
   const app = await testRender(
     () => (
       <TestTuiContexts directory={temporary.path} paths={{ state: temporary.path }}>
-        <ConfigProvider config={createTuiResolvedConfig({}, { terminal: false })}>
+        <ConfigProvider config={createTuiResolvedConfig({ theme: { name: width === 40 ? "supercode-light" : "supercode-dark" } }, { terminal: false })}>
           <RouteProvider initialRoute={{ type: "session", sessionID: "ses_fixture" }}>
             <ClientProvider api={api}>
               <DataProvider directory={temporary.path}>
-                <ThemeProvider mode={width === 40 ? "light" : "dark"} source={emptyThemeSource}>
+                <ThemeProvider source={emptyThemeSource}>
                   <Keymap.Provider>
                     <ToastProvider>
                       <DialogProvider>

@@ -12,39 +12,24 @@ export function DialogThemeList() {
       value: value,
     }))
   const dialog = useDialog()
-  let confirmed = false
   let ref: DialogSelectRef<string>
-  const initial = themes.selected
 
-  onCleanup(() => {
-    if (!confirmed) themes.set(initial)
-  })
+  onCleanup(() => themes.preview(undefined))
 
   return (
     <DialogSelect
       title="Themes"
       options={options}
-      current={initial}
-      onMove={(opt) => {
-        themes.set(opt.value)
-      }}
+      current={themes.selected}
+      onMove={(opt) => themes.preview(opt.value)}
       onSelect={(opt) => {
         themes.set(opt.value)
-        confirmed = true
         dialog.clear()
       }}
       ref={(r) => {
         ref = r
       }}
-      onFilter={(query) => {
-        if (query.length === 0) {
-          themes.set(initial)
-          return
-        }
-
-        const first = ref.filtered[0]
-        if (first) themes.set(first.value)
-      }}
+      onFilter={(query) => themes.preview(query.length === 0 ? undefined : ref.filtered[0]?.value)}
     />
   )
 }

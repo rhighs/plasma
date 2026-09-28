@@ -151,9 +151,9 @@ function renderImage(
   return testRender(
     () => (
       <TestTuiContexts>
-        <ConfigProvider config={createTuiResolvedConfig()}>
+        <ConfigProvider config={createTuiResolvedConfig({ theme: { name: `supercode-${options.mode}` } })}>
           <Keymap.Provider>
-            <ThemeProvider mode={options.mode} source={emptyThemeSource}>
+            <ThemeProvider source={emptyThemeSource}>
               <ToastProvider>
                 <DialogProvider>{component()}</DialogProvider>
               </ToastProvider>

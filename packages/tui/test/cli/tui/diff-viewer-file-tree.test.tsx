@@ -232,8 +232,8 @@ async function renderFrame(component: () => JSX.Element, mode: "dark" | "light" 
   const app = await testRender(
     () => (
       <TestTuiContexts>
-        <ConfigProvider config={createTuiResolvedConfig()}>
-          <ThemeProvider mode={mode} source={emptyThemeSource}>
+        <ConfigProvider config={createTuiResolvedConfig({ theme: { name: `supercode-${mode}` } })}>
+          <ThemeProvider source={emptyThemeSource}>
             {component()}
           </ThemeProvider>
         </ConfigProvider>

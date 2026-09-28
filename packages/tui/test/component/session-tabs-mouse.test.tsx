@@ -29,7 +29,7 @@ test("releasing a transcript selection over tab controls does not activate them"
     () => (
       <TestTuiContexts>
         <ConfigProvider config={createTuiResolvedConfig({ tabs: { mode: "on" } })}>
-          <ThemeProvider mode="dark" source={emptyThemeSource}>
+          <ThemeProvider source={emptyThemeSource}>
             <box flexDirection="column">
               <SessionTabs controller={controller} animations={false} />
               <text>selectable transcript text</text>
@@ -80,7 +80,7 @@ test("middle-click closes a session tab without selecting it", async () => {
     () => (
       <TestTuiContexts>
         <ConfigProvider config={createTuiResolvedConfig({ tabs: { mode: "on" } })}>
-          <ThemeProvider mode="dark" source={emptyThemeSource}>
+          <ThemeProvider source={emptyThemeSource}>
             <SessionTabs controller={controller} animations={false} />
           </ThemeProvider>
         </ConfigProvider>
@@ -128,7 +128,7 @@ test("keeps consecutive close controls fixed across overflow window changes", as
     () => (
       <TestTuiContexts>
         <ConfigProvider config={createTuiResolvedConfig({ tabs: { mode: "on" } })}>
-          <ThemeProvider mode="dark" source={emptyThemeSource}>
+          <ThemeProvider source={emptyThemeSource}>
             <SessionTabs controller={controller} animations={false} />
           </ThemeProvider>
         </ConfigProvider>
@@ -179,7 +179,7 @@ test("reflows held tabs when the pointer leaves the strip", async () => {
     () => (
       <TestTuiContexts>
         <ConfigProvider config={createTuiResolvedConfig({ tabs: { mode: "on" } })}>
-          <ThemeProvider mode="dark" source={emptyThemeSource}>
+          <ThemeProvider source={emptyThemeSource}>
             <box flexDirection="column">
               <SessionTabs controller={controller} animations={false} />
               <text>outside</text>
