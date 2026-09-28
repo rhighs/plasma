@@ -68,6 +68,7 @@ import { InstructionEntry } from "@supercode/core/session/instruction-entry"
 import { SessionStore } from "@supercode/core/session/store"
 import { Instructions } from "@supercode/core/instructions/index"
 import { InstructionBuiltIns } from "@supercode/core/instructions/builtins"
+import { SessionOrchestration } from "@supercode/core/session/orchestration"
 import { InstructionDiscovery } from "@supercode/core/instruction-discovery"
 import { SkillInstructions } from "@supercode/core/skill/instructions"
 import { ReferenceInstructions } from "@supercode/core/reference/instructions"
@@ -438,6 +439,9 @@ const layer = Layer.unwrap(
       LayerNodePlatform.llmClient.replace(TestLLM.clientLayer.pipe(Layer.provide(testLLM))),
       SessionRunnerModel.node.replace(models),
       InstructionBuiltIns.node.replace(systemContext),
+      SessionOrchestration.node.replace(
+        Layer.mock(SessionOrchestration.Service, { load: () => Effect.succeed(Instructions.empty) }),
+      ),
       InstructionDiscovery.node.replace(instructionContext),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SkillInstructions.node.replace(skillInstructions),
@@ -2929,7 +2933,7 @@ describe("SessionRunnerLLM", () => {
     })
     yield* s.llm.push(TestLLM.text("Answer 0", "answer-0"))
     yield* s.resume
-    s.currentModel = testModel("smaller-history", { context: 7_000, output: 1_000 })
+    s.currentModel = testModel("smaller-history", { context: 7_700, output: 1_000 })
     s.requests.length = 0
     yield* s.llm.push(Stream.fail(payloadTooLarge()), TestLLM.text("## Objective\n- Recovered", "summary"))
     const compaction = yield* s.session.compact({ sessionID })
@@ -3042,7 +3046,7 @@ describe("SessionRunnerLLM", () => {
       Array.from({ length: 4 }, (_, index) => index),
       (index) => s.runPrompt(`Request ${index}: ${"x".repeat(8_000)}`),
     )
-    s.currentModel = testModel("smaller-history", { context: 7_000, output: 1_000 })
+    s.currentModel = testModel("smaller-history", { context: 7_700, output: 1_000 })
     s.requests.length = 0
     yield* s.llm.push(TestLLM.text("## Objective\n- Recovered", "summary"))
     const compaction = yield* s.session.compact({ sessionID })
@@ -3149,7 +3153,7 @@ describe("SessionRunnerLLM", () => {
     yield* s.llm.push(...Array.from({ length: 4 }, (_, index) => TestLLM.text(`Answer ${index}`, `answer-${index}`)))
     yield* Effect.forEach(
       Array.from({ length: 4 }, (_, index) => index),
-      (index) => s.runPrompt(`Request ${index}: ${"x".repeat(8_000)}`),
+      (index) => s.runPrompt(`Request ${index}: ${"x".repeat(6_000)}`),
     )
     s.requests.length = 0
     yield* s.llm.push(TestLLM.text("## Objective\n- Summarized in a small window", "summary"))

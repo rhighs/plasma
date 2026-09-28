@@ -7,6 +7,8 @@ import { Model } from "@supercode/schema/model"
 import { AbsolutePath } from "@supercode/schema/schema"
 import { Session } from "@supercode/schema/session"
 import { Effect, Schema } from "effect"
+import { Session as Sessions } from "../../session.js"
+import type { SessionMessage } from "../../session/message.js"
 
 export const RenameInput = Schema.Struct({
   sessionID: Schema.optionalKey(Session.ID).annotate({ description: "Omit to rename the current session." }),
@@ -65,9 +67,55 @@ const ModelsOutput = Schema.Struct({
   next: Schema.NullOr(Schema.Int).annotate({ description: "Offset of the next page, or null on the last page." }),
 })
 
+export const SessionListInput = Schema.Struct({})
+
+const SessionEntry = Schema.Struct({
+  id: Session.ID,
+  parentID: Schema.NullOr(Session.ID),
+  title: Schema.String,
+  agent: Schema.NullOr(Schema.String),
+  outcome: Schema.NullOr(Schema.String),
+})
+
+const SessionListOutput = Schema.Struct({ sessions: Schema.Array(SessionEntry) })
+
+export const SessionReadInput = Schema.Struct({
+  sessionID: Session.ID.annotate({ description: "A session in your own session tree, from session_list." }),
+})
+
+const SessionReadOutput = Schema.Struct({ sessionID: Session.ID, text: Schema.String, truncated: Schema.Boolean })
+
+export const READ_LIMIT = 20_000
+const READ_MESSAGES = 200
+
+const transcript = (msg: SessionMessage.Info) => {
+  if (msg.type === "user") return `user: ${msg.text}`
+  if (msg.type === "synthetic") return `system: ${msg.text}`
+  if (msg.type !== "assistant") return undefined
+  const text = msg.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : part.type === "tool" ? [`[tool ${part.name}]`] : []))
+    .join("\n")
+  return text ? `assistant: ${text}` : undefined
+}
+
 export const Plugin = {
   id: "supercode.tools",
   effect: Effect.fn("SupercodeTools.Plugin")(function* (ctx: Context) {
+    const sessions = yield* Sessions.Service
+
+    const tree = Effect.fnUntraced(function* (sessionID: Session.ID) {
+      let top = yield* sessions.get(sessionID)
+      while (top.parentID) top = yield* sessions.get(top.parentID)
+      const found: Session.Info[] = []
+      const walk = (cur: Session.Info): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          found.push(cur)
+          const children = (yield* sessions.list({ parentID: cur.id, order: "asc" })).data
+          yield* Effect.forEach(children, walk, { discard: true })
+        })
+      yield* walk(top)
+      return found
+    })
     const hook = (event: SessionHooks["context"]) =>
       Effect.sync(() => {
         event.system.push(
@@ -128,6 +176,55 @@ export const Plugin = {
             }).pipe(
               Effect.mapError(
                 (error) => new ToolFailure({ message: `Unable to move session to ${input.directory}`, error }),
+              ),
+            ),
+        })
+        draft.add({
+          name: "session_list",
+          description:
+            "List your own session tree: the top-level session and every subagent, teammate and workflow session under it.",
+          input: SessionListInput,
+          output: SessionListOutput,
+          options: { namespace: "supercode", codemode: true },
+          execute: (_input, context) =>
+            tree(context.sessionID).pipe(
+              Effect.map((found) => ({
+                output: {
+                  sessions: found.map((item) => ({
+                    id: item.id,
+                    parentID: item.parentID ?? null,
+                    title: item.title ?? "",
+                    agent: item.agent ?? null,
+                    outcome: item.outcome ?? null,
+                  })),
+                },
+              })),
+              Effect.mapError((error) => new ToolFailure({ message: "Unable to list sessions", error })),
+            ),
+        })
+        draft.add({
+          name: "session_read",
+          description: `Read the transcript of a session in your own session tree as text: user, assistant and system messages with tool names. Capped at the latest ${READ_LIMIT} characters.`,
+          input: SessionReadInput,
+          output: SessionReadOutput,
+          options: { namespace: "supercode", codemode: true },
+          execute: (input, context) =>
+            Effect.gen(function* () {
+              if (!(yield* tree(context.sessionID)).some((item) => item.id === input.sessionID))
+                return yield* new ToolFailure({ message: `Session ${input.sessionID} is not in your session tree` })
+              const msgs = yield* sessions.messages({ sessionID: input.sessionID, order: "desc", limit: READ_MESSAGES })
+              const full = msgs
+                .toReversed()
+                .flatMap((msg) => transcript(msg) ?? [])
+                .join("\n\n")
+              const truncated = full.length > READ_LIMIT || msgs.length === READ_MESSAGES
+              const text = full.length > READ_LIMIT ? full.slice(-READ_LIMIT) : full
+              return { output: { sessionID: input.sessionID, text, truncated } }
+            }).pipe(
+              Effect.mapError((error) =>
+                error instanceof ToolFailure
+                  ? error
+                  : new ToolFailure({ message: `Unable to read session ${input.sessionID}`, error }),
               ),
             ),
         })

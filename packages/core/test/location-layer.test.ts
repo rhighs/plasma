@@ -522,13 +522,14 @@ describe("LocationServiceMap", () => {
           expect(blockedTools.filter((name) => name !== "execute").sort()).toEqual([
             "edit",
             "glob",
-            "goal_evidence",
+            "goal",
             "grep",
             "message",
             "patch",
             "question",
             "read",
             "shell",
+            "shell_job",
             "skill",
             "subagent",
             "subagent_cancel",
@@ -536,6 +537,7 @@ describe("LocationServiceMap", () => {
             "team_spawn",
             "webfetch",
             "websearch",
+            "workflow",
             "write",
           ])
           const allowedState = yield* update(allowed.path, allowedID)
@@ -546,13 +548,14 @@ describe("LocationServiceMap", () => {
           expect(allowedTools.filter((name) => name !== "execute").sort()).toEqual([
             "edit",
             "glob",
-            "goal_evidence",
+            "goal",
             "grep",
             "message",
             "patch",
             "question",
             "read",
             "shell",
+            "shell_job",
             "skill",
             "subagent",
             "subagent_cancel",
@@ -560,6 +563,7 @@ describe("LocationServiceMap", () => {
             "team_spawn",
             "webfetch",
             "websearch",
+            "workflow",
             "write",
           ])
         }),

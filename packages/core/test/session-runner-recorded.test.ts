@@ -27,6 +27,7 @@ import { SessionTable } from "@supercode/core/session/sql"
 import { SessionStore } from "@supercode/core/session/store"
 import { Location } from "@supercode/core/location"
 import { InstructionBuiltIns } from "@supercode/core/instructions/builtins"
+import { SessionOrchestration } from "@supercode/core/session/orchestration"
 import { InstructionDiscovery } from "@supercode/core/instruction-discovery"
 import { Instructions } from "@supercode/core/instructions/index"
 import { SkillInstructions } from "@supercode/core/skill/instructions"
@@ -75,6 +76,7 @@ const models = Layer.mock(SessionRunnerModel.Service)({
     ),
 })
 const systemContext = Layer.mock(InstructionBuiltIns.Service, { load: () => Effect.succeed(Instructions.empty), session: () => Effect.succeed(Instructions.empty) })
+const orchestrationContext = Layer.mock(SessionOrchestration.Service, { load: () => Effect.succeed(Instructions.empty) })
 const instructionContext = Layer.mock(InstructionDiscovery.Service, {
   project: true,
   global: true,
@@ -99,6 +101,7 @@ const runnerLayer = (llmClient: Layer.Layer<LLMClientService>) =>
     LayerNodePlatform.llmClient.replace(llmClient),
     SessionRunnerModel.node.replace(models),
     InstructionBuiltIns.node.replace(systemContext),
+    SessionOrchestration.node.replace(orchestrationContext),
     InstructionDiscovery.node.replace(instructionContext),
     Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
     SkillInstructions.node.replace(skillInstructions),
@@ -156,6 +159,7 @@ const testLayer = (llmClient: Layer.Layer<LLMClientService>) =>
       Model.node.replace(promptModels),
       SessionRunnerModel.node.replace(models),
       InstructionBuiltIns.node.replace(systemContext),
+      SessionOrchestration.node.replace(orchestrationContext),
       InstructionDiscovery.node.replace(instructionContext),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SkillInstructions.node.replace(skillInstructions),

@@ -4,6 +4,7 @@ import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
 import type { SessionHooks } from "@supercode/plugin/effect/session"
 import type { ShellCreateBefore } from "@supercode/plugin/effect/shell"
+import { Shell as ShellSchema } from "@supercode/schema/shell"
 import type { Tool } from "@supercode/schema/tool"
 import { Deferred, Effect, Schema, Scope } from "effect"
 import { Config } from "../../config.js"
@@ -21,6 +22,7 @@ import { ShellSelect } from "../../shell/select.js"
 import { ShellResult } from "../../shell/result.js"
 
 export const name = "shell"
+export const jobName = "shell_job"
 export const DEFAULT_TIMEOUT_MS = 2 * 60 * 1_000
 
 const BACKGROUND_INSTRUCTION =
@@ -59,6 +61,22 @@ export const Input = Schema.Struct({
       "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion.",
   }),
 })
+
+export const JobInput = Schema.Struct({
+  action: Schema.Literals(["list", "status", "kill"]),
+  shellID: Schema.optionalKey(Schema.String).annotate({
+    description: "status/kill: the shell ID a shell call returned.",
+  }),
+})
+
+const JobOutput = Schema.Struct({ count: Schema.Number, status: Schema.optionalKey(Schema.String) })
+
+const JOB_TAIL = 4000
+
+const jobDescription = [
+  "Controls shell commands this session started.",
+  "list: running commands. status: a command's state, exit code and output tail. kill: stops a running command, such as a background dev server or a hung build.",
+].join("\n")
 
 const StructuredOutput = Schema.Struct({
   exit: Schema.optionalKey(Schema.Number),
@@ -187,6 +205,60 @@ export const Plugin = {
       },
       Effect.forkIn(scope, { startImmediately: true }),
     )
+
+    const owned = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, id: string | undefined) {
+      if (!id || !Schema.is(ShellSchema.ID)(id))
+        return yield* new ToolFailure({ message: "A valid shellID is required" })
+      const info = yield* shell
+        .get(id)
+        .pipe(Effect.mapError(() => new ToolFailure({ message: `Shell not found: ${id}` })))
+      if (info.metadata.sessionID !== sessionID)
+        return yield* new ToolFailure({ message: `Shell ${id} belongs to another session` })
+      return info
+    })
+
+    const line = (info: ShellSchema.Info) =>
+      `${info.id} [${info.status}]${info.exit !== undefined ? ` exit=${info.exit}` : ""} ${info.command}`
+
+    yield* ctx.tool
+      .transform((editor) =>
+        editor.add({
+          name: jobName,
+          options: { codemode: false, permission: name },
+          description: jobDescription,
+          input: JobInput,
+          output: JobOutput,
+          execute: (input, context) =>
+            Effect.gen(function* () {
+              if (input.action === "list") {
+                const running = (yield* shell.list()).filter((info) => info.metadata.sessionID === context.sessionID)
+                return {
+                  output: { count: running.length },
+                  content: running.length ? running.map(line).join("\n") : "No shell commands are running.",
+                }
+              }
+              const info = yield* owned(context.sessionID, input.shellID)
+              if (input.action === "kill") {
+                if (info.status !== "running")
+                  return { output: { count: 0, status: info.status }, content: `${line(info)}\nAlready finished.` }
+                yield* jobs.cancel(info.id)
+                yield* shell.remove(info.id).pipe(Effect.ignore)
+                return { output: { count: 1, status: "killed" }, content: `Killed ${info.id}: ${info.command}` }
+              }
+              const size = (yield* shell.output(info.id, { cursor: Number.MAX_SAFE_INTEGER })).size
+              const tail = yield* shell.output(info.id, { cursor: Math.max(0, size - JOB_TAIL), limit: JOB_TAIL })
+              return {
+                output: { count: 1, status: info.status },
+                content: [line(info), tail.output].filter(Boolean).join("\n"),
+              }
+            }).pipe(
+              Effect.mapError((err) =>
+                err instanceof ToolFailure ? err : new ToolFailure({ message: "Shell job control failed", error: err }),
+              ),
+            ),
+        }),
+      )
+      .pipe(Effect.orDie)
 
     yield* ctx.tool
       .transform((editor) =>

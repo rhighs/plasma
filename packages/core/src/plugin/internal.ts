@@ -83,6 +83,8 @@ import { ShellTool } from "../tool/plugin/shell.js"
 import { SkillTool } from "../tool/plugin/skill.js"
 import { SubagentTool } from "../tool/plugin/subagent.js"
 import { OrchestrationTools } from "../tool/plugin/orchestration.js"
+import { WorkflowTool } from "../tool/plugin/workflow.js"
+import { Workflow } from "../workflow.js"
 import { Team } from "../team.js"
 import { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
@@ -158,6 +160,7 @@ const services = [
   ToolOutput.Service,
   Watcher.Service,
   WellKnown.Service,
+  Workflow.Service,
   Worktree.Service,
   WorktreeStrategies.Service,
 ] as const
@@ -214,6 +217,7 @@ export const requirements = LayerNode.group([
   ToolOutput.node,
   Watcher.node,
   WellKnown.node,
+  Workflow.node,
   Worktree.node,
   WorktreeStrategies.node,
 ])
@@ -252,6 +256,7 @@ const pre = [
   SkillTool.Plugin,
   SubagentTool.Plugin,
   OrchestrationTools.Plugin,
+  WorkflowTool.Plugin,
   WebFetchTool.Plugin,
   WebSearchTool.Plugin,
   WriteTool.Plugin,

@@ -19,6 +19,7 @@ import { Tool } from "../tool.js"
 import { AgentNotFoundError } from "./error.js"
 import { SessionGoal } from "./goal.js"
 import { SessionHistory } from "./history.js"
+import { SessionOrchestration } from "./orchestration.js"
 import { SessionProviderContext } from "./provider-context.js"
 import { InstructionEntry } from "./instruction-entry.js"
 import { SessionMessage } from "./message.js"
@@ -89,6 +90,7 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const mcpInstructions = yield* McpInstructions.Service
     const mcpTools = yield* McpTool.Service
+    const orchestration = yield* SessionOrchestration.Service
     const models = yield* SessionRunnerModel.Service
     const request = yield* SessionModelRequest.Service
     const referenceInstructions = yield* ReferenceInstructions.Service
@@ -160,6 +162,7 @@ const layer = Layer.effect(
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(permissions),
           entries: entries.load(sessionID),
+          orchestration: orchestration.load(sessionID),
         },
         { concurrency: "unbounded" },
       )
@@ -175,6 +178,7 @@ const layer = Layer.effect(
           loaded.mcp,
           loaded.entries,
           loaded.sessionBlock,
+          loaded.orchestration,
           SessionGoal.instructions(session),
         ]),
         tools: loaded.tools,
@@ -222,6 +226,7 @@ export const node = makeLocationNode({
     ReferenceInstructions.node,
     SessionRunnerModel.node,
     SessionModelRequest.node,
+    SessionOrchestration.node,
     SessionStore.node,
     SkillInstructions.node,
     Tool.node,

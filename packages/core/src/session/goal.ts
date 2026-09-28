@@ -46,7 +46,7 @@ function render(goal: Goal) {
       ? ["Acceptance criteria:", ...goal.acceptance.map((criterion) => `- ${criterion}`)]
       : []),
     goal.acceptance?.length
-      ? "When you believe the goal is achieved, verify it against every acceptance criterion, record what you found with the goal_evidence tool, and report the evidence."
+      ? "When you believe the goal is achieved, verify it against every acceptance criterion, record what you found with the goal tool's evidence action, and report the evidence."
       : "When you believe the goal is achieved, verify it and report the evidence.",
     `Only the user can mark the goal complete, so do not claim it early. If you are asked to continue automatically, end your reply with a line containing only ${COMPLETE} once the goal is achieved.`,
   ].join("\n")

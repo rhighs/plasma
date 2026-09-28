@@ -1571,6 +1571,52 @@ describe("ShellTool", () => {
     ),
   )
 
+  it.live("lists, inspects and kills a background command with shell_job", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            const bus = yield* Bus.Service
+            const shell = yield* Shell.Service
+            const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+              Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+              Stream.runHead,
+              Effect.forkScoped({ startImmediately: true }),
+            )
+            const started = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-job"))
+            const shellID = started.metadata?.shellID as string
+            const job = (input: typeof ShellTool.JobInput.Type, id: string) =>
+              executeTool(registry, {
+                sessionID,
+                ...toolIdentity,
+                call: { type: "tool-call", id, name: ShellTool.jobName, input },
+              })
+
+            expect((yield* job({ action: "list" }, "call-job-list")).content).toEqual([
+              { type: "text", text: `${shellID} [running] ${idleCommand}` },
+            ])
+            expect(yield* job({ action: "status", shellID }, "call-job-status")).toMatchObject({
+              status: "completed",
+              output: { count: 1, status: "running" },
+            })
+            expect(yield* job({ action: "kill", shellID }, "call-job-kill")).toMatchObject({
+              status: "completed",
+              output: { count: 1, status: "killed" },
+            })
+            expect(Exit.isFailure(yield* Effect.exit(shell.get(ID.make(shellID))))).toBe(true)
+            expect((yield* Fiber.join(admitted)).valueOrUndefined?.data.item.payload).toMatchObject({
+              metadata: { source: "shell", shellID, state: "cancelled" },
+            })
+            expect((yield* job({ action: "kill", shellID: "sh_missing" }, "call-job-missing")).status).toBe("error")
+          }),
+        )
+      },
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
+    ),
+  )
+
   it.live("persists a silent command that finishes before backgrounding", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

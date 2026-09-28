@@ -1,7 +1,6 @@
 export * as Workflow from "./workflow.js"
 
 import { AsyncLocalStorage } from "node:async_hooks"
-import path from "node:path"
 import { fromMetadata } from "@supercode/schema/session-goal"
 import { Workflow } from "@supercode/schema/workflow"
 import { makeGlobalNode, Node } from "@supercode/util/effect/app-node"
@@ -211,19 +210,11 @@ const layer = Layer.effect(
       return row
     })
 
-    const roots = Effect.fnUntraced(function* (session: SessionSchema.Info) {
-      const directory = session.location.directory
-      const depth = session.subpath ? session.subpath.split("/").filter(Boolean).length : 0
-      const root = depth ? path.resolve(directory, ...Array(depth).fill("..")) : directory
-      return {
-        global: global.config,
-        project: root === directory ? [directory] : [root, directory],
-      } satisfies WorkflowLoader.Roots
-    })
+    const roots = (session: SessionSchema.Info) => WorkflowLoader.roots(session, global.config)
 
     const definitions: Interface["definitions"] = Effect.fn("Workflow.definitions")(function* (sessionID) {
       const session = yield* sessions.get(sessionID)
-      return WorkflowLoader.list(yield* roots(session))
+      return WorkflowLoader.list(roots(session))
     })
 
     const settings = Effect.fnUntraced(function* (session: SessionSchema.Info) {
@@ -702,7 +693,7 @@ const layer = Layer.effect(
     // Starts a driver for a run whose row is already `running`. The run stays owned by this process until it settles.
     const launch = Effect.fnUntraced(function* (run: Run) {
       const session = yield* sessions.get(run.sessionID).pipe(Effect.mapError(() => new StartError({ message: "The run's session no longer exists" })))
-      const found = WorkflowLoader.list(yield* roots(session)).find((item) => item.name === run.workflow)
+      const found = WorkflowLoader.list(roots(session)).find((item) => item.name === run.workflow)
       if (!found) return yield* new StartError({ message: `Workflow "${run.workflow}" is no longer defined` })
       const definition = yield* Effect.tryPromise({
         try: () => WorkflowLoader.load(found),
@@ -742,7 +733,7 @@ const layer = Layer.effect(
         return yield* new StartError({
           message: `Workflow ${holder.workflow} is ${holder.status} in this session (${holder.id}). ${holder.status === "paused" ? "Resume" : "Pause"} or cancel it first.`,
         })
-      const found = WorkflowLoader.list(yield* roots(session)).find((item) => item.name === input.workflow)
+      const found = WorkflowLoader.list(roots(session)).find((item) => item.name === input.workflow)
       if (!found) return yield* new StartError({ message: `Unknown workflow: ${input.workflow}` })
       const gate = yield* hooks.forSession(input.sessionID, {
         event: "WorkflowStart",

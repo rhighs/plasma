@@ -120,6 +120,7 @@ export const Plugin = define({
           { action: "question", resource: "*", effect: "deny" },
           { action: "subagent", resource: "*", effect: "deny" },
           { action: "team", resource: "*", effect: "deny" },
+          { action: "workflow", resource: "*", effect: "deny" },
         )
       })
 

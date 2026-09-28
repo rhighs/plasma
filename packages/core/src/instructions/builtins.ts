@@ -5,6 +5,7 @@ import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import type { Session } from "@supercode/schema/session"
 import { Global } from "@supercode/util/global"
 import { Location } from "../location.js"
+import { Vcs } from "../vcs.js"
 import { Instructions } from "./index.js"
 
 export interface Interface {
@@ -19,6 +20,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const global = yield* Global.Service
     const location = yield* Location.Service
+    const vcs = yield* Vcs.Service
     return Service.of({
       load: () =>
         Effect.succeed(
@@ -26,17 +28,22 @@ const layer = Layer.effect(
             Instructions.make({
               key: Instructions.Key.make("core/environment"),
               codec: Schema.toCodecJson(Schema.String),
-              read: Effect.sync(() =>
-                [
-                  "<env>",
-                  `  Working directory: ${location.directory}`,
-                  `  Workspace root folder: ${location.project.directory}`,
-                  `  Is directory a git repo: ${location.vcs?.type === "git" ? "yes" : "no"}`,
-                  `  Platform: ${process.platform}`,
-                  `  Prefer ${global.tmp} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`,
-                  "</env>",
-                ].join("\n"),
-              ),
+              read: vcs
+                .info()
+                .pipe(
+                  Effect.map((info) =>
+                    [
+                      "<env>",
+                      `  Working directory: ${location.directory}`,
+                      `  Workspace root folder: ${location.project.directory}`,
+                      `  Is directory a git repo: ${location.vcs?.type === "git" ? "yes" : "no"}`,
+                      ...(info.branch.current ? [`  Git branch: ${info.branch.current}`] : []),
+                      `  Platform: ${process.platform}`,
+                      `  Prefer ${global.tmp} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`,
+                      "</env>",
+                    ].join("\n"),
+                  ),
+                ),
               render: {
                 initial: (environment) =>
                   ["Here is some useful information about the environment you are running in:", environment].join("\n"),
@@ -73,4 +80,4 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Global.node, Location.node] })
+export const node = makeLocationNode({ service: Service, layer, deps: [Global.node, Location.node, Vcs.node] })

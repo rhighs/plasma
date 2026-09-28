@@ -16,6 +16,14 @@ export interface Roots {
   readonly project: readonly string[]
 }
 
+/** A Session's roots: its directory, and the directory it was opened above when it has a subpath. */
+export function roots(session: { readonly location: { readonly directory: string }; readonly subpath?: string }, global: string): Roots {
+  const dir = session.location.directory
+  const depth = session.subpath ? session.subpath.split("/").filter(Boolean).length : 0
+  const root = depth ? path.resolve(dir, ...Array<string>(depth).fill("..")) : dir
+  return { global, project: root === dir ? [dir] : [root, dir] }
+}
+
 function scan(directory: string, source: Workflow.Source) {
   const dir = path.join(directory, "workflows")
   if (!existsSync(dir)) return []

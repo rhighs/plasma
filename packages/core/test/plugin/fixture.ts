@@ -2,6 +2,7 @@ import { Mailbox } from "@supercode/core/mailbox"
 import { Task } from "@supercode/core/task"
 import { TaskRunner } from "@supercode/core/task/runner"
 import { Team } from "@supercode/core/team"
+import { Workflow } from "@supercode/core/workflow"
 import { Agent } from "@supercode/core/agent"
 import { AISDK } from "@supercode/core/aisdk"
 import { Command } from "@supercode/core/command"
@@ -109,6 +110,7 @@ export const PluginTestLayer = AppNodeBuilder.build(
     TaskRunner.node,
     Mailbox.node,
     Team.node,
+    Workflow.node,
   ]),
   [
     Location.node.replace(tempLocationLayer),
