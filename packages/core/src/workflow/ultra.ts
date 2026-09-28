@@ -124,7 +124,7 @@ export const Ultra: Loaded = {
     const planned = await ctx.task({
       id: "plan",
       title: "Plan",
-      agent: "plan",
+      agent: "planner",
       model: "strong",
       json: true,
       prompt: [

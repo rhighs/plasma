@@ -71,6 +71,7 @@ export function goalMetadata(metadata: SessionMetadata | undefined, goal: Sessio
       text: goal.text,
       status: goal.status,
       ...(goal.acceptance ? { acceptance: [...goal.acceptance] } : {}),
+      ...(goal.evidence ? { evidence: { ...goal.evidence } } : {}),
     },
   }
 }

@@ -2360,8 +2360,8 @@ export interface ConfigApi<E = never> {
   readonly update: ConfigUpdateOperation<E>
 }
 
-export type ServerOrchestrationTaskListInput = { readonly sessionID: Session.ID }
-export type ServerOrchestrationTaskListOutput = ReadonlyArray<{
+export type TaskListInput = { readonly sessionID: Session.ID }
+export type TaskListOutput = ReadonlyArray<{
   readonly id: string & Brand.Brand<"Task.ID">
   readonly title: string
   readonly description?: string | undefined
@@ -2402,12 +2402,10 @@ export type ServerOrchestrationTaskListOutput = ReadonlyArray<{
     readonly completed?: number | undefined
   }
 }>
-export type ServerOrchestrationTaskListOperation<E = never> = (
-  input: ServerOrchestrationTaskListInput,
-) => Effect.Effect<ServerOrchestrationTaskListOutput, E>
+export type TaskListOperation<E = never> = (input: TaskListInput) => Effect.Effect<TaskListOutput, E>
 
-export type ServerOrchestrationTaskGetInput = { readonly taskID: string & Brand.Brand<"Task.ID"> }
-export type ServerOrchestrationTaskGetOutput = {
+export type TaskGetInput = { readonly taskID: string & Brand.Brand<"Task.ID"> }
+export type TaskGetOutput = {
   readonly id: string & Brand.Brand<"Task.ID">
   readonly title: string
   readonly description?: string | undefined
@@ -2448,12 +2446,10 @@ export type ServerOrchestrationTaskGetOutput = {
     readonly completed?: number | undefined
   }
 }
-export type ServerOrchestrationTaskGetOperation<E = never> = (
-  input: ServerOrchestrationTaskGetInput,
-) => Effect.Effect<ServerOrchestrationTaskGetOutput, E>
+export type TaskGetOperation<E = never> = (input: TaskGetInput) => Effect.Effect<TaskGetOutput, E>
 
-export type ServerOrchestrationTaskCancelInput = { readonly taskID: string & Brand.Brand<"Task.ID"> }
-export type ServerOrchestrationTaskCancelOutput = {
+export type TaskCancelInput = { readonly taskID: string & Brand.Brand<"Task.ID"> }
+export type TaskCancelOutput = {
   readonly id: string & Brand.Brand<"Task.ID">
   readonly title: string
   readonly description?: string | undefined
@@ -2494,15 +2490,16 @@ export type ServerOrchestrationTaskCancelOutput = {
     readonly completed?: number | undefined
   }
 }
-export type ServerOrchestrationTaskCancelOperation<E = never> = (
-  input: ServerOrchestrationTaskCancelInput,
-) => Effect.Effect<ServerOrchestrationTaskCancelOutput, E>
+export type TaskCancelOperation<E = never> = (input: TaskCancelInput) => Effect.Effect<TaskCancelOutput, E>
 
-export type ServerOrchestrationMailboxListInput = {
-  readonly sessionID: Session.ID
-  readonly unread?: "true" | "false" | undefined
+export interface TaskApi<E = never> {
+  readonly list: TaskListOperation<E>
+  readonly get: TaskGetOperation<E>
+  readonly cancel: TaskCancelOperation<E>
 }
-export type ServerOrchestrationMailboxListOutput = ReadonlyArray<{
+
+export type MailboxListInput = { readonly sessionID: Session.ID; readonly unread?: "true" | "false" | undefined }
+export type MailboxListOutput = ReadonlyArray<{
   readonly id: string & Brand.Brand<"Mailbox.ID">
   readonly from: string
   readonly to: Session.ID
@@ -2513,17 +2510,15 @@ export type ServerOrchestrationMailboxListOutput = ReadonlyArray<{
   readonly taskID?: string | undefined
   readonly time: { readonly created: number; readonly read?: number | undefined }
 }>
-export type ServerOrchestrationMailboxListOperation<E = never> = (
-  input: ServerOrchestrationMailboxListInput,
-) => Effect.Effect<ServerOrchestrationMailboxListOutput, E>
+export type MailboxListOperation<E = never> = (input: MailboxListInput) => Effect.Effect<MailboxListOutput, E>
 
-export type ServerOrchestrationMailboxSendInput = {
+export type MailboxSendInput = {
   readonly sessionID: Session.ID
   readonly text: string
   readonly kind?: "message" | "request" | "result" | "event" | undefined
   readonly replyTo?: (string & Brand.Brand<"Mailbox.ID">) | undefined
 }
-export type ServerOrchestrationMailboxSendOutput = {
+export type MailboxSendOutput = {
   readonly id: string & Brand.Brand<"Mailbox.ID">
   readonly from: string
   readonly to: Session.ID
@@ -2534,23 +2529,26 @@ export type ServerOrchestrationMailboxSendOutput = {
   readonly taskID?: string | undefined
   readonly time: { readonly created: number; readonly read?: number | undefined }
 }
-export type ServerOrchestrationMailboxSendOperation<E = never> = (
-  input: ServerOrchestrationMailboxSendInput,
-) => Effect.Effect<ServerOrchestrationMailboxSendOutput, E>
+export type MailboxSendOperation<E = never> = (input: MailboxSendInput) => Effect.Effect<MailboxSendOutput, E>
 
-export type ServerOrchestrationWorkflowDefinitionListInput = { readonly sessionID: Session.ID }
-export type ServerOrchestrationWorkflowDefinitionListOutput = ReadonlyArray<{
+export interface MailboxApi<E = never> {
+  readonly list: MailboxListOperation<E>
+  readonly send: MailboxSendOperation<E>
+}
+
+export type WorkflowDefinitionListInput = { readonly sessionID: Session.ID }
+export type WorkflowDefinitionListOutput = ReadonlyArray<{
   readonly name: string
   readonly description?: string | undefined
   readonly source: "builtin" | "project" | "global"
   readonly path?: string | undefined
 }>
-export type ServerOrchestrationWorkflowDefinitionListOperation<E = never> = (
-  input: ServerOrchestrationWorkflowDefinitionListInput,
-) => Effect.Effect<ServerOrchestrationWorkflowDefinitionListOutput, E>
+export type WorkflowDefinitionListOperation<E = never> = (
+  input: WorkflowDefinitionListInput,
+) => Effect.Effect<WorkflowDefinitionListOutput, E>
 
-export type ServerOrchestrationWorkflowListInput = { readonly sessionID: Session.ID }
-export type ServerOrchestrationWorkflowListOutput = ReadonlyArray<{
+export type WorkflowListInput = { readonly sessionID: Session.ID }
+export type WorkflowListOutput = ReadonlyArray<{
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
@@ -2563,16 +2561,14 @@ export type ServerOrchestrationWorkflowListOutput = ReadonlyArray<{
   readonly error?: string | undefined
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }>
-export type ServerOrchestrationWorkflowListOperation<E = never> = (
-  input: ServerOrchestrationWorkflowListInput,
-) => Effect.Effect<ServerOrchestrationWorkflowListOutput, E>
+export type WorkflowListOperation<E = never> = (input: WorkflowListInput) => Effect.Effect<WorkflowListOutput, E>
 
-export type ServerOrchestrationWorkflowStartInput = {
+export type WorkflowStartInput = {
   readonly sessionID: Session.ID
   readonly workflow: string
   readonly input?: string | undefined
 }
-export type ServerOrchestrationWorkflowStartOutput = {
+export type WorkflowStartOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
@@ -2585,12 +2581,10 @@ export type ServerOrchestrationWorkflowStartOutput = {
   readonly error?: string | undefined
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }
-export type ServerOrchestrationWorkflowStartOperation<E = never> = (
-  input: ServerOrchestrationWorkflowStartInput,
-) => Effect.Effect<ServerOrchestrationWorkflowStartOutput, E>
+export type WorkflowStartOperation<E = never> = (input: WorkflowStartInput) => Effect.Effect<WorkflowStartOutput, E>
 
-export type ServerOrchestrationWorkflowInterruptInput = { readonly sessionID: Session.ID }
-export type ServerOrchestrationWorkflowInterruptOutput = ReadonlyArray<{
+export type WorkflowInterruptInput = { readonly sessionID: Session.ID }
+export type WorkflowInterruptOutput = ReadonlyArray<{
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
@@ -2603,12 +2597,12 @@ export type ServerOrchestrationWorkflowInterruptOutput = ReadonlyArray<{
   readonly error?: string | undefined
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }>
-export type ServerOrchestrationWorkflowInterruptOperation<E = never> = (
-  input: ServerOrchestrationWorkflowInterruptInput,
-) => Effect.Effect<ServerOrchestrationWorkflowInterruptOutput, E>
+export type WorkflowInterruptOperation<E = never> = (
+  input: WorkflowInterruptInput,
+) => Effect.Effect<WorkflowInterruptOutput, E>
 
-export type ServerOrchestrationWorkflowGetInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
-export type ServerOrchestrationWorkflowGetOutput = {
+export type WorkflowGetInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
+export type WorkflowGetOutput = {
   readonly run: {
     readonly id: string & Brand.Brand<"Workflow.RunID">
     readonly sessionID: Session.ID
@@ -2642,12 +2636,10 @@ export type ServerOrchestrationWorkflowGetOutput = {
     }
   }>
 }
-export type ServerOrchestrationWorkflowGetOperation<E = never> = (
-  input: ServerOrchestrationWorkflowGetInput,
-) => Effect.Effect<ServerOrchestrationWorkflowGetOutput, E>
+export type WorkflowGetOperation<E = never> = (input: WorkflowGetInput) => Effect.Effect<WorkflowGetOutput, E>
 
-export type ServerOrchestrationWorkflowPauseInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
-export type ServerOrchestrationWorkflowPauseOutput = {
+export type WorkflowPauseInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
+export type WorkflowPauseOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
@@ -2660,12 +2652,10 @@ export type ServerOrchestrationWorkflowPauseOutput = {
   readonly error?: string | undefined
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }
-export type ServerOrchestrationWorkflowPauseOperation<E = never> = (
-  input: ServerOrchestrationWorkflowPauseInput,
-) => Effect.Effect<ServerOrchestrationWorkflowPauseOutput, E>
+export type WorkflowPauseOperation<E = never> = (input: WorkflowPauseInput) => Effect.Effect<WorkflowPauseOutput, E>
 
-export type ServerOrchestrationWorkflowResumeInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
-export type ServerOrchestrationWorkflowResumeOutput = {
+export type WorkflowResumeInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
+export type WorkflowResumeOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
@@ -2678,12 +2668,10 @@ export type ServerOrchestrationWorkflowResumeOutput = {
   readonly error?: string | undefined
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }
-export type ServerOrchestrationWorkflowResumeOperation<E = never> = (
-  input: ServerOrchestrationWorkflowResumeInput,
-) => Effect.Effect<ServerOrchestrationWorkflowResumeOutput, E>
+export type WorkflowResumeOperation<E = never> = (input: WorkflowResumeInput) => Effect.Effect<WorkflowResumeOutput, E>
 
-export type ServerOrchestrationWorkflowRetryInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
-export type ServerOrchestrationWorkflowRetryOutput = {
+export type WorkflowRetryInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
+export type WorkflowRetryOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
@@ -2696,12 +2684,10 @@ export type ServerOrchestrationWorkflowRetryOutput = {
   readonly error?: string | undefined
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }
-export type ServerOrchestrationWorkflowRetryOperation<E = never> = (
-  input: ServerOrchestrationWorkflowRetryInput,
-) => Effect.Effect<ServerOrchestrationWorkflowRetryOutput, E>
+export type WorkflowRetryOperation<E = never> = (input: WorkflowRetryInput) => Effect.Effect<WorkflowRetryOutput, E>
 
-export type ServerOrchestrationWorkflowCancelInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
-export type ServerOrchestrationWorkflowCancelOutput = {
+export type WorkflowCancelInput = { readonly runID: string & Brand.Brand<"Workflow.RunID"> }
+export type WorkflowCancelOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
@@ -2714,44 +2700,32 @@ export type ServerOrchestrationWorkflowCancelOutput = {
   readonly error?: string | undefined
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }
-export type ServerOrchestrationWorkflowCancelOperation<E = never> = (
-  input: ServerOrchestrationWorkflowCancelInput,
-) => Effect.Effect<ServerOrchestrationWorkflowCancelOutput, E>
+export type WorkflowCancelOperation<E = never> = (input: WorkflowCancelInput) => Effect.Effect<WorkflowCancelOutput, E>
 
-export type ServerOrchestrationTeamGetInput = { readonly sessionID: Session.ID }
-export type ServerOrchestrationTeamGetOutput = {
+export interface WorkflowApi<E = never> {
+  readonly definition: { readonly list: WorkflowDefinitionListOperation<E> }
+  readonly list: WorkflowListOperation<E>
+  readonly start: WorkflowStartOperation<E>
+  readonly interrupt: WorkflowInterruptOperation<E>
+  readonly get: WorkflowGetOperation<E>
+  readonly pause: WorkflowPauseOperation<E>
+  readonly resume: WorkflowResumeOperation<E>
+  readonly retry: WorkflowRetryOperation<E>
+  readonly cancel: WorkflowCancelOperation<E>
+}
+
+export type TeamGetInput = { readonly sessionID: Session.ID }
+export type TeamGetOutput = {
   readonly id: string & Brand.Brand<"Team.ID">
   readonly name: string
   readonly leadSessionID: Session.ID
   readonly members: ReadonlyArray<{ readonly name: string; readonly sessionID: Session.ID; readonly agent: string }>
   readonly time: { readonly created: number; readonly updated: number }
 } | null
-export type ServerOrchestrationTeamGetOperation<E = never> = (
-  input: ServerOrchestrationTeamGetInput,
-) => Effect.Effect<ServerOrchestrationTeamGetOutput, E>
+export type TeamGetOperation<E = never> = (input: TeamGetInput) => Effect.Effect<TeamGetOutput, E>
 
-export interface ServerOrchestrationApi<E = never> {
-  readonly task: {
-    readonly list: ServerOrchestrationTaskListOperation<E>
-    readonly get: ServerOrchestrationTaskGetOperation<E>
-    readonly cancel: ServerOrchestrationTaskCancelOperation<E>
-  }
-  readonly mailbox: {
-    readonly list: ServerOrchestrationMailboxListOperation<E>
-    readonly send: ServerOrchestrationMailboxSendOperation<E>
-  }
-  readonly workflow: {
-    readonly definition: { readonly list: ServerOrchestrationWorkflowDefinitionListOperation<E> }
-    readonly list: ServerOrchestrationWorkflowListOperation<E>
-    readonly start: ServerOrchestrationWorkflowStartOperation<E>
-    readonly interrupt: ServerOrchestrationWorkflowInterruptOperation<E>
-    readonly get: ServerOrchestrationWorkflowGetOperation<E>
-    readonly pause: ServerOrchestrationWorkflowPauseOperation<E>
-    readonly resume: ServerOrchestrationWorkflowResumeOperation<E>
-    readonly retry: ServerOrchestrationWorkflowRetryOperation<E>
-    readonly cancel: ServerOrchestrationWorkflowCancelOperation<E>
-  }
-  readonly team: { readonly get: ServerOrchestrationTeamGetOperation<E> }
+export interface TeamApi<E = never> {
+  readonly get: TeamGetOperation<E>
 }
 
 export interface AppApi<E = never> {
@@ -2785,5 +2759,8 @@ export interface AppApi<E = never> {
   readonly migration: MigrationApi<E>
   readonly websearch: WebsearchApi<E>
   readonly config: ConfigApi<E>
-  readonly "server.orchestration": ServerOrchestrationApi<E>
+  readonly task: TaskApi<E>
+  readonly mailbox: MailboxApi<E>
+  readonly workflow: WorkflowApi<E>
+  readonly team: TeamApi<E>
 }

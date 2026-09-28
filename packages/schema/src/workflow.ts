@@ -44,16 +44,16 @@ export const Step = Schema.Struct({
   kind: StepKind,
   title: Schema.String,
   state: StepState,
-  attempt: Schema.Number,
+  attempt: Schema.Finite,
   input: optional(Schema.Unknown),
   result: optional(Schema.Unknown),
   error: optional(Schema.String),
   taskID: optional(Schema.String),
   time: Schema.Struct({
-    created: Schema.Number,
-    updated: Schema.Number,
-    started: optional(Schema.Number),
-    completed: optional(Schema.Number),
+    created: Schema.Finite,
+    updated: Schema.Finite,
+    started: optional(Schema.Finite),
+    completed: optional(Schema.Finite),
   }),
 }).annotate({ identifier: "Workflow.Step" })
 export interface Step extends Schema.Schema.Type<typeof Step> {}
@@ -71,9 +71,9 @@ export const Run = Schema.Struct({
   result: optional(Schema.Unknown),
   error: optional(Schema.String),
   time: Schema.Struct({
-    created: Schema.Number,
-    updated: Schema.Number,
-    completed: optional(Schema.Number),
+    created: Schema.Finite,
+    updated: Schema.Finite,
+    completed: optional(Schema.Finite),
   }),
 }).annotate({ identifier: "Workflow.Run" })
 export interface Run extends Schema.Schema.Type<typeof Run> {}

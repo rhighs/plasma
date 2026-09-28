@@ -43,3 +43,11 @@ test("goal metadata keeps the session's other metadata", () => {
   expect(metadata).toEqual({ theme: "dark", goal: { ...active, acceptance: ["tests pass"] } })
   expect(goalMetadata(metadata, undefined)).toEqual({ theme: "dark" })
 })
+
+test("goal changes keep recorded evidence", () => {
+  const evidence = { "tests pass": { status: "met" as const, evidence: "bun test: 12 pass", time: 1 } }
+  const withEvidence = { ...active, acceptance: ["tests pass"], evidence }
+  const change = goalChange("pause", withEvidence)
+  if (change.type !== "update") throw new Error("expected an update")
+  expect(goalMetadata({}, change.goal)).toEqual({ goal: { ...withEvidence, status: "paused" } })
+})

@@ -28,8 +28,8 @@ export const Info = Schema.Struct({
   replyTo: optional(ID),
   taskID: optional(Schema.String),
   time: Schema.Struct({
-    created: Schema.Number,
-    read: optional(Schema.Number),
+    created: Schema.Finite,
+    read: optional(Schema.Finite),
   }),
 }).annotate({ identifier: "Mailbox.Info" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}
@@ -44,6 +44,6 @@ export const SendInput = Schema.Struct({
 export interface SendInput extends Schema.Schema.Type<typeof SendInput> {}
 
 const Sent = ephemeral({ type: "mailbox.sent", schema: { message: Info } })
-const Read = ephemeral({ type: "mailbox.read", schema: { id: ID, to: SessionID, read: Schema.Number } })
+const Read = ephemeral({ type: "mailbox.read", schema: { id: ID, to: SessionID, read: Schema.Finite } })
 
 export const Event = { Sent, Read, Definitions: inventory(Sent, Read) }

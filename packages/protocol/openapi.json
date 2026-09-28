@@ -12734,7 +12734,7 @@
     },
     "/api/session/{sessionID}/task": {
       "get": {
-        "tags": ["orchestration"],
+        "tags": ["task"],
         "operationId": "task.list",
         "parameters": [
           {
@@ -12806,7 +12806,7 @@
     },
     "/api/task/{taskID}": {
       "get": {
-        "tags": ["orchestration"],
+        "tags": ["task"],
         "operationId": "task.get",
         "parameters": [
           {
@@ -12868,7 +12868,7 @@
     },
     "/api/task/{taskID}/cancel": {
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["task"],
         "operationId": "task.cancel",
         "parameters": [
           {
@@ -12930,7 +12930,7 @@
     },
     "/api/session/{sessionID}/mailbox": {
       "get": {
-        "tags": ["orchestration"],
+        "tags": ["mailbox"],
         "operationId": "mailbox.list",
         "parameters": [
           {
@@ -13016,7 +13016,7 @@
         "summary": "List messages"
       },
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["mailbox"],
         "operationId": "mailbox.send",
         "parameters": [
           {
@@ -13117,7 +13117,7 @@
     },
     "/api/session/{sessionID}/workflow/definition": {
       "get": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.definition.list",
         "parameters": [
           {
@@ -13189,7 +13189,7 @@
     },
     "/api/session/{sessionID}/workflow": {
       "get": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.list",
         "parameters": [
           {
@@ -13259,7 +13259,7 @@
         "summary": "List workflow runs"
       },
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.start",
         "parameters": [
           {
@@ -13355,7 +13355,7 @@
     },
     "/api/session/{sessionID}/workflow/interrupt": {
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.interrupt",
         "parameters": [
           {
@@ -13417,7 +13417,7 @@
     },
     "/api/workflow/{runID}": {
       "get": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.get",
         "parameters": [
           {
@@ -13479,7 +13479,7 @@
     },
     "/api/workflow/{runID}/pause": {
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.pause",
         "parameters": [
           {
@@ -13558,7 +13558,7 @@
     },
     "/api/workflow/{runID}/resume": {
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.resume",
         "parameters": [
           {
@@ -13637,7 +13637,7 @@
     },
     "/api/workflow/{runID}/retry": {
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.retry",
         "parameters": [
           {
@@ -13716,7 +13716,7 @@
     },
     "/api/workflow/{runID}/cancel": {
       "post": {
-        "tags": ["orchestration"],
+        "tags": ["workflow"],
         "operationId": "workflow.cancel",
         "parameters": [
           {
@@ -13795,7 +13795,7 @@
     },
     "/api/session/{sessionID}/team": {
       "get": {
-        "tags": ["orchestration"],
+        "tags": ["team"],
         "operationId": "team.get",
         "parameters": [
           {
@@ -14282,22 +14282,6 @@
             }
           }
         },
-        "required": [
-          "WorkflowStart",
-          "WorkflowStop",
-          "TaskCreated",
-          "TaskStarted",
-          "TaskCompleted",
-          "TaskFailed",
-          "BeforeTool",
-          "AfterTool",
-          "ToolFailed",
-          "BeforeModel",
-          "AfterModel",
-          "BeforeCompact",
-          "AfterCompact",
-          "AgentIdle"
-        ],
         "additionalProperties": false
       },
       "Config.Hooks.Handler": {
@@ -16733,26 +16717,10 @@
             "type": "object",
             "properties": {
               "created": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "read": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               }
             },
             "required": ["created"],
@@ -20587,48 +20555,16 @@
             "type": "object",
             "properties": {
               "created": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "updated": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "started": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "completed": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               }
             },
             "required": ["created", "updated"],
@@ -20711,26 +20647,10 @@
             "type": "object",
             "properties": {
               "created": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "updated": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               }
             },
             "required": ["created", "updated"],
@@ -21082,37 +21002,13 @@
             "type": "object",
             "properties": {
               "created": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "updated": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "completed": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               }
             },
             "required": ["created", "updated"],
@@ -21147,15 +21043,7 @@
             "enum": ["pending", "running", "waiting", "completed", "failed", "cancelled", "interrupted"]
           },
           "attempt": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "input": {},
           "result": {},
@@ -21169,48 +21057,16 @@
             "type": "object",
             "properties": {
               "created": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "updated": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "started": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               "completed": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               }
             },
             "required": ["created", "updated"],
@@ -21455,8 +21311,20 @@
       "description": "Location-scoped configuration routes."
     },
     {
-      "name": "orchestration",
-      "description": "Tasks, workflows, mailboxes and teams."
+      "name": "task",
+      "description": "Tasks subagents, workflows and teammates run as."
+    },
+    {
+      "name": "mailbox",
+      "description": "Durable messages between sessions."
+    },
+    {
+      "name": "workflow",
+      "description": "Code-first workflow runs."
+    },
+    {
+      "name": "team",
+      "description": "Lead sessions and their named teammates."
     }
   ]
 }

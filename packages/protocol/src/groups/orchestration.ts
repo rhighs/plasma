@@ -25,7 +25,7 @@ const docs = (identifier: string, summary: string, description: string) =>
 const RunParams = { runID: Workflow.RunID }
 const RunErrors = [WorkflowRunNotFoundError, ConflictError, InvalidRequestError]
 
-export const OrchestrationGroup = HttpApiGroup.make("server.orchestration")
+export const TaskGroup = HttpApiGroup.make("server.task")
   .add(
     HttpApiEndpoint.get("task.list", "/api/session/:sessionID/task", {
       params: { sessionID: Session.ID },
@@ -47,6 +47,9 @@ export const OrchestrationGroup = HttpApiGroup.make("server.orchestration")
       error: TaskNotFoundError,
     }).annotateMerge(docs("task.cancel", "Cancel task", "Stop a task's session and mark the task cancelled.")),
   )
+  .annotateMerge(OpenApi.annotations({ title: "task", description: "Tasks subagents, workflows and teammates run as." }))
+
+export const MailboxGroup = HttpApiGroup.make("server.mailbox")
   .add(
     HttpApiEndpoint.get("mailbox.list", "/api/session/:sessionID/mailbox", {
       params: { sessionID: Session.ID },
@@ -67,6 +70,9 @@ export const OrchestrationGroup = HttpApiGroup.make("server.orchestration")
       error: SessionNotFoundError,
     }).annotateMerge(docs("mailbox.send", "Send message", "Send a durable message to a session from the user.")),
   )
+  .annotateMerge(OpenApi.annotations({ title: "mailbox", description: "Durable messages between sessions." }))
+
+export const WorkflowGroup = HttpApiGroup.make("server.workflow")
   .add(
     HttpApiEndpoint.get("workflow.definition.list", "/api/session/:sessionID/workflow/definition", {
       params: { sessionID: Session.ID },
@@ -134,6 +140,9 @@ export const OrchestrationGroup = HttpApiGroup.make("server.orchestration")
       error: RunErrors,
     }).annotateMerge(docs("workflow.cancel", "Cancel workflow", "Cancel a run for good.")),
   )
+  .annotateMerge(OpenApi.annotations({ title: "workflow", description: "Code-first workflow runs." }))
+
+export const TeamGroup = HttpApiGroup.make("server.team")
   .add(
     HttpApiEndpoint.get("team.get", "/api/session/:sessionID/team", {
       params: { sessionID: Session.ID },
@@ -141,9 +150,4 @@ export const OrchestrationGroup = HttpApiGroup.make("server.orchestration")
       error: UnknownError,
     }).annotateMerge(docs("team.get", "Get team", "The team a session leads or belongs to.")),
   )
-  .annotateMerge(
-    OpenApi.annotations({
-      title: "orchestration",
-      description: "Tasks, workflows, mailboxes and teams.",
-    }),
-  )
+  .annotateMerge(OpenApi.annotations({ title: "team", description: "Lead sessions and their named teammates." }))

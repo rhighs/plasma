@@ -25,15 +25,11 @@ const runErrors = <A, R>(effect: Effect.Effect<A, Workflow.NotFoundError | Workf
     Effect.catchTag("Workflow.StartError", (error) => Effect.fail(new InvalidRequestError({ message: error.message }))),
   )
 
-export const OrchestrationHandler = HttpApiBuilder.group(Api, "server.orchestration", (handlers) =>
+export const TaskHandler = HttpApiBuilder.group(Api, "server.task", (handlers) =>
   Effect.gen(function* () {
     const sessions = yield* Session.Service
     const tasks = yield* Task.Service
-    const mailbox = yield* Mailbox.Service
-    const workflows = yield* Workflow.Service
-    const teams = yield* Team.Service
     const locations = yield* LocationServiceMap.Service
-
     return handlers
       .handle("task.list", (ctx) =>
         sessions.get(ctx.params.sessionID).pipe(
@@ -47,9 +43,7 @@ export const OrchestrationHandler = HttpApiBuilder.group(Api, "server.orchestrat
         Effect.gen(function* () {
           const task = yield* tasks.get(ctx.params.taskID).pipe(Effect.mapError(missingTask))
           if (Task.terminal(task.status)) return task
-          const session = task.sessionID
-            ? yield* sessions.get(task.sessionID).pipe(Effect.option)
-            : undefined
+          const session = task.sessionID ? yield* sessions.get(task.sessionID).pipe(Effect.option) : undefined
           if (session?._tag === "Some")
             yield* TaskRunner.Service.use((runner) => runner.cancel(session.value.id)).pipe(
               Effect.provide(locations.get(session.value.location)),
@@ -60,6 +54,14 @@ export const OrchestrationHandler = HttpApiBuilder.group(Api, "server.orchestrat
             .pipe(Effect.mapError(missingTask))
         }),
       )
+  }),
+)
+
+export const MailboxHandler = HttpApiBuilder.group(Api, "server.mailbox", (handlers) =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const mailbox = yield* Mailbox.Service
+    return handlers
       .handle("mailbox.list", (ctx) =>
         sessions.get(ctx.params.sessionID).pipe(
           Effect.mapError(missingSession),
@@ -78,6 +80,14 @@ export const OrchestrationHandler = HttpApiBuilder.group(Api, "server.orchestrat
           })
           .pipe(Effect.mapError(missingSession)),
       )
+  }),
+)
+
+export const WorkflowHandler = HttpApiBuilder.group(Api, "server.workflow", (handlers) =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const workflows = yield* Workflow.Service
+    return handlers
       .handle("workflow.definition.list", (ctx) =>
         workflows.definitions(ctx.params.sessionID).pipe(
           Effect.mapError(missingSession),
@@ -109,8 +119,14 @@ export const OrchestrationHandler = HttpApiBuilder.group(Api, "server.orchestrat
       .handle("workflow.resume", (ctx) => runErrors(workflows.resume(ctx.params.runID)))
       .handle("workflow.retry", (ctx) => runErrors(workflows.retry(ctx.params.runID)))
       .handle("workflow.cancel", (ctx) => runErrors(workflows.cancel(ctx.params.runID)))
-      .handle("team.get", (ctx) =>
-        teams.forSession(ctx.params.sessionID).pipe(Effect.map((data) => ({ data: data ?? null }))),
-      )
+  }),
+)
+
+export const TeamHandler = HttpApiBuilder.group(Api, "server.team", (handlers) =>
+  Effect.gen(function* () {
+    const teams = yield* Team.Service
+    return handlers.handle("team.get", (ctx) =>
+      teams.forSession(ctx.params.sessionID).pipe(Effect.map((data) => ({ data: data ?? null }))),
+    )
   }),
 )

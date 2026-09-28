@@ -16,7 +16,10 @@ export function DialogSessionGoal(props: { goal: SessionGoal.Info; onCommand: (c
       category: "Goal",
       title: props.goal.text,
       description: props.goal.status,
-      details: props.goal.acceptance?.map((criterion) => `accept: ${criterion}`),
+      details: props.goal.acceptance?.map((criterion) => {
+        const found = props.goal.evidence?.[criterion]
+        return found ? `${found.status === "met" ? "✓" : "✗"} ${criterion} — ${found.evidence}` : `accept: ${criterion}`
+      }),
       detailsWrap: true,
       value: "goal",
       onSelect: () => dialog.clear(),

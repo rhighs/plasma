@@ -503,7 +503,7 @@ export type MailboxInfo1 = {
   payload: JsonValue
   replyTo?: string
   taskID?: string
-  time: { created: number | "Infinity" | "-Infinity" | "NaN"; read?: number | "Infinity" | "-Infinity" | "NaN" }
+  time: { created: number; read?: number }
 }
 
 export type WorkflowDefinition = {
@@ -524,11 +524,7 @@ export type WorkflowRun1 = {
   reason?: string
   result: JsonValue
   error?: string
-  time: {
-    created: number | "Infinity" | "-Infinity" | "NaN"
-    updated: number | "Infinity" | "-Infinity" | "NaN"
-    completed?: number | "Infinity" | "-Infinity" | "NaN"
-  }
+  time: { created: number; updated: number; completed?: number }
 }
 
 export type WorkflowStep1 = {
@@ -538,17 +534,12 @@ export type WorkflowStep1 = {
   kind: "task" | "shell" | "verify" | "approve" | "phase" | "log" | "criterion" | "message" | "step"
   title: string
   state: "pending" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "interrupted"
-  attempt: number | "Infinity" | "-Infinity" | "NaN"
+  attempt: number
   input: JsonValue
   result: JsonValue
   error?: string
   taskID?: string
-  time: {
-    created: number | "Infinity" | "-Infinity" | "NaN"
-    updated: number | "Infinity" | "-Infinity" | "NaN"
-    started?: number | "Infinity" | "-Infinity" | "NaN"
-    completed?: number | "Infinity" | "-Infinity" | "NaN"
-  }
+  time: { created: number; updated: number; started?: number; completed?: number }
 }
 
 export type SessionMessageLocationSwitched = {
@@ -1822,32 +1813,6 @@ export type TaskInfo = {
   time: { created: number; updated: number; started?: number; completed?: number }
 }
 
-export type TaskInfo1 = {
-  id: string
-  title: string
-  description?: string
-  parentID: string
-  sessionID?: string
-  owner?: string
-  status: "pending" | "blocked" | "ready" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "timed_out"
-  dependencies: Array<string>
-  agent?: string
-  model?: string
-  background: boolean
-  isolation?: "worktree"
-  worktree?: TaskWorktree
-  workflow?: TaskWorkflowRef
-  teamID?: string
-  result?: string
-  error?: string
-  time: {
-    created: number | "Infinity" | "-Infinity" | "NaN"
-    updated: number | "Infinity" | "-Infinity" | "NaN"
-    started?: number | "Infinity" | "-Infinity" | "NaN"
-    completed?: number | "Infinity" | "-Infinity" | "NaN"
-  }
-}
-
 export type MailboxSent = {
   id: string
   created: number
@@ -1899,20 +1864,20 @@ export type WorktreeList = Array<WorktreeDirectory>
 export type VcsInfo = { provider?: string; branch: VcsBranch }
 
 export type ConfigHooks = {
-  WorkflowStart: Array<ConfigHooksHandler>
-  WorkflowStop: Array<ConfigHooksHandler>
-  TaskCreated: Array<ConfigHooksHandler>
-  TaskStarted: Array<ConfigHooksHandler>
-  TaskCompleted: Array<ConfigHooksHandler>
-  TaskFailed: Array<ConfigHooksHandler>
-  BeforeTool: Array<ConfigHooksHandler>
-  AfterTool: Array<ConfigHooksHandler>
-  ToolFailed: Array<ConfigHooksHandler>
-  BeforeModel: Array<ConfigHooksHandler>
-  AfterModel: Array<ConfigHooksHandler>
-  BeforeCompact: Array<ConfigHooksHandler>
-  AfterCompact: Array<ConfigHooksHandler>
-  AgentIdle: Array<ConfigHooksHandler>
+  WorkflowStart?: Array<ConfigHooksHandler>
+  WorkflowStop?: Array<ConfigHooksHandler>
+  TaskCreated?: Array<ConfigHooksHandler>
+  TaskStarted?: Array<ConfigHooksHandler>
+  TaskCompleted?: Array<ConfigHooksHandler>
+  TaskFailed?: Array<ConfigHooksHandler>
+  BeforeTool?: Array<ConfigHooksHandler>
+  AfterTool?: Array<ConfigHooksHandler>
+  ToolFailed?: Array<ConfigHooksHandler>
+  BeforeModel?: Array<ConfigHooksHandler>
+  AfterModel?: Array<ConfigHooksHandler>
+  BeforeCompact?: Array<ConfigHooksHandler>
+  AfterCompact?: Array<ConfigHooksHandler>
+  AgentIdle?: Array<ConfigHooksHandler>
 }
 
 export type WorkflowDetail = { run: WorkflowRun1; steps: Array<WorkflowStep1> }
@@ -6679,26 +6644,26 @@ export type ConfigUpdateInput = { readonly shell: { readonly shell: string | nul
 
 export type ConfigUpdateOutput = void
 
-export type ServerOrchestrationTaskListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+export type TaskListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
-export type ServerOrchestrationTaskListOutput = { data: Array<TaskInfo1> }["data"]
+export type TaskListOutput = { data: Array<TaskInfo> }["data"]
 
-export type ServerOrchestrationTaskGetInput = { readonly taskID: { readonly taskID: string }["taskID"] }
+export type TaskGetInput = { readonly taskID: { readonly taskID: string }["taskID"] }
 
-export type ServerOrchestrationTaskGetOutput = TaskInfo1
+export type TaskGetOutput = TaskInfo
 
-export type ServerOrchestrationTaskCancelInput = { readonly taskID: { readonly taskID: string }["taskID"] }
+export type TaskCancelInput = { readonly taskID: { readonly taskID: string }["taskID"] }
 
-export type ServerOrchestrationTaskCancelOutput = TaskInfo1
+export type TaskCancelOutput = TaskInfo
 
-export type ServerOrchestrationMailboxListInput = {
+export type MailboxListInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly unread?: { readonly unread?: "true" | "false" | undefined }["unread"]
 }
 
-export type ServerOrchestrationMailboxListOutput = { data: Array<MailboxInfo1> }["data"]
+export type MailboxListOutput = { data: Array<MailboxInfo1> }["data"]
 
-export type ServerOrchestrationMailboxSendInput = {
+export type MailboxSendInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly text: {
     readonly text: string
@@ -6717,52 +6682,48 @@ export type ServerOrchestrationMailboxSendInput = {
   }["replyTo"]
 }
 
-export type ServerOrchestrationMailboxSendOutput = MailboxInfo1
+export type MailboxSendOutput = MailboxInfo1
 
-export type ServerOrchestrationWorkflowDefinitionListInput = {
-  readonly sessionID: { readonly sessionID: string }["sessionID"]
-}
+export type WorkflowDefinitionListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
-export type ServerOrchestrationWorkflowDefinitionListOutput = { data: Array<WorkflowDefinition> }["data"]
+export type WorkflowDefinitionListOutput = { data: Array<WorkflowDefinition> }["data"]
 
-export type ServerOrchestrationWorkflowListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+export type WorkflowListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
-export type ServerOrchestrationWorkflowListOutput = { data: Array<WorkflowRun1> }["data"]
+export type WorkflowListOutput = { data: Array<WorkflowRun1> }["data"]
 
-export type ServerOrchestrationWorkflowStartInput = {
+export type WorkflowStartInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly workflow: { readonly workflow: string; readonly input?: string | undefined }["workflow"]
   readonly input?: { readonly workflow: string; readonly input?: string | undefined }["input"]
 }
 
-export type ServerOrchestrationWorkflowStartOutput = WorkflowRun1
+export type WorkflowStartOutput = WorkflowRun1
 
-export type ServerOrchestrationWorkflowInterruptInput = {
-  readonly sessionID: { readonly sessionID: string }["sessionID"]
-}
+export type WorkflowInterruptInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
-export type ServerOrchestrationWorkflowInterruptOutput = { data: Array<WorkflowRun1> }["data"]
+export type WorkflowInterruptOutput = { data: Array<WorkflowRun1> }["data"]
 
-export type ServerOrchestrationWorkflowGetInput = { readonly runID: { readonly runID: string }["runID"] }
+export type WorkflowGetInput = { readonly runID: { readonly runID: string }["runID"] }
 
-export type ServerOrchestrationWorkflowGetOutput = WorkflowDetail
+export type WorkflowGetOutput = WorkflowDetail
 
-export type ServerOrchestrationWorkflowPauseInput = { readonly runID: { readonly runID: string }["runID"] }
+export type WorkflowPauseInput = { readonly runID: { readonly runID: string }["runID"] }
 
-export type ServerOrchestrationWorkflowPauseOutput = WorkflowRun1
+export type WorkflowPauseOutput = WorkflowRun1
 
-export type ServerOrchestrationWorkflowResumeInput = { readonly runID: { readonly runID: string }["runID"] }
+export type WorkflowResumeInput = { readonly runID: { readonly runID: string }["runID"] }
 
-export type ServerOrchestrationWorkflowResumeOutput = WorkflowRun1
+export type WorkflowResumeOutput = WorkflowRun1
 
-export type ServerOrchestrationWorkflowRetryInput = { readonly runID: { readonly runID: string }["runID"] }
+export type WorkflowRetryInput = { readonly runID: { readonly runID: string }["runID"] }
 
-export type ServerOrchestrationWorkflowRetryOutput = WorkflowRun1
+export type WorkflowRetryOutput = WorkflowRun1
 
-export type ServerOrchestrationWorkflowCancelInput = { readonly runID: { readonly runID: string }["runID"] }
+export type WorkflowCancelInput = { readonly runID: { readonly runID: string }["runID"] }
 
-export type ServerOrchestrationWorkflowCancelOutput = WorkflowRun1
+export type WorkflowCancelOutput = WorkflowRun1
 
-export type ServerOrchestrationTeamGetInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+export type TeamGetInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
-export type ServerOrchestrationTeamGetOutput = { data: TeamInfo | null }["data"]
+export type TeamGetOutput = { data: TeamInfo | null }["data"]

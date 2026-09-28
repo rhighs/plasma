@@ -182,7 +182,7 @@ describe("Agent", () => {
         "compaction",
         "explore",
         "general",
-        "plan",
+        "planner",
         "review",
         "summary",
         "title",
@@ -199,7 +199,7 @@ describe("Agent", () => {
         permissions.filter((rule) => rule.action !== "question" && rule.action !== "team"),
       )
       expect(Permission.evaluate("team", "reviewer", permissions).effect).toBe("ask")
-      for (const id of ["plan", "review"]) {
+      for (const id of ["planner", "review"]) {
         const readOnly = (yield* agent.get(Agent.ID.make(id)))?.permissions ?? []
         expect(Permission.evaluate("edit", "src/index.ts", readOnly).effect).toBe("deny")
         expect(Permission.evaluate("shell", "rm -rf src", readOnly).effect).toBe("deny")

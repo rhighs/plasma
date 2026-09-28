@@ -26,7 +26,7 @@ export const Info = Schema.Struct({
   name: Schema.String,
   leadSessionID: SessionID,
   members: Schema.Array(Member),
-  time: Schema.Struct({ created: Schema.Number, updated: Schema.Number }),
+  time: Schema.Struct({ created: Schema.Finite, updated: Schema.Finite }),
 }).annotate({ identifier: "Team.Info" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 

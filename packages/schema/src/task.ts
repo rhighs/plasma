@@ -72,10 +72,10 @@ export const Info = Schema.Struct({
   result: optional(Schema.String),
   error: optional(Schema.String),
   time: Schema.Struct({
-    created: Schema.Number,
-    updated: Schema.Number,
-    started: optional(Schema.Number),
-    completed: optional(Schema.Number),
+    created: Schema.Finite,
+    updated: Schema.Finite,
+    started: optional(Schema.Finite),
+    completed: optional(Schema.Finite),
   }),
 }).annotate({ identifier: "Task.Info" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}

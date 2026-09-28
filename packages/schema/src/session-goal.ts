@@ -14,7 +14,7 @@ export const Evidence = Schema.Struct({
   status: CriterionStatus,
   evidence: Schema.String,
   source: Schema.String.pipe(optional),
-  time: Schema.Number,
+  time: Schema.Finite,
 }).annotate({ identifier: "SessionGoal.Evidence" })
 export interface Evidence extends Schema.Schema.Type<typeof Evidence> {}
 

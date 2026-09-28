@@ -153,8 +153,8 @@ export const Plugin = define({
 
       for (const [id, name, description, system] of [
         [
-          "plan",
-          "Plan",
+          "planner",
+          "Planner",
           "Read-only planner. Inspects the repository and returns an implementation plan. Use before large or unclear changes.",
           PROMPT_PLAN,
         ],
