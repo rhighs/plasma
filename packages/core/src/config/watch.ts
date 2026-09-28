@@ -15,6 +15,7 @@ export function plan(sources: ConfigDiscovery.Sources) {
     ...sources.project.map((root) => root.path),
     ...sources.claude,
     ...sources.agents,
+    ...sources.opencode,
     ...(sources.explicit ? [sources.explicit] : []),
   ]
   // Keep a parent watch for each root so deletion/recreation is observable.

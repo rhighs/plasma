@@ -6,6 +6,8 @@ import { ToolFailure } from "@supercode/ai"
 import { FileDiff } from "@supercode/schema/file-diff"
 import { Effect, Result, Schema } from "effect"
 import { Bom } from "@supercode/util/bom"
+import { FileSystem } from "@supercode/schema/filesystem"
+import { Bus } from "../../bus.js"
 import { Environment } from "../../environment/index.js"
 import { Formatter } from "../../formatter.js"
 import { FileMutation } from "../../file-mutation.js"
@@ -69,6 +71,7 @@ export const Plugin = {
   effect: Effect.fn("PatchTool.Plugin")(function* (ctx: Context) {
     const environment = yield* Environment.Service
     const access = yield* FileAccess.Service
+    const bus = yield* Bus.Service
     const fileMutation = yield* FileMutation.Service
     const formatter = yield* Formatter.Service
     const location = yield* Location.Service
@@ -93,6 +96,8 @@ export const Plugin = {
                     : []),
                 ])
               : []
+            const edited = (file: string) =>
+              bus.publish(FileSystem.Event.Edited, { file, sessionID: context.sessionID })
             const fail = (operation: string, error: unknown) => {
               const completed = applied.map((item) => item.resource).join(", ")
               return new ToolFailure({
@@ -220,6 +225,7 @@ export const Plugin = {
                         resource: change.target.resource,
                         target: change.target.absolute,
                       })
+                      yield* edited(change.target.absolute)
                       return
                     }
                     if (change.type === "update" && change.moveTarget) {
@@ -239,6 +245,8 @@ export const Plugin = {
                         resource: change.moveTarget.resource,
                         target: change.moveTarget.absolute,
                       })
+                      yield* edited(moveTarget.absolute)
+                      yield* edited(change.target.absolute)
                       return
                     }
                     yield* environment.files
@@ -249,6 +257,7 @@ export const Plugin = {
                       resource: change.target.resource,
                       target: change.target.absolute,
                     })
+                    yield* edited(change.target.absolute)
                   }),
                 { discard: true },
               )

@@ -2368,7 +2368,7 @@ export type ConfigUpdateInput = {
     readonly standard?: string | null
     readonly strong?: string | null
   }
-  readonly permission_mode?: Permission.Mode | null
+  readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
   readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
   readonly compaction?: {
     readonly auto?: boolean | null

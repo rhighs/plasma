@@ -10,6 +10,7 @@ import {
   directoryRecentValue,
   slashArgumentAutocomplete,
 } from "../../src/prompt/directory-completion"
+import { slashCommandOptions } from "../../src/component/prompt/autocomplete"
 
 describe("directoryAutocomplete", () => {
   test("lists parents and siblings without changing location", async () => {
@@ -219,5 +220,34 @@ describe("directoryRecentValue", () => {
 
   test("keeps paths outside home absolute", () => {
     expect(directoryRecentValue("/project/recent", "/home/user")).toBe("/project/recent")
+  })
+})
+
+describe("slashCommandOptions", () => {
+  const setup = () => {
+    const calls: string[] = []
+    const command: KeymapCommand = {
+      id: "workflow.run",
+      title: "Workflow",
+      slash: { name: "workflow", aliases: ["wf"], arguments: true },
+      run: (input) => void calls.push(`run:${input ?? ""}`),
+    }
+    const options = slashCommandOptions([command], (name) => void calls.push(`insert:${name}`))
+    return { calls, options }
+  }
+
+  test("shows one row per command with its aliases", () => {
+    const { options } = setup()
+    expect(options.map((item) => item.display)).toEqual(["/workflow"])
+    expect(options[0]?.description).toBe("Workflow · /wf")
+    expect(options[0]?.aliases).toEqual(["wf"])
+  })
+
+  test("runs a fully typed argument command and completes a partial one", () => {
+    const { calls, options } = setup()
+    options[0]?.onSelect?.("/workflow")
+    options[0]?.onSelect?.("/wf ")
+    options[0]?.onSelect?.("/wor")
+    expect(calls).toEqual(["run:", "run:", "insert:workflow"])
   })
 })

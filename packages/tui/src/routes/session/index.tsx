@@ -55,6 +55,7 @@ import { DialogSessionContext } from "../../component/dialog-session-context"
 import { DialogSessionGoal } from "../../component/dialog-session-goal"
 import { SessionGoal } from "@supercode/schema/session-goal"
 import { goalChange, goalMetadata } from "../../util/goal"
+import { mailboxText } from "../../util/mailbox"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { useClient } from "../../context/client"
 import { useEditorContext } from "../../context/editor"
@@ -1005,7 +1006,7 @@ export function Session(props: {
     const current = SessionGoal.fromMetadata(info.metadata)
     const change = goalChange(input, current)
     if (change.type === "show") {
-      if (current) return DialogSessionGoal.show(dialog, current, runGoal)
+      if (current) return DialogSessionGoal.show(dialog, info.id, runGoal)
       toast.show({ message: "No goal is set. Use /goal set <text>.", variant: "info", duration: 4000 })
       return
     }
@@ -2175,6 +2176,10 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const childID = () => (source() === "subagent" ? stringValue(metadata()?.childID) : undefined)
   const state = () => stringValue(metadata()?.state)
   const actor = () => (source() === "shell" ? "Shell" : Locale.titlecase(stringValue(metadata()?.agent) ?? "Subagent"))
+  const result = () =>
+    props.message.type === "synthetic" && source() === "mailbox" && stringValue(metadata()?.kind) === "result"
+      ? props.message
+      : undefined
   const text = () => {
     if (props.message.type === "system") return props.message.description ?? "Instructions updated"
     if (props.message.type === "synthetic") return props.message.description ?? ""
@@ -2198,9 +2203,16 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
     <Show
       when={completion()}
       fallback={
-        <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
-          {text()}
-        </InlineToolRow>
+        <Show
+          when={result()}
+          fallback={
+            <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
+              {text()}
+            </InlineToolRow>
+          }
+        >
+          {(item) => <MailboxResult title={text()} text={mailboxText(item().text)} />}
+        </Show>
       }
     >
       <box
@@ -2219,6 +2231,31 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
         </text>
       </box>
     </Show>
+  )
+}
+
+const RESULT_LINES = 6
+
+function MailboxResult(props: { title: string; text: string }) {
+  const theme = useTheme()
+  const [expanded, setExpanded] = createSignal(false)
+  const lines = createMemo(() => props.text.trim().split("\n"))
+  return (
+    <box>
+      <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
+        {props.title}
+      </InlineToolRow>
+      <box paddingLeft={3 + INLINE_TOOL_ICON_WIDTH}>
+        <text fg={theme.text.base} wrapMode="word">
+          {expanded() ? lines().join("\n") : lines().slice(0, RESULT_LINES).join("\n")}
+        </text>
+        <PreviewLimit
+          hidden={Math.max(0, lines().length - RESULT_LINES)}
+          expanded={expanded()}
+          onToggle={() => setExpanded((value) => !value)}
+        />
+      </box>
+    </box>
   )
 }
 

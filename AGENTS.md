@@ -11,7 +11,7 @@ This repository is a lean, TUI-first fork of OpenCode v2 (see `docs/upstream.md`
 
 - `./install.sh` builds the `supercode` binary and links it into `~/.local/bin`. `bun run build` rebuilds it; `bun run link` / `bun run unlink` manage the symlink.
 - `bun run dev` runs the CLI from source; `bun run dev:vite` runs the TUI with hot reload (see `packages/cli/dev/README.md`).
-- Global data lives under `~/.local/share/supercode` (config `~/.config/supercode`), separate from an installed upstream `opencode`. Projects are configured with `supercode.json` / `.supercode/`; OpenCode's `opencode.json` and `.opencode/` are not read.
+- Global data lives under `~/.local/share/supercode` (config `~/.config/supercode`), separate from an installed upstream `opencode`. Projects are configured with `supercode.json` / `.supercode/`; OpenCode's `opencode.json` is not read; only skills and commands under `.opencode/` and `~/.config/opencode/` load (see `docs/skills.md`).
 
 ## TUI Theme Tokens
 

@@ -244,6 +244,43 @@ test("the turn source refreshes only when the session finishes a turn", async ()
   }
 })
 
+test.each(["branch", "working"] as const)("the %s source refetches once per burst of file edits", async (source) => {
+  const viewer = await renderDiffViewer(hunkDiff, { source })
+  try {
+    expect(viewer.diffRequests).toHaveLength(1)
+    viewer.emitEdited()
+    viewer.emitEdited("other-session")
+    viewer.emitEdited()
+    await Bun.sleep(100)
+    expect(viewer.diffRequests).toHaveLength(1)
+    await Bun.sleep(300)
+    await viewer.app.flush()
+    expect(viewer.diffRequests).toHaveLength(2)
+    await Bun.sleep(400)
+    expect(viewer.diffRequests).toHaveLength(2)
+    expect(viewer.app.captureCharFrame()).toContain("const first")
+  } finally {
+    viewer.app.renderer.destroy()
+  }
+})
+
+test("the turn source refetches after its own session edits files", async () => {
+  const viewer = await renderDiffViewer(hunkDiff, { source: "turn" })
+  try {
+    expect(viewer.turnDiffRequests).toHaveLength(1)
+    viewer.emitEdited("other-session")
+    await Bun.sleep(400)
+    expect(viewer.turnDiffRequests).toHaveLength(1)
+    viewer.emitEdited()
+    await Bun.sleep(400)
+    expect(viewer.turnDiffRequests).toHaveLength(2)
+    await viewer.app.waitForFrame((frame) => frame.includes("const first"))
+    expect(viewer.diffRequests).toHaveLength(0)
+  } finally {
+    viewer.app.renderer.destroy()
+  }
+})
+
 test("an empty or failing turn diff uses the viewer's empty and error states", async () => {
   const empty = await renderDiffViewer([], { source: "turn" })
   try {
@@ -1891,6 +1928,7 @@ async function renderDiffViewer(
   const [sessionLocation, setSessionLocation] = createSignal(session.location)
   const [branch, setBranch] = createSignal("feature")
   const [sessionStatus, setSessionStatus] = createSignal<"idle" | "running">("idle")
+  const edited = new Set<(event: { data: { file: string; sessionID: string } }) => void>()
   const state = options.state ?? path.join(temporary.path, crypto.randomUUID())
   let renderDiff: Page["render"] | undefined
   let renderCommands: SlotClaim<"app">["render"] | undefined
@@ -1979,6 +2017,11 @@ async function renderDiffViewer(
         storage: useStorage(),
         client: createApi(transport.fetch),
         data: {
+          on(type: string, handler: (event: { data: { file: string; sessionID: string } }) => void) {
+            if (type !== "filesystem.edited") return () => {}
+            edited.add(handler)
+            return () => edited.delete(handler)
+          },
           session: { get: () => ({ ...session, location: sessionLocation() }), status: sessionStatus },
           location: {
             default: () => ({ directory: "/repo/default" }),
@@ -2091,6 +2134,8 @@ async function renderDiffViewer(
     mutationRequests,
     setSessionLocation,
     setSessionStatus,
+    emitEdited: (sessionID = "session-1") =>
+      edited.forEach((fn) => fn({ data: { file: "/repo/session/a.ts", sessionID } })),
     setBranch,
     state,
     writes,

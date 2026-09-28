@@ -220,8 +220,8 @@ export function normalize(input: unknown): Result {
     worktree: Info.fields.worktree,
     warming: Info.fields.warming,
     hooks: Info.fields.hooks,
+    compat: Info.fields.compat,
     goal: Info.fields.goal,
-    permission_mode: Info.fields.permission_mode,
     workflow: Info.fields.workflow,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {

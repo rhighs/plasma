@@ -43,13 +43,25 @@ export function list(roots: Roots): Workflow.Definition[] {
   return [...found.values()]
 }
 
-// `workflow("name", fn)` works in scripts without an import.
-const define = (name: string, run: Script["run"], options?: { description?: string }) => ({
-  name,
-  run,
-  ...options,
-})
+// `workflow("name", fn)` works in scripts without an import or an export.
+let defined: Script | undefined
+const define = (name: string, run: Script["run"], opts?: { description?: string }) => {
+  defined = { name, run, ...opts }
+  return defined
+}
 ;(globalThis as { workflow?: typeof define }).workflow = define
+
+type Positioned = { message: string; position?: { file: string; line: number; column: number } | null }
+
+/** Build errors keep their file position; an AggregateError lists every one. */
+export function reason(cause: unknown): string {
+  if (cause instanceof AggregateError && cause.errors.length) return cause.errors.map(reason).join("\n")
+  if (cause && typeof cause === "object" && "position" in cause) {
+    const err = cause as Positioned
+    return err.position ? `${err.message} (${path.basename(err.position.file)}:${err.position.line}:${err.position.column})` : err.message
+  }
+  return cause instanceof Error ? cause.message : String(cause)
+}
 
 export async function load(definition: Workflow.Definition): Promise<Loaded> {
   const found = builtin.find((item) => item.name === definition.name)
@@ -57,12 +69,16 @@ export async function load(definition: Workflow.Definition): Promise<Loaded> {
     if (!found) throw new Error(`Unknown workflow: ${definition.name}`)
     return found
   }
-  delete require.cache[definition.path]
-  const module = (await import(pathToFileURL(definition.path).href)) as {
+  const dir = path.dirname(definition.path) + path.sep
+  for (const key of Object.keys(require.cache)) if (key.startsWith(dir)) delete require.cache[key]
+  defined = undefined
+  const module = (await import(pathToFileURL(definition.path).href).catch((cause: unknown) => {
+    throw new Error(reason(cause))
+  })) as {
     default?: unknown
     description?: unknown
   }
-  const value = module.default
+  const value = module.default ?? defined
   const script: Script | undefined =
     typeof value === "function"
       ? { run: value as Script["run"], ...(typeof module.description === "string" ? { description: module.description } : {}) }

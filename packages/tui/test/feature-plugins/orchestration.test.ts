@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { TaskInfo, WorkflowStep } from "@supercode/client"
+import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
+import { currentRun, orchestration, setRuns, setTasks, upsertTask } from "../../src/context/orchestration"
 import { depth, parse, phase, visible } from "../../src/feature-plugins/orchestration"
 
 const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> = {}): TaskInfo => ({
@@ -20,6 +21,35 @@ describe("orchestration sidebar", () => {
     expect(parse("retry now")).toEqual({ control: "retry", rest: "now" })
     expect(parse("ultra fix the login bug")).toEqual({ workflow: "ultra", input: "fix the login bug" })
     expect(parse("  review  ")).toEqual({ workflow: "review", input: "" })
+    expect(parse("run status check it")).toEqual({ workflow: "status", input: "check it" })
+    expect(parse("run")).toEqual({ workflow: "run", input: "" })
+  })
+
+  test("shows the active run, else the newest one", () => {
+    const run = (id: string, status: WorkflowRun["status"]): WorkflowRun => ({
+      id,
+      sessionID: "ses_runs",
+      workflow: "ultra",
+      source: "builtin",
+      status,
+      time: { created: 0, updated: 0 },
+    })
+    setRuns("ses_runs", [run("wfr_3", "completed"), run("wfr_2", "completed"), run("wfr_1", "failed")])
+    expect(currentRun("ses_runs")?.id).toBe("wfr_3")
+    setRuns("ses_runs", [run("wfr_3", "completed"), run("wfr_2", "paused"), run("wfr_1", "failed")])
+    expect(currentRun("ses_runs")?.id).toBe("wfr_2")
+  })
+
+  test("files nested tasks under the root session and indents them", () => {
+    const child = task("c1", "running", { parentID: "ses_root", sessionID: "ses_child" })
+    setTasks("ses_root", [child])
+    const grand = task("g1", "running", { parentID: "ses_child", sessionID: "ses_grand" })
+    upsertTask(grand)
+    upsertTask(task("g2", "running", { parentID: "ses_grand" }))
+    const list = orchestration.tasks["ses_root"] ?? []
+    expect(list.map((item) => item.id)).toEqual(["c1", "g1", "g2"])
+    expect(orchestration.tasks["ses_child"] ?? []).toEqual([])
+    expect(list.map((item) => depth(item, list))).toEqual([0, 1, 2])
   })
 
   test("keeps active tasks and only the latest finished ones", () => {
@@ -34,9 +64,9 @@ describe("orchestration sidebar", () => {
   })
 
   test("indents parallel workflow branches", () => {
-    expect(depth(task("a", "running", { workflow: { runID: "wfr_1", stepID: "parallel#1.0/task#1" } }))).toBe(1)
-    expect(depth(task("b", "running", { workflow: { runID: "wfr_1", stepID: "implement" } }))).toBe(0)
-    expect(depth(task("c", "running"))).toBe(0)
+    expect(depth(task("a", "running", { workflow: { runID: "wfr_1", stepID: "parallel#1.0/task#1" } }), [])).toBe(1)
+    expect(depth(task("b", "running", { workflow: { runID: "wfr_1", stepID: "implement" } }), [])).toBe(0)
+    expect(depth(task("c", "running"), [])).toBe(0)
   })
 
   test("shows the latest phase", () => {

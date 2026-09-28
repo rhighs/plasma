@@ -5,7 +5,6 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { Config } from "@supercode/core/config"
 import { Directory, Document, type Entry, Info } from "@supercode/schema/config"
 import { ConfigSkillPlugin } from "@supercode/core/config/plugin/skill"
-import { ConfigCompatibilityPlugin } from "@supercode/core/config/plugin/compatibility"
 import { SkillFile } from "@supercode/core/config/plugin/skill-file"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { Watcher } from "@supercode/core/filesystem/watcher"
@@ -48,10 +47,8 @@ const startEntries = Effect.fnUntraced(function* (
   directory: string,
   home = directory,
   discovery = emptyDiscovery,
-  compatibility: { readonly claude: readonly AbsolutePath[]; readonly agents: readonly AbsolutePath[] } = {
-    claude: [],
-    agents: [],
-  },
+  compatibility: Config.CompatibilityRoots = { claude: [], agents: [], opencode: [] },
+  config?: string,
 ) {
   const service = yield* Skill.Service
   const pluginHost = host({
@@ -61,15 +58,12 @@ const startEntries = Effect.fnUntraced(function* (
       reload: service.reload,
     },
   })
-  yield* ConfigCompatibilityPlugin.Plugin.effect(pluginHost).pipe(
-    Effect.provide(Config.testLayer(entries, compatibility)),
-  )
   yield* ConfigSkillPlugin.Plugin.effect(
     pluginHost,
   ).pipe(
     Effect.provide(Config.testLayer(entries, compatibility)),
     Effect.provideService(SkillDiscovery.Service, discovery),
-    Effect.provideService(Global.Service, Global.Service.of({ ...Global.make(), home })),
+    Effect.provideService(Global.Service, Global.Service.of({ ...Global.make(config ? { config } : {}), home })),
     Effect.provideService(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(directory) }))),
   )
   return service
@@ -185,12 +179,15 @@ describe("ConfigSkillPlugin.Plugin", () => {
           yield* startEntries(
             [
               new Directory({ type: "directory", path: AbsolutePath.make(supercode) }),
-              new Document({ type: "document", info: decode({ skills: ["~/shared", "./relative"] }) }),
+              new Document({
+                type: "document",
+                info: decode({ skills: ["~/shared", "./relative"], compat: { claude: { skills: true } } }),
+              }),
             ],
             directory,
             home,
             emptyDiscovery,
-            { claude: [AbsolutePath.make(claude)], agents: [AbsolutePath.make(agents)] },
+            { claude: [AbsolutePath.make(claude)], agents: [AbsolutePath.make(agents)], opencode: [] },
           )
           const watcher = yield* Watcher.Test
           expect(yield* watcher.subscriptions()).toEqual(expected.map((item) => ({ path: item, type: "directory" })))
@@ -258,7 +255,7 @@ describe("ConfigSkillPlugin.Plugin", () => {
           const skill = yield* startEntries(
             discovered.entries,
             worktree,
-            worktree,
+            path.join(tmp.path, "home"),
             emptyDiscovery,
             discovered.compatibility,
           )
@@ -413,4 +410,89 @@ describe("ConfigSkillPlugin.Plugin", () => {
       ),
     ),
   )
+
+  for (const claude of [false, true])
+    it.live(`orders global and project roots with claude ${claude ? "on" : "off"}`, () =>
+      Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+        Effect.flatMap((tmp) =>
+          Effect.gen(function* () {
+            const global = path.join(tmp.path, "global")
+            const home = path.join(global, "home")
+            const project = path.join(tmp.path, "project")
+            const plugin = path.join(tmp.path, "plugins", "kit")
+            const put = async (root: string, name: string) => {
+              await fs.mkdir(path.join(root, name), { recursive: true })
+              await write(root, name, root)
+            }
+            yield* Effect.promise(async () => {
+              await fs.mkdir(project, { recursive: true })
+              await put(path.join(home, ".agents", "skills"), "a")
+              await put(path.join(global, "skills"), "a")
+              await put(path.join(global, "skills"), "b")
+              await put(path.join(project, ".agents", "skills"), "b")
+              await put(path.join(project, ".agents", "skills"), "c")
+              await put(path.join(project, ".supercode", "skills"), "c")
+              await put(path.join(project, ".opencode", "skills"), "d")
+              await put(path.join(project, ".agents", "skills"), "d")
+              await put(path.join(home, ".claude", "skills"), "e")
+              await put(path.join(tmp.path, "opencode", "skill"), "f")
+              await put(path.join(home, ".claude", "skills"), "g")
+              await put(path.join(home, ".agents", "skills"), "g")
+              await put(path.join(plugin, "skills"), "h")
+              await put(path.join(tmp.path, "plugins", "off", "skills"), "i")
+              await put(path.join(project, ".claude", "skills"), "j")
+              await fs.mkdir(path.join(project, ".agents", "skills", "k"), { recursive: true })
+              await fs.writeFile(
+                path.join(project, ".agents", "skills", "k", "SKILL.md"),
+                "---\nname: k\ndescription: spec fields\nlicense: MIT\nallowed-tools: Bash(git:*) Read\ncompatibility: any\nmetadata:\n  author: me\n---\n# k",
+              )
+              await Bun.write(
+                path.join(home, ".claude", "plugins", "installed_plugins.json"),
+                JSON.stringify({
+                  version: 2,
+                  plugins: {
+                    "kit@market": [{ scope: "user", installPath: plugin }],
+                    "off@market": [{ scope: "user", installPath: path.join(tmp.path, "plugins", "off") }],
+                  },
+                }),
+              )
+              await Bun.write(
+                path.join(home, ".claude", "settings.json"),
+                JSON.stringify({ enabledPlugins: { "kit@market": true, "off@market": false } }),
+              )
+              if (claude)
+                await Bun.write(path.join(project, "supercode.json"), JSON.stringify({ compat: { claude: { skills: true } } }))
+            })
+
+            const discovered = yield* discover(project, global)
+            const skill = yield* startEntries(
+              discovered.entries,
+              project,
+              home,
+              emptyDiscovery,
+              discovered.compatibility,
+              global,
+            )
+            const origin = Object.fromEntries((yield* skill.list()).map((item) => [item.id, item.description]))
+            expect(origin).toEqual({
+              a: path.join(global, "skills"),
+              b: path.join(project, ".agents", "skills"),
+              c: path.join(project, ".supercode", "skills"),
+              d: path.join(project, ".agents", "skills"),
+              f: path.join(tmp.path, "opencode", "skill"),
+              g: path.join(home, ".agents", "skills"),
+              k: "spec fields",
+              ...(claude
+                ? {
+                    e: path.join(home, ".claude", "skills"),
+                    h: path.join(plugin, "skills"),
+                    j: path.join(project, ".claude", "skills"),
+                  }
+                : {}),
+            })
+          }),
+        ),
+      ),
+    )
 })
+

@@ -20,12 +20,14 @@ import { tmpdir, withTempDir } from "./fixture/tmpdir"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { recordingBus } from "./lib/bus"
+import { Bus } from "@supercode/core/bus"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
 const writeToolNode = makeLocationNode({
   name: "test/write-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(WriteTool.Plugin)),
-  deps: [Tool.node, FileAccess.node, FileMutation.node, Environment.node, Formatter.node, Permission.node],
+  deps: [Tool.node, FileAccess.node, FileMutation.node, Environment.node, Formatter.node, Permission.node, Bus.node],
 })
 
 const sessionID = Session.ID.make("ses_write_tool_test")
@@ -62,7 +64,7 @@ const makeWriteFixture = () => {
     file: (target) => fixture.formatFile(target),
   })
 
-  return Object.assign(fixture, { permission, formatter })
+  return Object.assign(fixture, { permission, formatter, bus: recordingBus() })
 }
 
 const withTool = <A, E, R>(
@@ -89,6 +91,7 @@ const withTool = <A, E, R>(
         Location.node.replace(activeLocation),
         Formatter.node.replace(fixture.formatter),
         Permission.node.replace(fixture.permission),
+        Bus.node.replace(fixture.bus.layer),
       ]),
     ),
   )
@@ -139,6 +142,12 @@ describe("WriteTool", () => {
           })
           expect(fixture.writes).toEqual([
             path.join(yield* Effect.promise(() => fs.realpath(tmp.path)), "src", "new.txt"),
+          ])
+          expect(fixture.bus.events).toEqual([
+            {
+              type: "filesystem.edited",
+              data: { file: path.join(yield* Effect.promise(() => fs.realpath(tmp.path)), "src", "new.txt"), sessionID },
+            },
           ])
         }),
       )

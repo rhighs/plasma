@@ -120,6 +120,30 @@ export const entries = [
     keywords: ["subagent", "timeout", "limit"],
   }),
   serverSetting({
+    tab: "agent",
+    group: "Claude Code",
+    label: "Use Claude Code skills & commands",
+    description:
+      "Load skills and commands from ~/.claude/skills, ~/.claude/commands, <project>/.claude/skills, <project>/.claude/commands and enabled Claude Code plugins.",
+    kind: "toggle",
+    path: ["compat", "claude", "skills"],
+    merge: "leaf",
+    default: false,
+    keywords: ["claude", "skills", "commands", "plugins", "compat", "import"],
+  }),
+  serverSetting({
+    tab: "agent",
+    group: "Claude Code",
+    label: "Use Claude Code MCP servers",
+    description:
+      "Load read-only MCP servers from ~/.claude.json and approved <project>/.mcp.json entries. Supercode servers win on name clashes.",
+    kind: "toggle",
+    path: ["compat", "claude", "mcp"],
+    merge: "leaf",
+    default: false,
+    keywords: ["claude", "mcp", "servers", "compat", "import"],
+  }),
+  serverSetting({
     tab: "workflows",
     group: "Verification",
     label: "Verify commands",

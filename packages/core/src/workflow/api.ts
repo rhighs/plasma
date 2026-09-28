@@ -82,6 +82,8 @@ export interface Context {
 export interface Script {
   readonly name?: string
   readonly description?: string
+  /** Refuses to start without input or an active goal, with this message. */
+  readonly inputRequired?: string
   readonly run: (ctx: Context) => Promise<unknown>
 }
 

@@ -7,7 +7,6 @@ import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import type { SessionSchema } from "../../session/schema.js"
 import { Workflow } from "../../workflow.js"
-import { WorkflowLoader } from "../../workflow/loader.js"
 
 export const name = "workflow"
 
@@ -96,18 +95,7 @@ export const Plugin = {
             Effect.gen(function* () {
               const owner = yield* root(context.sessionID)
               if (input.action === "list") {
-                const defs = yield* workflows.definitions(context.sessionID).pipe(
-                  Effect.flatMap((list) =>
-                    Effect.forEach(list, (def) =>
-                      def.description || !def.path
-                        ? Effect.succeed(def)
-                        : Effect.tryPromise(() => WorkflowLoader.load(def)).pipe(
-                            Effect.map((loaded) => ({ ...def, description: loaded.description })),
-                            Effect.orElseSucceed(() => def),
-                          ),
-                    ),
-                  ),
-                )
+                const defs = yield* workflows.definitions(context.sessionID)
                 return {
                   output: { count: defs.length },
                   content: defs.length

@@ -66,6 +66,7 @@ test("prompt footer separates simultaneous subagent, shell, and usage status", a
 
 test("prompt footer can hide details", async () => {
   const color = RGBA.fromInts(200, 200, 200)
+  const accent = RGBA.fromInts(10, 120, 250)
   const context = {
     location: { directory: "/workspace" },
     theme: {
@@ -73,11 +74,11 @@ test("prompt footer can hide details", async () => {
         base: color,
         muted: color,
       },
+      hue: { accent: { 500: accent } },
     },
     keymap: {
       shortcuts: (id: string) => {
         if (id === "command.palette.show") return ["ctrl+p"]
-        if (id === "agent.cycle") return ["shift+tab"]
         return []
       },
     },
@@ -137,7 +138,17 @@ test("prompt footer can hide details", async () => {
 
     setSessionID(undefined)
     await app.renderOnce()
-    expect(app.captureCharFrame()).not.toContain("shift+tab agents")
+    expect(app.captureCharFrame()).not.toContain("◆ auto")
+
+    setShowDetails(true)
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("◆ auto")
+    expect(app.captureCharFrame()).not.toContain("ask/auto")
+    const span = app
+      .captureSpans()
+      .lines.flatMap((line) => line.spans)
+      .find((item) => item.text.includes("◆ auto"))
+    expect(span?.fg.toInts()).toEqual(accent.toInts())
   } finally {
     app.renderer.destroy()
   }
@@ -151,7 +162,7 @@ test("prompt footer shows the session goal and its status", async () => {
   const [parentID, setParentID] = createSignal<string | undefined>()
   const context = {
     location: { directory: "/workspace" },
-    theme: { text: { base: color, muted: color } },
+    theme: { text: { base: color, muted: color }, hue: { accent: { 500: color } } },
     keymap: { shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : []) },
     data: {
       session: {
@@ -199,7 +210,7 @@ test("prompt footer keeps usage and cost and truncates a long goal at 80 columns
   })
   const context = {
     location: { directory: "/workspace" },
-    theme: { text: { base: color, muted: color } },
+    theme: { text: { base: color, muted: color }, hue: { accent: { 500: color } } },
     keymap: { shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : []) },
     data: {
       session: {

@@ -30,6 +30,7 @@ import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
+import { askFor } from "./lib/permission"
 
 // Real SessionExecution, runner, tools, permissions, forms, jobs, and shell processes. Only the
 // provider (TestLLM) and model resolution are substituted, so every interrupt below travels the
@@ -308,7 +309,8 @@ describe("Session interrupt", () => {
 
   it.live("withdraws a pending permission request on interrupt", () =>
     Effect.gen(function* () {
-      const h = yield* harness([{ action: "shell", resource: "*", effect: "ask" }])
+      const h = yield* harness()
+      yield* h.local(askFor((event) => event.action === "shell"))
       yield* h.test.push(TestLLM.tool("call-ask", "shell", { command: "echo asked" }))
       const asked = yield* h.observe(h.bus.subscribe(Permission.Event.Asked), forSession(h.session.id))
       const replied = yield* h.observe(h.bus.subscribe(Permission.Event.Replied), forSession(h.session.id))

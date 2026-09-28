@@ -11,13 +11,14 @@ const sources: ConfigDiscovery.Sources = {
   project: [{ path: root, present: false }],
   claude: [AbsolutePath.make(path.join(project, ".claude"))],
   agents: [AbsolutePath.make(path.join(project, ".agents"))],
+  opencode: [AbsolutePath.make(path.join(project, ".opencode"))],
 }
 
 describe("ConfigWatch.plan", () => {
   test("groups missing candidates and keeps parent watches when roots appear", () => {
     const missing = ConfigWatch.plan(sources)
     expect(Array.from(missing.values())).toEqual([
-      { path: project, type: "entries", names: [".agents", ".claude", ".supercode", "supercode.json", "supercode.jsonc"] },
+      { path: project, type: "entries", names: [".agents", ".claude", ".opencode", ".supercode", "supercode.json", "supercode.jsonc"] },
     ])
     const present = ConfigWatch.plan({ ...sources, project: [{ path: root, present: true }] })
     expect(Array.from(present.values())).toEqual([

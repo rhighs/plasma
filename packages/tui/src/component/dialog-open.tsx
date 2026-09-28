@@ -141,7 +141,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
   const [matched] = createResource(
     () => {
       const value = filter().trim()
-      return /^ses_[0-9A-Za-z]{26}$/.test(value) ? value : undefined
+      return /^(?:sc|ses)_[0-9A-Za-z]{26}$/.test(value) ? value : undefined
     },
     (sessionID) =>
       client.api.session

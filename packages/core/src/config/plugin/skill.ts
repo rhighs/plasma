@@ -7,6 +7,7 @@ import { Global } from "@supercode/util/global"
 import path from "path"
 import { Effect, FiberMap, PubSub, Semaphore, Stream } from "effect"
 import { Config } from "../../config.js"
+import { ConfigCompat } from "../compat.js"
 import { Watcher } from "../../filesystem/watcher.js"
 import { Location } from "../../location.js"
 import { AbsolutePath } from "../../schema.js"
@@ -25,8 +26,9 @@ export const Plugin = define({
     const global = yield* Global.Service
     const location = yield* Location.Service
     const watcher = yield* Watcher.Service
-    const loaded: { entries: Entry[]; skills: Skill.Info[] } = {
+    const loaded: { entries: Entry[]; layout: ConfigCompat.Layout; skills: Skill.Info[] } = {
       entries: yield* config.entries(),
+      layout: ConfigCompat.empty,
       skills: [],
     }
     const watches = yield* FiberMap.make<string>()
@@ -80,25 +82,31 @@ export const Plugin = define({
         if (result.some((item) => Skill.Source.equals(item, source))) return
         result.push(source)
       }
-      const directories = loaded.entries.flatMap((entry) => (entry.type === "directory" ? [entry.path] : []))
-      const items = loaded.entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))
-      for (const directory of directories) {
-        add(Skill.DirectorySource.make({ type: "directory", path: AbsolutePath.make(path.join(directory, "skill")) }))
-        add(Skill.DirectorySource.make({ type: "directory", path: AbsolutePath.make(path.join(directory, "skills")) }))
-      }
-      for (const item of items) {
-        if (URL.canParse(item) && /^(https?:)$/.test(new URL(item).protocol)) {
-          add(Skill.UrlSource.make({ type: "url", url: item }))
-          continue
+      const directory = (item: AbsolutePath) => add(Skill.DirectorySource.make({ type: "directory", path: item }))
+      const configured = (entries: Entry[]) => {
+        for (const entry of entries) {
+          if (entry.type !== "directory") continue
+          directory(AbsolutePath.make(path.join(entry.path, "skill")))
+          directory(AbsolutePath.make(path.join(entry.path, "skills")))
         }
-        const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
-        add(
-          Skill.DirectorySource.make({
-            type: "directory",
-            path: AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)),
-          }),
-        )
+        for (const item of entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))) {
+          if (URL.canParse(item) && /^(https?:)$/.test(new URL(item).protocol)) {
+            add(Skill.UrlSource.make({ type: "url", url: item }))
+            continue
+          }
+          const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
+          directory(AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)))
+        }
       }
+      // Scope outranks origin: global compat < global config < project compat < project config.
+      const split =
+        loaded.entries.findLastIndex(
+          (entry) => entry.path !== undefined && FSUtil.contains(global.config, entry.path),
+        ) + 1
+      loaded.layout.global.skills.forEach(directory)
+      configured(loaded.entries.slice(0, split))
+      loaded.layout.project.skills.forEach(directory)
+      configured(loaded.entries.slice(split))
       return result
     }
 
@@ -149,6 +157,8 @@ export const Plugin = define({
     const refresh = Effect.fn("ConfigSkillPlugin.refresh")(
       function* (file?: string) {
         yield* FiberMap.clear(watches)
+        const roots = config.compatibility ? yield* config.compatibility() : ConfigCompat.none
+        loaded.layout = yield* ConfigCompat.layout(roots, loaded.entries)
         const skills = new Map<Skill.ID, Skill.Info>()
         const current = sources()
         for (const source of current) {
@@ -172,6 +182,11 @@ export const Plugin = define({
     yield* Stream.fromSubscription(updates).pipe(
       Stream.debounce("100 millis"),
       Stream.runForEach((file) => refresh(file).pipe(Effect.andThen(ctx.skill.reload()))),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    // Config reports ecosystem roots appearing or disappearing; the roots themselves are not recursively watched.
+    yield* config.changes().pipe(
+      Stream.runForEach((update) => PubSub.publish(changes, update.path)),
       Effect.forkScoped({ startImmediately: true }),
     )
     yield* refresh()

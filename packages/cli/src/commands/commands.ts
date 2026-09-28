@@ -93,7 +93,9 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
               "log",
               "repos",
             ]).pipe(
-              Argument.withDescription("Print only one path: db, home, data, config, cache, state, tmp, bin, log, repos"),
+              Argument.withDescription(
+                "Print only one path: db, home, data, config, cache, state, tmp, bin, log, repos",
+              ),
               Argument.optional,
             ),
           },
@@ -245,6 +247,62 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
           description: "Remove a plugin from global configuration",
           params: {
             package: Argument.string("package").pipe(Argument.withDescription("configured package specifier")),
+          },
+        }),
+      ],
+    }),
+    Spec.make("skills", {
+      description: "Manage agent skills (SKILL.md), compatible with npx skills",
+      commands: [
+        Spec.make("install", {
+          description: "Install skills from a git repository, owner/repo shorthand or local path",
+          aliases: ["add"],
+          params: {
+            source: Argument.string("source").pipe(
+              Argument.withDescription("owner/repo[#ref], git URL[#ref] or local path"),
+            ),
+            global: Flag.boolean("global").pipe(
+              Flag.withAlias("g"),
+              Flag.withDescription("Install to ~/.agents/skills instead of ./.agents/skills"),
+              Flag.withDefault(false),
+            ),
+            skill: Flag.string("skill").pipe(
+              Flag.withAlias("s"),
+              Flag.withDescription("Skill to install; repeat for several, '*' for all"),
+              Flag.atMost(100),
+            ),
+            yes: Flag.boolean("yes").pipe(
+              Flag.withAlias("y"),
+              Flag.withDescription("Skip prompts: install every skill found and replace existing ones"),
+              Flag.withDefault(false),
+            ),
+            force: Flag.boolean("force").pipe(
+              Flag.withDescription("Replace existing skills with different content"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
+        Spec.make("list", {
+          description: "List installed skills in ./.agents/skills and ~/.agents/skills",
+          aliases: ["ls"],
+          params: {
+            global: Flag.boolean("global").pipe(
+              Flag.withAlias("g"),
+              Flag.withDescription("Only list global skills"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
+        Spec.make("remove", {
+          description: "Remove an installed skill",
+          aliases: ["rm"],
+          params: {
+            name: Argument.string("name").pipe(Argument.withDescription("Installed skill directory name")),
+            global: Flag.boolean("global").pipe(
+              Flag.withAlias("g"),
+              Flag.withDescription("Remove from ~/.agents/skills instead of ./.agents/skills"),
+              Flag.withDefault(false),
+            ),
           },
         }),
       ],

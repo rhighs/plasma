@@ -2257,7 +2257,7 @@ export function make(options: ClientOptions) {
               shell: input?.["shell"],
               model: input?.["model"],
               model_tiers: input?.["model_tiers"],
-              permission_mode: input?.["permission_mode"],
+              compat: input?.["compat"],
               goal: input?.["goal"],
               compaction: input?.["compaction"],
               experimental: input?.["experimental"],

@@ -104,7 +104,7 @@ describe("Config", () => {
             // project walk enabled.
             Effect.gen(function* () {
               const config = yield* Config.Service
-              expect(yield* config.compatibility!()).toEqual({ claude: [], agents: [] })
+              expect(yield* config.compatibility!()).toEqual({ claude: [], agents: [], opencode: [] })
               const watcher = yield* Watcher.Test
               expect(
                 (yield* watcher.subscriptions()).filter((watch) => watch.type === "entries" && watch.path === home),
@@ -244,7 +244,11 @@ describe("Config", () => {
               const config = yield* Config.Service
               expect(Config.latest(yield* config.entries(), "shell")).toBe("global")
               const watcher = yield* Watcher.Test
-              expect((yield* watcher.subscriptions()).map((subscription) => subscription.path)).toEqual([global])
+              // The XDG config home stays watched for other agents' global roots (agents, opencode).
+              expect((yield* watcher.subscriptions()).map((subscription) => subscription.path)).toEqual([
+                global,
+                tmp.path,
+              ])
             }).pipe(
               Effect.provide(
                 testLayer(project, global, project, undefined, undefined, emptyCredentialNode, emptyWellknownNode, {
@@ -945,7 +949,16 @@ describe("Config", () => {
               {
                 type: "entries",
                 path: tmp.path,
-                names: [".agents", ".claude", ".supercode", "supercode.json", "supercode.jsonc"],
+                names: [
+                  ".agents",
+                  ".claude",
+                  ".opencode",
+                  ".supercode",
+                  "agents",
+                  "opencode",
+                  "supercode.json",
+                  "supercode.jsonc",
+                ],
               },
             ])
           }).pipe(Effect.provide(testLayer(tmp.path, undefined, undefined, undefined, Watcher.testLayer)))
@@ -1511,7 +1524,16 @@ describe("Config", () => {
             expect(yield* watcher.subscriptions()).toContainEqual({
               path: tmp.path,
               type: "entries",
-              names: [".agents", ".claude", ".supercode", "supercode.json", "supercode.jsonc"],
+              names: [
+                ".agents",
+                ".claude",
+                ".opencode",
+                ".supercode",
+                "agents",
+                "opencode",
+                "supercode.json",
+                "supercode.jsonc",
+              ],
             })
           }).pipe(Effect.provide(testLayer(tmp.path)))
         }),

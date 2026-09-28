@@ -41,6 +41,7 @@ import { tempGlobalLayer } from "./fixture/global"
 import { TaskRunner } from "@supercode/core/task/runner"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
+import { askFor } from "./lib/permission"
 import { executeTool, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 const childText = "child final response"
@@ -724,13 +725,9 @@ describe("SubagentTool", () => {
           const locations = yield* LocationServiceMap.Service
           const location = locations.get(parent.location)
           // The child's own nested subagent call must be approved first, so it parks on a permission ask.
-          yield* Agent.Service.use((agents) =>
-            agents.transform((editor) =>
-              editor.update(Agent.ID.make("reviewer"), (agent) => {
-                agent.permissions.push({ action: "subagent", resource: "*", effect: "ask" })
-              }),
-            ),
-          ).pipe(Effect.provide(location))
+          yield* askFor((event) => event.action === "subagent" && event.sessionID !== parent.id).pipe(
+            Effect.provide(location),
+          )
           const registry = yield* Tool.Service.pipe(Effect.provide(location))
 
           const notices = yield* parentNotices(parent.id, 2)
@@ -1236,7 +1233,7 @@ describe("SubagentTool", () => {
             }),
           ).toMatchObject({
             status: "error",
-            error: { message: expect.stringContaining('sessionID: Expected a string starting with "ses"') },
+            error: { message: expect.stringContaining('sessionID: Expected a string starting with "sc_" or "ses"') },
           })
           expect(yield* call(parent.id, "call-parent-id")).toEqual({
             status: "error",

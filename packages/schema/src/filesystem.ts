@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { optional } from "./schema.js"
 import { ephemeral, inventory } from "./event.js"
 import { AbsolutePath, NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
+import { SessionID } from "./session-id.js"
 
 const Changed = ephemeral({
   type: "filesystem.changed",
@@ -12,7 +13,14 @@ const Changed = ephemeral({
     event: Schema.Literals(["add", "change", "unlink"]),
   },
 })
-export const Event = { Changed, Definitions: inventory(Changed) }
+const Edited = ephemeral({
+  type: "filesystem.edited",
+  schema: {
+    file: Schema.String,
+    sessionID: SessionID,
+  },
+})
+export const Event = { Changed, Edited, Definitions: inventory(Changed, Edited) }
 
 export interface Entry extends Schema.Schema.Type<typeof Entry> {}
 export const Entry = Schema.Struct({

@@ -1,9 +1,8 @@
 export * as Permission from "./permission.js"
 
 import { makeLocationNode } from "@supercode/util/effect/app-node"
-import { Context, Deferred, Effect, Layer, Schema, Stream } from "effect"
+import { Context, Deferred, Effect, Layer, Schema } from "effect"
 import { Permission } from "@supercode/schema/permission"
-import { SessionEvent } from "@supercode/schema/session-event"
 import { Bus } from "./bus.js"
 import { Location } from "./location.js"
 import { Agent } from "./agent.js"
@@ -13,7 +12,6 @@ import { SessionStore } from "./session/store.js"
 import { Wildcard } from "./util/wildcard.js"
 import { PermissionSaved } from "./permission/saved.js"
 import { PluginHooks } from "./plugin/hooks.js"
-import { Config } from "./config.js"
 
 const PermissionEffect = Permission.Effect
 export { PermissionEffect as Effect }
@@ -133,7 +131,6 @@ const layer = Layer.effect(
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
     const hooks = yield* PluginHooks.Service
-    const config = yield* Config.Service
     const pending = new Map<ID, Pending>()
     let closed = false
 
@@ -153,39 +150,11 @@ const layer = Layer.effect(
     }).pipe(Effect.uninterruptible)
     yield* Effect.addFinalizer(() => close)
 
-    const savedRules = Effect.fnUntraced(function* () {
-      return (yield* saved.list({ projectID: location.project.id })).map(
-        (item): Permission.Rule => ({
-          action: item.action,
-          resource: item.resource,
-          effect: "allow",
-        }),
-      )
-    })
-
     const configured = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, agentID?: Agent.ID) {
       const session = yield* sessions.get(sessionID)
       if (!session) return yield* new SessionErrors.NotFoundError({ sessionID })
       const agent = yield* agents.resolve(agentID ?? session.agent)
       return merge(agent?.permissions ?? missingAgentPermissions, session.permissions ?? [])
-    })
-
-    const root = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-      let session = yield* sessions.get(sessionID)
-      while (session?.parentID) {
-        const parent = yield* sessions.get(session.parentID)
-        if (!parent) break
-        session = parent
-      }
-      return session
-    })
-
-    const mode = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-      return (
-        Permission.modeFromMetadata((yield* root(sessionID))?.metadata) ??
-        Config.latest(yield* config.entries(), "permission_mode") ??
-        "ask"
-      )
     })
 
     function denied(input: Pick<Request, "action" | "resources">, rules: Permission.Ruleset) {
@@ -199,18 +168,6 @@ const layer = Layer.effect(
     const evaluateInput = Effect.fnUntraced(function* (input: AssertInput) {
       const rules = yield* configured(input.sessionID, input.agent)
       if (denied(input, rules)) return { effect: "deny" as const, rules }
-      const all = [...rules, ...(yield* savedRules())]
-      // Saved "always" approvals only refine a blanket ask. An ask configured for a specific resource
-      // pattern is an approval boundary that a stored approval must not silently lift.
-      const targeted = input.resources.filter((resource) => {
-        const rule = evaluate(input.action, resource, rules)
-        return rule.effect === "ask" && rule.resource !== "*"
-      })
-      const effects = input.resources.map((resource) =>
-        targeted.includes(resource) ? "ask" : evaluate(input.action, resource, all).effect,
-      )
-      const effect: Permission.Effect =
-        effects.includes("ask") && (yield* mode(input.sessionID)) === "ask" ? "ask" : "allow"
       const event = yield* hooks.trigger("permission", "evaluate", {
         sessionID: input.sessionID,
         agent: input.agent,
@@ -218,19 +175,18 @@ const layer = Layer.effect(
         resources: input.resources,
         metadata: input.metadata,
         source: input.source,
-        effect,
+        effect: "allow",
       })
-      return { effect: event.effect, message: event.message, rules: all, savable: targeted.length === 0 }
+      return { effect: event.effect, message: event.message, rules }
     })
 
-    function request(input: AssertInput, result: { readonly message?: string; readonly savable?: boolean }): Request {
+    function request(input: AssertInput, result: { readonly message?: string }): Request {
       return {
         id: input.id ?? ID.create(),
         sessionID: input.sessionID,
         action: input.action,
         resources: input.resources,
-        // Without save patterns clients do not offer "always", which could not lift a targeted ask.
-        save: result.savable ? input.save : undefined,
+        save: input.save,
         metadata: input.metadata,
         source: input.source,
         message: result.message,
@@ -378,20 +334,6 @@ const layer = Layer.effect(
       return Array.from(pending.values(), (item) => item.request).filter((request) => request.sessionID === sessionID)
     })
 
-    yield* bus.subscribe([SessionEvent.MetadataUpdated]).pipe(
-      Stream.filter((event) => Permission.modeFromMetadata(event.data.metadata) === "auto"),
-      Stream.runForEach((event) =>
-        Effect.forEach(Array.from(pending.values()), (item) =>
-          Effect.gen(function* () {
-            if ((yield* root(item.request.sessionID))?.id !== event.data.sessionID) return
-            yield* reply({ requestID: item.request.id, reply: "once" }).pipe(Effect.ignore)
-          }),
-        ),
-      ),
-      Effect.catchCause((cause) => Effect.logWarning("auto mode could not approve pending permissions", { cause })),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-
     return Service.of({ ask, assert, reply, get, forSession, list, close })
   }),
 )
@@ -399,5 +341,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Location.node, Agent.node, SessionStore.node, PermissionSaved.node, PluginHooks.node, Config.node],
+  deps: [Bus.node, Location.node, Agent.node, SessionStore.node, PermissionSaved.node, PluginHooks.node],
 })

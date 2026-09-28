@@ -10,7 +10,6 @@ import { ConfigAgentPlugin } from "@supercode/core/config/plugin/agent"
 import { ConfigCommandPlugin } from "@supercode/core/config/plugin/command"
 import { ConfigProviderPlugin } from "@supercode/core/config/plugin/provider"
 import { ConfigReferencePlugin } from "@supercode/core/config/plugin/reference"
-import { ConfigCompatibilityPlugin } from "@supercode/core/config/plugin/compatibility"
 import { ConfigSkillPlugin } from "@supercode/core/config/plugin/skill"
 import { Bus } from "@supercode/core/bus"
 import { Integration } from "@supercode/core/integration"
@@ -49,6 +48,8 @@ describe("config plugin reloads", () => {
     { root: "../.claude", global: false },
     { root: "home/.agents", global: true },
     { root: "home/.claude", global: true },
+    { root: ".opencode", global: false },
+    { root: "global/../opencode", global: true },
   ]) {
     it.live(`loads skills when ${input.root} appears after startup`, () =>
       Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
@@ -60,18 +61,20 @@ describe("config plugin reloads", () => {
             yield* Effect.promise(async () => {
               await fs.mkdir(path.join(project, "home"), { recursive: true })
               await fs.mkdir(path.join(project, "global"))
-              await Bun.write(file, JSON.stringify({ shell: "initial" }))
+              await Bun.write(file, JSON.stringify({ shell: "initial", compat: { claude: { skills: true } } }))
             })
             return yield* Effect.gen(function* () {
               const config = yield* Config.Service
               const plugins = yield* Plugin.Service
               const skills = yield* Skill.Service
               const host = yield* PluginHost.make(plugins)
-              yield* ConfigCompatibilityPlugin.Plugin.effect(host)
+              yield* ConfigSkillPlugin.Plugin.effect(host)
               expect(yield* skills.list()).toEqual([])
 
               // Finish startup by observing an ordinary config reload before creating the root.
-              yield* Effect.promise(() => Bun.write(file, JSON.stringify({ shell: "ready" })))
+              yield* Effect.promise(() =>
+                Bun.write(file, JSON.stringify({ shell: "ready", compat: { claude: { skills: true } } })),
+              )
               yield* waitUntil(
                 config.entries().pipe(Effect.map((entries) => Config.latest(entries, "shell") === "ready")),
               )

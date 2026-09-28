@@ -11,6 +11,7 @@ import { Location } from "@supercode/core/location"
 import { AbsolutePath } from "@supercode/core/schema"
 import { Job } from "@supercode/core/job"
 import { LocationServiceMap } from "@supercode/core/location-service-map"
+import { Form } from "@supercode/core/form"
 import { Mailbox } from "@supercode/core/mailbox"
 import { Session } from "@supercode/core/session"
 import { SessionExecution } from "@supercode/core/session/execution"
@@ -136,8 +137,9 @@ describe("Workflow", () => {
 
       const mailbox = yield* Mailbox.Service
       const messages = yield* mailbox.list({ to: session.id })
-      expect(messages).toHaveLength(1)
-      expect(messages[0]).toMatchObject({ from: `workflow:${run.id}`, kind: "result", text: "done 42" })
+      expect(messages).toHaveLength(2)
+      expect(messages[0]?.text).toContain("gate failed")
+      expect(messages[1]).toMatchObject({ from: `workflow:${run.id}`, kind: "result", text: "done 42" })
     }),
   )
 
@@ -199,6 +201,105 @@ describe("Workflow", () => {
       expect(detail.run.status).toBe("paused")
       expect(detail.run.reason).toContain("restarted")
       expect(detail.steps.find((step) => step.id === "slow")?.state).toBe("interrupted")
+      const busy = yield* workflows.start({ sessionID: session.id, workflow: "check" }).pipe(Effect.flip)
+      expect(busy.message).toContain("/workflow resume or /workflow cancel")
+      const resumed = yield* workflows.resume(run.id)
+      expect(resumed.status).toBe("running")
+      yield* workflows.cancel(run.id)
+    }),
+  )
+
+  it.live("runs a script that only calls workflow(name, fn)", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(`workflow("check", async (ctx) => (await ctx.shell("echo hi")).output.trim())`)
+      const workflows = yield* Workflow.Service
+      const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+      const done = yield* settle(workflows, run.id, ["failed", "completed"])
+      expect(done.error).toBeUndefined()
+      expect(done.result).toBe("hi")
+    }),
+  )
+
+  it.live("rejects a script that does not load without recording a run, keeping the error position", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(`export default async (ctx) => {\n  const x = ;\n}\n`)
+      const workflows = yield* Workflow.Service
+      const err = yield* workflows.start({ sessionID: session.id, workflow: "check" }).pipe(Effect.flip)
+      expect(err._tag).toBe("Workflow.StartError")
+      expect(err.message).toMatch(/2:\d+/)
+      expect(yield* workflows.list({ sessionID: session.id })).toEqual([])
+    }),
+  )
+
+  it.live("rejects ultra without an objective without recording a run", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(SCRIPT)
+      const workflows = yield* Workflow.Service
+      const err = yield* workflows.start({ sessionID: session.id, workflow: "ultra", input: "  " }).pipe(Effect.flip)
+      expect(err.message).toContain("Say what to do")
+      expect(yield* workflows.list({ sessionID: session.id })).toEqual([])
+    }),
+  )
+
+  it.live("tells the owner when a run fails", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(`export default async (ctx) => ctx.fail("boom")`)
+      const workflows = yield* Workflow.Service
+      const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+      expect((yield* settle(workflows, run.id, ["failed", "completed"])).status).toBe("failed")
+      const mailbox = yield* Mailbox.Service
+      const messages = yield* mailbox.list({ to: session.id })
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.text).toContain("boom")
+    }),
+  )
+
+  it.live("reads descriptions of project workflows", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(SCRIPT)
+      const workflows = yield* Workflow.Service
+      const found = (yield* workflows.definitions(session.id)).find((item) => item.name === "check")
+      expect(found?.description).toBe("test workflow")
+    }),
+  )
+
+  it.live("reloads helpers a script imports", () =>
+    Effect.gen(function* () {
+      const { dir, session } = yield* setup(`import { value } from "./lib/value.ts"\nexport default async () => value`)
+      mkdirSync(path.join(dir, ".supercode", "workflows", "lib"))
+      const lib = path.join(dir, ".supercode", "workflows", "lib", "value.ts")
+      writeFileSync(lib, `export const value = 1`)
+      const workflows = yield* Workflow.Service
+      const first = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+      expect((yield* settle(workflows, first.id, ["failed", "completed"])).result).toBe(1)
+      writeFileSync(lib, `export const value = 2`)
+      const second = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+      expect((yield* settle(workflows, second.id, ["failed", "completed"])).result).toBe(2)
+    }),
+  )
+
+  it.live("pauses instead of rejecting when an approval is dismissed", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(
+        `export default async (ctx) => (await ctx.approve({ id: "ok", title: "Ship?", message: "ship it" })) ? "yes" : "no"`,
+      )
+      const workflows = yield* Workflow.Service
+      const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+      yield* settle(workflows, run.id, ["waiting"])
+      const locations = yield* LocationServiceMap.Service
+      const forms = Form.Service.use((svc) => svc.list({ sessionID: session.id })).pipe(
+        Effect.provide(locations.get(session.location)),
+      )
+      const pending = yield* forms.pipe(
+        Effect.repeat({ until: (list) => list.length > 0, schedule: Schedule.spaced("20 millis") }),
+        Effect.timeout("10 seconds"),
+      )
+      const field = pending[0]?.fields[0]
+      expect(field?.type === "string" && field.options?.[0]?.value).toBe("reject")
+      yield* Form.Service.use((svc) => svc.cancel(pending[0]!.id)).pipe(Effect.provide(locations.get(session.location)))
+      const paused = yield* settle(workflows, run.id, ["paused", "failed", "completed"])
+      expect(paused.status).toBe("paused")
+      expect((yield* workflows.get(run.id)).steps.find((step) => step.id === "ok")?.state).toBe("interrupted")
       yield* workflows.cancel(run.id)
     }),
   )
@@ -232,6 +333,21 @@ describe("Task", () => {
       yield* tasks.fail(second.id, { error: "nope" })
       expect(yield* tasks.get(second.id)).toMatchObject({ status: "failed", error: "nope" })
       expect((yield* tasks.list({ parentID: lead.id })).map((task) => task.title)).toEqual(["first", "second"])
+    }),
+  )
+
+  it.live("lists nested tasks under the root session", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const dir = yield* tmpdirScoped()
+      const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+      const lead = yield* sessions.create({ location })
+      const child = yield* sessions.create({ location })
+      const tasks = yield* Task.Service
+      yield* tasks.create({ title: "child", parentID: lead.id, sessionID: child.id })
+      yield* tasks.create({ title: "grandchild", parentID: child.id })
+      yield* tasks.create({ title: "other", parentID: (yield* sessions.create({ location })).id })
+      expect((yield* tasks.list({ rootID: lead.id })).map((task) => task.title)).toEqual(["child", "grandchild"])
     }),
   )
 })

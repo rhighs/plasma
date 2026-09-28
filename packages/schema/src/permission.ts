@@ -64,14 +64,3 @@ export const Rule = Schema.Struct({
 
 export const Ruleset = Schema.Array(Rule).annotate({ identifier: "Permission.Ruleset" })
 export type Ruleset = typeof Ruleset.Type
-
-export const Mode = Schema.Literals(["ask", "auto"]).annotate({ identifier: "Permission.Mode" })
-export type Mode = typeof Mode.Type
-
-/** Session metadata key holding the Permission.Mode of a top-level session. */
-export const modeKey = "permission_mode"
-
-export const modeFromMetadata = (metadata: { readonly [key: string]: unknown } | undefined): Mode | undefined => {
-  const value = metadata?.[modeKey]
-  return value === "ask" || value === "auto" ? value : undefined
-}

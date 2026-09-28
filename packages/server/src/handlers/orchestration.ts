@@ -34,7 +34,7 @@ export const TaskHandler = HttpApiBuilder.group(Api, "server.task", (handlers) =
       .handle("task.list", (ctx) =>
         sessions.get(ctx.params.sessionID).pipe(
           Effect.mapError(missingSession),
-          Effect.andThen(tasks.list({ parentID: ctx.params.sessionID, limit: 200 })),
+          Effect.andThen(tasks.list({ rootID: ctx.params.sessionID, limit: 200 })),
           Effect.map((data) => ({ data })),
         ),
       )

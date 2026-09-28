@@ -7,6 +7,7 @@ import { AbsolutePath, optional } from "./schema.js"
 import { ConfigAgent } from "./config/agent.js"
 import { ConfigMedia } from "./config/media.js"
 import { ConfigCompaction } from "./config/compaction.js"
+import { ConfigCompat } from "./config/compat.js"
 import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
 import { ConfigFormatter } from "./config/formatter.js"
@@ -116,9 +117,8 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description:
       "Shell commands run on workflow, task, tool, model, compaction and idle events; they can block or add feedback",
   }),
-  permission_mode: Permission.Mode.pipe(optional).annotate({
-    description:
-      "Mode new sessions start in: `ask` prompts for actions your permission rules mark as ask, `auto` runs them without asking. Deny rules apply in both. Shift+Tab toggles it per session.",
+  compat: ConfigCompat.Info.pipe(optional).annotate({
+    description: "Opt-in compatibility with other agents' installed skills, commands and MCP servers",
   }),
   goal: ConfigGoal.Info.pipe(optional).annotate({
     description: "Session goal behavior",
@@ -141,7 +141,11 @@ export const Patch = Schema.Struct({
   model_tiers: Schema.optionalKey(
     Schema.Struct({ fast: field(Schema.String), standard: field(Schema.String), strong: field(Schema.String) }),
   ),
-  permission_mode: field(Permission.Mode),
+  compat: Schema.optionalKey(
+    Schema.Struct({
+      claude: Schema.optionalKey(Schema.Struct({ skills: field(Schema.Boolean), mcp: field(Schema.Boolean) })),
+    }),
+  ),
   goal: Schema.optionalKey(
     Schema.Struct({ auto_continue: field(Schema.Boolean), auto_complete: field(Schema.Boolean) }),
   ),

@@ -5,6 +5,7 @@ import SidebarContext from "../feature-plugins/sidebar/context"
 import SidebarFooter from "../feature-plugins/sidebar/footer"
 import SidebarMcp from "../feature-plugins/sidebar/mcp"
 import Orchestration from "../feature-plugins/orchestration"
+import SidebarTeam from "../feature-plugins/team"
 import DiffViewer from "../feature-plugins/system/diff-viewer"
 import Notifications from "../feature-plugins/system/notifications"
 import Plugins from "../feature-plugins/system/plugins"
@@ -16,6 +17,7 @@ export const builtins = [
   PromptFooter,
   PromptBtw,
   Orchestration,
+  SidebarTeam,
   SidebarContext,
   SidebarMcp,
   SidebarFooter,

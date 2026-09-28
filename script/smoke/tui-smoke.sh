@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end TUI smoke test against a mock OpenAI-compatible provider, driven through tmux.
-# Covers streaming, tool calls, Esc interrupts, and Esc on permission and question prompts. With
-# SUPERCODE_BIN it also restarts the background service while a permission is pending (a background
-# service cannot be spawned from source).
+# Covers streaming, tool calls, Esc interrupts, ask rules running without a prompt, and Esc on
+# question prompts.
 # Uses isolated XDG directories and service port; never touches the user's real config or data.
 #   script/smoke/tui-smoke.sh            # runs the CLI from source
 #   SUPERCODE_BIN=./bin/supercode script/smoke/tui-smoke.sh
@@ -12,12 +11,10 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 root="$(mktemp -d "${TMPDIR:-/tmp}/supercode-smoke.XXXXXX")"
 session="supercode-smoke-$$"
 port="${SMOKE_PORT:-48123}"
-service_port=$((port + 1))
 log="$root/screen.log"
 
 cleanup() {
   tmux kill-session -t "$session" 2>/dev/null || true
-  [ -n "${service_started:-}" ] && "$cmd" service stop >/dev/null 2>&1 || true
   [ -n "${mock_pid:-}" ] && kill "$mock_pid" 2>/dev/null || true
   [ "${KEEP:-0}" = 1 ] || rm -rf "$root"
 }
@@ -281,39 +278,16 @@ sleep 0.3
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "Esc on a permission rejects it and stops the turn"
-type_prompt "guard this"
-wait_for "Permission required" 60
-tmux send-keys -t "$session" Escape
-wait_gone "Permission required" 10
-wait_gone "esc interrupt" 20
-[ ! -e "$root/project/smoke-guarded" ] || { echo "FAIL: rejected command ran" >&2; exit 1; }
-type_prompt "after permission"
-wait_for "smoke-ok: after permission" 60
-ok $((SECONDS - t))
-
-t=$SECONDS
-step "shift+tab auto mode runs a guarded command without asking"
-tmux send-keys -t "$session" BTab
-wait_for "Auto mode" 10
-wait_for "Auto · Mock" 10
+step "an ask rule runs the guarded command without a prompt"
 type_prompt "guard this"
 for _ in $(seq 1 60); do
   [ -e "$root/project/smoke-guarded" ] && break
-  screen | grep -q "Permission required" && { echo "FAIL: auto mode still asked" >&2; screen >&2; exit 1; }
+  screen | grep -q "Permission required" && { echo "FAIL: an ask rule still prompted" >&2; screen >&2; exit 1; }
   sleep 0.5
 done
-[ -e "$root/project/smoke-guarded" ] || { echo "FAIL: guarded command did not run in auto mode" >&2; screen >&2; exit 1; }
+[ -e "$root/project/smoke-guarded" ] || { echo "FAIL: guarded command did not run" >&2; screen >&2; exit 1; }
 rm -f "$root/project/smoke-guarded"
-tmux send-keys -t "$session" BTab
-wait_for "Ask mode" 10
-wait_for "Ask · Mock" 10
-type_prompt "guard this"
-wait_for "Permission required" 60
-tmux send-keys -t "$session" Escape
-wait_gone "Permission required" 10
-wait_gone "esc interrupt" 20
-[ ! -e "$root/project/smoke-guarded" ] || { echo "FAIL: ask mode ran the guarded command" >&2; exit 1; }
+wait_gone "esc interrupt" 30
 ok $((SECONDS - t))
 
 t=$SECONDS
@@ -327,26 +301,6 @@ type_prompt "after dismissal"
 wait_for "smoke-ok: after dismissal" 60
 ok $((SECONDS - t))
 
-if [ -n "${SUPERCODE_BIN:-}" ]; then
-  t=$SECONDS
-  step "service restart with a pending permission re-asks"
-  tmux kill-session -t "$session"
-  "$cmd" service set port "$service_port" >/dev/null
-  service_started=1
-  launch --continue
-  wait_for "smoke-ok: after dismissal" 90
-  type_prompt "guard across restart"
-  wait_for "Permission required" 60
-  "$cmd" service restart >/dev/null
-  wait_for "Continuing after restart" 90
-  wait_for "Permission required" 60
-  tmux send-keys -t "$session" Escape
-  wait_gone "Permission required" 10
-  wait_gone "esc interrupt" 20
-  [ ! -e "$root/project/smoke-guarded" ] || { echo "FAIL: rejected command ran" >&2; exit 1; }
-  ok $((SECONDS - t))
-fi
-
 t=$SECONDS
 step "db vacuum refuses while the TUI is open"
 if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
@@ -359,7 +313,6 @@ ok $((SECONDS - t))
 t=$SECONDS
 step "db vacuum runs once the TUI has exited"
 tmux kill-session -t "$session" 2>/dev/null || true
-[ -n "${service_started:-}" ] && "$cmd" service stop >/dev/null 2>&1 || true
 for _ in $(seq 1 20); do
   $cmd db vacuum >"$root/vacuum.log" 2>&1 && break
   sleep 0.5

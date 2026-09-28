@@ -18,6 +18,7 @@ export interface Sources {
   readonly project: readonly { readonly path: AbsolutePath; readonly present: boolean }[]
   readonly claude: readonly AbsolutePath[]
   readonly agents: readonly AbsolutePath[]
+  readonly opencode: readonly AbsolutePath[]
 }
 
 export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options?: Options) {
@@ -27,8 +28,12 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
   const globalDirectory = AbsolutePath.make(global.config)
   const globalAgentsDirectory = AbsolutePath.make(path.join(global.home, ".agents"))
   const globalClaudeDirectory = AbsolutePath.make(path.join(global.home, ".claude"))
-  const globalRoots = yield* Effect.forEach([globalDirectory, globalClaudeDirectory, globalAgentsDirectory], (item) =>
-    fs.resolve(item),
+  // Other agents keep their global config next to ours under the XDG config home.
+  const globalUniversalDirectory = AbsolutePath.make(path.join(path.dirname(global.config), "agents"))
+  const globalOpencodeDirectory = AbsolutePath.make(path.join(path.dirname(global.config), "opencode"))
+  const globalRoots = yield* Effect.forEach(
+    [globalDirectory, globalClaudeDirectory, globalAgentsDirectory, globalUniversalDirectory, globalOpencodeDirectory],
+    (item) => fs.resolve(item),
   )
   const directories =
     (yield* fs.resolve(location.directory)) === globalRoots[0] || options?.project === false
@@ -38,7 +43,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     Effect.gen(function* () {
       // Resolve the parent too: missing children must honor symlinked global roots.
       const parent = yield* fs.resolve(directory)
-      return yield* Effect.forEach([".claude", ".agents", ".supercode", ...names.toReversed()], (name) =>
+      return yield* Effect.forEach([".claude", ".agents", ".opencode", ".supercode", ...names.toReversed()], (name) =>
         fs
           .resolve(path.join(parent, name))
           .pipe(Effect.map((resolved) => ({ item: AbsolutePath.make(path.join(directory, name)), resolved }))),
@@ -63,7 +68,9 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
   return {
     global: globalEnabled ? globalDirectory : undefined,
     explicit: options?.file ? AbsolutePath.make(path.resolve(options.file)) : undefined,
-    direct: visible.filter((item) => ![".agents", ".claude", ".supercode"].includes(path.basename(item))).toReversed(),
+    direct: visible
+      .filter((item) => ![".agents", ".claude", ".opencode", ".supercode"].includes(path.basename(item)))
+      .toReversed(),
     project: yield* Effect.forEach(
       visible.filter((item) => path.basename(item) === ".supercode").toReversed(),
       (directory) => fs.isDir(directory).pipe(Effect.map((present) => ({ path: directory, present }))),
@@ -76,8 +83,14 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     ],
     agents: [
       ...new Set([
-        ...(globalEnabled ? [globalAgentsDirectory] : []),
+        ...(globalEnabled ? [globalUniversalDirectory, globalAgentsDirectory] : []),
         ...visible.filter((item) => path.basename(item) === ".agents").toReversed(),
+      ]),
+    ],
+    opencode: [
+      ...new Set([
+        ...(globalEnabled ? [globalOpencodeDirectory] : []),
+        ...visible.filter((item) => path.basename(item) === ".opencode").toReversed(),
       ]),
     ],
   } satisfies Sources

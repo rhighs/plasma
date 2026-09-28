@@ -31,6 +31,7 @@ import { McpStdio } from "@supercode/core/mcp/stdio"
 import { Permission } from "@supercode/core/permission"
 import { AbsolutePath } from "@supercode/core/schema"
 import { Global } from "@supercode/util/global"
+import { FSUtil } from "@supercode/util/fs-util"
 import { Session } from "@supercode/core/session"
 import { State } from "@supercode/core/state"
 import { McpTool } from "@supercode/core/tool/mcp"
@@ -294,6 +295,7 @@ function resourceMcpLayer(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(Global.Service, overrides?.global ?? Global.make()),
+        AppNodeBuilder.build(LayerNode.group([FSUtil.node])),
         overrides?.entries
           ? Layer.succeed(
               Config.Service,

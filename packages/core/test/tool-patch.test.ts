@@ -23,6 +23,8 @@ import { tmpdir } from "./fixture/tmpdir"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { recordingBus } from "./lib/bus"
+import { Bus } from "@supercode/core/bus"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
 const sessionHooks = new Map<string, (event: SessionHooks["context"]) => Effect.Effect<void>>()
@@ -47,6 +49,7 @@ const patchToolNode = makeLocationNode({
     Formatter.node,
     Location.node,
     Permission.node,
+    Bus.node,
   ],
 })
 
@@ -60,6 +63,7 @@ let readsBeforeEditApproval = 0
 let editApproved = false
 let afterEditApproval = (): Effect.Effect<void> => Effect.void
 let formatFile = (_target: string): Effect.Effect<boolean> => Effect.succeed(false)
+const bus = recordingBus()
 
 const permission = permissionLayer({
   assert: (input) =>
@@ -96,6 +100,7 @@ const reset = () => {
   editApproved = false
   afterEditApproval = () => Effect.void
   formatFile = () => Effect.succeed(false)
+  bus.events.length = 0
 }
 
 const withTool = <A, E, R>(
@@ -137,6 +142,7 @@ const withTool = <A, E, R>(
         Location.node.replace(activeLocation),
         Formatter.node.replace(formatter),
         Permission.node.replace(permission),
+        Bus.node.replace(bus.layer),
       ]),
     ),
   )
@@ -274,6 +280,13 @@ describe("PatchTool", () => {
                 )
                 expect(yield* Effect.promise(() => fs.readFile(update, "utf8"))).toBe("after\n")
                 expect(yield* exists(remove)).toBe(false)
+                const real = yield* Effect.promise(() => fs.realpath(tmp.path))
+                expect(bus.events).toEqual(
+                  ["nested/new.txt", "update.txt", "remove.txt"].map((file) => ({
+                    type: "filesystem.edited",
+                    data: { file: path.join(real, file), sessionID },
+                  })),
+                )
               }),
             ),
           ),

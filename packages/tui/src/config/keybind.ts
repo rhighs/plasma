@@ -170,7 +170,6 @@ export const Definitions = {
   "mcp.list": keybind("none", "List MCP servers"),
   "provider.connect": keybind("none", "Connect integration"),
   "agent.list": keybind("<leader>a", "List agents"),
-  "permission.mode.toggle": keybind("shift+tab", "Toggle ask/auto permission mode"),
   "agent.cycle": keybind("none", "Next agent"),
   "agent.cycle.reverse": keybind("none", "Previous agent"),
   "variant.cycle": keybind("ctrl+t", "Cycle model variants"),

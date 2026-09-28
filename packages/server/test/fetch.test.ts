@@ -443,16 +443,14 @@ it.live("routes pending requests through the Session's instance", () =>
     )
     expect(createdPermission.status).toBe(200)
     expect(yield* Effect.promise(() => createdPermission.json())).toEqual({
-      data: { id: "per_pending_read", effect: "ask" },
+      data: { id: "per_pending_read", effect: "allow" },
     })
 
     const permissions = yield* Effect.promise(() =>
       handler(new Request(`http://supercode.local/api/session/${created.data.id}/permission`, { headers })),
     )
     expect(permissions.status).toBe(200)
-    expect(yield* Effect.promise(() => permissions.json())).toMatchObject({
-      data: [{ id: "per_pending_read", sessionID: created.data.id, action: "shell", resources: ["pwd"] }],
-    })
+    expect(yield* Effect.promise(() => permissions.json())).toEqual({ data: [] })
     expect(yield* loaded()).toHaveLength(1)
   }),
 )

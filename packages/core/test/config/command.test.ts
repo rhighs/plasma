@@ -58,9 +58,12 @@ const it = testEffect(
       Job.node,
       Agent.node,
       TaskRunner.node,
+      Global.node,
+      Watcher.node,
     ]),
     [
       Mcp.node.replace(emptyMcpLayer),
+      Watcher.node.replace(Watcher.testLayer),
       Config.node.replace(emptyConfigLayer),
       Location.node.replace(testLocationLayer),
       ShellSelect.node.replace(shellLayer),
@@ -404,7 +407,9 @@ describeNative("ConfigCommandPlugin native watcher", () => {
     Effect.gen(function* () {
       const fs = yield* FSUtil.Service
       // Watcher events report real paths, so resolve the tempdir symlink up front.
-      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "supercode-core-test-" }).pipe(Effect.flatMap(fs.realPath))
+      const tmp = yield* fs
+        .makeTempDirectoryScoped({ prefix: "supercode-core-test-" })
+        .pipe(Effect.flatMap(fs.realPath))
       const global = path.join(tmp, "global")
       yield* fs.makeDirectory(path.join(global, "commands"), { recursive: true })
       yield* fs.makeDirectory(path.join(tmp, "project"))
@@ -454,6 +459,7 @@ describeNative("ConfigCommandPlugin native watcher", () => {
               Job.node,
               Agent.node,
               TaskRunner.node,
+              Watcher.node,
             ]),
             [
               Location.node.replace(
@@ -472,6 +478,100 @@ describeNative("ConfigCommandPlugin native watcher", () => {
       )
     }),
   )
+})
+
+describe("ConfigCommandPlugin compatibility roots", () => {
+  for (const claude of [false, true])
+    it.live(`loads opencode and ${claude ? "claude" : "no claude"} commands by scope`, () =>
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const tmp = yield* fs
+          .makeTempDirectoryScoped({ prefix: "supercode-core-test-" })
+          .pipe(Effect.flatMap(fs.realPath))
+        const global = path.join(tmp, "global")
+        const home = path.join(global, "home")
+        const project = path.join(tmp, "project")
+        const plugin = path.join(tmp, "plugins", "kit")
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(tmp, "opencode", "command", "og.md"), markdown("opencode global", "og"))
+          await Bun.write(path.join(global, "commands", "shared.md"), markdown("supercode global", "shared"))
+          await Bun.write(path.join(project, ".opencode", "commands", "shared.md"), markdown("opencode project", "s"))
+          await Bun.write(
+            path.join(home, ".claude", "commands", "cc.md"),
+            "---\ndescription: claude\nmodel: sonnet\nallowed-tools: Bash(git:*)\nargument-hint: [x]\n---\ncc $ARGUMENTS",
+          )
+          await Bun.write(path.join(plugin, "commands", "pc.md"), markdown("plugin", "pc"))
+          await Bun.write(
+            path.join(home, ".claude", "plugins", "installed_plugins.json"),
+            JSON.stringify({ version: 2, plugins: { "kit@m": [{ scope: "user", installPath: plugin }] } }),
+          )
+          await Bun.write(
+            path.join(home, ".claude", "settings.json"),
+            JSON.stringify({ enabledPlugins: { "kit@m": true } }),
+          )
+          await Bun.write(
+            path.join(project, "supercode.json"),
+            JSON.stringify({ compat: { claude: { skills: claude } } }),
+          )
+        })
+        const described = yield* Effect.gen(function* () {
+          const command = yield* Command.Service
+          yield* ConfigCommandPlugin.Plugin.effect(
+            host({
+              command: {
+                list: () => Effect.die("unused command.list"),
+                transform: command.transform,
+                reload: command.reload,
+              },
+            }),
+          )
+          return Object.fromEntries(
+            yield* Effect.forEach(["og", "shared", "cc", "pc"], (name) =>
+              command.get(name).pipe(Effect.map((item) => [name, item?.description] as const)),
+            ),
+          )
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(
+              LayerNode.group([
+                Command.node,
+                Config.node,
+                Bus.node,
+                FSUtil.node,
+                AppProcess.node,
+                Global.node,
+                Location.node,
+                ShellSelect.node,
+                Session.node,
+                Job.node,
+                Agent.node,
+                TaskRunner.node,
+                Watcher.node,
+              ]),
+              [
+                Location.node.replace(
+                  Layer.succeed(
+                    Location.Service,
+                    Location.Service.of(location({ directory: AbsolutePath.make(project) })),
+                  ),
+                ),
+                Global.node.replace(Global.layerWith({ config: global, home })),
+                Watcher.node.replace(Watcher.testLayer),
+                ShellSelect.node.replace(shellLayer),
+                Credential.node.replace(emptyCredentialNode),
+                WellKnown.node.replace(emptyWellknownNode),
+              ],
+            ),
+          ),
+        )
+        expect(described).toEqual({
+          og: "opencode global",
+          shared: "opencode project",
+          cc: claude ? "claude" : undefined,
+          pc: claude ? "plugin" : undefined,
+        })
+      }),
+    )
 })
 
 function nextCommandUpdate(bus: Bus.Interface) {

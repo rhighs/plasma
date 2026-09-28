@@ -119,8 +119,8 @@ export function PromptFooter(props: {
             </box>
           </Match>
           <Match when={props.showDetails && layout().shortcuts}>
-            <text fg={props.context.theme.text.base} flexShrink={0}>
-              {shortcut("permission.mode.toggle")} <span style={{ fg: props.context.theme.text.muted }}>ask/auto</span>
+            <text fg={props.context.theme.hue.accent[500]} flexShrink={0}>
+              ◆ auto
             </text>
           </Match>
         </Switch>

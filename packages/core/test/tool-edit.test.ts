@@ -20,6 +20,8 @@ import { tmpdir, withTempDir } from "./fixture/tmpdir"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { recordingBus } from "./lib/bus"
+import { Bus } from "@supercode/core/bus"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
 const editToolNode = makeLocationNode({
@@ -33,6 +35,7 @@ const editToolNode = makeLocationNode({
     Formatter.node,
     Location.node,
     Permission.node,
+    Bus.node,
   ],
 })
 
@@ -74,7 +77,7 @@ const makeEditFixture = () => {
     file: (target) => fixture.formatFile(target),
   })
 
-  return Object.assign(fixture, { permission, formatter })
+  return Object.assign(fixture, { permission, formatter, bus: recordingBus() })
 }
 
 const withTool = <A, E, R>(
@@ -107,6 +110,7 @@ const withTool = <A, E, R>(
         Location.node.replace(activeLocation),
         Formatter.node.replace(fixture.formatter),
         Permission.node.replace(fixture.permission),
+        Bus.node.replace(fixture.bus.layer),
       ]),
     ),
   )
@@ -179,6 +183,9 @@ describe("EditTool", () => {
                 ],
               })
               expect(edit.writes).toEqual([yield* Effect.promise(() => fs.realpath(target))])
+              expect(edit.bus.events).toEqual([
+                { type: "filesystem.edited", data: { file: yield* Effect.promise(() => fs.realpath(target)), sessionID } },
+              ])
             }),
           ),
         ),

@@ -103,7 +103,7 @@ export const Plugin = define({
     yield* ctx.agent.transform((editor) => {
       editor.update(Agent.defaultID, (item) => {
         item.name = Agent.Name.make("Supercode")
-        item.description = "The agent. Runs tools under your permission rules and the session's ask/auto mode."
+        item.description = "The agent. Runs tools autonomously; deny rules in your permissions still apply."
         item.mode = "primary"
         item.permissions.push(
           { action: "question", resource: "*", effect: "allow" },

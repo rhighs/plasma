@@ -490,7 +490,7 @@ export type ConfigWorktree = { directory: string }
 
 export type ConfigHooksHandler = { command: string; matcher?: string; timeout?: number }
 
-export type PermissionMode = "ask" | "auto"
+export type ConfigCompatClaude = { skills?: boolean; mcp?: boolean }
 
 export type ConfigGoal = { auto_continue?: boolean; auto_complete?: boolean }
 
@@ -1103,6 +1103,15 @@ export type FilesystemChanged = {
   type: "filesystem.changed"
   location?: LocationRef
   data: { file: string; event: "add" | "change" | "unlink" }
+}
+
+export type FilesystemEdited = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "filesystem.edited"
+  location?: LocationRef
+  data: { file: string; sessionID: string }
 }
 
 export type ReferenceUpdated = {
@@ -1892,6 +1901,8 @@ export type ConfigHooks = {
   AgentIdle?: Array<ConfigHooksHandler>
 }
 
+export type ConfigCompat = { claude?: ConfigCompatClaude }
+
 export type WorkflowDetail = { run: WorkflowRun1; steps: Array<WorkflowStep1> }
 
 export type SessionInboxMove = {
@@ -2364,7 +2375,7 @@ export type ConfigEntry =
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: string; duration?: string }
         hooks?: ConfigHooks
-        permission_mode?: PermissionMode
+        compat?: ConfigCompat
         goal?: ConfigGoal
         workflow?: ConfigWorkflow
         providers?: {
@@ -2689,6 +2700,7 @@ export type V2Event =
   | SessionRevertCleared
   | SessionRevertCommitted
   | FilesystemChanged
+  | FilesystemEdited
   | ReferenceUpdated
   | PermissionAsked
   | PermissionReplied
@@ -6719,7 +6731,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -6914,7 +6926,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -7109,7 +7121,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -7296,7 +7308,7 @@ export type ConfigUpdateInput = {
       } | null
     }
   }["model_tiers"]
-  readonly permission_mode?: {
+  readonly compat?: {
     readonly shell?: string | null
     readonly model?: string | null
     readonly model_tiers?: {
@@ -7304,7 +7316,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -7490,7 +7502,7 @@ export type ConfigUpdateInput = {
         }
       } | null
     }
-  }["permission_mode"]
+  }["compat"]
   readonly goal?: {
     readonly shell?: string | null
     readonly model?: string | null
@@ -7499,7 +7511,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -7694,7 +7706,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -7889,7 +7901,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -8084,7 +8096,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -8279,7 +8291,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -8474,7 +8486,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null
@@ -8669,7 +8681,7 @@ export type ConfigUpdateInput = {
       readonly standard?: string | null
       readonly strong?: string | null
     }
-    readonly permission_mode?: ("ask" | "auto") | null
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
     readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
     readonly compaction?: {
       readonly auto?: boolean | null

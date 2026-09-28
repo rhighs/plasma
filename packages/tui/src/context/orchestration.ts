@@ -12,14 +12,14 @@ const [state, setState] = createStore<State>({ runs: {}, tasks: {}, steps: {} })
 export const orchestration = state
 
 const RUNNING = new Set<WorkflowRun["status"]>(["queued", "running", "waiting"])
+const UNSETTLED = new Set<WorkflowRun["status"]>([...RUNNING, "paused"])
 
 /** The run a session is executing right now, if any. */
 export const activeRun = (sessionID: string) => state.runs[sessionID]?.find((run) => RUNNING.has(run.status))
 
-/** The newest run a session owns that is not finished for good. */
+/** The run holding the session, else the newest one. */
 export const currentRun = (sessionID: string) =>
-  state.runs[sessionID]?.find((run) => run.status !== "completed" && run.status !== "cancelled") ??
-  state.runs[sessionID]?.[0]
+  state.runs[sessionID]?.find((run) => UNSETTLED.has(run.status)) ?? state.runs[sessionID]?.[0]
 
 const upsert = <T extends { id: string }>(list: T[] | undefined, item: T, newestFirst: boolean) => {
   const items = list ? [...list] : []
@@ -35,7 +35,13 @@ export const setTasks = (sessionID: string, tasks: TaskInfo[]) => setState("task
 export const setSteps = (runID: string, steps: WorkflowStep[]) => setState("steps", runID, steps)
 
 export const upsertRun = (run: WorkflowRun) => setState("runs", run.sessionID, (list) => upsert(list, run, true))
-export const upsertTask = (task: TaskInfo) => setState("tasks", task.parentID, (list) => upsert(list, task, false))
+/** Files a task under the root session whose list already holds the task that started its parent session. */
+export const upsertTask = (task: TaskInfo) => {
+  const key =
+    Object.keys(state.tasks).find((id) => state.tasks[id]?.some((item) => item.sessionID === task.parentID)) ??
+    task.parentID
+  setState("tasks", key, (list) => upsert(list, task, false))
+}
 export const upsertStep = (step: WorkflowStep) =>
   setState(
     produce((draft) => {

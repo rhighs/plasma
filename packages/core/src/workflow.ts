@@ -214,7 +214,14 @@ const layer = Layer.effect(
 
     const definitions: Interface["definitions"] = Effect.fn("Workflow.definitions")(function* (sessionID) {
       const session = yield* sessions.get(sessionID)
-      return WorkflowLoader.list(roots(session))
+      return yield* Effect.forEach(WorkflowLoader.list(roots(session)), (def) =>
+        def.description || !def.path
+          ? Effect.succeed(def)
+          : Effect.tryPromise(() => WorkflowLoader.load(def)).pipe(
+              Effect.map((loaded) => (loaded.description ? { ...def, description: loaded.description } : def)),
+              Effect.orElseSucceed(() => def),
+            ),
+      )
     })
 
     const settings = Effect.fnUntraced(function* (session: SessionSchema.Info) {
@@ -557,16 +564,20 @@ const layer = Layer.effect(
                           required: true,
                           custom: false,
                           options: [
-                            { value: "approve", label: "Approve" },
                             { value: "reject", label: "Reject" },
+                            { value: "approve", label: "Approve" },
                           ],
                         },
                       ],
                     }).pipe(Effect.onInterrupt(() => forms.cancel(form).pipe(Effect.ignore))),
                   ),
                 ).pipe(Effect.orDie)
+                if (state.status !== "answered") {
+                  yield* pauseRun(runID, `Approval "${options.title}" was dismissed`)
+                  return yield* Effect.interrupt
+                }
                 yield* updateRun(runID, { status: "running", reason: null })
-                return state.status === "answered" && state.answer.decision === "approve"
+                return state.answer.decision === "approve"
               }),
           })
         },
@@ -675,11 +686,21 @@ const layer = Layer.effect(
         const value = outcome.value === undefined ? null : JSON.parse(JSON.stringify(outcome.value))
         yield* updateRun(runID, { status: "completed", result: value, reason: null, time_completed: Date.now() })
       } else {
+        const error = message(outcome.cause)
         yield* updateRun(runID, {
           status: "failed",
-          error: message(outcome.cause),
+          error,
           reason: outcome.cause instanceof StepFailed ? `Step ${outcome.cause.step} failed` : null,
           time_completed: Date.now(),
+        })
+        yield* mailbox.send({
+          from: `workflow:${run.id}`,
+          to: run.sessionID,
+          kind: "result",
+          text: `Workflow ${run.workflow} failed: ${error}`,
+          description: `Workflow ${run.workflow}`,
+          metadata: { runID: run.id },
+          resume: false,
         })
       }
       const final = yield* readRun(runID).pipe(Effect.orDie)
@@ -690,15 +711,22 @@ const layer = Layer.effect(
       })
     })
 
+    const resolve = Effect.fnUntraced(function* (session: SessionSchema.Info, name: string) {
+      const found = WorkflowLoader.list(roots(session)).find((item) => item.name === name)
+      if (!found) return yield* new StartError({ message: `Unknown workflow: ${name}` })
+      return yield* Effect.tryPromise({
+        try: () => WorkflowLoader.load(found),
+        catch: (cause) => new StartError({ message: `Could not load workflow "${name}": ${message(cause)}` }),
+      })
+    })
+
     // Starts a driver for a run whose row is already `running`. The run stays owned by this process until it settles.
     const launch = Effect.fnUntraced(function* (run: Run) {
       const session = yield* sessions.get(run.sessionID).pipe(Effect.mapError(() => new StartError({ message: "The run's session no longer exists" })))
-      const found = WorkflowLoader.list(roots(session)).find((item) => item.name === run.workflow)
-      if (!found) return yield* new StartError({ message: `Workflow "${run.workflow}" is no longer defined` })
-      const definition = yield* Effect.tryPromise({
-        try: () => WorkflowLoader.load(found),
-        catch: (cause) => new StartError({ message: `Could not load workflow "${run.workflow}": ${message(cause)}` }),
-      })
+      yield* spawn(run, yield* resolve(session, run.workflow))
+    })
+
+    const spawn = Effect.fnUntraced(function* (run: Run, definition: Api.Loaded) {
       const entry: Active = { controller: new AbortController() }
       active.set(run.id, entry)
       entry.fiber = yield* drive(run.id, definition).pipe(
@@ -731,10 +759,12 @@ const layer = Layer.effect(
       const holder = yield* busy(input.sessionID)
       if (holder)
         return yield* new StartError({
-          message: `Workflow ${holder.workflow} is ${holder.status} in this session (${holder.id}). ${holder.status === "paused" ? "Resume" : "Pause"} or cancel it first.`,
+          message: `Workflow ${holder.workflow} is ${holder.status} in this session (${holder.id}); ${holder.status === "paused" ? "/workflow resume" : "/workflow pause"} or /workflow cancel it first.`,
         })
-      const found = WorkflowLoader.list(roots(session)).find((item) => item.name === input.workflow)
-      if (!found) return yield* new StartError({ message: `Unknown workflow: ${input.workflow}` })
+      const definition = yield* resolve(session, input.workflow)
+      const goal = fromMetadata(session.metadata)
+      if (definition.inputRequired && !input.input?.trim() && (!goal || goal.status === "completed"))
+        return yield* new StartError({ message: definition.inputRequired })
       const gate = yield* hooks.forSession(input.sessionID, {
         event: "WorkflowStart",
         match: input.workflow,
@@ -748,9 +778,9 @@ const layer = Layer.effect(
         .values({
           id,
           session_id: input.sessionID,
-          workflow: found.name,
-          source: found.source,
-          path: found.path ?? null,
+          workflow: definition.name,
+          source: definition.source,
+          path: definition.path ?? null,
           input: input.input ?? null,
           status: "running",
           time_created: now,
@@ -760,11 +790,7 @@ const layer = Layer.effect(
         .pipe(Effect.orDie)
       const run = yield* readRun(id).pipe(Effect.orDie)
       yield* bus.publish(Workflow.Event.RunUpdated, { run })
-      yield* launch(run).pipe(
-        Effect.tapError((error) =>
-          updateRun(id, { status: "failed", error: error.message, time_completed: Date.now() }),
-        ),
-      )
+      yield* spawn(run, definition)
       return run
     })
 

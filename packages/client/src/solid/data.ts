@@ -36,6 +36,7 @@ import type {
   VcsInfo,
   SupercodeEvent,
   SupercodeClient,
+  TeamInfo,
   WebSearchProvider,
 } from "../promise"
 import { Worktree } from "@supercode/schema/worktree"
@@ -129,6 +130,10 @@ type Store = {
     permission: Record<string, PermissionSavedInfo[]>
   }
   location: Record<string, LocationData>
+  team: {
+    info: Record<string, TeamInfo>
+    unread: Record<string, string[]>
+  }
 }
 
 export function locationKey(location: LocationRef) {
@@ -248,6 +253,10 @@ export function createData(config: CreateDataInput) {
       permission: {},
     },
     location: {},
+    team: {
+      info: {},
+      unread: {},
+    },
   })
 
   const [defaultLocation, setDefaultLocation] = createSignal<LocationRef>({ directory: config.directory })
@@ -866,6 +875,34 @@ export function createData(config: CreateDataInput) {
           metadata: event.data.metadata,
           time: { created: event.created },
         })
+        return
+      case "session.skill.activated":
+        message.insert(event.data.sessionID, {
+          id: messageIDFromEvent(event.id),
+          type: "skill",
+          skill: event.data.id,
+          name: event.data.name,
+          text: event.data.text,
+          metadata: event.metadata,
+          time: { created: event.created },
+        })
+        return
+      case "session.forked":
+        result.session.invalidate(event.data.sessionID)
+        refresh(() => result.session.sync(event.data.sessionID))
+        return
+      case "team.updated":
+        setStore("team", "info", event.data.team.id, reconcile(event.data.team))
+        return
+      case "mailbox.sent": {
+        const msg = event.data.message
+        if (msg.time.read !== undefined || store.team.unread[msg.to]?.includes(msg.id)) return
+        setStore("team", "unread", msg.to, (ids) => [...(ids ?? []), msg.id])
+        return
+      }
+      case "mailbox.read":
+        if (!store.team.unread[event.data.to]?.includes(event.data.id)) return
+        setStore("team", "unread", event.data.to, (ids) => ids.filter((id) => id !== event.data.id))
         return
       case "session.shell.started":
         message.insert(event.data.sessionID, {
@@ -1965,6 +2002,35 @@ export function createData(config: CreateDataInput) {
         },
         invalidate(projectID: string) {
           sync.invalidate(`project.permission:${projectID}`)
+        },
+      },
+    },
+    team: {
+      get(sessionID: string) {
+        return Object.values(store.team.info).find(
+          (item) => item.leadSessionID === sessionID || item.members.some((m) => m.sessionID === sessionID),
+        )
+      },
+      sync(sessionID: string) {
+        return sync.run(`team:${sessionID}`, async () => {
+          const info = await api().team.get({ sessionID })
+          if (info) setStore("team", "info", info.id, reconcile(info))
+        })
+      },
+      unread: {
+        count(sessionID: string) {
+          return store.team.unread[sessionID]?.length ?? 0
+        },
+        sync(sessionID: string) {
+          return sync.run(`team.unread:${sessionID}`, async () => {
+            const list = await api().mailbox.list({ sessionID, unread: "true" })
+            setStore(
+              "team",
+              "unread",
+              sessionID,
+              list.map((item) => item.id),
+            )
+          })
         },
       },
     },

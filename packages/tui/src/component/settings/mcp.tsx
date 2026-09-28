@@ -1,4 +1,4 @@
-import type { McpServer } from "@supercode/client"
+import type { ConfigEntry, McpServer } from "@supercode/client"
 import { createSignal, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useClient } from "../../context/client"
@@ -57,6 +57,13 @@ const blank: Draft = {
   url: "",
   headers: {},
   disabled: false,
+}
+
+export function fromClaude(name: string, entries: readonly ConfigEntry[]) {
+  const docs = entries.filter((entry) => entry.type === "document")
+  const compat = docs.findLast((entry) => get(entry, ["info", "compat"]) !== undefined)
+  if (get(compat, ["info", "compat", "claude", "mcp"]) !== true) return false
+  return !docs.some((entry) => get(entry, ["info", "mcp", "servers", name]) !== undefined)
 }
 
 function status(s: McpServer["status"] | undefined) {
@@ -191,7 +198,8 @@ export function McpTab(props: TabProps) {
     },
     ...names().map((name): Item => {
       const s = live().find((x) => x.name === name)
-      const scope = s?.scope ?? (own(name) ? "global" : "project")
+      const claude = fromClaude(name, cfg.entries)
+      const scope = claude ? "from Claude" : (s?.scope ?? (own(name) ? "global" : "project"))
       return {
         key: name,
         group: "Servers",
@@ -200,7 +208,9 @@ export function McpTab(props: TabProps) {
         badge: shadow(name) ? "overridden by project" : undefined,
         description: editable(name)
           ? "Enter to edit, enable or disable, restart or remove."
-          : "Defined in project config; edit it there. Enter to view or restart.",
+          : claude
+            ? "Imported read-only from Claude Code (~/.claude.json or .mcp.json). Enter to restart."
+            : "Defined in project config; edit it there. Enter to view or restart.",
         run: () => edit(name),
       }
     }),

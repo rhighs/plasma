@@ -21,6 +21,7 @@ import type {
   SessionInboxInfo,
   ShellInfo,
   SkillInfo,
+  TeamInfo,
   VcsInfo,
 } from "@supercode/client"
 import type { ResolvedTheme } from "@supercode/theme/tui"
@@ -108,6 +109,14 @@ export interface Data {
       list(projectID: string): PermissionSavedInfo[] | undefined
       sync(projectID: string): Promise<void>
       invalidate(projectID: string): void
+    }
+  }
+  readonly team: {
+    get(sessionID: string): TeamInfo | undefined
+    sync(sessionID: string): Promise<void>
+    readonly unread: {
+      count(sessionID: string): number
+      sync(sessionID: string): Promise<void>
     }
   }
   readonly shell: {

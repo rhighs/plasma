@@ -106,6 +106,8 @@ const verifyAll = async (ctx: Context, id: string, trusted: readonly string[], p
   } satisfies VerifyResult
 }
 
+const NO_OBJECTIVE = "Say what to do: /workflow ultra <task>, or set a goal with /goal first."
+
 /**
  * Plans, explores independent questions in parallel, implements, verifies with bounded repair, reviews, fixes
  * blocking findings and checks acceptance criteria. Small tasks skip exploration and review. Every stage is a
@@ -115,9 +117,10 @@ export const Ultra: Loaded = {
   name: "ultra",
   source: "builtin",
   description: "Plan, explore, implement, verify, review and fix a coding task, sized to the task.",
+  inputRequired: NO_OBJECTIVE,
   run: async (ctx) => {
     const objective = ctx.input.trim() || ctx.goal?.text
-    if (!objective) return ctx.fail("Say what to do: /workflow ultra <task>, or set a goal with /goal first.")
+    if (!objective) return ctx.fail(NO_OBJECTIVE)
     const given = ctx.goal?.criteria ?? []
 
     ctx.phase("Plan")

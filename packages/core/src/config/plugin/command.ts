@@ -7,10 +7,13 @@ import { Model } from "@supercode/schema/model"
 import { Provider } from "@supercode/schema/provider"
 import { AppProcess } from "@supercode/util/process"
 import path from "path"
-import { Effect, Option, PubSub, Schema, Stream } from "effect"
+import { Effect, FiberMap, Option, PubSub, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
+import { Watcher } from "../../filesystem/watcher.js"
+import { Global } from "@supercode/util/global"
+import { ConfigCompat } from "../compat.js"
 import { Location } from "../../location.js"
 import { Session } from "../../session.js"
 import { TaskRunner } from "../../task/runner.js"
@@ -25,11 +28,32 @@ export const Plugin = define({
   effect: Effect.fn(function* (ctx) {
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
+    const global = yield* Global.Service
+    const watcher = yield* Watcher.Service
+    const changes = yield* PubSub.sliding<void>(1)
+    const notify = () => PubSub.publish(changes, undefined)
+    const watches = yield* FiberMap.make<string>()
+    const loadRoot = Effect.fnUntraced(function* (root: string, claude = false) {
+      const commands = yield* loadDirectory(fs, root, claude)
+      return [{ commands: Object.fromEntries(commands.map((command) => [command.name, command.info])) }]
+    })
     const loadEntry = Effect.fnUntraced(function* (entry: Entry) {
       if (entry.type === "document") return [{ commands: entry.info.commands }]
       if (entry.type !== "directory") return []
-      const commands = yield* loadDirectory(fs, entry.path)
-      return [{ commands: Object.fromEntries(commands.map((command) => [command.name, command.info])) }]
+      return yield* loadRoot(entry.path)
+    })
+    const loadCompat = Effect.fnUntraced(function* (roots: ConfigCompat.Roots["commands"]) {
+      for (const root of roots) {
+        for (const name of sourceDirectories) {
+          const target = path.join(root.path, name)
+          if (!(yield* fs.isDir(target))) continue
+          yield* watcher.subscribe({ path: target, type: "directory" }).pipe(
+            Effect.flatMap(Stream.runForEach(() => notify())),
+            FiberMap.run(watches, target, { onlyIfMissing: true, startImmediately: true }),
+          )
+        }
+      }
+      return (yield* Effect.forEach(roots, (root) => loadRoot(root.path, root.claude))).flat()
     })
     const location = yield* Location.Service
     const processes = yield* AppProcess.Service
@@ -37,8 +61,22 @@ export const Plugin = define({
     const sessions = yield* Session.Service
     const agents = yield* Agent.Service
     const runner = yield* TaskRunner.Service
+    // Scope outranks origin: global compat < global config < project compat < project config.
     const load = Effect.fn("ConfigCommandPlugin.load")(function* () {
-      return yield* Effect.forEach(yield* config.entries(), loadEntry).pipe(Effect.map((documents) => documents.flat()))
+      const entries = yield* config.entries()
+      const roots = config.compatibility ? yield* config.compatibility() : ConfigCompat.none
+      const layout = yield* ConfigCompat.layout(roots, entries)
+      const split =
+        entries.findLastIndex((entry) => entry.path !== undefined && FSUtil.contains(global.config, entry.path)) + 1
+      const configured = (items: Entry[]) =>
+        Effect.forEach(items, loadEntry).pipe(Effect.map((documents) => documents.flat()))
+      yield* FiberMap.clear(watches)
+      return [
+        ...(yield* loadCompat(layout.global.commands)),
+        ...(yield* configured(entries.slice(0, split))),
+        ...(yield* loadCompat(layout.project.commands)),
+        ...(yield* configured(entries.slice(split))),
+      ]
     })
     const loaded = { documents: [] as { commands: Info["commands"] }[] }
     const reload = load().pipe(
@@ -50,10 +88,14 @@ export const Plugin = define({
     // trigger a rebuild. Each source is subscribed eagerly on its own fiber
     // (Stream.merge and Stream.debounce both open upstream a fiber hop later)
     // so no update slips through while the debounce starts its pull.
-    const changes = yield* PubSub.sliding<void>(1)
-    const notify = () => PubSub.publish(changes, undefined)
+    // Changes outside recursively watched config directories are ecosystem roots appearing or disappearing.
     yield* config.changes().pipe(
-      Stream.filterEffect((update) => Effect.map(config.entries(), (entries) => isCommandSource(entries, update.path))),
+      Stream.filterEffect((update) =>
+        Effect.map(
+          config.entries(),
+          (entries) => isCommandSource(entries, update.path) || !isConfigDirectory(entries, update.path),
+        ),
+      ),
       Stream.runForEach(notify),
       Effect.forkScoped({ startImmediately: true }),
     )
@@ -148,14 +190,18 @@ function isCommandSource(entries: Entry[], file: string) {
   )
 }
 
-function loadDirectory(fs: FSUtil.Interface, directory: string) {
+function isConfigDirectory(entries: Entry[], file: string) {
+  return entries.some((entry) => entry.type === "directory" && FSUtil.contains(entry.path, file))
+}
+
+function loadDirectory(fs: FSUtil.Interface, directory: string, claude: boolean) {
   return Effect.gen(function* () {
     const files = yield* fs
       .scan("{command,commands}/**/*.md", { cwd: directory, absolute: true, dot: true, symlink: true })
       .pipe(Effect.orElseSucceed(() => [] as string[]))
     return yield* Effect.forEach(files.toSorted(), (filepath) =>
       fs.readFileStringSafe(filepath).pipe(
-        Effect.map((content) => (content === undefined ? undefined : decode(directory, filepath, content))),
+        Effect.map((content) => (content === undefined ? undefined : decode(directory, filepath, content, claude))),
         Effect.orElseSucceed(() => undefined),
       ),
     ).pipe(
@@ -166,10 +212,14 @@ function loadDirectory(fs: FSUtil.Interface, directory: string) {
   })
 }
 
-function decode(directory: string, filepath: string, content: string) {
+function decode(directory: string, filepath: string, content: string, claude: boolean) {
   const markdown = ConfigMarkdown.parseOption(content)
   if (!markdown) return
-  const info = Option.getOrUndefined(decodeCommand({ ...markdown.data, template: markdown.content.trim() }))
+  // Claude Code model aliases such as `sonnet` are not provider/model references.
+  const { model, ...data } = markdown.data
+  const info = Option.getOrUndefined(
+    decodeCommand({ ...data, ...(claude || model === undefined ? {} : { model }), template: markdown.content.trim() }),
+  )
   if (!info) return
   return {
     name: path

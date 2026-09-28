@@ -29,10 +29,7 @@ export interface Interface {
   /** Returns location config documents and discovery sources from lowest to highest priority. */
   readonly entries: () => Effect.Effect<Entry[]>
   /** Compatibility roots consumed by internal compatibility plugins. */
-  readonly compatibility?: () => Effect.Effect<{
-    readonly claude: readonly AbsolutePath[]
-    readonly agents: readonly AbsolutePath[]
-  }>
+  readonly compatibility?: () => Effect.Effect<CompatibilityRoots>
   /**
    * Streams raw filesystem updates under config roots. Config owns root
    * topology and watch reconciliation; domain owners filter this feed for the
@@ -46,6 +43,12 @@ export interface Interface {
   readonly update?: (patch: Patch) => Effect.Effect<void, FSUtil.Error | PatchInvalidError | GlobalInvalidError>
   /** Returns the global config document as written, before variable substitution and normalization. */
   readonly global?: () => Effect.Effect<{ readonly [key: string]: Schema.Json }, FSUtil.Error | GlobalInvalidError>
+}
+
+export interface CompatibilityRoots {
+  readonly claude: readonly AbsolutePath[]
+  readonly agents: readonly AbsolutePath[]
+  readonly opencode: readonly AbsolutePath[]
 }
 
 export class PatchInvalidError extends Schema.TaggedError<PatchInvalidError>()("Config.PatchInvalid", {
@@ -82,10 +85,7 @@ export class Test extends Context.Service<Test, TestInterface>()("@supercode/Con
 /** In-memory config for tests: static entries with replaceable state and a test-driven change feed. */
 export const testLayer = (
   initial: Entry[] = [],
-  compatibility: { readonly claude: readonly AbsolutePath[]; readonly agents: readonly AbsolutePath[] } = {
-    claude: [],
-    agents: [],
-  },
+  compatibility: CompatibilityRoots = { claude: [], agents: [], opencode: [] },
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -294,7 +294,8 @@ export const layer = (options?: Options) =>
           yield* reconcile(discovered)
           const compatibilityChanged =
             !isDeepStrictEqual(sources.claude, discovered.claude) ||
-            !isDeepStrictEqual(sources.agents, discovered.agents)
+            !isDeepStrictEqual(sources.agents, discovered.agents) ||
+            !isDeepStrictEqual(sources.opencode, discovered.opencode)
           if (isDeepStrictEqual(configs, next) && !compatibilityChanged) return
           sources = discovered
           configs = next
@@ -413,6 +414,7 @@ export const layer = (options?: Options) =>
           Effect.all({
             claude: Effect.filter(sources.claude, fs.isDir),
             agents: Effect.filter(sources.agents, fs.isDir),
+            opencode: Effect.filter(sources.opencode, fs.isDir),
           }),
         changes: () => Stream.fromPubSub(updates),
         update,
@@ -426,6 +428,8 @@ const decodeDocument = Schema.decodeUnknownOption(Schema.Record(Schema.String, S
 const containers = new Set([
   "model_tiers",
   "goal",
+  "compat",
+  "compat.claude",
   "compaction",
   "compaction.keep",
   "experimental",

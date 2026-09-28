@@ -10,6 +10,8 @@ import type { Context } from "@supercode/plugin/effect/plugin"
 import { ToolFailure } from "@supercode/ai"
 import { Effect, Schema } from "effect"
 import { Bom } from "@supercode/util/bom"
+import { FileSystem } from "@supercode/schema/filesystem"
+import { Bus } from "../../bus.js"
 import { Environment } from "../../environment/index.js"
 import { FileMutation } from "../../file-mutation.js"
 import { Formatter } from "../../formatter.js"
@@ -39,7 +41,6 @@ export const toModelContent = (output: Output) =>
   `${output.existed ? "Wrote" : "Created"} file successfully: ${output.resource}`
 
 /** Deferred write UX integrations remain visible at the model-facing seam. */
-// TODO: Publish watcher/file-edit events after watcher integration exists.
 // TODO: Add snapshots / undo after design exists.
 // TODO: Add LSP notification and diagnostics after LSP runtime exists.
 
@@ -47,6 +48,7 @@ export const Plugin = {
   id: "supercode.tool.write",
   effect: Effect.fn("WriteTool.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
+    const bus = yield* Bus.Service
     const fileMutation = yield* FileMutation.Service
     const environment = yield* Environment.Service
     const formatter = yield* Formatter.Service
@@ -89,6 +91,7 @@ export const Plugin = {
               if (yield* formatter.file(target.absolute)) {
                 yield* FileMutation.syncTextBom(environment.files, target.absolute, bom)
               }
+              yield* bus.publish(FileSystem.Event.Edited, { file: target.absolute, sessionID: context.sessionID })
               return result
             }).pipe(
               Effect.map((output) => ({ output, content: toModelContent(output) })),

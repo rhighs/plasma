@@ -40,7 +40,7 @@ export type AutocompleteOption = {
   disabled?: boolean
   description?: string
   isDirectory?: boolean
-  onSelect?: () => void
+  onSelect?: (typed?: string) => void
   path?: string
   absolute?: string
   destructive?: { id: string; confirm: string; run: () => void }
@@ -54,6 +54,26 @@ type AutocompleteResults = {
   mode: AutocompleteRef["visible"]
   query: string
   resolved: boolean
+}
+
+/** One row per slash command, listing its aliases. Enter on a fully typed argument command runs it bare. */
+export function slashCommandOptions(commands: readonly KeymapCommand[], insert: (name: string) => void): AutocompleteOption[] {
+  return commands.flatMap((command) => {
+    const slash = command.slash
+    if (!slash) return []
+    const names = [slash.name, ...(slash.aliases ?? [])].map((name) => `/${name}`)
+    return [
+      {
+        display: `/${slash.name}`,
+        aliases: slash.aliases,
+        description: [command.description ?? command.title, ...names.slice(1)].join(" · "),
+        onSelect: (typed?: string) => {
+          if (slash.arguments && !names.includes(typed?.trim() ?? "")) return insert(slash.name)
+          void command.run()
+        },
+      },
+    ]
+  })
 }
 
 export function Autocomplete(props: {
@@ -472,15 +492,7 @@ export function Autocomplete(props: {
   }
 
   const commands = createMemo((): AutocompleteOption[] => {
-    const results: AutocompleteOption[] = keymapCommands().flatMap((command) => {
-      const slash = command.slash
-      if (!slash) return []
-      return [slash.name, ...(slash.aliases ?? [])].map((name) => ({
-        display: `/${name}`,
-        description: command.description ?? command.title,
-        onSelect: slash.arguments ? () => insertSlash(name) : command.run,
-      }))
-    })
+    const results = slashCommandOptions(keymapCommands(), insertSlash)
     const commandNames = new Set<string>()
 
     for (const serverCommand of data.location.command.list(location.current) ?? []) {
@@ -616,8 +628,9 @@ export function Autocomplete(props: {
     const selected = options()[store.selected]
     if (!selected) return
     if (store.visible !== "directory") {
+      const typed = props.input().plainText
       hide(true)
-      selected.onSelect?.()
+      selected.onSelect?.(typed)
       return
     }
     selected.onSelect?.()

@@ -92,10 +92,10 @@ describe("Config.update", () => {
       undefined,
       Effect.fnUntraced(function* (file) {
         const config = yield* Config.Service
-        yield* update({ permission_mode: "auto" })
+        yield* update({ shell: "bash" })
         expect(path.basename(file)).toBe("supercode.jsonc")
-        expect(JSON.parse(yield* read(file))).toEqual({ permission_mode: "auto" })
-        expect(Config.latest(yield* config.entries(), "permission_mode")).toBe("auto")
+        expect(JSON.parse(yield* read(file))).toEqual({ shell: "bash" })
+        expect(Config.latest(yield* config.entries(), "shell")).toBe("bash")
       }),
     ),
   )

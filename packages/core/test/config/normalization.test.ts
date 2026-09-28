@@ -49,6 +49,13 @@ function withoutEmptyCompatibilityContainers(input: Record<string, unknown>) {
 }
 
 describe("ConfigNormalize", () => {
+  test("ignores the removed permission_mode key", () => {
+    const result = normalized({ permission_mode: "ask", shell: "bash" })
+    expect(result.diagnostics).toEqual([])
+    expect(result.encoded).toEqual({ shell: "bash" })
+    expect(decoded({ permission_mode: "auto" })).not.toHaveProperty("permission_mode")
+  })
+
   test("rejects every non-object root with one root diagnostic", () => {
     for (const input of [null, [], "config", true, 1]) {
       expect(ConfigNormalize.normalize(input)).toEqual({

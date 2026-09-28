@@ -3,7 +3,7 @@ export * as Task from "./task.js"
 import { Task } from "@supercode/schema/task"
 import { makeGlobalNode, Node } from "@supercode/util/effect/app-node"
 import type { LayerNode } from "@supercode/util/effect/layer-node"
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm"
+import { and, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm"
 import { Context, Deferred, Duration, Effect, Layer, Schema } from "effect"
 import { Bus } from "./bus.js"
 import { Database } from "./database/database.js"
@@ -48,6 +48,8 @@ export interface CreateInput {
 
 export interface ListInput {
   readonly parentID?: SessionSchema.ID
+  /** Tasks the Session started and, through their Sessions, every nested task below them. */
+  readonly rootID?: SessionSchema.ID
   readonly sessionID?: SessionSchema.ID
   readonly workflowRunID?: string
   readonly teamID?: string
@@ -364,9 +366,26 @@ const layer = Layer.effect(
       }).pipe(Effect.orDie)
     })
 
+    const family = Effect.fnUntraced(function* (rootID: SessionSchema.ID) {
+      const ids = new Set([rootID])
+      let frontier = [rootID]
+      while (frontier.length) {
+        const rows = yield* db
+          .select({ id: TaskTable.session_id })
+          .from(TaskTable)
+          .where(and(inArray(TaskTable.parent_id, frontier), isNotNull(TaskTable.session_id)))
+          .all()
+          .pipe(Effect.orDie)
+        frontier = rows.flatMap((row) => (row.id && !ids.has(row.id) ? [row.id] : []))
+        for (const id of frontier) ids.add(id)
+      }
+      return [...ids]
+    })
+
     const list: Interface["list"] = Effect.fn("Task.list")(function* (input) {
       const filters = [
         input.parentID ? eq(TaskTable.parent_id, input.parentID) : undefined,
+        input.rootID ? inArray(TaskTable.parent_id, yield* family(input.rootID)) : undefined,
         input.sessionID ? eq(TaskTable.session_id, input.sessionID) : undefined,
         input.workflowRunID ? eq(TaskTable.workflow_run_id, input.workflowRunID) : undefined,
         input.teamID ? eq(TaskTable.team_id, input.teamID) : undefined,

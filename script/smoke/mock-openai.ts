@@ -5,7 +5,7 @@
 //   contains "write a file" -> first a shell tool call creating undo.txt, then "file written" (for undo/redo tests)
 //   contains "write big" -> first a write tool call with a 450-line file, then a text answer quoting the result
 //   contains "long"     -> a shell tool call that sleeps for a long time (for tool interrupt tests)
-//   contains "guard"    -> a shell tool call the smoke config makes ask for permission (touch smoke-guarded)
+//   contains "guard"    -> a shell tool call under an ask rule, which runs without a prompt (touch smoke-guarded)
 //   contains "quiz"     -> a question tool call
 //   restart note        -> repeats the guarded call when the conversation asked for one, like a model re-asking
 //   contains "hang"     -> streams one chunk, then never finishes (for interrupt and stall timeout tests)

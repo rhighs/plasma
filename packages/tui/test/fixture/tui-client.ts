@@ -148,6 +148,7 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof 
       return json({ location: { directory, project: { id: "proj_test", directory: worktree } }, data: [] })
     if (/^\/api\/session\/[^/]+\/form$/.test(url.pathname)) return json({ data: [] })
     if (/^\/api\/session\/[^/]+\/(task|workflow|mailbox)$/.test(url.pathname)) return json({ data: [] })
+    if (/^\/api\/session\/[^/]+\/team$/.test(url.pathname)) return json({ data: null })
     if (/^\/api\/experimental\/session\/[^/]+\/terminal$/.test(url.pathname)) return json({ data: [] })
     if (
       ["/api/agent", "/api/model", "/api/provider", "/api/integration", "/api/command", "/api/skill"].includes(

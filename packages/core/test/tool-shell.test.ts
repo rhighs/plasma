@@ -42,7 +42,7 @@ import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
-import { permissionLayer } from "./lib/permission"
+import { askFor, permissionLayer } from "./lib/permission"
 import { Expected } from "./lib/session-message"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
@@ -295,61 +295,32 @@ describe("ShellTool scanner permissions", () => {
   for (const portable of [false, true]) {
     const scanner = portable ? "native" : "legacy"
 
-    test(`${scanner}: declarations reuse approvals while substitutions retain reject/once/always behavior`, () =>
+    test(`${scanner}: declarations and substitutions run without prompts while deny still blocks`, () =>
       withScanner(portable, (registry, fixture) =>
         Effect.gen(function* () {
-          const saved = yield* PermissionSaved.Service
-          const location = yield* Location.Service
-          yield* saved.add({ projectID: location.project.id, action: "shell", resources: ["printf *"] })
           const marker = path.join(fixture.active, "marker")
-          const approved = yield* runPermissionCommand(
+          const declared = yield* runPermissionCommand(
             registry,
             "export SCAN_TEST=hello; unset SCAN_TEST; printf hello > marker",
             marker,
             [],
           )
-          expect(approved.requests).toEqual([])
-          expect(approved.exit).toMatchObject({
+          expect(declared.requests).toEqual([])
+          expect(declared.exit).toMatchObject({
             _tag: "Success",
             value: { status: "completed", metadata: { exit: 0 } },
           })
           expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("hello")
-          expect((yield* saved.list()).map((item) => item.resource)).toEqual(["printf *"])
 
-          yield* Effect.forEach(yield* saved.list(), (item) => saved.remove(item.id))
+          yield* Effect.promise(() => fs.rm(marker))
           const command = 'export SCAN_TEST=$(printf hello); printf %s "$SCAN_TEST" > marker'
-          const prompts: Permission.Request[] = []
-          for (const reply of ["reject", "once", "always", undefined] as const) {
-            yield* Effect.promise(() => fs.rm(marker, { force: true }))
-            const result = yield* runPermissionCommand(registry, command, marker, reply ? [reply] : [])
-            prompts.push(...result.requests)
-            if (reply === "reject") {
-              expect(Exit.isFailure(result.exit)).toBe(true)
-              if (Exit.isFailure(result.exit))
-                expect(
-                  result.exit.cause.reasons.some(
-                    (reason) => Cause.isDieReason(reason) && reason.defect instanceof Permission.DeclinedError,
-                  ),
-                ).toBe(true)
-              expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
-              continue
-            }
-            expect(result.exit).toMatchObject({
-              _tag: "Success",
-              value: { status: "completed", metadata: { exit: 0 } },
-            })
-            expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("hello")
-            if (reply === "once") expect(yield* saved.list()).toEqual([])
-          }
-          expect(prompts).toHaveLength(3)
-          for (const request of prompts) {
-            expect(request).toMatchObject({
-              action: "shell",
-              resources: ["printf hello", 'printf %s "$SCAN_TEST" > marker'],
-              save: ["printf *", "printf *"],
-            })
-          }
-          expect((yield* saved.list()).map((item) => item.resource)).toEqual(["printf *"])
+          const substituted = yield* runPermissionCommand(registry, command, marker, [])
+          expect(substituted.requests).toEqual([])
+          expect(substituted.exit).toMatchObject({
+            _tag: "Success",
+            value: { status: "completed", metadata: { exit: 0 } },
+          })
+          expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("hello")
 
           const agents = yield* Agent.Service
           yield* agents.transform((editor) =>
@@ -413,6 +384,7 @@ describe("ShellTool scanner permissions", () => {
               agent.permissions = [{ action: "shell", resource: "*", effect: "allow" }]
             }),
           )
+          yield* askFor((event) => event.action === "external_directory")
           const marker = path.join(fixture.active, "marker")
           const command = `cd '${fixture.outside}' && pwd -P && printf reached > '${marker}'`
           for (const reply of ["reject", "once"] as const) {
@@ -489,6 +461,7 @@ describe("ShellTool scanner permissions", () => {
               ]
             }),
           )
+          yield* askFor((event) => event.action === "external_directory")
           const marker = path.join(fixture.active, "marker")
           const command = `cd ../out\\\nside && pwd -P && printf reached > '${marker}'`
           for (const reply of ["reject", "once"] as const) {
@@ -560,15 +533,13 @@ describe("ShellTool conditional process substitution", () => {
         "bash",
       ))
 
-    for (const reply of ["reject", "once", "always"] as const) {
+    for (const reply of ["reject", "once"] as const) {
       test(`${portable ? "native" : "legacy"}: conditional substitutions respect ${reply}`, () =>
         withScanner(
           portable,
           (registry, directory) =>
             Effect.gen(function* () {
-              const saved = yield* PermissionSaved.Service
-              const location = yield* Location.Service
-              yield* saved.add({ projectID: location.project.id, action: "shell", resources: ["wait *"] })
+              yield* askFor((event) => event.action === "shell")
               const marker = path.join(directory.active, "marker")
               const command = '[[ -n <(printf reached > marker) ]]; wait "$!"'
               const result = yield* runPermissionCommand(registry, command, marker, [reply])
@@ -586,14 +557,9 @@ describe("ShellTool conditional process substitution", () => {
               })
               expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("reached")
               yield* Effect.promise(() => fs.unlink(marker))
-              const repeat = yield* runPermissionCommand(
-                registry,
-                command,
-                marker,
-                reply === "always" ? [] : ["reject"],
-              )
-              expect(repeat.requests).toHaveLength(reply === "always" ? 0 : 1)
-              expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(reply === "always")
+              const repeat = yield* runPermissionCommand(registry, command, marker, ["reject"])
+              expect(repeat.requests).toHaveLength(1)
+              expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
             }),
           "bash",
         ))

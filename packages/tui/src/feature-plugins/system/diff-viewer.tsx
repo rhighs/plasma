@@ -12,7 +12,17 @@ import {
 } from "@opentui/core"
 import { filetype } from "../../util/filetype"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  For,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+} from "solid-js"
 import { DiffViewerFileTree } from "./diff-viewer-file-tree"
 import { DiffFileMenu } from "./diff-viewer-file-menu"
 import { DiffViewerImage, isDiffImageFile } from "./diff-viewer-image"
@@ -44,6 +54,7 @@ const FILE_TREE_MIN_WIDTH = 30
 const FILE_TREE_MAX_WIDTH = 40
 const FILE_HEADER_HEIGHT = 2
 const VCS_DIFF_CONTEXT_LINES = 12
+const EDIT_REFETCH_MS = 300
 type DiffMode = DiffSource
 type DiffView = "split" | "unified"
 type SelectedHunk = { readonly fileIndex: number; readonly hunkIndex: number; readonly scrollTop: number }
@@ -174,11 +185,25 @@ function DiffViewer(props: { context: Plugin.Context }) {
     if (previous === "running" && status === "idle") void refetch()
     return status
   })
+  const [quiet, setQuiet] = createSignal<ReturnType<typeof diffInput>>()
+  const loading = () => diff.loading && quiet() !== diffInput()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(timer))
+  onCleanup(
+    props.context.data.on("filesystem.edited", (event) => {
+      if (mode() === "turn" && event.data.sessionID !== sessionID()) return
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        setQuiet(diffInput())
+        void refetch()
+      }, EDIT_REFETCH_MS)
+    }),
+  )
   const sourceBase = () => {
     const ref = selectedBase()
     return ref ? { name: ref, ref } : reportedBases().get(baseKey())
   }
-  const result = () => (diff.error || diff.loading ? undefined : diff())
+  const result = () => (diff.error || loading() ? undefined : diff())
   const sourceDetail = () => {
     if (mode() === "turn") return diff.error ? "Diff unavailable" : undefined
     if (mode() === "working") return "vs HEAD"
@@ -194,7 +219,7 @@ function DiffViewer(props: { context: Plugin.Context }) {
       <DiffViewerContent
         context={props.context}
         files={result()?.files ?? []}
-        loading={diff.loading}
+        loading={loading()}
         error={diff.error}
         mode={mode()}
         sources={sources()}

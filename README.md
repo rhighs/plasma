@@ -45,13 +45,27 @@ The transcript loads recent history first and pages older messages in on demand.
 
 ## Working in a session
 
-- **One agent, two modes.** There is no build/plan split. **Shift+Tab** (or `/auto`) toggles the session between **Ask** (you approve anything your permission rules mark as `ask`) and **Auto** (everything runs without asking; `deny` rules still apply, so read-only subagents stay read-only). Switching to Auto also approves prompts already waiting. The prompt shows the current mode; set the default for new sessions with `"permission_mode": "auto"` in config.
-- **Esc** stops whatever is running — generation, a tool, a foreground subagent, a retry wait, a pending permission or question — and leaves the session idle and ready for the next prompt. Pressing it again is harmless.
+- **One agent, always autonomous.** There is no build/plan split and no approval mode. The agent never waits on a permission prompt: every rule that would `ask` runs as `allow`, while `deny` rules still apply, so read-only subagents stay read-only. The prompt footer shows `◆ auto`. An old `"permission_mode"` key in config is ignored.
+- **Esc** stops whatever is running — generation, a tool, a foreground subagent, a retry wait, a pending question — and leaves the session idle and ready for the next prompt. Pressing it again is harmless.
 - **`/context`** breaks the next request down by category (system, instructions, skills, tools, MCP, conversation, tool results).
 - **`/goal set <text>`** keeps a goal in the instructions; `/goal accept <criterion>` adds acceptance criteria that tasks record evidence against. Only you complete it (`/goal done`). Automatic continuation is off unless `goal.auto_continue` is set.
 - **`/workflow`** runs code-first workflows from `.supercode/workflows/*.ts`, including the built-in **Ultra** (plan → parallel explore → implement → verify → fix → review → acceptance). Runs persist: Esc pauses, `/workflow resume` continues after a restart, `/workflow retry` resumes from the failed step. **`/tasks`** opens any subagent, workflow task or teammate. See [docs/workflows.md](docs/workflows.md) for workflows, tasks, the mailbox, worktree isolation, teams and hooks.
 - **Retry now** (`<leader>Shift+R`) skips a long provider retry backoff.
 - **Undo/redo** (`/undo`, `<leader>u` / `<leader>r`) never overwrite files edited after the turn; kept files are listed in the revert banner.
+
+## Skills and commands
+
+supercode reads [Agent Skills](https://agentskills.io) (`SKILL.md`) from its own directories and from the places other agents and [`npx skills`](https://github.com/vercel-labs/skills) install them: `~/.agents/skills`, `<project>/.agents/skills`, `~/.config/agents/skills`, `~/.config/opencode/skill(s)` and `<project>/.opencode/skill(s)`. OpenCode commands in `~/.config/opencode/command(s)` and `<project>/.opencode/command(s)` load too. Project skills beat global ones, and supercode's own directories beat other agents' at the same scope; new skills are picked up without a restart.
+
+```bash
+supercode skills install vercel-labs/agent-skills --skill frontend-design   # ./.agents/skills
+supercode skills install owner/repo#v1 -g                                    # ~/.agents/skills
+supercode skills install ./my-skills -y                                      # every skill found
+supercode skills list
+supercode skills remove frontend-design [-g]
+```
+
+`install` (alias `add`) discovers skills the way `npx skills add` does, never runs code from the source, and writes the same `skills-lock.json` / `~/.agents/.skill-lock.json` entries, so `npx skills list/update` keep working. Claude Code skills, commands, plugins and MCP servers load only when enabled under Settings → Agent → Claude Code (`"compat": { "claude": { "skills": true, "mcp": true } }`). See [docs/skills.md](docs/skills.md).
 
 ## Local models and storage
 

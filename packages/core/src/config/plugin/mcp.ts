@@ -7,6 +7,7 @@ import type { ServerConfig } from "@supercode/schema/mcp"
 import { Effect, Stream } from "effect"
 import { Global } from "@supercode/util/global"
 import { Config } from "../../config.js"
+import { ConfigCompat } from "../compat.js"
 import { Mcp } from "../../mcp/index.js"
 
 export const Plugin = define({
@@ -22,13 +23,16 @@ export const register = Effect.fn("ConfigMCPPlugin.register")(function* (
   const config = yield* Config.Service
   const mcp = yield* Mcp.Service
   const global = yield* Global.Service
-  const loaded = { entries: [] as Entry[] }
+  const loaded = { entries: [] as Entry[], claude: new Map<string, ServerConfig>() }
+  const load = Effect.fnUntraced(function* () {
+    loaded.entries = yield* config.entries()
+    loaded.claude = ConfigCompat.enabled(loaded.entries, "mcp") ? yield* ConfigCompat.mcp() : new Map()
+  })
 
   yield* events.pipe(
     Stream.filter((event) => event.type === "config.updated"),
     Stream.runForEach(() =>
-      config.entries().pipe(
-        Effect.tap((entries) => Effect.sync(() => (loaded.entries = entries))),
+      load().pipe(
         Effect.andThen(mcp.reload()),
         Effect.catchCause((cause) => Effect.logError("failed to reload MCP config", { cause })),
       ),
@@ -38,7 +42,7 @@ export const register = Effect.fn("ConfigMCPPlugin.register")(function* (
   )
 
   // Subscribe before the initial load so updates racing it trigger a rebuild.
-  loaded.entries = yield* config.entries()
+  yield* load()
   yield* mcp.transform((editor) => {
     const documents = loaded.entries.filter((entry): entry is Document => entry.type === "document")
     // Global timeout defaults merge in config order; each server can override them.
@@ -53,6 +57,9 @@ export const register = Effect.fn("ConfigMCPPlugin.register")(function* (
       for (const [name, server] of Object.entries(document.info.mcp?.servers ?? {})) {
         servers.set(name, { server, global: isGlobal })
       }
+    }
+    for (const [name, server] of loaded.claude) {
+      if (!servers.has(name)) servers.set(name, { server, global: true })
     }
     for (const [name, item] of servers) {
       if (editor.get(name)) continue
