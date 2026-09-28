@@ -1,0 +1,101 @@
+# Workflows, tasks, mailbox, hooks
+
+Multi-step work in supercode runs as **workflows**: small TypeScript scripts the server executes step by step, persisting every step so a run survives Esc, restarts and failures. Everything a workflow, the subagent tool or a teammate starts is a **task**; sessions talk through a durable **mailbox**; configured **hooks** run shell commands on lifecycle events.
+
+## Using workflows
+
+```
+/workflow                       pick a workflow, then describe what it should do
+/workflow ultra add a --json flag to the export command
+/workflow status | pause | resume | retry | cancel
+/tasks                          open the session of any task, subagent or teammate
+```
+
+- **Esc** in the owner session pauses the running workflow along with the turn. Esc inside a task's session interrupts that task, which pauses the run.
+- **Resume** replays finished steps from the journal and re-runs the interrupted step. **Retry** re-runs a failed run from its failed step; earlier steps are not repeated.
+- Runs are stored in SQLite. A server restart marks running runs paused; `/workflow resume` continues them.
+- The sidebar shows the current run, its phase, and a task tree (active tasks plus the last five finished). Click a task to open its session.
+
+## Ultra
+
+`/workflow ultra <request>` (built in) runs: understand → inspect → plan (read-only `planner` agent) → parallel exploration on the fast tier → implement → verify → fix (up to 3 repairs) → review (read-only `review` agent) → acceptance check → complete.
+
+- Tiny requests (the planner says `small`) run as one implementation task plus verification.
+- Verification uses `workflow.verify` commands. Without them, Ultra asks the planner for commands and runs them only through your shell permission rules.
+- Acceptance criteria come from the session goal (`/goal accept <criterion>`). Ultra records evidence per criterion; it never completes the goal — you do (`/goal done`).
+
+## Writing a workflow
+
+Put a file in `.supercode/workflows/<name>.ts` (project) or `~/.config/supercode/workflows/<name>.ts` (global). Project files override global ones, which override built-ins, by name.
+
+```ts
+export default {
+  description: "Fix failing tests, then review",
+  async run(ctx) {
+    ctx.phase("Fix")
+    const fix = await ctx.task({ title: "Fix tests", prompt: `Make the tests pass. ${ctx.input}` })
+    const check = await ctx.verify({ commands: ctx.verifyCommands })
+    if (!check.ok) return ctx.fail(check.checks.find((c) => !c.ok)?.output ?? "verification failed")
+    const [a, b] = await ctx.parallel([
+      () => ctx.task({ title: "Review diff", prompt: "Review the change.", agent: "review", model: "strong" }),
+      () => ctx.task({ title: "Check docs", prompt: "Do docs need updating?", agent: "planner", model: "fast" }),
+    ])
+    if (!(await ctx.approve({ title: "Ship it?", message: a.text }))) return ctx.fail("not approved")
+    await ctx.message("owner", `Done: ${fix.text}`)
+    return { review: a.text, docs: b.text }
+  },
+}
+```
+
+`ctx` API:
+
+| Call | What it does |
+|---|---|
+| `task({ title, prompt, agent?, model?, json?, continue?, isolation?, timeout?, optional?, id? })` | Runs a child session as a task. `model` accepts a tier (`fast`/`standard`/`strong`) or `provider/model`. `optional` returns failures instead of failing the run. `continue` resumes a previous task's session. |
+| `parallel([...fns])` | Runs branches concurrently, at most `workflow.max_parallel` at a time. |
+| `shell(command, opts?)` | Runs a command in the project; never throws. |
+| `verify({ commands, proposed? })` | Runs gate commands; `proposed: true` routes model-suggested commands through shell permissions. |
+| `approve({ title, message })` | Asks you; the run waits (status `waiting`). |
+| `criterion({ text, status, evidence })` | Records evidence against a goal acceptance criterion. |
+| `message(to, text)` | Durable message; `to` is `"owner"` or a session ID. |
+| `step(id, fn)` | Runs arbitrary code once and replays its JSON result on resume. |
+| `phase(title)`, `log(text)`, `fail(reason)` | Progress, logging, failing the run. |
+
+Steps are keyed by `id` (or by position within their scope). A step whose input changed re-runs; a completed step with the same input replays. Retries are bounded: each failed or interrupted step re-runs with its attempt count incremented, and a run may start at most `workflow.max_tasks` tasks.
+
+## Tasks
+
+A task has one of the statuses `pending`, `blocked`, `ready`, `running`, `waiting`, `completed`, `failed`, `cancelled`, `timed_out`. Subagents (foreground and background), workflow tasks and teammates are all tasks, owned by the server and listed by `GET /api/session/:id/task`.
+
+- **Background.** The subagent tool's `background: true` returns immediately; the parent is notified through the mailbox when the task finishes.
+- **Worktree isolation.** `isolation: "worktree"` (and automatically for concurrent writing workflow tasks) runs the task in its own git worktree. When the task ends, a worktree with no changes and no commits is removed; any other worktree is kept, on a `supercode/<task>` branch when it has commits, and its path is reported. supercode never deletes a worktree that has changes.
+- **Teams.** A team exists only when you ask for one: the `team_spawn` tool (permission `team`, asked by default) adds a named background teammate. Teammates share the `tasklist` tool and reach each other by name with `message`.
+
+## Mailbox
+
+Messages (`message`, `request`, `result`, `event`) are rows in SQLite with a `read` time. A message to an idle session is delivered as a synthetic prompt; it is marked read when delivered. `POST /api/session/:id/mailbox` sends one as the user.
+
+## Hooks
+
+```jsonc
+{
+  "hooks": {
+    "BeforeTool": [{ "matcher": "shell", "command": "./scripts/guard.sh" }],
+    "TaskCompleted": [{ "command": "notify-send 'task done'" }]
+  }
+}
+```
+
+Events: `WorkflowStart`, `WorkflowStop`, `TaskCreated`, `TaskStarted`, `TaskCompleted`, `TaskFailed`, `BeforeTool`, `AfterTool`, `ToolFailed`, `BeforeModel`, `AfterModel`, `BeforeCompact`, `AfterCompact`, `AgentIdle`. The command gets the event as JSON on stdin. Exit 0 continues (stdout may be `{"decision":"block","reason":"…"}` or add `context`); exit 2 blocks with stderr as the reason; other exits are reported and ignored. `timeout` defaults to 30 s.
+
+## Configuration
+
+| Key | Default | Meaning |
+|---|---|---|
+| `workflow.verify` | none | Gate commands (tests, typecheck, lint). |
+| `workflow.max_parallel` | 3 | Concurrent tasks per run. |
+| `workflow.max_tasks` | 40 | Tasks per run, retries included. |
+| `model_tiers.fast` / `.standard` / `.strong` | session model | Models for tier names. |
+| `goal.auto_continue` | false | Automatic "keep going" prompts while a goal is active. |
+| `goal.auto_complete` | false | Complete the goal once every criterion is met. |
+| `hooks` | none | See above. |

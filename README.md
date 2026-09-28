@@ -47,7 +47,8 @@ The transcript loads recent history first and pages older messages in on demand.
 
 - **Esc** stops whatever is running — generation, a tool, a foreground subagent, a retry wait, a pending permission or question — and leaves the session idle and ready for the next prompt. Pressing it again is harmless.
 - **`/context`** breaks the next request down by category (system, instructions, skills, tools, MCP, conversation, tool results).
-- **`/goal set <text>`** keeps a goal in the instructions and lets the agent continue toward it a bounded number of times; `/goal done` clears it.
+- **`/goal set <text>`** keeps a goal in the instructions; `/goal accept <criterion>` adds acceptance criteria that tasks record evidence against. Only you complete it (`/goal done`). Automatic continuation is off unless `goal.auto_continue` is set.
+- **`/workflow`** runs code-first workflows from `.supercode/workflows/*.ts`, including the built-in **Ultra** (plan → parallel explore → implement → verify → fix → review → acceptance). Runs persist: Esc pauses, `/workflow resume` continues after a restart, `/workflow retry` resumes from the failed step. **`/tasks`** opens any subagent, workflow task or teammate. See [docs/workflows.md](docs/workflows.md) for workflows, tasks, the mailbox, worktree isolation, teams and hooks.
 - **Retry now** (`<leader>Shift+R`) skips a long provider retry backoff.
 - **Undo/redo** (`/undo`, `<leader>u` / `<leader>r`) never overwrite files edited after the turn; kept files are listed in the revert banner.
 
@@ -75,7 +76,7 @@ bun run check            # lint + typecheck
 cd packages/core && bun run test   # tests run per package, never from the root
 ```
 
-Repository conventions for humans and agents are in [AGENTS.md](AGENTS.md). Benchmarks and their baselines are in [docs/benchmarks.md](docs/benchmarks.md); upstream issues mined for this fork and their status are in [docs/issues.md](docs/issues.md).
+Repository conventions for humans and agents are in [AGENTS.md](AGENTS.md). `script/smoke/tui-smoke.sh` and `script/smoke/workflow-smoke.sh` (with `SUPERCODE_BIN=packages/cli/dist/supercode`) drive the real binary in tmux against a mock provider. Benchmarks and their baselines are in [docs/benchmarks.md](docs/benchmarks.md); upstream issues mined for this fork and their status are in [docs/issues.md](docs/issues.md).
 
 ## What was removed on purpose
 
