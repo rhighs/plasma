@@ -156,6 +156,10 @@ const server = Bun.serve({
           return call("write", { path: "calc.js", content: "export const add = (a, b) => a - b\n" })
         if (staged === undefined && prompt.includes("Verification failed"))
           return call("write", { path: "calc.js", content: "export const add = (a, b) => a + b\n" })
+        if (toolResult === undefined && prompt.includes("form a team"))
+          return call("team_spawn", { name: "tester", agent: "general", prompt: "teammate check-in" })
+        if (toolResult === undefined && prompt.includes("isolated edit"))
+          return call("write", { path: "isolated.txt", content: "from worktree\n" })
         if (toolResult === undefined && prompt.includes("delegate"))
           return call("subagent", {
             agent: "general",

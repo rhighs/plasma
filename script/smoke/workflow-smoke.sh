@@ -60,7 +60,7 @@ EOF
 
 cat >"$project/.supercode/workflows/probe.ts" <<'EOF'
 export default {
-  description: "e2e probes: hang, explode, timeout",
+  description: "e2e probes: hang, explode, timeout, isolate",
   async run(ctx) {
     const mode = ctx.input.trim()
     if (mode === "hang") {
@@ -75,6 +75,11 @@ export default {
       const slow = await ctx.task({ id: "slow", title: "Slow task", prompt: "hang past the limit", timeout: 3000, optional: true })
       await ctx.message("owner", "timeout-status: " + slow.status)
       return { status: slow.status }
+    }
+    if (mode === "isolate") {
+      const edit = await ctx.task({ id: "edit", title: "Isolated edit", prompt: "isolated edit", isolation: "worktree" })
+      const noop = await ctx.task({ id: "noop", title: "Isolated noop", prompt: "say hi", isolation: "worktree" })
+      return { edit: edit.status, noop: noop.status }
     }
     return ctx.fail("unknown probe " + mode)
   },
@@ -257,6 +262,39 @@ start_workflow "probe timeout"
 wait_run "completed failed" 60
 [ "$(run_field status)" = completed ] || fail "timeout probe did not complete"
 api GET "/api/session/$sid/task" | js 'j.data.find((x) => x.title === "Slow task").status' | grep -qx timed_out || fail "no timed_out task"
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "worktree isolation keeps changed work, drops empty trees"
+start_workflow "probe isolate"
+wait_run "completed failed" 90
+[ "$(run_field status)" = completed ] || fail "isolate probe did not complete: $(latest_run)"
+tasks_json="$(api GET "/api/session/$sid/task")"
+edit_dir="$(echo "$tasks_json" | js 'j.data.find((x) => x.title === "Isolated edit")?.worktree?.directory ?? ""')"
+edit_kept="$(echo "$tasks_json" | js 'String(j.data.find((x) => x.title === "Isolated edit")?.worktree?.kept)')"
+noop_dir="$(echo "$tasks_json" | js 'j.data.find((x) => x.title === "Isolated noop")?.worktree?.directory ?? ""')"
+noop_kept="$(echo "$tasks_json" | js 'String(j.data.find((x) => x.title === "Isolated noop")?.worktree?.kept)')"
+[ -n "$edit_dir" ] && [ "$edit_dir" != "$project" ] || fail "edit task had no worktree: $tasks_json"
+[ "$edit_kept" = true ] || fail "changed worktree not kept ($edit_kept)"
+grep -qx "from worktree" "$edit_dir/isolated.txt" || fail "worktree file missing at $edit_dir"
+[ ! -e "$project/isolated.txt" ] || fail "isolated edit leaked into the main checkout"
+[ "$noop_kept" = false ] || fail "empty worktree not released ($noop_kept)"
+[ ! -e "$noop_dir" ] || fail "empty worktree still on disk at $noop_dir"
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "teams: created only on request, teammate runs in background"
+type_prompt "form a team"
+wait_for "Permission required" 60
+tmux send-keys -t "$session" Enter
+team_status=""
+for _ in $(seq 1 60); do
+  team_status="$(api GET "/api/session/$sid/task" | js 'j.data.find((x) => x.owner === "tester")?.status ?? ""')"
+  [ "$team_status" = completed ] && break
+  sleep 0.5
+done
+[ "$team_status" = completed ] || fail "teammate task is '$team_status'"
+api GET "/api/session/$sid/team" | js 'j.data?.members.map((m) => m.name).join(",") ?? ""' | grep -qx tester || fail "team has no tester: $(api GET "/api/session/$sid/team")"
 ok $((SECONDS - t))
 
 t=$SECONDS
