@@ -258,3 +258,21 @@ export class ShellNotFoundError extends Schema.TaggedError<ShellNotFoundError>()
   },
   { httpApiStatus: 404 },
 ) {}
+
+export class ConfigInvalidError extends Schema.TaggedError<ConfigInvalidError>()(
+  "ConfigInvalidError",
+  {
+    path: Schema.String,
+    message: Schema.String,
+  },
+  { httpApiStatus: 400 },
+) {}
+
+export class ConfigGlobalInvalidError extends Schema.TaggedError<ConfigGlobalInvalidError>()(
+  "ConfigGlobalInvalidError",
+  {
+    file: Schema.String,
+    message: Schema.String,
+  },
+  { httpApiStatus: 409 },
+) {}

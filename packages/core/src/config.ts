@@ -18,6 +18,7 @@ import { ConfigNormalize } from "./config/normalize.js"
 import { ConfigDiscovery } from "./config/discovery.js"
 import { ConfigWatch } from "./config/watch.js"
 import { WellKnown } from "./wellknown.js"
+import { isRecord } from "@supercode/ai/utils/record"
 
 export function latest<K extends keyof Info>(entries: readonly Entry[], key: K): Info[K] | undefined {
   return entries.findLast((entry): entry is Document => entry.type === "document" && entry.info[key] !== undefined)
@@ -38,9 +39,24 @@ export interface Interface {
    * source files they parse and rebuild their own state.
    */
   readonly changes: () => Stream.Stream<Watcher.Update>
-  /** Updates supported global config fields while preserving unrelated JSONC content. */
-  readonly update?: (patch: Patch) => Effect.Effect<void, FSUtil.Error>
+  /**
+   * Updates supported global config fields while preserving unrelated JSONC content. Resolves after the
+   * reload it triggers has completed.
+   */
+  readonly update?: (patch: Patch) => Effect.Effect<void, FSUtil.Error | PatchInvalidError | GlobalInvalidError>
+  /** Returns the global config document as written, before variable substitution and normalization. */
+  readonly global?: () => Effect.Effect<{ readonly [key: string]: Schema.Json }, FSUtil.Error | GlobalInvalidError>
 }
+
+export class PatchInvalidError extends Schema.TaggedError<PatchInvalidError>()("Config.PatchInvalid", {
+  path: Schema.Array(Schema.String),
+  message: Schema.String,
+}) {}
+
+export class GlobalInvalidError extends Schema.TaggedError<GlobalInvalidError>()("Config.GlobalInvalid", {
+  file: Schema.String,
+  message: Schema.String,
+}) {}
 
 export const Options = Schema.Struct({
   project: Schema.optional(Schema.Boolean),
@@ -101,19 +117,26 @@ export const layer = (options?: Options) =>
       const updateLock = Semaphore.makeUnsafe(1)
       const decodeOptions = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
       const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
-      const parseInfo = Effect.fn("Config.parseInfo")(function* (text: string, source: string) {
+      const inspect = (text: string): { info?: Info; diagnostics: readonly ConfigNormalize.Diagnostic[] } => {
         const errors: ParseError[] = []
         const input: unknown = parse(text, errors, { allowTrailingComma: true })
-        if (errors.length) {
-          yield* Effect.logWarning("configuration normalization diagnostic", {
-            source,
-            path: "$",
-            kind: "invalid",
-            action: "rejected malformed JSON or JSONC document",
-          })
-          return
-        }
+        if (errors.length)
+          return {
+            diagnostics: [{ kind: "invalid", path: ["$"], message: "rejected malformed JSON or JSONC document" }],
+          }
         const result = ConfigNormalize.normalize(input)
+        if (result.type === "rejected") return result
+        const info = Option.getOrUndefined(decodeInfo(result.encoded))
+        if (info) return { info, diagnostics: result.diagnostics }
+        return {
+          diagnostics: [
+            ...result.diagnostics,
+            { kind: "invalid", path: ["$"], message: "rejected canonical configuration after final validation" },
+          ],
+        }
+      }
+      const parseInfo = Effect.fn("Config.parseInfo")(function* (text: string, source: string) {
+        const result = inspect(text)
         yield* Effect.forEach(result.diagnostics, (diagnostic) =>
           Effect.logWarning("configuration normalization diagnostic", {
             source,
@@ -122,16 +145,18 @@ export const layer = (options?: Options) =>
             action: diagnostic.message,
           }),
         )
-        if (result.type === "rejected") return
-        const info = Option.getOrUndefined(decodeInfo(result.encoded))
-        if (info) return info
-        yield* Effect.logWarning("configuration normalization diagnostic", {
-          source,
-          path: "$",
-          kind: "invalid",
-          action: "rejected canonical configuration after final validation",
-        })
+        return result.info
       })
+      const validate = (text: string, filepath: string) =>
+        ConfigVariable.substitute({ type: "path", path: filepath, text }).pipe(
+          Effect.map(inspect),
+          Effect.catch((error) =>
+            Effect.succeed({
+              info: undefined,
+              diagnostics: [{ kind: "invalid" as const, path: ["$"], message: error.message }],
+            }),
+          ),
+        )
 
       const loadFile = Effect.fnUntraced(function* (filepath: string) {
         const text = yield* fs.readFileStringSafe(filepath)
@@ -326,27 +351,59 @@ export const layer = (options?: Options) =>
       )
       yield* reloadLock.withPermit(reconcile(initial))
 
+      const globalFile = Effect.fnUntraced(function* () {
+        const directory = initial.global ?? AbsolutePath.make(globalService.config)
+        const candidates = ConfigDiscovery.names.map((name) => path.join(directory, name))
+        return (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "supercode.jsonc")
+      })
+
       const update = Effect.fn("Config.update")(
         function* (patch: Patch) {
-          const directory = initial.global ?? AbsolutePath.make(globalService.config)
-          const candidates = ConfigDiscovery.names.map((name) => path.join(directory, name))
-          const filepath = (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "supercode.jsonc")
+          const filepath = yield* globalFile()
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
+          const before = yield* validate(text, filepath)
+          if (!before.info)
+            return yield* new GlobalInvalidError({ file: filepath, message: describe(before.diagnostics) })
           const updated = yield* Effect.try({
             try: () =>
-              applyEdits(
+              edits(patch).reduce(
+                (acc, [key, value]) =>
+                  applyEdits(acc, modify(acc, key, value, { formattingOptions: { tabSize: 2, insertSpaces: true } })),
                 text,
-                modify(text, ["shell"], patch.shell ?? undefined, {
-                  formattingOptions: { tabSize: 2, insertSpaces: true },
-                }),
               ),
-            catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
+            catch: (cause) => new PatchInvalidError({ path: [], message: String(cause) }),
           })
+          const after = yield* validate(updated, filepath)
+          const seen = new Set(before.diagnostics.map((diagnostic) => JSON.stringify(diagnostic)))
+          const added = after.diagnostics.filter((diagnostic) => !seen.has(JSON.stringify(diagnostic)))
+          if (added.length || !after.info)
+            return yield* new PatchInvalidError({ path: added[0]?.path ?? [], message: describe(added) })
           yield* fs.writeWithDirs(filepath, updated.endsWith("\n") ? updated : `${updated}\n`)
-          yield* requestReload
+          yield* reload()
         },
-        (effect) => updateLock.withPermit(effect),
+        (effect) =>
+          updateLock
+            .withPermit(effect)
+            .pipe(
+              Effect.provideService(FSUtil.Service, fs),
+              Effect.provideService(Global.Service, globalService),
+              Effect.provideService(Location.Service, location),
+            ),
       )
+
+      const global = Effect.fn("Config.global")(function* () {
+        const filepath = yield* globalFile()
+        const text = yield* fs.readFileStringSafe(filepath)
+        if (text === undefined) return {}
+        const errors: ParseError[] = []
+        const input = decodeDocument(parse(text, errors, { allowTrailingComma: true }))
+        if (errors.length || Option.isNone(input))
+          return yield* new GlobalInvalidError({
+            file: filepath,
+            message: "global config is not a JSON or JSONC object",
+          })
+        return input.value
+      })
 
       return Service.of({
         entries: Effect.fnUntraced(function* () {
@@ -359,9 +416,40 @@ export const layer = (options?: Options) =>
           }),
         changes: () => Stream.fromPubSub(updates),
         update,
+        global,
       })
     }),
   )
+
+const decodeDocument = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json))
+
+const containers = new Set([
+  "model_tiers",
+  "goal",
+  "compaction",
+  "compaction.keep",
+  "experimental",
+  "workflow",
+  "hooks",
+  "mcp",
+  "mcp.servers",
+  "providers",
+])
+
+// Nested settings and record fields are patched per key; everything else is a leaf value.
+function edits(value: object, prefix: string[] = []): [string[], unknown][] {
+  return Object.entries(value).flatMap(([key, item]): [string[], unknown][] => {
+    const next = [...prefix, key]
+    if (containers.has(next.join(".")) && isRecord(item)) return edits(item, next)
+    return [[next, item ?? undefined]]
+  })
+}
+
+function describe(diagnostics: readonly ConfigNormalize.Diagnostic[]) {
+  return diagnostics
+    .map((diagnostic) => `${diagnostic.path[0] === "$" ? "$" : diagnostic.path.join(".")}: ${diagnostic.message}`)
+    .join("; ")
+}
 
 export function configured(options?: Options) {
   return makeLocationNode({

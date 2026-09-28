@@ -113,7 +113,8 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description: "Keep recently active sessions warm with transient model requests (default: false)",
   }),
   hooks: ConfigHooks.Info.pipe(optional).annotate({
-    description: "Shell commands run on workflow, task, tool, model, compaction and idle events; they can block or add feedback",
+    description:
+      "Shell commands run on workflow, task, tool, model, compaction and idle events; they can block or add feedback",
   }),
   permission_mode: Permission.Mode.pipe(optional).annotate({
     description:
@@ -129,9 +130,53 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
 
+const field = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(Schema.toEncoded(schema)))
+const entries = <S extends Schema.Top>(schema: S) =>
+  Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.toEncoded(schema))))
+const handlers = field(Schema.Array(ConfigHooks.Handler))
+
 export const Patch = Schema.Struct({
-  shell: Schema.NullOr(Schema.String),
-}).annotate({ identifier: "Config.Patch" })
+  shell: field(Schema.String),
+  model: field(Schema.String),
+  model_tiers: Schema.optionalKey(
+    Schema.Struct({ fast: field(Schema.String), standard: field(Schema.String), strong: field(Schema.String) }),
+  ),
+  permission_mode: field(Permission.Mode),
+  goal: Schema.optionalKey(
+    Schema.Struct({ auto_continue: field(Schema.Boolean), auto_complete: field(Schema.Boolean) }),
+  ),
+  compaction: Schema.optionalKey(
+    Schema.Struct({
+      auto: field(Schema.Boolean),
+      keep: Schema.optionalKey(Schema.Struct({ tokens: field(Schema.Number) })),
+      buffer: field(Schema.Number),
+    }),
+  ),
+  experimental: Schema.optionalKey(
+    Schema.Struct({ subagent_depth: field(Schema.Number), subagent_timeout: field(Schema.Number) }),
+  ),
+  workflow: Schema.optionalKey(
+    Schema.Struct({
+      verify: field(Schema.Array(Schema.String)),
+      max_parallel: field(Schema.Number),
+      max_tasks: field(Schema.Number),
+    }),
+  ),
+  hooks: Schema.optionalKey(
+    Schema.Struct(
+      Object.fromEntries(ConfigHooks.Event.literals.map((event) => [event, handlers])) as Record<
+        ConfigHooks.Event,
+        typeof handlers
+      >,
+    ),
+  ),
+  mcp: Schema.optionalKey(Schema.Struct({ servers: entries(ConfigMCP.Server) })),
+  providers: entries(ConfigProvider.Info),
+}).annotate({
+  identifier: "Config.Patch",
+  description:
+    "Global config fields to change. `null` removes a key; each provided record entry replaces that entry. Values are validated with the same pipeline reload uses.",
+})
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 
 export class Document extends Schema.Class<Document>("Config.Document")({

@@ -263,6 +263,7 @@ import type {
   ConfigShellsOutput,
   ConfigUpdateInput,
   ConfigUpdateOutput,
+  ConfigGlobalOutput,
   TaskListInput,
   TaskListOutput,
   TaskGetInput,
@@ -1564,15 +1565,33 @@ const EndpointConfigGet = (raw: RawClient["server.config"]) => (input?: ConfigGe
 const EndpointConfigShells = (raw: RawClient["server.config"]) => () =>
   preserveEffect<ConfigShellsOutput>()(raw["config.shells"]({}).pipe(Effect.mapError(mapClientError)))
 
-const EndpointConfigUpdate = (raw: RawClient["server.config"]) => (input: ConfigUpdateInput) =>
+const EndpointConfigUpdate = (raw: RawClient["server.config"]) => (input?: ConfigUpdateInput) =>
   preserveEffect<ConfigUpdateOutput>()(
-    raw["config.update"]({ payload: { shell: input["shell"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["config.update"]({
+      payload: {
+        shell: input?.["shell"],
+        model: input?.["model"],
+        model_tiers: input?.["model_tiers"],
+        permission_mode: input?.["permission_mode"],
+        goal: input?.["goal"],
+        compaction: input?.["compaction"],
+        experimental: input?.["experimental"],
+        workflow: input?.["workflow"],
+        hooks: input?.["hooks"],
+        mcp: input?.["mcp"],
+        providers: input?.["providers"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
   )
+
+const EndpointConfigGlobal = (raw: RawClient["server.config"]) => () =>
+  preserveEffect<ConfigGlobalOutput>()(raw["config.global"]({}).pipe(Effect.mapError(mapClientError)))
 
 const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
   get: EndpointConfigGet(raw),
   shells: EndpointConfigShells(raw),
   update: EndpointConfigUpdate(raw),
+  global: EndpointConfigGlobal(raw),
 })
 
 const EndpointTaskList = (raw: RawClient["server.task"]) => (input: TaskListInput) =>

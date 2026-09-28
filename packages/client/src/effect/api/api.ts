@@ -2350,14 +2350,211 @@ export type ConfigShellsOutput = ReadonlyArray<{
 }>
 export type ConfigShellsOperation<E = never> = () => Effect.Effect<ConfigShellsOutput, E>
 
-export type ConfigUpdateInput = { readonly shell: string | null }
+export type ConfigUpdateInput = {
+  readonly shell?: string | null
+  readonly model?: string | null
+  readonly model_tiers?: {
+    readonly fast?: string | null
+    readonly standard?: string | null
+    readonly strong?: string | null
+  }
+  readonly permission_mode?: Permission.Mode | null
+  readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
+  readonly compaction?: {
+    readonly auto?: boolean | null
+    readonly keep?: { readonly tokens?: number | null }
+    readonly buffer?: number | null
+  }
+  readonly experimental?: { readonly subagent_depth?: number | null; readonly subagent_timeout?: number | null }
+  readonly workflow?: {
+    readonly verify?: ReadonlyArray<string> | null
+    readonly max_parallel?: number | null
+    readonly max_tasks?: number | null
+  }
+  readonly hooks?: {
+    readonly WorkflowStart?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly WorkflowStop?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly TaskCreated?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly TaskStarted?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly TaskCompleted?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly TaskFailed?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly BeforeTool?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly AfterTool?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly ToolFailed?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly BeforeModel?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly AfterModel?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly BeforeCompact?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly AfterCompact?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+    readonly AgentIdle?: ReadonlyArray<{
+      readonly command: string
+      readonly matcher?: string
+      readonly timeout?: number
+    }> | null
+  }
+  readonly mcp?: {
+    readonly servers?: {
+      readonly [x: string]:
+        | {
+            readonly type: "local"
+            readonly command: ReadonlyArray<string>
+            readonly cwd?: string
+            readonly environment?: { readonly [x: string]: string }
+            readonly disabled?: boolean
+            readonly codemode?: boolean
+            readonly timeout?: { readonly startup?: number; readonly catalog?: number; readonly execution?: number }
+            readonly protocol?: Mcp.Protocol
+          }
+        | {
+            readonly type: "remote"
+            readonly url: string
+            readonly headers?: { readonly [x: string]: string }
+            readonly oauth?:
+              | {
+                  readonly client_id?: string
+                  readonly client_secret?: string
+                  readonly scope?: string
+                  readonly callback_port?: number
+                  readonly redirect_uri?: string
+                  readonly auth_server_metadata_url?: string
+                }
+              | false
+            readonly disabled?: boolean
+            readonly codemode?: boolean
+            readonly timeout?: { readonly startup?: number; readonly catalog?: number; readonly execution?: number }
+            readonly protocol?: Mcp.Protocol
+          }
+        | null
+    }
+  }
+  readonly providers?: {
+    readonly [x: string]: {
+      readonly canonical?: Provider.ID
+      readonly name?: string
+      readonly env?: ReadonlyArray<string>
+      readonly package?: string
+      readonly settings?: {
+        readonly timeout?: number | false
+        readonly chunkTimeout?: number
+        readonly compaction?: Provider.Compaction
+        readonly transport?: Provider.Transport
+        readonly discover?: boolean
+      } & { readonly [x: string]: Schema.Json | undefined }
+      readonly headers?: { readonly [x: string]: string }
+      readonly body?: { readonly [x: string]: Schema.Json }
+      readonly models?: {
+        readonly [x: string]: {
+          readonly modelID?: Model.ID
+          readonly family?: Model.Family
+          readonly name?: string
+          readonly compatibility?: Model.Compatibility
+          readonly package?: string
+          readonly settings?: { readonly compaction?: Provider.Compaction } & {
+            readonly [x: string]: Schema.Json | undefined
+          }
+          readonly headers?: { readonly [x: string]: string }
+          readonly body?: { readonly [x: string]: Schema.Json }
+          readonly capabilities?: {
+            readonly tools?: boolean
+            readonly input?: ReadonlyArray<string>
+            readonly output?: ReadonlyArray<string>
+          }
+          readonly variants?: ReadonlyArray<{
+            readonly id: Model.VariantID
+            readonly settings?: { readonly compaction?: Provider.Compaction } & {
+              readonly [x: string]: Schema.Json | undefined
+            }
+            readonly headers?: { readonly [x: string]: string }
+            readonly body?: { readonly [x: string]: Schema.Json }
+          }>
+          readonly cost?:
+            | {
+                readonly tier?: { readonly type: "context"; readonly size: number }
+                readonly input: number & Brand.Brand<"Money.USDPerMillionTokens">
+                readonly output: number & Brand.Brand<"Money.USDPerMillionTokens">
+                readonly cache?: {
+                  readonly read?: number & Brand.Brand<"Money.USDPerMillionTokens">
+                  readonly write?: number & Brand.Brand<"Money.USDPerMillionTokens">
+                }
+              }
+            | ReadonlyArray<{
+                readonly tier?: { readonly type: "context"; readonly size: number }
+                readonly input: number & Brand.Brand<"Money.USDPerMillionTokens">
+                readonly output: number & Brand.Brand<"Money.USDPerMillionTokens">
+                readonly cache?: {
+                  readonly read?: number & Brand.Brand<"Money.USDPerMillionTokens">
+                  readonly write?: number & Brand.Brand<"Money.USDPerMillionTokens">
+                }
+              }>
+          readonly disabled?: boolean
+          readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+        }
+      }
+    } | null
+  }
+}
 export type ConfigUpdateOutput = void
-export type ConfigUpdateOperation<E = never> = (input: ConfigUpdateInput) => Effect.Effect<ConfigUpdateOutput, E>
+export type ConfigUpdateOperation<E = never> = (input?: ConfigUpdateInput) => Effect.Effect<ConfigUpdateOutput, E>
+
+export type ConfigGlobalOutput = { readonly [x: string]: Schema.Json }
+export type ConfigGlobalOperation<E = never> = () => Effect.Effect<ConfigGlobalOutput, E>
 
 export interface ConfigApi<E = never> {
   readonly get: ConfigGetOperation<E>
   readonly shells: ConfigShellsOperation<E>
   readonly update: ConfigUpdateOperation<E>
+  readonly global: ConfigGlobalOperation<E>
 }
 
 export type TaskListInput = { readonly sessionID: Session.ID }

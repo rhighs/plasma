@@ -12698,6 +12698,75 @@
             "description": "<No Content>"
           },
           "400": {
+            "description": "ConfigInvalidError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConfigInvalidErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConfigGlobalInvalidError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigGlobalInvalidErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Patch supported fields in the highest-precedence global configuration document. Responds after the resulting reload completes.",
+        "summary": "Update global configuration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Config.Patch"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/config/global": {
+      "get": {
+        "tags": ["config"],
+        "operationId": "experimental.config.global",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
             "description": "InvalidRequestError",
             "content": {
               "application/json": {
@@ -12716,20 +12785,20 @@
                 }
               }
             }
-          }
-        },
-        "description": "Patch supported fields in the highest-precedence global configuration document.",
-        "summary": "Update global configuration",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Config.Patch"
+          },
+          "409": {
+            "description": "ConfigGlobalInvalidError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigGlobalInvalidErrorEncoded"
+                }
               }
             }
-          },
-          "required": true
-        }
+          }
+        },
+        "description": "Return the highest-precedence global configuration document as written, before variable substitution and normalization.",
+        "summary": "Get global configuration document"
       }
     },
     "/api/session/{sessionID}/task": {
@@ -14301,6 +14370,23 @@
         "required": ["command"],
         "additionalProperties": false
       },
+      "Config.Hooks.Handler_1": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "matcher": {
+            "type": "string"
+          },
+          "timeout": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": ["command"],
+        "additionalProperties": false
+      },
       "Config.InfoEncoded": {
         "type": "object",
         "properties": {
@@ -14834,6 +14920,27 @@
           }
         ]
       },
+      "Config.Model.Settings_1": {
+        "type": "object",
+        "properties": {
+          "compaction": {
+            "$ref": "#/components/schemas/Provider.Compaction_2"
+          }
+        },
+        "allOf": [
+          {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ]
+      },
       "Config.ModelEncoded": {
         "type": "object",
         "properties": {
@@ -14956,10 +15063,817 @@
                 "type": "null"
               }
             ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_tiers": {
+            "type": "object",
+            "properties": {
+              "fast": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "standard": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "strong": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "permission_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Permission.Mode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "type": "object",
+            "properties": {
+              "auto_continue": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auto_complete": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "compaction": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "keep": {
+                "type": "object",
+                "properties": {
+                  "tokens": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": ["Infinity", "-Infinity", "NaN"]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "buffer": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "experimental": {
+            "type": "object",
+            "properties": {
+              "subagent_depth": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subagent_timeout": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "workflow": {
+            "type": "object",
+            "properties": {
+              "verify": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "max_parallel": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "max_tasks": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "hooks": {
+            "type": "object",
+            "properties": {
+              "WorkflowStart": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "WorkflowStop": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "TaskCreated": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "TaskStarted": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "TaskCompleted": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "TaskFailed": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "BeforeTool": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "AfterTool": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ToolFailed": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "BeforeModel": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "AfterModel": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "BeforeCompact": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "AfterCompact": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "AgentIdle": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Config.Hooks.Handler_1"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "mcp": {
+            "type": "object",
+            "properties": {
+              "servers": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["local"]
+                            },
+                            "command": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "cwd": {
+                              "type": "string"
+                            },
+                            "environment": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "disabled": {
+                              "type": "boolean"
+                            },
+                            "codemode": {
+                              "type": "boolean"
+                            },
+                            "timeout": {
+                              "type": "object",
+                              "properties": {
+                                "startup": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                },
+                                "catalog": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                },
+                                "execution": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "protocol": {
+                              "$ref": "#/components/schemas/Mcp.Protocol_1"
+                            }
+                          },
+                          "required": ["type", "command"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["remote"]
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "oauth": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "client_id": {
+                                      "type": "string"
+                                    },
+                                    "client_secret": {
+                                      "type": "string"
+                                    },
+                                    "scope": {
+                                      "type": "string"
+                                    },
+                                    "callback_port": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 65535
+                                    },
+                                    "redirect_uri": {
+                                      "type": "string"
+                                    },
+                                    "auth_server_metadata_url": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "boolean",
+                                  "enum": [false]
+                                }
+                              ]
+                            },
+                            "disabled": {
+                              "type": "boolean"
+                            },
+                            "codemode": {
+                              "type": "boolean"
+                            },
+                            "timeout": {
+                              "type": "object",
+                              "properties": {
+                                "startup": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                },
+                                "catalog": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                },
+                                "execution": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "protocol": {
+                              "$ref": "#/components/schemas/Mcp.Protocol_2"
+                            }
+                          },
+                          "required": ["type", "url"],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "providers": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "canonical": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "env": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "package": {
+                      "type": "string"
+                    },
+                    "settings": {
+                      "$ref": "#/components/schemas/Config.Provider.Settings_1"
+                    },
+                    "headers": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "body": {
+                      "type": "object"
+                    },
+                    "models": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "modelID": {
+                            "type": "string"
+                          },
+                          "family": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "compatibility": {
+                            "$ref": "#/components/schemas/Model.Compatibility_1"
+                          },
+                          "package": {
+                            "type": "string"
+                          },
+                          "settings": {
+                            "$ref": "#/components/schemas/Config.Model.Settings_1"
+                          },
+                          "headers": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          "body": {
+                            "type": "object"
+                          },
+                          "capabilities": {
+                            "type": "object",
+                            "properties": {
+                              "tools": {
+                                "type": "boolean"
+                              },
+                              "input": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "output": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "variants": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "settings": {
+                                  "$ref": "#/components/schemas/Config.Model.Settings_1"
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "body": {
+                                  "type": "object"
+                                }
+                              },
+                              "required": ["id"],
+                              "additionalProperties": false
+                            }
+                          },
+                          "cost": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "tier": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": ["context"]
+                                      },
+                                      "size": {
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": ["type", "size"],
+                                    "additionalProperties": false
+                                  },
+                                  "input": {
+                                    "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+                                  },
+                                  "output": {
+                                    "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+                                  },
+                                  "cache": {
+                                    "type": "object",
+                                    "properties": {
+                                      "read": {
+                                        "$ref": "#/components/schemas/Money.USDPerMillionTokens_1"
+                                      },
+                                      "write": {
+                                        "$ref": "#/components/schemas/Money.USDPerMillionTokens_2"
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["input", "output"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "tier": {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "type": "string",
+                                          "enum": ["context"]
+                                        },
+                                        "size": {
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": ["type", "size"],
+                                      "additionalProperties": false
+                                    },
+                                    "input": {
+                                      "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+                                    },
+                                    "output": {
+                                      "$ref": "#/components/schemas/Money.USDPerMillionTokens"
+                                    },
+                                    "cache": {
+                                      "type": "object",
+                                      "properties": {
+                                        "read": {
+                                          "$ref": "#/components/schemas/Money.USDPerMillionTokens_1"
+                                        },
+                                        "write": {
+                                          "$ref": "#/components/schemas/Money.USDPerMillionTokens_2"
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": ["input", "output"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            ]
+                          },
+                          "disabled": {
+                            "type": "boolean"
+                          },
+                          "limit": {
+                            "type": "object",
+                            "properties": {
+                              "context": {
+                                "type": "integer"
+                              },
+                              "input": {
+                                "type": "integer"
+                              },
+                              "output": {
+                                "type": "integer"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         },
-        "required": ["shell"],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Global config fields to change. `null` removes a key; each provided record entry replaces that entry. Values are validated with the same pipeline reload uses."
       },
       "Config.Plugin.EntryEncoded": {
         "type": "object",
@@ -14996,6 +15910,47 @@
           },
           "transport": {
             "$ref": "#/components/schemas/Provider.Transport"
+          },
+          "discover": {
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Config.Provider.Settings_1": {
+        "type": "object",
+        "properties": {
+          "timeout": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean",
+                "enum": [false]
+              }
+            ]
+          },
+          "chunkTimeout": {
+            "type": "number"
+          },
+          "compaction": {
+            "$ref": "#/components/schemas/Provider.Compaction_1"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/Provider.Transport_1"
           },
           "discover": {
             "type": "boolean"
@@ -15132,6 +16087,40 @@
           }
         },
         "required": ["directory"],
+        "additionalProperties": false
+      },
+      "ConfigGlobalInvalidErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["ConfigGlobalInvalidError"]
+          },
+          "file": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["_tag", "file", "message"],
+        "additionalProperties": false
+      },
+      "ConfigInvalidErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["ConfigInvalidError"]
+          },
+          "path": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["_tag", "path", "message"],
         "additionalProperties": false
       },
       "ConfigShell.Option": {
@@ -16817,6 +17806,16 @@
         "enum": ["legacy", "auto", "2026-07-28"],
         "description": "MCP protocol negotiation. \"legacy\" (default) opens with the initialize handshake and speaks protocol revisions up to 2025-11-25. \"auto\" probes for the 2026-07-28 revision and falls back to legacy when the server does not support it. \"2026-07-28\" requires that revision and fails otherwise."
       },
+      "Mcp.Protocol_1": {
+        "type": "string",
+        "enum": ["legacy", "auto", "2026-07-28"],
+        "description": "MCP protocol negotiation. \"legacy\" (default) opens with the initialize handshake and speaks protocol revisions up to 2025-11-25. \"auto\" probes for the 2026-07-28 revision and falls back to legacy when the server does not support it. \"2026-07-28\" requires that revision and fails otherwise."
+      },
+      "Mcp.Protocol_2": {
+        "type": "string",
+        "enum": ["legacy", "auto", "2026-07-28"],
+        "description": "MCP protocol negotiation. \"legacy\" (default) opens with the initialize handshake and speaks protocol revisions up to 2025-11-25. \"auto\" probes for the 2026-07-28 revision and falls back to legacy when the server does not support it. \"2026-07-28\" requires that revision and fails otherwise."
+      },
       "Mcp.RemoteConfigEncoded": {
         "type": "object",
         "properties": {
@@ -17125,6 +18124,30 @@
         },
         "additionalProperties": false
       },
+      "Model.Compatibility_1": {
+        "type": "object",
+        "properties": {
+          "reasoningField": {
+            "$ref": "#/components/schemas/Model.ReasoningField_1"
+          },
+          "requireReasoning": {
+            "type": "boolean"
+          },
+          "maxTokensField": {
+            "$ref": "#/components/schemas/Model.MaxTokensField_1"
+          },
+          "requireFinishReason": {
+            "type": "boolean"
+          },
+          "requireAssistantAfterTool": {
+            "type": "boolean"
+          },
+          "supportsPromptCacheKey": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "Model.Cost": {
         "type": "object",
         "properties": {
@@ -17272,7 +18295,22 @@
         "type": "string",
         "enum": ["max_completion_tokens", "max_tokens"]
       },
+      "Model.MaxTokensField_1": {
+        "type": "string",
+        "enum": ["max_completion_tokens", "max_tokens"]
+      },
       "Model.ReasoningField": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": ["reasoning", "reasoning_content", "reasoning_text"]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "Model.ReasoningField_1": {
         "anyOf": [
           {
             "type": "string",
@@ -17339,6 +18377,12 @@
         "type": "number"
       },
       "Money.USDPerMillionTokens": {
+        "type": "number"
+      },
+      "Money.USDPerMillionTokens_1": {
+        "type": "number"
+      },
+      "Money.USDPerMillionTokens_2": {
         "type": "number"
       },
       "Permission.Effect": {
@@ -18166,6 +19210,58 @@
           }
         ]
       },
+      "Provider.Compaction_1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["summary"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["native"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Provider.Compaction_2": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["summary"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["native"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          }
+        ]
+      },
       "Provider.Info": {
         "type": "object",
         "properties": {
@@ -18258,6 +19354,10 @@
         ]
       },
       "Provider.Transport": {
+        "type": "string",
+        "enum": ["http", "websocket"]
+      },
+      "Provider.Transport_1": {
         "type": "string",
         "enum": ["http", "websocket"]
       },

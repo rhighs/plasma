@@ -261,6 +261,7 @@ import type {
   ConfigShellsOutput,
   ConfigUpdateInput,
   ConfigUpdateOutput,
+  ConfigGlobalOutput,
   TaskListInput,
   TaskListOutput,
   TaskGetInput,
@@ -2228,15 +2229,38 @@ export function make(options: ClientOptions) {
           { method: "GET", path: `/api/config/shell`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
           requestOptions,
         ),
-      update: (input: ConfigUpdateInput, requestOptions?: RequestOptions) =>
+      update: (input?: ConfigUpdateInput, requestOptions?: RequestOptions) =>
         request<ConfigUpdateOutput>(
           {
             method: "PATCH",
             path: `/api/experimental/config`,
-            body: { shell: input["shell"] },
+            body: {
+              shell: input?.["shell"],
+              model: input?.["model"],
+              model_tiers: input?.["model_tiers"],
+              permission_mode: input?.["permission_mode"],
+              goal: input?.["goal"],
+              compaction: input?.["compaction"],
+              experimental: input?.["experimental"],
+              workflow: input?.["workflow"],
+              hooks: input?.["hooks"],
+              mcp: input?.["mcp"],
+              providers: input?.["providers"],
+            },
             successStatus: 204,
-            declaredStatuses: [400, 401],
+            declaredStatuses: [400, 401, 409],
             empty: true,
+          },
+          requestOptions,
+        ),
+      global: (requestOptions?: RequestOptions) =>
+        request<ConfigGlobalOutput>(
+          {
+            method: "GET",
+            path: `/api/experimental/config/global`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 409],
+            empty: false,
           },
           requestOptions,
         ),

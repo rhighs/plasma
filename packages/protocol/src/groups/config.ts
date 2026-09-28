@@ -2,6 +2,7 @@ import { Config } from "@supercode/schema/config"
 import { ConfigShell } from "@supercode/schema/config/shell"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
+import { ConfigGlobalInvalidError, ConfigInvalidError } from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 export const ConfigGroup = HttpApiGroup.make("server.config")
@@ -35,11 +36,26 @@ export const ConfigGroup = HttpApiGroup.make("server.config")
     HttpApiEndpoint.patch("config.update", "/api/experimental/config", {
       payload: Config.Patch,
       success: HttpApiSchema.NoContent,
+      error: [ConfigInvalidError, ConfigGlobalInvalidError],
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "experimental.config.update",
         summary: "Update global configuration",
-        description: "Patch supported fields in the highest-precedence global configuration document.",
+        description:
+          "Patch supported fields in the highest-precedence global configuration document. Responds after the resulting reload completes.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("config.global", "/api/experimental/config/global", {
+      success: Schema.Record(Schema.String, Schema.Json),
+      error: ConfigGlobalInvalidError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "experimental.config.global",
+        summary: "Get global configuration document",
+        description:
+          "Return the highest-precedence global configuration document as written, before variable substitution and normalization.",
       }),
     ),
   )
