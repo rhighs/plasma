@@ -1,8 +1,18 @@
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { batch, createContext, createEffect, onCleanup, Show, useContext, type JSX, type ParentProps } from "solid-js"
+import {
+  batch,
+  createContext,
+  createEffect,
+  For,
+  onCleanup,
+  Show,
+  useContext,
+  type JSX,
+  type ParentProps,
+} from "solid-js"
 import { Keymap } from "../context/keymap"
 import { ThemeContextProvider, useTheme } from "../context/theme"
-import { InputRenderable, MouseButton, Renderable, RGBA } from "@opentui/core"
+import { InputRenderable, MouseButton, Renderable } from "@opentui/core"
 import { createStore } from "solid-js/store"
 import { useToast } from "./toast"
 import { useClipboard } from "../context/clipboard"
@@ -11,16 +21,28 @@ import { copy, copyOnSelectRelease } from "../util/selection"
 
 export type DialogSize = "medium" | "large" | "xlarge"
 
-export function dialogWidth(size: DialogSize) {
-  if (size === "xlarge") return 116
-  if (size === "large") return 88
-  return 60
+export function dialogWidth(_size: DialogSize): number {
+  return Number.MAX_SAFE_INTEGER
+}
+
+export function DialogHints(props: { hints: readonly (readonly [string, string])[] }) {
+  const theme = useTheme().surface("dialog")
+  return (
+    <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+      <For each={props.hints}>
+        {([key, label], idx) => (
+          <>
+            {idx() > 0 ? " · " : ""}
+            <span style={{ fg: theme.text.base }}>{key}</span> {label}
+          </>
+        )}
+      </For>
+    </text>
+  )
 }
 
 export function Dialog(
   props: ParentProps<{
-    size?: DialogSize
-    centered?: boolean
     onClose: () => void
   }>,
 ) {
@@ -32,42 +54,44 @@ export function Dialog(
   return (
     <ThemeContextProvider context="dialog">
       <box
-      onMouseDown={() => {
-        dismiss = !!renderer.getSelection()
-      }}
-      onMouseUp={() => {
-        if (dismiss) {
-          dismiss = false
-          return
-        }
-        props.onClose?.()
-      }}
-      width={dimensions().width}
-      height={dimensions().height}
-      alignItems="center"
-      justifyContent={props.centered ? "center" : undefined}
-      position="absolute"
-      zIndex={3000}
-      paddingTop={props.centered ? 0 : dimensions().height / 4}
-      left={0}
-      top={0}
-      backgroundColor={RGBA.fromInts(0, 0, 0, 150)}
-    >
-      <box
-        onMouseUp={(e: { stopPropagation(): void }) => {
-          // A selection release must bubble up to the copy-on-select handler in
-          // DialogProvider; the backdrop's dismiss flag keeps it from closing the dialog.
-          if (renderer.getSelection()?.getSelectedText()) return
-          dismiss = false
-          e.stopPropagation()
+        onMouseDown={() => {
+          dismiss = !!renderer.getSelection()
         }}
-        width={dialogWidth(props.size ?? "medium")}
-        maxWidth={dimensions().width - 2}
-        backgroundColor={theme.background.base}
-        paddingTop={1}
+        onMouseUp={() => {
+          if (dismiss) {
+            dismiss = false
+            return
+          }
+          props.onClose?.()
+        }}
+        width={dimensions().width}
+        height={dimensions().height}
+        flexDirection="column"
+        justifyContent="flex-end"
+        position="absolute"
+        zIndex={3000}
+        left={0}
+        top={0}
       >
-        {props.children}
-      </box>
+        <box
+          onMouseUp={(e: { stopPropagation(): void }) => {
+            // A selection release must bubble up to the copy-on-select handler in
+            // DialogProvider; the backdrop's dismiss flag keeps it from closing the dialog.
+            if (renderer.getSelection()?.getSelectedText()) return
+            dismiss = false
+            e.stopPropagation()
+          }}
+          width={dimensions().width}
+          maxHeight={dimensions().height - 1}
+          overflow="hidden"
+          flexShrink={0}
+          backgroundColor={theme.background.base}
+        >
+          <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+            {"─".repeat(dimensions().width)}
+          </text>
+          {props.children}
+        </box>
       </box>
     </ThemeContextProvider>
   )
@@ -227,6 +251,8 @@ export function DialogProvider(props: ParentProps) {
       <box
         position="absolute"
         zIndex={3000}
+        top={0}
+        left={0}
         onMouseDown={(evt: { button: number; preventDefault(): void; stopPropagation(): void }) => {
           if (copyOnSelectEnabled()) return
           if (evt.button !== MouseButton.RIGHT) return
@@ -240,9 +266,7 @@ export function DialogProvider(props: ParentProps) {
         }
       >
         <Show when={value.stack.length}>
-          <Dialog onClose={() => value.clear()} size={value.size} centered={value.centered}>
-            {value.stack.at(-1)!.element}
-          </Dialog>
+          <Dialog onClose={() => value.clear()}>{value.stack.at(-1)!.element}</Dialog>
         </Show>
       </box>
     </ctx.Provider>

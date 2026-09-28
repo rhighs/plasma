@@ -1,0 +1,254 @@
+/** @jsxImportSource @opentui/solid */
+import { afterEach, expect, test } from "bun:test"
+import { testRender } from "@opentui/solid"
+import type { SessionMessageInfo, TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
+import type { Context } from "@supercode/plugin/tui/context"
+import { resolveThemeDocument } from "@supercode/theme/tui"
+import { setRuns, setSteps, setTasks } from "../../src/context/orchestration"
+import { Progress, WorkflowPage } from "../../src/feature-plugins/orchestration/view"
+import { builtinTheme } from "../../src/theme"
+
+const NOW = 1_000_800
+const theme = resolveThemeDocument(builtinTheme("supercode-dark"), "dark")
+
+type Layer = { enabled?: () => boolean; commands?: { bind?: string; run: () => unknown }[] }
+
+function context(messages: Record<string, SessionMessageInfo[]> = {}) {
+  const layers: (() => Layer)[] = []
+  const calls: string[] = []
+  const nav: unknown[] = []
+  const ctx = {
+    theme,
+    data: {
+      session: {
+        message: { list: (id: string) => messages[id] ?? [], sync: async () => {} },
+      },
+    },
+    ui: {
+      format: { path: (p: string) => p },
+      router: { navigate: (to: unknown) => nav.push(to) },
+      toast: { show: () => {} },
+    },
+    keymap: { layer: (fn: () => Layer) => layers.push(fn) },
+    client: {
+      workflow: {
+        pause: async () => void calls.push("pause"),
+        resume: async () => void calls.push("resume"),
+        retry: async () => void calls.push("retry"),
+        cancel: async () => void calls.push("cancel"),
+      },
+    },
+  } as unknown as Context
+  const press = (key: string) => {
+    for (const fn of layers.toReversed()) {
+      const layer = fn()
+      if (layer.enabled && !layer.enabled()) continue
+      const cmd = layer.commands?.find((c) => c.bind?.split(",").includes(key))
+      if (cmd) return void cmd.run()
+    }
+  }
+  return { ctx, press, calls, nav }
+}
+
+const run: WorkflowRun = {
+  id: "wfr_v",
+  sessionID: "ses_v",
+  workflow: "ultra",
+  source: "builtin",
+  input: "add retry to the fetcher",
+  status: "running",
+  time: { created: NOW - 75_000, updated: NOW },
+}
+
+let seq = 0
+const step = (
+  id: string,
+  kind: WorkflowStep["kind"],
+  title: string,
+  state: WorkflowStep["state"],
+  time: Partial<WorkflowStep["time"]> = {},
+  extra: Partial<WorkflowStep> = {},
+): WorkflowStep => ({
+  runID: run.id,
+  id,
+  kind,
+  title,
+  state,
+  attempt: 1,
+  time: { created: ++seq, updated: seq, ...time },
+  ...extra,
+})
+
+const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> = {}): TaskInfo => ({
+  id,
+  title: id,
+  parentID: "ses_v",
+  status,
+  dependencies: [],
+  background: false,
+  time: { created: 0, updated: 0 },
+  ...extra,
+})
+
+function seed() {
+  const explore = [0, 1, 2, 3].map((idx) =>
+    step(
+      `explore.${idx}`,
+      "task",
+      `Explore: question ${idx}`,
+      idx < 3 ? "completed" : "running",
+      { started: NOW - 60_000, completed: idx < 3 ? NOW - 20_000 : undefined },
+      { taskID: `tsk_e${idx}` },
+    ),
+  )
+  setSteps(run.id, [
+    step("phase#1", "phase", "Plan", "completed"),
+    step("plan", "task", "Plan", "completed", { started: NOW - 75_000, completed: NOW - 71_000 }, { taskID: "tsk_plan" }),
+    step("phase#2", "phase", "Explore", "completed"),
+    ...explore,
+  ])
+  setTasks("ses_v", [
+    task("tsk_plan", "completed", { agent: "planner", title: "Plan", time: { created: 0, updated: 0, started: NOW - 75_000, completed: NOW - 71_000 } }),
+    ...[0, 1, 2].map((idx) =>
+      task(`tsk_e${idx}`, "completed", {
+        agent: "explore",
+        title: `Explore: question ${idx}`,
+        workflow: { runID: run.id, stepID: `explore.${idx}` },
+        time: { created: 0, updated: 0, started: NOW - 60_000, completed: NOW - 20_000 },
+      }),
+    ),
+    task("tsk_e3", "running", {
+      agent: "explore",
+      title: "Explore: question 3",
+      sessionID: "ses_e3",
+      workflow: { runID: run.id, stepID: "explore.3" },
+      time: { created: 0, updated: 0, started: NOW - 60_000 },
+    }),
+  ])
+  setRuns("ses_v", [run])
+}
+
+const messages: Record<string, SessionMessageInfo[]> = {
+  ses_e3: [
+    {
+      type: "assistant",
+      id: "m1",
+      agent: "explore",
+      model: { id: "m", providerID: "p" },
+      time: { created: 0 },
+      tokens: { input: 0, output: 2_000, reasoning: 100, cache: { read: 0, write: 0 } },
+      content: [
+        {
+          type: "tool",
+          id: "t1",
+          name: "grep",
+          state: { status: "completed", input: { pattern: "retry" }, content: [{ type: "text", text: "" }], metadata: { matches: 14 } },
+          time: { created: 1, completed: 2 },
+        },
+        { type: "tool", id: "t2", name: "read", state: { status: "running", input: { path: "src/db.ts" }, metadata: {} }, time: { created: 3 } },
+      ],
+    } as SessionMessageInfo,
+  ],
+}
+
+const realNow = Date.now
+afterEach(() => {
+  Date.now = realNow
+})
+
+test("inline progress shows the compact pipeline and the agent tree", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx } = context(messages)
+  for (const width of [80, 120]) {
+    const app = await testRender(() => <Progress context={ctx} sessionID="ses_v" animate={false} />, { width, height: 8 })
+    try {
+      await app.renderOnce()
+      const frame = app.captureCharFrame()
+      console.log(`--- progress @${width}\n${frame}`)
+      expect(frame).toContain("ultra · ✓ plan ─▶ ◆ explore ×4 3/4 1m ─▶ ○ implement +3")
+      expect(frame).toMatch(/◆ explore\s+reading src\/db\.ts\s+1m · 2\.1k/)
+      expect(frame).toMatch(/✓ explore\s+Explore: question 0\s+40s/)
+      expect(frame).not.toContain("planner")
+    } finally {
+      app.renderer.destroy()
+    }
+  }
+})
+
+test("the agent tree collapses more than three idle agents", async () => {
+  Date.now = () => NOW
+  setRuns("ses_idle", [])
+  setTasks("ses_idle", [
+    task("a", "running", { agent: "lead", parentID: "ses_idle", title: "coordinating" }),
+    ...["w1", "w2", "w3", "w4"].map((id) => task(id, "pending", { parentID: "ses_idle", agent: "worker" })),
+  ])
+  const { ctx } = context()
+  const app = await testRender(() => <Progress context={ctx} sessionID="ses_idle" animate={false} />, { width: 80, height: 6 })
+  try {
+    await app.renderOnce()
+    const frame = app.captureCharFrame()
+    expect(frame).toMatch(/◆ lead\s+coordinating/)
+    expect(frame).toContain("○ 4 idle")
+    expect(frame).not.toContain("worker")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("the workflow page moves between stages, drills in and drives the run", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx, press, calls } = context(messages)
+  let back = 0
+  for (const width of [120, 80]) {
+    const app = await testRender(
+      () => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => back++} />,
+      { width, height: 24 },
+    )
+    try {
+      await app.renderOnce()
+      const graph = app.captureCharFrame()
+      console.log(`--- workflow @${width}\n${graph}`)
+      if (width >= 90) {
+        expect(graph).toMatch(/plan ──▶ explore ×4 ──▶ implement ──▶ verify ──▶ review ──▶ acceptance/)
+        expect(graph).toMatch(/✓ 4s\s+◆ 3\/4 1m\s+○/)
+      } else {
+        expect(graph).toMatch(/› ◆ explore ×4\s+3\/4 1m/)
+        expect(graph).toMatch(/ {2}✓ plan\s+4s/)
+      }
+      expect(graph).toContain("explore ×4 · running · 3/4 · 1m")
+      expect(graph).not.toContain("Explore: question 3")
+
+      press("return")
+      await app.renderOnce()
+      const drilled = app.captureCharFrame()
+      console.log(`--- workflow drilled @${width}\n${drilled}`)
+      expect(drilled).toContain("› ✓ Explore: question 0")
+      press("down")
+      press("down")
+      press("down")
+      await app.renderOnce()
+      const agent = app.captureCharFrame()
+      console.log(`--- workflow agent @${width}\n${agent}`)
+      expect(agent).toMatch(/› ◆ Explore: question 3\s+explore · 1m · 2\.1k/)
+      expect(agent).toContain('• Searched "retry" · 14 hits')
+      expect(agent).toContain("◆ reading src/db.ts")
+
+      press("escape")
+      await app.renderOnce()
+      expect(app.captureCharFrame()).not.toContain('Searched "retry"')
+      press("left")
+      await app.renderOnce()
+      expect(app.captureCharFrame()).toContain("plan · done · 4s")
+      press("escape")
+      press("p")
+      press("x")
+      press("r")
+    } finally {
+      app.renderer.destroy()
+    }
+  }
+  expect(back).toBe(2)
+  expect(calls).toEqual(["pause", "cancel", "retry", "pause", "cancel", "retry"])
+})

@@ -84,7 +84,7 @@ test("retains nested expansion state and registers exact headers and parts", asy
   const a: AnchorTarget = { type: "part", ref: { messageID: "a", partID: "read-a" } }
   const b: AnchorTarget = { type: "part", ref: { messageID: "b", partID: "read-b" } }
   try {
-    await app.waitForFrame((frame) => frame.includes("Explored"))
+    await app.waitForFrame((frame) => frame.includes("Read a, b"))
     expect(app.captureCharFrame()).not.toContain("Target B")
     expect(anchors.get(b)).toBeUndefined()
     expect(anchors.get(nested)).toBeUndefined()

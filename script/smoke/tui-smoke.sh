@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end TUI smoke test against a mock OpenAI-compatible provider, driven through tmux.
-# Covers streaming, tool calls, Esc interrupts, ask rules running without a prompt, and Esc on
-# question prompts.
+# Covers the settings page, streaming, tool calls, Esc interrupts, ask rules running without a
+# prompt, and Esc on question prompts.
 # Uses isolated XDG directories and service port; never touches the user's real config or data.
 #   script/smoke/tui-smoke.sh            # runs the CLI from source
 #   SUPERCODE_BIN=./bin/supercode script/smoke/tui-smoke.sh
@@ -81,6 +81,12 @@ wait_gone() {
   screen >&2
   exit 1
 }
+click_row() {
+  local row
+  row=$(tmux capture-pane -p -t "$session" | grep -n -m1 -- "$1" | cut -d: -f1)
+  [ -n "$row" ] || { echo "FAIL: '$1' not on screen" >&2; screen >&2; exit 1; }
+  tmux send-keys -t "$session" -l $'\e[<0;8;'"$row"'M'$'\e[<0;8;'"$row"'m'
+}
 step() { printf '%-52s' "$1"; }
 ok() { printf 'ok (%ss)\n' "$1"; }
 
@@ -95,6 +101,27 @@ type_prompt "/models"
 wait_for "mock-discovered" 30
 tmux send-keys -t "$session" Escape
 sleep 0.5
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "/settings opens the settings page"
+type_prompt "/settings"
+wait_for "Appearance" 20
+wait_for "Sidebar" 10
+tmux send-keys -t "$session" Right
+wait_for "Theme" 10
+tmux send-keys -t "$session" Escape
+wait_gone "Appearance" 10
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "<leader>, opens settings"
+tmux send-keys -t "$session" C-x
+sleep 0.2
+tmux send-keys -t "$session" ,
+wait_for "Appearance" 10
+tmux send-keys -t "$session" Escape
+wait_gone "Appearance" 10
 ok $((SECONDS - t))
 
 t=$SECONDS
@@ -113,6 +140,9 @@ t=$SECONDS
 step "large write preview is bounded"
 type_prompt "write big file"
 wait_for "tool said: Created file" 60
+wait_for "Wrote big.txt (+450 -0)" 10
+screen | grep -q "more lines, click to show all" && { echo "FAIL: write cell expanded by default" >&2; exit 1; }
+click_row "Wrote big.txt (+450 -0)"
 wait_for "more lines, click to show all" 10
 ok $((SECONDS - t))
 
@@ -218,7 +248,7 @@ ok $((SECONDS - t))
 t=$SECONDS
 step "goal stays beside usage at 80 columns"
 tmux resize-window -t "$session" -x 80 -y 36
-wait_for "%) · goal: write a" 15
+wait_for "ctx [0-9]*%  *goal: write a" 15
 tmux resize-window -t "$session" -x 120 -y 36
 ok $((SECONDS - t))
 

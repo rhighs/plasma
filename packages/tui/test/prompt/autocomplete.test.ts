@@ -10,7 +10,7 @@ import {
   directoryRecentValue,
   slashArgumentAutocomplete,
 } from "../../src/prompt/directory-completion"
-import { slashCommandOptions } from "../../src/component/prompt/autocomplete"
+import { serverCommandKind, slashCommandOptions } from "../../src/component/prompt/autocomplete"
 
 describe("directoryAutocomplete", () => {
   test("lists parents and siblings without changing location", async () => {
@@ -241,6 +241,7 @@ describe("slashCommandOptions", () => {
     expect(options.map((item) => item.display)).toEqual(["/workflow"])
     expect(options[0]?.description).toBe("Workflow · /wf")
     expect(options[0]?.aliases).toEqual(["wf"])
+    expect(options[0]?.kind).toBe("harness")
   })
 
   test("runs a fully typed argument command and completes a partial one", () => {
@@ -249,5 +250,12 @@ describe("slashCommandOptions", () => {
     options[0]?.onSelect?.("/wf ")
     options[0]?.onSelect?.("/wor")
     expect(calls).toEqual(["run:", "run:", "insert:workflow"])
+  })
+})
+
+describe("serverCommandKind", () => {
+  test("tags MCP prompts apart from plain commands", () => {
+    expect(serverCommandKind("review")).toBe("command")
+    expect(serverCommandKind("github:triage")).toBe("mcp")
   })
 })

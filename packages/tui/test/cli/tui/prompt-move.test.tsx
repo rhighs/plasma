@@ -154,8 +154,8 @@ test.each([false, true])("Ctrl+M moves only an existing session (home=%s)", asyn
   try {
     await fixture.move.open()
     const frame = await fixture.app.waitForFrame((frame) => frame.includes("Worktrees") && frame.includes(linked))
-    expect(frame).toContain("new ctrl+a")
-    expect(frame.includes("move ctrl+m")).toBe(!home)
+    expect(frame).toContain("ctrl+a new")
+    expect(frame.includes("ctrl+m move")).toBe(!home)
     await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof InputRenderable)
     await fixture.app.mockInput.typeText("linked")
     await fixture.app.waitForFrame((frame) => frame.includes(linked) && !frame.includes(clone))

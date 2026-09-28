@@ -205,7 +205,7 @@ plan_session="$(echo "$tasks" | js 'j.data.find((x) => x.title === "Plan").sessi
 api GET "/api/session/$plan_session" | js 'j.model?.id ?? j.data?.model?.id ?? ""' | grep -qx mock-strong ||
   fail "plan child did not run on mock-strong: $(api GET "/api/session/$plan_session" | head -c 600)"
 echo "$tasks" | js 'j.data.every((x) => x.status === "completed")' | grep -qx true || fail "a workflow task did not complete"
-screen | grep -q "Tasks" || fail "sidebar task tree missing"
+screen | grep -q "planner  *Plan" || fail "agent tree missing"
 ok $((SECONDS - t))
 
 t=$SECONDS
@@ -285,8 +285,6 @@ ok $((SECONDS - t))
 t=$SECONDS
 step "teams: created only on request, teammate runs in background"
 type_prompt "form a team"
-wait_for "Permission required" 60
-tmux send-keys -t "$session" Enter
 team_status=""
 for _ in $(seq 1 60); do
   team_status="$(api GET "/api/session/$sid/task" | js 'j.data.find((x) => x.owner === "tester")?.status ?? ""')"
@@ -294,6 +292,7 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 [ "$team_status" = completed ] || fail "teammate task is '$team_status'"
+! screen | grep -q "Permission required" || fail "team_spawn prompted for permission; supercode must run autonomously"
 api GET "/api/session/$sid/team" | js 'j.data?.members.map((m) => m.name).join(",") ?? ""' | grep -qx tester || fail "team has no tester: $(api GET "/api/session/$sid/team")"
 ok $((SECONDS - t))
 

@@ -113,6 +113,8 @@ test("generates syntax with one categorical hue", () => {
   const syntax = generateSyntax(theme)
 
   expect(syntax.getStyleId("extmark.skill")).not.toBeNull()
+  expect(syntax.getStyleId("extmark.command")).not.toBeNull()
+  expect(syntax.getStyleId("extmark.command.unknown")).not.toBeNull()
   syntax.destroy()
 })
 

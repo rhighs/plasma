@@ -1,6 +1,6 @@
 import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import { Plugin } from "@supercode/plugin/tui"
-import { createEffect, createMemo, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import {
   activeRun,
   currentRun,
@@ -12,6 +12,7 @@ import {
   upsertStep,
   upsertTask,
 } from "../../context/orchestration"
+import { Progress, ROUTE, WorkflowPage } from "./view"
 
 const FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
@@ -23,13 +24,13 @@ export const glyph = (status: TaskInfo["status"]) =>
   ({
     pending: "○",
     ready: "○",
-    blocked: "⊘",
-    running: "◐",
-    waiting: "◔",
+    blocked: "○",
+    running: "◆",
+    waiting: "○",
     completed: "✓",
-    failed: "✗",
-    cancelled: "–",
-    timed_out: "⏱",
+    failed: "×",
+    cancelled: "×",
+    timed_out: "×",
   })[status]
 
 /** Active tasks first, in start order, then the most recent finished ones. */
@@ -119,16 +120,13 @@ export default Plugin.define({
       }),
     ]
 
+    const view = (sessionID: string) =>
+      context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID } })
+
     const control = async (sessionID: string, action: Control) => {
       const run = currentRun(sessionID)
       if (!run) return toast("No workflow in this session", "warning")
-      if (action === "status") {
-        const steps = orchestration.steps[run.id] ?? []
-        return toast(
-          `${run.workflow}: ${run.status}${phase(steps) ? ` · ${phase(steps)}` : ""}${run.reason ? ` · ${run.reason}` : ""}${run.error ? ` · ${run.error}` : ""}`,
-          "info",
-        )
-      }
+      if (action === "status") return view(sessionID)
       const call =
         action === "pause"
           ? client.workflow.pause({ runID: run.id })
@@ -159,6 +157,35 @@ export default Plugin.define({
         })
         .catch((error: unknown) => toast(message(error), "error"))
     }
+
+    const [agentsFocused, setAgentsFocused] = createSignal(false)
+
+    context.ui.router.register({
+      name: ROUTE,
+      render: (input) => {
+        const sessionID = typeof input.data?.sessionID === "string" ? input.data.sessionID : ""
+        return (
+          <WorkflowPage
+            context={context}
+            sessionID={sessionID}
+            onBack={() => context.ui.router.navigate({ type: "session", sessionID })}
+          />
+        )
+      },
+    })
+
+    context.ui.slot({
+      append: "session.composer.top",
+      render: (props) => (
+        <Progress
+          context={context}
+          sessionID={root(props.sessionID)}
+          focused={agentsFocused()}
+          onBlur={() => setAgentsFocused(false)}
+          onOpenRun={() => view(root(props.sessionID))}
+        />
+      ),
+    })
 
     context.ui.slot({
       append: "app",
@@ -211,6 +238,33 @@ export default Plugin.define({
                 })
                 if (text === undefined) return
                 return start(id, workflow, text)
+              },
+            },
+            {
+              id: "workflow.view",
+              title: "Workflow graph",
+              description: "Show the current workflow as a stage graph",
+              group: "Session",
+              palette: true,
+              bind: "<leader>p",
+              enabled: () => {
+                const id = sessionID()
+                return id !== undefined && currentRun(id) !== undefined
+              },
+              run() {
+                const id = sessionID()
+                if (id) view(id)
+              },
+            },
+            {
+              id: "agents.focus",
+              title: "Agents",
+              description: "Move to the running agents under the transcript; enter opens one",
+              group: "Session",
+              palette: true,
+              bind: "<leader>o",
+              run() {
+                setAgentsFocused(true)
               },
             },
             {
@@ -289,21 +343,19 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
   const all = createMemo(() => orchestration.tasks[props.sessionID] ?? [])
   const tasks = createMemo(() => visible(all()))
   const color = (status: TaskInfo["status"]) =>
-    status === "completed"
-      ? theme.text.feedback.success.base
+    status === "running"
+      ? theme.hue.interactive[200]
       : status === "failed" || status === "timed_out"
         ? theme.text.feedback.error.base
-        : status === "running"
-          ? theme.text.feedback.info.base
+        : status === "completed"
+          ? theme.text.base
           : theme.text.muted
   const runColor = (status: WorkflowRun["status"]) =>
-    status === "completed"
-      ? theme.text.feedback.success.base
-      : status === "failed"
-        ? theme.text.feedback.error.base
-        : status === "paused" || status === "waiting"
-          ? theme.text.feedback.warning.base
-          : theme.text.feedback.info.base
+    status === "failed"
+      ? theme.text.feedback.error.base
+      : status === "running" || status === "queued"
+        ? theme.hue.interactive[200]
+        : theme.text.muted
 
   return (
     <Show when={run() || tasks().rows.length > 0}>

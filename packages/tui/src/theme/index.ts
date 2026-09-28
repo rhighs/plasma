@@ -8,13 +8,15 @@ import { resolveThemeColors } from "./resolve"
 import type { Theme, ThemeV1Json } from "./v1"
 import supercodeDark from "./assets/supercode-dark.json" with { type: "json" }
 import supercodeLight from "./assets/supercode-light.json" with { type: "json" }
+import darkened from "./assets/darkened.json" with { type: "json" }
+import brightened from "./assets/brightened.json" with { type: "json" }
 
 export { generateSyntax, selectedForeground, type Theme, type ThemeV1Json } from "./v1"
 export { resolveThemeDocument, type ThemeDocument }
 
 export type ThemeDocumentSource = Record<string, unknown>
 
-const builtins = { "supercode-dark": supercodeDark, "supercode-light": supercodeLight }
+const builtins = { "supercode-dark": supercodeDark, "supercode-light": supercodeLight, darkened, brightened }
 export type BuiltinTheme = keyof typeof builtins
 export const DEFAULT_THEME: BuiltinTheme = "supercode-dark"
 
@@ -36,6 +38,8 @@ function listThemes(): Record<string, ThemeDocumentSource> {
   return {
     "supercode-dark": builtinTheme("supercode-dark"),
     "supercode-light": builtinTheme("supercode-light"),
+    darkened: builtinTheme("darkened"),
+    brightened: builtinTheme("brightened"),
     ...pluginThemes,
     ...customThemes,
   }

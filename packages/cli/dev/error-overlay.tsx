@@ -33,7 +33,7 @@ export function ErrorOverlay(props: { component: string; error: unknown; onClose
         container.zIndex = 5000
       }}
     >
-      <Dialog centered onClose={props.onClose}>
+      <Dialog onClose={props.onClose}>
         <box maxHeight={Math.max(1, dimensions().height - 3)} paddingX={2} paddingBottom={1} gap={1}>
           <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
             <text fg={theme.text.feedback.error.base} attributes={TextAttributes.BOLD}>

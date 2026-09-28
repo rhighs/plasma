@@ -20,8 +20,8 @@ export function success(options?: CallbackPageOptions) {
     body: renderCard({
       status: "success",
       headline: "Authorization successful",
-      message: provider ? `Supercode is now connected to ${escapeHtml(provider)}.` : "Supercode is now authorized.",
-      footnote: "You can close this window.",
+      message: provider ? `supercode is now connected to ${escapeHtml(provider)}.` : "supercode is now authorized.",
+      footnote: CLOSE_OK,
     }),
     script: options?.autoClose === false ? undefined : AUTO_CLOSE_SCRIPT,
   })
@@ -35,10 +35,10 @@ export function error(detail: string, options?: CallbackPageOptions) {
       status: "error",
       headline: "Authorization failed",
       message: provider
-        ? `Supercode couldn't finish connecting to ${escapeHtml(provider)}.`
-        : "Supercode couldn't complete authorization.",
+        ? `supercode couldn't finish connecting to ${escapeHtml(provider)}.`
+        : "supercode couldn't complete authorization.",
       detail,
-      footnote: "Close this window and try again from Supercode.",
+      footnote: CLOSE_FAIL,
     }),
   })
 }
@@ -62,7 +62,7 @@ export function bootstrap(options: BootstrapOptions) {
       message: options.provider
         ? `Completing your ${escapeHtml(options.provider)} authorization.`
         : "Completing authorization.",
-      footnote: "You can close this window once sign-in finishes.",
+      footnote: "You can close this tab once sign-in finishes.",
     }),
     script: bootstrapScript(options),
   })
@@ -72,19 +72,17 @@ export * as OauthCallbackPage from "./page.js"
 
 type Status = "pending" | "success" | "error"
 
+const CLOSE_OK = "You can close this tab."
+const CLOSE_FAIL = "You can close this tab and try again from supercode."
+
 function renderCard(input: { status: Status; headline: string; message: string; detail?: string; footnote: string }) {
   const detail = input.detail?.trim()
-  return `<main class="card" id="oc-card" data-status="${input.status}" role="status" aria-live="polite">
-      <div class="brand">${WORDMARK}</div>
-      <div class="status" aria-hidden="true">
-        <span class="icon icon-pending">${ICON_SPINNER}</span>
-        <span class="icon icon-success">${ICON_CHECK}</span>
-        <span class="icon icon-error">${ICON_CROSS}</span>
-      </div>
-      <h1 class="headline" id="oc-headline">${escapeHtml(input.headline)}</h1>
-      <p class="message" id="oc-message">${input.message}</p>
-      <pre class="detail" id="oc-detail"${detail ? "" : " hidden"}>${detail ? escapeHtml(detail) : ""}</pre>
-      <p class="footnote" id="oc-footnote">${escapeHtml(input.footnote)}</p>
+  return `<main class="page" id="sc-card" data-status="${input.status}" role="status" aria-live="polite">
+      <div class="brand"><span class="mark" aria-hidden="true">◆</span> supercode</div>
+      <h1 class="headline"><span class="glyph" aria-hidden="true"></span><span id="sc-headline">${escapeHtml(input.headline)}</span></h1>
+      <p class="message" id="sc-message">${input.message}</p>
+      <pre class="detail" id="sc-detail"${detail ? "" : " hidden"}>${detail ? escapeHtml(detail) : ""}</pre>
+      <p class="footnote" id="sc-footnote">${escapeHtml(input.footnote)}</p>
     </main>`
 }
 
@@ -95,7 +93,7 @@ function renderDocument(input: { title: string; body: string; script?: string })
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <title>${escapeHtml(input.title)} · Supercode</title>
+    <title>${escapeHtml(input.title)} · supercode</title>
     <style>${STYLES}</style>
   </head>
   <body>
@@ -110,9 +108,9 @@ function bootstrapScript(options: BootstrapOptions) {
   return `var PROVIDER=${scriptString(options.provider ?? "")};
 var TOKEN_URL=new URL(${scriptString(options.tokenPath)},window.location.origin).href;
 (function(){
-  var card=document.getElementById("oc-card"),headline=document.getElementById("oc-headline"),message=document.getElementById("oc-message"),detail=document.getElementById("oc-detail"),footnote=document.getElementById("oc-footnote");
-  function fail(text){card.dataset.status="error";headline.textContent="Authorization failed";message.textContent=PROVIDER?("Supercode couldn't finish connecting to "+PROVIDER+"."):"Supercode couldn't complete authorization.";if(text){detail.textContent=text;detail.hidden=false}footnote.textContent="Close this window and try again from Supercode."}
-  function ok(){card.dataset.status="success";headline.textContent="Authorization successful";message.textContent=PROVIDER?("Supercode is now connected to "+PROVIDER+"."):"Supercode is now authorized.";detail.hidden=true;footnote.textContent="You can close this window.";setTimeout(function(){try{window.close()}catch(e){}},2500)}
+  var card=document.getElementById("sc-card"),headline=document.getElementById("sc-headline"),message=document.getElementById("sc-message"),detail=document.getElementById("sc-detail"),footnote=document.getElementById("sc-footnote");
+  function fail(text){card.dataset.status="error";headline.textContent="Authorization failed";message.textContent=PROVIDER?("supercode couldn't finish connecting to "+PROVIDER+"."):"supercode couldn't complete authorization.";if(text){detail.textContent=text;detail.hidden=false}footnote.textContent=${scriptString(CLOSE_FAIL)}}
+  function ok(){card.dataset.status="success";headline.textContent="Authorization successful";message.textContent=PROVIDER?("supercode is now connected to "+PROVIDER+"."):"supercode is now authorized.";detail.hidden=true;footnote.textContent=${scriptString(CLOSE_OK)};setTimeout(function(){try{window.close()}catch(e){}},2500)}
   try{
     var hash=new URLSearchParams((window.location.hash||"").slice(1));
     var search=new URLSearchParams(window.location.search||"");
@@ -141,132 +139,71 @@ function escapeHtml(value: string) {
     .replaceAll("'", "&#39;")
 }
 
-// Curated subset of OC-2 tokens (packages/ui/src/styles/theme.css). Default is
-// light; dark applies via prefers-color-scheme. The [data-theme] selectors let a
-// host force a scheme without changing the default.
 const LIGHT_VARS = `
-    --oc-bg: #f8f8f8;
-    --oc-card: #fcfcfc;
-    --oc-text-strong: #171717;
-    --oc-text-base: #6f6f6f;
-    --oc-text-weak: #8f8f8f;
-    --oc-border-weak: #e5e5e5;
-    --oc-icon-strong: #171717;
-    --oc-icon-base: #8f8f8f;
-    --oc-icon-weak: #dbdbdb;
-    --oc-success: #2dba26;
-    --oc-error: #ed4831;
-    --oc-detail-bg: #fff8f6;
-    --oc-detail-border: #fdc3b7;
-    --oc-shadow: 0 16px 48px -6px rgba(0,0,0,.10), 0 6px 12px -2px rgba(0,0,0,.05), 0 1px 2px rgba(0,0,0,.06);`
+    --sc-bg: #fafaf8;
+    --sc-text: #18181b;
+    --sc-muted: #71717a;
+    --sc-rule: #e4e4e7;
+    --sc-accent: #3d5afe;
+    --sc-error: #d14343;`
 
 const DARK_VARS = `
-    --oc-bg: #101010;
-    --oc-card: #161616;
-    --oc-text-strong: rgba(255,255,255,.936);
-    --oc-text-base: rgba(255,255,255,.618);
-    --oc-text-weak: rgba(255,255,255,.422);
-    --oc-border-weak: #282828;
-    --oc-icon-strong: #ededed;
-    --oc-icon-base: #7e7e7e;
-    --oc-icon-weak: #343434;
-    --oc-success: #12c905;
-    --oc-error: #fc533a;
-    --oc-detail-bg: #28110c;
-    --oc-detail-border: #6a1206;
-    --oc-shadow: 0 16px 48px -6px rgba(0,0,0,.55), 0 6px 12px -2px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.4);`
+    --sc-bg: #0b0c0e;
+    --sc-text: #fafaf8;
+    --sc-muted: #a1a1aa;
+    --sc-rule: #2a2c31;
+    --sc-accent: #3d5afe;
+    --sc-error: #e5605a;`
 
 const STYLES = `
-  :root { color-scheme: light dark;${LIGHT_VARS}
-    --oc-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --oc-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  :root { color-scheme: dark light;${DARK_VARS}
+    --sc-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --sc-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {${DARK_VARS} } }
-  :root[data-theme="dark"] {${DARK_VARS} }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {${LIGHT_VARS} } }
   :root[data-theme="light"] {${LIGHT_VARS} }
+  :root[data-theme="dark"] {${DARK_VARS} }
 
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
+  html, body { margin: 0; min-height: 100%; }
   body {
     min-height: 100vh;
-    display: grid;
-    place-items: center;
-    padding: 24px;
-    background: var(--oc-bg);
-    color: var(--oc-text-base);
-    font-family: var(--oc-font-sans);
-    line-height: 1.5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 48px 24px;
+    background: var(--sc-bg);
+    color: var(--sc-text);
+    font-family: var(--sc-sans);
+    font-size: 16px;
+    line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  .card {
-    width: min(100%, 28rem);
-    padding: 2.25rem 2rem 1.75rem;
-    background: var(--oc-card);
-    border: 1px solid var(--oc-border-weak);
-    border-radius: 14px;
-    box-shadow: var(--oc-shadow);
-    text-align: center;
-  }
-  .brand { display: flex; justify-content: center; margin-bottom: 1.75rem; }
-  .brand svg { height: 19px; width: auto; }
-  .status { display: flex; justify-content: center; margin-bottom: 1.125rem; }
-  .icon { display: none; line-height: 0; }
-  .icon svg { display: block; }
-  .card[data-status="pending"] .icon-pending,
-  .card[data-status="success"] .icon-success,
-  .card[data-status="error"] .icon-error { display: block; }
-  .icon-success { color: var(--oc-success); }
-  .icon-error { color: var(--oc-error); }
-  .icon-pending { color: var(--oc-text-weak); }
-  .headline { margin: 0; font-size: 1.1875rem; font-weight: 500; line-height: 1.3; letter-spacing: -0.012em; color: var(--oc-text-strong); }
-  .message { margin: 0.5rem 0 0; font-size: 0.9375rem; color: var(--oc-text-base); }
+  .page { width: min(100%, 30rem); margin-bottom: 8vh; }
+  .brand { font-size: 0.9375rem; font-weight: 500; letter-spacing: -0.01em; color: var(--sc-text); margin-bottom: 4.5rem; }
+  .mark { color: var(--sc-accent); margin-right: 0.25rem; }
+  .headline { display: flex; align-items: baseline; gap: 0.75rem; margin: 0; font-size: 1.5rem; font-weight: 500; line-height: 1.3; letter-spacing: -0.02em; }
+  .glyph { flex: none; width: 1.25rem; font-size: 1.25rem; }
+  .page[data-status="success"] .glyph::before { content: "✓"; color: var(--sc-text); }
+  .page[data-status="error"] .glyph::before { content: "×"; color: var(--sc-error); }
+  .page[data-status="pending"] .glyph::before { content: "◆"; color: var(--sc-accent); animation: sc-pulse 1.2s ease-in-out infinite; }
+  .message { margin: 0.75rem 0 0 2rem; color: var(--sc-text); opacity: 0.86; }
   .detail {
-    margin: 1.25rem 0 0;
-    padding: 0.75rem 0.875rem;
-    text-align: left;
-    font-family: var(--oc-font-mono);
+    margin: 1.5rem 0 0 2rem;
+    padding: 0 0 0 1rem;
+    border-left: 1px solid var(--sc-rule);
+    font-family: var(--sc-mono);
     font-size: 0.8125rem;
-    line-height: 1.55;
-    color: var(--oc-text-strong);
-    background: var(--oc-detail-bg);
-    border: 1px solid var(--oc-detail-border);
-    border-radius: 8px;
+    line-height: 1.6;
+    color: var(--sc-muted);
     white-space: pre-wrap;
     word-break: break-word;
-    max-height: 9.5rem;
+    max-height: 10rem;
     overflow: auto;
   }
   .detail[hidden] { display: none; }
-  .footnote { margin: 1.5rem 0 0; font-size: 0.8125rem; color: var(--oc-text-weak); }
-  .spinner { animation: oc-spin 0.8s linear infinite; transform-origin: center; }
-  @keyframes oc-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  .footnote { margin: 3rem 0 0 2rem; font-size: 0.875rem; color: var(--sc-muted); }
+  @keyframes sc-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .page[data-status="pending"] .glyph::before { animation: none; } }
 `
-
-const WORDMARK = `<svg class="wordmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 42" fill="none" aria-label="Supercode" role="img">
-        <path d="M18 24V30H0V24H18Z" fill="var(--oc-icon-weak)" />
-        <path d="M0 6H24V12H6V18H24V36H0V30H18V24H0V6Z" fill="var(--oc-icon-base)" />
-        <path d="M48 30H36V18H48V30Z" fill="var(--oc-icon-weak)" />
-        <path d="M30 6H36V30H48V6H54V36H30V6Z" fill="var(--oc-icon-base)" />
-        <path d="M78 30H66V18H78V30Z" fill="var(--oc-icon-weak)" />
-        <path d="M66 30H78V12H66V30ZM84 36H66V42H60V6H84V36Z" fill="var(--oc-icon-base)" />
-        <path d="M114 24V30H96V24H114Z" fill="var(--oc-icon-weak)" />
-        <path d="M114 24H96V30H114V36H90V6H114V24ZM96 18H108V12H96V18Z" fill="var(--oc-icon-base)" />
-        <path d="M138 18H126V12H138V18Z" fill="var(--oc-icon-weak)" />
-        <path d="M120 6H144V12H126V36H120V6Z" fill="var(--oc-icon-base)" />
-        <path d="M174 30H156V18H174V30Z" fill="var(--oc-icon-weak)" />
-        <path d="M174 12H156V30H174V36H150V6H174V12Z" fill="var(--oc-icon-strong)" />
-        <path d="M198 30H186V18H198V30Z" fill="var(--oc-icon-weak)" />
-        <path d="M198 12H186V30H198V12ZM204 36H180V6H204V36Z" fill="var(--oc-icon-strong)" />
-        <path d="M228 30H216V18H228V30Z" fill="var(--oc-icon-weak)" />
-        <path d="M228 12H216V30H228V12ZM234 36H210V6H228V0H234V36Z" fill="var(--oc-icon-strong)" />
-        <path d="M264 24V30H246V24H264Z" fill="var(--oc-icon-weak)" />
-        <path d="M246 12V18H258V12H246ZM264 24H246V30H264V36H240V6H264V24Z" fill="var(--oc-icon-strong)" />
-      </svg>`
-
-const ICON_CHECK = `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="m8.5 12.5 2.4 2.4 4.6-5.4" /></svg>`
-
-const ICON_CROSS = `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6m0-6-6 6" /></svg>`
-
-const ICON_SPINNER = `<svg class="spinner" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.2" /><path d="M21 12a9 9 0 0 0-9-9" /></svg>`

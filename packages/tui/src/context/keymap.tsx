@@ -78,7 +78,13 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
   const dispose = [
     registerCommaBindings(keymap),
     keymap.appendBindingExpander((context) => {
-      const key = Object.entries({ enter: "return", esc: "escape", pgdown: "pagedown", pgup: "pageup" }).reduce(
+      const key = Object.entries({
+        enter: "return",
+        esc: "escape",
+        pgdown: "pagedown",
+        pgup: "pageup",
+        comma: ",",
+      }).reduce(
         (result, [alias, value]) =>
           result.replace(new RegExp(`(^|[+,\\s>])${alias}(?=$|[+,\\s<])`, "gi"), `$1${value}`),
         context.input,

@@ -5,7 +5,12 @@ import { useTheme, useThemes } from "../../context/theme"
 import type { ScreenProps } from "./registry"
 import { Row } from "./rows"
 
-const builtins: Record<string, string> = { "supercode-dark": "Supercode Dark", "supercode-light": "Supercode Light" }
+const builtins: Record<string, string> = {
+  "supercode-dark": "Supercode Dark",
+  "supercode-light": "Supercode Light",
+  darkened: "Darkened",
+  brightened: "Brightened",
+}
 
 export const themeLabel = (val: unknown) => builtins[String(val)] ?? String(val)
 

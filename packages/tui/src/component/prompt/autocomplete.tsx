@@ -44,7 +44,7 @@ export type AutocompleteOption = {
   path?: string
   absolute?: string
   destructive?: { id: string; confirm: string; run: () => void }
-  kind?: "skill" | "agent" | "reference"
+  kind?: "skill" | "agent" | "reference" | "harness" | "command" | "mcp"
   queueable?: boolean
 }
 
@@ -54,6 +54,10 @@ type AutocompleteResults = {
   mode: AutocompleteRef["visible"]
   query: string
   resolved: boolean
+}
+
+export function serverCommandKind(name: string): "command" | "mcp" {
+  return name.includes(":") ? "mcp" : "command"
 }
 
 /** One row per slash command, listing its aliases. Enter on a fully typed argument command runs it bare. */
@@ -66,6 +70,7 @@ export function slashCommandOptions(commands: readonly KeymapCommand[], insert: 
       {
         display: `/${slash.name}`,
         aliases: slash.aliases,
+        kind: "harness",
         description: [command.description ?? command.title, ...names.slice(1)].join(" · "),
         onSelect: (typed?: string) => {
           if (slash.arguments && !names.includes(typed?.trim() ?? "")) return insert(slash.name)
@@ -500,6 +505,7 @@ export function Autocomplete(props: {
       results.push({
         display: "/" + serverCommand.name,
         description: serverCommand.description,
+        kind: serverCommandKind(serverCommand.name),
         queueable: true,
         onSelect: () => insertSlash(serverCommand.name),
       })
@@ -507,9 +513,10 @@ export function Autocomplete(props: {
 
     results.sort((a, b) => a.display.localeCompare(b.display))
 
-    const max = firstBy(results, [(x) => x.display.length, "desc"])?.display.length
-    if (!max) return results
-    return results.map((item) => ({
+    const all = [...results, ...skillOptions()]
+    const max = firstBy(all, [(x) => x.display.length, "desc"])?.display.length
+    if (!max) return all
+    return all.map((item) => ({
       ...item,
       display: item.display.padEnd(max + 2),
     }))
@@ -626,7 +633,12 @@ export function Autocomplete(props: {
 
   function select() {
     const selected = options()[store.selected]
-    if (!selected) return
+    if (!selected) {
+      if (store.visible !== "command") return
+      hide()
+      keymap.dispatch("prompt.submit")
+      return
+    }
     if (store.visible !== "directory") {
       const typed = props.input().plainText
       hide(true)
@@ -859,6 +871,9 @@ export function Autocomplete(props: {
     skill: "skill",
     agent: "agent",
     reference: "reference",
+    harness: "harness",
+    command: "command",
+    mcp: "mcp",
   }
 
   return (

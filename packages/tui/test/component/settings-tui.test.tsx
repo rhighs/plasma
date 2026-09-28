@@ -2,7 +2,6 @@
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { createSignal, Match, Switch } from "solid-js"
-import { settings, settingID } from "../../src/component/dialog-config"
 import { SettingsPage, TABS } from "../../src/component/settings/page"
 import { entries } from "../../src/component/settings/registry-tui"
 import { ConfigProvider, type Info } from "../../src/config"
@@ -109,17 +108,14 @@ async function setup(opts: { focus?: string; info?: Info } = {}) {
   }
 }
 
-test("every modal setting is in the General or Appearance tab with the same cli.json path", () => {
-  expect(settings).toHaveLength(34)
-  expect(entries.map((s) => s.id).toSorted()).toEqual(settings.map(settingID).toSorted())
-  for (const s of entries) {
-    expect(["general", "appearance"]).toContain(s.tab)
-    const old = settings.find((x) => settingID(x) === s.id)
-    expect(s.default).toEqual(old?.default)
-  }
+test("every TUI setting is in the General or Appearance tab", () => {
+  expect(entries).toHaveLength(33)
+  expect(entries.map((s) => s.id)).not.toContain("session.permissions")
+  expect(entries.find((s) => s.id === "session.sidebar")?.default).toBe("hide")
+  for (const s of entries) expect(["general", "appearance"]).toContain(s.tab)
   const tabs = TABS.filter((t) => t.id === "general" || t.id === "appearance")
   expect(tabs.flatMap((t) => ("entries" in t ? t.entries.map((s) => s.id) : [])).toSorted()).toEqual(
-    settings.map(settingID).toSorted(),
+    entries.map((s) => s.id).toSorted(),
   )
 })
 

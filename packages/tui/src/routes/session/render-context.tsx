@@ -35,6 +35,7 @@ export const context = createContext<{
   pendingDelivery: (inboxID: string) => SessionInbox.Delivery | undefined
   /** The search match the transcript is positioned at, if any. */
   searchHit: () => PartRef | undefined
+  formatPath?: (path: string) => string
 }>()
 
 export function use() {

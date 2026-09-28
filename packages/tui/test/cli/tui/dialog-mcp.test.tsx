@@ -54,7 +54,7 @@ test("opens an investigation draft for a failed MCP server at its originating lo
     expect(fixture.route.data.prompt?.text).toContain("Configuration: mcp.servers.linear")
     expect(fixture.route.data.prompt?.text).toContain("Integration: mcp_linear")
     expect(fixture.route.data.prompt?.text).toContain("MCP error -32000: Connection closed")
-    expect(fixture.route.data.prompt?.text).toContain("project and global OpenCode configuration")
+    expect(fixture.route.data.prompt?.text).toContain("project and global supercode configuration")
     expect(fixture.route.data.prompt?.text).not.toContain(location.directory)
   } finally {
     fixture.app.renderer.destroy()
@@ -94,12 +94,12 @@ test("restarts, disables, and enables MCP servers from the dialog", async () => 
     fixture.app.mockInput.pressKey("r", { ctrl: true })
     await waitFor(() => fixture.requests.length === 1)
     fixture.app.mockInput.pressArrow("down")
-    await fixture.app.waitForFrame((frame) => frame.includes("disable space"))
+    await fixture.app.waitForFrame((frame) => frame.includes("space disable"))
     fixture.app.mockInput.pressKey(" ")
     await waitFor(() => fixture.requests.length === 2)
     fixture.app.mockInput.pressArrow("down")
     fixture.app.mockInput.pressArrow("down")
-    await fixture.app.waitForFrame((frame) => frame.includes("enable space"))
+    await fixture.app.waitForFrame((frame) => frame.includes("space enable"))
     fixture.app.mockInput.pressKey(" ")
     await waitFor(() => fixture.requests.length === 3)
 

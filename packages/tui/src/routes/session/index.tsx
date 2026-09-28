@@ -130,6 +130,8 @@ import { SessionGroupView } from "./group-view"
 import { useEntryAnchor } from "./anchor-view"
 import { containsAnchor, createTimelineAnchors, groupPath } from "./anchors"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
+import { SessionLiveLine } from "./live"
+import { compactCell, ToolCell } from "./tool-cell"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 
@@ -165,6 +167,7 @@ export function Session(props: {
   const local = useLocal()
   const args = useArgs()
   const paths = useTuiPaths()
+  const pathFormatter = usePathFormatter()
   const configState = useConfig()
   const config = configState.data
   const theme = useTheme()
@@ -1558,6 +1561,7 @@ export function Session(props: {
           const hit = searchHit()
           return hit && navigationMessage() === hit.messageID ? hit : undefined
         },
+        formatPath: (path) => pathFormatter.format(path),
       }}
     >
       <box flexDirection="row" flexGrow={1} minHeight={0}>
@@ -1652,6 +1656,7 @@ export function Session(props: {
                 <QueuedPromptDock prompts={queuedPrompts()} onOpen={openQueuedPrompts} />
               </Show>
               <Slot path="session.composer.top" input={{ sessionID: route.sessionID }} />
+              <SessionLiveLine sessionID={route.sessionID} />
               <Composer
                 sessionID={route.sessionID}
                 open={composer.open || (!!session()?.parentID && forms().length === 0)}
@@ -2103,6 +2108,7 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
     turnTokensPerSecond(props.message, messages(), ctx.messageIndex(props.message.id), ctx.legacyTurns()),
   )
   const interrupted = createMemo(() => props.message.error?.message === "Step interrupted")
+  const agent = createMemo(() => (props.message.agent === (local.agent.list()[0]?.id ?? "build") ? "" : props.message.agent))
   return (
     <>
       <Show when={props.message.error && !interrupted() && !props.message.retry}>
@@ -2112,22 +2118,25 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
       </Show>
       <AssistantRetry retry={props.message.retry} />
       <box paddingLeft={3} marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
-        <text>
-          <span style={{ fg: props.message.error ? theme.text.muted : local.agent.color(props.message.agent) }}>
-            {Locale.titlecase(props.message.agent)}
+        <text fg={theme.text.muted}>
+          <Show when={agent()}>
+            <span style={{ fg: props.message.error ? theme.text.muted : theme.text.base }}>
+              {Locale.titlecase(agent())}
+            </span>
+          </Show>
+          <span style={{ fg: theme.text.muted }}>
+            {[
+              agent() ? "" : undefined,
+              ctx.terminal.width >= 28 ? model() : undefined,
+              duration() && (ctx.terminal.width < 28 || ctx.terminal.width >= 36)
+                ? Locale.duration(duration())
+                : undefined,
+              config.data.session.tps && tokensPerSecond() ? `${tokensPerSecond()!.toFixed(1)} tok/s` : undefined,
+              interrupted() ? "interrupted" : undefined,
+            ]
+              .filter((val) => val !== undefined)
+              .join(" · ")}
           </span>
-          <Show when={ctx.terminal.width >= 28}>
-            <span style={{ fg: theme.text.muted }}> · {model()}</span>
-          </Show>
-          <Show when={duration() && (ctx.terminal.width < 28 || ctx.terminal.width >= 36)}>
-            <span style={{ fg: theme.text.muted }}> · {Locale.duration(duration())}</span>
-          </Show>
-          <Show when={config.data.session.tps && tokensPerSecond()}>
-            {(value) => <span style={{ fg: theme.text.muted }}> · {value().toFixed(1)} tok/s</span>}
-          </Show>
-          <Show when={interrupted()}>
-            <span style={{ fg: theme.text.muted }}> · interrupted</span>
-          </Show>
         </text>
       </box>
     </>
@@ -2671,7 +2680,15 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
 // Pending messages moved to individual tool pending functions
 
 function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }) {
+  const ctx = use()
   const display = createMemo(() => toolDisplay(props.part.name))
+  const permission = useToolPermission(() => props.part)
+  const compact = createMemo(
+    () =>
+      compactCell(props.part.name, ctx.config.session?.verbosity ?? defaultVerbosity) &&
+      props.part.state.status !== "streaming" &&
+      !permission(),
+  )
 
   const toolprops = {
     get metadata() {
@@ -2694,7 +2711,7 @@ function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }
     },
   }
 
-  const content = (
+  const content = () => (
     <Switch>
       <Match when={display() === "shell"}>
         <Shell {...toolprops} />
@@ -2741,7 +2758,9 @@ function ToolPart(props: { part: SessionMessageAssistantTool; images?: boolean }
     </Switch>
   )
   return [
-    content,
+    <Show when={compact()} fallback={content()}>
+      <ToolCell part={props.part} detail={content} />
+    </Show>,
     <Show when={props.images !== false}>
       <ToolImages parts={[props.part]} />
     </Show>,

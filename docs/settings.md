@@ -1,0 +1,42 @@
+# Settings
+
+Open the settings page with `/settings`, `<leader>,` (Ctrl+X then `,`) or the command palette. It is a full page, not a dialog, and it is the only settings surface: every row writes the same config file you would edit by hand.
+
+## Tabs
+
+| Tab | What it edits | Written to |
+| --- | --- | --- |
+| General | session, input, alerts, terminal and debug settings | `~/.config/supercode/cli.json` |
+| Appearance | theme, motion, tabs and diffs | `~/.config/supercode/cli.json` |
+| Models | default model and model tiers | global `supercode.json` |
+| Providers | built-in and custom OpenAI-compatible providers | global `supercode.json` plus the credential store |
+| Agent | goal auto-continue and auto-complete, compaction, subagent limits, Claude Code compatibility | global `supercode.json` |
+| Workflows | verify commands, parallelism and task limits | global `supercode.json` |
+| Hooks | shell hooks | global `supercode.json` |
+| MCP | MCP servers | global `supercode.json` |
+| Keys | every keybind, grouped | `keybinds` in `cli.json` |
+
+TUI rows apply immediately. Server rows go through the running server, which reloads its config.
+
+## Keys
+
+- `←` / `→` switch tabs; `↑` / `↓` move between rows; `Tab` / `Shift+Tab` move between sections.
+- `Enter` or `Space` changes the focused row: toggles flip, choices cycle or open a list, numbers and text open an input.
+- Type anywhere to search every tab by label, description and keywords; `Enter` jumps to the match.
+- `Esc` backs out of an input, a wizard step or the search, then closes the page.
+- A `●` after a value marks a setting that differs from its default.
+
+On the Keys tab, `Enter` captures the next key press as the new binding and `Backspace` resets it to the default.
+
+## Providers
+
+The Providers tab lists configured providers and adds custom ones through a wizard: API schema, base URL, API key, a connection test, the model list, then a name. API keys go to the credential store, never into a config file. Leaving the key step empty keeps the stored key; `Ctrl+D` clears it.
+
+## Themes
+
+The theme row on the Appearance tab opens a picker with live preview. `supercode-dark` and `supercode-light` ship with supercode; theme files you add to a `themes/` directory in the global or project config directory appear beside them. Leaving the picker without choosing drops the preview.
+
+## Defaults worth knowing
+
+- The right sidebar is hidden by default (`"session": { "sidebar": "hide" }`). Toggle it with `<leader>b` or set Sidebar to `auto` to show it whenever the window is wide enough.
+- Supercode is always autonomous, so there is no permission prompt setting. An old `session.permissions` key in `cli.json` is ignored.

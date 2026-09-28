@@ -238,9 +238,9 @@ test("reveals a focus target that arrives below the viewport", async () => {
   }
 })
 
-test("budgets option content for constrained and full-width large dialogs", () => {
-  expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 62 - 2)) - 7).toBe(41)
-  expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 100 - 2)) - 7).toBe(69)
+test("budgets option content to the full-width sheet", () => {
+  expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 62 - 2)) - 7).toBe(45)
+  expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 100 - 2)) - 7).toBe(83)
 })
 
 test("ctrl+c clears a dialog filter before closing the dialog", async () => {
@@ -290,7 +290,7 @@ test("renders the complete truncated footer within the option row", async () => 
   const title = "Project"
   const footer = truncateFilePath(
     "/tmp/supercode/projects/a-very-long-project-directory/distinctive-tail.tsx",
-    dialogSelectContentWidth(dialogWidth("medium")) - stringWidth(title),
+    dialogSelectContentWidth(Math.min(dialogWidth("medium"), 80 - 2)) - stringWidth(title),
   )
   const select = await mountSelect(tmp.path, [{ title, footer, value: "project" }])
 
@@ -438,6 +438,32 @@ test("row actions receive the selected option", async () => {
   }
 })
 
+test("filtering keeps the given order among equally matching options", async () => {
+  await using tmp = await tmpdir()
+  const rows: string[] = []
+  const app = await renderSelect(
+    tmp.path,
+    [
+      { title: "◆ Hanging task", value: "running", category: "Workflow" },
+      { title: "✓ Hanging task", value: "done", category: "Workflow" },
+      { title: "✓ Exploding task", value: "boom", category: "Workflow" },
+    ],
+    () => {},
+    (option) => rows.push(option.value),
+  )
+
+  try {
+    for (const key of "hanging") app.mockInput.pressKey(key)
+    await app.waitForFrame((frame) => !frame.includes("Exploding"))
+
+    app.mockInput.pressKey("d", { ctrl: true })
+
+    expect(rows).toEqual(["running"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("selects the new final option immediately after removing the selected final option", async () => {
   await using tmp = await tmpdir()
   const options = ["first", "second", "third"].map((value) => ({ title: value, value }))
@@ -552,7 +578,7 @@ test.each([false, 0, "", null, "current", undefined])(
     const select = await mountSelect<string | typeof current>(
       tmp.path,
       [
-        ...Array.from({ length: 6 }, (_, index) => ({ title: `Item-${index}`, value: `item-${index}` })),
+        ...Array.from({ length: 10 }, (_, index) => ({ title: `Item-${index}`, value: `item-${index}` })),
         { title: "Current", value: current === undefined ? "current" : current },
       ],
       current,

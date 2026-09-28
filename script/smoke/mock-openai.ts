@@ -105,9 +105,10 @@ const server = Bun.serve({
       })
     if (!url.pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 })
     const body = (await req.json()) as { messages: Message[] }
-    const lastUser = [...body.messages].reverse().find((message) => message.role === "user")
+    const msgs = body.messages.filter((msg) => !(msg.role === "user" && text(msg.content).startsWith("<system-update>")))
+    const lastUser = [...msgs].reverse().find((message) => message.role === "user")
     const prompt = text(lastUser?.content)
-    const toolResult = body.messages.at(-1)?.role === "tool" ? text(body.messages.at(-1)?.content) : undefined
+    const toolResult = msgs.at(-1)?.role === "tool" ? text(msgs.at(-1)?.content) : undefined
     if (prompt.includes("explode") && !exploded.has(prompt)) {
       exploded.add(prompt)
       return Response.json({ error: { message: "smoke explosion", type: "invalid_request_error" } }, { status: 400 })

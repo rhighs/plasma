@@ -1,7 +1,9 @@
 import { TextAttributes } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useDialog } from "./dialog"
+import { DialogHints, useDialog } from "./dialog"
+import { sheetGutter } from "./layout"
+import { useTerminalDimensions } from "@opentui/solid"
 import { createStore } from "solid-js/store"
 import { For } from "solid-js"
 import { Locale } from "../util/locale"
@@ -20,6 +22,7 @@ export type DialogConfirmProps = {
 export function DialogConfirm(props: DialogConfirmProps) {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
   const [store, setStore] = createStore({
     active: "confirm" as "confirm" | "cancel",
   })
@@ -55,38 +58,38 @@ export function DialogConfirm(props: DialogConfirmProps) {
       },
     ],
   }))
+  const gutter = () => sheetGutter(dimensions().width)
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          {props.title}
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
-      <box paddingBottom={1}>
-        <text fg={theme.text.muted}>{props.message}</text>
-      </box>
-      <box flexDirection="row" justifyContent="flex-end" paddingBottom={1}>
-        <For each={["cancel", "confirm"] as const}>
+    <box paddingLeft={gutter()} paddingRight={gutter()}>
+      <text fg={theme.text.muted}>{props.title}</text>
+      <text fg={theme.text.base} wrapMode="word">
+        {props.message}
+      </text>
+      <box flexDirection="row" gap={3} paddingTop={1}>
+        <For each={["confirm", "cancel"] as const}>
           {(key) => (
-            <box
-              paddingLeft={1}
-              paddingRight={1}
-              backgroundColor={key === store.active ? theme.background.action.primary.focused : undefined}
+            <text
+              fg={key === store.active ? theme.hue.accent[200] : theme.text.muted}
+              attributes={key === store.active ? TextAttributes.BOLD : undefined}
               onMouseUp={() => {
                 if (key === "confirm") props.onConfirm?.()
                 if (key === "cancel") props.onCancel?.()
                 dialog.clear()
               }}
             >
-              <text fg={key === store.active ? theme.text.action.primary.focused : theme.text.muted}>
-                {Locale.titlecase(props.label?.[key] ?? key)}
-              </text>
-            </box>
+              {(key === store.active ? "› " : "  ") + Locale.titlecase(props.label?.[key] ?? key)}
+            </text>
           )}
         </For>
+      </box>
+      <box paddingTop={1}>
+        <DialogHints
+          hints={[
+            ["←→", "choose"],
+            ["enter", (props.label?.[store.active] ?? store.active).toLowerCase()],
+            ["esc", "cancel"],
+          ]}
+        />
       </box>
     </box>
   )

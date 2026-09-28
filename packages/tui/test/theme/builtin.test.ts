@@ -7,7 +7,6 @@ import {
   parseTheme,
   resolveThemeDocument,
   setCustomThemes,
-  type BuiltinTheme,
 } from "../../src/theme"
 import { supercodeV2, v1Themes } from "../fixture/themes"
 
@@ -15,7 +14,7 @@ const palette = {
   "supercode-dark": { mode: "dark", background: "#0B0C0E", text: "#FAFAF8", muted: "#A1A1AA", accent: "#3D5AFE" },
   "supercode-light": { mode: "light", background: "#FAFAF8", text: "#18181B", muted: "#71717A", accent: "#3D5AFE" },
 } as const
-const names = Object.keys(palette) as BuiltinTheme[]
+const names = Object.keys(palette) as (keyof typeof palette)[]
 
 afterEach(() => setCustomThemes({}))
 
@@ -65,10 +64,10 @@ test.each(names)("%s meets text contrast on its background", (name) => {
 })
 
 test("lists exactly the two built-ins plus discovered user themes", () => {
-  expect(Object.keys(allThemes()).toSorted()).toEqual(["supercode-dark", "supercode-light"])
+  expect(Object.keys(allThemes()).toSorted()).toEqual(["brightened", "darkened", "supercode-dark", "supercode-light"])
 
   setCustomThemes({ mine: v1Themes.dracula })
-  expect(Object.keys(allThemes()).toSorted()).toEqual(["mine", "supercode-dark", "supercode-light"])
+  expect(Object.keys(allThemes()).toSorted()).toEqual(["brightened", "darkened", "mine", "supercode-dark", "supercode-light"])
 })
 
 test("a user theme named supercode-dark overrides the built-in", () => {
@@ -113,3 +112,15 @@ function luminance(color: RGBA) {
     .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
 }
+
+test.each([
+  ["darkened", "dark"],
+  ["brightened", "light"],
+] as const)("%s ships as a built-in %s theme with a full palette", (name, mode) => {
+  const doc = builtinTheme(name)
+  expect(themeModes(doc)).toEqual([mode])
+  const theme = resolveThemeDocument(doc, mode)
+  const leaves = colors({ text: theme.text, background: theme.background, syntax: theme.syntax, diff: theme.diff })
+  expect(leaves.length).toBeGreaterThan(40)
+  leaves.forEach((val) => expect(val).toBeInstanceOf(RGBA))
+})

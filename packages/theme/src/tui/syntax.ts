@@ -11,6 +11,8 @@ export function generateSyntax(theme: ResolvedThemeTokens) {
     rule(["default"], theme.text.base),
     rule(["prompt"], theme.hue.accent[step]),
     rule(["extmark.file"], feedback.warning.base, { bold: true }),
+    rule(["extmark.command"], theme.hue.accent[500], { bold: true }),
+    rule(["extmark.command.unknown"], theme.text.muted),
     rule(["extmark.agent"], theme.categorical[0][step], { bold: true }),
     rule(["extmark.skill"], (theme.categorical[1] ?? theme.categorical[0])[step], { bold: true }),
     // V1 migration preserves its selected/inverse foreground in this action state.

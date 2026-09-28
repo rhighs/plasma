@@ -7,7 +7,8 @@ import { createStore } from "solid-js/store"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import * as fuzzysort from "fuzzysort"
 import { isDeepEqual } from "remeda"
-import { useDialog, type DialogContext } from "./dialog"
+import { DialogHints, useDialog, type DialogContext } from "./dialog"
+import { sheetGutter, sheetHeight } from "./layout"
 import { Locale } from "../util/locale"
 import { getScrollAcceleration } from "../util/scroll"
 import { useConfig } from "../config"
@@ -88,8 +89,7 @@ export interface DialogSelectOption<T = any> {
 }
 
 export function dialogSelectContentWidth(dialogWidth: number) {
-  // Scroll padding, row padding, the gutter, title padding, and the separating gap.
-  return dialogWidth - 12
+  return dialogWidth - 8
 }
 
 export type DialogSelectRef<T> = {
@@ -193,15 +193,15 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
     // prioritize title matches (weight: 2) over category and supplemental search text matches (weight: 1).
     // users typically search by the item name, and not its category.
-    const result = fuzzysort
+    const order = new Map(options.map((x, i) => [x, i]))
+    return fuzzysort
       .go(needle, options, {
         keys: ["title", "category", "searchText"],
         scoreFn: (r) => r[0].score * 2 + r[1].score + r[2].score,
         threshold: props.filterThreshold,
       })
+      .toSorted((a, b) => b.score - a.score || (order.get(a.obj) ?? 0) - (order.get(b.obj) ?? 0))
       .map((x) => x.obj)
-
-    return result
   })
 
   createEffect(() => {
@@ -238,7 +238,12 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   })
 
   const dimensions = useTerminalDimensions()
-  const height = createMemo(() => Math.min(rows(), Math.floor(dimensions().height / 2) - 6))
+  const height = createMemo(() =>
+    Math.max(
+      1,
+      Math.min(rows(), sheetHeight(dimensions().height, dialog.size) - (props.renderFilter === false ? 5 : 6)),
+    ),
+  )
 
   const selected = createMemo(() => flat()[store.selected])
 
@@ -593,92 +598,82 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   function FooterAction(action: { item: VisibleAction }) {
     if (!isActionItem(action.item))
       return (
-        <text>
-          <span style={{ fg: theme.text.base }}>
-            <b>{action.item.title}</b>{" "}
-          </span>
-          <span style={{ fg: theme.text.muted }}>{action.item.label}</span>
+        <text fg={theme.text.muted} wrapMode="none">
+          <span style={{ fg: theme.text.base }}>{action.item.title}</span> {action.item.label}
         </text>
       )
     const item = action.item
     const active = createMemo(() => isActionFocused(item))
     const disabled = createMemo(() => isActionDisabled(item))
     return (
-      <box
-        flexDirection="row"
-        backgroundColor={active() ? theme.background.action.primary.focused : RGBA.fromInts(0, 0, 0, 0)}
+      <text
+        wrapMode="none"
+        fg={disabled() ? theme.text.action.primary.disabled : active() ? theme.hue.accent[200] : theme.text.muted}
+        attributes={active() ? TextAttributes.BOLD : undefined}
         onMouseUp={() => trigger(item)}
       >
-        <text
-          fg={
-            disabled()
-              ? theme.text.action.primary.disabled
-              : active()
-                ? theme.text.action.primary.focused
-                : theme.text.base
-          }
-          attributes={active() ? TextAttributes.BOLD : undefined}
+        <span
+          style={{
+            fg: disabled() ? theme.text.action.primary.disabled : active() ? theme.hue.accent[200] : theme.text.base,
+          }}
         >
-          {item.title}
-        </text>
-        <text
-          fg={
-            disabled()
-              ? theme.text.action.primary.disabled
-              : active()
-                ? theme.text.action.primary.focused
-                : theme.text.muted
-          }
-        >
-          {" " + item.label}
-        </text>
-      </box>
+          {item.label}
+        </span>{" "}
+        {item.title}
+      </text>
     )
   }
 
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
+  const submitKey = createMemo(() => shortcuts.get("dialog.select.submit") || "enter")
+  const hints = createMemo<(() => JSX.Element)[]>(() => [
+    ...(flat().length > 0 && !props.locked ? [() => <DialogHints hints={[[submitKey(), "select"]]} />] : []),
+    () => (
+      <text wrapMode="none" fg={theme.text.muted} onMouseUp={() => (props.onCancel ?? dialog.clear)()}>
+        <span style={{ fg: theme.text.base }}>esc</span> {props.onCancel ? "back" : "close"}
+      </text>
+    ),
+    ...left().map((item) => () => <FooterAction item={item} />),
+  ])
+
   return (
-    <box gap={1} paddingBottom={1} flexGrow={1}>
-      <box paddingLeft={4} paddingRight={4}>
-        <box flexDirection="row" justifyContent="space-between">
-          {props.titleView ?? (
-            <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-              {props.title}
-            </text>
-          )}
-          <text fg={theme.text.muted} onMouseUp={() => (props.onCancel ?? dialog.clear)()}>
-            esc
+    <box flexGrow={1} flexShrink={1}>
+      <box paddingLeft={gutter()} paddingRight={gutter()} flexShrink={0}>
+        {props.titleView ?? (
+          <text fg={theme.text.muted} wrapMode="none">
+            {props.title}
           </text>
-        </box>
+        )}
         <Show when={props.renderFilter !== false}>
-          <box paddingTop={1}>
-            <input
-              onInput={(e) => {
-                if (props.locked) return
-                batch(() => {
-                  setStore("filter", e)
-                  props.onFilter?.(e)
-                })
-              }}
-              focusedBackgroundColor={theme.background.formfield.focused}
-              cursorColor={theme.text.formfield.focused}
-              cursorStyle={config.cursor}
-              focusedTextColor={theme.text.formfield.focused}
-              ref={(r) => {
-                input = r
-                input.traits = { status: "FILTER" }
-                setTimeout(() => {
-                  if (!input) return
-                  if (r.isDestroyed) return
-                  r.focus()
-                }, 1)
-              }}
-              placeholder={props.placeholder ?? "Search"}
-              placeholderColor={theme.text.muted}
-            />
-          </box>
+          <input
+            onInput={(e) => {
+              if (props.locked) return
+              batch(() => {
+                setStore("filter", e)
+                props.onFilter?.(e)
+              })
+            }}
+            backgroundColor={theme.background.base}
+            focusedBackgroundColor={theme.background.base}
+            textColor={theme.text.base}
+            cursorColor={theme.hue.accent[200]}
+            cursorStyle={config.cursor}
+            focusedTextColor={theme.text.base}
+            ref={(r) => {
+              input = r
+              input.traits = { status: "FILTER" }
+              setTimeout(() => {
+                if (!input) return
+                if (r.isDestroyed) return
+                r.focus()
+              }, 1)
+            }}
+            placeholder={props.placeholder ?? "Search"}
+            placeholderColor={theme.text.muted}
+          />
         </Show>
       </box>
-      <box flexGrow={1} flexShrink={1}>
+      <box flexShrink={0} paddingTop={1}>
         <Show
           when={grouped().length > 0}
           fallback={
@@ -686,14 +681,14 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
               when={props.renderFilter !== false && store.filter.length > 0}
               fallback={
                 props.emptyView ?? (
-                  <box paddingLeft={4} paddingRight={4}>
+                  <box paddingLeft={gutter()} paddingRight={gutter()}>
                     <text fg={theme.text.muted}>No items available</text>
                   </box>
                 )
               }
             >
               {props.noMatchView ?? (
-                <box paddingLeft={4} paddingRight={4}>
+                <box paddingLeft={gutter()} paddingRight={gutter()}>
                   <text fg={theme.text.muted}>No results found</text>
                 </box>
               )}
@@ -701,8 +696,6 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           }
         >
           <scrollbox
-            paddingLeft={1}
-            paddingRight={1}
             scrollbarOptions={{ visible: false }}
             scrollAcceleration={scrollAcceleration()}
             ref={(r: ScrollBoxRenderable) => (scroll = r)}
@@ -712,15 +705,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
               {([category, options], index) => (
                 <>
                   <Show when={category}>
-                    <box paddingTop={index() > 0 ? 1 : 0} paddingLeft={3}>
-                      <Show
-                        when={options[0]?.categoryView}
-                        fallback={
-                          <text fg={theme.hue.accent[200]} attributes={TextAttributes.BOLD}>
-                            {category}
-                          </text>
-                        }
-                      >
+                    <box paddingTop={index() > 0 ? 1 : 0} paddingLeft={gutter()}>
+                      <Show when={options[0]?.categoryView} fallback={<text fg={theme.text.muted}>{category}</text>}>
                         {options[0]?.categoryView}
                       </Show>
                     </box>
@@ -732,7 +718,6 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                       return (
                         <box
                           flexDirection="column"
-                          position="relative"
                           onMouseMove={() => {
                             if (props.locked) return
                             setFocusedAction(undefined)
@@ -754,25 +739,13 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                         >
                           <box
                             flexDirection="row"
-                            paddingLeft={current() || option.gutter ? 1 : 3}
-                            paddingRight={3}
-                            gap={1}
-                            backgroundColor={
-                              active()
-                                ? actionFocused()
-                                  ? theme.background.raised.high
-                                  : (option.bg ?? theme.background.action.primary.focused)
-                                : RGBA.fromInts(0, 0, 0, 0)
-                            }
+                            paddingRight={gutter()}
+                            backgroundColor={active() && option.bg ? option.bg : RGBA.fromInts(0, 0, 0, 0)}
                           >
-                            <Show when={!current() && option.margin}>
-                              <box position="absolute" left={1} flexShrink={0}>
-                                {option.margin}
-                              </box>
-                            </Show>
                             <Option
                               title={option.title}
                               titleView={option.titleView}
+                              query={flatten() || props.renderFilter === false ? "" : store.filter}
                               footer={
                                 flatten() ? (option.searchFooter ?? option.category ?? option.footer) : option.footer
                               }
@@ -785,11 +758,13 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                               muted={actionFocused()}
                               activeColor={option.fg}
                               gutter={option.gutter}
+                              margin={current() ? undefined : option.margin}
+                              indent={gutter()}
                             />
                           </box>
                           <For each={option.details}>
                             {(detail) => (
-                              <box paddingLeft={3} paddingRight={3}>
+                              <box paddingLeft={gutter() + 2} paddingRight={gutter()}>
                                 <text
                                   fg={option.detailsColor ?? theme.text.muted}
                                   wrapMode={option.detailsWrap ? "word" : "none"}
@@ -811,17 +786,40 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           </scrollbox>
         </Show>
       </box>
-      <Show when={props.footer || visibleActions().length} fallback={<box flexShrink={0} />}>
-        <box paddingRight={2} paddingLeft={4} flexDirection="row" justifyContent="space-between" flexShrink={0}>
-          <box flexDirection={dimensions().width < 60 ? "column" : "row"} gap={dimensions().width < 60 ? 0 : 2}>
-            {props.footer}
-            <For each={left()}>{(item) => <FooterAction item={item} />}</For>
-          </box>
-          <box flexDirection="row" gap={2}>
-            <For each={right()}>{(item) => <FooterAction item={item} />}</For>
-          </box>
+      <box
+        paddingTop={1}
+        paddingLeft={gutter()}
+        paddingRight={gutter()}
+        flexDirection="row"
+        justifyContent="space-between"
+        flexShrink={0}
+      >
+        <box flexDirection="row" flexWrap="wrap" flexShrink={1}>
+          <For each={hints()}>
+            {(hint, idx) => (
+              <box flexDirection="row" flexShrink={0}>
+                {hint()}
+                <Show when={idx() < hints().length - 1}>
+                  <text fg={theme.text.muted}>{" · "}</text>
+                </Show>
+              </box>
+            )}
+          </For>
         </box>
-      </Show>
+        <box flexDirection="row" flexShrink={0} paddingLeft={2}>
+          {props.footer}
+          <For each={right()}>
+            {(item, idx) => (
+              <box flexDirection="row">
+                <Show when={idx() > 0}>
+                  <text fg={theme.text.muted}>{" · "}</text>
+                </Show>
+                <FooterAction item={item} />
+              </box>
+            )}
+          </For>
+        </box>
+      </box>
     </box>
   )
 }
@@ -829,6 +827,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 function Option(props: {
   title: string
   titleView?: JSX.Element
+  query?: string
   description?: string
   active?: boolean
   current?: boolean
@@ -838,58 +837,69 @@ function Option(props: {
   titleWidth?: number
   truncateTitle?: boolean | "left"
   gutter?: (color: RGBA) => JSX.Element
+  margin?: JSX.Element
   activeColor?: RGBA
-  onMouseOver?: () => void
+  indent: number
 }) {
   const theme = useTheme().surface("dialog")
+  const selected = () => props.active && !props.muted
   const text = createMemo(() => {
-    if (props.active && !props.muted) return props.activeColor ?? theme.text.action.primary.focused
+    if (selected()) return props.activeColor ?? theme.text.action.primary.focused
     if (props.muted && (props.active || props.current)) return theme.text.muted
-    if (props.current) return theme.text.formfield.selected
     return theme.text.base
   })
+  const shown = createMemo(() =>
+    props.truncateTitle === false
+      ? props.title
+      : props.truncateTitle === "left"
+        ? Locale.truncateLeft(props.title, props.titleWidth ?? 61)
+        : Locale.truncate(props.title, props.titleWidth ?? 61),
+  )
+  const parts = createMemo(() => highlight(shown(), props.title, props.query ?? ""))
 
   return (
     <>
-      <Show when={props.current && !props.gutter}>
-        <text flexShrink={0} fg={text()} marginRight={0}>
-          ●
-        </text>
-      </Show>
-      <Show when={props.gutter}>
-        <box flexShrink={0} marginRight={0}>
-          {props.gutter?.(text())}
-        </box>
-      </Show>
+      <text flexShrink={0} width={props.indent} fg={theme.hue.accent[200]} wrapMode="none">
+        {props.active ? "▎" : " "}
+      </text>
+      <box flexShrink={0} width={2}>
+        <Show
+          when={props.gutter}
+          fallback={
+            <Show
+              when={props.current}
+              fallback={
+                <Show when={props.margin} fallback={<text fg={theme.hue.accent[200]}>{props.active ? "›" : " "}</text>}>
+                  {props.margin}
+                </Show>
+              }
+            >
+              <text fg={selected() ? theme.hue.accent[200] : theme.text.base}>✓</text>
+            </Show>
+          }
+        >
+          {props.gutter?.(selected() ? theme.hue.accent[200] : text())}
+        </Show>
+      </box>
       <text
         flexGrow={1}
         fg={text()}
-        attributes={props.active && !props.muted ? TextAttributes.BOLD : undefined}
+        attributes={selected() ? TextAttributes.BOLD : undefined}
         overflow="hidden"
         wrapMode="none"
-        paddingLeft={3}
       >
-        {props.titleView ??
-          (props.truncateTitle === false
-            ? props.title
-            : props.truncateTitle === "left"
-              ? Locale.truncateLeft(props.title, props.titleWidth ?? 61)
-              : Locale.truncate(props.title, props.titleWidth ?? 61))}
+        {props.titleView ?? <For each={parts()}>{(part) => (part.hit ? <b>{part.text}</b> : part.text)}</For>}
         <Show when={props.description}>
-          <span style={{ fg: props.active && !props.muted ? text() : theme.text.muted }}>
-            {" " + props.description}
-          </span>
+          <span style={{ fg: theme.text.muted }}>{"  " + props.description}</span>
         </Show>
       </text>
       <Show when={props.footer}>
-        <box flexShrink={0}>
+        <box flexShrink={0} paddingLeft={1}>
           <text
             fg={
-              props.active && !props.muted
-                ? text()
-                : props.muted && (props.active || props.current)
-                  ? theme.text.muted
-                  : (props.footerColor ?? theme.text.muted)
+              props.muted && (props.active || props.current)
+                ? theme.text.muted
+                : (props.footerColor ?? theme.text.muted)
             }
           >
             {props.footer}
@@ -898,4 +908,21 @@ function Option(props: {
       </Show>
     </>
   )
+}
+
+function highlight(shown: string, title: string, query: string) {
+  if (!query) return [{ text: shown, hit: false }]
+  const res = fuzzysort.single(query, title)
+  if (!res) return [{ text: shown, hit: false }]
+  const offset = shown.startsWith("…") ? title.length - shown.length : 0
+  const limit = shown.endsWith("…") && shown !== title ? shown.length - 1 : shown.length
+  const hits = new Set(res.indexes.map((idx) => idx - offset).filter((idx) => idx >= (offset ? 1 : 0) && idx < limit))
+  const out: { text: string; hit: boolean }[] = []
+  for (const [idx, ch] of [...shown].entries()) {
+    const hit = hits.has(idx)
+    const last = out.at(-1)
+    if (last && last.hit === hit) last.text += ch
+    else out.push({ text: ch, hit })
+  }
+  return out
 }

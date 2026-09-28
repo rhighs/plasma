@@ -353,12 +353,12 @@ test("/settings opens the page and a command palette setting deep-links to its r
     config: { animations: false, keybinds: { "supercode.settings": "f9" } },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.waitForFrame((frame) => frame.includes("◆ auto"))
   setup.mockInput.pressKey("F9")
   await setup.waitForFrame((frame) => frame.includes("[General]") && frame.includes("type to search"))
   expect(setup.captureCharFrame()).not.toContain("Search")
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("[General]") && frame.includes("commands"))
+  await setup.waitForFrame((frame) => !frame.includes("[General]") && frame.includes("◆ auto"))
 
   setup.mockInput.pressKey("p", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("Commands"))

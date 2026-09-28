@@ -75,6 +75,7 @@ import { clampSessionTabsWidth, sessionTabsFitVertically, SESSION_SIDEBAR_WIDTH 
 import { createPaneResize } from "./ui/pane-resize"
 import { PaneResizeHandle } from "./ui/pane-resize-handle"
 import { ThemeErrorToast } from "./component/theme-error-toast"
+import { TmuxEscapeToast } from "./component/tmux-escape-toast"
 import { createThemeSource, ThemeProvider, useTheme } from "./context/theme"
 import { Home } from "./routes/home"
 import { PromptHistoryProvider } from "./prompt/history"
@@ -299,7 +300,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
       )
       renderer.once("destroy", () => shutdown.openUnsafe())
       yield* Effect.tryPromise(async () => {
-        const mode = handoff?.mode ?? (await renderer.waitForThemeMode(1000)) ?? "dark"
+        const mode = handoff?.mode ?? "dark"
         if (renderer.isDestroyed) return
 
         await render(() => {
@@ -385,6 +386,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                       <SessionTerminalsProvider>
                                                         <ThemeProvider source={createThemeSource(global.config)}>
                                                           <ThemeErrorToast />
+                                                          <TmuxEscapeToast />
                                                           <LocalProvider>
                                                             <PromptStashProvider>
                                                               <DialogProvider>

@@ -428,7 +428,7 @@ test.each(["branch", "committed", "working"] as const)(
       expect(viewer.app.captureCharFrame()).toContain("1/1")
       await chooseSource(viewer, 4)
       await viewer.app.waitForFrame((frame) => frame.includes("Base branch") && frame.includes("origin/release"))
-      expect(viewer.app.captureCharFrame()).toMatch(/●\s+v2/)
+      expect(viewer.app.captureCharFrame()).toMatch(/✓\s+v2/)
       expect(viewer.branchesRequests[0].searchParams.get("location[directory]")).toBe("/repo/session")
       expect(viewer.branchesRequests[0].searchParams.get("limit")).toBe("100")
       // The picker can paint before its deferred input focus.
@@ -461,7 +461,7 @@ test.each(["branch", "committed", "working"] as const)(
       expect(viewer.diffRequests).toHaveLength(source === "working" ? 2 : 3)
       if (source !== "working") expect(viewer.vcsDiffInput()).toMatchObject({ base: "origin/release" })
       await chooseSource(viewer, 4)
-      await viewer.app.waitForFrame((frame) => /●\s+origin\/release/.test(frame))
+      await viewer.app.waitForFrame((frame) => /✓\s+origin\/release/.test(frame))
       expect(viewer.baseRequests).toHaveLength(1)
     } finally {
       viewer.app.renderer.destroy()
@@ -697,7 +697,7 @@ test("the remapped source chooser preserves its current selection marker", async
     await viewer.app.waitForFrame((frame) => frame.includes("Committed") && frame.includes("const first"))
     viewer.app.mockInput.pressKey("x")
     await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
-    expect(viewer.app.captureCharFrame()).toMatch(/●\s+Committed/)
+    expect(viewer.app.captureCharFrame()).toMatch(/✓\s+Committed/)
     expect(viewer.app.captureCharFrame()).toContain("Branch commits only")
     expect(viewer.app.captureCharFrame()).toContain("Local changes only")
     expect(viewer.app.captureCharFrame()).toMatch(/Base\s+v2/)
@@ -884,7 +884,7 @@ test.each([undefined, "Binary files a/assets/preview.png and b/assets/preview.pn
 
 async function chooseSource(viewer: Awaited<ReturnType<typeof renderDiffViewer>>, index: number, key = "d") {
   viewer.app.mockInput.pressKey(key)
-  await viewer.app.waitForFrame((frame) => /Diff source\s+esc/.test(frame))
+  await viewer.app.waitForFrame((frame) => /^  Diff source *$/m.test(frame))
   viewer.app.mockInput.pressKey("HOME")
   await viewer.app.flush()
   for (let i = 0; i < index; i++) {
@@ -892,7 +892,7 @@ async function chooseSource(viewer: Awaited<ReturnType<typeof renderDiffViewer>>
     await viewer.app.flush()
   }
   viewer.app.mockInput.pressEnter()
-  await viewer.app.waitForFrame((frame) => !/Diff source\s+esc/.test(frame))
+  await viewer.app.waitForFrame((frame) => !/^  Diff source *$/m.test(frame))
 }
 
 test("brackets navigate diff hunks", async () => {

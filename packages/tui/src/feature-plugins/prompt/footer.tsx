@@ -1,15 +1,13 @@
 import { Plugin } from "@supercode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { SessionGoal } from "@supercode/schema/session-goal"
-import { contextUsage, formatContextUsage } from "../../util/session"
 import { Locale } from "../../util/locale"
 import { useTerminalDimensions } from "@opentui/solid"
 import { stringWidth } from "../../util/string-width"
 
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-})
+function plural(n: number, word: string) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`
+}
 
 export function PromptFooter(props: {
   context: Plugin.Context
@@ -18,124 +16,92 @@ export function PromptFooter(props: {
   showDetails: boolean
 }) {
   const dimensions = useTerminalDimensions()
-  const [liveHovered, setLiveHovered] = createSignal(false)
-  const subagents = createMemo(() => {
-    if (!props.sessionID) return 0
-    const count = props.context.data.session
-      .family(props.sessionID)
-      .filter((id) => id !== props.sessionID && props.context.data.session.status(id) === "running").length
-    return count ? `${count} subagent${count === 1 ? "" : "s"}` : undefined
+  const theme = () => props.context.theme
+  const [hovered, setHovered] = createSignal(false)
+  const agents = createMemo(() => {
+    const id = props.sessionID
+    if (!id) return 0
+    const session = props.context.data.session
+    return session.family(id).filter((item) => item !== id && session.status(item) === "running").length
   })
   const shells = createMemo(() => {
     if (!props.sessionID) return 0
-    const count = props.context.data.shell
+    return props.context.data.shell
       .list(props.context.location)
       .filter((shell) => shell.metadata.sessionID === props.sessionID).length
-    return count ? `${count} shell${count === 1 ? "" : "s"}` : undefined
   })
-  const status = createMemo(() => {
-    if (!props.sessionID) return []
-    const session = props.context.data.session.get(props.sessionID)
-    if (!session) return []
-    const usage = contextUsage(
-      props.context.data.session.message.list(props.sessionID),
-      props.context.data.location.model.list(session.location),
-      session.revert?.messageID,
-    )
-    const cost = props.context.data.session.cost(props.sessionID)
-    return [
-      usage ? formatContextUsage(usage.tokens, usage.percent) : undefined,
-      cost > 0 ? money.format(cost) : undefined,
-    ].filter((item): item is string => Boolean(item))
-  })
+  const palette = createMemo(() => (props.showDetails ? props.context.keymap.shortcuts("command.palette.show")[0] : undefined))
   const goal = createMemo(() => {
-    if (!props.sessionID) return
+    if (!props.sessionID || !props.showDetails) return
     const session = props.context.data.session.get(props.sessionID)
     if (!session || session.parentID) return
-    return SessionGoal.fromMetadata(session.metadata)
+    const info = SessionGoal.fromMetadata(session.metadata)
+    if (!info) return
+    const suffix = info.status === "active" ? "" : ` (${info.status})`
+    const rest = [
+      "◆ auto",
+      agents() ? plural(agents(), "agent") : undefined,
+      shells() ? plural(shells(), "shell") : undefined,
+      palette(),
+    ].filter(Boolean)
+    const room =
+      Math.floor(dimensions().width * 0.6) -
+      stringWidth(rest.join(" · ")) -
+      stringWidth(`goal: ${suffix} · `)
+    if (room < 6) return
+    return `goal: ${Locale.truncateWidth(info.text, room)}${suffix}`
   })
-  const live = createMemo(() => Boolean(subagents() || shells()))
-  const shortcut = (id: string) => props.context.keymap.shortcuts(id)[0]
-  const layout = createMemo(() => {
-    const command = shortcut("command.palette.show")
-    const width = Math.max(0, dimensions().width - 8)
-    const base =
-      status().length === 0
-        ? { usage: false, shortcuts: dimensions().width >= 44 }
-        : promptFooterLayout({ width, usage: status(), shortcuts: command ? [`${command} commands`] : [] })
-    const current = goal()
-    if (!current) return { ...base, goal: undefined }
-    return promptFooterGoal({
-      width,
-      base,
-      goal: current,
-      line: [
-        live()
-          ? [shortcut("session.child.first"), subagents(), subagents() && shells() ? "·" : undefined, shells()]
-              .filter(Boolean)
-              .join(" ")
-          : undefined,
-        base.usage ? status().join(" · ") : undefined,
-      ].filter((item): item is string => Boolean(item)),
-      shortcuts: base.shortcuts && command ? `${command} commands` : undefined,
-    })
-  })
-  const details = createMemo(() =>
-    [...(layout().usage ? status() : []), layout().goal].filter((item): item is string => Boolean(item)),
-  )
 
   return (
     <Switch>
       <Match when={props.mode === "normal"}>
-        <Switch>
-          <Match when={live() || status().length > 0 || layout().goal}>
-            <box flexDirection="row" flexShrink={props.showDetails && details().length > 0 ? 0 : 1} minWidth={0}>
-              <Show when={live()}>
-                <box
-                  flexShrink={0}
-                  onMouseOver={() => setLiveHovered(true)}
-                  onMouseOut={() => setLiveHovered(false)}
-                  onMouseUp={() => props.context.keymap.dispatch("session.child.first")}
-                >
-                  <text
-                    fg={liveHovered() ? props.context.theme.text.base : props.context.theme.text.muted}
-                    wrapMode="none"
-                  >
-                    <Show when={shortcut("session.child.first")}>
-                      {(value) => <span style={{ fg: props.context.theme.text.base }}>{value()} </span>}
-                    </Show>
-                    <Show when={subagents()}>{(value) => <>{value()}</>}</Show>
-                    <Show when={subagents() && shells()}> · </Show>
-                    <Show when={shells()}>{(value) => <>{value()}</>}</Show>
-                  </text>
-                </box>
-              </Show>
-              <Show when={props.showDetails && details().length > 0}>
-                <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
-                  <Show when={live()}> · </Show>
-                  {details().join(" · ")}
-                </text>
-              </Show>
-            </box>
-          </Match>
-          <Match when={props.showDetails && layout().shortcuts}>
-            <text fg={props.context.theme.hue.accent[500]} flexShrink={0}>
-              ◆ auto
-            </text>
-          </Match>
-        </Switch>
-        <Show when={props.showDetails && layout().shortcuts}>
-          <text fg={props.context.theme.text.base} wrapMode="none" flexShrink={0}>
-            {shortcut("command.palette.show")} <span style={{ fg: props.context.theme.text.muted }}>commands</span>
+        <box flexDirection="row" flexShrink={0}>
+          <Show when={goal()}>
+            {(val) => (
+              <text fg={theme().text.muted} wrapMode="none">
+                {val()} ·{" "}
+              </text>
+            )}
+          </Show>
+          <text fg={theme().hue.accent[500]} wrapMode="none">
+            ◆ auto
           </text>
-        </Show>
+          <Show when={agents()}>
+            {(n) => (
+              <text
+                fg={hovered() ? theme().text.base : theme().text.muted}
+                wrapMode="none"
+                onMouseOver={() => setHovered(true)}
+                onMouseOut={() => setHovered(false)}
+                onMouseUp={() => props.context.keymap.dispatch("session.child.first")}
+              >
+                {" · "}
+                {plural(n(), "agent")}
+              </text>
+            )}
+          </Show>
+          <Show when={shells()}>
+            {(n) => (
+              <text fg={theme().text.muted} wrapMode="none">
+                {" · "}
+                {plural(n(), "shell")}
+              </text>
+            )}
+          </Show>
+          <Show when={palette()}>
+            {(key) => (
+              <text fg={theme().text.muted} wrapMode="none">
+                {" · "}
+                {key()}
+              </text>
+            )}
+          </Show>
+        </box>
       </Match>
       <Match when={props.mode === "shell"}>
-        <text fg={props.context.theme.text.base} flexShrink={0}>
+        <text fg={theme().text.base} flexShrink={0}>
           esc{" "}
-          <span style={{ fg: props.context.theme.text.muted }}>
-            {dimensions().width < 44 ? "shell" : "exit shell mode"}
-          </span>
+          <span style={{ fg: theme().text.muted }}>{dimensions().width < 44 ? "shell" : "exit shell mode"}</span>
         </text>
       </Match>
     </Switch>
@@ -153,35 +119,3 @@ export default Plugin.define({
     })
   },
 })
-
-function promptFooterLayout(input: { width: number; usage: string[]; shortcuts: string[] }) {
-  const usage = input.usage.join(" · ")
-  const shortcuts = input.shortcuts.join(" · ")
-  const available = Math.max(0, input.width - Math.min(28, Math.floor(input.width / 2)))
-  if (usage && shortcuts && stringWidth(`${usage} · ${shortcuts}`) <= available) {
-    return { usage: true, shortcuts: true }
-  }
-  if (usage && stringWidth(usage) <= available) return { usage: true, shortcuts: false }
-  if (!usage && shortcuts && stringWidth(shortcuts) <= available) return { usage: false, shortcuts: true }
-  return { usage: false, shortcuts: false }
-}
-
-// The goal only fills the room left after usage and cost; it drops the commands hint before it is cut or hidden.
-function promptFooterGoal(input: {
-  width: number
-  base: { usage: boolean; shortcuts: boolean }
-  goal: SessionGoal.Info
-  line: string[]
-  shortcuts?: string
-}) {
-  const suffix = input.goal.status === "active" ? "" : ` (${input.goal.status})`
-  const room =
-    Math.max(0, input.width - Math.min(28, Math.floor(input.width / 2))) -
-    input.line.reduce((sum, item) => sum + stringWidth(item) + 3, 0) -
-    stringWidth(`goal: ${suffix}`)
-  if (input.shortcuts && stringWidth(input.goal.text) <= room - stringWidth(input.shortcuts) - 3) {
-    return { ...input.base, goal: `goal: ${input.goal.text}${suffix}` }
-  }
-  if (room < 6) return { ...input.base, goal: undefined }
-  return { ...input.base, shortcuts: false, goal: `goal: ${Locale.truncateWidth(input.goal.text, room)}${suffix}` }
-}

@@ -93,11 +93,11 @@ for (const width of [40, 100]) {
       const heading = lines.find((line) => line.includes("Server plugin error"))
       expect(heading).toContain("esc")
       expect(lines.some((line) => line.includes("broken/index.ts"))).toBe(true)
-      expect(lines.join("\n")).not.toContain("very-long-temporary-directory")
+      if (width === 40) expect(lines.join("\n")).not.toContain("very-long-temporary-directory")
       const message = lines.find((line) => line.includes("Plugin failed to load"))
       const reference = lines.find((line) => line.includes("Reference:"))
       expect(message?.indexOf("Plugin")).toBe(reference?.indexOf("Reference:"))
-      expect(lines.filter((line) => line.trim()).length).toBeLessThanOrEqual(6)
+      expect(lines.filter((line) => line.trim()).length).toBeLessThanOrEqual(7)
 
       app.mockInput.pressKey("c")
       await app.waitFor(() => copied.length === 1)

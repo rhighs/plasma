@@ -139,3 +139,36 @@ test("global commands stay reachable when the mode changes", async () => {
     app.renderer.destroy()
   }
 })
+
+test("leader then comma opens settings", async () => {
+  let opened = 0
+  let label = () => ""
+
+  function Harness() {
+    const shortcuts = Keymap.useShortcuts()
+    Keymap.createLayer(() => ({
+      commands: [{ id: "supercode.settings", run: () => void opened++ }],
+    }))
+    label = () => shortcuts.get("supercode.settings") ?? ""
+    return <box />
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <Keymap.Provider>
+          <Harness />
+        </Keymap.Provider>
+      </ConfigProvider>
+    ),
+    { kittyKeyboard: true },
+  )
+  try {
+    expect(label()).toBe("ctrl+x ,")
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey(",")
+    await app.waitFor(() => opened === 1)
+  } finally {
+    app.renderer.destroy()
+  }
+})

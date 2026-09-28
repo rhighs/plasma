@@ -322,3 +322,12 @@ test("provides config and its host interface", async () => {
     app.renderer.destroy()
   }
 })
+
+test("drops the retired permissions setting and keeps old files loadable", () => {
+  expect(decodeInfo({ session: { permissions: "prompt", sidebar: "auto" } })).toEqual({ session: { sidebar: "auto" } })
+})
+
+test("hides the right sidebar by default", () => {
+  expect(resolve({}, { terminalSuspend: true }).session.sidebar).toBe("hide")
+  expect(resolve({ session: { sidebar: "auto" } }, { terminalSuspend: true }).session.sidebar).toBe("auto")
+})

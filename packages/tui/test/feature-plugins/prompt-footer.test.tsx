@@ -1,194 +1,122 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
-import { RGBA, TextRenderable } from "@opentui/core"
+import { RGBA } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import type { Context } from "@supercode/plugin/tui/context"
 import { createSignal } from "solid-js"
 import { PromptFooter } from "../../src/feature-plugins/prompt/footer"
 
-test("prompt footer separates simultaneous subagent, shell, and usage status", async () => {
-  const color = RGBA.fromInts(200, 200, 200)
-  const subdued = RGBA.fromInts(100, 100, 100)
-  const dispatched: string[] = []
-  const context = {
+const base = RGBA.fromInts(200, 200, 200)
+const muted = RGBA.fromInts(100, 100, 100)
+const accent = RGBA.fromInts(61, 90, 254)
+
+function makeContext(input: {
+  running?: string[]
+  shells?: number
+  metadata?: () => Record<string, unknown>
+  parentID?: () => string | undefined
+  dispatched?: string[]
+}) {
+  return {
     location: { directory: "/workspace" },
-    theme: {
-      text: {
-        base: color,
-        muted: subdued,
-      },
-    },
+    theme: { text: { base, muted }, hue: { accent: { 500: accent } } },
     keymap: {
-      shortcuts: (id: string) =>
-        id === "session.child.first" ? ["ctrl+j"] : id === "command.palette.show" ? ["ctrl+p"] : [],
-      dispatch: (id: string) => dispatched.push(id),
+      shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : id === "session.child.first" ? ["ctrl+j"] : []),
+      dispatch: (id: string) => input.dispatched?.push(id),
     },
     data: {
       session: {
-        family: () => ["session", "child"],
-        status: (id: string) => (id === "child" ? "running" : "idle"),
-        get: () => ({ id: "session", location: { directory: "/workspace" } }),
+        family: () => ["session", ...(input.running ?? [])],
+        status: (id: string) => (input.running?.includes(id) ? "running" : "idle"),
+        get: () => ({
+          id: "session",
+          location: { directory: "/workspace" },
+          metadata: input.metadata?.() ?? {},
+          parentID: input.parentID?.(),
+        }),
         cost: () => 1,
         message: { list: () => [] },
       },
       shell: {
-        list: () => [{ metadata: { sessionID: "session" } }],
+        list: () => Array.from({ length: input.shells ?? 0 }, () => ({ metadata: { sessionID: "session" } })),
       },
-      location: {
-        model: { list: () => [] },
-      },
+      location: { model: { list: () => [] } },
     },
   } as unknown as Context
+}
+
+test("prompt footer shows autonomy, running agents and the palette key", async () => {
+  const dispatched: string[] = []
+  const context = makeContext({ running: ["a", "b"], shells: 1, dispatched })
   const app = await testRender(
     () => <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} />,
-    {
-      width: 80,
-      height: 2,
-    },
+    { width: 80, height: 1 },
   )
-
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("ctrl+j 1 subagent · 1 shell · $1.00")
-    expect(app.captureCharFrame()).toContain("ctrl+p commands")
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("◆ auto · 2 agents · 1 shell · ctrl+p")
+    expect(frame).not.toContain("$1.00")
+    expect(frame).not.toContain("ctrl+j")
+    const spans = app.captureSpans().lines.flatMap((line) => line.spans)
+    expect(spans.find((span) => span.text.includes("◆ auto"))?.fg.toInts()).toEqual(accent.toInts())
+    expect(spans.find((span) => span.text.includes("agents"))?.fg.toInts()).toEqual(muted.toInts())
 
-    await app.mockMouse.moveTo(2, 0)
-    const live = app.renderer.root.getChildren()[0]?.getChildren()[0]?.getChildren()[0]
-    expect(live).toBeInstanceOf(TextRenderable)
-    expect((live as TextRenderable).fg.toInts()).toEqual(color.toInts())
-
-    await app.mockMouse.click(2, 0)
+    const col = frame.split("\n")[0]!.indexOf("2 agents")
+    await app.mockMouse.click(col + 1, 0)
     expect(dispatched).toEqual(["session.child.first"])
   } finally {
     app.renderer.destroy()
   }
 })
 
-test("prompt footer can hide details", async () => {
-  const color = RGBA.fromInts(200, 200, 200)
-  const accent = RGBA.fromInts(10, 120, 250)
-  const context = {
-    location: { directory: "/workspace" },
-    theme: {
-      text: {
-        base: color,
-        muted: color,
-      },
-      hue: { accent: { 500: accent } },
-    },
-    keymap: {
-      shortcuts: (id: string) => {
-        if (id === "command.palette.show") return ["ctrl+p"]
-        return []
-      },
-    },
-    data: {
-      session: {
-        family: () => ["session"],
-        status: () => "running",
-        get: () => ({ id: "session", location: { directory: "/workspace" } }),
-        cost: () => 1,
-        message: {
-          list: () => [
-            {
-              id: "message",
-              type: "assistant",
-              model: { providerID: "provider", id: "model" },
-              tokens: { input: 1_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-            },
-          ],
-        },
-      },
-      shell: { list: () => [] },
-      location: {
-        model: { list: () => [{ providerID: "provider", id: "model", limit: { context: 10_000 } }] },
-      },
-    },
-  } as unknown as Context
+test("prompt footer hides agents when none run and details when asked", async () => {
   const [showDetails, setShowDetails] = createSignal(true)
   const [sessionID, setSessionID] = createSignal<string | undefined>("session")
   const app = await testRender(
     () => (
-      <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
-        <PromptFooter
-          context={context}
-          sessionID={sessionID()}
-          mode="normal"
-          showDetails={showDetails()}
-        />
-      </box>
+      <PromptFooter context={makeContext({})} sessionID={sessionID()} mode="normal" showDetails={showDetails()} />
     ),
-    {
-      width: 80,
-      height: 1,
-    },
+    { width: 80, height: 1 },
   )
-
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("1.0K (10%) · $1.00")
-    expect(app.captureCharFrame()).toContain("ctrl+p commands")
+    expect(app.captureCharFrame()).toContain("◆ auto · ctrl+p")
+    expect(app.captureCharFrame()).not.toContain("agent")
 
     setShowDetails(false)
     await app.renderOnce()
-    const frame = app.captureCharFrame()
-    expect(frame).not.toContain("1.0K (10%)")
-    expect(frame).not.toContain("$1.00")
-    expect(frame).not.toContain("ctrl+p commands")
-
-    setSessionID(undefined)
-    await app.renderOnce()
-    expect(app.captureCharFrame()).not.toContain("◆ auto")
+    expect(app.captureCharFrame()).toContain("◆ auto")
+    expect(app.captureCharFrame()).not.toContain("ctrl+p")
 
     setShowDetails(true)
+    setSessionID(undefined)
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("◆ auto")
-    expect(app.captureCharFrame()).not.toContain("ask/auto")
-    const span = app
-      .captureSpans()
-      .lines.flatMap((line) => line.spans)
-      .find((item) => item.text.includes("◆ auto"))
-    expect(span?.fg.toInts()).toEqual(accent.toInts())
+    expect(app.captureCharFrame()).toContain("◆ auto · ctrl+p")
   } finally {
     app.renderer.destroy()
   }
 })
 
 test("prompt footer shows the session goal and its status", async () => {
-  const color = RGBA.fromInts(200, 200, 200)
   const [metadata, setMetadata] = createSignal<Record<string, unknown>>({
     goal: { text: "Ship the parser", status: "active" },
   })
   const [parentID, setParentID] = createSignal<string | undefined>()
-  const context = {
-    location: { directory: "/workspace" },
-    theme: { text: { base: color, muted: color }, hue: { accent: { 500: color } } },
-    keymap: { shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : []) },
-    data: {
-      session: {
-        family: () => ["session"],
-        status: () => "idle",
-        get: () => ({
-          id: "session",
-          location: { directory: "/workspace" },
-          metadata: metadata(),
-          parentID: parentID(),
-        }),
-        cost: () => 0,
-        message: { list: () => [] },
-      },
-      shell: { list: () => [] },
-      location: { model: { list: () => [] } },
-    },
-  } as unknown as Context
   const app = await testRender(
-    () => <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} />,
+    () => (
+      <PromptFooter
+        context={makeContext({ metadata, parentID })}
+        sessionID="session"
+        mode="normal"
+        showDetails={true}
+      />
+    ),
     { width: 80, height: 1 },
   )
-
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("goal: Ship the parser")
+    expect(app.captureCharFrame()).toContain("goal: Ship the parser · ◆ auto · ctrl+p")
     expect(app.captureCharFrame()).not.toContain("(active)")
 
     setMetadata({ goal: { text: "Ship the parser", status: "paused" } })
@@ -203,69 +131,33 @@ test("prompt footer shows the session goal and its status", async () => {
   }
 })
 
-test("prompt footer keeps usage and cost and truncates a long goal at 80 columns", async () => {
-  const color = RGBA.fromInts(200, 200, 200)
-  const [metadata, setMetadata] = createSignal<Record<string, unknown>>({
-    goal: { text: "Refactor the authentication module to use tokens", status: "paused" },
+test("prompt footer truncates a long goal at 80 columns", async () => {
+  const [metadata] = createSignal<Record<string, unknown>>({
+    goal: { text: "Refactor the authentication module to use tokens everywhere", status: "paused" },
   })
-  const context = {
-    location: { directory: "/workspace" },
-    theme: { text: { base: color, muted: color }, hue: { accent: { 500: color } } },
-    keymap: { shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : []) },
-    data: {
-      session: {
-        family: () => ["session"],
-        status: () => "idle",
-        get: () => ({ id: "session", location: { directory: "/workspace" }, metadata: metadata() }),
-        cost: () => 1.23,
-        message: {
-          list: () => [
-            {
-              id: "message",
-              type: "assistant",
-              model: { providerID: "provider", id: "model" },
-              tokens: { input: 44_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-            },
-          ],
-        },
-      },
-      shell: { list: () => [] },
-      location: {
-        model: { list: () => [{ providerID: "provider", id: "model", limit: { context: 200_000 } }] },
-      },
-    },
-  } as unknown as Context
   const app = await testRender(
-    () => (
-      <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
-        <text>~/workspace</text>
-        <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} />
-      </box>
-    ),
+    () => <PromptFooter context={makeContext({ metadata })} sessionID="session" mode="normal" showDetails={true} />,
     { width: 80, height: 1 },
   )
-
   try {
     await app.renderOnce()
-    const paused = app.captureCharFrame()
-    expect(paused).toContain("44.0K (22%) · $1.23 · goal: Refac")
-    expect(paused).toContain("… (paused)")
-    expect(paused).not.toContain("to use tokens")
+    const frame = app.captureCharFrame()
+    expect(frame).toMatch(/goal: Refactor the[^·]*… \(paused\) · ◆ auto · ctrl\+p/)
+    expect(frame).not.toContain("everywhere")
+  } finally {
+    app.renderer.destroy()
+  }
+})
 
-    setMetadata({ goal: { text: "Refactor the authentication module to use tokens", status: "active" } })
+test("prompt footer shows the shell exit hint in shell mode", async () => {
+  const app = await testRender(
+    () => <PromptFooter context={makeContext({})} sessionID="session" mode="shell" showDetails={true} />,
+    { width: 80, height: 1 },
+  )
+  try {
     await app.renderOnce()
-    const active = app.captureCharFrame()
-    expect(active).toContain("44.0K (22%) · $1.23 · goal: Refactor the")
-    expect(active).toMatch(/goal: Refactor the[^·]*…/)
-
-    setMetadata({ goal: { text: "Fix it", status: "active" } })
-    await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("44.0K (22%) · $1.23 · goal: Fix it")
-
-    setMetadata({})
-    await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("44.0K (22%) · $1.23")
-    expect(app.captureCharFrame()).toContain("ctrl+p commands")
+    expect(app.captureCharFrame()).toContain("esc exit shell mode")
+    expect(app.captureCharFrame()).not.toContain("◆ auto")
   } finally {
     app.renderer.destroy()
   }

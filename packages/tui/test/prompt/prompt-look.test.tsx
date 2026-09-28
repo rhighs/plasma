@@ -1,0 +1,140 @@
+import { expect, test } from "bun:test"
+import { directory, json } from "../fixture/tui-client"
+import { tmpdir } from "../fixture/fixture"
+import { createAppFixture } from "../fixture/app"
+
+async function setupApp(width: number, dir: string, agents = ["build", "plan"]) {
+  const location = { directory, project: { id: "project", directory, canonical: directory } }
+  const session = {
+    id: `ses_${crypto.randomUUID()}`,
+    projectID: "project",
+    title: "Prompt look fixture",
+    agent: "build",
+    model: { providerID: "demo", id: "opus" },
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+  }
+  const setup = await createAppFixture({
+    width,
+    height: 24,
+    state: dir,
+    config: { animations: false, keybinds: { "agent.cycle": "f6" } },
+    args: { sessionID: session.id },
+    fetch: async (url) => {
+      if (url.pathname === "/api/location") return json(location)
+      if (url.pathname === "/api/agent")
+        return json({ location, data: agents.map((id) => ({ id, mode: "primary", hidden: false, permissions: [] })) })
+      if (url.pathname === "/api/provider") return json({ location, data: [{ id: "demo", name: "Demo" }] })
+      if (url.pathname === "/api/model")
+        return json({
+          location,
+          data: [
+            {
+              id: "opus",
+              providerID: "demo",
+              name: "opus-4",
+              variants: [],
+              cost: [],
+              time: { released: 0 },
+              limit: { context: 100_000 },
+            },
+          ],
+        })
+      if (url.pathname === "/api/command")
+        return json({
+          location,
+          data: [
+            { name: "review", description: "Review the input" },
+            { name: "github:triage", description: "Triage an issue" },
+          ],
+        })
+      if (url.pathname === "/api/skill")
+        return json({ location, data: [{ id: "tdd", description: "Test first", location: "/skills/tdd" }] })
+      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+      if (url.pathname === `/api/session/${session.id}/message`)
+        return json({
+          data: [
+            {
+              id: "msg_usage",
+              type: "assistant",
+              agent: "build",
+              model: session.model,
+              time: { created: 1 },
+              content: [{ type: "text", text: "done" }],
+              tokens: { input: 31_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            },
+          ],
+          cursor: {},
+        })
+      if (/^\/api\/session\/[^/]+\/(agent|model)$/.test(url.pathname)) return new Response(null, { status: 204 })
+      if (/^\/api\/session\/[^/]+\/prompt$/.test(url.pathname)) return Bun.sleep(1000).then(() => new Response(null, { status: 204 }))
+      if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname))
+        return json({ data: [], cursor: {} })
+    },
+  })
+  return setup
+}
+
+function lastLines(frame: string, n: number) {
+  return frame.trimEnd().split("\n").slice(-n).join("\n")
+}
+
+for (const width of [80, 120]) {
+  test(`prompt shows no default agent label and one status line at ${width} columns`, async () => {
+    await using state = await tmpdir()
+    await using setup = await setupApp(width, state.path)
+    await setup.ready
+    const frame = await setup.waitForFrame((f) => f.includes("opus-4 ·") && f.includes("◆ auto"), { maxPasses: 400 })
+    if (process.env.PROMPT_FRAMES) console.log(`--- ${width} idle ---\n${lastLines(frame, 6)}`)
+    expect(frame).not.toContain("Build")
+    const line = frame.split("\n").find((item) => item.includes("◆ auto"))!
+    expect(line).toMatch(/opus-4 · .*packages\/tui.* · ctx 31%/)
+    expect(line.trimEnd().endsWith("◆ auto · ctrl+p")).toBe(true)
+    expect(line.length).toBeLessThanOrEqual(width)
+
+    setup.mockInput.pressKey("F6")
+    const plan = await setup.waitForFrame((f) => f.includes("Plan"), { maxPasses: 200 })
+    if (process.env.PROMPT_FRAMES) console.log(`--- ${width} plan ---\n${lastLines(plan, 6)}`)
+  })
+}
+
+test("prompt highlights a known slash command and flags an unknown one", async () => {
+  await using state = await tmpdir()
+  await using setup = await setupApp(100, state.path)
+  await setup.ready
+  await setup.waitForFrame((f) => f.includes("◆ auto"), { maxPasses: 400 })
+
+  await setup.mockInput.typeText("/")
+  const popup = await setup.waitForFrame((f) => f.includes("/agents") && f.includes("harness"), { maxPasses: 200 })
+  if (process.env.PROMPT_FRAMES) console.log(`--- popup ---\n${popup}`)
+  const row = async (query: string, name: string) => {
+    await setup.mockInput.typeText(query)
+    const frame = await setup.waitForFrame((f) => f.split("\n").some((item) => item.includes(name) && item.includes("┃ ")), {
+      maxPasses: 200,
+    })
+    for (let i = 0; i < query.length; i++) setup.mockInput.pressBackspace()
+    return frame.split("\n").find((item) => item.includes(name))!
+  }
+  expect(await row("revi", "/review")).toMatch(/Review the input\s+command\s/)
+  expect(await row("triag", "/github:triage")).toMatch(/\s+mcp\s/)
+  expect(await row("td", "@tdd")).toMatch(/\s+skill\s/)
+  await setup.mockInput.typeText("review now")
+  const known = await setup.waitForFrame((f) => f.includes("/review now"), { maxPasses: 200 })
+  const spans = setup.captureSpans().lines.flatMap((item) => item.spans)
+  const command = spans.find((span) => span.text.startsWith("/review"))!
+  const rest = spans.find((span) => span.text.includes("now") && !span.text.startsWith("/review"))
+  expect(command.text.startsWith("/review ")).toBe(false)
+  expect(command.fg.toInts()).not.toEqual(rest?.fg.toInts())
+  expect(known).not.toContain("unknown command")
+
+  for (let i = 0; i < "/review now".length; i++) setup.mockInput.pressBackspace()
+  await setup.mockInput.typeText("/nope fix it")
+  const unknown = await setup.waitForFrame((f) => f.includes("unknown command · sent as text"), { maxPasses: 200 })
+  if (process.env.PROMPT_FRAMES) console.log(`--- unknown ---\n${lastLines(unknown, 6)}`)
+  expect(unknown).not.toContain("No provider selected")
+  setup.mockInput.pressEscape()
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((f) => f.includes("Unknown command /nope — sent as text"), { maxPasses: 200 })
+})

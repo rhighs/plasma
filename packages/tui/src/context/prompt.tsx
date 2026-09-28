@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js"
 import { createSimpleContext } from "./helper"
 import type { PromptRef } from "../component/prompt"
 
@@ -5,6 +6,7 @@ export const { use: usePromptRef, provider: PromptRefProvider } = createSimpleCo
   name: "PromptRef",
   init: () => {
     let current: PromptRef | undefined
+    const [interrupting, setInterrupting] = createSignal(false)
 
     return {
       get current() {
@@ -13,6 +15,8 @@ export const { use: usePromptRef, provider: PromptRefProvider } = createSimpleCo
       set(ref: PromptRef | undefined) {
         current = ref
       },
+      interrupting,
+      setInterrupting,
     }
   },
 })

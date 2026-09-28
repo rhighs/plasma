@@ -14,6 +14,10 @@ import { InlineToolRow, reasoningContent, toolDisplay } from "./message-parts"
 import { use } from "./render-context"
 import { resolvePart } from "./rows"
 import { generateThinkingSyntax } from "./thinking-syntax"
+import { exploreLabel } from "./tool-cell"
+import { GLYPH } from "../../component/progress/format"
+import { accent } from "../../component/progress/pipeline-view"
+import { pulseAt, useNow } from "../../component/progress/pulse"
 
 type Renderers = {
   message: (messageID: string) => SessionMessageInfo | undefined
@@ -113,20 +117,10 @@ function GroupContent(props: GroupProps) {
     props.node.kind === "reasoning"
       ? props.completed
       : props.completed || (tools().length > 0 && tools().every((part) => part.time.completed !== undefined))
-  const label = createMemo(() => {
-    const counts = tools().reduce<Record<string, number>>((result, part) => {
-      const tool = toolDisplay(part.name)
-      const name =
-        tool === "grep" || tool === "glob" || tool === "websearch" ? "search" : tool === "webfetch" ? "fetch" : tool
-      result[name] = (result[name] ?? 0) + 1
-      return result
-    }, {})
-    const names = Object.entries(counts).map(
-      ([name, count]) =>
-        `${count} ${count === 1 ? name : name === "search" || name === "fetch" ? `${name}es` : `${name}s`}`,
-    )
-    return `${completed() ? "Explored" : "Exploring"}: ${names.join(", ")}`
-  })
+  const label = createMemo(() => exploreLabel(tools(), ctx.formatPath ?? ((p) => p)))
+  const animate = () => !completed() && (ctx.config.animations ?? true)
+  const now = useNow(animate)
+  const pulse = () => pulseAt(now(), animate())
   const failed = () => tools().some((part) => part.state.status === "error")
   const toggle = disclosure.toggle
   const children = (mode: "normal" | "thought" | "tool") => (
@@ -144,11 +138,13 @@ function GroupContent(props: GroupProps) {
           <Show when={grouped()} fallback={children("normal")}>
             <Show when={tools().length > 0}>
               <InlineToolRow
-                icon={failed() ? "✗" : completed() ? "→" : "✱"}
+                icon={failed() ? GLYPH.failed : completed() ? "•" : pulse()}
+                iconColor={completed() || failed() ? undefined : accent(theme)}
                 color={hover() ? theme.text.base : theme.text.muted}
-                complete={completed()}
+                errorColor={theme.text.feedback.error.base}
+                failed={failed()}
+                complete={true}
                 pending={label()}
-                spinner={!completed()}
                 onMouseOver={() => setHover(true)}
                 onMouseOut={() => setHover(false)}
                 onMouseUp={toggle}

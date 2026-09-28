@@ -25,7 +25,8 @@ function context() {
   const synced: string[] = []
   const ctx = {
     theme: {
-      text: { base: color, muted: color, feedback: { success: { base: color }, info: { base: color } } },
+      text: { base: color, muted: color },
+      hue: { interactive: { 200: color } },
     },
     data: {
       session: { status: (id: string) => (id === "ses_a" ? "running" : "idle") },

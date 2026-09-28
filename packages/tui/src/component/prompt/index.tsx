@@ -12,7 +12,6 @@ import path from "path"
 import { useLocal } from "../../context/local"
 import { useTheme, useThemes } from "../../context/theme"
 import { tint } from "../../theme/color"
-import { createAnimatable, tween } from "../../ui/animation"
 import { EmptyBorder, SplitBorder } from "../../ui/border"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
@@ -41,7 +40,6 @@ import { type AutocompleteOption, type AutocompleteRef, Autocomplete } from "./a
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { Locale } from "../../util/locale"
 import { errorMessage } from "../../util/error"
-import { createColors, createFrames } from "../../ui/spinner"
 import { useDialog } from "../../ui/dialog"
 import { DialogIntegration } from "../dialog-integration"
 import { useConnected } from "../use-connected"
@@ -67,8 +65,9 @@ import { DialogImagePreview } from "../dialog-image-preview"
 import { useDirectoryRecents } from "../../prompt/directory-recents"
 import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
-import { truncateFilePath } from "../../ui/file-path"
-import { PromptMetadataRow } from "./metadata"
+import { slashNames, slashToken } from "./slash"
+import { promptStatusLine } from "./status"
+import { contextUsage } from "../../util/session"
 
 export type PromptProps = {
   sessionID?: string
@@ -100,55 +99,17 @@ export type PromptRef = {
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
-// Every spinner frame repaints the whole renderable tree, so the prompt scanner advances at a
-// modest rate and its holds are scaled down to keep the original ~2-3s sweep cycle.
-const PROMPT_SPINNER_INTERVAL = 120
-const PROMPT_SPINNER_HOLD_START = 10
-const PROMPT_SPINNER_HOLD_END = 3
+const PROMPT_PLACEHOLDERS = [
+  "/workflow ultra add retry to the fetcher",
+  "/goal set all tests pass",
+  "@ to reference a file",
+  "ask anything, supercode will plan and act",
+]
 const revealedPromptMetadata = new WeakSet<object>()
 
 function randomIndex(count: number) {
   if (count <= 0) return 0
   return Math.floor(Math.random() * count)
-}
-
-export function PromptInterruptStatus(props: {
-  armed: boolean
-  animations?: boolean
-  text: RGBA
-  subdued: RGBA
-  warning: RGBA
-  flash?: RGBA
-}) {
-  const ignition = createAnimatable(
-    { level: 0 },
-    { enabled: () => props.animations ?? false, transition: tween({ duration: 0.22 }) },
-  )
-  createEffect(
-    on(
-      () => props.armed,
-      (armed) => {
-        if (!armed || !props.animations) return ignition.jump({ level: 0 })
-        ignition.jump({ level: 0.75 })
-        ignition.animate({ level: 0 })
-      },
-      { defer: true },
-    ),
-  )
-  const armedColor = createMemo(() => {
-    const level = ignition.value().level
-    if (level === 0 || !props.flash) return props.warning
-    return tint(props.warning, props.flash, level)
-  })
-
-  return (
-    <text fg={props.armed ? armedColor() : props.text} wrapMode="none" truncate flexShrink={1}>
-      esc{" "}
-      <span style={{ fg: props.armed ? armedColor() : props.subdued }}>
-        {props.armed ? "interrupting" : "interrupt"}
-      </span>
-    </text>
-  )
 }
 
 function hasEditorRangeSelection(selection: EditorSelection["ranges"][number]) {
@@ -224,7 +185,7 @@ export function Prompt(props: PromptProps) {
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const animationsEnabled = createMemo(() => config.animations ?? true)
-  const list = createMemo(() => props.placeholders?.normal ?? [])
+  const list = createMemo(() => props.placeholders?.normal ?? PROMPT_PLACEHOLDERS)
   const shell = createMemo(() => props.placeholders?.shell ?? [])
   const fileContextEnabled = createMemo(() => config.prompt?.editor ?? true)
   const [dismissedEditorSelectionKey, setDismissedEditorSelectionKey] = createSignal<string>()
@@ -339,7 +300,10 @@ export function Prompt(props: PromptProps) {
   const agentStyleId = syntax().getStyleId("extmark.agent")!
   const skillStyleId = syntax().getStyleId("extmark.skill")!
   const pasteStyleId = syntax().getStyleId("extmark.paste")!
+  const commandStyleId = syntax().getStyleId("extmark.command")!
+  const unknownCommandStyleId = syntax().getStyleId("extmark.command.unknown")!
   let promptPartTypeId = 0
+  let slashTypeId = 0
   const event = useEvent()
 
   event.on("tui.prompt.append", (evt, { directory }) => {
@@ -376,6 +340,26 @@ export function Prompt(props: PromptProps) {
   })
   let disposed = false
   let pasteQueue = Promise.resolve()
+
+  const knownSlash = createMemo(() =>
+    slashNames(keymapCommands(), data.location.command.list(currentLocation.ref) ?? []),
+  )
+  const slashMark = createMemo(() =>
+    store.mode === "shell" ? undefined : slashToken(store.prompt.text, knownSlash()),
+  )
+  createEffect(() => {
+    const target = inputTarget()
+    const token = slashMark()
+    if (!target || target.isDestroyed) return
+    for (const mark of target.extmarks.getAllForTypeId(slashTypeId)) target.extmarks.delete(mark.id)
+    if (!token) return
+    target.extmarks.create({
+      start: 0,
+      end: token.end,
+      styleId: token.known ? commandStyleId : unknownCommandStyleId,
+      typeId: slashTypeId,
+    })
+  })
 
   function enqueuePaste(run: (changed: () => boolean) => Promise<void>) {
     pasteQueue = pasteQueue
@@ -1296,6 +1280,9 @@ export function Prompt(props: PromptProps) {
       return true
     }
     history.append(entry)
+    const unknown = currentMode === "shell" ? undefined : slashToken(inputText, knownSlash())
+    if (unknown && !unknown.known)
+      toast.show({ variant: "warning", message: `Unknown command /${unknown.name} — sent as text`, duration: 3000 })
     if (currentMode === "shell") {
       move.startSubmit()
       const send = () => client.api.session.shell({ sessionID: target, command: inputText })
@@ -1523,9 +1510,9 @@ export function Prompt(props: PromptProps) {
   // availability and submission still use the live location-scoped catalog.
   const promptDisplay = createMemo<{
     agentLabel: string | undefined
+    agentName: string | undefined
     agentColor: RGBA | undefined
     modelLabel: string
-    providerLabel: string
     variant: string | undefined
   }>(
     (previous) => {
@@ -1539,20 +1526,20 @@ export function Prompt(props: PromptProps) {
       if (loading && !failed) return previous
 
       const agent = local.agent.current()
-      const model = local.model.parsed()
+      const fallback = local.agent.list()[0]
       return {
         agentLabel: agent ? Locale.titlecase(agent.id) : undefined,
+        agentName: agent && agent.id !== fallback?.id ? Locale.titlecase(agent.id) : undefined,
         agentColor: agent ? theme.hue.accent[500] : undefined,
-        modelLabel: model.model,
-        providerLabel: model.provider,
+        modelLabel: local.model.parsed().model,
         variant: local.model.variant.current(),
       }
     },
     {
       agentLabel: undefined,
+      agentName: undefined,
       agentColor: undefined,
       modelLabel: local.model.parsed().model,
-      providerLabel: local.model.parsed().provider,
       variant: undefined,
     },
   )
@@ -1561,24 +1548,21 @@ export function Prompt(props: PromptProps) {
     if (store.mode === "shell") return theme.text.action.primary.selected
     return promptDisplay().agentColor ?? theme.border.base
   })
-  const agentLabel = createMemo(() => (store.mode === "shell" ? "Shell" : promptDisplay().agentLabel))
+  const agentLabel = createMemo(() => (store.mode === "shell" ? "Shell" : promptDisplay().agentName))
   const animateMetadata = !revealedPromptMetadata.has(local)
   const metadataAnimationsEnabled = () => animationsEnabled() && animateMetadata
-  const agentMetaAlpha = createFadeIn(() => !!agentLabel(), metadataAnimationsEnabled)
-  const modelMetaAlpha = createFadeIn(
-    () => !!promptDisplay().agentLabel && store.mode === "normal",
-    metadataAnimationsEnabled,
-  )
-  const variantMetaAlpha = createFadeIn(
-    () => !!promptDisplay().agentLabel && store.mode === "normal" && !!promptDisplay().variant,
+  const agentMetaAlpha = createFadeIn(
+    () => store.mode === "shell" || !!promptDisplay().agentLabel,
     metadataAnimationsEnabled,
   )
   createEffect(() => {
-    if (agentLabel()) revealedPromptMetadata.add(local)
+    if (promptDisplay().agentLabel) revealedPromptMetadata.add(local)
   })
   createEffect(() => {
     if (status() !== "running") setStore("interrupt", 0)
   })
+  createEffect(() => promptRef.setInterrupting(store.interrupt > 0))
+  onCleanup(() => promptRef.setInterrupting(false))
   const borderHighlight = createMemo(() => tint(theme.border.base, highlight(), agentMetaAlpha()))
   const footerInput = () => ({
     sessionID: props.sessionID,
@@ -1594,7 +1578,7 @@ export function Prompt(props: PromptProps) {
         return `Run a command… "${shell()[store.placeholder % shell().length]}"`
       }
       if (!list().length) return undefined
-      return `Ask anything… "${list()[store.placeholder % list().length]}"`
+      return list()[store.placeholder % list().length]
     })()
     if (!value) return undefined
     const width = dimensions().width < 44 ? dimensions().width - 5 : Math.min(75, dimensions().width - 4) - 5
@@ -1605,51 +1589,41 @@ export function Prompt(props: PromptProps) {
       // No session yet: show where the next session will be created.
       return currentLocation.ref ?? data.location.default()
     }
-    if (status() !== "idle") return
     return data.session.get(props.sessionID)?.location
   })
-  const locationLabel = createMemo(() => {
-    const pending = pendingDirectory()
-    const location = pending ? { directory: pending } : footerLocation()
-    if (!location) return
-    const directory = abbreviateHome(location.directory, paths.home)
-    const branch = data.location.vcs.info(location)?.branch.current
-    return branch ? `${directory}:${branch}` : directory
+  const ctxLabel = createMemo(() => {
+    if (!props.sessionID) return
+    const session = data.session.get(props.sessionID)
+    if (!session) return
+    const usage = contextUsage(
+      data.session.message.list(props.sessionID),
+      data.location.model.list(session.location),
+      session.revert?.messageID,
+    )
+    if (!usage) return
+    return usage.percent === undefined ? `ctx ${Locale.number(usage.tokens)}` : `ctx ${usage.percent}%`
   })
   const [locationWidth, setLocationWidth] = createSignal(dimensions().width)
-  const locationLabelDisplay = createMemo(() => {
-    const label = locationLabel()
-    if (!label) return
-    return truncateFilePath(label, locationWidth())
+  const statusLine = createMemo(() => {
+    const pending = pendingDirectory()
+    const location = pending ? { directory: pending } : footerLocation()
+    const variant = promptDisplay().variant
+    return promptStatusLine({
+      width: locationWidth() - 1,
+      model:
+        store.mode === "shell" || !promptDisplay().agentLabel
+          ? undefined
+          : [promptDisplay().modelLabel, variant].filter(Boolean).join(" "),
+      directory: location ? abbreviateHome(location.directory, paths.home) : undefined,
+      branch: location ? data.location.vcs.info(location)?.branch.current : undefined,
+      ctx: ctxLabel(),
+    })
   })
   const locationActions = useWorkingDirectoryActions({
     directory: () => footerLocation()?.directory,
     onMove: () => void move.open(),
   })
 
-  const spinnerDef = createMemo(() => {
-    const color = promptDisplay().agentColor ?? theme.border.base
-    return {
-      frames: createFrames({
-        color,
-        style: "blocks",
-        inactiveFactor: 0.6,
-        // enableFading: false,
-        minAlpha: 0.3,
-        holdStart: PROMPT_SPINNER_HOLD_START,
-        holdEnd: PROMPT_SPINNER_HOLD_END,
-      }),
-      color: createColors({
-        color,
-        style: "blocks",
-        inactiveFactor: 0.6,
-        // enableFading: false,
-        minAlpha: 0.3,
-        holdStart: PROMPT_SPINNER_HOLD_START,
-        holdEnd: PROMPT_SPINNER_HOLD_END,
-      }),
-    }
-  })
   const maxHeight = createMemo(() => Math.max(6, Math.floor(dimensions().height / 3)))
 
   const promptBg = createMemo(() => theme.decrease(theme.background.raised.base))
@@ -1798,6 +1772,7 @@ export function Prompt(props: PromptProps) {
               }}
               ref={(r: TextareaRenderable) => {
                 input = r
+                if (slashTypeId === 0) slashTypeId = r.extmarks.registerType("slash-command")
                 Object.assign(r, {
                   getClipboardText: (text: string) => expandPastedTextPlaceholders(text, store.prompt.pasted),
                 })
@@ -1831,26 +1806,18 @@ export function Prompt(props: PromptProps) {
               cursorColor={disabled() ? theme.background.raised.base : theme.text.base}
               syntaxStyle={syntax()}
             />
-            <box flexDirection="row" flexShrink={0} paddingTop={1} gap={1} justifyContent="space-between">
-              <PromptMetadataRow
-                mode={store.mode}
-                agent={agentLabel()}
-                auto={local.permission.mode === "autoaccept"}
-                model={promptDisplay().modelLabel}
-                provider={promptDisplay().providerLabel}
-                variant={promptDisplay().variant}
-                muted={!!muted()}
-                highlight={highlight()}
-                agentAlpha={agentMetaAlpha()}
-                modelAlpha={modelMetaAlpha()}
-                variantAlpha={variantMetaAlpha()}
-              />
-              <Show when={hasRightContent()}>
-                <box flexDirection="row" gap={1} alignItems="center">
-                  {props.right}
-                </box>
-              </Show>
-            </box>
+            <Show when={agentLabel() || hasRightContent()}>
+              <box flexDirection="row" flexShrink={0} paddingTop={1} gap={1} justifyContent="space-between">
+                <text fg={borderHighlight()} wrapMode="none" truncate flexShrink={1}>
+                  {agentLabel() ?? ""}
+                </text>
+                <Show when={hasRightContent()}>
+                  <box flexDirection="row" gap={1} alignItems="center">
+                    {props.right}
+                  </box>
+                </Show>
+              </box>
+            </Show>
           </box>
         </box>
         <box
@@ -1892,23 +1859,6 @@ export function Prompt(props: PromptProps) {
                 }}
               >
                 <Switch>
-                  <Match when={status() === "running"}>
-                    <box flexDirection="row" gap={1} flexGrow={1} justifyContent="flex-start">
-                      <box marginLeft={1}>
-                        <Show when={config.animations ?? true} fallback={<text fg={theme.text.muted}>[⋯]</text>}>
-                          <spinner color={spinnerDef().color} frames={spinnerDef().frames} interval={PROMPT_SPINNER_INTERVAL} />
-                        </Show>
-                      </box>
-                      <PromptInterruptStatus
-                        armed={store.interrupt > 0}
-                        animations={animationsEnabled()}
-                        text={theme.text.base}
-                        subdued={theme.text.muted}
-                        warning={theme.text.feedback.warning.base}
-                        flash={theme.decrease(theme.text.feedback.warning.base, 2)}
-                      />
-                    </box>
-                  </Match>
                   <Match when={move.progress()}>
                     {(progress) => (
                       <box paddingLeft={3} height={1} minHeight={0} flexShrink={1}>
@@ -1926,24 +1876,48 @@ export function Prompt(props: PromptProps) {
                       </text>
                     </box>
                   </Match>
+                  <Match when={props.hint}>{props.hint}</Match>
+                  <Match when={slashMark()?.known === false}>
+                    <box paddingLeft={1} flexShrink={1} minWidth={0}>
+                      <text fg={theme.text.muted} wrapMode="none" truncate>
+                        unknown command · sent as text
+                      </text>
+                    </box>
+                  </Match>
                   <Match when={true}>
-                    <Show when={!props.hint && locationLabelDisplay()} fallback={props.hint ?? <text />}>
-                      {(location) => (
-                        <text
-                          id="prompt.footer.location"
-                          fg={locationActions.hovered() ? theme.text.base : theme.text.muted}
-                          wrapMode="none"
-                          truncate
-                          flexGrow={1}
-                          flexShrink={1}
-                          onMouseOver={locationActions.onMouseOver}
-                          onMouseOut={locationActions.onMouseOut}
-                          onMouseUp={locationActions.onMouseUp}
-                        >
-                          {location()}
-                        </text>
-                      )}
-                    </Show>
+                    <box flexDirection="row" flexShrink={1} minWidth={0} paddingLeft={1}>
+                      <Show when={statusLine().model}>
+                        {(model) => (
+                          <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+                            {model()}
+                            {statusLine().location || statusLine().ctx ? " · " : ""}
+                          </text>
+                        )}
+                      </Show>
+                      <Show when={statusLine().location}>
+                        {(location) => (
+                          <text
+                            id="prompt.footer.location"
+                            fg={locationActions.hovered() ? theme.text.base : theme.text.muted}
+                            wrapMode="none"
+                            flexShrink={0}
+                            onMouseOver={locationActions.onMouseOver}
+                            onMouseOut={locationActions.onMouseOut}
+                            onMouseUp={locationActions.onMouseUp}
+                          >
+                            {location()}
+                          </text>
+                        )}
+                      </Show>
+                      <Show when={statusLine().ctx}>
+                        {(ctx) => (
+                          <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+                            {statusLine().model || statusLine().location ? " · " : ""}
+                            {ctx()}
+                          </text>
+                        )}
+                      </Show>
+                    </box>
                   </Match>
                 </Switch>
               </box>

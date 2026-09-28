@@ -1,6 +1,8 @@
 import { Prompt, type PromptRef } from "../component/prompt"
 import { createEffect, createMemo, createSignal, onMount, Show, untrack } from "solid-js"
-import { Logo } from "../component/logo"
+import { HomeIntro } from "../feature-plugins/home/intro"
+import { abbreviateHome } from "../util/path-format"
+import { useTuiPaths } from "../context/runtime"
 import { useArgs } from "../context/args"
 import { useRouteData } from "../context/route"
 import { usePromptRef } from "../context/prompt"
@@ -14,7 +16,6 @@ import { useTerminalDimensions } from "@opentui/solid"
 
 let once = false
 const placeholder = {
-  normal: ["Fix a TODO in the codebase", "What is the tech stack of this project?", "Fix broken tests"],
   shell: ["ls -la", "git status", "pwd"],
 }
 
@@ -28,9 +29,12 @@ export function Home() {
   const data = useData()
   const location = useLocation()
   const dimensions = useTerminalDimensions()
+  const paths = useTuiPaths()
   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
   const currentLocation = () => route.location ?? data.location.default()
   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
+  const directory = createMemo(() => abbreviateHome(currentLocation().directory, paths.home))
+  const branch = createMemo(() => data.location.vcs.info(currentLocation())?.branch.current)
   let sent = false
 
   // Track only the route location and (when absent) the default location; location.set
@@ -76,20 +80,18 @@ export function Home() {
     <>
       <box
         flexGrow={1}
-        alignItems="center"
+        minHeight={0}
         paddingLeft={dimensions().width < 44 ? 1 : 2}
         paddingRight={dimensions().width < 44 ? 1 : 2}
       >
-        <box flexGrow={1} minHeight={0} />
-        <box height={3} minHeight={0} flexShrink={1} />
+        <box flexGrow={2} minHeight={0} />
         <box flexShrink={0}>
-          <Logo />
+          <HomeIntro directory={directory()} branch={branch()} />
         </box>
-        <box height={1} flexShrink={0} />
-        <box width="100%" maxWidth={75} zIndex={1000} paddingTop={1} flexShrink={0} position="relative">
+        <box flexGrow={3} minHeight={1} />
+        <box width="100%" zIndex={1000} flexShrink={0} position="relative">
           <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
         </box>
-        <box flexGrow={1} minHeight={0} />
       </box>
       <box width="100%" flexShrink={0}>
         <Slot path="home.footer" />

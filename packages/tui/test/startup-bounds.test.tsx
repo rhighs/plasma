@@ -26,7 +26,7 @@ test("a plugin install that never finishes does not keep the main view off scree
   )
   try {
     // The home prompt mounts while the plugin keeps loading, and the wait stays visible.
-    const frame = await setup.waitForFrame((frame) => frame.includes("Ask anything"), { maxPasses: 600 })
+    const frame = await setup.waitForFrame((frame) => frame.includes("Loading plugins") && frame.includes("╹"), { maxPasses: 600 })
     expect(frame).toContain("Loading plugins")
     // Exiting does not wait forever for the hung install either.
     const exiting = Date.now()

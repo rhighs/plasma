@@ -28,8 +28,8 @@ test("renders account management with an uncategorized add row and marks the act
     expect(frame.indexOf("Add account")).toBeLessThan(frame.indexOf("Connected accounts"))
     expect(frame.indexOf("Connected accounts")).toBeLessThan(frame.indexOf("Personal"))
     expect(frame.indexOf("Personal")).toBeLessThan(frame.indexOf("Work"))
-    expect(lines.find((line) => line.includes("Personal"))).toContain("\u25cf")
-    expect(lines.find((line) => line.includes("Work"))).not.toContain("\u25cf")
+    expect(lines.find((line) => line.includes("Personal"))).toContain("✓")
+    expect(lines.find((line) => line.includes("Work"))).not.toContain("✓")
     expect(frame).not.toContain("OPENAI_API_KEY")
   } finally {
     fixture.app.renderer.destroy()
@@ -84,7 +84,7 @@ test("switches the selected account with enter and keeps the reactive account ma
 
     await fixture.app.waitForFrame((frame) => {
       const line = frame.split("\n").find((entry) => entry.includes("Work"))
-      return frame.includes("Connected accounts") && line?.includes("\u25cf") === true
+      return frame.includes("Connected accounts") && line?.includes("✓") === true
     })
 
     expect(fixture.requests).toEqual([{ method: "POST", path: "/api/credential/cred_work/activate" }])
@@ -194,7 +194,7 @@ test("marks the remaining account active after deleting the active credential", 
 
     await fixture.app.waitForFrame((frame) => {
       const line = frame.split("\n").find((entry) => entry.includes("Work"))
-      return !frame.includes("Personal") && line?.includes("\u25cf") === true
+      return !frame.includes("Personal") && line?.includes("✓") === true
     })
 
     expect(fixture.requests).toEqual([{ method: "DELETE", path: "/api/credential/cred_personal" }])
