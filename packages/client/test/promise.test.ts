@@ -35,6 +35,21 @@ test("exposes every standard HTTP API group", () => {
     "migration",
     "websearch",
     "config",
+    "task",
+    "mailbox",
+    "workflow",
+    "team",
+  ])
+  expect(Object.keys(client.workflow)).toEqual([
+    "definition",
+    "list",
+    "start",
+    "interrupt",
+    "get",
+    "pause",
+    "resume",
+    "retry",
+    "cancel",
   ])
   expect(Object.keys(client.debug)).toEqual(["location"])
   expect(Object.keys(client.debug.location)).toEqual(["list", "evict"])
