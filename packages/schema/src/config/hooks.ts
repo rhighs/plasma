@@ -36,5 +36,9 @@ export const Handler = Schema.Struct({
 }).annotate({ identifier: "Config.Hooks.Handler" })
 export interface Handler extends Schema.Schema.Type<typeof Handler> {}
 
-export const Info = Schema.Record(Event, Schema.Array(Handler)).annotate({ identifier: "Config.Hooks" })
+const handlers = Schema.Array(Handler).pipe(optional)
+
+export const Info = Schema.Struct(
+  Object.fromEntries(Event.literals.map((event) => [event, handlers])) as Record<Event, typeof handlers>,
+).annotate({ identifier: "Config.Hooks" })
 export type Info = typeof Info.Type
