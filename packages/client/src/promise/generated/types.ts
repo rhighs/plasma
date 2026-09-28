@@ -488,6 +488,8 @@ export type ConfigWorktree = { directory: string }
 
 export type ConfigHooksHandler = { command: string; matcher?: string; timeout?: number }
 
+export type PermissionMode = "ask" | "auto"
+
 export type ConfigGoal = { auto_continue?: boolean; auto_complete?: boolean }
 
 export type ConfigWorkflow = { verify?: Array<string>; max_parallel?: number; max_tasks?: number }
@@ -2352,6 +2354,7 @@ export type ConfigEntry =
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: string; duration?: string }
         hooks?: ConfigHooks
+        permission_mode?: PermissionMode
         goal?: ConfigGoal
         workflow?: ConfigWorkflow
         providers?: {

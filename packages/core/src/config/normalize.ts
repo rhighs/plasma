@@ -221,6 +221,7 @@ export function normalize(input: unknown): Result {
     warming: Info.fields.warming,
     hooks: Info.fields.hooks,
     goal: Info.fields.goal,
+    permission_mode: Info.fields.permission_mode,
     workflow: Info.fields.workflow,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {

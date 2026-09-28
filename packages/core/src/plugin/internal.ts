@@ -95,7 +95,6 @@ import { CommandPlugin } from "./command.js"
 import { GoalPlugin } from "./goal.js"
 import { LifecycleHooksPlugin } from "./lifecycle-hooks.js"
 import { IdentityPlugin } from "./identity.js"
-import { PlanPlugin } from "./plan.js"
 import { ModelsDevPlugin } from "./models-dev.js"
 import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
 import { ProviderPlugins } from "./provider.js"
@@ -229,7 +228,6 @@ const pre = [
   WellKnownPlugin.Plugin,
   VcsGitPlugin.Plugin,
   AgentPlugin.Plugin,
-  PlanPlugin.Plugin,
   CommandPlugin.Plugin,
   GoalPlugin.Plugin,
   LifecycleHooksPlugin.Plugin,

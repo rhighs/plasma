@@ -293,6 +293,30 @@ wait_for "smoke-ok: after permission" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "shift+tab auto mode runs a guarded command without asking"
+tmux send-keys -t "$session" BTab
+wait_for "Auto mode" 10
+wait_for "Auto · Mock" 10
+type_prompt "guard this"
+for _ in $(seq 1 60); do
+  [ -e "$root/project/smoke-guarded" ] && break
+  screen | grep -q "Permission required" && { echo "FAIL: auto mode still asked" >&2; screen >&2; exit 1; }
+  sleep 0.5
+done
+[ -e "$root/project/smoke-guarded" ] || { echo "FAIL: guarded command did not run in auto mode" >&2; screen >&2; exit 1; }
+rm -f "$root/project/smoke-guarded"
+tmux send-keys -t "$session" BTab
+wait_for "Ask mode" 10
+wait_for "Ask · Mock" 10
+type_prompt "guard this"
+wait_for "Permission required" 60
+tmux send-keys -t "$session" Escape
+wait_gone "Permission required" 10
+wait_gone "esc interrupt" 20
+[ ! -e "$root/project/smoke-guarded" ] || { echo "FAIL: ask mode ran the guarded command" >&2; exit 1; }
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "Esc on a question cancels it and stops the turn"
 type_prompt "quiz time"
 wait_for "Which smoke color?" 60

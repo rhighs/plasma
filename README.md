@@ -45,6 +45,7 @@ The transcript loads recent history first and pages older messages in on demand.
 
 ## Working in a session
 
+- **One agent, two modes.** There is no build/plan split. **Shift+Tab** (or `/auto`) toggles the session between **Ask** (you approve anything your permission rules mark as `ask`) and **Auto** (everything runs without asking; `deny` rules still apply, so read-only subagents stay read-only). Switching to Auto also approves prompts already waiting. The prompt shows the current mode; set the default for new sessions with `"permission_mode": "auto"` in config.
 - **Esc** stops whatever is running — generation, a tool, a foreground subagent, a retry wait, a pending permission or question — and leaves the session idle and ready for the next prompt. Pressing it again is harmless.
 - **`/context`** breaks the next request down by category (system, instructions, skills, tools, MCP, conversation, tool results).
 - **`/goal set <text>`** keeps a goal in the instructions; `/goal accept <criterion>` adds acceptance criteria that tasks record evidence against. Only you complete it (`/goal done`). Automatic continuation is off unless `goal.auto_continue` is set.

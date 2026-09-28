@@ -60,6 +60,16 @@ import { LocationProvider, useLocation } from "./context/location"
 import { LocalProvider, useLocal } from "./context/local"
 import { PermissionProvider } from "./context/permission"
 import { DialogModel } from "./component/dialog-model"
+import {
+  configuredMode,
+  modeKey,
+  newSessionMode,
+  sessionMode,
+  setConfiguredMode,
+  setNewSessionMode,
+  toggle as toggleMode,
+  type PermissionMode,
+} from "./context/permission-mode"
 import { useConnected } from "./component/use-connected"
 import { DialogMcp } from "./component/dialog-mcp"
 import { DialogStatus } from "./component/dialog-status"
@@ -148,6 +158,7 @@ const appBindingCommands = [
   "model.cycle_favorite_reverse",
   "agent.list",
   "mcp.list",
+  "permission.mode.toggle",
   "agent.cycle",
   "agent.cycle.reverse",
   "variant.cycle",
@@ -490,6 +501,13 @@ function App() {
   onCleanup(() => {
     renderer.off(CliRenderEvents.FRAME, afterFrame)
     if (paletteTimer) clearTimeout(paletteTimer)
+  })
+  createEffect(() => {
+    if (client.connection.status() !== "connected") return
+    void client.api.config
+      .get()
+      .then((entries) => setConfiguredMode(configuredMode(entries)))
+      .catch(() => undefined)
   })
   createEffect(() => {
     if (client.connection.status() !== "connected") return
@@ -916,6 +934,35 @@ function App() {
         },
       },
       {
+        name: "agent.cycle.reverse",
+        title: "Agent cycle reverse",
+        category: "Agent",
+        palette: undefined,
+        run: () => {
+          local.agent.move(-1)
+        },
+      },
+      {
+        name: "permission.mode.toggle",
+        title: "Toggle ask/auto mode",
+        category: "Agent",
+        slash: { name: "auto" },
+        run: () => {
+          if (route.data.type !== "session") {
+            const mode = toggleMode(newSessionMode())
+            setNewSessionMode(mode)
+            return toast.show({ message: modeMessage(mode), variant: mode === "auto" ? "warning" : "info" })
+          }
+          const root = data.session.get(data.session.root(route.data.sessionID))
+          if (!root) return
+          const mode = toggleMode(sessionMode(root.metadata))
+          void client.api.session
+            .update({ sessionID: root.id, metadata: { ...root.metadata, [modeKey]: mode } })
+            .then(() => toast.show({ message: modeMessage(mode), variant: mode === "auto" ? "warning" : "info" }))
+            .catch(toast.error)
+        },
+      },
+      {
         name: "variant.cycle",
         title: "Variant cycle",
         category: "Agent",
@@ -938,15 +985,6 @@ function App() {
             })
           }
           dialog.replace(() => <DialogVariant />)
-        },
-      },
-      {
-        name: "agent.cycle.reverse",
-        title: "Agent cycle reverse",
-        category: "Agent",
-        palette: undefined,
-        run: () => {
-          local.agent.move(-1)
         },
       },
       {
@@ -1374,4 +1412,10 @@ function App() {
       <Toast />
     </box>
   )
+}
+
+function modeMessage(mode: PermissionMode) {
+  return mode === "auto"
+    ? "Auto mode: actions run without asking (deny rules still apply)"
+    : "Ask mode: you approve actions your rules mark as ask"
 }

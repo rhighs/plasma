@@ -14687,6 +14687,9 @@
           "hooks": {
             "$ref": "#/components/schemas/Config.Hooks"
           },
+          "permission_mode": {
+            "$ref": "#/components/schemas/Permission.Mode"
+          },
           "goal": {
             "$ref": "#/components/schemas/Config.Goal"
           },
@@ -17341,6 +17344,10 @@
       "Permission.Effect": {
         "type": "string",
         "enum": ["allow", "deny", "ask"]
+      },
+      "Permission.Mode": {
+        "type": "string",
+        "enum": ["ask", "auto"]
       },
       "Permission.Reply": {
         "type": "string",

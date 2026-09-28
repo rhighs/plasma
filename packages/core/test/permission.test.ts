@@ -16,6 +16,7 @@ import { Session } from "@supercode/core/session"
 import { SessionTable } from "@supercode/core/session/sql"
 import { SessionStore } from "@supercode/core/session/store"
 import { ShellParse } from "@supercode/core/shell/parse"
+import { SessionEvent } from "@supercode/schema/session-event"
 import { eq } from "drizzle-orm"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
@@ -290,6 +291,53 @@ describe("Permission", () => {
       const ssh = yield* service.ask(assertion({ action: "shell", resources: ["ssh host"], save: ["ssh *"] }))
       expect(ssh.effect).toBe("ask")
       expect((yield* service.get(ssh.id))?.save).toBeUndefined()
+    }),
+  )
+
+  it.effect("auto mode on the top-level session allows asks for its children but keeps denies", () =>
+    Effect.gen(function* () {
+      yield* setup([], Session.ID.make("ses_child"))
+      yield* setup([{ action: "edit", resource: "*", effect: "deny" }])
+      const { db } = yield* Database.Service
+      yield* db
+        .update(SessionTable)
+        .set({ metadata: { permission_mode: "auto" } })
+        .where(eq(SessionTable.id, Session.ID.make("ses_test")))
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .update(SessionTable)
+        .set({ parent_id: Session.ID.make("ses_test") })
+        .where(eq(SessionTable.id, Session.ID.make("ses_child")))
+        .run()
+        .pipe(Effect.orDie)
+      const service = yield* Permission.Service
+      expect(yield* service.ask(assertion({ sessionID: Session.ID.make("ses_child") }))).toMatchObject({
+        effect: "allow",
+      })
+      expect(yield* service.ask(assertion({ action: "edit" }))).toMatchObject({ effect: "deny" })
+      expect(yield* service.list()).toEqual([])
+    }),
+  )
+
+  it.effect("switching a session to auto approves its pending asks", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const { service, fiber } = yield* waitForRequest()
+      const { db } = yield* Database.Service
+      yield* db
+        .update(SessionTable)
+        .set({ metadata: { permission_mode: "auto" } })
+        .where(eq(SessionTable.id, Session.ID.make("ses_test")))
+        .run()
+        .pipe(Effect.orDie)
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.MetadataUpdated, {
+        sessionID: Session.ID.make("ses_test"),
+        metadata: { permission_mode: "auto" },
+      })
+      yield* Fiber.join(fiber)
+      expect(yield* service.list()).toEqual([])
     }),
   )
 

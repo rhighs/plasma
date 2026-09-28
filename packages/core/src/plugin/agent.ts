@@ -102,8 +102,8 @@ export const Plugin = define({
   effect: Effect.fn(function* (ctx) {
     yield* ctx.agent.transform((editor) => {
       editor.update(Agent.defaultID, (item) => {
-        item.name = Agent.Name.make("Build")
-        item.description = "The default agent. Executes tools based on configured permissions."
+        item.name = Agent.Name.make("Supercode")
+        item.description = "The agent. Runs tools under your permission rules and the session's ask/auto mode."
         item.mode = "primary"
         item.permissions.push(
           { action: "question", resource: "*", effect: "allow" },

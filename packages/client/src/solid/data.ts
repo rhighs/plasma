@@ -1554,6 +1554,7 @@ export function createData(config: CreateDataInput) {
         model?: ModelRef
         location?: LocationRef
         projectID?: string
+        metadata?: SessionInfo["metadata"]
       }) {
         const { projectID, ...payload } = input
         const id = payload.id ?? SessionID.create()
@@ -1573,6 +1574,7 @@ export function createData(config: CreateDataInput) {
             time: { created: now, updated: now },
             title: payload.title,
             location,
+            ...(payload.metadata ? { metadata: payload.metadata } : {}),
           })
           // A mounted optimistic session must not fetch its empty collections
           // before creation settles. The session.created echo re-syncs info.

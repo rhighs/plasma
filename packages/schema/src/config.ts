@@ -115,6 +115,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   hooks: ConfigHooks.Info.pipe(optional).annotate({
     description: "Shell commands run on workflow, task, tool, model, compaction and idle events; they can block or add feedback",
   }),
+  permission_mode: Permission.Mode.pipe(optional).annotate({
+    description:
+      "Mode new sessions start in: `ask` prompts for actions your permission rules mark as ask, `auto` runs them without asking. Deny rules apply in both. Shift+Tab toggles it per session.",
+  }),
   goal: ConfigGoal.Info.pipe(optional).annotate({
     description: "Session goal behavior",
   }),

@@ -7,6 +7,7 @@ import {
   decodePasteBytes,
   type KeyEvent,
 } from "@opentui/core"
+import { modeKey, newSessionMode, sessionMode } from "../../context/permission-mode"
 import { createEffect, createMemo, onMount, createSignal, onCleanup, on, Show, Switch, Match, For } from "solid-js"
 import path from "path"
 import { useLocal } from "../../context/local"
@@ -1227,6 +1228,7 @@ export function Prompt(props: PromptProps) {
       const created = data.session.create({
         location: directory ? { directory } : location,
         agent: agent.id,
+        metadata: { [modeKey]: newSessionMode() },
         model: {
           providerID: selection.providerID,
           id: selection.modelID,
@@ -1540,9 +1542,20 @@ export function Prompt(props: PromptProps) {
 
       const agent = local.agent.current()
       const model = local.model.parsed()
+      const root = props.sessionID ? data.session.get(data.session.root(props.sessionID)) : undefined
+      const mode = props.sessionID ? sessionMode(root?.metadata) : newSessionMode()
+      const modeLabel = mode === "auto" ? "Auto" : "Ask"
       return {
-        agentLabel: agent ? Locale.titlecase(agent.id) : undefined,
-        agentColor: agent ? local.agent.color(agent.id) : undefined,
+        agentLabel: agent
+          ? agent.id === "build"
+            ? modeLabel
+            : `${modeLabel} · ${Locale.titlecase(agent.id)}`
+          : undefined,
+        agentColor: agent
+          ? mode === "auto"
+            ? theme.text.feedback.warning.base
+            : local.agent.color(agent.id)
+          : undefined,
         modelLabel: model.model,
         providerLabel: model.provider,
         variant: local.model.variant.current(),
