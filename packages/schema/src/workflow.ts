@@ -1,0 +1,105 @@
+export * as Workflow from "./workflow.js"
+
+import { Schema } from "effect"
+import { ephemeral, inventory } from "./event.js"
+import { ascending } from "./identifier.js"
+import { optional, statics } from "./schema.js"
+import { SessionID } from "./session-id.js"
+
+const RunIDSchema = Schema.String.check(Schema.isStartsWith("wfr_")).pipe(Schema.brand("Workflow.RunID"))
+
+export const RunID = RunIDSchema.pipe(
+  statics((schema: typeof RunIDSchema) => ({ create: (id?: string) => schema.make(id ?? "wfr_" + ascending()) })),
+)
+export type RunID = typeof RunID.Type
+
+/** `waiting` holds on a person; `paused` stopped on request (Esc, pause, a server restart) and resumes on request. */
+export const Status = Schema.Literals(["queued", "running", "waiting", "paused", "failed", "completed", "cancelled"])
+export type Status = typeof Status.Type
+
+export const terminal = (status: Status) => status === "completed" || status === "failed" || status === "cancelled"
+
+/** `interrupted` steps stopped before settling (pause, Esc, restart) and run again on resume. */
+export const StepState = Schema.Literals([
+  "pending",
+  "running",
+  "waiting",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+])
+export type StepState = typeof StepState.Type
+
+export const StepKind = Schema.Literals(["task", "shell", "verify", "approve", "phase", "log", "criterion", "message", "step"])
+export type StepKind = typeof StepKind.Type
+
+export const Source = Schema.Literals(["builtin", "project", "global"])
+export type Source = typeof Source.Type
+
+export const Step = Schema.Struct({
+  runID: RunID,
+  id: Schema.String,
+  parentID: optional(Schema.String),
+  kind: StepKind,
+  title: Schema.String,
+  state: StepState,
+  attempt: Schema.Number,
+  input: optional(Schema.Unknown),
+  result: optional(Schema.Unknown),
+  error: optional(Schema.String),
+  taskID: optional(Schema.String),
+  time: Schema.Struct({
+    created: Schema.Number,
+    updated: Schema.Number,
+    started: optional(Schema.Number),
+    completed: optional(Schema.Number),
+  }),
+}).annotate({ identifier: "Workflow.Step" })
+export interface Step extends Schema.Schema.Type<typeof Step> {}
+
+export const Run = Schema.Struct({
+  id: RunID,
+  sessionID: SessionID,
+  workflow: Schema.String,
+  source: Source,
+  input: optional(Schema.String),
+  status: Status,
+  currentStep: optional(Schema.String),
+  /** Why the run is paused, waiting, failed or cancelled. */
+  reason: optional(Schema.String),
+  result: optional(Schema.Unknown),
+  error: optional(Schema.String),
+  time: Schema.Struct({
+    created: Schema.Number,
+    updated: Schema.Number,
+    completed: optional(Schema.Number),
+  }),
+}).annotate({ identifier: "Workflow.Run" })
+export interface Run extends Schema.Schema.Type<typeof Run> {}
+
+export const Definition = Schema.Struct({
+  name: Schema.String,
+  description: optional(Schema.String),
+  source: Source,
+  path: optional(Schema.String),
+}).annotate({ identifier: "Workflow.Definition" })
+export interface Definition extends Schema.Schema.Type<typeof Definition> {}
+
+export const Detail = Schema.Struct({
+  run: Run,
+  steps: Schema.Array(Step),
+}).annotate({ identifier: "Workflow.Detail" })
+export interface Detail extends Schema.Schema.Type<typeof Detail> {}
+
+export const StartInput = Schema.Struct({
+  sessionID: SessionID,
+  workflow: Schema.String,
+  input: optional(Schema.String),
+}).annotate({ identifier: "Workflow.StartInput" })
+export interface StartInput extends Schema.Schema.Type<typeof StartInput> {}
+
+const RunUpdated = ephemeral({ type: "workflow.run.updated", schema: { run: Run } })
+const StepUpdated = ephemeral({ type: "workflow.step.updated", schema: { step: Step } })
+
+export const Event = { RunUpdated, StepUpdated, Definitions: inventory(RunUpdated, StepUpdated) }

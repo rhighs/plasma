@@ -1,0 +1,116 @@
+import { LocationServiceMap } from "@supercode/core/location-service-map"
+import { Mailbox } from "@supercode/core/mailbox"
+import { Session } from "@supercode/core/session"
+import { Task } from "@supercode/core/task"
+import { TaskRunner } from "@supercode/core/task/runner"
+import { Team } from "@supercode/core/team"
+import { Workflow } from "@supercode/core/workflow"
+import { ConflictError, InvalidRequestError } from "@supercode/protocol/errors"
+import { TaskNotFoundError, WorkflowRunNotFoundError } from "@supercode/protocol/groups/orchestration"
+import { Effect } from "effect"
+import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { Api } from "../api"
+import { missingSession } from "./session-error"
+
+const missingTask = (error: Task.NotFoundError) =>
+  new TaskNotFoundError({ taskID: error.id, message: `Task not found: ${error.id}` })
+
+const missingRun = (error: Workflow.NotFoundError) =>
+  new WorkflowRunNotFoundError({ runID: error.id, message: `Workflow run not found: ${error.id}` })
+
+const runErrors = <A, R>(effect: Effect.Effect<A, Workflow.NotFoundError | Workflow.StateError | Workflow.StartError, R>) =>
+  effect.pipe(
+    Effect.catchTag("Workflow.NotFoundError", (error) => Effect.fail(missingRun(error))),
+    Effect.catchTag("Workflow.StateError", (error) => Effect.fail(new ConflictError({ message: error.message }))),
+    Effect.catchTag("Workflow.StartError", (error) => Effect.fail(new InvalidRequestError({ message: error.message }))),
+  )
+
+export const OrchestrationHandler = HttpApiBuilder.group(Api, "server.orchestration", (handlers) =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const tasks = yield* Task.Service
+    const mailbox = yield* Mailbox.Service
+    const workflows = yield* Workflow.Service
+    const teams = yield* Team.Service
+    const locations = yield* LocationServiceMap.Service
+
+    return handlers
+      .handle("task.list", (ctx) =>
+        sessions.get(ctx.params.sessionID).pipe(
+          Effect.mapError(missingSession),
+          Effect.andThen(tasks.list({ parentID: ctx.params.sessionID, limit: 200 })),
+          Effect.map((data) => ({ data })),
+        ),
+      )
+      .handle("task.get", (ctx) => tasks.get(ctx.params.taskID).pipe(Effect.mapError(missingTask)))
+      .handle("task.cancel", (ctx) =>
+        Effect.gen(function* () {
+          const task = yield* tasks.get(ctx.params.taskID).pipe(Effect.mapError(missingTask))
+          if (Task.terminal(task.status)) return task
+          const session = task.sessionID
+            ? yield* sessions.get(task.sessionID).pipe(Effect.option)
+            : undefined
+          if (session?._tag === "Some")
+            yield* TaskRunner.Service.use((runner) => runner.cancel(session.value.id)).pipe(
+              Effect.provide(locations.get(session.value.location)),
+              Effect.ignore,
+            )
+          return yield* tasks
+            .fail(task.id, { error: "Cancelled by the user", status: "cancelled" })
+            .pipe(Effect.mapError(missingTask))
+        }),
+      )
+      .handle("mailbox.list", (ctx) =>
+        sessions.get(ctx.params.sessionID).pipe(
+          Effect.mapError(missingSession),
+          Effect.andThen(mailbox.list({ to: ctx.params.sessionID, unread: ctx.query.unread === "true" })),
+          Effect.map((data) => ({ data })),
+        ),
+      )
+      .handle("mailbox.send", (ctx) =>
+        mailbox
+          .send({
+            from: "user",
+            to: ctx.params.sessionID,
+            text: ctx.payload.text,
+            ...(ctx.payload.kind ? { kind: ctx.payload.kind } : {}),
+            ...(ctx.payload.replyTo ? { replyTo: ctx.payload.replyTo } : {}),
+          })
+          .pipe(Effect.mapError(missingSession)),
+      )
+      .handle("workflow.definition.list", (ctx) =>
+        workflows.definitions(ctx.params.sessionID).pipe(
+          Effect.mapError(missingSession),
+          Effect.map((data) => ({ data })),
+        ),
+      )
+      .handle("workflow.list", (ctx) =>
+        sessions.get(ctx.params.sessionID).pipe(
+          Effect.mapError(missingSession),
+          Effect.andThen(workflows.list({ sessionID: ctx.params.sessionID, limit: 20 })),
+          Effect.map((data) => ({ data })),
+        ),
+      )
+      .handle("workflow.start", (ctx) =>
+        workflows
+          .start({ sessionID: ctx.params.sessionID, workflow: ctx.payload.workflow, input: ctx.payload.input })
+          .pipe(
+            Effect.catchTag("Session.NotFoundError", (error) => Effect.fail(missingSession(error))),
+            Effect.catchTag("Workflow.StartError", (error) =>
+              Effect.fail(new InvalidRequestError({ message: error.message })),
+            ),
+          ),
+      )
+      .handle("workflow.interrupt", (ctx) =>
+        workflows.interrupt(ctx.params.sessionID).pipe(Effect.map((data) => ({ data }))),
+      )
+      .handle("workflow.get", (ctx) => workflows.get(ctx.params.runID).pipe(Effect.mapError(missingRun)))
+      .handle("workflow.pause", (ctx) => runErrors(workflows.pause(ctx.params.runID)))
+      .handle("workflow.resume", (ctx) => runErrors(workflows.resume(ctx.params.runID)))
+      .handle("workflow.retry", (ctx) => runErrors(workflows.retry(ctx.params.runID)))
+      .handle("workflow.cancel", (ctx) => runErrors(workflows.cancel(ctx.params.runID)))
+      .handle("team.get", (ctx) =>
+        teams.forSession(ctx.params.sessionID).pipe(Effect.map((data) => ({ data: data ?? null }))),
+      )
+  }),
+)

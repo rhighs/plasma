@@ -12,6 +12,9 @@ import { SessionStore } from "../store.js"
 import { ShellResult } from "../../shell/result.js"
 import { SubagentCompletion } from "../subagent-completion.js"
 import { SubagentJob } from "../subagent-job.js"
+import { Task } from "../../task.js"
+import { Database } from "../../database/database.js"
+import { WorkflowStore } from "../../workflow/store.js"
 
 // Permission and question waits are process-local and never survive a restart. Shutdown settles them
 // for clients and records the call as aborted ("Interaction cancelled because the location shut down";
@@ -77,6 +80,8 @@ export const layer = (options?: Options) =>
       const bus = yield* Bus.Service
       const jobs = yield* Job.Service
       const sessions = yield* Session.Service
+      const tasks = yield* Task.Service
+      const { db } = yield* Database.Service
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
 
@@ -153,7 +158,7 @@ export const layer = (options?: Options) =>
         }
 
         const notify = Effect.fnUntraced(function* (result: Pick<Job.Background, "status" | "output" | "error">) {
-          yield* SubagentCompletion.deliver(sessions, jobs, {
+          yield* SubagentCompletion.deliver(sessions, jobs, tasks, {
             ...result,
             recovery,
             notificationID: background.notificationID,
@@ -213,6 +218,13 @@ export const layer = (options?: Options) =>
             [...(yield* store.listSuspended()), ...children].filter((sessionID) => !active.has(sessionID)),
           )
           yield* store.releaseChildClaims(children)
+          yield* WorkflowStore.interruptAll(db)
+          const recoverable = new Set(children)
+          // Tasks whose run died with the previous process; resumable background children keep running.
+          yield* tasks.recover(
+            (task) => task.sessionID === undefined || !recoverable.has(task.sessionID),
+            "Interrupted by a server restart",
+          )
           yield* Effect.forEach(
             // Admit shell outcomes before a recovered child can start its first model request.
             pending.toSorted((a, b) => Number(a.recovery.kind === "subagent") - Number(b.recovery.kind === "subagent")),
@@ -246,5 +258,5 @@ export const layer = (options?: Options) =>
 export const node = makeGlobalNode({
   service: Service,
   layer: layer(),
-  deps: [SessionStore.node, SessionExecution.node, Bus.node, Job.node, Session.node],
+  deps: [SessionStore.node, SessionExecution.node, Bus.node, Job.node, Session.node, Task.node, Database.node],
 })

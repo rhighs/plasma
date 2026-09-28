@@ -5,6 +5,7 @@ import { SessionEvent } from "@supercode/schema/session-event"
 import { COMPLETE, fromMetadata, markOf, type Info } from "@supercode/schema/session-goal"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
+import { Config } from "../config.js"
 import { Session } from "../session.js"
 import type { MessageDecodeError } from "../session/error.js"
 import type { SessionMessage } from "../session/message.js"
@@ -17,7 +18,7 @@ const PAGE = 50
 export const CONTINUE = `Continue working toward the session goal. If it is achieved and verified, say so and end your reply with a line containing only ${COMPLETE}.`
 
 /**
- * Continues an active session goal after a successful execution, a bounded number of times. It stops when the
+ * With `goal.auto_continue`, continues an active session goal after a successful execution, a bounded number of times. It stops when the
  * agent's latest reply claims completion (the user then confirms with /goal done) and pauses the goal when the
  * allowance runs out or when execution is interrupted by the user or fails, so nothing re-arms it until the user
  * resumes it. The count is read from durable history, so a restart cannot reset it.
@@ -27,6 +28,7 @@ export const Plugin = {
   effect: Effect.fn("GoalPlugin")(function* (_ctx: Context) {
     const bus = yield* Bus.Service
     const sessions = yield* Session.Service
+    const config = yield* Config.Service
 
     const pause = (session: SessionSchema.Info, goal: Info) =>
       sessions.setMetadata({
@@ -79,6 +81,7 @@ export const Plugin = {
         if (event.data.reason === "user" || event.data.reason === "inactivity") yield* pause(session, goal)
         return
       }
+      if (Config.latest(yield* config.entries(), "goal")?.auto_continue !== true) return
       const found = yield* progress(session.id)
       if (found.claimed) return
       if (found.continued >= MAX_CONTINUATIONS) return yield* pause(session, goal)

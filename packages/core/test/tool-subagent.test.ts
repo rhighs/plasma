@@ -38,13 +38,16 @@ import { SubagentTool } from "@supercode/core/tool/plugin/subagent"
 import { Tool } from "@supercode/core/tool"
 import { tmpdir } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
+import { TaskRunner } from "@supercode/core/task/runner"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
 import { executeTool, registerToolPlugin, toolIdentity } from "./lib/tool"
 
 const childText = "child final response"
 const completedOutput = (sessionID: Session.ID) =>
-  `<subagent sessionID="${sessionID}" state="completed">\n${childText}\n</subagent>`
+  expect.stringMatching(
+    new RegExp(`^<subagent sessionID="${sessionID}" taskID="tsk_\\w+" state="completed">\n${childText}\n</subagent>$`),
+  )
 const childModel = Model.Ref.make({ id: Model.ID.make("child"), providerID: Provider.ID.make("test") })
 const parentModel = Model.Ref.make({ id: Model.ID.make("parent"), providerID: Provider.ID.make("test") })
 const overrideModel = Model.Ref.make({
@@ -163,6 +166,7 @@ const subagentPluginSupervisor = makeLocationNode({
     Permission.node,
     Session.node,
     Job.node,
+    TaskRunner.node,
     Tool.node,
     PluginHooks.node,
   ],
@@ -328,12 +332,17 @@ describe("SubagentTool", () => {
             expect.objectContaining({
               id: marker.notificationID,
               description: "background review",
-              text: `<subagent sessionID="${outputSessionID(result.metadata)}" state="completed" description="background review">\n${childText}\n</subagent>`,
+              text: expect.stringMatching(
+                new RegExp(
+                  `^<subagent sessionID="${outputSessionID(result.metadata)}" taskID="tsk_\\w+" state="completed" description="background review">\n${childText}\n</subagent>$`,
+                ),
+              ),
               metadata: {
                 source: "subagent",
                 childID: outputSessionID(result.metadata),
                 agent: "reviewer",
                 state: "completed",
+                taskID: expect.any(String),
               },
             }),
           ])
@@ -988,6 +997,7 @@ describe("SubagentTool", () => {
           })
           expect(settled.metadata).toEqual({
             sessionID: outputSessionID(settled.metadata),
+            taskID: expect.any(String),
             status: "completed",
           })
           expect((yield* sessions.get(outputSessionID(settled.metadata))).parentID).toBe(parent.id)
@@ -1023,14 +1033,14 @@ describe("SubagentTool", () => {
             },
           })
 
+          const child = yield* sessions.get(outputSessionID(settled.metadata))
+          expect(settled.content).toEqual([{ type: "text", text: completedOutput(child.id) }])
           expect(settled).toMatchObject({
             status: "completed",
             metadata: { status: "completed" },
             content: [{ type: "text", text: expect.stringContaining(childText) }],
           })
-          const child = yield* sessions.get(outputSessionID(settled.metadata))
-          expect(settled.content).toEqual([{ type: "text", text: completedOutput(child.id) }])
-          expect(settled.metadata).toEqual({ sessionID: child.id, status: "completed" })
+          expect(settled.metadata).toEqual({ sessionID: child.id, taskID: expect.any(String), status: "completed" })
           expect(progress[0]).toEqual({ sessionID: child.id, status: "running" })
           expect(child).toMatchObject({
             parentID: parent.id,
@@ -1454,13 +1464,13 @@ describe("SubagentTool", () => {
           expect(settled.metadata).toMatchObject({
             status: "running",
           })
-          expect(settled.metadata).toEqual({ sessionID: childID, status: "running" })
+          expect(settled.metadata).toEqual({ sessionID: childID, taskID: expect.any(String), status: "running" })
           expect(settled.content).toEqual([{ type: "text", text: expect.stringContaining(`sessionID: ${childID}`) }])
 
           const admission = Array.from(yield* Fiber.join(admitted))[0]
           expect(admission?.data.item.type).toBe("synthetic")
           if (admission?.data.item.type !== "synthetic") return yield* Effect.die("Expected synthetic inbox item")
-          expect(admission?.data.item.payload.text).toContain(`<subagent sessionID="${childID}" state="completed"`)
+          expect(admission?.data.item.payload.text).toMatch(new RegExp(`<subagent sessionID="${childID}" taskID="tsk_\\w+" state="completed"`))
           expect(admission?.data.item.payload).toMatchObject({
             description: "background review",
             metadata: {
@@ -1474,7 +1484,7 @@ describe("SubagentTool", () => {
           yield* SessionInbox.promote(database.db, bus, parent.id, "steer")
           const synthetic = (yield* sessions.context(parent.id)).filter((message) => message.type === "synthetic")
           expect(synthetic).toHaveLength(1)
-          expect(synthetic[0]?.text).toContain(`<subagent sessionID="${childID}" state="completed"`)
+          expect(synthetic[0]?.text).toMatch(new RegExp(`<subagent sessionID="${childID}" taskID="tsk_\\w+" state="completed"`))
           expect(synthetic[0]?.text).toContain(childText)
         }),
       ),

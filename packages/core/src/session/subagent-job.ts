@@ -12,6 +12,7 @@ import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SubagentCompletion } from "./subagent-completion.js"
+import { Task } from "../task.js"
 
 type Recovery = Extract<Job.Recovery, { kind: "subagent" }>
 
@@ -83,9 +84,10 @@ interface Runner {
 export const make: Effect.Effect<
   Runner,
   never,
-  Session.Service | Job.Service | Agent.Service | Config.Service | Bus.Service | Scope.Scope
+  Session.Service | Job.Service | Agent.Service | Config.Service | Bus.Service | Task.Service | Scope.Scope
 > = Effect.gen(function* () {
   const sessions = yield* Session.Service
+  const tasks = yield* Task.Service
   const jobs = yield* Job.Service
   const agents = yield* Agent.Service
   const config = yield* Config.Service
@@ -104,7 +106,7 @@ export const make: Effect.Effect<
     notifications.add(key)
     yield* Effect.gen(function* () {
       const info = (yield* jobs.wait({ id: recovery.childSessionID })).info
-      if (info) yield* SubagentCompletion.deliver(sessions, jobs, { ...info, recovery })
+      if (info) yield* SubagentCompletion.deliver(sessions, jobs, tasks, { ...info, recovery })
     }).pipe(
       Effect.ensuring(Effect.sync(() => notifications.delete(key))),
       Effect.forkIn(scope, { startImmediately: true }),
@@ -148,7 +150,7 @@ export const make: Effect.Effect<
   const start = <E = never>(recovery: Recovery, admit: Effect.Effect<unknown, E> = Effect.void) =>
     Effect.gen(function* () {
       const sessionID = recovery.childSessionID
-      const bounded = { ...recovery, timeout: (yield* child(sessionID)).timeout }
+      const bounded = { ...recovery, timeout: recovery.timeout ?? (yield* child(sessionID)).timeout }
       launching.set(sessionID, (launching.get(sessionID) ?? 0) + 1)
       return yield* admit.pipe(
         Effect.andThen(
@@ -232,16 +234,16 @@ export const make: Effect.Effect<
     const recovery = yield* recoveryOf(sessionID)
     if (recovery === undefined) return
     if (event.type === SessionEvent.Execution.Failed.type)
-      return yield* SubagentCompletion.deliver(sessions, jobs, {
+      return yield* SubagentCompletion.deliver(sessions, jobs, tasks, {
         status: "error",
         error: event.data.error.message,
         recovery,
       })
     if (event.type === SessionEvent.Execution.Interrupted.type)
-      return yield* SubagentCompletion.deliver(sessions, jobs, { status: "cancelled", recovery })
+      return yield* SubagentCompletion.deliver(sessions, jobs, tasks, { status: "cancelled", recovery })
     const assistant = completed(yield* recent(sessionID))
     if (assistant === undefined || DateTime.toEpochMillis(assistant.time.created) < since) return
-    yield* SubagentCompletion.deliver(sessions, jobs, {
+    yield* SubagentCompletion.deliver(sessions, jobs, tasks, {
       status: "completed",
       output: SubagentCompletion.text(assistant),
       recovery,

@@ -182,6 +182,8 @@ describe("Agent", () => {
         "compaction",
         "explore",
         "general",
+        "plan",
+        "review",
         "summary",
         "title",
       ])
@@ -193,7 +195,17 @@ describe("Agent", () => {
       expect(compaction?.system).toBeUndefined()
       expect(compaction?.model).toBeUndefined()
       expect(compaction?.request).toEqual(Agent.Info.default(Agent.ID.make("compaction")).request)
-      expect(compaction?.permissions).toEqual(permissions.filter((rule) => rule.action !== "question"))
+      expect(compaction?.permissions).toEqual(
+        permissions.filter((rule) => rule.action !== "question" && rule.action !== "team"),
+      )
+      expect(Permission.evaluate("team", "reviewer", permissions).effect).toBe("ask")
+      for (const id of ["plan", "review"]) {
+        const readOnly = (yield* agent.get(Agent.ID.make(id)))?.permissions ?? []
+        expect(Permission.evaluate("edit", "src/index.ts", readOnly).effect).toBe("deny")
+        expect(Permission.evaluate("shell", "rm -rf src", readOnly).effect).toBe("deny")
+        expect(Permission.evaluate("shell", "git diff --stat", readOnly).effect).toBe("allow")
+        expect(Permission.evaluate("read", "src/index.ts", readOnly).effect).toBe("allow")
+      }
       expect(
         Permission.evaluate("external_directory", path.join(global.data, "shell", "*", "*"), permissions).effect,
       ).toBe("allow")

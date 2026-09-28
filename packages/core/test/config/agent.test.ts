@@ -283,6 +283,7 @@ permissions:
       expect(build.permissions).toEqual([
         ...defaultPermissions(global),
         { action: "question", resource: "*", effect: "allow" },
+        { action: "team", resource: "*", effect: "ask" },
         { action: "shell", resource: "*", effect: "ask" },
         { action: "edit", resource: "*", effect: "ask" },
         { action: "webfetch", resource: "*", effect: "ask" },

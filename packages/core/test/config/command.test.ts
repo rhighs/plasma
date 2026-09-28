@@ -13,6 +13,7 @@ import { SessionMessage } from "@supercode/schema/session-message"
 import { Command } from "@supercode/core/command"
 import { Config } from "@supercode/core/config"
 import { ConfigCommandPlugin } from "@supercode/core/config/plugin/command"
+import { TaskRunner } from "@supercode/core/task/runner"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { LayerNode } from "@supercode/util/effect/layer-node"
 import { FSUtil } from "@supercode/util/fs-util"
@@ -56,6 +57,7 @@ const it = testEffect(
       Session.node,
       Job.node,
       Agent.node,
+      TaskRunner.node,
     ]),
     [
       Mcp.node.replace(emptyMcpLayer),
@@ -448,6 +450,10 @@ describeNative("ConfigCommandPlugin native watcher", () => {
               Global.node,
               Location.node,
               ShellSelect.node,
+              Session.node,
+              Job.node,
+              Agent.node,
+              TaskRunner.node,
             ]),
             [
               Location.node.replace(

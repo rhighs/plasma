@@ -416,6 +416,7 @@ const layer = Layer.unwrap(
             buffer: 3_000,
             keep: new ConfigCompaction.Keep({ tokens: 1_000 }),
           }),
+          goal: { auto_continue: true },
         }),
       }),
     ])

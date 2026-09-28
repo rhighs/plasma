@@ -261,6 +261,36 @@ import type {
   ConfigShellsOutput,
   ConfigUpdateInput,
   ConfigUpdateOutput,
+  ServerOrchestrationTaskListInput,
+  ServerOrchestrationTaskListOutput,
+  ServerOrchestrationTaskGetInput,
+  ServerOrchestrationTaskGetOutput,
+  ServerOrchestrationTaskCancelInput,
+  ServerOrchestrationTaskCancelOutput,
+  ServerOrchestrationMailboxListInput,
+  ServerOrchestrationMailboxListOutput,
+  ServerOrchestrationMailboxSendInput,
+  ServerOrchestrationMailboxSendOutput,
+  ServerOrchestrationWorkflowDefinitionListInput,
+  ServerOrchestrationWorkflowDefinitionListOutput,
+  ServerOrchestrationWorkflowListInput,
+  ServerOrchestrationWorkflowListOutput,
+  ServerOrchestrationWorkflowStartInput,
+  ServerOrchestrationWorkflowStartOutput,
+  ServerOrchestrationWorkflowInterruptInput,
+  ServerOrchestrationWorkflowInterruptOutput,
+  ServerOrchestrationWorkflowGetInput,
+  ServerOrchestrationWorkflowGetOutput,
+  ServerOrchestrationWorkflowPauseInput,
+  ServerOrchestrationWorkflowPauseOutput,
+  ServerOrchestrationWorkflowResumeInput,
+  ServerOrchestrationWorkflowResumeOutput,
+  ServerOrchestrationWorkflowRetryInput,
+  ServerOrchestrationWorkflowRetryOutput,
+  ServerOrchestrationWorkflowCancelInput,
+  ServerOrchestrationWorkflowCancelOutput,
+  ServerOrchestrationTeamGetInput,
+  ServerOrchestrationTeamGetOutput,
 } from "./types.js"
 import { ClientError } from "./client-error.js"
 
@@ -2210,6 +2240,186 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+    },
+    "server.orchestration": {
+      task: {
+        list: (input: ServerOrchestrationTaskListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ServerOrchestrationTaskListOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/task`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        get: (input: ServerOrchestrationTaskGetInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationTaskGetOutput>(
+            {
+              method: "GET",
+              path: `/api/task/${encodeURIComponent(input.taskID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        cancel: (input: ServerOrchestrationTaskCancelInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationTaskCancelOutput>(
+            {
+              method: "POST",
+              path: `/api/task/${encodeURIComponent(input.taskID)}/cancel`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
+      mailbox: {
+        list: (input: ServerOrchestrationMailboxListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ServerOrchestrationMailboxListOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/mailbox`,
+              query: { unread: input["unread"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        send: (input: ServerOrchestrationMailboxSendInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationMailboxSendOutput>(
+            {
+              method: "POST",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/mailbox`,
+              body: { text: input["text"], kind: input["kind"], replyTo: input["replyTo"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
+      workflow: {
+        definition: {
+          list: (input: ServerOrchestrationWorkflowDefinitionListInput, requestOptions?: RequestOptions) =>
+            request<{ readonly data: ServerOrchestrationWorkflowDefinitionListOutput }>(
+              {
+                method: "GET",
+                path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/definition`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 404],
+                empty: false,
+              },
+              requestOptions,
+            ).then((value) => value.data),
+        },
+        list: (input: ServerOrchestrationWorkflowListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ServerOrchestrationWorkflowListOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        start: (input: ServerOrchestrationWorkflowStartInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationWorkflowStartOutput>(
+            {
+              method: "POST",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow`,
+              body: { workflow: input["workflow"], input: input["input"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        interrupt: (input: ServerOrchestrationWorkflowInterruptInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ServerOrchestrationWorkflowInterruptOutput }>(
+            {
+              method: "POST",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/interrupt`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        get: (input: ServerOrchestrationWorkflowGetInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationWorkflowGetOutput>(
+            {
+              method: "GET",
+              path: `/api/workflow/${encodeURIComponent(input.runID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        pause: (input: ServerOrchestrationWorkflowPauseInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationWorkflowPauseOutput>(
+            {
+              method: "POST",
+              path: `/api/workflow/${encodeURIComponent(input.runID)}/pause`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        resume: (input: ServerOrchestrationWorkflowResumeInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationWorkflowResumeOutput>(
+            {
+              method: "POST",
+              path: `/api/workflow/${encodeURIComponent(input.runID)}/resume`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        retry: (input: ServerOrchestrationWorkflowRetryInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationWorkflowRetryOutput>(
+            {
+              method: "POST",
+              path: `/api/workflow/${encodeURIComponent(input.runID)}/retry`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        cancel: (input: ServerOrchestrationWorkflowCancelInput, requestOptions?: RequestOptions) =>
+          request<ServerOrchestrationWorkflowCancelOutput>(
+            {
+              method: "POST",
+              path: `/api/workflow/${encodeURIComponent(input.runID)}/cancel`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
+      team: {
+        get: (input: ServerOrchestrationTeamGetInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ServerOrchestrationTeamGetOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/team`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 500],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+      },
     },
   }
 }

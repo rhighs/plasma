@@ -13,7 +13,7 @@ import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { Location } from "../../location.js"
 import { Session } from "../../session.js"
-import { SubagentJob } from "../../session/subagent-job.js"
+import { TaskRunner } from "../../task/runner.js"
 import { ShellSelect } from "../../shell/select.js"
 import { FSUtil } from "@supercode/util/fs-util"
 import { ConfigMarkdown } from "../markdown.js"
@@ -36,7 +36,7 @@ export const Plugin = define({
     const shell = yield* ShellSelect.Service
     const sessions = yield* Session.Service
     const agents = yield* Agent.Service
-    const subagents = yield* SubagentJob.make
+    const runner = yield* TaskRunner.Service
     const load = Effect.fn("ConfigCommandPlugin.load")(function* () {
       return yield* Effect.forEach(yield* config.entries(), loadEntry).pipe(Effect.map((documents) => documents.flat()))
     })
@@ -98,27 +98,22 @@ export const Plugin = define({
                 if (subagent ?? commandAgent?.mode === "subagent") {
                   const parent = yield* sessions.get(input.sessionID)
                   const selected = yield* agents.select(agent ?? parent.agent)
-                  const child = yield* sessions.create({
-                    parentID: parent.id,
-                    title: command.description ?? name,
-                    agent: selected.id,
-                    model: model ?? selected.info?.model ?? parent.model,
-                  })
-                  yield* sessions.prompt({
-                    ...input.prompt,
-                    sessionID: child.id,
-                    text: ["You are a subagent spawned by another session.", text].join("\n"),
-                    resume: false,
-                  })
-                  const recovery = {
-                    kind: "subagent" as const,
-                    parentSessionID: parent.id,
-                    childSessionID: child.id,
-                    agent: selected.id,
-                    description: command.description ?? name,
-                  }
-                  yield* subagents.start(recovery)
-                  yield* subagents.background(recovery)
+                  const { text: _text, ...extra } = input.prompt
+                  const launched = yield* runner
+                    .launch({
+                      parentID: parent.id,
+                      title: command.description ?? name,
+                      prompt: text,
+                      agent: selected.id,
+                      anyAgent: true,
+                      ...(model ?? selected.info?.model ?? parent.model
+                        ? { model: model ?? selected.info?.model ?? parent.model }
+                        : {}),
+                      background: true,
+                      extra,
+                    })
+                    .pipe(Effect.mapError((error) => new Error(error.message)))
+                  yield* runner.background(launched)
                   return
                 }
                 if (agent !== undefined) {

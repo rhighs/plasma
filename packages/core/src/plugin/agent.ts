@@ -80,6 +80,23 @@ Rules:
 - If the conversation ends with an unanswered question to the user, preserve that exact question
 - If the conversation ends with an imperative statement or request to the user (e.g. "Now please run the command and paste the console output"), always include that exact request in the summary`
 
+const READ_ONLY_GIT = ["git status*", "git diff*", "git log*", "git show*", "git ls-files*", "git grep*"]
+
+const PROMPT_PLAN = `You are a planning specialist. You inspect a codebase and produce a precise, minimal implementation plan.
+
+- Read the code that matters before planning; cite concrete file paths.
+- Size the work honestly: a small change stays a single focused edit, with no exploration or fan-out.
+- Only list verification commands the repository actually supports (check package scripts, Makefiles, CI config).
+- Do not modify files or run commands that change state.
+- When asked for JSON, reply with only the JSON value.`
+
+const PROMPT_REVIEW = `You are a code reviewer. You inspect uncommitted changes (git diff, git status) and the code around them.
+
+- Report only problems that make the change wrong, unsafe or incomplete, each with the file and the evidence.
+- Do not report style preferences or speculative issues.
+- Do not modify files or run commands that change state.
+- When asked for JSON, reply with only the JSON value.`
+
 export const Plugin = define({
   id: "supercode.agent",
   effect: Effect.fn(function* (ctx) {
@@ -88,7 +105,10 @@ export const Plugin = define({
         item.name = Agent.Name.make("Build")
         item.description = "The default agent. Executes tools based on configured permissions."
         item.mode = "primary"
-        item.permissions.push({ action: "question", resource: "*", effect: "allow" })
+        item.permissions.push(
+          { action: "question", resource: "*", effect: "allow" },
+          { action: "team", resource: "*", effect: "ask" },
+        )
       })
 
       editor.update(Agent.ID.make("general"), (item) => {
@@ -99,6 +119,7 @@ export const Plugin = define({
         item.permissions.push(
           { action: "question", resource: "*", effect: "deny" },
           { action: "subagent", resource: "*", effect: "deny" },
+          { action: "team", resource: "*", effect: "deny" },
         )
       })
 
@@ -129,6 +150,46 @@ export const Plugin = define({
           ),
         )
       })
+
+      for (const [id, name, description, system] of [
+        [
+          "plan",
+          "Plan",
+          "Read-only planner. Inspects the repository and returns an implementation plan. Use before large or unclear changes.",
+          PROMPT_PLAN,
+        ],
+        [
+          "review",
+          "Review",
+          "Read-only reviewer. Inspects uncommitted changes and reports correctness problems with evidence.",
+          PROMPT_REVIEW,
+        ],
+      ] as const) {
+        editor.update(Agent.ID.make(id), (item) => {
+          const externalDirectories = item.permissions.filter(
+            (rule) => rule.action === "external_directory" && rule.effect === "allow",
+          )
+          item.name = Agent.Name.make(name)
+          item.description = description
+          item.system = system
+          item.mode = "subagent"
+          item.permissions.push(
+            ...Permission.merge(
+              [
+                { action: "*", resource: "*", effect: "deny" },
+                { action: "grep", resource: "*", effect: "allow" },
+                { action: "glob", resource: "*", effect: "allow" },
+                { action: "read", resource: "*", effect: "allow" },
+                { action: "read", resource: "*.env", effect: "ask" },
+                { action: "read", resource: "*.env.*", effect: "ask" },
+                { action: "read", resource: "*.env.example", effect: "allow" },
+                ...READ_ONLY_GIT.map((resource) => ({ action: "shell", resource, effect: "allow" as const })),
+              ],
+              [{ action: "external_directory", resource: "*", effect: "ask" }, ...externalDirectories],
+            ),
+          )
+        })
+      }
 
       editor.update(Agent.ID.make("compaction"), (item) => {
         item.name = Agent.Name.make("Compaction")

@@ -1,3 +1,7 @@
+import { Mailbox } from "@supercode/core/mailbox"
+import { Task } from "@supercode/core/task"
+import { TaskRunner } from "@supercode/core/task/runner"
+import { Team } from "@supercode/core/team"
 import { Agent } from "@supercode/core/agent"
 import { AISDK } from "@supercode/core/aisdk"
 import { Command } from "@supercode/core/command"
@@ -101,6 +105,10 @@ export const PluginTestLayer = AppNodeBuilder.build(
     WebSearch.node,
     Worktree.node,
     WorktreeStrategies.node,
+    Task.node,
+    TaskRunner.node,
+    Mailbox.node,
+    Team.node,
   ]),
   [
     Location.node.replace(tempLocationLayer),

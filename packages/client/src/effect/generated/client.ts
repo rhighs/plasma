@@ -263,6 +263,36 @@ import type {
   ConfigShellsOutput,
   ConfigUpdateInput,
   ConfigUpdateOutput,
+  ServerOrchestrationTaskListInput,
+  ServerOrchestrationTaskListOutput,
+  ServerOrchestrationTaskGetInput,
+  ServerOrchestrationTaskGetOutput,
+  ServerOrchestrationTaskCancelInput,
+  ServerOrchestrationTaskCancelOutput,
+  ServerOrchestrationMailboxListInput,
+  ServerOrchestrationMailboxListOutput,
+  ServerOrchestrationMailboxSendInput,
+  ServerOrchestrationMailboxSendOutput,
+  ServerOrchestrationWorkflowDefinitionListInput,
+  ServerOrchestrationWorkflowDefinitionListOutput,
+  ServerOrchestrationWorkflowListInput,
+  ServerOrchestrationWorkflowListOutput,
+  ServerOrchestrationWorkflowStartInput,
+  ServerOrchestrationWorkflowStartOutput,
+  ServerOrchestrationWorkflowInterruptInput,
+  ServerOrchestrationWorkflowInterruptOutput,
+  ServerOrchestrationWorkflowGetInput,
+  ServerOrchestrationWorkflowGetOutput,
+  ServerOrchestrationWorkflowPauseInput,
+  ServerOrchestrationWorkflowPauseOutput,
+  ServerOrchestrationWorkflowResumeInput,
+  ServerOrchestrationWorkflowResumeOutput,
+  ServerOrchestrationWorkflowRetryInput,
+  ServerOrchestrationWorkflowRetryOutput,
+  ServerOrchestrationWorkflowCancelInput,
+  ServerOrchestrationWorkflowCancelOutput,
+  ServerOrchestrationTeamGetInput,
+  ServerOrchestrationTeamGetOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -1545,6 +1575,141 @@ const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
   update: EndpointConfigUpdate(raw),
 })
 
+const EndpointServerOrchestrationTaskList =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationTaskListInput) =>
+    preserveEffect<ServerOrchestrationTaskListOutput>()(
+      raw["task.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointServerOrchestrationTaskGet =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationTaskGetInput) =>
+    preserveEffect<ServerOrchestrationTaskGetOutput>()(
+      raw["task.get"]({ params: { taskID: input["taskID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationTaskCancel =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationTaskCancelInput) =>
+    preserveEffect<ServerOrchestrationTaskCancelOutput>()(
+      raw["task.cancel"]({ params: { taskID: input["taskID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationMailboxList =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationMailboxListInput) =>
+    preserveEffect<ServerOrchestrationMailboxListOutput>()(
+      raw["mailbox.list"]({ params: { sessionID: input["sessionID"] }, query: { unread: input["unread"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointServerOrchestrationMailboxSend =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationMailboxSendInput) =>
+    preserveEffect<ServerOrchestrationMailboxSendOutput>()(
+      raw["mailbox.send"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { text: input["text"], kind: input["kind"], replyTo: input["replyTo"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationWorkflowDefinitionList =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowDefinitionListInput) =>
+    preserveEffect<ServerOrchestrationWorkflowDefinitionListOutput>()(
+      raw["workflow.definition.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointServerOrchestrationWorkflowList =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowListInput) =>
+    preserveEffect<ServerOrchestrationWorkflowListOutput>()(
+      raw["workflow.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointServerOrchestrationWorkflowStart =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowStartInput) =>
+    preserveEffect<ServerOrchestrationWorkflowStartOutput>()(
+      raw["workflow.start"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { workflow: input["workflow"], input: input["input"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationWorkflowInterrupt =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowInterruptInput) =>
+    preserveEffect<ServerOrchestrationWorkflowInterruptOutput>()(
+      raw["workflow.interrupt"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointServerOrchestrationWorkflowGet =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowGetInput) =>
+    preserveEffect<ServerOrchestrationWorkflowGetOutput>()(
+      raw["workflow.get"]({ params: { runID: input["runID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationWorkflowPause =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowPauseInput) =>
+    preserveEffect<ServerOrchestrationWorkflowPauseOutput>()(
+      raw["workflow.pause"]({ params: { runID: input["runID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationWorkflowResume =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowResumeInput) =>
+    preserveEffect<ServerOrchestrationWorkflowResumeOutput>()(
+      raw["workflow.resume"]({ params: { runID: input["runID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationWorkflowRetry =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowRetryInput) =>
+    preserveEffect<ServerOrchestrationWorkflowRetryOutput>()(
+      raw["workflow.retry"]({ params: { runID: input["runID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationWorkflowCancel =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationWorkflowCancelInput) =>
+    preserveEffect<ServerOrchestrationWorkflowCancelOutput>()(
+      raw["workflow.cancel"]({ params: { runID: input["runID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerOrchestrationTeamGet =
+  (raw: RawClient["server.orchestration"]) => (input: ServerOrchestrationTeamGetInput) =>
+    preserveEffect<ServerOrchestrationTeamGetOutput>()(
+      raw["team.get"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const adaptGroupServerOrchestration = (raw: RawClient["server.orchestration"]) => ({
+  task: {
+    list: EndpointServerOrchestrationTaskList(raw),
+    get: EndpointServerOrchestrationTaskGet(raw),
+    cancel: EndpointServerOrchestrationTaskCancel(raw),
+  },
+  mailbox: { list: EndpointServerOrchestrationMailboxList(raw), send: EndpointServerOrchestrationMailboxSend(raw) },
+  workflow: {
+    definition: { list: EndpointServerOrchestrationWorkflowDefinitionList(raw) },
+    list: EndpointServerOrchestrationWorkflowList(raw),
+    start: EndpointServerOrchestrationWorkflowStart(raw),
+    interrupt: EndpointServerOrchestrationWorkflowInterrupt(raw),
+    get: EndpointServerOrchestrationWorkflowGet(raw),
+    pause: EndpointServerOrchestrationWorkflowPause(raw),
+    resume: EndpointServerOrchestrationWorkflowResume(raw),
+    retry: EndpointServerOrchestrationWorkflowRetry(raw),
+    cancel: EndpointServerOrchestrationWorkflowCancel(raw),
+  },
+  team: { get: EndpointServerOrchestrationTeamGet(raw) },
+})
+
 const adaptClient = (raw: RawClient) => ({
   server: adaptGroupServer(raw["server.server"]),
   location: adaptGroupLocation(raw["server.location"]),
@@ -1576,6 +1741,7 @@ const adaptClient = (raw: RawClient) => ({
   migration: adaptGroupMigration(raw["server.migration"]),
   websearch: adaptGroupWebsearch(raw["server.websearch"]),
   config: adaptGroupConfig(raw["server.config"]),
+  "server.orchestration": adaptGroupServerOrchestration(raw["server.orchestration"]),
 })
 
 export const make = (options?: { readonly baseUrl?: URL | string }) =>

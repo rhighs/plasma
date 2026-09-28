@@ -1,0 +1,85 @@
+export * as WorkflowStore from "./store.js"
+
+import type { Workflow } from "@supercode/schema/workflow"
+import { and, eq, inArray } from "drizzle-orm"
+import { Effect } from "effect"
+import type { Database } from "../database/database.js"
+import { WorkflowRunTable, WorkflowStepTable } from "./sql.js"
+
+type RunRow = typeof WorkflowRunTable.$inferSelect
+type StepRow = typeof WorkflowStepTable.$inferSelect
+
+export function run(row: RunRow): Workflow.Run {
+  return {
+    id: row.id,
+    sessionID: row.session_id,
+    workflow: row.workflow,
+    source: row.source,
+    ...(row.input !== null ? { input: row.input } : {}),
+    status: row.status,
+    ...(row.current_step ? { currentStep: row.current_step } : {}),
+    ...(row.reason ? { reason: row.reason } : {}),
+    ...(row.result !== null && row.result !== undefined ? { result: row.result } : {}),
+    ...(row.error ? { error: row.error } : {}),
+    time: {
+      created: row.time_created,
+      updated: row.time_updated,
+      ...(row.time_completed !== null ? { completed: row.time_completed } : {}),
+    },
+  }
+}
+
+export function step(row: StepRow): Workflow.Step {
+  return {
+    runID: row.run_id,
+    id: row.id,
+    ...(row.parent_id ? { parentID: row.parent_id } : {}),
+    kind: row.kind,
+    title: row.title,
+    state: row.state,
+    attempt: row.attempt,
+    ...(row.input !== null && row.input !== undefined ? { input: row.input } : {}),
+    ...(row.result !== null && row.result !== undefined ? { result: row.result } : {}),
+    ...(row.error ? { error: row.error } : {}),
+    ...(row.task_id ? { taskID: row.task_id } : {}),
+    time: {
+      created: row.time_created,
+      updated: row.time_updated,
+      ...(row.time_started !== null ? { started: row.time_started } : {}),
+      ...(row.time_completed !== null ? { completed: row.time_completed } : {}),
+    },
+  }
+}
+
+/**
+ * Stops every run the previous process left in flight: runs pause with a reason and in-flight steps become
+ * interrupted, so resuming replays completed steps and runs the interrupted ones again.
+ */
+export const interruptAll = (db: Database.Interface["db"]) =>
+  Effect.gen(function* () {
+    const now = Date.now()
+    yield* db
+      .update(WorkflowStepTable)
+      .set({ state: "interrupted", time_updated: now })
+      .where(
+        and(
+          inArray(WorkflowStepTable.state, ["running", "waiting"]),
+          inArray(
+            WorkflowStepTable.run_id,
+            db
+              .select({ id: WorkflowRunTable.id })
+              .from(WorkflowRunTable)
+              .where(inArray(WorkflowRunTable.status, ["queued", "running", "waiting"])),
+          ),
+        ),
+      )
+      .run()
+    yield* db
+      .update(WorkflowRunTable)
+      .set({ status: "paused", reason: "The server restarted while the workflow ran", time_updated: now })
+      .where(inArray(WorkflowRunTable.status, ["queued", "running", "waiting"]))
+      .run()
+  }).pipe(Effect.orDie)
+
+export const byID = (db: Database.Interface["db"], id: Workflow.RunID) =>
+  db.select().from(WorkflowRunTable).where(eq(WorkflowRunTable.id, id)).get().pipe(Effect.orDie)

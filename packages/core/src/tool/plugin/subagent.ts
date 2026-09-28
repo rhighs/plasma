@@ -3,22 +3,19 @@ export * as SubagentTool from "./subagent.js"
 import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
 import type { SessionHooks } from "@supercode/plugin/effect/session"
-import { ConfigModel } from "@supercode/schema/config/model"
 import { Effect, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
-import { Config } from "../../config.js"
-import { Job } from "../../job.js"
-import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
-import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentJob } from "../../session/subagent-job.js"
+import { TaskRunner } from "../../task/runner.js"
 
 export const name = "subagent"
 
-const backgroundResult = (sessionID: SessionSchema.ID) => ({
+const backgroundResult = (sessionID: SessionSchema.ID, taskID: string) => ({
   sessionID,
+  taskID,
   status: "running" as const,
   output: [
     `The subagent is working in the background (sessionID: ${sessionID}). You will be notified automatically when it finishes.`,
@@ -50,6 +47,7 @@ export const Input = Schema.Struct({
 
 export const Output = Schema.Struct({
   sessionID: SessionSchema.ID,
+  taskID: Schema.String,
   status: Schema.Literals(["completed", "running"]),
   output: Schema.String,
 })
@@ -82,62 +80,8 @@ export const Plugin = {
   id: "supercode.tool.subagent",
   effect: Effect.fn("SubagentTool.Plugin")(function* (ctx: Context) {
     const sessions = yield* Session.Service
-    const jobs = yield* Job.Service
     const agents = yield* Agent.Service
-    const config = yield* Config.Service
-    const permission = yield* Permission.Service
-    const models = yield* Model.Service
-    const subagents = yield* SubagentJob.make
-    yield* subagents.observe
-
-    const tiers = Effect.map(config.entries(), (entries) =>
-      ConfigModel.Tier.literals.flatMap((tier) => {
-        const selection = entries
-          .flatMap((entry) => (entry.type === "document" ? [entry.info.model_tiers?.[tier]] : []))
-          .findLast((selection) => selection !== undefined)
-        return selection === undefined ? [] : [{ tier, selection }]
-      }),
-    )
-
-    const tierModel = Effect.fn("SubagentTool.tierModel")(function* (tier: ConfigModel.Tier) {
-      const configured = (yield* tiers).find((item) => item.tier === tier)
-      if (configured === undefined)
-        return yield* new ToolFailure({
-          message: `Model tier "${tier}" is not configured. Set model_tiers.${tier} in the config, or omit the model to use the agent's model.`,
-        })
-      return Model.Ref.make({
-        id: configured.selection.model,
-        providerID: configured.selection.providerID,
-        ...(configured.selection.variant === undefined ? {} : { variant: configured.selection.variant }),
-      })
-    })
-
-    const resolveModel = Effect.fn("SubagentTool.resolveModel")(function* (input: string) {
-      const ref = Schema.is(ConfigModel.Tier)(input)
-        ? yield* tierModel(input)
-        : yield* Effect.try({
-            try: () => Model.Ref.parse(input),
-            catch: () =>
-              new ToolFailure({
-                message: `Invalid model "${input}". Use a model tier (fast, standard, strong), "providerID/modelID", or "providerID/modelID#variant".`,
-              }),
-          })
-      const model = (yield* models.available()).find(
-        (model) => model.providerID === ref.providerID && model.id === ref.id,
-      )
-      if (model === undefined)
-        return yield* new ToolFailure({
-          message: `Model "${ref.providerID}/${ref.id}" is not available. Use the models tool to see what is available.`,
-        })
-      if (ref.variant !== undefined && !model.variants.some((variant) => variant.id === ref.variant))
-        return yield* new ToolFailure({
-          message:
-            model.variants.length === 0
-              ? `Model "${ref.providerID}/${ref.id}" has no variants. Omit the variant.`
-              : `Variant "${ref.variant}" is not available for "${ref.providerID}/${ref.id}". Available: ${model.variants.map((variant) => variant.id).join(", ")}.`,
-        })
-      return ref
-    })
+    const runner = yield* TaskRunner.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -149,166 +93,47 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              const parent = yield* sessions
-                .get(context.sessionID)
-                .pipe(
-                  Effect.mapError(
-                    (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
-                  ),
-                )
-              let current = parent
-              let depth = 0
-              while (current.parentID) {
-                depth++
-                current = yield* sessions
-                  .get(current.parentID)
-                  .pipe(
-                    Effect.mapError(
-                      (error) => new ToolFailure({ message: `Parent session not found: ${current.parentID}`, error }),
-                    ),
-                  )
-              }
-              const limit = Config.latest(yield* config.entries(), "experimental")?.subagent_depth ?? 1
-              if (depth >= limit)
-                return yield* new ToolFailure({
-                  message: `Subagent depth limit reached (${limit}). Increase "experimental.subagent_depth" to allow nested subagents.`,
-                })
-              const agent = yield* agents.resolve(input.agent)
-              if (agent === undefined) return yield* new ToolFailure({ message: `Unknown agent: ${input.agent}` })
-              if (agent.mode === "primary")
-                return yield* new ToolFailure({ message: `Agent ${input.agent} cannot run as a subagent` })
-              yield* permission
-                .assert({
-                  action: name,
-                  resources: [agent.id],
-                  save: [agent.id],
-                  sessionID: context.sessionID,
-                  agent: context.agent,
-                  source: {
-                    type: "tool",
-                    messageID: context.messageID,
-                    id: context.id,
-                  },
-                })
-                .pipe(Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })))
-
-              const existing =
-                input.sessionID === undefined
-                  ? undefined
-                  : yield* sessions
-                      .get(input.sessionID)
-                      .pipe(
-                        Effect.mapError(
-                          (error) =>
-                            new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
-                        ),
-                      )
-              if (existing !== undefined && existing.parentID !== context.sessionID)
-                return yield* new ToolFailure({
-                  message: `Session ${existing.id} is not a child of the current session`,
-                })
-              const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
-              // Continuing with a different agent switches the child, mirroring create semantics
-              // where an explicit model wins over the agent's configured model, which wins over the inherited one.
-              if (existing !== undefined) {
-                const switched = existing.agent !== agent.id
-                const model = override ?? (switched ? agent.model : undefined)
-                yield* Effect.all([
-                  switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
-                  model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
-                ]).pipe(
-                  Effect.mapError(
-                    (error) => new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
-                  ),
-                )
-              }
-
-              const model = override ?? agent.model ?? parent.model
-              const child =
-                existing ??
-                (yield* sessions
-                  .create({
-                    parentID: context.sessionID,
-                    title: input.description,
-                    agent: Agent.ID.make(input.agent),
-                    model,
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
-                    ),
-                  ))
-
               const background = input.background === true
-              yield* context.progress({ sessionID: child.id, status: "running" })
-
-              const recovery = {
-                kind: "subagent" as const,
-                parentSessionID: context.sessionID,
-                childSessionID: child.id,
-                agent: agent.name,
-                description: input.description,
-              }
-              // Standard prompt admission outside the job: Job.start joining a running child skips
-              // its run effect, and the default wake starts an idle child or steers a running one.
-              yield* subagents.start(
-                recovery,
-                sessions
-                  .prompt({
-                    sessionID: child.id,
-                    text:
-                      existing === undefined
-                        ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
-                        : input.prompt,
-                    ...(background && existing === undefined ? { resume: false } : {}),
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
-                    ),
-                  ),
-              )
-
-              if (background) {
-                yield* subagents.background(recovery)
-                return backgroundResult(child.id)
-              }
-
-              const result = yield* jobs.block({ id: child.id, sessionID: context.sessionID }).pipe(
-                Effect.onInterrupt(() =>
-                  Effect.all([sessions.interrupt(child.id), jobs.cancel(child.id)], {
-                    discard: true,
-                  }),
-                ),
-              )
-              if (result?.type === "backgrounded") {
-                yield* subagents.notify(recovery, result.info.started_at)
-                return backgroundResult(child.id)
-              }
+              const launched = yield* runner.launch({
+                parentID: context.sessionID,
+                title: input.description,
+                prompt: input.prompt,
+                agent: input.agent,
+                ...(input.model === undefined ? {} : { model: input.model }),
+                ...(input.sessionID === undefined ? {} : { sessionID: input.sessionID }),
+                background,
+                source: { agent: context.agent, messageID: context.messageID, id: context.id },
+              })
+              yield* context.progress({ sessionID: launched.sessionID, status: "running" })
+              const result = background
+                ? yield* runner.background(launched)
+                : yield* runner.block(launched, context.sessionID)
+              if (result.status === "running") return backgroundResult(result.sessionID, result.task.id)
               // Failure surfaces keep the sessionID visible so the model can continue the child.
-              if (result?.info.status === "error")
+              if (result.status === "failed")
                 return yield* new ToolFailure({
-                  message: `Subagent failed (sessionID: ${child.id}): ${result.info.error ?? "unknown error"}`,
+                  message: `Subagent failed (sessionID: ${result.sessionID}, taskID: ${result.task.id}): ${result.output || "unknown error"}`,
                 })
-              if (result?.info.status === "cancelled")
-                return yield* new ToolFailure({ message: `Subagent cancelled (sessionID: ${child.id})` })
-              if (result?.info.status === "timed_out")
+              if (result.status === "cancelled")
+                return yield* new ToolFailure({ message: `Subagent cancelled (sessionID: ${result.sessionID})` })
+              if (result.status === "timed_out")
                 return yield* new ToolFailure({
-                  message: `Subagent timed out (sessionID: ${child.id}): ${result.info.error ?? "time limit exceeded"}. The subagent was interrupted; pass its sessionID to continue it.`,
+                  message: `Subagent timed out (sessionID: ${result.sessionID}): ${result.output}. The subagent was interrupted; pass its sessionID to continue it.`,
                 })
               return {
-                sessionID: child.id,
+                sessionID: result.sessionID,
+                taskID: result.task.id,
                 status: "completed" as const,
-                output: result?.info.output ?? SubagentCompletion.NO_TEXT,
+                output: result.output,
               }
             }).pipe(
               Effect.map((output) => ({
                 output,
                 content:
                   output.status === "completed"
-                    ? `<subagent sessionID="${output.sessionID}" state="completed">\n${output.output}\n</subagent>`
+                    ? `<subagent sessionID="${output.sessionID}" taskID="${output.taskID}" state="completed">\n${output.output}\n</subagent>`
                     : output.output,
-                metadata: { sessionID: output.sessionID, status: output.status },
+                metadata: { sessionID: output.sessionID, taskID: output.taskID, status: output.status },
               })),
             ),
         }),
@@ -334,7 +159,7 @@ export const Plugin = {
                 )
               if (child.parentID !== context.sessionID)
                 return yield* new ToolFailure({ message: `Session ${child.id} is not a child of the current session` })
-              return { sessionID: child.id, state: yield* subagents.cancel(child.id) }
+              return { sessionID: child.id, state: yield* runner.cancel(child.id) }
             }).pipe(
               Effect.map((output) => ({
                 output,
@@ -372,7 +197,7 @@ export const Plugin = {
           )
           .toSorted((a, b) => a.id.localeCompare(b.id))
         if (available.length === 0) return
-        const configured = yield* tiers
+        const configured = yield* runner.tiers
         tool.description = [
           tool.description,
           "",

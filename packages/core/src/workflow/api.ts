@@ -1,0 +1,92 @@
+import type { Workflow } from "@supercode/schema/workflow"
+
+export interface TaskOptions {
+  /** Stable step ID. Defaults to one derived from the task's position in the script. */
+  readonly id?: string
+  readonly title: string
+  readonly prompt: string
+  /** Defaults to `general`. */
+  readonly agent?: string
+  /** A model tier (`fast`, `standard`, `strong`), `providerID/modelID` or `providerID/modelID#variant`. */
+  readonly model?: string
+  /** Asks for a JSON reply and parses it into `data`. */
+  readonly json?: boolean
+  /** Continues the Session of an earlier task instead of starting a fresh one. */
+  readonly continue?: TaskResult | string
+  /** Runs the task in its own git worktree. Concurrent writing tasks get one automatically. */
+  readonly isolation?: "worktree"
+  readonly timeout?: number
+  /** Return a failed result instead of throwing. */
+  readonly optional?: boolean
+}
+
+export interface TaskResult {
+  readonly id: string
+  readonly sessionID: string
+  readonly status: "completed" | "failed" | "cancelled" | "timed_out"
+  readonly text: string
+  readonly data?: unknown
+  readonly error?: string
+}
+
+export interface ShellResult {
+  readonly ok: boolean
+  readonly code: number
+  readonly output: string
+}
+
+export interface Check extends ShellResult {
+  readonly command: string
+}
+
+export interface VerifyResult {
+  readonly ok: boolean
+  readonly checks: readonly Check[]
+}
+
+export interface Context {
+  /** Text the run started with, such as `/workflow ultra fix the login bug`. */
+  readonly input: string
+  readonly run: { readonly id: string; readonly sessionID: string; readonly workflow: string }
+  /** The owner Session's goal, when one is active. */
+  readonly goal?: { readonly text: string; readonly criteria: readonly string[] }
+  /** Configured verification commands (`workflow.verify`). */
+  readonly verifyCommands: readonly string[]
+  task(options: TaskOptions): Promise<TaskResult>
+  /** Runs independent branches concurrently, bounded by `workflow.max_parallel`. */
+  parallel<T>(branches: ReadonlyArray<() => Promise<T>>): Promise<T[]>
+  shell(command: string, options?: { readonly id?: string; readonly title?: string; readonly timeout?: number }): Promise<ShellResult>
+  /**
+   * Runs verification commands. Commands a model proposed pass the owner Session's shell permission rules, so the
+   * user may be asked first. Never throws on a failing check.
+   */
+  verify(options: {
+    readonly id?: string
+    readonly commands: readonly string[]
+    readonly proposed?: boolean
+    readonly timeout?: number
+  }): Promise<VerifyResult>
+  /** Asks the user. Resolves true when approved. */
+  approve(options: { readonly id?: string; readonly title: string; readonly message: string }): Promise<boolean>
+  /** Records evidence against an acceptance criterion of the owner Session's goal. */
+  criterion(options: { readonly text: string; readonly status: "met" | "unmet"; readonly evidence: string }): Promise<void>
+  /** Sends a durable message to a Session; `owner` is the Session that started the run. */
+  message(to: string, text: string): Promise<void>
+  /** Runs `fn` once and replays its JSON result on resume. */
+  step<T>(id: string, fn: () => Promise<T>): Promise<T>
+  phase(title: string): void
+  log(text: string): void
+  fail(reason: string): never
+}
+
+export interface Script {
+  readonly name?: string
+  readonly description?: string
+  readonly run: (ctx: Context) => Promise<unknown>
+}
+
+export interface Loaded extends Script {
+  readonly name: string
+  readonly source: Workflow.Source
+  readonly path?: string
+}

@@ -20,6 +20,10 @@ import { Instance } from "@supercode/core/instance/service"
 import { SessionTransfer } from "@supercode/core/session/transfer"
 import { ShellSelect } from "@supercode/core/shell/select"
 import { Job } from "@supercode/core/job"
+import { Mailbox } from "@supercode/core/mailbox"
+import { Task } from "@supercode/core/task"
+import { Team } from "@supercode/core/team"
+import { Workflow } from "@supercode/core/workflow"
 import { Mcp } from "@supercode/core/mcp/index"
 import { Global } from "@supercode/util/global"
 import { InstructionDiscovery } from "@supercode/core/instruction-discovery"
@@ -72,6 +76,10 @@ const applicationServiceNodes = [
   LocationActivity.node,
   SessionRestart.node,
   Workspace.node,
+  Task.node,
+  Mailbox.node,
+  Team.node,
+  Workflow.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 

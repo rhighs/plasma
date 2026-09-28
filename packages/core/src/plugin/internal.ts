@@ -49,6 +49,9 @@ import { Image } from "../image.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Integration } from "../integration.js"
 import { Job } from "../job.js"
+import { Mailbox } from "../mailbox.js"
+import { Task } from "../task.js"
+import { TaskRunner } from "../task/runner.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
 import { ModelsDev } from "../models-dev.js"
@@ -79,6 +82,8 @@ import { ReadTool } from "../tool/plugin/read.js"
 import { ShellTool } from "../tool/plugin/shell.js"
 import { SkillTool } from "../tool/plugin/skill.js"
 import { SubagentTool } from "../tool/plugin/subagent.js"
+import { OrchestrationTools } from "../tool/plugin/orchestration.js"
+import { Team } from "../team.js"
 import { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
 import { WebFetchTool } from "../tool/plugin/webfetch.js"
@@ -125,6 +130,10 @@ const services = [
   InstructionDiscovery.Service,
   Integration.Service,
   Job.Service,
+  Mailbox.Service,
+  Task.Service,
+  TaskRunner.Service,
+  Team.Service,
   KV.Service,
   LLMClient.Service,
   Location.Service,
@@ -177,6 +186,10 @@ export const requirements = LayerNode.group([
   InstructionDiscovery.node,
   Integration.node,
   Job.node,
+  Mailbox.node,
+  Task.node,
+  TaskRunner.node,
+  Team.node,
   KV.node,
   llmClient,
   Location.node,
@@ -238,6 +251,7 @@ const pre = [
   ShellTool.Plugin,
   SkillTool.Plugin,
   SubagentTool.Plugin,
+  OrchestrationTools.Plugin,
   WebFetchTool.Plugin,
   WebSearchTool.Plugin,
   WriteTool.Plugin,

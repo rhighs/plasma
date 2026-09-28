@@ -3,6 +3,7 @@ export * as SubagentCompletion from "./subagent-completion.js"
 import { Effect } from "effect"
 import type { Job } from "../job.js"
 import type { Session } from "../session.js"
+import type { Task } from "../task.js"
 import type { SessionMessage } from "./message.js"
 import { SessionBackgroundNotice } from "./background-notice.js"
 
@@ -24,6 +25,7 @@ export function text(message: SessionMessage.Info | undefined) {
 export const deliver = Effect.fnUntraced(function* (
   sessions: Pick<Session.Interface, "synthetic" | "get" | "active">,
   jobs: Pick<Job.Interface, "completeBackground">,
+  tasks: Pick<Task.Interface, "settle">,
   input: Pick<Job.Info, "status" | "output" | "error" | "notificationID"> & {
     recovery: Extract<Job.Recovery, { kind: "subagent" }>
     resume?: boolean
@@ -31,6 +33,11 @@ export const deliver = Effect.fnUntraced(function* (
 ) {
   if (input.status === "running") return
   const recovery = input.recovery
+  const task = yield* tasks.settle(recovery.childSessionID, {
+    status: input.status,
+    ...(input.output !== undefined ? { output: input.output } : {}),
+    ...(input.error !== undefined ? { error: input.error } : {}),
+  })
   const text =
     input.status === "completed"
       ? (input.output ?? NO_TEXT)
@@ -47,8 +54,14 @@ export const deliver = Effect.fnUntraced(function* (
         sessionID: recovery.parentSessionID,
         ...(resume ? {} : { resume: false }),
         description: recovery.description,
-        text: `<subagent sessionID="${recovery.childSessionID}" state="${input.status}" description="${recovery.description}">\n${text}\n</subagent>`,
-        metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },
+        text: `<subagent sessionID="${recovery.childSessionID}"${task ? ` taskID="${task.id}"` : ""} state="${input.status}" description="${recovery.description}">\n${text}\n</subagent>`,
+        metadata: {
+          source: "subagent",
+          childID: recovery.childSessionID,
+          agent: recovery.agent,
+          state: input.status,
+          ...(task ? { taskID: task.id } : {}),
+        },
       })
       // A deleted parent has nobody left to notify; the durable marker must still be released.
       .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))

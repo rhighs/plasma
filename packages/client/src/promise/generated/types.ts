@@ -373,6 +373,53 @@ export type FormWhen1 = { key: string; op: "eq" | "neq"; value: string | number 
 
 export type FormValue1 = string | number | boolean | Array<string>
 
+export type TaskWorktree = { directory: string; branch?: string; base?: string; kept?: boolean }
+
+export type TaskWorkflowRef = { runID: string; stepID: string }
+
+export type MailboxInfo = {
+  id: string
+  from: string
+  to: string
+  kind: "message" | "request" | "result" | "event"
+  text: string
+  payload?: any
+  replyTo?: string
+  taskID?: string
+  time: { created: number; read?: number }
+}
+
+export type WorkflowRun = {
+  id: string
+  sessionID: string
+  workflow: string
+  source: "builtin" | "project" | "global"
+  input?: string
+  status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
+  currentStep?: string
+  reason?: string
+  result?: any
+  error?: string
+  time: { created: number; updated: number; completed?: number }
+}
+
+export type WorkflowStep = {
+  runID: string
+  id: string
+  parentID?: string
+  kind: "task" | "shell" | "verify" | "approve" | "phase" | "log" | "criterion" | "message" | "step"
+  title: string
+  state: "pending" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "interrupted"
+  attempt: number
+  input?: any
+  result?: any
+  error?: string
+  taskID?: string
+  time: { created: number; updated: number; started?: number; completed?: number }
+}
+
+export type TeamMember = { name: string; sessionID: string; agent: string }
+
 export type SessionStatus =
   | { type: "idle" }
   | {
@@ -439,7 +486,70 @@ export type McpProtocol = "legacy" | "auto" | "2026-07-28"
 
 export type ConfigWorktree = { directory: string }
 
+export type ConfigHooksHandler = { command: string; matcher?: string; timeout?: number }
+
+export type ConfigGoal = { auto_continue?: boolean; auto_complete?: boolean }
+
+export type ConfigWorkflow = { verify?: Array<string>; max_parallel?: number; max_tasks?: number }
+
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
+
+export type MailboxInfo1 = {
+  id: string
+  from: string
+  to: string
+  kind: "message" | "request" | "result" | "event"
+  text: string
+  payload: JsonValue
+  replyTo?: string
+  taskID?: string
+  time: { created: number | "Infinity" | "-Infinity" | "NaN"; read?: number | "Infinity" | "-Infinity" | "NaN" }
+}
+
+export type WorkflowDefinition = {
+  name: string
+  description?: string
+  source: "builtin" | "project" | "global"
+  path?: string
+}
+
+export type WorkflowRun1 = {
+  id: string
+  sessionID: string
+  workflow: string
+  source: "builtin" | "project" | "global"
+  input?: string
+  status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
+  currentStep?: string
+  reason?: string
+  result: JsonValue
+  error?: string
+  time: {
+    created: number | "Infinity" | "-Infinity" | "NaN"
+    updated: number | "Infinity" | "-Infinity" | "NaN"
+    completed?: number | "Infinity" | "-Infinity" | "NaN"
+  }
+}
+
+export type WorkflowStep1 = {
+  runID: string
+  id: string
+  parentID?: string
+  kind: "task" | "shell" | "verify" | "approve" | "phase" | "log" | "criterion" | "message" | "step"
+  title: string
+  state: "pending" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "interrupted"
+  attempt: number | "Infinity" | "-Infinity" | "NaN"
+  input: JsonValue
+  result: JsonValue
+  error?: string
+  taskID?: string
+  time: {
+    created: number | "Infinity" | "-Infinity" | "NaN"
+    updated: number | "Infinity" | "-Infinity" | "NaN"
+    started?: number | "Infinity" | "-Infinity" | "NaN"
+    completed?: number | "Infinity" | "-Infinity" | "NaN"
+  }
+}
 
 export type SessionMessageLocationSwitched = {
   id: string
@@ -1127,6 +1237,15 @@ export type WebsearchUpdated = {
   data: {}
 }
 
+export type MailboxRead = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "mailbox.read"
+  location?: LocationRef
+  data: { id: string; to: string; read: number }
+}
+
 export type SessionIdle = {
   id: string
   created: number
@@ -1682,6 +1801,88 @@ export type FormMultiselectField1 = {
 
 export type FormAnswer1 = { [x: string]: FormValue1 }
 
+export type TaskInfo = {
+  id: string
+  title: string
+  description?: string
+  parentID: string
+  sessionID?: string
+  owner?: string
+  status: "pending" | "blocked" | "ready" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "timed_out"
+  dependencies: Array<string>
+  agent?: string
+  model?: string
+  background: boolean
+  isolation?: "worktree"
+  worktree?: TaskWorktree
+  workflow?: TaskWorkflowRef
+  teamID?: string
+  result?: string
+  error?: string
+  time: { created: number; updated: number; started?: number; completed?: number }
+}
+
+export type TaskInfo1 = {
+  id: string
+  title: string
+  description?: string
+  parentID: string
+  sessionID?: string
+  owner?: string
+  status: "pending" | "blocked" | "ready" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "timed_out"
+  dependencies: Array<string>
+  agent?: string
+  model?: string
+  background: boolean
+  isolation?: "worktree"
+  worktree?: TaskWorktree
+  workflow?: TaskWorkflowRef
+  teamID?: string
+  result?: string
+  error?: string
+  time: {
+    created: number | "Infinity" | "-Infinity" | "NaN"
+    updated: number | "Infinity" | "-Infinity" | "NaN"
+    started?: number | "Infinity" | "-Infinity" | "NaN"
+    completed?: number | "Infinity" | "-Infinity" | "NaN"
+  }
+}
+
+export type MailboxSent = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "mailbox.sent"
+  location?: LocationRef
+  data: { message: MailboxInfo }
+}
+
+export type WorkflowRunUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "workflow.run.updated"
+  location?: LocationRef
+  data: { run: WorkflowRun }
+}
+
+export type WorkflowStepUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "workflow.step.updated"
+  location?: LocationRef
+  data: { step: WorkflowStep }
+}
+
+export type TeamInfo = {
+  id: string
+  name: string
+  leadSessionID: string
+  members: Array<TeamMember>
+  time: { created: number; updated: number }
+}
+
 export type SessionStatusUpdated = {
   id: string
   created: number
@@ -1696,6 +1897,25 @@ export type ReferenceSource = ReferenceLocalSource | ReferenceGitSource
 export type WorktreeList = Array<WorktreeDirectory>
 
 export type VcsInfo = { provider?: string; branch: VcsBranch }
+
+export type ConfigHooks = {
+  WorkflowStart: Array<ConfigHooksHandler>
+  WorkflowStop: Array<ConfigHooksHandler>
+  TaskCreated: Array<ConfigHooksHandler>
+  TaskStarted: Array<ConfigHooksHandler>
+  TaskCompleted: Array<ConfigHooksHandler>
+  TaskFailed: Array<ConfigHooksHandler>
+  BeforeTool: Array<ConfigHooksHandler>
+  AfterTool: Array<ConfigHooksHandler>
+  ToolFailed: Array<ConfigHooksHandler>
+  BeforeModel: Array<ConfigHooksHandler>
+  AfterModel: Array<ConfigHooksHandler>
+  BeforeCompact: Array<ConfigHooksHandler>
+  AfterCompact: Array<ConfigHooksHandler>
+  AgentIdle: Array<ConfigHooksHandler>
+}
+
+export type WorkflowDetail = { run: WorkflowRun1; steps: Array<WorkflowStep1> }
 
 export type SessionInboxMove = {
   id: string
@@ -1931,6 +2151,24 @@ export type FormReplied = {
   data: { id: string; sessionID: string; answer: FormAnswer1 }
 }
 
+export type TaskUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "task.updated"
+  location?: LocationRef
+  data: { task: TaskInfo }
+}
+
+export type TeamUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "team.updated"
+  location?: LocationRef
+  data: { team: TeamInfo }
+}
+
 export type ReferenceInfo = {
   name: string
   path: string
@@ -2148,6 +2386,9 @@ export type ConfigEntry =
         plugins?: Array<string | { package: string; options?: { [x: string]: JsonValue } }>
         worktree?: ConfigWorktree
         warming?: boolean | { prompt?: string; interval?: string; duration?: string }
+        hooks?: ConfigHooks
+        goal?: ConfigGoal
+        workflow?: ConfigWorkflow
         providers?: {
           [x: string]: {
             canonical?: string
@@ -2493,6 +2734,12 @@ export type V2Event =
   | FormReplied
   | FormCancelled
   | WebsearchUpdated
+  | TaskUpdated
+  | MailboxSent
+  | MailboxRead
+  | WorkflowRunUpdated
+  | WorkflowStepUpdated
+  | TeamUpdated
   | SessionStatusUpdated
   | SessionIdle
   | TuiPromptAppend
@@ -2737,6 +2984,22 @@ export type WorktreeError = {
 }
 export const isWorktreeError = (value: unknown): value is WorktreeError =>
   typeof value === "object" && value !== null && "name" in value && value["name"] === "WorktreeError"
+
+export type TaskNotFoundError = {
+  readonly _tag: "TaskNotFoundError"
+  readonly taskID: string
+  readonly message: string
+}
+export const isTaskNotFoundError = (value: unknown): value is TaskNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "TaskNotFoundError"
+
+export type WorkflowRunNotFoundError = {
+  readonly _tag: "WorkflowRunNotFoundError"
+  readonly runID: string
+  readonly message: string
+}
+export const isWorkflowRunNotFoundError = (value: unknown): value is WorkflowRunNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "WorkflowRunNotFoundError"
 
 export type ServerInfoOutput = ServerInfo
 
@@ -6415,3 +6678,91 @@ export type ConfigShellsOutput = Array<ConfigShellOption>
 export type ConfigUpdateInput = { readonly shell: { readonly shell: string | null }["shell"] }
 
 export type ConfigUpdateOutput = void
+
+export type ServerOrchestrationTaskListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type ServerOrchestrationTaskListOutput = { data: Array<TaskInfo1> }["data"]
+
+export type ServerOrchestrationTaskGetInput = { readonly taskID: { readonly taskID: string }["taskID"] }
+
+export type ServerOrchestrationTaskGetOutput = TaskInfo1
+
+export type ServerOrchestrationTaskCancelInput = { readonly taskID: { readonly taskID: string }["taskID"] }
+
+export type ServerOrchestrationTaskCancelOutput = TaskInfo1
+
+export type ServerOrchestrationMailboxListInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly unread?: { readonly unread?: "true" | "false" | undefined }["unread"]
+}
+
+export type ServerOrchestrationMailboxListOutput = { data: Array<MailboxInfo1> }["data"]
+
+export type ServerOrchestrationMailboxSendInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly text: {
+    readonly text: string
+    readonly kind?: "message" | "request" | "result" | "event" | undefined
+    readonly replyTo?: string | undefined
+  }["text"]
+  readonly kind?: {
+    readonly text: string
+    readonly kind?: "message" | "request" | "result" | "event" | undefined
+    readonly replyTo?: string | undefined
+  }["kind"]
+  readonly replyTo?: {
+    readonly text: string
+    readonly kind?: "message" | "request" | "result" | "event" | undefined
+    readonly replyTo?: string | undefined
+  }["replyTo"]
+}
+
+export type ServerOrchestrationMailboxSendOutput = MailboxInfo1
+
+export type ServerOrchestrationWorkflowDefinitionListInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+}
+
+export type ServerOrchestrationWorkflowDefinitionListOutput = { data: Array<WorkflowDefinition> }["data"]
+
+export type ServerOrchestrationWorkflowListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type ServerOrchestrationWorkflowListOutput = { data: Array<WorkflowRun1> }["data"]
+
+export type ServerOrchestrationWorkflowStartInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly workflow: { readonly workflow: string; readonly input?: string | undefined }["workflow"]
+  readonly input?: { readonly workflow: string; readonly input?: string | undefined }["input"]
+}
+
+export type ServerOrchestrationWorkflowStartOutput = WorkflowRun1
+
+export type ServerOrchestrationWorkflowInterruptInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+}
+
+export type ServerOrchestrationWorkflowInterruptOutput = { data: Array<WorkflowRun1> }["data"]
+
+export type ServerOrchestrationWorkflowGetInput = { readonly runID: { readonly runID: string }["runID"] }
+
+export type ServerOrchestrationWorkflowGetOutput = WorkflowDetail
+
+export type ServerOrchestrationWorkflowPauseInput = { readonly runID: { readonly runID: string }["runID"] }
+
+export type ServerOrchestrationWorkflowPauseOutput = WorkflowRun1
+
+export type ServerOrchestrationWorkflowResumeInput = { readonly runID: { readonly runID: string }["runID"] }
+
+export type ServerOrchestrationWorkflowResumeOutput = WorkflowRun1
+
+export type ServerOrchestrationWorkflowRetryInput = { readonly runID: { readonly runID: string }["runID"] }
+
+export type ServerOrchestrationWorkflowRetryOutput = WorkflowRun1
+
+export type ServerOrchestrationWorkflowCancelInput = { readonly runID: { readonly runID: string }["runID"] }
+
+export type ServerOrchestrationWorkflowCancelOutput = WorkflowRun1
+
+export type ServerOrchestrationTeamGetInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type ServerOrchestrationTeamGetOutput = { data: TeamInfo | null }["data"]
