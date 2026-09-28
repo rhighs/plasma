@@ -9,8 +9,8 @@ let root: string
 let file: string
 
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-db-vacuum-"))
-  file = path.join(root, "opencode.db")
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-db-vacuum-"))
+  file = path.join(root, "supercode.db")
   const db = new Database(file, { create: true })
   db.run("PRAGMA journal_mode = WAL")
   db.run("CREATE TABLE kept (value TEXT)")
@@ -58,7 +58,7 @@ test("db vacuum refuses while another process has the database open", async () =
 async function cli(args: string[]) {
   const child = Bun.spawn([process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), ...args], {
     cwd: path.join(import.meta.dir, ".."),
-    env: isolatedEnv(root, { OPENCODE_DB: file }),
+    env: isolatedEnv(root, { SUPERCODE_DB: file }),
     stdout: "pipe",
     stderr: "pipe",
   })

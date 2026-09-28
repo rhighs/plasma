@@ -1,12 +1,12 @@
 import { expect } from "bun:test"
-import { Location } from "@opencode/core/location"
-import { Plugin } from "@opencode/core/plugin"
-import { PluginHost } from "@opencode/core/plugin/host"
-import { Provider } from "@opencode/core/provider"
-import { Session } from "@opencode/core/session"
-import { Tool } from "@opencode/core/tool"
-import { OpenCodeTools } from "@opencode/core/tool/plugin/opencode"
-import { Model } from "@opencode/schema/model"
+import { Location } from "@supercode/core/location"
+import { Plugin } from "@supercode/core/plugin"
+import { PluginHost } from "@supercode/core/plugin/host"
+import { Provider } from "@supercode/core/provider"
+import { Session } from "@supercode/core/session"
+import { Tool } from "@supercode/core/tool"
+import { SupercodeTools } from "@supercode/core/tool/plugin/supercode"
+import { Model } from "@supercode/schema/model"
 import { Effect } from "effect"
 import { testEffect } from "./lib/effect"
 import { executeTool, toolIdentity } from "./lib/tool"
@@ -62,7 +62,7 @@ it.effect("groups available models by provider with paging", () =>
         model.enabled = false
       })
     })
-    yield* OpenCodeTools.Plugin.effect(pluginHost)
+    yield* SupercodeTools.Plugin.effect(pluginHost)
     // The caller runs on `test`, which sorts first despite `other` coming earlier alphabetically.
     const session = yield* sessions.create({
       location: Location.Ref.make({ directory: location.directory }),
@@ -77,7 +77,7 @@ it.effect("groups available models by provider with paging", () =>
           type: "tool-call",
           id: `call-${JSON.stringify(input)}`,
           name: "execute",
-          input: { code: `return await tools.opencode.models(${JSON.stringify(input)})` },
+          input: { code: `return await tools.supercode.models(${JSON.stringify(input)})` },
         },
       }).pipe(Effect.map((result) => JSON.parse(result.content?.[0]?.type === "text" ? result.content[0].text : "")))
 

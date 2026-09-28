@@ -5,7 +5,7 @@ import path from "node:path"
 import { selfCommand } from "../src/util/process"
 
 test("a server started from source boots outside the CLI package directory", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ocl-self-command-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-self-command-"))
   const cli = path.join(import.meta.dir, "..")
   const [command, ...args] = selfCommand(path.join(cli, "src/index.ts"))
   expect(args[0]).toBe(`--config=${path.join(cli, "bunfig.toml")}`)
@@ -13,7 +13,7 @@ test("a server started from source boots outside the CLI package directory", asy
     cwd: root,
     env: {
       ...process.env,
-      OPENCODE_SERVER_PASSWORD: "test",
+      SUPERCODE_PASSWORD: "test",
       XDG_DATA_HOME: path.join(root, "data"),
       XDG_CONFIG_HOME: path.join(root, "config"),
       XDG_CACHE_HOME: path.join(root, "cache"),

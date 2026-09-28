@@ -1,5 +1,5 @@
-import { Location } from "@opencode/schema/location"
-import { Plugin } from "@opencode/schema/plugin"
+import { Location } from "@supercode/schema/location"
+import { Plugin } from "@supercode/schema/plugin"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { InvalidRequestError, ServiceUnavailableError } from "../errors.js"

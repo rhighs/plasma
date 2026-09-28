@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { Session } from "@opencode/schema/session"
+import { Session } from "@supercode/schema/session"
 import { Effect, Schema } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
@@ -9,7 +9,7 @@ const SessionResponse = Schema.Struct({ data: Schema.toEncoded(Session.Info) })
 
 it.live("context breakdown needs a model to size the next request", () =>
   Effect.gen(function* () {
-    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-context-breakdown-")))
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("supercode-context-breakdown-")))
     const handler = yield* ServerFetch.make({
       app: { version: "test" },
       database: { path: ":memory:" },
@@ -19,7 +19,7 @@ it.live("context breakdown needs a model to size the next request", () =>
     const request = (path: string, method: string, body?: unknown) =>
       Effect.promise(async () => {
         const response = await handler(
-          new Request(`http://opencode.local${path}`, {
+          new Request(`http://supercode.local${path}`, {
             method,
             headers: { "content-type": "application/json" },
             body: body === undefined ? undefined : JSON.stringify(body),

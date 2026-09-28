@@ -3,8 +3,8 @@ import { App } from "../../app.js"
 import { Clock, Deferred, Effect, Exit, Option, Schema, Semaphore, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import type { Server, ServerResponse } from "node:http"
-import { define } from "@opencode/plugin/effect/plugin"
-import { Form } from "@opencode/schema/form"
+import { define } from "@supercode/plugin/effect/plugin"
+import { Form } from "@supercode/schema/form"
 import type { DiscoveredWorkflowModel } from "gitlab-ai-provider"
 import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
@@ -51,7 +51,7 @@ const refreshing = new Map<string, { attempt: Deferred.Deferred<Credential.OAuth
 const refreshRetention = 60_000
 
 export const GitLabPlugin = define({
-  id: "opencode.provider.gitlab",
+  id: "supercode.provider.gitlab",
   effect: Effect.fn(function* (ctx) {
     const providers = yield* Provider.Service
     const bus = yield* Bus.Service

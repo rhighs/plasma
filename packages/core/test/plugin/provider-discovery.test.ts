@@ -1,11 +1,11 @@
-import { Config } from "@opencode/core/config"
-import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
-import { Model } from "@opencode/core/model"
-import { Plugin } from "@opencode/core/plugin"
-import { PluginHost } from "@opencode/core/plugin/host"
-import { make } from "@opencode/core/plugin/provider/discovery"
-import { Provider } from "@opencode/core/provider"
-import { Document, Info } from "@opencode/schema/config"
+import { Config } from "@supercode/core/config"
+import { ConfigProviderPlugin } from "@supercode/core/config/plugin/provider"
+import { Model } from "@supercode/core/model"
+import { Plugin } from "@supercode/core/plugin"
+import { PluginHost } from "@supercode/core/plugin/host"
+import { make } from "@supercode/core/plugin/provider/discovery"
+import { Provider } from "@supercode/core/provider"
+import { Document, Info } from "@supercode/schema/config"
 import { describe, expect } from "bun:test"
 import { Duration, Effect, Schedule, Schema } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/unstable/http"
@@ -46,7 +46,7 @@ const serve = (respond: () => Response) =>
     ({ server }) => Effect.promise(() => server.stop(true)),
   )
 
-const openAICompatible = "@opencode/ai/providers/openai-compatible"
+const openAICompatible = "@supercode/ai/providers/openai-compatible"
 
 describe("ProviderDiscoveryPlugin", () => {
   it.live("adds the models a loopback OpenAI-compatible server lists to its configured provider", () =>

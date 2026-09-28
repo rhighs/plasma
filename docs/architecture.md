@@ -9,10 +9,10 @@
 └──────┬───────┘                       └──────────────┘        └───────────────┬──────────────────────┘
        │ packages/client (generated from packages/protocol)                    │ packages/ai (model transports)
        ▼                                                                       ▼
-   TUI state store (client/src/solid)                               SQLite (~/.local/share/ocl/opencode-<channel>.db)
+   TUI state store (client/src/solid)                               SQLite (~/.local/share/supercode/supercode-<channel>.db)
 ```
 
-`packages/cli` is a thin launcher. `ocl` finds or starts one local background server (the "service"), then runs the TUI against it over the client. `ocl serve` runs only the server; `ocl run` is a headless client.
+`packages/cli` is a thin launcher. `supercode` finds or starts one local background server (the "service"), then runs the TUI against it over the client. `supercode serve` runs only the server; `supercode run` is a headless client.
 
 Dependency direction (enforced by import-boundary tests): `schema → core, protocol → server`; `client` depends only on `schema` and `protocol`; the TUI talks to the server only through `client`.
 
@@ -22,12 +22,12 @@ Dependency direction (enforced by import-boundary tests): `schema → core, prot
 |---|---|---|
 | Sessions | core `Session`, `SessionStore`, `SessionProjector` (global) | Durable prompt admission goes through `session_inbox`; the projector writes `session_message` rows. History reads cache decoded rows between steps (`session/history.ts`). |
 | Execution | core `SessionExecution` + `SessionRunCoordinator` (process-global, keyed by Session ID) | One busy period per Session; interrupt is acknowledged immediately and settles asynchronously; a user stop or a declined permission releases the execution claim, a shutdown keeps it for restart recovery. |
-| Model steps | core `SessionStep` / runner | One `llm.stream` per attempt. Streams carry an abort signal and fail after the provider's `chunkTimeout` (otherwise `OPENCODE_STREAM_IDLE_TIMEOUT_MS`, default 10 min) without data, or after the provider's `timeout` in total; either failure feeds the retry and continuation policy. |
+| Model steps | core `SessionStep` / runner | One `llm.stream` per attempt. Streams carry an abort signal and fail after the provider's `chunkTimeout` (otherwise `SUPERCODE_STREAM_IDLE_TIMEOUT_MS`, default 10 min) without data, or after the provider's `timeout` in total; either failure feeds the retry and continuation policy. |
 | Tasks (subagents, background shells) | core `Job` (process-global) + child Sessions | Subagent state is derived from the job and the child Session; parent interrupt cascades to foreground children. |
 | Permissions and questions | core `Permission`, `Form` (per location) | Server-owned pending state; the TUI renders it and re-fetches on reconnect. Waits never expire through inactivity; a server restart resumes the Session, which re-asks. |
 | MCP | core `Mcp` + `McpShared` | Servers from the global config run once per server process and are shared by every location; project servers run per location. stdio children run in their own process group, retry timed-out cold starts, and are closed concurrently within the shutdown grace. |
 | Providers and models | core `Provider`, `Model`, `ModelsDev` (per location) + `packages/ai` | Catalog from a bundled models.dev snapshot; network refresh is opt-in. |
-| Storage | core `Database` (global) | Bun SQLite in WAL mode with a bounded WAL; one server process holds an exclusive lock on the database file. Migrations in `core/src/database/migration`. Tool output larger than 50 KB / 2000 lines is truncated in context and stored under `tool-output/` for 7 days. `ocl db vacuum` and `ocl session prune` are explicit maintenance commands. |
+| Storage | core `Database` (global) | Bun SQLite in WAL mode with a bounded WAL; one server process holds an exclusive lock on the database file. Migrations in `core/src/database/migration`. Tool output larger than 50 KB / 2000 lines is truncated in context and stored under `tool-output/` for 7 days. `supercode db vacuum` and `supercode session prune` are explicit maintenance commands. |
 | Undo | core `Snapshot` + `SessionRevert` | Private git repositories under `<data>/snapshot` record each step; reverts serialize with prompt admission and never overwrite files changed after the turn. Unreferenced snapshots past the retention window are pruned. |
 | Locations | core `LocationServiceMap` + `LocationActivity` | Per-directory service graphs; idle graphs are evicted after 60 minutes unless they own running Sessions. |
 

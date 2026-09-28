@@ -1,8 +1,8 @@
 import { Clock, Effect, Schema, Semaphore, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
-import { define } from "@opencode/plugin/effect/plugin"
-import { Form } from "@opencode/schema/form"
-import { AppProcess } from "@opencode/util/process"
+import { define } from "@supercode/plugin/effect/plugin"
+import { Form } from "@supercode/schema/form"
+import { AppProcess } from "@supercode/util/process"
 import { App } from "../../app.js"
 import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
@@ -24,7 +24,7 @@ const decodeToken = Schema.decodeUnknownEffect(
   }),
 )
 export const AzurePlugin = define({
-  id: "opencode.provider.azure",
+  id: "supercode.provider.azure",
   effect: Effect.fn(function* (ctx) {
     const configured = yield* configuredSettings(Provider.ID.azure)
     const processes = yield* AppProcess.Service
@@ -135,7 +135,7 @@ export const AzurePlugin = define({
       for (const item of evt.list()) {
         if (
           item.provider.id !== Provider.ID.azure &&
-          !item.provider.package.startsWith("@opencode/ai/providers/azure/")
+          !item.provider.package.startsWith("@supercode/ai/providers/azure/")
         )
           continue
         const resourceName = resolveResourceName(item.provider.settings, loaded.resource)
@@ -157,7 +157,7 @@ export const AzurePlugin = define({
       for (const item of models.provider.list()) {
         if (
           item.provider.id !== Provider.ID.azure &&
-          !item.provider.package.startsWith("@opencode/ai/providers/azure/")
+          !item.provider.package.startsWith("@supercode/ai/providers/azure/")
         )
           continue
         const resourceName = resolveResourceName(item.provider.settings, loaded.resource)
@@ -240,7 +240,7 @@ function expandResourceName(baseURL: string, resourceName: string) {
 }
 
 function responsesWebSocketCapable(provider: Provider.Info) {
-  if (provider.package !== "@opencode/ai/providers/azure/responses") return false
+  if (provider.package !== "@supercode/ai/providers/azure/responses") return false
   const settings = provider.settings
   if (settings?.useDeploymentBasedUrls === true) return false
   if (settings?.apiVersion !== undefined && settings.apiVersion !== "v1") return false

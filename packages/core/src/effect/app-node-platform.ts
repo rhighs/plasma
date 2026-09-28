@@ -1,7 +1,7 @@
-import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import { LLMClient, RequestExecutor } from "@supercode/ai/route"
 import { Socket } from "effect/unstable/socket"
-import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { httpClient } from "@opencode/util/effect/app-node-platform"
+import { makeGlobalNode } from "@supercode/util/effect/app-node"
+import { httpClient } from "@supercode/util/effect/app-node-platform"
 import { WebSocketConstructor } from "./websocket-constructor.js"
 
 export const requestExecutor = makeGlobalNode({

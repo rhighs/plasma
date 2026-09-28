@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Tool } from "@opencode/schema/tool"
+import { Tool } from "@supercode/schema/tool"
 import {
   CacheHint,
   CachePolicy,

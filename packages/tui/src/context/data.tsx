@@ -1,12 +1,12 @@
-import { createData } from "@opencode/client/solid"
-import type { LocationRef } from "@opencode/client"
-import type { Plugin } from "@opencode/plugin/tui"
+import { createData } from "@supercode/client/solid"
+import type { LocationRef } from "@supercode/client"
+import type { Plugin } from "@supercode/plugin/tui"
 import { createStore } from "solid-js/store"
 import { createSimpleContext } from "./helper"
 import { useClient } from "./client"
 
-export { locationKey } from "@opencode/client/solid"
-export type { FormWithLocation } from "@opencode/client/solid"
+export { locationKey } from "@supercode/client/solid"
+export type { FormWithLocation } from "@supercode/client/solid"
 
 export const { use: useData, provider: DataProvider } = createSimpleContext({
   name: "Data",

@@ -6,12 +6,12 @@ import { SimulationRenderer } from "../src/frontend/renderer"
 import { SimulationSemantics } from "../src/frontend/semantics"
 
 test("matches literal screen text", () => {
-  const harness = { screen: () => "OpenCode [ready].*" }
+  const harness = { screen: () => "Supercode [ready].*" }
 
-  expect(matches(harness, "OpenCode")).toBe(true)
+  expect(matches(harness, "Supercode")).toBe(true)
   expect(matches(harness, "[ready].*")).toBe(true)
-  expect(matches(harness, "OpenCode.*ready")).toBe(false)
-  expect(matches(harness, "opencode")).toBe(false)
+  expect(matches(harness, "Supercode.*ready")).toBe(false)
+  expect(matches(harness, "supercode")).toBe(false)
 })
 
 test("omits an absent focused renderable from state", () => {

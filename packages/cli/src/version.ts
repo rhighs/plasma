@@ -1,10 +1,10 @@
-declare const OPENCODE_VERSION: string
-declare const OPENCODE_CHANNEL: string
-declare const OPENCODE_ARTIFACT: string
+declare const SUPERCODE_VERSION: string
+declare const SUPERCODE_CHANNEL: string
+declare const SUPERCODE_ARTIFACT: string
 
-const version = typeof OPENCODE_VERSION === "string" ? OPENCODE_VERSION : "local"
-const channel = typeof OPENCODE_CHANNEL === "string" ? OPENCODE_CHANNEL : "local"
-const artifact = typeof OPENCODE_ARTIFACT === "string" ? OPENCODE_ARTIFACT : "cli"
+const version = typeof SUPERCODE_VERSION === "string" ? SUPERCODE_VERSION : "local"
+const channel = typeof SUPERCODE_CHANNEL === "string" ? SUPERCODE_CHANNEL : "local"
+const artifact = typeof SUPERCODE_ARTIFACT === "string" ? SUPERCODE_ARTIFACT : "cli"
 
-export { version as OPENCODE_VERSION, channel as OPENCODE_CHANNEL, artifact as OPENCODE_ARTIFACT }
-export const OPENCODE_LOCAL = channel === "local"
+export { version as SUPERCODE_VERSION, channel as SUPERCODE_CHANNEL, artifact as SUPERCODE_ARTIFACT }
+export const SUPERCODE_LOCAL = channel === "local"

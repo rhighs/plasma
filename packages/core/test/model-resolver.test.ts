@@ -1,17 +1,17 @@
 import { describe, expect } from "bun:test"
-import { LLM, LanguageModel, Message } from "@opencode/ai"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { compileRequest } from "@opencode/ai/route/client"
+import { LLM, LanguageModel, Message } from "@supercode/ai"
+import { OpenAIChat } from "@supercode/ai/protocols"
+import { compileRequest } from "@supercode/ai/route/client"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { Headers } from "effect/unstable/http"
-import { AISDKNative } from "@opencode/core/aisdk-native"
-import { Credential } from "@opencode/core/credential"
-import { Integration } from "@opencode/core/integration"
-import { Compatibility, ID, Info, Model, VariantID } from "@opencode/core/model"
-import { Provider } from "@opencode/core/provider"
-import { ModelResolver } from "@opencode/core/model-resolver"
-import { AISDK } from "@opencode/core/aisdk"
-import { Npm } from "@opencode/util/npm"
+import { AISDKNative } from "@supercode/core/aisdk-native"
+import { Credential } from "@supercode/core/credential"
+import { Integration } from "@supercode/core/integration"
+import { Compatibility, ID, Info, Model, VariantID } from "@supercode/core/model"
+import { Provider } from "@supercode/core/provider"
+import { ModelResolver } from "@supercode/core/model-resolver"
+import { AISDK } from "@supercode/core/aisdk"
+import { Npm } from "@supercode/util/npm"
 import { it } from "./lib/effect"
 
 interface ModelOptions {
@@ -336,13 +336,13 @@ describe("ModelResolver", () => {
         settings: { baseURL: "https://mistral.example.com/v1" },
         headers: { "cf-access-token": "access-token" },
       }),
-      model("@opencode/ai/providers/mistral", {
+      model("@supercode/ai/providers/mistral", {
         providerID: Provider.ID.make("gateway"),
         settings: { baseURL: "https://native-mistral.example.com/v1" },
         headers: { "cf-access-token": "access-token" },
       }),
       ...["baseten", "cloudflare-ai-gateway", "cloudflare-workers-ai", "deepseek", "fireworks"].map((name) =>
-        model(`@opencode/ai/providers/${name}`, {
+        model(`@supercode/ai/providers/${name}`, {
           providerID: Provider.ID.make("gateway"),
           settings: { baseURL: `https://${name}.example.com/v1` },
           headers: { "cf-access-token": "access-token" },
@@ -732,7 +732,7 @@ describe("ModelResolver", () => {
   it.effect("applies plugin-projected OpenAI endpoint and headers", () =>
     Effect.gen(function* () {
       const resolved = yield* ModelResolver.fromCatalogModel(
-        model("@opencode/ai/providers/openai", {
+        model("@supercode/ai/providers/openai", {
           settings: { baseURL: "https://chatgpt.com/backend-api/codex" },
           headers: { "chatgpt-account-id": "acct_123" },
           body: {},
@@ -782,7 +782,7 @@ describe("ModelResolver", () => {
   it.effect("does not route native OpenAI-compatible packages to the codex backend", () =>
     Effect.gen(function* () {
       const resolved = yield* ModelResolver.fromCatalogModel(
-        model("@opencode/ai/providers/openai-compatible", {
+        model("@supercode/ai/providers/openai-compatible", {
           settings: { baseURL: "https://compatible.example/v1" },
         }),
         Credential.OAuth.make({
@@ -855,7 +855,7 @@ describe("ModelResolver", () => {
         }),
       )
       const resolved = yield* ModelResolver.fromCatalogModel(
-        model("@opencode/ai/providers/custom", {
+        model("@supercode/ai/providers/custom", {
           settings: { region: "test" },
           headers: { "x-package": "header" },
           body: { custom: true },
@@ -863,7 +863,7 @@ describe("ModelResolver", () => {
         undefined,
         {
           loadPackage: (specifier) => {
-            expect(specifier).toBe("@opencode/ai/providers/custom")
+            expect(specifier).toBe("@supercode/ai/providers/custom")
             return Effect.succeed({
               model: (modelID, settings) => {
                 expect(modelID).toBe("api-test-model")
@@ -898,13 +898,13 @@ describe("ModelResolver", () => {
         expires: Date.now() + 60_000,
       })
       const packages = [
-        ["@opencode/ai/providers/google-vertex", "accessToken"],
-        ["@opencode/ai/providers/google-vertex/gemini", "accessToken"],
-        ["@opencode/ai/providers/google-vertex/chat", "accessToken"],
-        ["@opencode/ai/providers/google-vertex/responses", "accessToken"],
-        ["@opencode/ai/providers/google-vertex/messages", "accessToken"],
-        ["@opencode/ai/providers/anthropic", "authToken"],
-        ["@opencode/ai/providers/anthropic-compatible", "authToken"],
+        ["@supercode/ai/providers/google-vertex", "accessToken"],
+        ["@supercode/ai/providers/google-vertex/gemini", "accessToken"],
+        ["@supercode/ai/providers/google-vertex/chat", "accessToken"],
+        ["@supercode/ai/providers/google-vertex/responses", "accessToken"],
+        ["@supercode/ai/providers/google-vertex/messages", "accessToken"],
+        ["@supercode/ai/providers/anthropic", "authToken"],
+        ["@supercode/ai/providers/anthropic-compatible", "authToken"],
       ] as const
 
       yield* Effect.forEach(packages, ([specifier, key]) =>
@@ -928,7 +928,7 @@ describe("ModelResolver", () => {
       const packages = [
         [
           "@ai-sdk/openai",
-          "@opencode/ai/providers/openai",
+          "@supercode/ai/providers/openai",
           {
             reasoningEffort: "xhigh",
             reasoningSummary: "auto",
@@ -942,55 +942,55 @@ describe("ModelResolver", () => {
         ],
         [
           "@ai-sdk/anthropic",
-          "@opencode/ai/providers/anthropic",
+          "@supercode/ai/providers/anthropic",
           { thinking: { type: "adaptive", display: "summarized" }, effort: "high" },
           { thinking: { type: "adaptive", display: "summarized" }, effort: "high" },
         ],
         [
           "@ai-sdk/cerebras",
-          "@opencode/ai/providers/cerebras",
+          "@supercode/ai/providers/cerebras",
           { reasoningEffort: "high" },
           { reasoningEffort: "high" },
         ],
         [
           "@ai-sdk/deepinfra",
-          "@opencode/ai/providers/deepinfra",
+          "@supercode/ai/providers/deepinfra",
           { reasoningEffort: "none" },
           { reasoningEffort: "none" },
         ],
         [
           "@ai-sdk/openai-compatible",
-          "@opencode/ai/providers/openai-compatible",
+          "@supercode/ai/providers/openai-compatible",
           { reasoningEffort: "high" },
           { reasoningEffort: "high" },
         ],
         [
           "@ai-sdk/google",
-          "@opencode/ai/providers/google",
+          "@supercode/ai/providers/google",
           { thinkingConfig: { thinkingLevel: "high" } },
           { thinkingConfig: { thinkingLevel: "high" } },
         ],
         [
           "@ai-sdk/google-vertex",
-          "@opencode/ai/providers/google-vertex",
+          "@supercode/ai/providers/google-vertex",
           { thinkingConfig: { thinkingLevel: "high" } },
           { thinkingConfig: { thinkingLevel: "high" } },
         ],
         [
           "@openrouter/ai-sdk-provider",
-          "@opencode/ai/providers/openrouter",
+          "@supercode/ai/providers/openrouter",
           { reasoning: { effort: "high" } },
           { reasoning: { effort: "high" } },
         ],
         [
           "@ai-sdk/groq",
-          "@opencode/ai/providers/groq",
+          "@supercode/ai/providers/groq",
           { reasoningEffort: "high", parallelToolCalls: false },
           { reasoningEffort: "high", parallelToolCalls: false },
         ],
         [
           "@ai-sdk/mistral",
-          "@opencode/ai/providers/mistral",
+          "@supercode/ai/providers/mistral",
           {
             safePrompt: true,
             documentImageLimit: 4,
@@ -1008,11 +1008,11 @@ describe("ModelResolver", () => {
         ],
         [
           "@ai-sdk/togetherai",
-          "@opencode/ai/providers/togetherai",
+          "@supercode/ai/providers/togetherai",
           { reasoningEffort: "high" },
           { reasoningEffort: "high" },
         ],
-        ["@ai-sdk/xai", "@opencode/ai/providers/xai", { reasoningEffort: "high" }, { reasoningEffort: "high" }],
+        ["@ai-sdk/xai", "@supercode/ai/providers/xai", { reasoningEffort: "high" }, { reasoningEffort: "high" }],
       ] as const
 
       yield* Effect.forEach(packages, ([catalogPackage, nativePackage, sourceOptions, providerOptions]) =>
@@ -1051,24 +1051,24 @@ describe("ModelResolver", () => {
   it.effect("never loads the AI SDK for packages with native implementations", () =>
     Effect.gen(function* () {
       const packages = [
-        ["@ai-sdk/alibaba", "@opencode/ai/providers/alibaba/chat", "api-model"],
-        ["@ai-sdk/anthropic", "@opencode/ai/providers/anthropic", "api-model"],
-        ["@ai-sdk/amazon-bedrock", "@opencode/ai/providers/amazon-bedrock", "api-model"],
-        ["@ai-sdk/amazon-bedrock/mantle", "@opencode/ai/providers/amazon-bedrock/mantle/chat", "openai.gpt-oss-120b"],
-        ["@ai-sdk/azure", "@opencode/ai/providers/azure/responses", "api-model"],
-        ["@ai-sdk/cerebras", "@opencode/ai/providers/cerebras", "api-model"],
-        ["@ai-sdk/deepinfra", "@opencode/ai/providers/deepinfra", "api-model"],
-        ["@ai-sdk/google", "@opencode/ai/providers/google", "api-model"],
-        ["@ai-sdk/google-vertex", "@opencode/ai/providers/google-vertex", "api-model"],
-        ["@ai-sdk/google-vertex/anthropic", "@opencode/ai/providers/google-vertex/messages", "claude-sonnet-4-6"],
-        ["@ai-sdk/groq", "@opencode/ai/providers/groq", "api-model"],
-        ["@ai-sdk/mistral", "@opencode/ai/providers/mistral", "api-model"],
-        ["@ai-sdk/openai", "@opencode/ai/providers/openai", "api-model"],
-        ["@ai-sdk/openai-compatible", "@opencode/ai/providers/openai-compatible", "api-model"],
-        ["@openrouter/ai-sdk-provider", "@opencode/ai/providers/openrouter", "api-model"],
-        ["@ai-sdk/togetherai", "@opencode/ai/providers/togetherai", "api-model"],
-        ["@ai-sdk/xai", "@opencode/ai/providers/xai", "api-model"],
-        ["ai-gateway-provider", "@opencode/ai/providers/cloudflare-ai-gateway", "xai/grok-4.6"],
+        ["@ai-sdk/alibaba", "@supercode/ai/providers/alibaba/chat", "api-model"],
+        ["@ai-sdk/anthropic", "@supercode/ai/providers/anthropic", "api-model"],
+        ["@ai-sdk/amazon-bedrock", "@supercode/ai/providers/amazon-bedrock", "api-model"],
+        ["@ai-sdk/amazon-bedrock/mantle", "@supercode/ai/providers/amazon-bedrock/mantle/chat", "openai.gpt-oss-120b"],
+        ["@ai-sdk/azure", "@supercode/ai/providers/azure/responses", "api-model"],
+        ["@ai-sdk/cerebras", "@supercode/ai/providers/cerebras", "api-model"],
+        ["@ai-sdk/deepinfra", "@supercode/ai/providers/deepinfra", "api-model"],
+        ["@ai-sdk/google", "@supercode/ai/providers/google", "api-model"],
+        ["@ai-sdk/google-vertex", "@supercode/ai/providers/google-vertex", "api-model"],
+        ["@ai-sdk/google-vertex/anthropic", "@supercode/ai/providers/google-vertex/messages", "claude-sonnet-4-6"],
+        ["@ai-sdk/groq", "@supercode/ai/providers/groq", "api-model"],
+        ["@ai-sdk/mistral", "@supercode/ai/providers/mistral", "api-model"],
+        ["@ai-sdk/openai", "@supercode/ai/providers/openai", "api-model"],
+        ["@ai-sdk/openai-compatible", "@supercode/ai/providers/openai-compatible", "api-model"],
+        ["@openrouter/ai-sdk-provider", "@supercode/ai/providers/openrouter", "api-model"],
+        ["@ai-sdk/togetherai", "@supercode/ai/providers/togetherai", "api-model"],
+        ["@ai-sdk/xai", "@supercode/ai/providers/xai", "api-model"],
+        ["ai-gateway-provider", "@supercode/ai/providers/cloudflare-ai-gateway", "xai/grok-4.6"],
       ] as const
 
       yield* Effect.forEach(packages, ([catalogPackage, nativePackage, modelID]) =>
@@ -1116,7 +1116,7 @@ describe("ModelResolver", () => {
         credential,
         {
           loadPackage: (specifier) => {
-            expect(specifier).toBe("@opencode/ai/providers/google-vertex/messages")
+            expect(specifier).toBe("@supercode/ai/providers/google-vertex/messages")
             return Effect.succeed({
               model: (modelID, settings) => {
                 expect(modelID).toBe("claude-sonnet-4-6")
@@ -1143,7 +1143,7 @@ describe("ModelResolver", () => {
     ModelResolver.fromCatalogModel(
       model(Provider.aisdk("@openrouter/ai-sdk-provider"), {
         settings: {
-          appName: "OpenCode",
+          appName: "Supercode",
           appUrl: "https://opencode.ai",
           extraBody: { transforms: ["middle-out"], provider: { sort: "price" } },
         },
@@ -1247,7 +1247,7 @@ describe("ModelResolver", () => {
         }),
       )
       const workers = yield* ModelResolver.fromCatalogModel(
-        model("@opencode/ai/providers/cloudflare-workers-ai", {
+        model("@supercode/ai/providers/cloudflare-workers-ai", {
           modelID: "@cf/meta/llama-3.1-8b-instruct",
         }),
         Credential.Key.make({
@@ -1436,7 +1436,7 @@ describe("ModelResolver", () => {
         _tag: "SessionRunnerModel.ModelConfigurationError",
         providerID: "azure",
         modelID: "test-model",
-        package: "@opencode/ai/providers/azure/responses",
+        package: "@supercode/ai/providers/azure/responses",
         detail: "Azure requires resourceName or baseURL",
       })
       expect(failure.message).toBe("Cannot initialize azure/test-model: Azure requires resourceName or baseURL")
@@ -1445,7 +1445,7 @@ describe("ModelResolver", () => {
 
   it.effect("distinguishes unexpected constructor failures from configuration errors", () =>
     Effect.gen(function* () {
-      const failure = yield* ModelResolver.fromCatalogModel(model("@opencode/ai/providers/custom"), undefined, {
+      const failure = yield* ModelResolver.fromCatalogModel(model("@supercode/ai/providers/custom"), undefined, {
         loadPackage: () =>
           Effect.succeed({
             model: () => {
@@ -1464,7 +1464,7 @@ describe("ModelResolver", () => {
 
   it.effect("reports package load and AISDK initialization failures with their causes", () =>
     Effect.gen(function* () {
-      const load = yield* ModelResolver.fromCatalogModel(model("@opencode/ai/providers/custom"), undefined, {
+      const load = yield* ModelResolver.fromCatalogModel(model("@supercode/ai/providers/custom"), undefined, {
         loadPackage: (specifier) =>
           Effect.fail(
             new Provider.LoadError({ package: specifier, cause: new Error(`Provider package ${specifier} is broken`) }),
@@ -1473,7 +1473,7 @@ describe("ModelResolver", () => {
       expect(load).toMatchObject({
         _tag: "SessionRunnerModel.ModelInitializationError",
         phase: "load",
-        detail: "Provider package @opencode/ai/providers/custom is broken",
+        detail: "Provider package @supercode/ai/providers/custom is broken",
       })
 
       const init = yield* ModelResolver.fromCatalogModel(model(Provider.aisdk("@ai-sdk/cohere")), undefined, {
@@ -1517,7 +1517,7 @@ describe("ModelResolver", () => {
   it.effect("reports whether a catalog model declares a provider package", () =>
     Effect.sync(() => {
       expect(ModelResolver.hasPackage(model(Provider.aisdk("@ai-sdk/openai")))).toBe(true)
-      expect(ModelResolver.hasPackage(model("@opencode/ai/providers/custom"))).toBe(true)
+      expect(ModelResolver.hasPackage(model("@supercode/ai/providers/custom"))).toBe(true)
       expect(ModelResolver.hasPackage(model(undefined))).toBe(false)
     }),
   )

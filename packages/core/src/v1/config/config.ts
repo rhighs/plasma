@@ -1,7 +1,7 @@
 export * as ConfigV1 from "./config.js"
 
 import { Schema } from "effect"
-import { ConfigReference } from "@opencode/schema/config/reference"
+import { ConfigReference } from "@supercode/schema/config/reference"
 import { NonNegativeInt, PositiveInt, type DeepMutable } from "../../schema.js"
 import { ConfigAgentV1 } from "./agent.js"
 import { ConfigAttachmentV1 } from "./attachment.js"
@@ -35,7 +35,7 @@ export const Info = Schema.Struct({
   shell: Schema.optional(Schema.String).annotate({ description: "Default shell to use for terminal and bash tool" }),
   logLevel: Schema.optional(LogLevelRef).annotate({ description: "Log level" }),
   server: Schema.optional(ConfigServerV1.Server).annotate({
-    description: "Server configuration for opencode serve and web commands",
+    description: "Server configuration for supercode serve and web commands",
   }),
   command: Schema.optional(Schema.Record(Schema.String, ConfigCommandV1.Info)).annotate({
     description: "Command configuration",

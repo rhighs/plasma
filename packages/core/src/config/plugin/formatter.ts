@@ -1,10 +1,10 @@
 export * as ConfigFormatterPlugin from "./formatter.js"
 
-import { define } from "@opencode/plugin/effect/plugin"
-import { FSUtil } from "@opencode/util/fs-util"
-import { Global } from "@opencode/util/global"
-import { Npm } from "@opencode/util/npm"
-import { AppProcess } from "@opencode/util/process"
+import { define } from "@supercode/plugin/effect/plugin"
+import { FSUtil } from "@supercode/util/fs-util"
+import { Global } from "@supercode/util/global"
+import { Npm } from "@supercode/util/npm"
+import { AppProcess } from "@supercode/util/process"
 import { Effect } from "effect"
 import { Config } from "../../config.js"
 import { Formatter } from "../../formatter.js"
@@ -13,7 +13,7 @@ import { Location } from "../../location.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 
 export const Plugin = define({
-  id: "opencode.config.formatter",
+  id: "supercode.config.formatter",
   effect: Effect.fn(function* (ctx) {
     const config = yield* Config.Service
     const formatter = yield* Formatter.Service

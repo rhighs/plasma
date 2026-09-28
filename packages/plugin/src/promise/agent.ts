@@ -1,5 +1,5 @@
-import type { AgentApi } from "@opencode/client/promise/api"
-import type { Agent } from "@opencode/schema/agent"
+import type { AgentApi } from "@supercode/client/promise/api"
+import type { Agent } from "@supercode/schema/agent"
 import type { Transform } from "./registration.js"
 import type { DeepMutable } from "./types.js"
 

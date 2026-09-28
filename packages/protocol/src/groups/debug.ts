@@ -1,4 +1,4 @@
-import { Location } from "@opencode/schema/location"
+import { Location } from "@supercode/schema/location"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"

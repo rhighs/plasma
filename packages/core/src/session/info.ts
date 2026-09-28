@@ -1,15 +1,15 @@
 import { DateTime, Schema } from "effect"
-import { Agent } from "@opencode/schema/agent"
-import { Location } from "@opencode/schema/location"
-import { Model } from "@opencode/schema/model"
-import { Project } from "@opencode/schema/project"
-import { Provider } from "@opencode/schema/provider"
+import { Agent } from "@supercode/schema/agent"
+import { Location } from "@supercode/schema/location"
+import { Model } from "@supercode/schema/model"
+import { Project } from "@supercode/schema/project"
+import { Provider } from "@supercode/schema/provider"
 import { AbsolutePath, RelativePath } from "../schema.js"
-import { Workspace } from "@opencode/schema/workspace"
+import { Workspace } from "@supercode/schema/workspace"
 import { SessionSchema } from "./schema.js"
 import type { SessionTable } from "./sql.js"
-import { PersistedRevert } from "@opencode/schema/session-revert"
-import { Money } from "@opencode/schema/money"
+import { PersistedRevert } from "@supercode/schema/session-revert"
+import { Money } from "@supercode/schema/money"
 
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 

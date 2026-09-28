@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # End-to-end TUI smoke test against a mock OpenAI-compatible provider, driven through tmux.
 # Covers streaming, tool calls, Esc interrupts, and Esc on permission and question prompts. With
-# OCL_BIN it also restarts the background service while a permission is pending (a background
+# SUPERCODE_BIN it also restarts the background service while a permission is pending (a background
 # service cannot be spawned from source).
 # Uses isolated XDG directories and service port; never touches the user's real config or data.
 #   script/smoke/tui-smoke.sh            # runs the CLI from source
-#   OCL_BIN=./bin/ocl script/smoke/tui-smoke.sh
+#   SUPERCODE_BIN=./bin/supercode script/smoke/tui-smoke.sh
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-root="$(mktemp -d "${TMPDIR:-/tmp}/ocl-smoke.XXXXXX")"
-session="ocl-smoke-$$"
+root="$(mktemp -d "${TMPDIR:-/tmp}/supercode-smoke.XXXXXX")"
+session="supercode-smoke-$$"
 port="${SMOKE_PORT:-48123}"
 service_port=$((port + 1))
 log="$root/screen.log"
@@ -29,7 +29,7 @@ mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 PORT="$port" bun "$repo/script/smoke/mock-openai.ts" >"$root/mock.log" 2>&1 &
 mock_pid=$!
 
-cat >"$root/opencode.json" <<EOF
+cat >"$root/supercode.json" <<EOF
 {
   "provider": {
     "mock": {
@@ -46,11 +46,11 @@ EOF
 
 (cd "$root/project" && git init -q && echo "# smoke" >README.md && git add . && git -c user.email=s@s -c user.name=s commit -qm init)
 
-cmd="${OCL_BIN:+$(cd "$repo" && realpath "$OCL_BIN")}"
+cmd="${SUPERCODE_BIN:+$(cd "$repo" && realpath "$SUPERCODE_BIN")}"
 cmd="${cmd:-bun run --cwd $repo/packages/cli src/index.ts}"
 launch() {
   tmux new-session -d -s "$session" -x 120 -y 36 \
-    "cd '$root/project' && XDG_CONFIG_HOME='$XDG_CONFIG_HOME' XDG_DATA_HOME='$XDG_DATA_HOME' XDG_STATE_HOME='$XDG_STATE_HOME' XDG_CACHE_HOME='$XDG_CACHE_HOME' OPENCODE_CONFIG='$root/opencode.json' $cmd '$root/project' $* 2>>'$root/stderr.log'; sleep 30"
+    "cd '$root/project' && XDG_CONFIG_HOME='$XDG_CONFIG_HOME' XDG_DATA_HOME='$XDG_DATA_HOME' XDG_STATE_HOME='$XDG_STATE_HOME' XDG_CACHE_HOME='$XDG_CACHE_HOME' SUPERCODE_CONFIG='$root/supercode.json' $cmd '$root/project' $* 2>>'$root/stderr.log'; sleep 30"
 }
 launch --standalone
 
@@ -302,7 +302,7 @@ type_prompt "after dismissal"
 wait_for "smoke-ok: after dismissal" 60
 ok $((SECONDS - t))
 
-if [ -n "${OCL_BIN:-}" ]; then
+if [ -n "${SUPERCODE_BIN:-}" ]; then
   t=$SECONDS
   step "service restart with a pending permission re-asks"
   tmux kill-session -t "$session"

@@ -1,9 +1,9 @@
-import { Location } from "@opencode/core/location"
-import { LocationServiceMap } from "@opencode/core/location-services"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Plugin } from "@opencode/core/plugin"
-import { Session } from "@opencode/core/session"
-import { InvalidRequestError, ServiceUnavailableError } from "@opencode/protocol/errors"
+import { Location } from "@supercode/core/location"
+import { LocationServiceMap } from "@supercode/core/location-services"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Plugin } from "@supercode/core/plugin"
+import { Session } from "@supercode/core/session"
+import { InvalidRequestError, ServiceUnavailableError } from "@supercode/protocol/errors"
 import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest } from "effect/unstable/http"
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
@@ -12,7 +12,7 @@ import { missingSession } from "./handlers/session-error"
 export type LocationServices = Layer.Success<ReturnType<(typeof LocationServiceMap.Service)["get"]>>
 
 export class LocationMiddleware extends HttpApiMiddleware.Service<LocationMiddleware, { provides: LocationServices }>()(
-  "@opencode/HttpApiLocation",
+  "@supercode/HttpApiLocation",
 ) {}
 
 /**
@@ -58,7 +58,7 @@ export function requestRef(request: HttpServerRequest.HttpServerRequest): Locati
   const query = new URL(request.url, "http://localhost").searchParams
   const directory =
     query.get("location[directory]") ||
-    (request.headers["x-opencode-directory"] ? decode(request.headers["x-opencode-directory"]) : process.cwd())
+    (request.headers["x-supercode-directory"] ? decode(request.headers["x-supercode-directory"]) : process.cwd())
   return Location.Ref.make({
     directory: AbsolutePath.make(directory),
   })

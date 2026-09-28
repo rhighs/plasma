@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
-import type { FileDiffInfo, LocationRef } from "@opencode/client"
-import type { Vcs } from "@opencode/schema/vcs"
-import { Plugin } from "@opencode/plugin/tui"
-import type { KeymapCommand, Route } from "@opencode/plugin/tui/context"
+import type { FileDiffInfo, LocationRef } from "@supercode/client"
+import type { Vcs } from "@supercode/schema/vcs"
+import { Plugin } from "@supercode/plugin/tui"
+import type { KeymapCommand, Route } from "@supercode/plugin/tui/context"
 import {
   MouseButton,
   TextAttributes,
@@ -1233,7 +1233,7 @@ function Commands(props: { context: Plugin.Context }) {
 }
 
 export default Plugin.define({
-  id: "opencode.diffs",
+  id: "supercode.diffs",
   setup(context) {
     context.ui.router.register({
       name: ROUTE,

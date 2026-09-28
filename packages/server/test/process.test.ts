@@ -44,7 +44,7 @@ it.live("authenticates API requests behind the frontend transform while allowing
     const status = yield* Effect.promise(() =>
       fetch(new URL("/api/info", HttpServer.formatAddress(server.address)), {
         headers: {
-          authorization: `Basic ${btoa("opencode:secret")}`,
+          authorization: `Basic ${btoa("supercode:secret")}`,
           origin: "http://localhost:3000",
         },
       }),
@@ -74,7 +74,7 @@ it.live("authenticates API requests behind the frontend transform while allowing
 
           const status = yield* Effect.promise(() =>
             fetch(new URL("/api/info", HttpServer.formatAddress(server.address)), {
-              headers: { origin, authorization: `Basic ${btoa("opencode:secret")}` },
+              headers: { origin, authorization: `Basic ${btoa("supercode:secret")}` },
             }),
           )
           expect(status.status).toBe(200)
@@ -94,7 +94,7 @@ it.live("authenticates API requests behind the frontend transform while allowing
       fetch(new URL("/api/event", HttpServer.formatAddress(server.address)), {
         headers: {
           "accept-encoding": "br",
-          authorization: `Basic ${btoa("opencode:secret")}`,
+          authorization: `Basic ${btoa("supercode:secret")}`,
         },
       }),
     )
@@ -114,7 +114,7 @@ it.live("authenticates API requests behind the frontend transform while allowing
       fetch(new URL("/missing", HttpServer.formatAddress(server.address)), {
         headers: {
           "accept-encoding": "br",
-          authorization: `Basic ${btoa("opencode:secret")}`,
+          authorization: `Basic ${btoa("supercode:secret")}`,
         },
       }),
     )
@@ -139,7 +139,7 @@ it.live("authenticates API requests behind the frontend transform while allowing
       Effect.gen(function* () {
         yield* Effect.forEach(["GET", "HEAD"], (method) =>
           Effect.gen(function* () {
-            yield* Effect.forEach([undefined, `Basic ${btoa("opencode:wrong")}`], (authorization) =>
+            yield* Effect.forEach([undefined, `Basic ${btoa("supercode:wrong")}`], (authorization) =>
               Effect.gen(function* () {
                 const response = yield* Effect.promise(() =>
                   fetch(new URL(pathname, HttpServer.formatAddress(server.address)), {
@@ -155,7 +155,7 @@ it.live("authenticates API requests behind the frontend transform while allowing
             const response = yield* Effect.promise(() =>
               fetch(new URL(pathname, HttpServer.formatAddress(server.address)), {
                 method,
-                headers: { authorization: `Basic ${btoa("opencode:secret")}` },
+                headers: { authorization: `Basic ${btoa("supercode:secret")}` },
               }),
             )
             expect(response.status).toBe(200)

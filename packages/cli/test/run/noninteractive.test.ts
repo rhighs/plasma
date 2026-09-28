@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import {
-  OpenCode,
+  Supercode,
   type EventSubscribeOutput,
   type SessionMessageAssistantTool,
   type SessionMessageInfo,
-} from "@opencode/client/promise"
+} from "@supercode/client/promise"
 import { runNonInteractivePrompt } from "../../src/run/noninteractive"
 
 type V2Event = EventSubscribeOutput
@@ -230,9 +230,9 @@ async function run(input: {
   terminalDelay?: number
   auto?: boolean
   parents?: Record<string, string>
-  sdk?: ReturnType<typeof OpenCode.make>
+  sdk?: ReturnType<typeof Supercode.make>
 }) {
-  const sdk = input.sdk ?? OpenCode.make({ baseUrl: "https://opencode.test" })
+  const sdk = input.sdk ?? Supercode.make({ baseUrl: "https://supercode.test" })
   const values: V2Event[] = [{ id: "evt_connected", type: "server.connected", data: {} }]
   let wake: (() => void) | undefined
   const wait = Promise.withResolvers<void>()
@@ -442,7 +442,7 @@ describe("runNonInteractivePrompt", () => {
     })
     const globalOptions = {
       headers: {
-        "x-opencode-directory": "%2Fwork%20tree",
+        "x-supercode-directory": "%2Fwork%20tree",
       },
     }
     expect(sdk.session.form.cancel).toHaveBeenCalledWith({ sessionID: "global", formID: "frm_live" }, globalOptions)
@@ -454,7 +454,7 @@ describe("runNonInteractivePrompt", () => {
   })
 
   test("rejects a subagent's permission request and stops the run instead of hanging", async () => {
-    const sdk = OpenCode.make({ baseUrl: "https://opencode.test" })
+    const sdk = Supercode.make({ baseUrl: "https://supercode.test" })
     const output = await capture({
       sdk,
       parents: { ses_child: "ses_1", ses_grandchild: "ses_child" },
@@ -492,7 +492,7 @@ describe("runNonInteractivePrompt", () => {
   })
 
   test("cancels a subagent's question and stops the run", async () => {
-    const sdk = OpenCode.make({ baseUrl: "https://opencode.test" })
+    const sdk = Supercode.make({ baseUrl: "https://supercode.test" })
     const output = await capture({
       sdk,
       parents: { ses_child: "ses_1" },

@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { auth, refreshAuthorization } from "@modelcontextprotocol/client"
-import { ConfigMCP } from "@opencode/schema/config/mcp"
-import { Credential } from "@opencode/core/credential"
-import { Integration } from "@opencode/core/integration"
-import { McpClient } from "@opencode/core/mcp/client"
-import { McpOAuth } from "@opencode/core/mcp/oauth"
+import { ConfigMCP } from "@supercode/schema/config/mcp"
+import { Credential } from "@supercode/core/credential"
+import { Integration } from "@supercode/core/integration"
+import { McpClient } from "@supercode/core/mcp/client"
+import { McpOAuth } from "@supercode/core/mcp/oauth"
 import { Cause, Effect, Exit } from "effect"
 import { hostEnvironmentLayer } from "./fixture/environment"
 
@@ -465,7 +465,7 @@ describe("MCP OAuth", () => {
       const { url } = await Effect.runPromise(Effect.scoped(start(server))).finally(() => server.stop(true))
       expect(url.searchParams.get("client_id")).toBe("registered")
       expect(registrations).toHaveLength(1)
-      expect(registrations[0]).toMatchObject({ client_name: "opencode" })
+      expect(registrations[0]).toMatchObject({ client_name: "supercode" })
       expect(registrations[0]).not.toHaveProperty("client_uri")
     })
 

@@ -3,11 +3,11 @@ export * as VcsHgPlugin from "./hg.js"
 import path from "path"
 import { Effect } from "effect"
 import { ChildProcess } from "effect/unstable/process"
-import { define } from "@opencode/plugin/effect/plugin"
-import { FileDiff } from "@opencode/schema/file-diff"
-import { FileStatus, Info, Mode } from "@opencode/schema/vcs"
-import { FSUtil } from "@opencode/util/fs-util"
-import { AppProcess } from "@opencode/util/process"
+import { define } from "@supercode/plugin/effect/plugin"
+import { FileDiff } from "@supercode/schema/file-diff"
+import { FileStatus, Info, Mode } from "@supercode/schema/vcs"
+import { FSUtil } from "@supercode/util/fs-util"
+import { AppProcess } from "@supercode/util/process"
 import { Location } from "../../location.js"
 import type { Adapter, DiffOptions } from "../../vcs.js"
 import { DiffError } from "../../vcs.js"
@@ -23,7 +23,7 @@ import {
 } from "../../vcs/patch.js"
 
 export const Plugin = define({
-  id: "opencode.vcs.hg",
+  id: "supercode.vcs.hg",
   effect: Effect.fn("VcsHgPlugin")(function* (ctx) {
     const location = yield* Location.Service
     if (location.vcs?.type !== "hg") return

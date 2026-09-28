@@ -5,17 +5,17 @@
   "globalPassThroughEnv": ["CI"],
   "tasks": {
     "typecheck": {},
-    "@opencode/cli#typecheck": {
-      "dependsOn": ["@opencode/core#typecheck"]
+    "@supercode/cli#typecheck": {
+      "dependsOn": ["@supercode/core#typecheck"]
     },
-    "@opencode/server#typecheck": {
-      "dependsOn": ["@opencode/core#typecheck"]
+    "@supercode/server#typecheck": {
+      "dependsOn": ["@supercode/core#typecheck"]
     },
-    "@opencode/simulation#typecheck": {
-      "dependsOn": ["@opencode/core#typecheck"]
+    "@supercode/simulation#typecheck": {
+      "dependsOn": ["@supercode/core#typecheck"]
     },
-    "@opencode/tui#typecheck": {
-      "dependsOn": ["@opencode/core#typecheck"]
+    "@supercode/tui#typecheck": {
+      "dependsOn": ["@supercode/core#typecheck"]
     },
     "build": {
       "dependsOn": [],

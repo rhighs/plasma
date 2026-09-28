@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
-import { OpenCode, type OpenCodeEvent, type SessionInfo, type SessionMessageInfo } from "../src/promise"
+import { Supercode, type SupercodeEvent, type SessionInfo, type SessionMessageInfo } from "../src/promise"
 
 const model = { providerID: "fixture", id: "fixture" }
 const tokens = { input: 10, output: 60, reasoning: 0, cache: { read: 0, write: 0 } }
@@ -83,8 +83,8 @@ function fixture(messageWindow?: number) {
   }
   const transcript = (sessionID: string) => indexes(sessionID).map((index) => assistant(sessionID, index))
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
       const sessionID = url.pathname.split("/")[3] ?? ""
@@ -123,7 +123,7 @@ function fixture(messageWindow?: number) {
   }))
   root.data.session.remember(info("ses_main"))
   let seq = 0
-  const emit = (details: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
+  const emit = (details: SupercodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
   const durable = (sessionID: string) => ({ aggregateID: sessionID, seq: ++seq, version: 1 as const })
 
   function step(sessionID: string, index: number) {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
-import { OpenCode, type OpenCodeEvent, type SessionInboxItem } from "../src/promise"
+import { Supercode, type SupercodeEvent, type SessionInboxItem } from "../src/promise"
 
 const sessionID = "ses_revert"
 
@@ -24,8 +24,8 @@ const queued: SessionInboxItem = {
 
 test("cuts committed revert messages by transcript position and reconciles pending input", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const path = new URL((input instanceof Request ? input : new Request(input, init)).url).pathname
       if (path === `/api/session/${sessionID}/message`)
@@ -59,7 +59,7 @@ test("cuts committed revert messages by transcript position and reconciles pendi
       "msg_0003",
     ])
 
-    const committed: OpenCodeEvent = {
+    const committed: SupercodeEvent = {
       id: "evt_committed",
       created: 5,
       type: "session.revert.committed",

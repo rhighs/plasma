@@ -1,5 +1,5 @@
-import type { LocationGetOutput, ModelRef, OpenCodeClient, SessionInfo } from "@opencode/client/promise"
-import { Model } from "@opencode/schema/model"
+import type { LocationGetOutput, ModelRef, SupercodeClient, SessionInfo } from "@supercode/client/promise"
+import { Model } from "@supercode/schema/model"
 import { errorMessage } from "./util/error"
 
 const SESSION_PAGE_LIMIT = 50
@@ -13,7 +13,7 @@ export type SessionTarget = {
 }
 
 export type SessionTargetPreparation = (input: {
-  client: OpenCodeClient
+  client: SupercodeClient
   location: LocationGetOutput
   session: SessionInfo | undefined
   model: ModelRef | undefined
@@ -30,7 +30,7 @@ export class SessionTargetMutationError extends Error {
 }
 
 export async function resolveSessionTarget(input: {
-  client: OpenCodeClient
+  client: SupercodeClient
   location?: { directory?: string; workspace?: string }
   continue?: boolean
   session?: string
@@ -94,7 +94,7 @@ export function parseSessionTargetModel(value?: string): ModelRef | undefined {
 }
 
 async function selectSession(input: {
-  client: OpenCodeClient
+  client: SupercodeClient
   location?: { directory?: string }
   continue?: boolean
   session?: string
@@ -134,7 +134,7 @@ async function selectSession(input: {
 }
 
 async function latestSession(
-  client: OpenCodeClient,
+  client: SupercodeClient,
   location: LocationGetOutput,
   cursor?: string,
   signal?: AbortSignal,
@@ -155,7 +155,7 @@ async function latestSession(
   return latestSession(client, location, page.cursor.next, signal)
 }
 
-function resolveLocation(client: OpenCodeClient, location?: { directory?: string }, signal?: AbortSignal) {
+function resolveLocation(client: SupercodeClient, location?: { directory?: string }, signal?: AbortSignal) {
   if (!location && !signal) return client.location.get()
   if (!location) return client.location.get(undefined, { signal })
   return client.location.get({ location }, ...requestOptions(signal))

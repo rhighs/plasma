@@ -1,5 +1,5 @@
-import { define } from "@opencode/plugin/effect/plugin"
-import type { Document, Entry } from "@opencode/schema/config"
+import { define } from "@supercode/plugin/effect/plugin"
+import type { Document, Entry } from "@supercode/schema/config"
 import { Duration, Effect, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { Config } from "../../config.js"
@@ -8,7 +8,7 @@ import { Model } from "../../model.js"
 import { Provider } from "../../provider.js"
 import type { PluginInternal } from "../internal.js"
 
-const PACKAGES = new Set(["@opencode/ai/providers/openai-compatible", "@ai-sdk/openai-compatible"])
+const PACKAGES = new Set(["@supercode/ai/providers/openai-compatible", "@ai-sdk/openai-compatible"])
 // These have their own discovery plugins with richer metadata.
 const DEDICATED = new Set(["lmstudio", "ollama", "vllm"])
 
@@ -27,7 +27,7 @@ const Response = Schema.Struct({ data: Schema.Array(RemoteModel) })
  */
 export function make(interval: Duration.Input = "1 minute", timeout: Duration.Input = "2 seconds") {
   return define({
-    id: "opencode.provider.discovery",
+    id: "supercode.provider.discovery",
     effect: Effect.fn(function* (ctx) {
       const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
       const integrations = yield* Integration.Service

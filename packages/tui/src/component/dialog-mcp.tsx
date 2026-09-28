@@ -7,7 +7,7 @@ import { DialogSelect } from "../ui/dialog-select"
 import { useDialog } from "../ui/dialog"
 import { useTheme } from "../context/theme"
 import { TextAttributes } from "@opentui/core"
-import type { McpServer } from "@opencode/client"
+import type { McpServer } from "@supercode/client"
 import { useToast } from "../ui/toast"
 import { DialogErrorDetails } from "./dialog-error-details"
 import { DialogIntegration } from "./dialog-integration"
@@ -121,7 +121,7 @@ export function DialogMcp(props: { initialServer?: string; details?: boolean } =
     setDetail(server)
   }
 
-  // Enable and disable apply to this location until the OpenCode server restarts; nothing is written to config.
+  // Enable and disable apply to this location until the Supercode server restarts; nothing is written to config.
   // The mcp.status.changed event refreshes the list, so no manual sync is needed.
   const request = (name: string, label: string, action: "connect" | "disconnect") => {
     if (loading().has(name)) return

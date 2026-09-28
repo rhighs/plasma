@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import type { SessionMessageInfo } from "@opencode/client"
+import type { SessionMessageInfo } from "@supercode/client"
 import { createSearchIndex, searchEntries, searchKey, searchSnippet } from "../../../src/routes/session/search"
 
 const assistant = (

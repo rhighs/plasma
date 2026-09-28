@@ -1,14 +1,14 @@
-import { Session } from "@opencode/core/session"
-import { SessionStats } from "@opencode/core/session/stats"
-import { SessionContextBreakdown } from "@opencode/core/session/context-breakdown"
-import { SessionTitle } from "@opencode/core/session/title"
-import { SessionTransfer } from "@opencode/core/session/transfer"
-import { InstructionEntry } from "@opencode/core/session/instruction-entry"
-import { Form } from "@opencode/core/form"
+import { Session } from "@supercode/core/session"
+import { SessionStats } from "@supercode/core/session/stats"
+import { SessionContextBreakdown } from "@supercode/core/session/context-breakdown"
+import { SessionTitle } from "@supercode/core/session/title"
+import { SessionTransfer } from "@supercode/core/session/transfer"
+import { InstructionEntry } from "@supercode/core/session/instruction-entry"
+import { Form } from "@supercode/core/form"
 import { DateTime, Effect, Stream } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Api } from "../api"
-import { SessionsCursor } from "@opencode/protocol/groups/session"
+import { SessionsCursor } from "@supercode/protocol/groups/session"
 import {
   ConflictError,
   CommandExecutionError,
@@ -22,8 +22,8 @@ import {
   ServiceUnavailableError,
   SessionBusyError,
   SkillNotFoundError,
-} from "@opencode/protocol/errors"
-import { AbsolutePath } from "@opencode/core/schema"
+} from "@supercode/protocol/errors"
+import { AbsolutePath } from "@supercode/core/schema"
 import { failedMessageDecode, failedSnapshot, missingMessage, missingSession } from "./session-error"
 
 const DefaultSessionsLimit = 50

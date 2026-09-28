@@ -2,28 +2,28 @@ import { describe, expect } from "bun:test"
 import path from "path"
 import { chmod, mkdir, readdir, rm } from "fs/promises"
 import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, LayerMap, Queue } from "effect"
-import { Worktree } from "@opencode/schema/worktree"
-import { Workspace } from "@opencode/schema/workspace"
-import { Bus } from "@opencode/core/bus"
-import { Config } from "@opencode/core/config"
-import { Database } from "@opencode/core/database/database"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Instance } from "@opencode/core/instance"
-import { Location } from "@opencode/core/location"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
-import type { LocationServices } from "@opencode/core/location-services"
-import { Project } from "@opencode/core/project"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Session } from "@opencode/core/session"
-import { SessionEvent } from "@opencode/core/session/event"
-import { SessionExecution } from "@opencode/core/session/execution"
-import { SessionMove } from "@opencode/core/session/move"
-import { SessionProjector } from "@opencode/core/session/projector"
-import { SessionRunner } from "@opencode/core/session/runner/index"
-import { SessionStore } from "@opencode/core/session/store"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { Global } from "@opencode/util/global"
+import { Worktree } from "@supercode/schema/worktree"
+import { Workspace } from "@supercode/schema/workspace"
+import { Bus } from "@supercode/core/bus"
+import { Config } from "@supercode/core/config"
+import { Database } from "@supercode/core/database/database"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { Instance } from "@supercode/core/instance"
+import { Location } from "@supercode/core/location"
+import { LocationServiceMap } from "@supercode/core/location-service-map"
+import type { LocationServices } from "@supercode/core/location-services"
+import { Project } from "@supercode/core/project"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Session } from "@supercode/core/session"
+import { SessionEvent } from "@supercode/core/session/event"
+import { SessionExecution } from "@supercode/core/session/execution"
+import { SessionMove } from "@supercode/core/session/move"
+import { SessionProjector } from "@supercode/core/session/projector"
+import { SessionRunner } from "@supercode/core/session/runner/index"
+import { SessionStore } from "@supercode/core/session/store"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { makeGlobalNode } from "@supercode/util/effect/app-node"
+import { Global } from "@supercode/util/global"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
@@ -210,7 +210,7 @@ describe("Session.move", () => {
           yield* Effect.promise(() => Promise.all([mkdir(source), mkdir(destination)]))
           if (broken)
             yield* Effect.promise(() =>
-              Bun.write(path.join(source, "opencode.json"), JSON.stringify({ instructions: ["{file:./missing.txt}"] })),
+              Bun.write(path.join(source, "supercode.json"), JSON.stringify({ instructions: ["{file:./missing.txt}"] })),
             )
           const session = yield* Session.Service
           const execution = yield* SessionExecution.Service
@@ -267,7 +267,7 @@ describe("Session.move", () => {
           const destination = AbsolutePath.make(path.join(tmp.path, "destination"))
           yield* Effect.promise(() => Promise.all([mkdir(source.directory), mkdir(destination)]))
           const config = JSON.stringify({ instructions: ["{file:./missing.txt}"] })
-          if (!broken) yield* Effect.promise(() => Bun.write(path.join(source.directory, "opencode.json"), config))
+          if (!broken) yield* Effect.promise(() => Bun.write(path.join(source.directory, "supercode.json"), config))
           const selectedID = Session.ID.create()
           const replacements: LayerNode.Replacements = [
             Global.node.replace(tempGlobalLayer),

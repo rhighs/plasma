@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
-import { OpenCode, type OpenCodeEvent } from "../src/promise"
+import { Supercode, type SupercodeEvent } from "../src/promise"
 
 test("events for a session this client does not follow leave no transcript", () => {
   const setup = fixture()
@@ -50,8 +50,8 @@ const location = { directory: "/project" }
 
 function fixture() {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async () => Response.json({ data: [], cursor: {} }),
   })
   const root = createRoot((dispose) => ({
@@ -68,7 +68,7 @@ function fixture() {
       },
     }),
   }))
-  const emit = (details: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
+  const emit = (details: SupercodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
   return {
     ...root,
     emit,

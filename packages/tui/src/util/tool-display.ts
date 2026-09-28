@@ -1,5 +1,5 @@
 import os from "os"
-import type { SessionMessageAssistantTool } from "@opencode/client/promise"
+import type { SessionMessageAssistantTool } from "@supercode/client/promise"
 import { Locale } from "./locale"
 import { formatPath } from "./path-format"
 import { isRecord } from "./record"

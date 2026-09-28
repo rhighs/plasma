@@ -1,4 +1,4 @@
-import { Model } from "@opencode/core/model"
+import { Model } from "@supercode/core/model"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Api } from "../api"

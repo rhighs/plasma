@@ -1,6 +1,6 @@
 import type { JSX } from "solid-js"
 import type { RGBA } from "@opentui/core"
-import { openUrl } from "@opencode/util/open"
+import { openUrl } from "@supercode/util/open"
 
 export interface LinkProps {
   href: string

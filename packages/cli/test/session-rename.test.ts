@@ -16,7 +16,7 @@ function run(args: string[], env: Record<string, string | undefined>) {
 }
 
 test("session rename updates the title on a private server", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-session-rename-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-session-rename-"))
   const env = isolatedEnv(root)
   const sessionID = "ses_rename_test"
   const file = path.join(root, "session.json")

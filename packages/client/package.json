@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "private": true,
-  "name": "@opencode/client",
+  "name": "@supercode/client",
   "version": "2.0.18",
   "type": "module",
   "license": "MIT",
@@ -22,8 +22,8 @@
     "typecheck": "tsgo --noEmit"
   },
   "dependencies": {
-    "@opencode/schema": "workspace:*",
-    "@opencode/protocol": "workspace:*"
+    "@supercode/schema": "workspace:*",
+    "@supercode/protocol": "workspace:*"
   },
   "peerDependencies": {
     "effect": "4.0.0-rc.112",
@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
-    "@opencode/httpapi-codegen": "workspace:*",
+    "@supercode/httpapi-codegen": "workspace:*",
     "@tsconfig/bun": "catalog:",
     "@types/bun": "catalog:",
     "@typescript/native-preview": "catalog:",

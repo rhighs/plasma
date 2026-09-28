@@ -10,13 +10,13 @@ describe("CLI frontend import boundaries", () => {
     const imports: string[] = []
     for await (const file of glob.scan({ cwd: path.join(root, "packages/cli") })) {
       const source = await Bun.file(path.join(root, "packages/cli", file)).text()
-      if (/["']@opencode\/core(?:\/[^"']*)?["']/.test(source)) imports.push(file)
+      if (/["']@supercode\/core(?:\/[^"']*)?["']/.test(source)) imports.push(file)
     }
     expect(imports).toEqual([])
   })
 
   test("exposes only the intentional package entrypoints", async () => {
-    const run = await import("@opencode/cli/run")
+    const run = await import("@supercode/cli/run")
 
     expect(Object.keys(run).sort()).toEqual(["runNonInteractive", "runV1Bridge"])
   })

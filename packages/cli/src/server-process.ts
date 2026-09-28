@@ -1,20 +1,20 @@
 export * as ServerProcess from "./server-process"
 
 import { NodeServices } from "@effect/platform-node"
-import { Service, type DiscoverOptions } from "@opencode/client/effect/service"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Global } from "@opencode/util/global"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
-import { AppProcess } from "@opencode/util/process"
+import { Service, type DiscoverOptions } from "@supercode/client/effect/service"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Global } from "@supercode/util/global"
+import { SUPERCODE_ARTIFACT, SUPERCODE_CHANNEL, SUPERCODE_VERSION } from "./version"
+import { AppProcess } from "@supercode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { Effect, Option, Redacted, Schedule, Schema } from "effect"
-import { PersistentPty } from "@opencode/schema/persistent-pty"
+import { PersistentPty } from "@supercode/schema/persistent-pty"
 import { HttpServer } from "effect/unstable/http"
 import { Env } from "./env"
 import { ServiceConfig } from "./services/service-config"
 import { ServiceRegistration } from "./services/service-registration"
 import { databasePath } from "./database-path"
-import { Flock } from "@opencode/util/flock"
+import { Flock } from "@supercode/util/flock"
 import path from "node:path"
 
 export type Mode = "default" | "service" | "stdio"
@@ -33,7 +33,7 @@ export const run = Effect.fnUntraced(function* (options: Options) {
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
         replacements: [
           Global.node.replace(
-            Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
+            Global.layerWith(process.env.SUPERCODE_CONFIG_DIR ? { config: process.env.SUPERCODE_CONFIG_DIR } : {}),
           ),
         ],
       }),
@@ -43,8 +43,8 @@ export const run = Effect.fnUntraced(function* (options: Options) {
 })
 
 const processEffect = Effect.fnUntraced(function* (options: Options) {
-  const inherited = process.env.OPENCODE_PTY_HANDOFF
-  delete process.env.OPENCODE_PTY_HANDOFF
+  const inherited = process.env.SUPERCODE_PTY_HANDOFF
+  delete process.env.SUPERCODE_PTY_HANDOFF
   const handoff =
     inherited === undefined
       ? undefined
@@ -80,12 +80,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               ),
             ))
       if (!owned) return
-      const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
+      const { start } = yield* Effect.promise(() => import("@supercode/server/process"))
       const environmentPassword = yield* Env.password
       // Keep the lease credential out of the environment inherited by tools.
       if (options.mode === "stdio") {
-        delete process.env.OPENCODE_PASSWORD
-        delete process.env.OPENCODE_SERVER_PASSWORD
+        delete process.env.SUPERCODE_PASSWORD
       }
       const password =
         options.mode === "service"
@@ -98,41 +97,41 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const server = yield* start(
         {
           app: {
-            name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
-            version: OPENCODE_VERSION,
-            channel: OPENCODE_CHANNEL,
+            name: process.env.SUPERCODE_CLIENT ?? SUPERCODE_ARTIFACT,
+            version: SUPERCODE_VERSION,
+            channel: SUPERCODE_CHANNEL,
           },
           hostname,
           port,
           cors: options.cors ?? config.cors,
           password,
           pty: { handoff },
-          simulation: truthy(process.env.OPENCODE_SIMULATE),
+          simulation: truthy(process.env.SUPERCODE_SIMULATE),
           database: {
             path: database,
           },
           models: {
-            url: process.env.OPENCODE_MODELS_URL,
-            file: process.env.OPENCODE_MODELS_PATH,
-            fetch: Boolean(process.env.OPENCODE_MODELS_URL) || truthy(process.env.OPENCODE_MODELS_FETCH),
+            url: process.env.SUPERCODE_MODELS_URL,
+            file: process.env.SUPERCODE_MODELS_PATH,
+            fetch: Boolean(process.env.SUPERCODE_MODELS_URL) || truthy(process.env.SUPERCODE_MODELS_FETCH),
           },
           config: {
-            directory: process.env.OPENCODE_CONFIG_DIR,
+            directory: process.env.SUPERCODE_CONFIG_DIR,
             project: !truthy(
-              process.env.OPENCODE_CONFIG_PROJECT_DISABLE ?? process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
+              process.env.SUPERCODE_CONFIG_PROJECT_DISABLE ?? process.env.SUPERCODE_DISABLE_PROJECT_CONFIG,
             ),
-            file: process.env.OPENCODE_CONFIG,
-            content: process.env.OPENCODE_CONFIG_CONTENT,
+            file: process.env.SUPERCODE_CONFIG,
+            content: process.env.SUPERCODE_CONFIG_CONTENT,
           },
           windows: {
-            gitbash: process.env.OPENCODE_GIT_BASH_PATH,
+            gitbash: process.env.SUPERCODE_GIT_BASH_PATH,
           },
           fs: {
-            filewatcher: !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER),
+            filewatcher: !truthy(process.env.SUPERCODE_FILEWATCHER_DISABLE ?? process.env.SUPERCODE_DISABLE_FILEWATCHER),
             fff:
-              process.env.OPENCODE_DISABLE_FFF === undefined
+              process.env.SUPERCODE_DISABLE_FFF === undefined
                 ? process.platform !== "win32"
-                : !truthy(process.env.OPENCODE_DISABLE_FFF),
+                : !truthy(process.env.SUPERCODE_DISABLE_FFF),
           },
         },
         serviceOptions === undefined
@@ -160,7 +159,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                 : Effect.fail(
                     new Error(
                       `Managed service port ${port} on ${hostname} is already in use by another process. ` +
-                        "Configure another port with `ocl service set port <port>` and start the service again.",
+                        "Configure another port with `supercode service set port <port>` and start the service again.",
                       { cause: error },
                     ),
                   ),
@@ -188,7 +187,7 @@ const lockDatabase = (database: string, state: string) =>
         Flock.acquire(database, { dir: path.join(state, "locks"), staleMs: 10_000, timeoutMs: 20_000, signal }),
       catch: (cause) =>
         new Error(
-          `Another ocl server is already using ${database}. Stop it with \`ocl service stop\`, or connect to it instead of starting a second server.`,
+          `Another supercode server is already using ${database}. Stop it with \`supercode service stop\`, or connect to it instead of starting a second server.`,
           { cause },
         ),
     }).pipe(Effect.interruptible),

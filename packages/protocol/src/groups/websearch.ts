@@ -1,5 +1,5 @@
-import { Location } from "@opencode/schema/location"
-import { WebSearch } from "@opencode/schema/websearch"
+import { Location } from "@supercode/schema/location"
+import { WebSearch } from "@supercode/schema/websearch"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { InvalidRequestError, ServiceUnavailableError } from "../errors.js"

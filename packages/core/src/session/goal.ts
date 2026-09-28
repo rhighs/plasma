@@ -1,7 +1,7 @@
 export * as SessionGoal from "./goal.js"
 
-import { COMPLETE, fromMetadata } from "@opencode/schema/session-goal"
-import { optional } from "@opencode/schema/schema"
+import { COMPLETE, fromMetadata } from "@supercode/schema/session-goal"
+import { optional } from "@supercode/schema/schema"
 import { Effect, Schema } from "effect"
 import { Instructions } from "../instructions/index.js"
 import type { SessionSchema } from "./schema.js"

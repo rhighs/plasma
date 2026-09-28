@@ -1,4 +1,4 @@
-import { Config } from "@opencode/tui/config"
+import { Config } from "@supercode/tui/config"
 import { Schema } from "effect"
 
 export const Info = Schema.Struct({

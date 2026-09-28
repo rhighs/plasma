@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { SessionMessageInfo } from "@opencode/client"
+import type { SessionMessageInfo } from "@supercode/client"
 import { contextUsage, lastAssistantWithUsage, sessionFamily } from "../../src/util/session"
 import { model } from "../fixture/local"
 

@@ -1,37 +1,37 @@
-import { Database } from "@opencode/core/database/database"
-import { V1Migration } from "@opencode/core/database/v1-migration"
-import { App } from "@opencode/core/app"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Node } from "@opencode/util/effect/app-node"
-import { httpClient } from "@opencode/util/effect/app-node-platform"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Bus } from "@opencode/core/bus"
-import { EventLogger } from "@opencode/core/event-logger"
-import { FileSystemSearch } from "@opencode/core/filesystem/search"
-import { Credential } from "@opencode/core/credential"
-import { Config } from "@opencode/core/config"
-import { PermissionSaved } from "@opencode/core/permission/saved"
-import { PtyTicket } from "@opencode/core/pty/ticket"
-import { PersistentPty } from "@opencode/core/persistent-pty"
-import { Project } from "@opencode/core/project"
-import { Worktree } from "@opencode/core/worktree"
-import { Session } from "@opencode/core/session"
-import { Instance } from "@opencode/core/instance/service"
-import { SessionTransfer } from "@opencode/core/session/transfer"
-import { ShellSelect } from "@opencode/core/shell/select"
-import { Job } from "@opencode/core/job"
-import { Mcp } from "@opencode/core/mcp/index"
-import { Global } from "@opencode/util/global"
-import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
-import { LocationActivity } from "@opencode/core/location-activity"
-import { ModelsDev } from "@opencode/core/models-dev"
-import { SessionRestart } from "@opencode/core/session/execution/restart"
-import { PluginUpdate } from "@opencode/core/plugin/update"
-import { SdkPlugins } from "@opencode/core/plugin/sdk"
-import { WellKnown } from "@opencode/core/wellknown"
-import { Workspace } from "@opencode/core/workspace"
-import { Watcher } from "@opencode/core/filesystem/watcher"
+import { Database } from "@supercode/core/database/database"
+import { V1Migration } from "@supercode/core/database/v1-migration"
+import { App } from "@supercode/core/app"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Node } from "@supercode/util/effect/app-node"
+import { httpClient } from "@supercode/util/effect/app-node-platform"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { Bus } from "@supercode/core/bus"
+import { EventLogger } from "@supercode/core/event-logger"
+import { FileSystemSearch } from "@supercode/core/filesystem/search"
+import { Credential } from "@supercode/core/credential"
+import { Config } from "@supercode/core/config"
+import { PermissionSaved } from "@supercode/core/permission/saved"
+import { PtyTicket } from "@supercode/core/pty/ticket"
+import { PersistentPty } from "@supercode/core/persistent-pty"
+import { Project } from "@supercode/core/project"
+import { Worktree } from "@supercode/core/worktree"
+import { Session } from "@supercode/core/session"
+import { Instance } from "@supercode/core/instance/service"
+import { SessionTransfer } from "@supercode/core/session/transfer"
+import { ShellSelect } from "@supercode/core/shell/select"
+import { Job } from "@supercode/core/job"
+import { Mcp } from "@supercode/core/mcp/index"
+import { Global } from "@supercode/util/global"
+import { InstructionDiscovery } from "@supercode/core/instruction-discovery"
+import { LocationServiceMap } from "@supercode/core/location-service-map"
+import { LocationActivity } from "@supercode/core/location-activity"
+import { ModelsDev } from "@supercode/core/models-dev"
+import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { PluginUpdate } from "@supercode/core/plugin/update"
+import { SdkPlugins } from "@supercode/core/plugin/sdk"
+import { WellKnown } from "@supercode/core/wellknown"
+import { Workspace } from "@supercode/core/workspace"
+import { Watcher } from "@supercode/core/filesystem/watcher"
 import { HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Context, Effect, Layer, Option } from "effect"
@@ -131,7 +131,7 @@ function makeRoutes<AuthError, AuthServices>(
     Mcp.node.replace(
       Mcp.configured({
         clientInfo: {
-          name: options.app?.name ?? "opencode",
+          name: options.app?.name ?? "supercode",
           version: options.app?.version ?? "unknown",
         },
       }),
@@ -149,7 +149,7 @@ function makeRoutes<AuthError, AuthServices>(
   const serviceLayer = options.simulation
     ? Layer.unwrap(
         Effect.gen(function* () {
-          const { simulationReplacements } = yield* Effect.promise(() => import("@opencode/simulation/backend"))
+          const { simulationReplacements } = yield* Effect.promise(() => import("@supercode/simulation/backend"))
           const simulation = yield* simulationReplacements({ version: App.make(options.app).version })
           return build([...overrides, ...simulation])
         }),

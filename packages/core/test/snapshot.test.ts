@@ -3,13 +3,13 @@ import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Deferred, Effect, Fiber, Layer } from "effect"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Git } from "@opencode/core/git"
-import { Global } from "@opencode/util/global"
-import { Location } from "@opencode/core/location"
-import { AbsolutePath, RelativePath } from "@opencode/core/schema"
-import { Snapshot } from "@opencode/core/snapshot"
-import { Hash } from "@opencode/util/hash"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { Git } from "@supercode/core/git"
+import { Global } from "@supercode/util/global"
+import { Location } from "@supercode/core/location"
+import { AbsolutePath, RelativePath } from "@supercode/core/schema"
+import { Snapshot } from "@supercode/core/snapshot"
+import { Hash } from "@supercode/util/hash"
 import { tmpdir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -209,7 +209,7 @@ describe("Snapshot", () => {
 
               expect(yield* exists(looseObject(repository, old))).toBe(true)
               // Last maintained long ago, even if the background sweep already visited the new repository.
-              const stamp = path.join(repository, "opencode-maintenance")
+              const stamp = path.join(repository, "supercode-maintenance")
               yield* Effect.promise(() => fs.writeFile(stamp, "0"))
               yield* snapshot.maintain()
               expect(yield* exists(looseObject(repository, old))).toBe(false)
@@ -278,7 +278,7 @@ describe("Snapshot", () => {
                     await git("repack", "-d", "-l", "-q")
                     await git("config", "gc.autoPackLimit", "1")
                   })
-                yield* Effect.promise(() => fs.writeFile(path.join(repository, "opencode-maintenance"), "0"))
+                yield* Effect.promise(() => fs.writeFile(path.join(repository, "supercode-maintenance"), "0"))
                 yield* snapshot.maintain()
 
                 yield* snapshot.restore({ files: new Map([[RelativePath.make("a.txt"), reused]]) })
@@ -438,5 +438,5 @@ async function initGit(directory: string, commit = false) {
   await $`git init`.cwd(directory).quiet()
   await $`git -c core.fsmonitor=false add .`.cwd(directory).quiet()
   if (!commit) return
-  await $`git -c user.email=test@opencode.test -c user.name=Test commit --no-gpg-sign -m initial`.cwd(directory).quiet()
+  await $`git -c user.email=test@supercode.test -c user.name=Test commit --no-gpg-sign -m initial`.cwd(directory).quiet()
 }

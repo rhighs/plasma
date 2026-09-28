@@ -1,18 +1,18 @@
 import { chmod } from "node:fs/promises"
-import { Agent } from "@opencode/core/agent"
+import { Agent } from "@supercode/core/agent"
 import { describe, expect } from "bun:test"
 import { Effect, Schedule } from "effect"
-import { Credential } from "@opencode/core/credential"
-import { Model } from "@opencode/core/model"
-import { Plugin } from "@opencode/core/plugin"
-import { PluginHost } from "@opencode/core/plugin/host"
-import { PluginHooks } from "@opencode/core/plugin/hooks"
-import { AzurePlugin } from "@opencode/core/plugin/provider/azure"
-import { Provider } from "@opencode/core/provider"
-import { Integration } from "@opencode/core/integration"
-import { Location } from "@opencode/core/location"
-import { Session } from "@opencode/core/session"
-import { AppProcess } from "@opencode/util/process"
+import { Credential } from "@supercode/core/credential"
+import { Model } from "@supercode/core/model"
+import { Plugin } from "@supercode/core/plugin"
+import { PluginHost } from "@supercode/core/plugin/host"
+import { PluginHooks } from "@supercode/core/plugin/hooks"
+import { AzurePlugin } from "@supercode/core/plugin/provider/azure"
+import { Provider } from "@supercode/core/provider"
+import { Integration } from "@supercode/core/integration"
+import { Location } from "@supercode/core/location"
+import { Session } from "@supercode/core/session"
+import { AppProcess } from "@supercode/util/process"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
@@ -244,7 +244,7 @@ describe("AzurePlugin", () => {
           const models = yield* Model.Service
           yield* catalog.transform((editor) => {
             editor.update(Provider.ID.azure, (provider) => {
-              provider.package = "@opencode/ai/providers/azure/responses"
+              provider.package = "@supercode/ai/providers/azure/responses"
             })
             editor.models.update(Provider.ID.azure, Model.ID.make("gpt-5-mini"), () => {})
             editor.models.update(Provider.ID.azure, Model.ID.make("gpt-5-nano"), () => {})
@@ -325,7 +325,7 @@ describe("AzurePlugin", () => {
         const catalog = yield* Provider.Service
         yield* catalog.transform((catalog) => {
           catalog.update(Provider.ID.azure, (item) => {
-            item.package = "@opencode/ai/providers/azure/responses"
+            item.package = "@supercode/ai/providers/azure/responses"
           })
         })
         yield* addPlugin()
@@ -340,7 +340,7 @@ describe("AzurePlugin", () => {
         const catalog = yield* Provider.Service
         yield* catalog.transform((catalog) => {
           catalog.update(Provider.ID.azure, (item) => {
-            item.package = "@opencode/ai/providers/azure/responses"
+            item.package = "@supercode/ai/providers/azure/responses"
           })
         })
         yield* addPlugin()
@@ -356,14 +356,14 @@ describe("AzurePlugin", () => {
         const models = yield* Model.Service
         yield* catalog.transform((catalog) => {
           catalog.update(Provider.ID.azure, (provider) => {
-            provider.package = "@opencode/ai/providers/openai-compatible"
+            provider.package = "@supercode/ai/providers/openai-compatible"
             provider.activation = "enabled"
             provider.settings = {
               baseURL: "https://${AZURE_COGNITIVE_SERVICES_RESOURCE_NAME}.cognitiveservices.azure.com/openai",
             }
           })
           catalog.models.update(Provider.ID.azure, Model.ID.make("anthropic"), (model) => {
-            model.package = "@opencode/ai/providers/anthropic"
+            model.package = "@supercode/ai/providers/anthropic"
             model.settings = {
               resourceName: "model-resource",
               baseURL: "https://${AZURE_RESOURCE_NAME}.services.ai.azure.com/anthropic/v1",
@@ -390,7 +390,7 @@ describe("AzurePlugin", () => {
         const catalog = yield* Provider.Service
         yield* catalog.transform((catalog) => {
           catalog.update(Provider.ID.azure, (item) => {
-            item.package = "@opencode/ai/providers/azure/responses"
+            item.package = "@supercode/ai/providers/azure/responses"
             item.settings = { resourceName: "from-config" }
           })
           catalog.update(Provider.ID.openai, () => {})
@@ -408,7 +408,7 @@ describe("AzurePlugin", () => {
         const catalog = yield* Provider.Service
         yield* catalog.transform((catalog) => {
           catalog.update(Provider.ID.azure, (item) => {
-            item.package = "@opencode/ai/providers/azure/responses"
+            item.package = "@supercode/ai/providers/azure/responses"
             item.settings = { resourceName: "" }
           })
         })
@@ -424,7 +424,7 @@ describe("AzurePlugin", () => {
         const catalog = yield* Provider.Service
         yield* catalog.transform((catalog) => {
           catalog.update(Provider.ID.azure, (item) => {
-            item.package = "@opencode/ai/providers/azure/responses"
+            item.package = "@supercode/ai/providers/azure/responses"
             item.settings = { resourceName: "   " }
           })
         })
@@ -449,12 +449,12 @@ describe("AzurePlugin", () => {
         }
         yield* catalog.transform((editor) => {
           editor.update(Provider.ID.azure, (provider) => {
-            provider.package = "@opencode/ai/providers/azure/responses"
+            provider.package = "@supercode/ai/providers/azure/responses"
             provider.activation = "enabled"
           })
           editor.models.update(Provider.ID.azure, models.responses, () => {})
           editor.models.update(Provider.ID.azure, models.chat, (model) => {
-            model.package = "@opencode/ai/providers/azure/chat"
+            model.package = "@supercode/ai/providers/azure/chat"
           })
           editor.models.update(Provider.ID.azure, models.preview, (model) => {
             model.settings = { apiVersion: "2025-04-01-preview" }
@@ -466,7 +466,7 @@ describe("AzurePlugin", () => {
             model.settings = { baseURL: "https://gateway.example/azure" }
           })
           editor.models.update(Provider.ID.azure, models.nonAzure, (model) => {
-            model.package = "@opencode/ai/providers/anthropic"
+            model.package = "@supercode/ai/providers/anthropic"
           })
         })
 

@@ -6,7 +6,7 @@ bun install
 bun run build
 bun run link
 echo
-echo "Installed $HOME/.local/bin/ocl -> $(pwd)/bin/ocl"
+echo "Installed $HOME/.local/bin/supercode -> $(pwd)/bin/supercode"
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *) echo "Add $HOME/.local/bin to PATH: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;

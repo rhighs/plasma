@@ -1,15 +1,15 @@
 export * as ModelResolver from "./model-resolver.js"
 
-import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { LanguageModel, ProviderConfigurationError } from "@opencode/ai"
-import { Auth } from "@opencode/ai/route"
+import { makeLocationNode } from "@supercode/util/effect/app-node"
+import { LanguageModel, ProviderConfigurationError } from "@supercode/ai"
+import { Auth } from "@supercode/ai/route"
 import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { AISDK } from "./aisdk.js"
 import { Credential } from "./credential.js"
 import { Integration } from "./integration.js"
 import { Capabilities, ID, Info, Model, Ref, VariantID } from "./model.js"
 import type { RuntimeInfo } from "./model.js"
-import { Npm } from "@opencode/util/npm"
+import { Npm } from "@supercode/util/npm"
 import { Provider } from "./provider.js"
 
 export class VariantUnavailableError extends Schema.TaggedError<VariantUnavailableError>()(
@@ -133,7 +133,7 @@ export interface Interface {
   readonly resolveModel: (model: Info, variant?: VariantID) => Effect.Effect<Resolved, Error>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/ModelResolver") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/ModelResolver") {}
 
 // Variant resolution adds request-local overlays without changing the committed model snapshot.
 export const withVariant = (
@@ -305,11 +305,11 @@ function unresolvedProviderVariables(model: RuntimeInfo, baseURL: string) {
 const nativeCredentialSettings = (specifier: string, credential: Credential.Value | undefined) => {
   if (!credential) return {}
   if (credential.type === "key") return { apiKey: credential.key }
-  if (specifier === "@opencode/ai/providers/anthropic" || specifier === "@opencode/ai/providers/anthropic-compatible")
+  if (specifier === "@supercode/ai/providers/anthropic" || specifier === "@supercode/ai/providers/anthropic-compatible")
     return { authToken: credential.access }
   if (
-    specifier === "@opencode/ai/providers/google-vertex" ||
-    specifier.startsWith("@opencode/ai/providers/google-vertex/")
+    specifier === "@supercode/ai/providers/google-vertex" ||
+    specifier.startsWith("@supercode/ai/providers/google-vertex/")
   )
     return { accessToken: credential.access }
   return { apiKey: credential.access }
@@ -438,26 +438,26 @@ function usesAPIKeyAuth(packageName: string | undefined) {
     name === "@ai-sdk/xai" ||
     name === "@openrouter/ai-sdk-provider" ||
     name === "@ai-sdk/azure" ||
-    name === "@opencode/ai/providers/openai" ||
-    name?.startsWith("@opencode/ai/providers/openai/") === true ||
-    name === "@opencode/ai/providers/anthropic" ||
-    name === "@opencode/ai/providers/anthropic-compatible" ||
-    name === "@opencode/ai/providers/baseten" ||
-    name === "@opencode/ai/providers/cerebras" ||
-    name === "@opencode/ai/providers/cloudflare-ai-gateway" ||
-    name === "@opencode/ai/providers/cloudflare-workers-ai" ||
-    name === "@opencode/ai/providers/deepinfra" ||
-    name === "@opencode/ai/providers/deepseek" ||
-    name === "@opencode/ai/providers/fireworks" ||
-    name === "@opencode/ai/providers/openai-compatible" ||
-    name === "@opencode/ai/providers/google" ||
-    name === "@opencode/ai/providers/groq" ||
-    name === "@opencode/ai/providers/mistral" ||
-    name === "@opencode/ai/providers/togetherai" ||
-    name === "@opencode/ai/providers/xai" ||
-    name === "@opencode/ai/providers/openrouter" ||
-    name === "@opencode/ai/providers/azure" ||
-    name?.startsWith("@opencode/ai/providers/azure/") === true
+    name === "@supercode/ai/providers/openai" ||
+    name?.startsWith("@supercode/ai/providers/openai/") === true ||
+    name === "@supercode/ai/providers/anthropic" ||
+    name === "@supercode/ai/providers/anthropic-compatible" ||
+    name === "@supercode/ai/providers/baseten" ||
+    name === "@supercode/ai/providers/cerebras" ||
+    name === "@supercode/ai/providers/cloudflare-ai-gateway" ||
+    name === "@supercode/ai/providers/cloudflare-workers-ai" ||
+    name === "@supercode/ai/providers/deepinfra" ||
+    name === "@supercode/ai/providers/deepseek" ||
+    name === "@supercode/ai/providers/fireworks" ||
+    name === "@supercode/ai/providers/openai-compatible" ||
+    name === "@supercode/ai/providers/google" ||
+    name === "@supercode/ai/providers/groq" ||
+    name === "@supercode/ai/providers/mistral" ||
+    name === "@supercode/ai/providers/togetherai" ||
+    name === "@supercode/ai/providers/xai" ||
+    name === "@supercode/ai/providers/openrouter" ||
+    name === "@supercode/ai/providers/azure" ||
+    name?.startsWith("@supercode/ai/providers/azure/") === true
   )
 }
 

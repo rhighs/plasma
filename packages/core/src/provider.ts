@@ -1,19 +1,19 @@
 export * as Provider from "./provider.js"
 
 import { Context, Effect, Layer, Schema, Stream, Struct } from "effect"
-import { Provider } from "@opencode/schema/provider"
-import { Model } from "@opencode/schema/model"
-import { makeLocationNode } from "@opencode/util/effect/app-node"
-import type { ProviderPackageDefinition } from "@opencode/ai"
-import { isRecord } from "@opencode/ai/utils/record"
-import { Npm } from "@opencode/util/npm"
+import { Provider } from "@supercode/schema/provider"
+import { Model } from "@supercode/schema/model"
+import { makeLocationNode } from "@supercode/util/effect/app-node"
+import type { ProviderPackageDefinition } from "@supercode/ai"
+import { isRecord } from "@supercode/ai/utils/record"
+import { Npm } from "@supercode/util/npm"
 import type { DeepMutable } from "./schema.js"
-import { importModule, resolveModule } from "@opencode/util/runtime-import"
+import { importModule, resolveModule } from "@supercode/util/runtime-import"
 import { Bus } from "./bus.js"
 import { Integration } from "./integration.js"
 import { State } from "./state.js"
 import { IntegrationConnection } from "./integration/connection.js"
-import { Credential } from "@opencode/schema/credential"
+import { Credential } from "@supercode/schema/credential"
 import { Location } from "./location.js"
 import { freeze } from "immer"
 import { AISDKNative } from "./aisdk-native.js"
@@ -29,7 +29,7 @@ export function packageName(value: undefined): undefined
 export function packageName(value: string | undefined): string | undefined
 export function packageName(value: string | undefined) {
   // Native provider entrypoints can persist in user configuration across the npm scope migration.
-  if (value?.startsWith("@opencode-ai/ai/")) return value.replace("@opencode-ai/", "@opencode/")
+  if (value?.startsWith("@opencode-ai/ai/")) return value.replace("@opencode-ai/", "@supercode/")
   if (value === undefined || !isAISDK(value)) return value
   return value.slice(AISDK_PREFIX.length)
 }
@@ -46,60 +46,60 @@ export type ProviderPackage = ProviderPackageDefinition
 
 const packages = new Map<string, Promise<unknown>>()
 const builtins = new Map<string, () => Promise<unknown>>([
-  ["@opencode/ai/providers/amazon-bedrock", () => import("@opencode/ai/providers/amazon-bedrock")],
-  ["@opencode/ai/providers/amazon-bedrock/mantle", () => import("@opencode/ai/providers/amazon-bedrock/mantle")],
+  ["@supercode/ai/providers/amazon-bedrock", () => import("@supercode/ai/providers/amazon-bedrock")],
+  ["@supercode/ai/providers/amazon-bedrock/mantle", () => import("@supercode/ai/providers/amazon-bedrock/mantle")],
   [
-    "@opencode/ai/providers/amazon-bedrock/mantle/chat",
-    () => import("@opencode/ai/providers/amazon-bedrock/mantle/chat"),
+    "@supercode/ai/providers/amazon-bedrock/mantle/chat",
+    () => import("@supercode/ai/providers/amazon-bedrock/mantle/chat"),
   ],
   [
-    "@opencode/ai/providers/amazon-bedrock/mantle/responses",
-    () => import("@opencode/ai/providers/amazon-bedrock/mantle/responses"),
+    "@supercode/ai/providers/amazon-bedrock/mantle/responses",
+    () => import("@supercode/ai/providers/amazon-bedrock/mantle/responses"),
   ],
-  ["@opencode/ai/providers/alibaba/chat", () => import("@opencode/ai/providers/alibaba/chat")],
-  ["@opencode/ai/providers/alibaba/messages", () => import("@opencode/ai/providers/alibaba/messages")],
-  ["@opencode/ai/providers/alibaba/responses", () => import("@opencode/ai/providers/alibaba/responses")],
-  ["@opencode/ai/providers/anthropic", () => import("@opencode/ai/providers/anthropic")],
-  ["@opencode/ai/providers/azure", () => import("@opencode/ai/providers/azure")],
-  ["@opencode/ai/providers/azure/chat", () => import("@opencode/ai/providers/azure/chat")],
-  ["@opencode/ai/providers/azure/responses", () => import("@opencode/ai/providers/azure/responses")],
-  ["@opencode/ai/providers/baseten", () => import("@opencode/ai/providers/baseten")],
-  ["@opencode/ai/providers/cerebras", () => import("@opencode/ai/providers/cerebras")],
-  ["@opencode/ai/providers/cloudflare-ai-gateway", () => import("@opencode/ai/providers/cloudflare-ai-gateway")],
-  ["@opencode/ai/providers/cloudflare-workers-ai", () => import("@opencode/ai/providers/cloudflare-workers-ai")],
-  ["@opencode/ai/providers/deepinfra", () => import("@opencode/ai/providers/deepinfra")],
-  ["@opencode/ai/providers/deepseek", () => import("@opencode/ai/providers/deepseek")],
-  ["@opencode/ai/providers/fireworks", () => import("@opencode/ai/providers/fireworks")],
-  ["@opencode/ai/providers/google", () => import("@opencode/ai/providers/google")],
-  ["@opencode/ai/providers/google-vertex", () => import("@opencode/ai/providers/google-vertex")],
-  ["@opencode/ai/providers/google-vertex/gemini", () => import("@opencode/ai/providers/google-vertex/gemini")],
-  ["@opencode/ai/providers/google-vertex/chat", () => import("@opencode/ai/providers/google-vertex/chat")],
-  ["@opencode/ai/providers/google-vertex/responses", () => import("@opencode/ai/providers/google-vertex/responses")],
-  ["@opencode/ai/providers/google-vertex/messages", () => import("@opencode/ai/providers/google-vertex/messages")],
-  ["@opencode/ai/providers/groq", () => import("@opencode/ai/providers/groq")],
-  ["@opencode/ai/providers/meta/chat", () => import("@opencode/ai/providers/meta/chat")],
-  ["@opencode/ai/providers/meta/messages", () => import("@opencode/ai/providers/meta/messages")],
-  ["@opencode/ai/providers/meta/responses", () => import("@opencode/ai/providers/meta/responses")],
-  ["@opencode/ai/providers/minimax/chat", () => import("@opencode/ai/providers/minimax/chat")],
-  ["@opencode/ai/providers/minimax/messages", () => import("@opencode/ai/providers/minimax/messages")],
-  ["@opencode/ai/providers/minimax/responses", () => import("@opencode/ai/providers/minimax/responses")],
-  ["@opencode/ai/providers/mistral", () => import("@opencode/ai/providers/mistral")],
-  ["@opencode/ai/providers/moonshot/chat", () => import("@opencode/ai/providers/moonshot/chat")],
-  ["@opencode/ai/providers/moonshot/messages", () => import("@opencode/ai/providers/moonshot/messages")],
-  ["@opencode/ai/providers/moonshot/responses", () => import("@opencode/ai/providers/moonshot/responses")],
-  ["@opencode/ai/providers/openai", () => import("@opencode/ai/providers/openai")],
-  ["@opencode/ai/providers/openai/chat", () => import("@opencode/ai/providers/openai/chat")],
-  ["@opencode/ai/providers/openai/responses", () => import("@opencode/ai/providers/openai/responses")],
-  ["@opencode/ai/providers/openai-compatible", () => import("@opencode/ai/providers/openai-compatible")],
-  ["@opencode/ai/providers/openrouter", () => import("@opencode/ai/providers/openrouter")],
-  ["@opencode/ai/providers/togetherai", () => import("@opencode/ai/providers/togetherai")],
-  ["@opencode/ai/providers/xai", () => import("@opencode/ai/providers/xai")],
-  ["@opencode/ai/providers/zai/chat", () => import("@opencode/ai/providers/zai/chat")],
-  ["@opencode/ai/providers/zai-coding-plan/chat", () => import("@opencode/ai/providers/zai-coding-plan/chat")],
-  ["@opencode/ai/providers/zai-coding-plan/messages", () => import("@opencode/ai/providers/zai-coding-plan/messages")],
+  ["@supercode/ai/providers/alibaba/chat", () => import("@supercode/ai/providers/alibaba/chat")],
+  ["@supercode/ai/providers/alibaba/messages", () => import("@supercode/ai/providers/alibaba/messages")],
+  ["@supercode/ai/providers/alibaba/responses", () => import("@supercode/ai/providers/alibaba/responses")],
+  ["@supercode/ai/providers/anthropic", () => import("@supercode/ai/providers/anthropic")],
+  ["@supercode/ai/providers/azure", () => import("@supercode/ai/providers/azure")],
+  ["@supercode/ai/providers/azure/chat", () => import("@supercode/ai/providers/azure/chat")],
+  ["@supercode/ai/providers/azure/responses", () => import("@supercode/ai/providers/azure/responses")],
+  ["@supercode/ai/providers/baseten", () => import("@supercode/ai/providers/baseten")],
+  ["@supercode/ai/providers/cerebras", () => import("@supercode/ai/providers/cerebras")],
+  ["@supercode/ai/providers/cloudflare-ai-gateway", () => import("@supercode/ai/providers/cloudflare-ai-gateway")],
+  ["@supercode/ai/providers/cloudflare-workers-ai", () => import("@supercode/ai/providers/cloudflare-workers-ai")],
+  ["@supercode/ai/providers/deepinfra", () => import("@supercode/ai/providers/deepinfra")],
+  ["@supercode/ai/providers/deepseek", () => import("@supercode/ai/providers/deepseek")],
+  ["@supercode/ai/providers/fireworks", () => import("@supercode/ai/providers/fireworks")],
+  ["@supercode/ai/providers/google", () => import("@supercode/ai/providers/google")],
+  ["@supercode/ai/providers/google-vertex", () => import("@supercode/ai/providers/google-vertex")],
+  ["@supercode/ai/providers/google-vertex/gemini", () => import("@supercode/ai/providers/google-vertex/gemini")],
+  ["@supercode/ai/providers/google-vertex/chat", () => import("@supercode/ai/providers/google-vertex/chat")],
+  ["@supercode/ai/providers/google-vertex/responses", () => import("@supercode/ai/providers/google-vertex/responses")],
+  ["@supercode/ai/providers/google-vertex/messages", () => import("@supercode/ai/providers/google-vertex/messages")],
+  ["@supercode/ai/providers/groq", () => import("@supercode/ai/providers/groq")],
+  ["@supercode/ai/providers/meta/chat", () => import("@supercode/ai/providers/meta/chat")],
+  ["@supercode/ai/providers/meta/messages", () => import("@supercode/ai/providers/meta/messages")],
+  ["@supercode/ai/providers/meta/responses", () => import("@supercode/ai/providers/meta/responses")],
+  ["@supercode/ai/providers/minimax/chat", () => import("@supercode/ai/providers/minimax/chat")],
+  ["@supercode/ai/providers/minimax/messages", () => import("@supercode/ai/providers/minimax/messages")],
+  ["@supercode/ai/providers/minimax/responses", () => import("@supercode/ai/providers/minimax/responses")],
+  ["@supercode/ai/providers/mistral", () => import("@supercode/ai/providers/mistral")],
+  ["@supercode/ai/providers/moonshot/chat", () => import("@supercode/ai/providers/moonshot/chat")],
+  ["@supercode/ai/providers/moonshot/messages", () => import("@supercode/ai/providers/moonshot/messages")],
+  ["@supercode/ai/providers/moonshot/responses", () => import("@supercode/ai/providers/moonshot/responses")],
+  ["@supercode/ai/providers/openai", () => import("@supercode/ai/providers/openai")],
+  ["@supercode/ai/providers/openai/chat", () => import("@supercode/ai/providers/openai/chat")],
+  ["@supercode/ai/providers/openai/responses", () => import("@supercode/ai/providers/openai/responses")],
+  ["@supercode/ai/providers/openai-compatible", () => import("@supercode/ai/providers/openai-compatible")],
+  ["@supercode/ai/providers/openrouter", () => import("@supercode/ai/providers/openrouter")],
+  ["@supercode/ai/providers/togetherai", () => import("@supercode/ai/providers/togetherai")],
+  ["@supercode/ai/providers/xai", () => import("@supercode/ai/providers/xai")],
+  ["@supercode/ai/providers/zai/chat", () => import("@supercode/ai/providers/zai/chat")],
+  ["@supercode/ai/providers/zai-coding-plan/chat", () => import("@supercode/ai/providers/zai-coding-plan/chat")],
+  ["@supercode/ai/providers/zai-coding-plan/messages", () => import("@supercode/ai/providers/zai-coding-plan/messages")],
   [
-    "@opencode/ai/providers/zai-coding-plan/responses",
-    () => import("@opencode/ai/providers/zai-coding-plan/responses"),
+    "@supercode/ai/providers/zai-coding-plan/responses",
+    () => import("@supercode/ai/providers/zai-coding-plan/responses"),
   ],
 ])
 
@@ -108,7 +108,7 @@ export const loadPackage = Effect.fn("Provider.loadPackage")(function* (input: s
   const builtin = builtins.get(specifier)
   if (builtin) return yield* importPackage(specifier, specifier, builtin)
   const resolved = yield* Effect.sync(() => {
-    if (specifier.startsWith("file://") || specifier.startsWith("@opencode/ai/")) return specifier
+    if (specifier.startsWith("file://") || specifier.startsWith("@supercode/ai/")) return specifier
     try {
       return import.meta.resolve(specifier)
     } catch {
@@ -132,7 +132,7 @@ export const loadPackage = Effect.fn("Provider.loadPackage")(function* (input: s
   return yield* importPackage(specifier, entrypoint)
 })
 
-/** opencode settings consumed in Core; native packages never receive them. */
+/** supercode settings consumed in Core; native packages never receive them. */
 const CORE_KEYS = ["chunkTimeout", "compaction", "discover", "fetch", "timeout", "transport"] as const
 const PROVIDER_ONLY_KEYS = ["chunkTimeout", "timeout", "transport"] as const
 
@@ -196,7 +196,7 @@ export type Info = Provider.Info
 
 export type MutableInfo = DeepMutable<Info>
 
-export { Event } from "@opencode/schema/provider"
+export { Event } from "@supercode/schema/provider"
 
 /** Provider metadata owns its drafts; model definitions remain immutable inputs. */
 export type Definition = {
@@ -236,7 +236,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly snapshot: () => Effect.Effect<Snapshot>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/Provider") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/Provider") {}
 
 // Every location references the same index for a shared immutable definition array.
 const definitions = new WeakMap<readonly Model.Info[], Map<ID, ReadonlyMap<Model.ID, Model.Info>>>()

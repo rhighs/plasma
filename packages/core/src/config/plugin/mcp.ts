@@ -1,16 +1,16 @@
 export * as ConfigMcpPlugin from "./mcp.js"
 
 import path from "path"
-import { define } from "@opencode/plugin/effect/plugin"
-import { Document, type Entry } from "@opencode/schema/config"
-import type { ServerConfig } from "@opencode/schema/mcp"
+import { define } from "@supercode/plugin/effect/plugin"
+import { Document, type Entry } from "@supercode/schema/config"
+import type { ServerConfig } from "@supercode/schema/mcp"
 import { Effect, Stream } from "effect"
-import { Global } from "@opencode/util/global"
+import { Global } from "@supercode/util/global"
 import { Config } from "../../config.js"
 import { Mcp } from "../../mcp/index.js"
 
 export const Plugin = define({
-  id: "opencode.config.mcp",
+  id: "supercode.config.mcp",
   effect: Effect.fn(function* (ctx) {
     yield* register(ctx.event.subscribe())
   }),

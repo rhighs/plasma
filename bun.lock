@@ -5,14 +5,14 @@
     "": {
       "name": "opencode",
       "dependencies": {
-        "@opencode/plugin": "workspace:*",
-        "@opencode/script": "workspace:*",
+        "@supercode/plugin": "workspace:*",
+        "@supercode/script": "workspace:*",
         "heap-snapshot-toolkit": "1.1.3",
         "typescript": "catalog:",
       },
       "devDependencies": {
         "@ast-grep/cli": "0.44.0",
-        "@opencode/client": "workspace:*",
+        "@supercode/client": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/mime-types": "3.0.1",
         "@typescript/native-preview": "catalog:",
@@ -25,13 +25,13 @@
       },
     },
     "packages/ai": {
-      "name": "@opencode/ai",
+      "name": "@supercode/ai",
       "version": "2.0.18",
       "dependencies": {
         "@aws-sdk/credential-providers": "3.1057.0",
-        "@opencode/schema": "workspace:*",
         "@smithy/eventstream-codec": "4.2.14",
         "@smithy/util-utf8": "4.2.2",
+        "@supercode/schema": "workspace:*",
         "aws4fetch": "1.0.20",
         "effect": "catalog:",
         "google-auth-library": "10.5.0",
@@ -39,7 +39,7 @@
       "devDependencies": {
         "@clack/prompts": "1.0.0-alpha.1",
         "@effect/platform-node": "catalog:",
-        "@opencode/http-recorder": "workspace:*",
+        "@supercode/http-recorder": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "@typescript/native-preview": "catalog:",
@@ -47,23 +47,23 @@
       },
     },
     "packages/cli": {
-      "name": "@opencode/cli",
+      "name": "@supercode/cli",
       "version": "2.0.18",
       "dependencies": {
         "@clack/core": "1.0.0-alpha.1",
         "@clack/prompts": "1.0.0-alpha.1",
         "@effect/platform-node": "catalog:",
         "@opencode-ai/pty": "0.1.13",
-        "@opencode/client": "workspace:*",
-        "@opencode/plugin": "workspace:*",
-        "@opencode/schema": "workspace:*",
-        "@opencode/server": "workspace:*",
-        "@opencode/tui": "workspace:*",
-        "@opencode/util": "workspace:*",
         "@opentui/core": "catalog:",
         "@opentui/solid": "catalog:",
         "@parcel/watcher": "2.5.1",
         "@silvia-odwyer/photon-node": "0.3.4",
+        "@supercode/client": "workspace:*",
+        "@supercode/plugin": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "@supercode/server": "workspace:*",
+        "@supercode/tui": "workspace:*",
+        "@supercode/util": "workspace:*",
         "effect": "catalog:",
         "immer": "11.1.4",
         "jsonc-parser": "3.3.1",
@@ -79,10 +79,10 @@
         "@ff-labs/fff-bin-linux-x64-gnu": "0.10.5",
         "@lydell/node-pty-darwin-arm64": "1.2.0-beta.12",
         "@lydell/node-pty-linux-x64": "1.2.0-beta.12",
-        "@opencode/protocol": "workspace:*",
-        "@opencode/script": "workspace:*",
         "@parcel/watcher-darwin-arm64": "2.5.1",
         "@parcel/watcher-linux-x64-glibc": "2.5.1",
+        "@supercode/protocol": "workspace:*",
+        "@supercode/script": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "@typescript/native-preview": "catalog:",
@@ -94,15 +94,15 @@
       },
     },
     "packages/client": {
-      "name": "@opencode/client",
+      "name": "@supercode/client",
       "version": "2.0.18",
       "dependencies": {
-        "@opencode/protocol": "workspace:*",
-        "@opencode/schema": "workspace:*",
+        "@supercode/protocol": "workspace:*",
+        "@supercode/schema": "workspace:*",
       },
       "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@opencode/httpapi-codegen": "workspace:*",
+        "@supercode/httpapi-codegen": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "@typescript/native-preview": "catalog:",
@@ -120,7 +120,7 @@
       ],
     },
     "packages/codemode": {
-      "name": "@opencode/codemode",
+      "name": "@supercode/codemode",
       "version": "2.0.18",
       "dependencies": {
         "acorn": "8.15.0",
@@ -133,7 +133,7 @@
       },
     },
     "packages/core": {
-      "name": "@opencode/core",
+      "name": "@supercode/core",
       "version": "2.0.18",
       "dependencies": {
         "@ai-sdk/cohere": "3.0.27",
@@ -148,14 +148,14 @@
         "@modelcontextprotocol/client": "2.0.0",
         "@modelcontextprotocol/core": "2.0.0",
         "@opencode-ai/pty": "0.1.13",
-        "@opencode/ai": "workspace:*",
-        "@opencode/codemode": "workspace:*",
-        "@opencode/plugin": "workspace:*",
-        "@opencode/schema": "workspace:*",
-        "@opencode/util": "workspace:*",
         "@parcel/watcher": "2.5.1",
         "@silvia-odwyer/photon-node": "0.3.4",
         "@standard-schema/spec": "catalog:",
+        "@supercode/ai": "workspace:*",
+        "@supercode/codemode": "workspace:*",
+        "@supercode/plugin": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "@supercode/util": "workspace:*",
         "bun-pty": "0.4.8",
         "diff": "catalog:",
         "drizzle-orm": "catalog:",
@@ -183,7 +183,6 @@
         "@effect/platform-node": "catalog:",
         "@effect/sql-sqlite-bun": "catalog:",
         "@modelcontextprotocol/server": "2.0.0",
-        "@opencode/http-recorder": "workspace:*",
         "@parcel/watcher-darwin-arm64": "2.5.1",
         "@parcel/watcher-darwin-x64": "2.5.1",
         "@parcel/watcher-linux-arm64-glibc": "2.5.1",
@@ -192,6 +191,7 @@
         "@parcel/watcher-linux-x64-musl": "2.5.1",
         "@parcel/watcher-win32-arm64": "2.5.1",
         "@parcel/watcher-win32-x64": "2.5.1",
+        "@supercode/http-recorder": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "@types/node": "catalog:",
@@ -200,7 +200,7 @@
       },
     },
     "packages/http-recorder": {
-      "name": "@opencode/http-recorder",
+      "name": "@supercode/http-recorder",
       "version": "2.0.18",
       "dependencies": {
         "@effect/platform-node-shared": "4.0.0-rc.112",
@@ -219,7 +219,7 @@
       },
     },
     "packages/httpapi-codegen": {
-      "name": "@opencode/httpapi-codegen",
+      "name": "@supercode/httpapi-codegen",
       "version": "2.0.18",
       "dependencies": {
         "effect": "catalog:",
@@ -232,11 +232,11 @@
       },
     },
     "packages/latex": {
-      "name": "@opencode/latex",
+      "name": "@supercode/latex",
       "version": "2.0.18",
       "dependencies": {
-        "@opencode/plugin": "workspace:*",
         "@opentui/core": "catalog:",
+        "@supercode/plugin": "workspace:*",
         "string-width": "catalog:",
       },
       "devDependencies": {
@@ -246,11 +246,11 @@
       },
     },
     "packages/merman": {
-      "name": "@opencode/merman",
+      "name": "@supercode/merman",
       "version": "2.0.18",
       "dependencies": {
-        "@opencode/plugin": "workspace:*",
         "@opentui/core": "catalog:",
+        "@supercode/plugin": "workspace:*",
         "entities": "7.0.1",
         "string-width": "catalog:",
       },
@@ -261,23 +261,23 @@
       },
     },
     "packages/plugin": {
-      "name": "@opencode/plugin",
+      "name": "@supercode/plugin",
       "version": "2.0.18",
       "dependencies": {
         "@ai-sdk/provider": "3.0.8",
-        "@opencode/ai": "workspace:*",
-        "@opencode/client": "workspace:*",
-        "@opencode/protocol": "workspace:*",
-        "@opencode/schema": "workspace:*",
-        "@opencode/util": "workspace:*",
         "@standard-schema/spec": "catalog:",
+        "@supercode/ai": "workspace:*",
+        "@supercode/client": "workspace:*",
+        "@supercode/protocol": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "@supercode/util": "workspace:*",
         "effect": "catalog:",
         "zod": "catalog:",
       },
       "devDependencies": {
-        "@opencode/theme": "workspace:*",
         "@opentui/core": "catalog:",
         "@opentui/solid": "catalog:",
+        "@supercode/theme": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@tsconfig/node22": "catalog:",
         "@types/bun": "catalog:",
@@ -287,23 +287,23 @@
         "typescript": "catalog:",
       },
       "peerDependencies": {
-        "@opencode/theme": "workspace:*",
         "@opentui/core": ">=0.5.12",
         "@opentui/solid": ">=0.5.12",
+        "@supercode/theme": "workspace:*",
         "solid-js": ">=1.9.0",
       },
       "optionalPeers": [
-        "@opencode/theme",
         "@opentui/core",
         "@opentui/solid",
+        "@supercode/theme",
         "solid-js",
       ],
     },
     "packages/protocol": {
-      "name": "@opencode/protocol",
+      "name": "@supercode/protocol",
       "version": "2.0.18",
       "dependencies": {
-        "@opencode/schema": "workspace:*",
+        "@supercode/schema": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -315,7 +315,7 @@
       },
     },
     "packages/schema": {
-      "name": "@opencode/schema",
+      "name": "@supercode/schema",
       "version": "2.0.18",
       "dependencies": {
         "@standard-schema/spec": "catalog:",
@@ -329,7 +329,7 @@
       },
     },
     "packages/script": {
-      "name": "@opencode/script",
+      "name": "@supercode/script",
       "dependencies": {
         "semver": "^7.6.3",
       },
@@ -340,37 +340,37 @@
       },
     },
     "packages/server": {
-      "name": "@opencode/server",
+      "name": "@supercode/server",
       "version": "2.0.18",
       "dependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/platform-node-shared": "catalog:",
-        "@opencode/core": "workspace:*",
-        "@opencode/protocol": "workspace:*",
-        "@opencode/schema": "workspace:*",
-        "@opencode/simulation": "workspace:*",
-        "@opencode/util": "workspace:*",
+        "@supercode/core": "workspace:*",
+        "@supercode/protocol": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "@supercode/simulation": "workspace:*",
+        "@supercode/util": "workspace:*",
         "drizzle-orm": "catalog:",
         "effect": "catalog:",
       },
       "devDependencies": {
-        "@opencode/client": "workspace:*",
-        "@opencode/plugin": "workspace:*",
+        "@supercode/client": "workspace:*",
+        "@supercode/plugin": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "@typescript/native-preview": "catalog:",
       },
     },
     "packages/simulation": {
-      "name": "@opencode/simulation",
+      "name": "@supercode/simulation",
       "version": "2.0.18",
       "dependencies": {
-        "@opencode/ai": "workspace:*",
-        "@opencode/core": "workspace:*",
-        "@opencode/plugin": "workspace:*",
-        "@opencode/protocol": "workspace:*",
-        "@opencode/util": "workspace:*",
         "@opentui/core": "catalog:",
+        "@supercode/ai": "workspace:*",
+        "@supercode/core": "workspace:*",
+        "@supercode/plugin": "workspace:*",
+        "@supercode/protocol": "workspace:*",
+        "@supercode/util": "workspace:*",
         "effect": "catalog:",
         "ws": "8.21.0",
       },
@@ -382,7 +382,7 @@
       },
     },
     "packages/theme": {
-      "name": "@opencode/theme",
+      "name": "@supercode/theme",
       "version": "2.0.18",
       "dependencies": {
         "@opentui/core": "catalog:",
@@ -396,22 +396,22 @@
       },
     },
     "packages/tui": {
-      "name": "@opencode/tui",
+      "name": "@supercode/tui",
       "version": "2.0.18",
       "dependencies": {
-        "@opencode/client": "workspace:*",
-        "@opencode/core": "workspace:*",
-        "@opencode/latex": "workspace:*",
-        "@opencode/merman": "workspace:*",
-        "@opencode/plugin": "workspace:*",
-        "@opencode/schema": "workspace:*",
-        "@opencode/simulation": "workspace:*",
-        "@opencode/theme": "workspace:*",
-        "@opencode/util": "workspace:*",
         "@opentui/core": "catalog:",
         "@opentui/keymap": "catalog:",
         "@opentui/solid": "catalog:",
         "@solid-primitives/event-bus": "1.1.2",
+        "@supercode/client": "workspace:*",
+        "@supercode/core": "workspace:*",
+        "@supercode/latex": "workspace:*",
+        "@supercode/merman": "workspace:*",
+        "@supercode/plugin": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "@supercode/simulation": "workspace:*",
+        "@supercode/theme": "workspace:*",
+        "@supercode/util": "workspace:*",
         "effect": "catalog:",
         "fuzzysort": "catalog:",
         "get-east-asian-width": "catalog:",
@@ -428,7 +428,7 @@
       },
     },
     "packages/util": {
-      "name": "@opencode/util",
+      "name": "@supercode/util",
       "version": "2.0.18",
       "dependencies": {
         "@effect/opentelemetry": "catalog:",
@@ -895,42 +895,6 @@
 
     "@opencode-ai/pty-linux-x64-musl": ["@opencode-ai/pty-linux-x64-musl@0.1.13", "", { "os": "linux", "cpu": "x64" }, "sha512-rXDpidW66gz2b2M/NbUN8ZKmAxaJcASnuHATeXevlrFdiPUv8uJwvkRd6Pla1fp01Q65MkBmgRa7Q9c+H1PlzA=="],
 
-    "@opencode/ai": ["@opencode/ai@workspace:packages/ai"],
-
-    "@opencode/cli": ["@opencode/cli@workspace:packages/cli"],
-
-    "@opencode/client": ["@opencode/client@workspace:packages/client"],
-
-    "@opencode/codemode": ["@opencode/codemode@workspace:packages/codemode"],
-
-    "@opencode/core": ["@opencode/core@workspace:packages/core"],
-
-    "@opencode/http-recorder": ["@opencode/http-recorder@workspace:packages/http-recorder"],
-
-    "@opencode/httpapi-codegen": ["@opencode/httpapi-codegen@workspace:packages/httpapi-codegen"],
-
-    "@opencode/latex": ["@opencode/latex@workspace:packages/latex"],
-
-    "@opencode/merman": ["@opencode/merman@workspace:packages/merman"],
-
-    "@opencode/plugin": ["@opencode/plugin@workspace:packages/plugin"],
-
-    "@opencode/protocol": ["@opencode/protocol@workspace:packages/protocol"],
-
-    "@opencode/schema": ["@opencode/schema@workspace:packages/schema"],
-
-    "@opencode/script": ["@opencode/script@workspace:packages/script"],
-
-    "@opencode/server": ["@opencode/server@workspace:packages/server"],
-
-    "@opencode/simulation": ["@opencode/simulation@workspace:packages/simulation"],
-
-    "@opencode/theme": ["@opencode/theme@workspace:packages/theme"],
-
-    "@opencode/tui": ["@opencode/tui@workspace:packages/tui"],
-
-    "@opencode/util": ["@opencode/util@workspace:packages/util"],
-
     "@opentelemetry/api": ["@opentelemetry/api@1.9.0", "", {}, "sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg=="],
 
     "@opentelemetry/api-logs": ["@opentelemetry/api-logs@0.219.0", "", { "dependencies": { "@opentelemetry/api": "^1.3.0" } }, "sha512-FFx7YnaYJlIjqWW/AG/yAZ0L/NEY724PipXXXQLdtZPbLwBGbUMTGL1i/esI56TWfTUXxhLfpgrnWJCG8aUJyg=="],
@@ -1162,6 +1126,42 @@
     "@solid-primitives/utils": ["@solid-primitives/utils@6.4.1", "", { "peerDependencies": { "solid-js": "^1.6.12" } }, "sha512-ISSB5QX1qP2ynrheIpYwc4oKR5Ny4siNuUyf1qZniy+Il+p/PtDB0QK1Dnle8noiHpwRD3gpPdubOC3qI/Zamg=="],
 
     "@standard-schema/spec": ["@standard-schema/spec@1.1.0", "", {}, "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w=="],
+
+    "@supercode/ai": ["@supercode/ai@workspace:packages/ai"],
+
+    "@supercode/cli": ["@supercode/cli@workspace:packages/cli"],
+
+    "@supercode/client": ["@supercode/client@workspace:packages/client"],
+
+    "@supercode/codemode": ["@supercode/codemode@workspace:packages/codemode"],
+
+    "@supercode/core": ["@supercode/core@workspace:packages/core"],
+
+    "@supercode/http-recorder": ["@supercode/http-recorder@workspace:packages/http-recorder"],
+
+    "@supercode/httpapi-codegen": ["@supercode/httpapi-codegen@workspace:packages/httpapi-codegen"],
+
+    "@supercode/latex": ["@supercode/latex@workspace:packages/latex"],
+
+    "@supercode/merman": ["@supercode/merman@workspace:packages/merman"],
+
+    "@supercode/plugin": ["@supercode/plugin@workspace:packages/plugin"],
+
+    "@supercode/protocol": ["@supercode/protocol@workspace:packages/protocol"],
+
+    "@supercode/schema": ["@supercode/schema@workspace:packages/schema"],
+
+    "@supercode/script": ["@supercode/script@workspace:packages/script"],
+
+    "@supercode/server": ["@supercode/server@workspace:packages/server"],
+
+    "@supercode/simulation": ["@supercode/simulation@workspace:packages/simulation"],
+
+    "@supercode/theme": ["@supercode/theme@workspace:packages/theme"],
+
+    "@supercode/tui": ["@supercode/tui@workspace:packages/tui"],
+
+    "@supercode/util": ["@supercode/util@workspace:packages/util"],
 
     "@tsconfig/bun": ["@tsconfig/bun@1.0.9", "", {}, "sha512-4M0/Ivfwcpz325z6CwSifOBZYji3DFOEpY6zEUt0+Xi2qRhzwvmqQN9XAHJh3OVvRJuAqVTLU2abdCplvp6mwQ=="],
 

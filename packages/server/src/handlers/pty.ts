@@ -1,19 +1,19 @@
-import { Pty } from "@opencode/core/pty"
-import { PtyProtocol } from "@opencode/core/pty/protocol"
-import { PtyTicket } from "@opencode/core/pty/ticket"
-import { Location } from "@opencode/core/location"
+import { Pty } from "@supercode/core/pty"
+import { PtyProtocol } from "@supercode/core/pty/protocol"
+import { PtyTicket } from "@supercode/core/pty/ticket"
+import { Location } from "@supercode/core/location"
 import { Effect, Queue } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Socket } from "effect/unstable/socket"
 import { Api } from "../api"
 import { CorsConfig, isAllowedRequestOrigin } from "../cors"
-import { ForbiddenError, PtyNotFoundError } from "@opencode/protocol/errors"
+import { ForbiddenError, PtyNotFoundError } from "@supercode/protocol/errors"
 import {
   PTY_CONNECT_TICKET_QUERY,
   PTY_CONNECT_TOKEN_HEADER,
   PTY_CONNECT_TOKEN_HEADER_VALUE,
-} from "@opencode/protocol/groups/pty"
+} from "@supercode/protocol/groups/pty"
 import { response } from "../location"
 import { PtyEnvironment } from "../pty-environment"
 import { runPtySocket } from "./pty-socket"

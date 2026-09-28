@@ -1,11 +1,11 @@
 export * as WellKnown from "./wellknown.js"
 
-import { Integration } from "@opencode/schema/integration"
+import { Integration } from "@supercode/schema/integration"
 import { Context, Effect, Layer, Ref, Schema, Semaphore } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { isDeepStrictEqual } from "node:util"
-import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { httpClient } from "@opencode/util/effect/app-node-platform"
+import { makeGlobalNode } from "@supercode/util/effect/app-node"
+import { httpClient } from "@supercode/util/effect/app-node-platform"
 import { Bus } from "./bus.js"
 import { KV } from "./kv.js"
 
@@ -51,7 +51,7 @@ export interface Interface {
   readonly resolve: (entry: Entry, variables: Readonly<Record<string, string>>) => Effect.Effect<Config[], Error>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/WellKnown") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/WellKnown") {}
 
 export const Event = {
   Updated: Bus.ephemeral({ type: "wellknown.updated", schema: {} }),

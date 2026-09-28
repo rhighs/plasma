@@ -1,6 +1,6 @@
-import { OpenCode, type OpenCodeEvent } from "@opencode/client"
+import { Supercode, type SupercodeEvent } from "@supercode/client"
 
-export const worktree = "/tmp/opencode"
+export const worktree = "/tmp/supercode"
 export const directory = `${worktree}/packages/tui`
 
 export function json(data: unknown, init?: ResponseInit) {
@@ -51,7 +51,7 @@ export function createEventStream() {
   }
 
   return {
-    emit(event: OpenCodeEvent) {
+    emit(event: SupercodeEvent) {
       send(v2, pending, event)
     },
     v2() {
@@ -172,5 +172,5 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof 
 }
 
 export function createApi(fetch: typeof globalThis.fetch) {
-  return OpenCode.make({ baseUrl: "http://test", fetch })
+  return Supercode.make({ baseUrl: "http://test", fetch })
 }

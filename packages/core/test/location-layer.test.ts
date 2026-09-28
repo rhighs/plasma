@@ -1,8 +1,8 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Config } from "@opencode/schema/config"
-import { Money } from "@opencode/schema/money"
+import { Config } from "@supercode/schema/config"
+import { Money } from "@supercode/schema/money"
 import {
   Cause,
   DateTime,
@@ -22,23 +22,23 @@ import {
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { Agent } from "@opencode/core/agent"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Global } from "@opencode/util/global"
-import { LocationServiceMap, type LocationServices } from "@opencode/core/location-services"
-import { LocationActivity } from "@opencode/core/location-activity"
-import { Location } from "@opencode/core/location"
-import { LocationWatcher } from "@opencode/core/filesystem/location-watcher"
-import { Plugin } from "@opencode/core/plugin"
-import { Model } from "@opencode/core/model"
-import { Project } from "@opencode/core/project"
-import { Provider } from "@opencode/core/provider"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Session } from "@opencode/core/session"
-import { Workspace } from "@opencode/core/workspace"
-import { SessionEvent } from "@opencode/core/session/event"
-import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { Agent } from "@supercode/core/agent"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Global } from "@supercode/util/global"
+import { LocationServiceMap, type LocationServices } from "@supercode/core/location-services"
+import { LocationActivity } from "@supercode/core/location-activity"
+import { Location } from "@supercode/core/location"
+import { LocationWatcher } from "@supercode/core/filesystem/location-watcher"
+import { Plugin } from "@supercode/core/plugin"
+import { Model } from "@supercode/core/model"
+import { Project } from "@supercode/core/project"
+import { Provider } from "@supercode/core/provider"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Session } from "@supercode/core/session"
+import { Workspace } from "@supercode/core/workspace"
+import { SessionEvent } from "@supercode/core/session/event"
+import { SessionRunnerModel } from "@supercode/core/session/runner/model"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
@@ -104,7 +104,7 @@ describe("LocationServiceMap", () => {
           if (failure === "config reference") {
             yield* Effect.promise(() => fs.mkdir(directory))
             yield* Effect.promise(() =>
-              fs.writeFile(path.join(directory, "opencode.json"), JSON.stringify({ username: "{file:username.txt}" })),
+              fs.writeFile(path.join(directory, "supercode.json"), JSON.stringify({ username: "{file:username.txt}" })),
             )
           }
           const first = yield* Effect.exit(load)
@@ -148,7 +148,7 @@ describe("LocationServiceMap", () => {
         if (failure === "config reference") {
           yield* Effect.promise(() => fs.mkdir(directory))
           yield* Effect.promise(() =>
-            fs.writeFile(path.join(directory, "opencode.json"), JSON.stringify({ username: "{file:username.txt}" })),
+            fs.writeFile(path.join(directory, "supercode.json"), JSON.stringify({ username: "{file:username.txt}" })),
           )
         }
 
@@ -565,7 +565,7 @@ describe("LocationServiceMap", () => {
         Effect.gen(function* () {
           yield* Effect.promise(() =>
             fs.writeFile(
-              path.join(dir.path, "opencode.json"),
+              path.join(dir.path, "supercode.json"),
               JSON.stringify({ agents: { plan: { disabled: true } } }),
             ),
           )
@@ -594,7 +594,7 @@ describe("LocationServiceMap", () => {
           const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
           yield* Effect.promise(() =>
             fs.writeFile(
-              path.join(dir.path, "opencode.json"),
+              path.join(dir.path, "supercode.json"),
               JSON.stringify({
                 providers: {
                   unavailable: {
@@ -697,7 +697,7 @@ describe("LocationServiceMap", () => {
             const modelState = yield* Model.Service
             yield* providers.transform((editor) => {
               editor.update(Provider.ID.make("aliased"), (provider) => {
-                provider.package = "@opencode/ai/providers/openai"
+                provider.package = "@supercode/ai/providers/openai"
               })
               editor.models.update(Provider.ID.make("aliased"), Model.ID.make("fast"), (model) => {
                 // Catalog id and package model id intentionally differ, like gpt-5.5-fast -> gpt-5.5.

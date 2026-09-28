@@ -1,7 +1,7 @@
-import type { ProviderApi } from "@opencode/client/promise/api"
-import type { Model } from "@opencode/schema/model"
-import type { Provider } from "@opencode/schema/provider"
-import type { ConnectionInfo } from "@opencode/client"
+import type { ProviderApi } from "@supercode/client/promise/api"
+import type { Model } from "@supercode/schema/model"
+import type { Provider } from "@supercode/schema/provider"
+import type { ConnectionInfo } from "@supercode/client"
 import type { Transform } from "./registration.js"
 import type { DeepMutable } from "./types.js"
 

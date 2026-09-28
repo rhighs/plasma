@@ -1,4 +1,4 @@
-import { Credential } from "@opencode/schema/credential"
+import { Credential } from "@supercode/schema/credential"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 

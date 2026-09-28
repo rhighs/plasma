@@ -1,86 +1,86 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { compile, emitEffectImported, emitEffectShape, emitPromise, write } from "@opencode/httpapi-codegen"
-import { ClientApi, effectOmitEndpoints, groupNames, promiseOmitEndpoints } from "@opencode/protocol/client"
-import { Agent } from "@opencode/schema/agent"
-import { Command } from "@opencode/schema/command"
-import { Config } from "@opencode/schema/config"
-import { Credential } from "@opencode/schema/credential"
-import { Event } from "@opencode/schema/event"
-import { EventLog } from "@opencode/schema/event-log"
-import { FileDiff } from "@opencode/schema/file-diff"
-import { FileSystem } from "@opencode/schema/filesystem"
-import { Form } from "@opencode/schema/form"
-import { InstructionEntry } from "@opencode/schema/instruction-entry"
-import { Integration } from "@opencode/schema/integration"
-import { Location } from "@opencode/schema/location"
-import { Mcp } from "@opencode/schema/mcp"
-import { Model } from "@opencode/schema/model"
-import { Permission } from "@opencode/schema/permission"
-import { PermissionSaved } from "@opencode/schema/permission-saved"
-import { Plugin } from "@opencode/schema/plugin"
-import { Project } from "@opencode/schema/project"
-import { Worktree } from "@opencode/schema/worktree"
-import { AgentAttachment, FileAttachment, Prompt, PromptMention } from "@opencode/schema/prompt"
-import { PromptInput } from "@opencode/schema/prompt-input"
-import { Provider } from "@opencode/schema/provider"
-import { Pty } from "@opencode/schema/pty"
-import { PtyTicket } from "@opencode/schema/pty-ticket"
-import { Question } from "@opencode/schema/question"
-import { Reference } from "@opencode/schema/reference"
-import { AbsolutePath, PositiveInt, RelativePath } from "@opencode/schema/schema"
-import { Session } from "@opencode/schema/session"
-import { SessionMessage } from "@opencode/schema/session-message"
-import { SessionInbox } from "@opencode/schema/session-inbox"
-import { Shell } from "@opencode/schema/shell"
-import { Skill } from "@opencode/schema/skill"
-import { Vcs } from "@opencode/schema/vcs"
-import { WebSearch } from "@opencode/schema/websearch"
+import { compile, emitEffectImported, emitEffectShape, emitPromise, write } from "@supercode/httpapi-codegen"
+import { ClientApi, effectOmitEndpoints, groupNames, promiseOmitEndpoints } from "@supercode/protocol/client"
+import { Agent } from "@supercode/schema/agent"
+import { Command } from "@supercode/schema/command"
+import { Config } from "@supercode/schema/config"
+import { Credential } from "@supercode/schema/credential"
+import { Event } from "@supercode/schema/event"
+import { EventLog } from "@supercode/schema/event-log"
+import { FileDiff } from "@supercode/schema/file-diff"
+import { FileSystem } from "@supercode/schema/filesystem"
+import { Form } from "@supercode/schema/form"
+import { InstructionEntry } from "@supercode/schema/instruction-entry"
+import { Integration } from "@supercode/schema/integration"
+import { Location } from "@supercode/schema/location"
+import { Mcp } from "@supercode/schema/mcp"
+import { Model } from "@supercode/schema/model"
+import { Permission } from "@supercode/schema/permission"
+import { PermissionSaved } from "@supercode/schema/permission-saved"
+import { Plugin } from "@supercode/schema/plugin"
+import { Project } from "@supercode/schema/project"
+import { Worktree } from "@supercode/schema/worktree"
+import { AgentAttachment, FileAttachment, Prompt, PromptMention } from "@supercode/schema/prompt"
+import { PromptInput } from "@supercode/schema/prompt-input"
+import { Provider } from "@supercode/schema/provider"
+import { Pty } from "@supercode/schema/pty"
+import { PtyTicket } from "@supercode/schema/pty-ticket"
+import { Question } from "@supercode/schema/question"
+import { Reference } from "@supercode/schema/reference"
+import { AbsolutePath, PositiveInt, RelativePath } from "@supercode/schema/schema"
+import { Session } from "@supercode/schema/session"
+import { SessionMessage } from "@supercode/schema/session-message"
+import { SessionInbox } from "@supercode/schema/session-inbox"
+import { Shell } from "@supercode/schema/shell"
+import { Skill } from "@supercode/schema/skill"
+import { Vcs } from "@supercode/schema/vcs"
+import { WebSearch } from "@supercode/schema/websearch"
 import { Effect, Schema } from "effect"
 import { fileURLToPath } from "url"
 
 const promiseContract = compile(ClientApi, { groupNames, omitEndpoints: promiseOmitEndpoints })
 const effectContract = compile(ClientApi, { groupNames, omitEndpoints: effectOmitEndpoints })
 const effectTypeReferences = [
-  ...namespaceTypes("Agent", "@opencode/schema/agent", Agent),
-  ...namespaceTypes("Command", "@opencode/schema/command", Command),
-  ...namespaceTypes("Config", "@opencode/schema/config", Config),
-  ...namespaceTypes("Credential", "@opencode/schema/credential", Credential),
-  ...namespaceTypes("Event", "@opencode/schema/event", Event),
-  ...namespaceTypes("EventLog", "@opencode/schema/event-log", EventLog),
-  ...namespaceTypes("FileDiff", "@opencode/schema/file-diff", FileDiff),
-  ...namespaceTypes("FileSystem", "@opencode/schema/filesystem", FileSystem),
-  ...namespaceTypes("Form", "@opencode/schema/form", Form),
-  ...namespaceTypes("InstructionEntry", "@opencode/schema/instruction-entry", InstructionEntry),
-  ...namespaceTypes("Integration", "@opencode/schema/integration", Integration),
-  typeReference("Location.PublicRef", "@opencode/schema/location", Location.PublicRef),
-  typeReference("Location.PublicInfo", "@opencode/schema/location", Location.PublicInfo),
-  ...namespaceTypes("Mcp", "@opencode/schema/mcp", Mcp),
-  ...namespaceTypes("Model", "@opencode/schema/model", Model),
-  ...namespaceTypes("Permission", "@opencode/schema/permission", Permission),
-  ...namespaceTypes("PermissionSaved", "@opencode/schema/permission-saved", PermissionSaved),
-  ...namespaceTypes("Plugin", "@opencode/schema/plugin", Plugin),
-  ...namespaceTypes("Project", "@opencode/schema/project", Project),
-  ...namespaceTypes("Worktree", "@opencode/schema/worktree", Worktree),
-  ...namespaceTypes("PromptInput", "@opencode/schema/prompt-input", PromptInput),
-  ...namespaceTypes("Provider", "@opencode/schema/provider", Provider),
-  ...namespaceTypes("Pty", "@opencode/schema/pty", Pty),
-  ...namespaceTypes("PtyTicket", "@opencode/schema/pty-ticket", PtyTicket),
-  ...namespaceTypes("Question", "@opencode/schema/question", Question),
-  ...namespaceTypes("Reference", "@opencode/schema/reference", Reference),
-  ...namespaceTypes("Session", "@opencode/schema/session", Session),
-  ...namespaceTypes("SessionMessage", "@opencode/schema/session-message", SessionMessage),
-  ...namespaceTypes("SessionInbox", "@opencode/schema/session-inbox", SessionInbox),
-  ...namespaceTypes("Shell", "@opencode/schema/shell", Shell),
-  ...namespaceTypes("Skill", "@opencode/schema/skill", Skill),
-  ...namespaceTypes("Vcs", "@opencode/schema/vcs", Vcs),
-  ...namespaceTypes("WebSearch", "@opencode/schema/websearch", WebSearch),
-  typeReference("Prompt", "@opencode/schema/prompt", Prompt),
-  typeReference("PromptMention", "@opencode/schema/prompt", PromptMention),
-  typeReference("FileAttachment", "@opencode/schema/prompt", FileAttachment),
-  typeReference("AgentAttachment", "@opencode/schema/prompt", AgentAttachment),
-  typeReference("AbsolutePath", "@opencode/schema/schema", AbsolutePath),
-  typeReference("PositiveInt", "@opencode/schema/schema", PositiveInt),
-  typeReference("RelativePath", "@opencode/schema/schema", RelativePath),
+  ...namespaceTypes("Agent", "@supercode/schema/agent", Agent),
+  ...namespaceTypes("Command", "@supercode/schema/command", Command),
+  ...namespaceTypes("Config", "@supercode/schema/config", Config),
+  ...namespaceTypes("Credential", "@supercode/schema/credential", Credential),
+  ...namespaceTypes("Event", "@supercode/schema/event", Event),
+  ...namespaceTypes("EventLog", "@supercode/schema/event-log", EventLog),
+  ...namespaceTypes("FileDiff", "@supercode/schema/file-diff", FileDiff),
+  ...namespaceTypes("FileSystem", "@supercode/schema/filesystem", FileSystem),
+  ...namespaceTypes("Form", "@supercode/schema/form", Form),
+  ...namespaceTypes("InstructionEntry", "@supercode/schema/instruction-entry", InstructionEntry),
+  ...namespaceTypes("Integration", "@supercode/schema/integration", Integration),
+  typeReference("Location.PublicRef", "@supercode/schema/location", Location.PublicRef),
+  typeReference("Location.PublicInfo", "@supercode/schema/location", Location.PublicInfo),
+  ...namespaceTypes("Mcp", "@supercode/schema/mcp", Mcp),
+  ...namespaceTypes("Model", "@supercode/schema/model", Model),
+  ...namespaceTypes("Permission", "@supercode/schema/permission", Permission),
+  ...namespaceTypes("PermissionSaved", "@supercode/schema/permission-saved", PermissionSaved),
+  ...namespaceTypes("Plugin", "@supercode/schema/plugin", Plugin),
+  ...namespaceTypes("Project", "@supercode/schema/project", Project),
+  ...namespaceTypes("Worktree", "@supercode/schema/worktree", Worktree),
+  ...namespaceTypes("PromptInput", "@supercode/schema/prompt-input", PromptInput),
+  ...namespaceTypes("Provider", "@supercode/schema/provider", Provider),
+  ...namespaceTypes("Pty", "@supercode/schema/pty", Pty),
+  ...namespaceTypes("PtyTicket", "@supercode/schema/pty-ticket", PtyTicket),
+  ...namespaceTypes("Question", "@supercode/schema/question", Question),
+  ...namespaceTypes("Reference", "@supercode/schema/reference", Reference),
+  ...namespaceTypes("Session", "@supercode/schema/session", Session),
+  ...namespaceTypes("SessionMessage", "@supercode/schema/session-message", SessionMessage),
+  ...namespaceTypes("SessionInbox", "@supercode/schema/session-inbox", SessionInbox),
+  ...namespaceTypes("Shell", "@supercode/schema/shell", Shell),
+  ...namespaceTypes("Skill", "@supercode/schema/skill", Skill),
+  ...namespaceTypes("Vcs", "@supercode/schema/vcs", Vcs),
+  ...namespaceTypes("WebSearch", "@supercode/schema/websearch", WebSearch),
+  typeReference("Prompt", "@supercode/schema/prompt", Prompt),
+  typeReference("PromptMention", "@supercode/schema/prompt", PromptMention),
+  typeReference("FileAttachment", "@supercode/schema/prompt", FileAttachment),
+  typeReference("AgentAttachment", "@supercode/schema/prompt", AgentAttachment),
+  typeReference("AbsolutePath", "@supercode/schema/schema", AbsolutePath),
+  typeReference("PositiveInt", "@supercode/schema/schema", PositiveInt),
+  typeReference("RelativePath", "@supercode/schema/schema", RelativePath),
 ]
 
 await Effect.runPromise(
@@ -105,8 +105,8 @@ await Effect.runPromise(
           typeReferences: effectTypeReferences,
           outputTypes: {
             "event.subscribe": {
-              name: "OpenCodeEvent",
-              import: 'import type { OpenCodeEvent } from "@opencode/protocol/groups/event"',
+              name: "SupercodeEvent",
+              import: 'import type { SupercodeEvent } from "@supercode/protocol/groups/event"',
             },
           },
         }),

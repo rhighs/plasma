@@ -3,14 +3,14 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { expect } from "bun:test"
 import { Effect, Layer, Schedule } from "effect"
-import { Global } from "@opencode/util/global"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { LocationServiceMap } from "@opencode/core/location-services"
-import { Location } from "@opencode/core/location"
-import { Mcp } from "@opencode/core/mcp/index"
-import { Plugin } from "@opencode/core/plugin"
-import { AbsolutePath } from "@opencode/core/schema"
+import { Global } from "@supercode/util/global"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { LocationServiceMap } from "@supercode/core/location-services"
+import { Location } from "@supercode/core/location"
+import { Mcp } from "@supercode/core/mcp/index"
+import { Plugin } from "@supercode/core/plugin"
+import { AbsolutePath } from "@supercode/core/schema"
 import { Database } from "../src/database/database"
 import { Bus } from "../src/bus"
 import { offlineModels } from "./fixture/models"
@@ -76,7 +76,7 @@ testEffect(Layer.empty).live(
       const { home, config, first, second, app } = yield* setup(tmp.path)
       yield* Effect.promise(() =>
         Bun.write(
-          path.join(config, "opencode.json"),
+          path.join(config, "supercode.json"),
           JSON.stringify({
             mcp: {
               servers: {
@@ -114,7 +114,7 @@ testShutdown(
       yield* Effect.forEach(directories, (directory) =>
         Effect.promise(() =>
           Bun.write(
-            path.join(directory, "opencode.json"),
+            path.join(directory, "supercode.json"),
             JSON.stringify({
               mcp: {
                 servers: {

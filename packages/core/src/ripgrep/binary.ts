@@ -3,11 +3,11 @@ import { Context, Effect, Layer, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
-import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
-import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { httpClient } from "@opencode/util/effect/app-node-platform"
-import { FSUtil } from "@opencode/util/fs-util"
-import { Global } from "@opencode/util/global"
+import { CrossSpawnSpawner } from "@supercode/util/cross-spawn-spawner"
+import { makeGlobalNode } from "@supercode/util/effect/app-node"
+import { httpClient } from "@supercode/util/effect/app-node-platform"
+import { FSUtil } from "@supercode/util/fs-util"
+import { Global } from "@supercode/util/global"
 import { which } from "../util/which.js"
 
 export namespace RipgrepBinary {
@@ -26,7 +26,7 @@ export namespace RipgrepBinary {
     readonly filepath: Effect.Effect<string, Error>
   }
 
-  export class Service extends Context.Service<Service, Interface>()("@opencode/RipgrepBinary") {}
+  export class Service extends Context.Service<Service, Interface>()("@supercode/RipgrepBinary") {}
 
   const layer = Layer.effect(
     Service,

@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { Money } from "@opencode/schema/money"
+import { Money } from "@supercode/schema/money"
 import { Effect, Fiber, Layer, Ref, Schedule, Scope, Stream } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/unstable/http"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Bus } from "@opencode/core/bus"
-import { KV } from "@opencode/core/kv"
-import { Model } from "@opencode/core/model"
-import { bodyDigest, ModelsDev } from "@opencode/core/models-dev"
-import { Provider } from "@opencode/core/provider"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { LayerNodePlatform } from "@supercode/util/effect/app-node-platform"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Bus } from "@supercode/core/bus"
+import { KV } from "@supercode/core/kv"
+import { Model } from "@supercode/core/model"
+import { bodyDigest, ModelsDev } from "@supercode/core/models-dev"
+import { Provider } from "@supercode/core/provider"
 import { it } from "./lib/effect"
 
 const cacheKey = "models-dev:catalog"
@@ -49,7 +49,7 @@ const fixtureSnapshot = [
       id: Provider.ID.make("acme"),
       name: "Acme",
       activation: "auto",
-      package: "@opencode/ai/providers/openai-compatible",
+      package: "@supercode/ai/providers/openai-compatible",
     },
     models: [
       {
@@ -112,7 +112,7 @@ const fixture2Snapshot = [
       id: Provider.ID.make("beta"),
       name: "Beta",
       activation: "auto",
-      package: "@opencode/ai/providers/openai-compatible",
+      package: "@supercode/ai/providers/openai-compatible",
     },
     models: [
       {
@@ -278,9 +278,9 @@ describe("ModelsDev Service", () => {
         ModelsDev.Service.use((service) => service.get()),
         { fetch: true },
       )
-      expect(result[0]?.info.package).toBe("@opencode/ai/providers/openai-compatible")
-      expect(result[0]?.models[0]?.package).toBe("@opencode/ai/providers/openai")
-      expect(result[1]?.info.package).toBe("@opencode/ai/providers/cloudflare-workers-ai")
+      expect(result[0]?.info.package).toBe("@supercode/ai/providers/openai-compatible")
+      expect(result[0]?.models[0]?.package).toBe("@supercode/ai/providers/openai")
+      expect(result[1]?.info.package).toBe("@supercode/ai/providers/cloudflare-workers-ai")
       expect(result[1]?.info.settings).toBeUndefined()
     }),
   )
@@ -458,7 +458,7 @@ describe("ModelsDev Service", () => {
       const final = yield* Ref.get(state)
       expect(final.calls.length).toBe(1)
       expect(final.calls[0].url).toContain("/api.json")
-      expect(final.calls[0].userAgent).toContain("/opencode")
+      expect(final.calls[0].userAgent).toContain("/supercode")
     }),
   )
 

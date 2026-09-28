@@ -1,7 +1,7 @@
-import { Instance } from "@opencode/core/instance/service"
-import { LocationServiceMap } from "@opencode/core/location-services"
-import { Session } from "@opencode/core/session"
-import { InvalidRequestError, SessionNotFoundError } from "@opencode/protocol/errors"
+import { Instance } from "@supercode/core/instance/service"
+import { LocationServiceMap } from "@supercode/core/location-services"
+import { Session } from "@supercode/core/session"
+import { InvalidRequestError, SessionNotFoundError } from "@supercode/protocol/errors"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServerRequest } from "effect/unstable/http"
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
@@ -10,7 +10,7 @@ import { requestRef, sessionInfo, type LocationServices } from "../location"
 export class FormLocationMiddleware extends HttpApiMiddleware.Service<
   FormLocationMiddleware,
   { provides: LocationServices }
->()("@opencode/HttpApiFormLocation", {
+>()("@supercode/HttpApiFormLocation", {
   error: [InvalidRequestError, SessionNotFoundError],
 }) {}
 

@@ -18,10 +18,10 @@ import { createApi, createEventStream, createFetch, json } from "../../fixture/t
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
-const main = "/tmp/opencode/main"
-const clone = "/tmp/opencode/other-clone"
-const linked = "/tmp/opencode/linked"
-const created = "/tmp/opencode/proj_t/fresh"
+const main = "/tmp/supercode/main"
+const clone = "/tmp/supercode/other-clone"
+const linked = "/tmp/supercode/linked"
+const created = "/tmp/supercode/proj_t/fresh"
 
 test.each([
   { name: "a cached session in another clone", directory: clone, warm: true },
@@ -63,7 +63,7 @@ test.each([
 
 test.each([
   { name: "another clone", launch: main },
-  { name: "another project", launch: "/tmp/opencode/elsewhere", launchProjectID: "proj_launch" },
+  { name: "another project", launch: "/tmp/supercode/elsewhere", launchProjectID: "proj_launch" },
 ])("uses Home's selected location instead of launch in $name", async (input) => {
   const fixture = await renderMove({ ...input, directory: `${clone}/packages/tui`, home: true })
   try {

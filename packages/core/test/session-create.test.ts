@@ -4,38 +4,38 @@ import fs from "fs/promises"
 import path from "path"
 import { DateTime, Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Money } from "@opencode/schema/money"
-import { Shell } from "@opencode/schema/shell"
-import { Skill } from "@opencode/schema/skill"
-import { Agent } from "@opencode/core/agent"
+import { Money } from "@supercode/schema/money"
+import { Shell } from "@supercode/schema/shell"
+import { Skill } from "@supercode/schema/skill"
+import { Agent } from "@supercode/core/agent"
 import { and, asc, eq } from "drizzle-orm"
-import { Database } from "@opencode/core/database/database"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Hash } from "@opencode/util/hash"
-import { Bus } from "@opencode/core/bus"
-import { EventTable } from "@opencode/core/event/sql"
-import { Instructions } from "@opencode/core/instructions/index"
-import { Location } from "@opencode/core/location"
-import { Model } from "@opencode/core/model"
-import { Project } from "@opencode/core/project"
-import { ProjectTable } from "@opencode/core/project/sql"
-import { Provider } from "@opencode/core/provider"
-import { AbsolutePath, RelativePath } from "@opencode/core/schema"
-import { Session } from "@opencode/core/session"
-import { SessionMessage } from "@opencode/core/session/message"
-import { SessionProjector } from "@opencode/core/session/projector"
-import { SessionExecution } from "@opencode/core/session/execution"
-import { SessionInbox } from "@opencode/core/session/inbox"
-import { InstructionEntry } from "@opencode/core/session/instruction-entry"
-import { SessionEvent } from "@opencode/core/session/event"
-import { SessionTable } from "@opencode/core/session/sql"
-import { SessionStore } from "@opencode/core/session/store"
-import { SessionTransfer } from "@opencode/core/session/transfer"
-import { Workspace } from "@opencode/core/workspace"
+import { Database } from "@supercode/core/database/database"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Hash } from "@supercode/util/hash"
+import { Bus } from "@supercode/core/bus"
+import { EventTable } from "@supercode/core/event/sql"
+import { Instructions } from "@supercode/core/instructions/index"
+import { Location } from "@supercode/core/location"
+import { Model } from "@supercode/core/model"
+import { Project } from "@supercode/core/project"
+import { ProjectTable } from "@supercode/core/project/sql"
+import { Provider } from "@supercode/core/provider"
+import { AbsolutePath, RelativePath } from "@supercode/core/schema"
+import { Session } from "@supercode/core/session"
+import { SessionMessage } from "@supercode/core/session/message"
+import { SessionProjector } from "@supercode/core/session/projector"
+import { SessionExecution } from "@supercode/core/session/execution"
+import { SessionInbox } from "@supercode/core/session/inbox"
+import { InstructionEntry } from "@supercode/core/session/instruction-entry"
+import { SessionEvent } from "@supercode/core/session/event"
+import { SessionTable } from "@supercode/core/session/sql"
+import { SessionStore } from "@supercode/core/session/store"
+import { SessionTransfer } from "@supercode/core/session/transfer"
+import { Workspace } from "@supercode/core/workspace"
 import { Expected } from "./lib/session-message"
 import { testEffect } from "./lib/effect"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { LocationServiceMap } from "@supercode/core/location-service-map"
 import { offlineModels } from "./fixture/models"
 import { promptLocationNode } from "./fixture/prompt-location"
 import { globalProjectNode } from "./lib/project"
@@ -110,7 +110,7 @@ describe("Session.create", () => {
         const clone = AbsolutePath.make(path.join(directory, "other-clone"))
         yield* Effect.promise(async () => {
           await $`git init -q ${main}`.cwd(directory)
-          await $`git -c user.name=Test -c user.email=test@opencode.test -c commit.gpgsign=false commit --allow-empty -qm root`
+          await $`git -c user.name=Test -c user.email=test@supercode.test -c commit.gpgsign=false commit --allow-empty -qm root`
             .cwd(main)
             .quiet()
           await $`git remote add origin git@github.com:owner/repo.git`.cwd(main)
@@ -1085,12 +1085,12 @@ describe("Session.create", () => {
         const created = yield* session.create({
           location: Location.Ref.make({ directory: AbsolutePath.make(directory) }),
         })
-        yield* session.environment({ sessionID: created.id, variables: { OPENCODE_SESSION_ENV_TEST: "attached" } })
+        yield* session.environment({ sessionID: created.id, variables: { SUPERCODE_SESSION_ENV_TEST: "attached" } })
 
         const command =
           process.platform === "win32"
-            ? "[Console]::Out.Write($env:OPENCODE_SESSION_ENV_TEST)"
-            : 'printf %s "$OPENCODE_SESSION_ENV_TEST"'
+            ? "[Console]::Out.Write($env:SUPERCODE_SESSION_ENV_TEST)"
+            : 'printf %s "$SUPERCODE_SESSION_ENV_TEST"'
         yield* session.shell({ sessionID: created.id, command })
 
         const messages = yield* session.messages({ sessionID: created.id, order: "asc" })

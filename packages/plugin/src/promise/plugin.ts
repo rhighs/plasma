@@ -1,6 +1,6 @@
-import type { OpenCodeClient } from "@opencode/client"
-import type { GenerateApi, PluginApi } from "@opencode/client/promise/api"
-import type { Location } from "@opencode/schema/location"
+import type { SupercodeClient } from "@supercode/client"
+import type { GenerateApi, PluginApi } from "@supercode/client/promise/api"
+import type { Location } from "@supercode/schema/location"
 import type { PluginOptions } from "../options.js"
 import type { App } from "../app.js"
 import type { AgentDomain } from "./agent.js"
@@ -32,7 +32,7 @@ export interface Context {
   readonly command: CommandDomain
   readonly event: EventDomain
   readonly experimental: {
-    readonly terminal: Pick<OpenCodeClient["experimental"]["persistentPty"], "read">
+    readonly terminal: Pick<SupercodeClient["experimental"]["persistentPty"], "read">
   }
   readonly integration: IntegrationDomain
   readonly mcp: MCPDomain

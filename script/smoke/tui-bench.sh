@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Measures TUI startup time, idle CPU and RSS with the mock provider, driven through tmux.
-#   script/smoke/tui-bench.sh [idle-seconds]      (OCL_BIN=./bin/ocl to measure the built binary)
+#   script/smoke/tui-bench.sh [idle-seconds]      (SUPERCODE_BIN=./bin/supercode to measure the built binary)
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-root="$(mktemp -d "${TMPDIR:-/tmp}/ocl-bench.XXXXXX")"
-session="ocl-bench-$$"
+root="$(mktemp -d "${TMPDIR:-/tmp}/supercode-bench.XXXXXX")"
+session="supercode-bench-$$"
 port="${SMOKE_PORT:-48124}"
 idle="${1:-10}"
 
@@ -20,7 +20,7 @@ export XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_STATE_HOME=
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$root/project"
 PORT="$port" bun "$repo/script/smoke/mock-openai.ts" >"$root/mock.log" 2>&1 &
 mock_pid=$!
-cat >"$root/opencode.json" <<EOF
+cat >"$root/supercode.json" <<EOF
 {
   "provider": { "mock": { "npm": "@ai-sdk/openai-compatible", "name": "Mock",
     "options": { "baseURL": "http://127.0.0.1:$port/v1", "apiKey": "bench" },
@@ -30,11 +30,11 @@ cat >"$root/opencode.json" <<EOF
 EOF
 (cd "$root/project" && git init -q && echo x >x && git add . && git -c user.email=b@b -c user.name=b commit -qm init)
 
-cmd="${OCL_BIN:+$(cd "$repo" && realpath "$OCL_BIN")}"
+cmd="${SUPERCODE_BIN:+$(cd "$repo" && realpath "$SUPERCODE_BIN")}"
 cmd="${cmd:-bun run --cwd $repo/packages/cli src/index.ts}"
 start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
 tmux new-session -d -s "$session" -x 120 -y 36 \
-  "cd '$root/project' && XDG_CONFIG_HOME='$XDG_CONFIG_HOME' XDG_DATA_HOME='$XDG_DATA_HOME' XDG_STATE_HOME='$XDG_STATE_HOME' XDG_CACHE_HOME='$XDG_CACHE_HOME' OPENCODE_CONFIG='$root/opencode.json' exec $cmd '$root/project' --standalone"
+  "cd '$root/project' && XDG_CONFIG_HOME='$XDG_CONFIG_HOME' XDG_DATA_HOME='$XDG_DATA_HOME' XDG_STATE_HOME='$XDG_STATE_HOME' XDG_CACHE_HOME='$XDG_CACHE_HOME' SUPERCODE_CONFIG='$root/supercode.json' exec $cmd '$root/project' --standalone"
 until tmux capture-pane -p -t "$session" | grep -q "Mock"; do sleep 0.05; done
 ready=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
 

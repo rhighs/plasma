@@ -1,12 +1,12 @@
 export * as ServerProcess from "./process"
 
 import { NodeHttpServer } from "@effect/platform-node"
-import { Bus } from "@opencode/core/bus"
-import { SessionRestart } from "@opencode/core/session/execution/restart"
-import { InstallationEvent } from "@opencode/schema/installation-event"
-import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
-import { hasPersistentPtyConnectTicketURL } from "@opencode/protocol/groups/persistent-pty"
-import { Global } from "@opencode/util/global"
+import { Bus } from "@supercode/core/bus"
+import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { InstallationEvent } from "@supercode/schema/installation-event"
+import { hasPtyConnectTicketURL } from "@supercode/protocol/groups/pty"
+import { hasPersistentPtyConnectTicketURL } from "@supercode/protocol/groups/persistent-pty"
+import { Global } from "@supercode/util/global"
 import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
 import { HttpMiddleware, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { createServer } from "node:http"
@@ -174,7 +174,7 @@ function dispatch(
   urls: () => ReadonlyArray<string>,
   tmp: string,
 ): App {
-  const auth = ServerAuth.Config.of({ password: Option.some(password), username: "opencode" })
+  const auth = ServerAuth.Config.of({ password: Option.some(password), username: "supercode" })
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const url = new URL(request.url, "http://localhost")
@@ -217,7 +217,7 @@ function unavailable(status: Status.State) {
       {
         code: "service_failed",
         message: "The background service could not start.",
-        action: "Run `ocl service restart` after checking the service logs.",
+        action: "Run `supercode service restart` after checking the service logs.",
       },
       { status: 503 },
     )

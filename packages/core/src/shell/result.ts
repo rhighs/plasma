@@ -1,6 +1,6 @@
 export * as ShellResult from "./result.js"
 
-import type { Shell } from "@opencode/schema/shell"
+import type { Shell } from "@supercode/schema/shell"
 import type { Job } from "../job.js"
 
 export type Result = {

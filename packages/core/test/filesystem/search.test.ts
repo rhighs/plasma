@@ -5,14 +5,14 @@ import os from "os"
 import path from "path"
 import { Deferred, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { FileSystem } from "@opencode/core/filesystem"
-import { Protected } from "@opencode/core/filesystem/protected"
-import { FileSystemSearch } from "@opencode/core/filesystem/search"
-import { Location } from "@opencode/core/location"
-import { Ripgrep } from "@opencode/core/ripgrep"
-import { AbsolutePath, RelativePath } from "@opencode/core/schema"
-import { Workspace } from "@opencode/core/workspace"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { FileSystem } from "@supercode/core/filesystem"
+import { Protected } from "@supercode/core/filesystem/protected"
+import { FileSystemSearch } from "@supercode/core/filesystem/search"
+import { Location } from "@supercode/core/location"
+import { Ripgrep } from "@supercode/core/ripgrep"
+import { AbsolutePath, RelativePath } from "@supercode/core/schema"
+import { Workspace } from "@supercode/core/workspace"
 import { location } from "../fixture/location"
 import { tmpdir } from "../fixture/tmpdir"
 import { it } from "../lib/effect"
@@ -36,7 +36,7 @@ const ripgrepStub = (entry: string, onFind: (input: Ripgrep.FindInput) => void) 
 describe("FileSystemSearch", () => {
   it.live("honors wildcard directory rules from .gitignore", () =>
     Effect.gen(function* () {
-      const directory = (yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-fff-ignore-")))).path
+      const directory = (yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("supercode-fff-ignore-")))).path
       yield* Effect.promise(() => mkdir(path.join(directory, "rust/target/debug/deps"), { recursive: true }))
       yield* Effect.promise(() => Bun.write(path.join(directory, ".gitignore"), "**/target/\n"))
       yield* Effect.promise(() => Bun.write(path.join(directory, "rust/target/debug/deps/ignored.rs"), "ignored"))
@@ -65,7 +65,7 @@ describe("FileSystemSearch", () => {
 
   it.live("selects the ripgrep layer for workspace-backed locations even when vcs would pick fff", () =>
     Effect.gen(function* () {
-      const directory = (yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-search-workspace-"))))
+      const directory = (yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("supercode-search-workspace-"))))
         .path
       // A local file that only an fff index of the server directory could surface.
       // The fff-vs-ripgrep discrimination only bites where Fff.available() is
@@ -139,7 +139,7 @@ describe("FileSystemSearch", () => {
           Layer.succeed(
             Location.Service,
             Location.Service.of(
-              location({ directory: AbsolutePath.make(path.join(os.tmpdir(), "opencode-search-atomic")) }),
+              location({ directory: AbsolutePath.make(path.join(os.tmpdir(), "supercode-search-atomic")) }),
             ),
           ),
         ),
@@ -208,7 +208,7 @@ describe("FileSystemSearch", () => {
           Layer.succeed(
             Location.Service,
             Location.Service.of(
-              location({ directory: AbsolutePath.make(path.join(os.tmpdir(), "opencode-search-cache")) }),
+              location({ directory: AbsolutePath.make(path.join(os.tmpdir(), "supercode-search-cache")) }),
             ),
           ),
         ),

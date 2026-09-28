@@ -1,4 +1,4 @@
-import { Model } from "@opencode/schema/model"
+import { Model } from "@supercode/schema/model"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { InvalidRequestError, ServiceUnavailableError } from "../errors.js"

@@ -8,7 +8,7 @@ import { Global } from "../src/global.js"
 
 describe("global", () => {
   test("importing the module does not create directories", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-global-import-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "supercode-global-import-"))
     const directories = ["data", "cache", "config", "state", "tmp"].map((directory) => path.join(root, directory))
     const module = pathToFileURL(path.join(import.meta.dir, "../src/global.ts")).href
     const result = Bun.spawnSync({
@@ -25,12 +25,12 @@ describe("global", () => {
     })
 
     expect(result.exitCode, result.stderr.toString()).toBe(0)
-    directories.forEach((directory) => expect(fs.existsSync(path.join(directory, "ocl"))).toBe(false))
+    directories.forEach((directory) => expect(fs.existsSync(path.join(directory, "supercode"))).toBe(false))
     fs.rmSync(root, { recursive: true, force: true })
   })
 
   test("building layerWith creates service directories and preserves an explicit tmp", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-global-layer-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "supercode-global-layer-"))
     const directories = {
       data: path.join(root, "data"),
       config: path.join(root, "config"),
@@ -49,7 +49,7 @@ describe("global", () => {
   })
 
   test("building a layer with default tmp creates and canonicalizes it", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-global-layer-"))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "supercode-global-layer-"))
     const directories = ["data", "cache", "config", "state", "tmp"].map((directory) => path.join(root, directory))
     const module = pathToFileURL(path.join(import.meta.dir, "../src/global.ts")).href
     const result = Bun.spawnSync({
@@ -77,16 +77,16 @@ describe("global", () => {
     })
 
     expect(result.exitCode, result.stderr.toString()).toBe(0)
-    const tmp = path.join(directories[4], process.getuid ? `ocl-${process.getuid()}` : "ocl")
+    const tmp = path.join(directories[4], process.getuid ? `supercode-${process.getuid()}` : "supercode")
     expect(result.stdout.toString()).toBe(fs.realpathSync(tmp))
     if (process.platform !== "win32") expect(fs.statSync(tmp).mode & 0o777).toBe(0o700)
     const created = [
-      path.join(directories[0], "ocl"),
-      path.join(directories[1], "ocl", "bin"),
-      path.join(directories[2], "ocl"),
-      path.join(directories[3], "ocl"),
-      path.join(directories[0], "ocl", "log"),
-      path.join(directories[0], "ocl", "repos"),
+      path.join(directories[0], "supercode"),
+      path.join(directories[1], "supercode", "bin"),
+      path.join(directories[2], "supercode"),
+      path.join(directories[3], "supercode"),
+      path.join(directories[0], "supercode", "log"),
+      path.join(directories[0], "supercode", "repos"),
       tmp,
     ]
     created.forEach((directory) => expect(fs.statSync(directory).isDirectory()).toBe(true))

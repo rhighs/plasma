@@ -1,33 +1,33 @@
 import { expect, test } from "bun:test"
 import { Schema } from "effect"
-import { Agent } from "@opencode/core/agent"
-import { Session } from "@opencode/core/session"
-import { SessionStore } from "@opencode/core/session/store"
-import { Location } from "@opencode/schema/location"
-import { Model } from "@opencode/schema/model"
-import { Provider } from "@opencode/schema/provider"
-import { Project } from "@opencode/schema/project"
-import { Worktree } from "@opencode/schema/worktree"
-import { PermissionV1 } from "@opencode/schema/permission-v1"
-import { Prompt } from "@opencode/schema/prompt"
-import { SessionInbox } from "@opencode/schema/session-inbox"
-import { SessionMessage } from "@opencode/schema/session-message"
-import { Workspace } from "@opencode/schema/workspace"
-import { Command } from "@opencode/schema/command"
-import { Connection } from "@opencode/schema/connection"
-import { Credential } from "@opencode/schema/credential"
-import { FileSystem } from "@opencode/schema/filesystem"
-import { Integration } from "@opencode/schema/integration"
-import { LLM } from "@opencode/schema/llm"
-import { Permission } from "@opencode/schema/permission"
-import { Pty } from "@opencode/schema/pty"
-import { Reference } from "@opencode/schema/reference"
-import { Skill } from "@opencode/schema/skill"
-import { AbsolutePath, optional, statics } from "@opencode/schema/schema"
+import { Agent } from "@supercode/core/agent"
+import { Session } from "@supercode/core/session"
+import { SessionStore } from "@supercode/core/session/store"
+import { Location } from "@supercode/schema/location"
+import { Model } from "@supercode/schema/model"
+import { Provider } from "@supercode/schema/provider"
+import { Project } from "@supercode/schema/project"
+import { Worktree } from "@supercode/schema/worktree"
+import { PermissionV1 } from "@supercode/schema/permission-v1"
+import { Prompt } from "@supercode/schema/prompt"
+import { SessionInbox } from "@supercode/schema/session-inbox"
+import { SessionMessage } from "@supercode/schema/session-message"
+import { Workspace } from "@supercode/schema/workspace"
+import { Command } from "@supercode/schema/command"
+import { Connection } from "@supercode/schema/connection"
+import { Credential } from "@supercode/schema/credential"
+import { FileSystem } from "@supercode/schema/filesystem"
+import { Integration } from "@supercode/schema/integration"
+import { LLM } from "@supercode/schema/llm"
+import { Permission } from "@supercode/schema/permission"
+import { Pty } from "@supercode/schema/pty"
+import { Reference } from "@supercode/schema/reference"
+import { Skill } from "@supercode/schema/skill"
+import { AbsolutePath, optional, statics } from "@supercode/schema/schema"
 
 test("Core reuses the canonical shared schemas", async () => {
-  const schemaAgent = await import("@opencode/schema/agent")
-  const schemaSession = await import("@opencode/schema/session")
+  const schemaAgent = await import("@supercode/schema/agent")
+  const schemaSession = await import("@supercode/schema/session")
   const [
     coreCommand,
     coreConnection,
@@ -50,26 +50,26 @@ test("Core reuses the canonical shared schemas", async () => {
     coreSchema,
     coreWorkspace,
   ] = await Promise.all([
-    import("@opencode/core/command"),
-    import("@opencode/core/integration/connection"),
-    import("@opencode/core/credential"),
-    import("@opencode/core/filesystem"),
-    import("@opencode/core/integration"),
-    import("@opencode/core/location"),
-    import("@opencode/ai"),
-    import("@opencode/core/model"),
-    import("@opencode/core/permission"),
-    import("@opencode/core/v1/permission"),
-    import("@opencode/core/worktree"),
-    import("@opencode/core/pty"),
-    import("@opencode/core/project/schema"),
-    import("@opencode/core/provider"),
-    import("@opencode/core/reference"),
-    import("@opencode/core/session/inbox"),
-    import("@opencode/core/session/message"),
-    import("@opencode/core/skill"),
-    import("@opencode/core/schema"),
-    import("@opencode/core/workspace"),
+    import("@supercode/core/command"),
+    import("@supercode/core/integration/connection"),
+    import("@supercode/core/credential"),
+    import("@supercode/core/filesystem"),
+    import("@supercode/core/integration"),
+    import("@supercode/core/location"),
+    import("@supercode/ai"),
+    import("@supercode/core/model"),
+    import("@supercode/core/permission"),
+    import("@supercode/core/v1/permission"),
+    import("@supercode/core/worktree"),
+    import("@supercode/core/pty"),
+    import("@supercode/core/project/schema"),
+    import("@supercode/core/provider"),
+    import("@supercode/core/reference"),
+    import("@supercode/core/session/inbox"),
+    import("@supercode/core/session/message"),
+    import("@supercode/core/skill"),
+    import("@supercode/core/schema"),
+    import("@supercode/core/workspace"),
   ])
 
   const schemas = [

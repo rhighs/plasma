@@ -9,8 +9,8 @@ while [ -L "$self" ]; do
   esac
 done
 root=$(cd "$(dirname "$self")/.." && pwd)
-if [ ! -x "$root/packages/cli/dist/ocl" ]; then
-  echo "ocl is not built yet; run $root/install.sh" >&2
+if [ ! -x "$root/packages/cli/dist/supercode" ]; then
+  echo "supercode is not built yet; run $root/install.sh" >&2
   exit 1
 fi
-exec "$root/packages/cli/dist/ocl" "$@"
+exec "$root/packages/cli/dist/supercode" "$@"

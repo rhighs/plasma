@@ -3,17 +3,17 @@ export * as V1Migration from "./v1-migration.js"
 import { Cause, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { Database } from "./database.js"
 import { SessionMessageTable, SessionTable } from "../session/sql.js"
-import { SessionV1 } from "@opencode/schema/session-v1"
+import { SessionV1 } from "@supercode/schema/session-v1"
 import { SessionMessage } from "../session/message.js"
 import { SessionSchema } from "../session/schema.js"
 import { KVTable } from "../kv/sql.js"
 import { EventSequenceTable } from "../event/sql.js"
 import { eq, sql } from "drizzle-orm"
-import { Global } from "@opencode/util/global"
+import { Global } from "@supercode/util/global"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import type { Database as SQLiteDatabase } from "bun:sqlite"
-import { Project } from "@opencode/schema/project"
+import { Project } from "@supercode/schema/project"
 
 export type SourceMessage = {
   readonly id: string
@@ -701,7 +701,7 @@ export function run(options: Options = {}): Effect.Effect<RunResult, never, Data
 
 function nextPath(options: Options, data: string) {
   if (options.nextDatabasePath) return options.nextDatabasePath
-  if (process.env.OPENCODE_DB === ":memory:") return undefined
+  if (process.env.SUPERCODE_DB === ":memory:") return undefined
   return path.join(data, "opencode-next.db")
 }
 

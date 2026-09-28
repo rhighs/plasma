@@ -1,7 +1,7 @@
-import { Worktree } from "@opencode/schema/worktree"
+import { Worktree } from "@supercode/schema/worktree"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
-import { Project } from "@opencode/schema/project"
+import { Project } from "@supercode/schema/project"
 import { ProjectNotFoundError } from "../errors.js"
 
 const root = "/api/worktree"

@@ -8,9 +8,9 @@ import { isolatedEnv } from "./fixture/environment"
 const DAY = 24 * 60 * 60 * 1000
 
 test("session prune deletes only sessions past the age limit, archived-only when asked", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-session-prune-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-session-prune-"))
   const project = path.join(root, "project")
-  const database = path.join(root, "opencode.db")
+  const database = path.join(root, "supercode.db")
   await fs.mkdir(project)
   try {
     const now = Date.now()
@@ -85,7 +85,7 @@ function ids(database: string) {
 async function cli(root: string, database: string, args: string[]) {
   const child = Bun.spawn([process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), ...args], {
     cwd: path.join(import.meta.dir, ".."),
-    env: isolatedEnv(root, { OPENCODE_DB: database }),
+    env: isolatedEnv(root, { SUPERCODE_DB: database }),
     stdout: "pipe",
     stderr: "pipe",
   })

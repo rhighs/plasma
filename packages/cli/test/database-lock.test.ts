@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test"
-import { Flock } from "@opencode/util/flock"
+import { Flock } from "@supercode/util/flock"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
 test("a second server refuses to open a database another server owns", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ocl-db-lock-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-db-lock-"))
   const db = path.join(root, "shared.db")
-  const lease = await Flock.acquire(db, { dir: path.join(root, "state", "ocl", "locks"), staleMs: 10_000 })
+  const lease = await Flock.acquire(db, { dir: path.join(root, "state", "supercode", "locks"), staleMs: 10_000 })
   try {
     const child = Bun.spawn(
       [process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), "serve", "--port", "0"],
@@ -15,8 +15,8 @@ test("a second server refuses to open a database another server owns", async () 
         cwd: path.join(import.meta.dir, ".."),
         env: {
           ...process.env,
-          OPENCODE_DB: db,
-          OPENCODE_SERVER_PASSWORD: "test",
+          SUPERCODE_DB: db,
+          SUPERCODE_PASSWORD: "test",
           XDG_DATA_HOME: path.join(root, "data"),
           XDG_CONFIG_HOME: path.join(root, "config"),
           XDG_CACHE_HOME: path.join(root, "cache"),
@@ -34,7 +34,7 @@ test("a second server refuses to open a database another server owns", async () 
 
     expect(exitCode).not.toBe(0)
     expect(stdout).not.toContain("server listening")
-    expect(stderr).toContain(`Another ocl server is already using ${db}`)
+    expect(stderr).toContain(`Another supercode server is already using ${db}`)
     expect(await fs.exists(db)).toBe(false)
   } finally {
     await lease.release()

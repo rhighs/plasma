@@ -2,13 +2,13 @@
 
 import { mkdir, mkdtemp, rename, rm } from "fs/promises"
 import path from "path"
-import { Script } from "@opencode/script"
+import { Script } from "@supercode/script"
 import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin"
 import type { BunPlugin } from "bun"
-import { resolveOpencodePty } from "./opencode-pty"
+import { resolveSupercodePty } from "./opencode-pty"
 
 const dir = path.resolve(import.meta.dirname, "..")
-const binary = "ocl"
+const binary = "supercode"
 const targets = ["darwin-arm64", "linux-x64"] as const
 process.chdir(dir)
 
@@ -20,15 +20,15 @@ if (!targets.some((item) => item === target))
 const [os, arch] = target.split("-")
 const outfile = requested === undefined ? path.join(dir, "dist", binary) : path.join(dir, "dist", target, "bin", binary)
 
-const opencodePty = await resolveOpencodePty({ platform: os, arch, ...(os === "linux" ? { libc: "glibc" } : {}) })
-const opencodePtyPlugin: BunPlugin = {
+const supercodePty = await resolveSupercodePty({ platform: os, arch, ...(os === "linux" ? { libc: "glibc" } : {}) })
+const supercodePtyPlugin: BunPlugin = {
   name: "opencode-pty-binary",
   setup(build) {
     build.onLoad({ filter: /persistent-pty[/\\]pty-binding\.ts$/ }, () => ({
       loader: "js",
-      contents: opencodePty
-        ? `import file from ${JSON.stringify(opencodePty.source)} with { type: "file" }
-export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sha256: ${JSON.stringify(opencodePty.sha256)} }`
+      contents: supercodePty
+        ? `import file from ${JSON.stringify(supercodePty.source)} with { type: "file" }
+export default { path: file, version: ${JSON.stringify(supercodePty.version)}, sha256: ${JSON.stringify(supercodePty.sha256)} }`
         : "export default undefined",
     }))
   },
@@ -51,7 +51,7 @@ console.log(`building ${binary} ${Script.version} (${Script.channel}) for ${targ
 const result = await Bun.build({
   entrypoints: ["./src/index.ts"],
   tsconfig: "./tsconfig.json",
-  plugins: [createSolidTransformPlugin(), parcelWatcherPlugin, opencodePtyPlugin],
+  plugins: [createSolidTransformPlugin(), parcelWatcherPlugin, supercodePtyPlugin],
   external: ["node-gyp"],
   format: "esm",
   minify: true,
@@ -68,11 +68,11 @@ const result = await Bun.build({
     execArgv: ["--smol", `--user-agent=${binary}/${Script.version}`, "--use-system-ca", "--no-warnings", "--"],
   },
   define: {
-    OPENCODE_VERSION: `'${Script.version}'`,
-    OPENCODE_CLI_NAME: `'${binary}'`,
-    OPENCODE_CHANNEL: `'${Script.channel}'`,
-    OPENCODE_ARTIFACT: `'cli'`,
-    OPENCODE_LIBC: os === "linux" ? `'glibc'` : "undefined",
+    SUPERCODE_VERSION: `'${Script.version}'`,
+    SUPERCODE_CLI_NAME: `'${binary}'`,
+    SUPERCODE_CHANNEL: `'${Script.channel}'`,
+    SUPERCODE_ARTIFACT: `'cli'`,
+    SUPERCODE_LIBC: os === "linux" ? `'glibc'` : "undefined",
     // FFF_LIBC selects the fff native lib variant: "musl" or "gnu".
     FFF_LIBC: os === "linux" ? `'gnu'` : "undefined",
     ...(os === "linux" ? { "process.env.OPENTUI_LIBC": JSON.stringify("glibc") } : {}),

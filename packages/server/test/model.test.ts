@@ -8,10 +8,10 @@ import { startServer } from "./fixture/server"
 
 it.live("lists models without blocking on plugin initialization", () =>
   Effect.gen(function* () {
-    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-model-endpoint-")))
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("supercode-model-endpoint-")))
     yield* Effect.promise(() =>
       fs.writeFile(
-        path.join(tmp.path, "opencode.json"),
+        path.join(tmp.path, "supercode.json"),
         JSON.stringify({
           providers: {
             custom: {

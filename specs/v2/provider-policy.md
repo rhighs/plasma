@@ -67,7 +67,7 @@ interface PolicyInfo {
 
 ## Matching
 
-Both `action` and `resource` use opencode's existing wildcard matching behavior.
+Both `action` and `resource` use supercode's existing wildcard matching behavior.
 
 Examples:
 
@@ -193,7 +193,7 @@ Result:
 provider.use / openai -> deny
 ```
 
-The relative policy precedence of direct project files and `.opencode` files is intentionally deferred until `.opencode` configuration is reviewed.
+The relative policy precedence of direct project files and `.supercode` files is intentionally deferred until `.supercode` configuration is reviewed.
 
 ## Organization-Managed Policy
 
@@ -201,9 +201,9 @@ This fork has no Console connection, so there are no organization-managed statem
 
 ## Protection
 
-Plugins must not be allowed to add, remove, or override policy statements. Plugins can contribute functionality or configured providers; policy determines whether opencode permits an operation through its managed execution paths.
+Plugins must not be allowed to add, remove, or override policy statements. Plugins can contribute functionality or configured providers; policy determines whether supercode permits an operation through its managed execution paths.
 
-Plugin `remove` operations in config ignore `opencode.config.policy`, whatever the selector (`-*`, `-opencode.*`, or the exact ID). Otherwise a repository could switch off enforcement.
+Plugin `remove` operations in config ignore `supercode.config.policy`, whatever the selector (`-*`, `-supercode.*`, or the exact ID). Otherwise a repository could switch off enforcement.
 
 Provider policy is not a full sandbox for executable plugins. A denied provider must not be usable through the normal provider/model path, but arbitrary plugin code requires separate governance if that becomes a compliance requirement.
 
@@ -226,7 +226,7 @@ permission / shell:git status     -> unchanged: the agent's rules decide allow o
 {
   "providers": {
     "company-ai": {
-      "package": "@opencode/ai/providers/openai-compatible",
+      "package": "@supercode/ai/providers/openai-compatible",
       "settings": { "baseURL": "https://ai.company.example/v1" },
     },
   },

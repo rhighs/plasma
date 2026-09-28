@@ -1,5 +1,5 @@
-import { Mcp } from "@opencode/core/mcp/index"
-import { McpServerNotFoundError } from "@opencode/protocol/errors"
+import { Mcp } from "@supercode/core/mcp/index"
+import { McpServerNotFoundError } from "@supercode/protocol/errors"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Api } from "../api"

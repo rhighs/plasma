@@ -16,8 +16,8 @@ if (!semver.satisfies(process.versions.bun, expectedBunVersionRange)) {
   throw new Error(`This script requires bun@${expectedBunVersionRange}, but you are using bun@${process.versions.bun}`)
 }
 
-const CHANNEL = process.env["OPENCODE_CHANNEL"] || "stable"
-const VERSION: string = process.env["OPENCODE_VERSION"] || `${rootPkg.version}+${build()}`
+const CHANNEL = process.env["SUPERCODE_CHANNEL"] || "stable"
+const VERSION: string = process.env["SUPERCODE_VERSION"] || `${rootPkg.version}+${build()}`
 
 function build() {
   const git = (...args: string[]) =>
@@ -34,4 +34,4 @@ export const Script = {
     return VERSION
   },
 }
-console.log(`opencode script`, JSON.stringify(Script, null, 2))
+console.log(`supercode script`, JSON.stringify(Script, null, 2))

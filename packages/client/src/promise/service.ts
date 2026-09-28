@@ -14,7 +14,7 @@ import { PtyHandoff } from "../pty-handoff.js"
 
 export * from "../service.js"
 
-// Find, start, and stop the local opencode background service.
+// Find, start, and stop the local supercode background service.
 //
 // The registration file is the complete discovery contract. This module is
 // intentionally implemented with Node APIs so Promise clients do not need
@@ -46,7 +46,7 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
     options.onStart?.(reason, previousVersion)
   }
   const spawnContender = async () => {
-    const [command, ...args] = options.command ?? ["ocl", "serve", "--service"]
+    const [command, ...args] = options.command ?? ["supercode", "serve", "--service"]
     if (command === undefined) throw new Error("Missing service command")
     try {
       return spawnServiceContender(command, args, await PtyHandoff.environment(options.file ?? fallback(), options.env))
@@ -127,7 +127,7 @@ export async function stop(options: StopOptions = {}) {
 }
 
 function fallback() {
-  return join(process.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state"), "ocl", "service.json")
+  return join(process.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state"), "supercode", "service.json")
 }
 
 /** Create HTTP authentication headers for a service endpoint. */
@@ -162,7 +162,7 @@ async function probeResult(info: Info, timeout = defaultEnsureTiming.requestTime
     auth:
       info.password === undefined
         ? undefined
-        : { type: "basic" as const, username: "opencode", password: info.password },
+        : { type: "basic" as const, username: "supercode", password: info.password },
   } satisfies Endpoint
   const signal = AbortSignal.timeout(timeout)
   const result = await fetch(new URL("/api/info", info.url), { headers: headers(endpoint), signal })

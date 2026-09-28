@@ -1,5 +1,5 @@
 import { TextAttributes } from "@opentui/core"
-import type { SessionContextBreakdownCategory, SessionContextBreakdownInfo } from "@opencode/client"
+import type { SessionContextBreakdownCategory, SessionContextBreakdownInfo } from "@supercode/client"
 import { createMemo, createResource, createSignal, Match, Switch } from "solid-js"
 import { useClient } from "../context/client"
 import { useTheme } from "../context/theme"

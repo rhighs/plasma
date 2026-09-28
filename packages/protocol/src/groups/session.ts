@@ -1,11 +1,11 @@
-import { SessionMessage } from "@opencode/schema/session-message"
-import { SessionInbox } from "@opencode/schema/session-inbox"
-import { PromptInput } from "@opencode/schema/prompt-input"
-import { Session } from "@opencode/schema/session"
-import { SessionStats } from "@opencode/schema/session-stats"
-import { SessionContextBreakdown } from "@opencode/schema/session-context-breakdown"
-import { InstructionEntry } from "@opencode/schema/instruction-entry"
-import { Project } from "@opencode/schema/project"
+import { SessionMessage } from "@supercode/schema/session-message"
+import { SessionInbox } from "@supercode/schema/session-inbox"
+import { PromptInput } from "@supercode/schema/prompt-input"
+import { Session } from "@supercode/schema/session"
+import { SessionStats } from "@supercode/schema/session-stats"
+import { SessionContextBreakdown } from "@supercode/schema/session-context-breakdown"
+import { InstructionEntry } from "@supercode/schema/instruction-entry"
+import { Project } from "@supercode/schema/project"
 import {
   AbsolutePath,
   DateTimeUtcFromMillis,
@@ -13,8 +13,8 @@ import {
   PositiveInt,
   RelativePath,
   statics,
-} from "@opencode/schema/schema"
-import { Event } from "@opencode/schema/event"
+} from "@supercode/schema/schema"
+import { Event } from "@supercode/schema/event"
 import { Context, Effect, Encoding, Result, Schema, SchemaGetter, Struct } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import {
@@ -33,15 +33,15 @@ import {
   SkillNotFoundError,
   UnknownError,
 } from "../errors.js"
-import { Agent } from "@opencode/schema/agent"
-import { Skill } from "@opencode/schema/skill"
-import { Model } from "@opencode/schema/model"
-import { Permission } from "@opencode/schema/permission"
-import { Location } from "@opencode/schema/location"
-import { SessionEvent } from "@opencode/schema/session-event"
-import { EventLog } from "@opencode/schema/event-log"
-import { FileDiff } from "@opencode/schema/file-diff"
-import { Form } from "@opencode/schema/form"
+import { Agent } from "@supercode/schema/agent"
+import { Skill } from "@supercode/schema/skill"
+import { Model } from "@supercode/schema/model"
+import { Permission } from "@supercode/schema/permission"
+import { Location } from "@supercode/schema/location"
+import { SessionEvent } from "@supercode/schema/session-event"
+import { EventLog } from "@supercode/schema/event-log"
+import { FileDiff } from "@supercode/schema/file-diff"
+import { Form } from "@supercode/schema/form"
 import { PublicSessionMessage } from "./message.js"
 
 const ParentIDFilter = Schema.Union([
@@ -276,7 +276,7 @@ export const makeSessionGroup = <
           identifier: "session.active",
           summary: "List active sessions",
           description:
-            "Retrieve foreground Session drains currently owned by this OpenCode process. Sessions absent from the result are inactive.",
+            "Retrieve foreground Session drains currently owned by this Supercode process. Sessions absent from the result are inactive.",
         }),
       ),
     )
@@ -763,7 +763,7 @@ export const makeSessionGroup = <
         query: { resume: BooleanFromString.pipe(Schema.optional) },
         success: Schema.Struct({
           interrupted: Schema.Boolean.annotate({
-            description: "Whether an active execution owned by this OpenCode process was interrupted.",
+            description: "Whether an active execution owned by this Supercode process was interrupted.",
           }),
         }).annotate({ identifier: "SessionInterruptResponse" }),
         error: SessionNotFoundError,
@@ -774,7 +774,7 @@ export const makeSessionGroup = <
             identifier: "session.interrupt",
             summary: "Interrupt session execution",
             description:
-              "Interrupt active execution owned by this OpenCode process. Returns interrupted=true when an active execution was interrupted and false for the idle no-op. When resume=true, execution resumes pending steering input and next-in-line control items (manual compaction, moves) while queued prompts remain parked.",
+              "Interrupt active execution owned by this Supercode process. Returns interrupted=true when an active execution was interrupted and false for the idle no-op. When resume=true, execution resumes pending steering input and next-in-line control items (manual compaction, moves) while queued prompts remain parked.",
           }),
         ),
     )
@@ -783,7 +783,7 @@ export const makeSessionGroup = <
         params: { sessionID: Session.ID },
         success: Schema.Struct({
           retried: Schema.Boolean.annotate({
-            description: "Whether a step waiting out retry backoff in this OpenCode process was released to retry now.",
+            description: "Whether a step waiting out retry backoff in this Supercode process was released to retry now.",
           }),
         }).annotate({ identifier: "SessionRetryResponse" }),
         error: SessionNotFoundError,

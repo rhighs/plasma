@@ -4,19 +4,19 @@ import fs from "fs/promises"
 import path from "path"
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { AppProcess } from "@opencode/util/process"
-import { FSUtil } from "@opencode/util/fs-util"
-import { Git } from "@opencode/core/git"
-import { Bus } from "@opencode/core/bus"
-import { Location } from "@opencode/core/location"
-import { AbsolutePath } from "@opencode/core/schema"
-import { State } from "@opencode/core/state"
-import { Vcs } from "@opencode/core/vcs"
-import { VcsGitPlugin } from "@opencode/core/plugin/vcs/git"
-import type { VcsDefinition, VcsDiffInput } from "@opencode/plugin/effect/vcs"
-import { FileSystem } from "@opencode/schema/filesystem"
-import { VcsEvent } from "@opencode/schema/vcs-event"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { AppProcess } from "@supercode/util/process"
+import { FSUtil } from "@supercode/util/fs-util"
+import { Git } from "@supercode/core/git"
+import { Bus } from "@supercode/core/bus"
+import { Location } from "@supercode/core/location"
+import { AbsolutePath } from "@supercode/core/schema"
+import { State } from "@supercode/core/state"
+import { Vcs } from "@supercode/core/vcs"
+import { VcsGitPlugin } from "@supercode/core/plugin/vcs/git"
+import type { VcsDefinition, VcsDiffInput } from "@supercode/plugin/effect/vcs"
+import { FileSystem } from "@supercode/schema/filesystem"
+import { VcsEvent } from "@supercode/schema/vcs-event"
 import { location } from "./fixture/location"
 import { tmpdir } from "./fixture/tmpdir"
 import { it, testEffect } from "./lib/effect"
@@ -82,7 +82,7 @@ async function initRepo(directory: string) {
   await $`git init -b main`.cwd(directory).quiet()
   await $`git config core.fsmonitor false`.cwd(directory).quiet()
   await $`git config commit.gpgsign false`.cwd(directory).quiet()
-  await $`git config user.email test@opencode.test`.cwd(directory).quiet()
+  await $`git config user.email test@supercode.test`.cwd(directory).quiet()
   await $`git config user.name Test`.cwd(directory).quiet()
 }
 

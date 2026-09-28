@@ -1,4 +1,4 @@
-import { Command } from "@opencode/core/command"
+import { Command } from "@supercode/core/command"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Api } from "../api"

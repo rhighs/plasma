@@ -1,10 +1,10 @@
 export * as PluginInternal from "./internal.js"
 
-import { LLMClient } from "@opencode/ai"
-import type { Plugin } from "@opencode/plugin/effect/plugin"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { httpClient } from "@opencode/util/effect/app-node-platform"
-import { AppProcess } from "@opencode/util/process"
+import { LLMClient } from "@supercode/ai"
+import type { Plugin } from "@supercode/plugin/effect/plugin"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { httpClient } from "@supercode/util/effect/app-node-platform"
+import { AppProcess } from "@supercode/util/process"
 import { Context, Effect, Scope } from "effect"
 import { HttpClient } from "effect/unstable/http"
 import { Agent } from "../agent.js"
@@ -43,8 +43,8 @@ import { Formatter } from "../formatter.js"
 import { Form } from "../form.js"
 import { FileSystem } from "../filesystem.js"
 import { LocationWatcherPolicy } from "../filesystem/location-watcher-policy.js"
-import { FSUtil } from "@opencode/util/fs-util"
-import { Global } from "@opencode/util/global"
+import { FSUtil } from "@supercode/util/fs-util"
+import { Global } from "@supercode/util/global"
 import { Image } from "../image.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Integration } from "../integration.js"
@@ -53,7 +53,7 @@ import { KV } from "../kv.js"
 import { Location } from "../location.js"
 import { ModelsDev } from "../models-dev.js"
 import { Mcp } from "../mcp/index.js"
-import { Npm } from "@opencode/util/npm"
+import { Npm } from "@supercode/util/npm"
 import { Permission } from "../permission.js"
 import { Reference } from "../reference.js"
 import { WebSearch } from "../websearch.js"
@@ -72,7 +72,7 @@ import { EditTool } from "../tool/plugin/edit.js"
 import { GlobTool } from "../tool/plugin/glob.js"
 import { GrepTool } from "../tool/plugin/grep.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
-import { OpenCodeTools } from "../tool/plugin/opencode.js"
+import { SupercodeTools } from "../tool/plugin/supercode.js"
 import { QuestionTool } from "../tool/plugin/question.js"
 import { ReadToolFileSystem } from "../tool/read-filesystem.js"
 import { ReadTool } from "../tool/plugin/read.js"
@@ -231,7 +231,7 @@ const pre = [
   EditTool.Plugin,
   GlobTool.Plugin,
   GrepTool.Plugin,
-  OpenCodeTools.Plugin,
+  SupercodeTools.Plugin,
   McpResourceTools.Plugin,
   QuestionTool.Plugin,
   ReadTool.Plugin,

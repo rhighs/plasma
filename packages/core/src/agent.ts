@@ -1,10 +1,10 @@
 export * as Agent from "./agent.js"
 
 import path from "path"
-import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { Array, Context, Effect, Layer, Types } from "effect"
-import { Agent } from "@opencode/schema/agent"
-import { Global } from "@opencode/util/global"
+import { Agent } from "@supercode/schema/agent"
+import { Global } from "@supercode/util/global"
 import { Bus } from "./bus.js"
 import { State } from "./state.js"
 
@@ -22,7 +22,7 @@ export const Color = Agent.Color
 export const Info = Agent.Info
 export type Info = Agent.Info
 
-export { Event } from "@opencode/schema/agent"
+export { Event } from "@supercode/schema/agent"
 
 export interface Selection {
   readonly id: ID
@@ -49,7 +49,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<Info[]>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/Agent") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/Agent") {}
 
 const layer = Layer.effect(
   Service,

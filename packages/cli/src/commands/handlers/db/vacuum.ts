@@ -1,5 +1,5 @@
 import { Database, SQLiteError } from "bun:sqlite"
-import { Global } from "@opencode/util/global"
+import { Global } from "@supercode/util/global"
 import { Effect } from "effect"
 import { EOL } from "node:os"
 import { Commands } from "../../commands"
@@ -43,7 +43,7 @@ const handler = Effect.fn("cli.db.vacuum")(function* () {
   if (busy)
     return yield* Effect.fail(
       new Error(
-        `The database is in use by a running server or TUI. Stop the service (ocl service stop), close every TUI, and retry.`,
+        `The database is in use by a running server or TUI. Stop the service (supercode service stop), close every TUI, and retry.`,
       ),
     )
   process.stdout.write(`Vacuumed ${file}: ${mebibytes(before)} -> ${mebibytes(yield* size(file))}${EOL}`)

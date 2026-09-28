@@ -1,4 +1,4 @@
-import { optional } from "@opencode/schema/schema"
+import { optional } from "@supercode/schema/schema"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { RpcError, RpcInternalError } from "../errors.js"

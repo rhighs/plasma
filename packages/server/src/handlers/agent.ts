@@ -1,9 +1,9 @@
-import { Agent } from "@opencode/core/agent"
+import { Agent } from "@supercode/core/agent"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Api } from "../api"
 import { catalogReady, response } from "../location"
-import { AgentNotFoundError } from "@opencode/protocol/errors"
+import { AgentNotFoundError } from "@supercode/protocol/errors"
 
 export const AgentHandler = HttpApiBuilder.group(Api, "server.agent", (handlers) =>
   handlers

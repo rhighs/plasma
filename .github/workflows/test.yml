@@ -40,7 +40,7 @@ jobs:
         timeout-minutes: 10
         run: |
           bun run build
-          ./bin/ocl --version
+          ./bin/supercode --version
 
       - name: Check generated client
         working-directory: packages/client

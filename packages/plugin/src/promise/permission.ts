@@ -1,7 +1,7 @@
-import type { PermissionApi } from "@opencode/client/promise/api"
-import type { Agent } from "@opencode/schema/agent"
-import type { Permission } from "@opencode/schema/permission"
-import type { Session } from "@opencode/schema/session"
+import type { PermissionApi } from "@supercode/client/promise/api"
+import type { Agent } from "@supercode/schema/agent"
+import type { Permission } from "@supercode/schema/permission"
+import type { Session } from "@supercode/schema/session"
 import type { Hooks } from "./registration.js"
 
 export interface PermissionEvaluation {

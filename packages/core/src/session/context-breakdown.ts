@@ -1,7 +1,7 @@
 export * as SessionContextBreakdown from "./context-breakdown.js"
 
-import type { ContentPart } from "@opencode/ai"
-import type { Category, Info } from "@opencode/schema/session-context-breakdown"
+import type { ContentPart } from "@supercode/ai"
+import type { Category, Info } from "@supercode/schema/session-context-breakdown"
 import { Effect } from "effect"
 import { Database } from "../database/database.js"
 import { Mcp } from "../mcp/index.js"

@@ -1,9 +1,9 @@
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { PtyID } from "@opencode/core/pty/schema"
-import { PtyTicket } from "@opencode/core/pty/ticket"
-import { Workspace } from "@opencode/core/workspace"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { PtyID } from "@supercode/core/pty/schema"
+import { PtyTicket } from "@supercode/core/pty/ticket"
+import { Workspace } from "@supercode/core/workspace"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(LayerNode.compile(PtyTicket.node))

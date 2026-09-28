@@ -1,4 +1,4 @@
-import { create } from "@opencode/schema/identifier"
+import { create } from "@supercode/schema/identifier"
 
 const prefixes = {
   job: "job",

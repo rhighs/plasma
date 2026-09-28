@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { Duration, Schema } from "effect"
 import { FastCheck } from "effect/testing"
-import { ConfigNormalize } from "@opencode/core/config/normalize"
-import { Info } from "@opencode/schema/config"
+import { ConfigNormalize } from "@supercode/core/config/normalize"
+import { Info } from "@supercode/schema/config"
 
 const options = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
 
@@ -219,7 +219,7 @@ describe("ConfigNormalize", () => {
     const result = normalized({
       providers: {
         local: {
-          package: "@opencode/ai/providers/openai-compatible",
+          package: "@supercode/ai/providers/openai-compatible",
           settings: { baseURL: "http://127.0.0.1:1234/v1" },
           models: { good: { name: "Good" }, bad: { limit: { context: "large" } } },
         },

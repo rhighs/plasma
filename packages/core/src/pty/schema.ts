@@ -1,1 +1,1 @@
-export { ID as PtyID } from "@opencode/schema/pty"
+export { ID as PtyID } from "@supercode/schema/pty"

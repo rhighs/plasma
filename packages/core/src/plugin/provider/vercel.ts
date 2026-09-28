@@ -1,8 +1,8 @@
 import { Effect } from "effect"
-import { define } from "@opencode/plugin/effect/plugin"
+import { define } from "@supercode/plugin/effect/plugin"
 
 export const VercelPlugin = define({
-  id: "opencode.provider.vercel",
+  id: "supercode.provider.vercel",
   effect: Effect.fn(function* (ctx) {
     yield* ctx.aisdk.hook(
       "sdk",

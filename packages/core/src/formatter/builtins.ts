@@ -1,8 +1,8 @@
 import { Effect } from "effect"
 import { ChildProcess } from "effect/unstable/process"
-import { FSUtil } from "@opencode/util/fs-util"
-import { Npm } from "@opencode/util/npm"
-import { AppProcess } from "@opencode/util/process"
+import { FSUtil } from "@supercode/util/fs-util"
+import { Npm } from "@supercode/util/npm"
+import { AppProcess } from "@supercode/util/process"
 import { which } from "../util/which.js"
 
 export interface Info {

@@ -1,5 +1,5 @@
-import type { SessionMetadata } from "@opencode/client"
-import { SessionGoal } from "@opencode/schema/session-goal"
+import type { SessionMetadata } from "@supercode/client"
+import { SessionGoal } from "@supercode/schema/session-goal"
 
 export const GOAL_USAGE = "Usage: /goal [set <text> | accept <criterion> | pause | resume | done | clear]"
 

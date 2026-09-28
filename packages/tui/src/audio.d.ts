@@ -3,7 +3,7 @@ declare module "*.mp3" {
   export default path
 }
 
-declare module "@opencode/tui/audio/*.mp3" {
+declare module "@supercode/tui/audio/*.mp3" {
   const path: string
   export default path
 }

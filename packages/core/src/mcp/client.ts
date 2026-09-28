@@ -27,8 +27,8 @@ import {
   type VersionNegotiationOptions,
 } from "@modelcontextprotocol/client"
 import { Cause, Effect, Exit, Schema } from "effect"
-import { ConfigMCP } from "@opencode/schema/config/mcp"
-import type { Session } from "@opencode/schema/session"
+import { ConfigMCP } from "@supercode/schema/config/mcp"
+import type { Session } from "@supercode/schema/session"
 import { McpStdio } from "./stdio.js"
 
 const DEFAULT_STARTUP_TIMEOUT = 30_000
@@ -136,7 +136,7 @@ export const connect = Effect.fnUntraced(function* (
   // Remote only. A provider with no stored token and a no-op redirect ends in UnauthorizedError → needs_auth.
   authProvider?: OAuthClientProvider,
   elicitation?: ElicitationHandler,
-  clientInfo: Implementation = { name: "opencode", version: "unknown" },
+  clientInfo: Implementation = { name: "supercode", version: "unknown" },
   // Advertised roots when they change over the connection's life; defaults to `directory` alone.
   roots?: () => ReadonlyArray<string>,
 ) {
@@ -215,7 +215,7 @@ export const connect = Effect.fnUntraced(function* (
         args,
         cwd: config.cwd ? path.resolve(directory, config.cwd) : directory,
         environment: {
-          ...(command === "opencode" ? { BUN_BE_BUN: "1" } : {}),
+          ...(command === "supercode" ? { BUN_BE_BUN: "1" } : {}),
           ...config.environment,
         },
       })

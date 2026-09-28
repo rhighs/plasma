@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "private": true,
-  "name": "@opencode/plugin",
+  "name": "@supercode/plugin",
   "version": "2.0.18",
   "type": "module",
   "license": "MIT",
@@ -25,23 +25,23 @@
   },
   "dependencies": {
     "@ai-sdk/provider": "3.0.8",
-    "@opencode/ai": "workspace:*",
-    "@opencode/client": "workspace:*",
-    "@opencode/protocol": "workspace:*",
-    "@opencode/schema": "workspace:*",
-    "@opencode/util": "workspace:*",
+    "@supercode/ai": "workspace:*",
+    "@supercode/client": "workspace:*",
+    "@supercode/protocol": "workspace:*",
+    "@supercode/schema": "workspace:*",
+    "@supercode/util": "workspace:*",
     "@standard-schema/spec": "catalog:",
     "effect": "catalog:",
     "zod": "catalog:"
   },
   "peerDependencies": {
-    "@opencode/theme": "workspace:*",
+    "@supercode/theme": "workspace:*",
     "@opentui/core": ">=0.5.12",
     "@opentui/solid": ">=0.5.12",
     "solid-js": ">=1.9.0"
   },
   "peerDependenciesMeta": {
-    "@opencode/theme": {
+    "@supercode/theme": {
       "optional": true
     },
     "@opentui/core": {
@@ -55,7 +55,7 @@
     }
   },
   "devDependencies": {
-    "@opencode/theme": "workspace:*",
+    "@supercode/theme": "workspace:*",
     "@opentui/core": "catalog:",
     "@opentui/solid": "catalog:",
     "@tsconfig/bun": "catalog:",

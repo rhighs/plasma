@@ -5,7 +5,7 @@ import { SqlClient } from "effect/unstable/sql"
 import { classifySqliteError, SqlError } from "effect/unstable/sql/SqlError"
 import { Sqlite } from "./sqlite.js"
 
-const TypeId = "~@opencode/core/database/SqliteBun" as const
+const TypeId = "~@supercode/core/database/SqliteBun" as const
 
 interface Config extends Sqlite.ClientConfig {
   readonly filename: string

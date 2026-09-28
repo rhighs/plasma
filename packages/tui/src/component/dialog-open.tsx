@@ -1,5 +1,5 @@
 import { batch, createEffect, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
-import type { OpenCodeEvent, SessionInfo } from "@opencode/client"
+import type { SupercodeEvent, SessionInfo } from "@supercode/client"
 import path from "path"
 import { useTerminalDimensions } from "@opentui/solid"
 import type { RGBA } from "@opentui/core"
@@ -20,7 +20,7 @@ import { truncateFilePath } from "../ui/file-path"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
-import { withTimestampedFallback } from "@opencode/util/session-title-fallback"
+import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { Spinner } from "./spinner"
 import { projectName } from "../util/project"
 
@@ -55,7 +55,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
   })
   const [recent] = createResource(() => {
     // A late read must not overwrite deletion or placement facts observed in flight.
-    const changed = new Map<string, Extract<OpenCodeEvent, { type: "session.deleted" | "session.moved" }>>()
+    const changed = new Map<string, Extract<SupercodeEvent, { type: "session.deleted" | "session.moved" }>>()
     const unsubscribe = client.event.listen((message) => {
       const event = message.details
       if (event.type === "session.deleted" || event.type === "session.moved") changed.set(event.data.sessionID, event)
@@ -452,7 +452,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
   )
 }
 
-export function moveOpenSession(session: SessionInfo, event: Extract<OpenCodeEvent, { type: "session.moved" }>) {
+export function moveOpenSession(session: SessionInfo, event: Extract<SupercodeEvent, { type: "session.moved" }>) {
   return {
     ...session,
     location: event.data.location,

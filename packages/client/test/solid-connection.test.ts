@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createClientConnection } from "../src/solid"
-import { OpenCode, type OpenCodeEvent } from "../src/promise"
+import { Supercode, type SupercodeEvent } from "../src/promise"
 
 const connected = { id: "evt_connected", created: 1, type: "server.connected", data: {} }
 
@@ -13,8 +13,8 @@ function server() {
     close: () => void
     aborted: boolean
   }[] = []
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       let controller!: ReadableStreamDefaultController<Uint8Array>
@@ -43,7 +43,7 @@ function server() {
 }
 
 function setup(input: ReturnType<typeof server>, idleTimeout: number) {
-  const events: OpenCodeEvent[] = []
+  const events: SupercodeEvent[] = []
   return createRoot((dispose) => ({
     events,
     dispose,

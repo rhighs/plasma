@@ -1,1 +1,1 @@
-export * as Identifier from "@opencode/schema/identifier"
+export * as Identifier from "@supercode/schema/identifier"

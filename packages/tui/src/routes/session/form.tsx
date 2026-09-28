@@ -9,9 +9,9 @@ import {
   type ScrollBoxRenderable,
   type TextareaRenderable,
 } from "@opentui/core"
-import { openUrl } from "@opencode/util/open"
+import { openUrl } from "@supercode/util/open"
 import { useTheme } from "../../context/theme"
-import type { FormAnswer, FormField, FormValue } from "@opencode/client"
+import type { FormAnswer, FormField, FormValue } from "@supercode/client"
 import { useData, type FormWithLocation } from "../../context/data"
 import { useClient } from "../../context/client"
 import { copyNotice, useClipboard } from "../../context/clipboard"

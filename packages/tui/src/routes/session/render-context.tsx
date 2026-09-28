@@ -1,6 +1,6 @@
 import { createContext, useContext } from "solid-js"
-import type { ModelInfo } from "@opencode/client"
-import type { SessionInbox } from "@opencode/schema/session-inbox"
+import type { ModelInfo } from "@supercode/client"
+import type { SessionInbox } from "@supercode/schema/session-inbox"
 import type { useConfig } from "../../config"
 import type { ThinkingMode } from "../../context/thinking"
 import type { createTimelineAnchors } from "./anchors"

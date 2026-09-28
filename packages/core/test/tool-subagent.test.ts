@@ -1,41 +1,41 @@
 import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect"
-import { LanguageModel } from "@opencode/ai"
-import { OpenAIChat } from "@opencode/ai/protocols"
-import { TestLLM } from "@opencode/ai/testing"
+import { LanguageModel } from "@supercode/ai"
+import { OpenAIChat } from "@supercode/ai/protocols"
+import { TestLLM } from "@supercode/ai/testing"
 import path from "path"
-import { Money } from "@opencode/schema/money"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Global } from "@opencode/util/global"
-import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
-import { Database } from "@opencode/core/database/database"
-import { Bus } from "@opencode/core/bus"
-import { Config } from "@opencode/core/config"
-import { Location } from "@opencode/core/location"
-import { Model } from "@opencode/core/model"
-import { Provider } from "@opencode/core/provider"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Agent } from "@opencode/core/agent"
-import { Job } from "@opencode/core/job"
-import { KV } from "@opencode/core/kv"
-import { LocationServiceMap } from "@opencode/core/location-service-map"
-import { Session } from "@opencode/core/session"
-import { SessionEvent } from "@opencode/core/session/event"
-import { SessionExecution } from "@opencode/core/session/execution"
-import { SessionRestart } from "@opencode/core/session/execution/restart"
-import { SessionInbox } from "@opencode/core/session/inbox"
-import { SessionMessage } from "@opencode/core/session/message"
-import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { SessionStore } from "@opencode/core/session/store"
-import { Plugin } from "@opencode/core/plugin"
-import { PluginHooks } from "@opencode/core/plugin/hooks"
-import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
-import { Permission } from "@opencode/core/permission"
-import { SubagentJob } from "@opencode/core/session/subagent-job"
-import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
-import { Tool } from "@opencode/core/tool"
+import { Money } from "@supercode/schema/money"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { LayerNodePlatform } from "@supercode/core/effect/app-node-platform"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Global } from "@supercode/util/global"
+import { makeGlobalNode, makeLocationNode } from "@supercode/util/effect/app-node"
+import { Database } from "@supercode/core/database/database"
+import { Bus } from "@supercode/core/bus"
+import { Config } from "@supercode/core/config"
+import { Location } from "@supercode/core/location"
+import { Model } from "@supercode/core/model"
+import { Provider } from "@supercode/core/provider"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Agent } from "@supercode/core/agent"
+import { Job } from "@supercode/core/job"
+import { KV } from "@supercode/core/kv"
+import { LocationServiceMap } from "@supercode/core/location-service-map"
+import { Session } from "@supercode/core/session"
+import { SessionEvent } from "@supercode/core/session/event"
+import { SessionExecution } from "@supercode/core/session/execution"
+import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { SessionInbox } from "@supercode/core/session/inbox"
+import { SessionMessage } from "@supercode/core/session/message"
+import { SessionRunnerModel } from "@supercode/core/session/runner/model"
+import { SessionStore } from "@supercode/core/session/store"
+import { Plugin } from "@supercode/core/plugin"
+import { PluginHooks } from "@supercode/core/plugin/hooks"
+import { PluginSupervisor } from "@supercode/core/plugin/supervisor"
+import { Permission } from "@supercode/core/permission"
+import { SubagentJob } from "@supercode/core/session/subagent-job"
+import { SubagentTool } from "@supercode/core/tool/plugin/subagent"
+import { Tool } from "@supercode/core/tool"
 import { tmpdir } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
@@ -608,7 +608,7 @@ describe("SubagentTool", () => {
         Effect.gen(function* () {
           yield* Effect.promise(() =>
             Bun.write(
-              path.join(dir.path, "opencode.json"),
+              path.join(dir.path, "supercode.json"),
               JSON.stringify({ model_tiers: { fast: "test/override#fast", strong: "test/parent" } }),
             ),
           )
@@ -645,7 +645,7 @@ describe("SubagentTool", () => {
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
           yield* Effect.promise(() =>
-            Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { subagent_timeout: 50 } })),
+            Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({ experimental: { subagent_timeout: 50 } })),
           )
           const sessions = yield* Session.Service
           const jobs = yield* Job.Service
@@ -702,7 +702,7 @@ describe("SubagentTool", () => {
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
           yield* Effect.promise(() =>
-            Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { subagent_depth: 2 } })),
+            Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({ experimental: { subagent_depth: 2 } })),
           )
           const sessions = yield* Session.Service
           const llm = yield* TestLLM.Test
@@ -960,7 +960,7 @@ describe("SubagentTool", () => {
       Effect.flatMap((dir) =>
         Effect.gen(function* () {
           yield* Effect.promise(() =>
-            Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { subagent_depth: 2 } })),
+            Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({ experimental: { subagent_depth: 2 } })),
           )
           const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
           const sessions = yield* Session.Service
@@ -1333,7 +1333,7 @@ describe("SubagentTool", () => {
         Effect.gen(function* () {
           yield* Effect.promise(() =>
             Bun.write(
-              path.join(dir.path, "opencode.json"),
+              path.join(dir.path, "supercode.json"),
               JSON.stringify({ model_tiers: { fast: "test/override#fast", strong: "test/missing" } }),
             ),
           )

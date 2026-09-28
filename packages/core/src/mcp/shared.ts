@@ -1,8 +1,8 @@
 export * as McpShared from "./shared.js"
 
 import { Context, Deferred, Effect, Exit, FiberSet, Fiber, Layer, Scope, Stream } from "effect"
-import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { Global } from "@opencode/util/global"
+import { makeGlobalNode } from "@supercode/util/effect/app-node"
+import { Global } from "@supercode/util/global"
 import { Bus } from "../bus.js"
 import { Credential } from "../credential.js"
 import type { Integration } from "../integration.js"
@@ -38,7 +38,7 @@ export interface Interface {
   readonly restart: (key: string) => Effect.Effect<void>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/MCP/Shared") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/MCP/Shared") {}
 
 type View = {
   readonly borrower: Borrower

@@ -1,9 +1,9 @@
 import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { registerOpencodeSpinner } from "./component/register-spinner"
+import { registerSupercodeSpinner } from "./component/register-spinner"
 import { Effect, Latch } from "effect"
-import { Service, type Endpoint } from "@opencode/client/effect/service"
-import { OpenCode, type SessionInfo } from "@opencode/client"
-import { Global } from "@opencode/util/global"
+import { Service, type Endpoint } from "@supercode/client/effect/service"
+import { Supercode, type SessionInfo } from "@supercode/client"
+import { Global } from "@supercode/util/global"
 import { ClipboardProvider, copyNotice, useClipboard } from "./context/clipboard"
 import { LogProvider, useLog, type LogSink } from "./context/log"
 import { ExitProvider, useExit } from "./context/exit"
@@ -81,7 +81,7 @@ import { PromptHistoryProvider } from "./prompt/history"
 import { FrecencyProvider } from "./prompt/frecency"
 import { PromptStashProvider } from "./prompt/stash"
 import { Toast, ToastProvider, useToast } from "./ui/toast"
-import { isFallbackTitle } from "@opencode/util/session-title-fallback"
+import { isFallbackTitle } from "@supercode/util/session-title-fallback"
 import * as Model from "./util/model"
 import { ArgsProvider, useArgs, type Args } from "./context/args"
 import { PromptRefProvider, usePromptRef } from "./context/prompt"
@@ -103,7 +103,7 @@ import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
 
-registerOpencodeSpinner()
+registerSupercodeSpinner()
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 const startupRequestTimeout = 10_000
@@ -153,11 +153,11 @@ const appBindingCommands = [
   "variant.cycle",
   "variant.list",
   "provider.connect",
-  "opencode.settings",
-  "opencode.status",
+  "supercode.settings",
+  "supercode.status",
   "service.restart",
   "location.reload",
-  "opencode.debug",
+  "supercode.debug",
   "theme.switch",
   "theme.switch_mode",
   "theme.mode.lock",
@@ -204,7 +204,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     terminalSuspend: process.platform !== "win32",
   })
   const options = { baseUrl: input.server.endpoint.url, headers: Service.headers(input.server.endpoint) }
-  const api = OpenCode.make(options)
+  const api = Supercode.make(options)
   // Nothing is on screen yet, so a server that accepts the connection but never answers must fail
   // startup with a reason instead of leaving the terminal blank.
   const startup = { signal: AbortSignal.timeout(startupRequestTimeout) }
@@ -232,7 +232,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         reconnect: async (signal: AbortSignal) => {
           const endpoint = await managed.reconnect(signal)
           const next = { baseUrl: endpoint.url, headers: Service.headers(endpoint) }
-          return { api: OpenCode.make(next), url: endpoint.url }
+          return { api: Supercode.make(next), url: endpoint.url }
         },
         restart: managed.restart,
       }
@@ -264,7 +264,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
           )
         }
         if (process.env.OPENCODE_DRIVE) {
-          const { Drive } = yield* Effect.promise(() => import("@opencode/simulation/frontend"))
+          const { Drive } = yield* Effect.promise(() => import("@supercode/simulation/frontend"))
           return yield* Drive.create(options, input.app.version)
         }
         return yield* Effect.acquireRelease(
@@ -354,10 +354,10 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                             >
                               <TuiStartupProvider
                                 value={{
-                                  initialRoute: process.env.OPENCODE_ROUTE
-                                    ? JSON.parse(process.env.OPENCODE_ROUTE)
+                                  initialRoute: process.env.SUPERCODE_ROUTE
+                                    ? JSON.parse(process.env.SUPERCODE_ROUTE)
                                     : undefined,
-                                  skipInitialLoading: Boolean(process.env.OPENCODE_FAST_BOOT),
+                                  skipInitialLoading: Boolean(process.env.SUPERCODE_FAST_BOOT),
                                 }}
                               >
                                 <ClipboardProvider value={clipboard}>
@@ -608,23 +608,23 @@ function App() {
     if (!terminalTitleEnabled()) return
 
     if (route.data.type === "home") {
-      renderer.setTerminalTitle("OpenCode")
+      renderer.setTerminalTitle("Supercode")
       return
     }
 
     if (route.data.type === "session") {
       const title = session?.title
       if (!title || isFallbackTitle(title)) {
-        renderer.setTerminalTitle("OpenCode")
+        renderer.setTerminalTitle("Supercode")
         return
       }
 
-      renderer.setTerminalTitle(`OC | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
+      renderer.setTerminalTitle(`SC | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
       return
     }
 
     if (route.data.type === "plugin") {
-      renderer.setTerminalTitle(`OC | ${route.data.name}`)
+      renderer.setTerminalTitle(`SC | ${route.data.name}`)
     }
   })
 
@@ -964,7 +964,7 @@ function App() {
         category: "Integration",
       },
       {
-        name: "opencode.settings",
+        name: "supercode.settings",
         title: "Open settings",
         suggested: true,
         slash: { name: "settings" },
@@ -974,7 +974,7 @@ function App() {
         category: "System",
       },
       {
-        name: "opencode.status",
+        name: "supercode.status",
         title: "View status",
         slash: { name: "status" },
         run: () => {
@@ -1020,7 +1020,7 @@ function App() {
         category: "System",
       },
       {
-        name: "opencode.debug",
+        name: "supercode.debug",
         title: "View debug info",
         slash: { name: "debug" },
         run: () => {

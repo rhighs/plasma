@@ -1,17 +1,17 @@
 export * as ConfigAgentPlugin from "./agent.js"
 
-import { define } from "@opencode/plugin/effect/plugin"
-import { Document, Info, type Entry } from "@opencode/schema/config"
-import { ConfigAgent } from "@opencode/schema/config/agent"
+import { define } from "@supercode/plugin/effect/plugin"
+import { Document, Info, type Entry } from "@supercode/schema/config"
+import { ConfigAgent } from "@supercode/schema/config/agent"
 import path from "path"
 import { Effect, Option, PubSub, Schema, Stream } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { ConfigMarkdown } from "../markdown.js"
-import { FSUtil } from "@opencode/util/fs-util"
+import { FSUtil } from "@supercode/util/fs-util"
 import { ConfigAgentV1 } from "../../v1/config/agent.js"
 import { ConfigMigrateV1 } from "../../v1/config/migrate.js"
-import { Global } from "@opencode/util/global"
+import { Global } from "@supercode/util/global"
 import { Permission } from "../../permission.js"
 import type { FileAccess } from "../../file-access.js"
 import type { ReadTool } from "../../tool/plugin/read.js"
@@ -37,7 +37,7 @@ const nativeOnlyKeys = new Set(
 const decodeOptions = { errors: "all", propertyOrder: "original" } as const
 
 export const Plugin = define({
-  id: "opencode.config.agent",
+  id: "supercode.config.agent",
   effect: Effect.fn(function* (ctx) {
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service

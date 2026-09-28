@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { OPENCODE_VERSION } from "../src/version"
+import { SUPERCODE_VERSION } from "../src/version"
 
 const info = {
   id: "ses_export_test",
@@ -43,11 +43,12 @@ const sanitizedTransfer = {
 }
 
 const status = () =>
-  Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [], paths: { tmp: "/tmp/opencode" } })
+  Response.json({ version: SUPERCODE_VERSION, pid: process.pid, urls: [], paths: { tmp: "/tmp/supercode" } })
 
 function run(args: string[], stdin?: string) {
   const child = Bun.spawn([process.execPath, "run", "src/index.ts", ...args], {
     cwd: path.join(import.meta.dir, ".."),
+    env: process.env,
     stdin: stdin === undefined ? undefined : new Blob([stdin]),
     stdout: "pipe",
     stderr: "pipe",
@@ -151,7 +152,7 @@ test("export reports a missing session without a stack trace", async () => {
 })
 
 test("import validates a file and sends it to the resolved location", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-import-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-import-"))
   const file = path.join(root, "session.json")
   await fs.writeFile(file, JSON.stringify(transfer))
   let imported: unknown
@@ -195,7 +196,7 @@ test("import validates a file and sends it to the resolved location", async () =
 })
 
 test("import reports an existing session without a stack trace", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-import-conflict-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-import-conflict-"))
   const file = path.join(root, "session.json")
   await fs.writeFile(file, JSON.stringify(transfer))
   const server = Bun.serve({

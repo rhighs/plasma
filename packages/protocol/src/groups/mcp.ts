@@ -1,5 +1,5 @@
-import { Mcp } from "@opencode/schema/mcp"
-import { Location } from "@opencode/schema/location"
+import { Mcp } from "@supercode/schema/mcp"
+import { Location } from "@supercode/schema/location"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { McpServerNotFoundError } from "../errors.js"

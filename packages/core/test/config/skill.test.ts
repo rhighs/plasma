@@ -2,23 +2,23 @@ import fs from "fs/promises"
 import path from "path"
 import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
-import { Config } from "@opencode/core/config"
-import { Directory, Document, type Entry, Info } from "@opencode/schema/config"
-import { ConfigSkillPlugin } from "@opencode/core/config/plugin/skill"
-import { ConfigCompatibilityPlugin } from "@opencode/core/config/plugin/compatibility"
-import { SkillFile } from "@opencode/core/config/plugin/skill-file"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Watcher } from "@opencode/core/filesystem/watcher"
-import { Bus } from "@opencode/core/bus"
-import { Credential } from "@opencode/core/credential"
-import { FSUtil } from "@opencode/util/fs-util"
-import { Global } from "@opencode/util/global"
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Location } from "@opencode/core/location"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Skill } from "@opencode/core/skill"
-import { SkillDiscovery } from "@opencode/core/skill/discovery"
-import { WellKnown } from "@opencode/core/wellknown"
+import { Config } from "@supercode/core/config"
+import { Directory, Document, type Entry, Info } from "@supercode/schema/config"
+import { ConfigSkillPlugin } from "@supercode/core/config/plugin/skill"
+import { ConfigCompatibilityPlugin } from "@supercode/core/config/plugin/compatibility"
+import { SkillFile } from "@supercode/core/config/plugin/skill-file"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { Watcher } from "@supercode/core/filesystem/watcher"
+import { Bus } from "@supercode/core/bus"
+import { Credential } from "@supercode/core/credential"
+import { FSUtil } from "@supercode/util/fs-util"
+import { Global } from "@supercode/util/global"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Location } from "@supercode/core/location"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Skill } from "@supercode/core/skill"
+import { SkillDiscovery } from "@supercode/core/skill/discovery"
+import { WellKnown } from "@supercode/core/wellknown"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
 import { tmpdir } from "../fixture/tmpdir"
 import { location } from "../fixture/location"
@@ -133,7 +133,7 @@ describe("SkillFile.parse", () => {
 name: Manual
 description: Manual only
 metadata:
-  opencode/autoinvoke: false
+  supercode/autoinvoke: false
 ---
 # manual`,
       ),
@@ -169,14 +169,14 @@ describe("ConfigSkillPlugin.Plugin", () => {
         Effect.gen(function* () {
           const claude = path.join(tmp.path, "claude")
           const agents = path.join(tmp.path, "agents")
-          const opencode = path.join(tmp.path, "opencode")
+          const supercode = path.join(tmp.path, "supercode")
           const home = path.join(tmp.path, "home")
           const directory = path.join(tmp.path, "project")
           const expected = [
             path.join(claude, "skills"),
             path.join(agents, "skills"),
-            path.join(opencode, "skill"),
-            path.join(opencode, "skills"),
+            path.join(supercode, "skill"),
+            path.join(supercode, "skills"),
             path.join(home, "shared"),
             path.join(directory, "relative"),
           ]
@@ -184,7 +184,7 @@ describe("ConfigSkillPlugin.Plugin", () => {
 
           yield* startEntries(
             [
-              new Directory({ type: "directory", path: AbsolutePath.make(opencode) }),
+              new Directory({ type: "directory", path: AbsolutePath.make(supercode) }),
               new Document({ type: "document", info: decode({ skills: ["~/shared", "./relative"] }) }),
             ],
             directory,

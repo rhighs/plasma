@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { OPENCODE_VERSION } from "../src/version"
+import { SUPERCODE_VERSION } from "../src/version"
 import path from "node:path"
 import { mergeInput, parseRunModel } from "../src/run/run"
 import { parseSessionTargetModel } from "../src/session-target"
@@ -7,6 +7,7 @@ import { parseSessionTargetModel } from "../src/session-target"
 async function cli(args: string[]) {
   const child = Bun.spawn([process.execPath, "run", "src/index.ts", ...args], {
     cwd: path.join(import.meta.dir, ".."),
+    env: process.env,
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -39,7 +40,7 @@ describe("run command", () => {
     const result = await cli(["--help"])
 
     expect(result.exitCode).toBe(0)
-    expect(result.stdout).toMatch(/^  run[ \t]+Run OpenCode with a message\r?$/m)
+    expect(result.stdout).toMatch(/^  run[ \t]+Run Supercode with a message\r?$/m)
     expect(result.stdout).not.toMatch(/^  mini[ \t]/m)
   })
 
@@ -71,10 +72,10 @@ describe("run command", () => {
         requests.push(url.pathname)
         if (url.pathname === "/api/info")
           return Response.json({
-            version: OPENCODE_VERSION,
+            version: SUPERCODE_VERSION,
             pid: process.pid,
             urls: [],
-            paths: { tmp: "/tmp/opencode" },
+            paths: { tmp: "/tmp/supercode" },
           })
         if (url.pathname === "/api/location")
           return Response.json({ directory: process.cwd(), project: { id: "global", directory: process.cwd() } })
@@ -121,7 +122,7 @@ describe("run command", () => {
           version: "incompatible",
           pid: process.pid,
           urls: [],
-          paths: { tmp: "/tmp/opencode" },
+          paths: { tmp: "/tmp/supercode" },
         })
       },
     })

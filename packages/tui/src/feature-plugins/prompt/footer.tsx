@@ -1,6 +1,6 @@
-import { Plugin } from "@opencode/plugin/tui"
+import { Plugin } from "@supercode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
-import { SessionGoal } from "@opencode/schema/session-goal"
+import { SessionGoal } from "@supercode/schema/session-goal"
 import { contextUsage, formatContextUsage } from "../../util/session"
 import { Locale } from "../../util/locale"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -143,7 +143,7 @@ export function PromptFooter(props: {
 }
 
 export default Plugin.define({
-  id: "opencode.prompt.footer",
+  id: "supercode.prompt.footer",
   setup(context) {
     context.ui.slot({
       append: "prompt.footer",

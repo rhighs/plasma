@@ -1,8 +1,8 @@
 import { expect } from "bun:test"
-import { SdkPlugins } from "@opencode/core/plugin/sdk"
-import { define } from "@opencode/plugin/effect/plugin"
-import { Plugin } from "@opencode/core/plugin"
-import { ServiceUnavailableError } from "@opencode/protocol/errors"
+import { SdkPlugins } from "@supercode/core/plugin/sdk"
+import { define } from "@supercode/plugin/effect/plugin"
+import { Plugin } from "@supercode/core/plugin"
+import { ServiceUnavailableError } from "@supercode/protocol/errors"
 import { Context, Deferred, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/unstable/http"
@@ -15,7 +15,7 @@ it.live(
   "catalog reads wait for plugin activation instead of serving a partial catalog",
   () =>
     Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped("opencode-provider-endpoints-")
+      const tmp = yield* tmpdirScoped("supercode-provider-endpoints-")
       const context = yield* Layer.build(
         createRoutes({
           password: "secret",
@@ -29,7 +29,7 @@ it.live(
               providers: {
                 custom: {
                   name: "Configured Custom Provider",
-                  package: "@opencode/ai/providers/openai-compatible",
+                  package: "@supercode/ai/providers/openai-compatible",
                   settings: { apiKey: "secret" },
                   models: { chat: {} },
                 },
@@ -59,10 +59,10 @@ it.live(
         .pipe(HttpEffect.toWebHandlerWith(context))
       const read = (route: string) =>
         Effect.promise(async (signal) => {
-          const url = new URL(route, "http://opencode.local")
+          const url = new URL(route, "http://supercode.local")
           url.searchParams.set("location[directory]", tmp.path)
           const response = await handler(
-            new Request(url, { headers: { authorization: `Basic ${btoa("opencode:secret")}` }, signal }),
+            new Request(url, { headers: { authorization: `Basic ${btoa("supercode:secret")}` }, signal }),
           )
           return { status: response.status, body: await response.json() }
         })

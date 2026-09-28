@@ -1,8 +1,8 @@
 export * as GoalPlugin from "./goal.js"
 
-import type { Context } from "@opencode/plugin/effect/plugin"
-import { SessionEvent } from "@opencode/schema/session-event"
-import { COMPLETE, fromMetadata, markOf, type Info } from "@opencode/schema/session-goal"
+import type { Context } from "@supercode/plugin/effect/plugin"
+import { SessionEvent } from "@supercode/schema/session-event"
+import { COMPLETE, fromMetadata, markOf, type Info } from "@supercode/schema/session-goal"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
 import { Session } from "../session.js"
@@ -23,7 +23,7 @@ export const CONTINUE = `Continue working toward the session goal. If it is achi
  * resumes it. The count is read from durable history, so a restart cannot reset it.
  */
 export const Plugin = {
-  id: "opencode.goal",
+  id: "supercode.goal",
   effect: Effect.fn("GoalPlugin")(function* (_ctx: Context) {
     const bus = yield* Bus.Service
     const sessions = yield* Session.Service

@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import type { PermissionRequest } from "@opencode/client"
+import type { PermissionRequest } from "@supercode/client"
 import { DiffRenderable, type Renderable, type TextareaRenderable } from "@opentui/core"
 import { testRender, type JSX } from "@opentui/solid"
 import { expect, test } from "bun:test"
@@ -264,7 +264,7 @@ test("Esc on a subagent's permission rejects it and interrupts the root turn", a
     await panes.app.waitFor(() => panes.replies.length === 1 && panes.interrupts.length === 1)
     expect(panes.replies).toEqual([{ decision: "reject" }])
     expect(panes.interrupts).toEqual(["/api/session/ses_parent/interrupt"])
-    expect(panes.app.captureCharFrame()).not.toContain("Tell OpenCode what to do differently")
+    expect(panes.app.captureCharFrame()).not.toContain("Tell Supercode what to do differently")
   } finally {
     panes.app.renderer.destroy()
   }

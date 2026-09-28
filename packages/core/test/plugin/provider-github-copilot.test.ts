@@ -1,26 +1,26 @@
-import { AISDK } from "@opencode/core/aisdk"
-import { App } from "@opencode/core/app"
-import { Agent } from "@opencode/schema/agent"
-import { Session } from "@opencode/core/session"
-import { Location } from "@opencode/core/location"
+import { AISDK } from "@supercode/core/aisdk"
+import { App } from "@supercode/core/app"
+import { Agent } from "@supercode/schema/agent"
+import { Session } from "@supercode/core/session"
+import { Location } from "@supercode/core/location"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { Model } from "@opencode/core/model"
-import { ModelResolver } from "@opencode/core/model-resolver"
-import { Plugin } from "@opencode/core/plugin"
-import { PluginHost } from "@opencode/core/plugin/host"
-import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { Model } from "@supercode/core/model"
+import { ModelResolver } from "@supercode/core/model-resolver"
+import { Plugin } from "@supercode/core/plugin"
+import { PluginHost } from "@supercode/core/plugin/host"
+import { PluginHooks } from "@supercode/core/plugin/hooks"
 import {
   copilotBaseURL,
   copilotEntitlementError,
   copilotFetch,
   GithubCopilotPlugin,
   utilityTitle,
-} from "@opencode/core/plugin/provider/github-copilot"
-import { Message, SystemPart } from "@opencode/ai"
-import { Provider } from "@opencode/core/provider"
-import { Integration } from "@opencode/core/integration"
-import type { SessionRequestKind } from "@opencode/plugin/effect/session"
+} from "@supercode/core/plugin/provider/github-copilot"
+import { Message, SystemPart } from "@supercode/ai"
+import { Provider } from "@supercode/core/provider"
+import { Integration } from "@supercode/core/integration"
+import type { SessionRequestKind } from "@supercode/plugin/effect/session"
 import { fakeSelectorSdk } from "../fixture/selector"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
@@ -145,7 +145,7 @@ describe("GithubCopilotPlugin", () => {
       expect(requests[0]?.get("x-initiator")).toBe("user")
       expect(requests[0]?.get("copilot-vision-request")).toBe("true")
       expect(requests[0]?.get("x-github-api-version")).toBe("2026-08-01")
-      expect(requests[0]?.get("user-agent")).toBe("opencode/beta/1.2.3/test")
+      expect(requests[0]?.get("user-agent")).toBe("supercode/beta/1.2.3/test")
     }),
   )
 

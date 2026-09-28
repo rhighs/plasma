@@ -9,7 +9,7 @@ export const PrintLogs = GlobalFlag.setting("print-logs")({
   ),
 })
 
-declare const OPENCODE_CLI_NAME: string | undefined
+declare const SUPERCODE_CLI_NAME: string | undefined
 
 const ServerParams = {
   standalone: Flag.boolean("standalone").pipe(
@@ -34,13 +34,13 @@ const PermissionParams = {
   ),
 }
 
-const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME : "ocl", {
-  description: "OpenCode command line interface",
+const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NAME : "supercode", {
+  description: "Supercode command line interface",
   params: {
     ...ServerParams,
     ...PermissionParams,
     directory: Argument.string("directory").pipe(
-      Argument.withDescription("Directory to start OpenCode in"),
+      Argument.withDescription("Directory to start Supercode in"),
       Argument.optional,
     ),
     continue: Flag.boolean("continue").pipe(
@@ -254,7 +254,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       params: ServerParams,
     }),
     Spec.make("run", {
-      description: "Run OpenCode with a message",
+      description: "Run Supercode with a message",
       params: {
         ...ServerParams,
         message: Argument.string("message").pipe(

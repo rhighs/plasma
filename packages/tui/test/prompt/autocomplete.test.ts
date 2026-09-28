@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import path from "path"
-import type { KeymapCommand } from "@opencode/plugin/tui/context"
+import type { KeymapCommand } from "@supercode/plugin/tui/context"
 import {
   directoryAutocomplete,
   directoryAutocompleteExactValue,
@@ -214,7 +214,7 @@ describe("directoryAutocompleteMatches", () => {
 describe("directoryRecentValue", () => {
   test("abbreviates home paths", () => {
     expect(directoryRecentValue("/home/user", "/home/user")).toBe("~")
-    expect(directoryRecentValue("/home/user/projects/opencode", "/home/user")).toBe("~/projects/opencode")
+    expect(directoryRecentValue("/home/user/projects/supercode", "/home/user")).toBe("~/projects/supercode")
   })
 
   test("keeps paths outside home absolute", () => {

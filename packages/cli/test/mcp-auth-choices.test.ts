@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
-import type { IntegrationInfo, McpServer } from "@opencode/client"
+import type { IntegrationInfo, McpServer } from "@supercode/client"
 import { mcpAuthChoices } from "../src/commands/handlers/mcp/auth"
 
 const server = (
@@ -46,11 +46,12 @@ test("mcp auth accepts an optional server name and rejects no-name noninteractiv
   const cli = (args: string[]) =>
     Bun.spawn([process.execPath, "run", "src/index.ts", "mcp", "auth", ...args], {
       cwd: path.join(import.meta.dir, ".."),
+      env: process.env,
       stdout: "pipe",
       stderr: "pipe",
     })
   const help = cli(["--help"])
-  expect(await new Response(help.stdout).text()).toContain("ocl mcp auth [flags] [<name>]")
+  expect(await new Response(help.stdout).text()).toContain("supercode mcp auth [flags] [<name>]")
   expect(await help.exited).toBe(0)
 
   const missing = cli([])

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
-import { CodeModeTool } from "@opencode/core/codemode/tool"
-import { Tool } from "@opencode/core/tool"
-import { execute } from "@opencode/core/tool/runtime"
-import { Agent } from "@opencode/schema/agent"
-import { Session } from "@opencode/schema/session"
-import { SessionMessage } from "@opencode/schema/session-message"
-import type { Info } from "@opencode/schema/tool"
+import { CodeModeTool } from "@supercode/core/codemode/tool"
+import { Tool } from "@supercode/core/tool"
+import { execute } from "@supercode/core/tool/runtime"
+import { Agent } from "@supercode/schema/agent"
+import { Session } from "@supercode/schema/session"
+import { SessionMessage } from "@supercode/schema/session-message"
+import type { Info } from "@supercode/schema/tool"
 import { Effect, Schema } from "effect"
 
 const context = {

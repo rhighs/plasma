@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { getEventListeners } from "node:events"
 import { createRoot } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
-import { OpenCode, type ModelInfo, type OpenCodeEvent, type Project, type SessionInfo } from "../src/promise"
+import { Supercode, type ModelInfo, type SupercodeEvent, type Project, type SessionInfo } from "../src/promise"
 
 const session = (viewed: number): SessionInfo => ({
   id: "ses_refresh",
@@ -16,8 +16,8 @@ const session = (viewed: number): SessionInfo => ({
 
 test("uses the configured initial window and retains normal cursor page sizes", async () => {
   const requests: { limit: string | null; cursor: string | null }[] = []
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
       const cursor = url.searchParams.get("cursor")
@@ -56,8 +56,8 @@ test("reconciles a stale running tool when execution settles", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   let completed = false
   let requests = 0
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async () => {
       requests++
       return Response.json({
@@ -103,7 +103,7 @@ test("reconciles a stale running tool when execution settles", async () => {
   try {
     await setup.data.session.message.sync("ses_refresh")
     completed = true
-    const interrupted: OpenCodeEvent = {
+    const interrupted: SupercodeEvent = {
       id: "evt_interrupted",
       created: 3,
       type: "session.execution.interrupted",
@@ -131,8 +131,8 @@ test("revalidates after an event overtakes an active session read", async () => 
   const gate = new Promise<void>((resolve) => (release = resolve))
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   let requests = 0
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       if (!request.url.endsWith("/api/session/ses_refresh")) throw new Error(`Unexpected request: ${request.url}`)
@@ -146,9 +146,9 @@ test("revalidates after an event overtakes an active session read", async () => 
   })
   const event: CreateDataInput["event"] = {
     on:
-      <Type extends OpenCodeEvent["type"]>(
+      <Type extends SupercodeEvent["type"]>(
         _type: Type,
-        _handler: (event: Extract<OpenCodeEvent, { type: Type }>) => void,
+        _handler: (event: Extract<SupercodeEvent, { type: Type }>) => void,
       ) =>
       () => {},
     listen(handler) {
@@ -167,7 +167,7 @@ test("revalidates after an event overtakes an active session read", async () => 
     const initial = setup.data.session.sync("ses_refresh")
     await wait(() => requests === 1)
 
-    const viewed: OpenCodeEvent = {
+    const viewed: SupercodeEvent = {
       id: "evt_viewed",
       created: 2,
       type: "session.viewed",
@@ -191,8 +191,8 @@ test("preserves a live session rename across concurrent session and family reads
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   let requests = 0
   const stale = { ...session(0), title: undefined }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       if (!request.url.endsWith(`/api/session/${stale.id}`)) return Response.json({ data: [], cursor: {} })
@@ -219,7 +219,7 @@ test("preserves a live session rename across concurrent session and family reads
   try {
     const initial = setup.data.session.sync(stale.id, { children: true })
     await wait(() => requests === 1)
-    const event: OpenCodeEvent = {
+    const event: SupercodeEvent = {
       id: "evt_renamed",
       created: 1,
       type: "session.renamed",
@@ -259,8 +259,8 @@ test("updates authoritative cached project metadata from live events", async () 
     sandboxes: [],
   }
   let requests = 0
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       if (!request.url.endsWith("/api/project")) throw new Error(`Unexpected request: ${request.url}`)
@@ -284,7 +284,7 @@ test("updates authoritative cached project metadata from live events", async () 
     await setup.data.project.sync()
     expect(setup.data.project.get(original.id)).toEqual(original)
 
-    const updated: OpenCodeEvent = {
+    const updated: SupercodeEvent = {
       id: "evt_project_renamed",
       created: 2,
       type: "project.updated",
@@ -302,7 +302,7 @@ test("updates authoritative cached project metadata from live events", async () 
     expect(setup.data.project.get(unrelated.id)).toEqual(unrelated)
     expect(requests).toBe(1)
 
-    const reset: OpenCodeEvent = {
+    const reset: SupercodeEvent = {
       id: "evt_project_name_reset",
       created: 3,
       type: "project.updated",
@@ -327,8 +327,8 @@ test("updates authoritative cached project metadata from live events", async () 
 test("replaces cached session metadata from live events", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const cached = { ...session(0), metadata: { goal: { text: "Ship it", status: "active" }, theme: "dark" } }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async () => Response.json({ data: cached }),
   })
   const setup = createRoot((dispose) => ({
@@ -348,7 +348,7 @@ test("replaces cached session metadata from live events", async () => {
 
   try {
     await setup.data.session.sync(cached.id)
-    const event: OpenCodeEvent = {
+    const event: SupercodeEvent = {
       id: "evt_metadata",
       created: 1,
       type: "session.metadata.updated",
@@ -372,8 +372,8 @@ test("adopts cached directory-project sessions when their repository is resolved
     location: { directory: "/unknown-alias" },
     subpath: "app",
   }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       if (!request.url.endsWith("/api/session/ses_uncached")) throw new Error(`Unexpected request: ${request.url}`)
@@ -423,7 +423,7 @@ test("adopts cached directory-project sessions when their repository is resolved
       { id: "directory-root", canonical: "/repo" },
       { id: "directory-nested", canonical: "/repo/app" },
     ]) {
-      const updated: OpenCodeEvent = {
+      const updated: SupercodeEvent = {
         id: `evt_${project.id}`,
         created: 0,
         type: "project.updated",
@@ -432,7 +432,7 @@ test("adopts cached directory-project sessions when their repository is resolved
       listeners.forEach((listener) => listener({ name: updated.type, details: updated }))
     }
 
-    const resolved: OpenCodeEvent = {
+    const resolved: SupercodeEvent = {
       id: "evt_repository_resolved",
       created: 1,
       type: "worktree.resolved",
@@ -466,8 +466,8 @@ test("adopts cached directory-project sessions when their repository is resolved
 test("refreshes global credential events across every loaded location", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const requests: URL[] = []
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       const url = new URL(request.url)
@@ -511,7 +511,7 @@ test("refreshes global credential events across every loaded location", async ()
     const references = locations.map((location) => setup.data.location.reference.list(location))
     requests.length = 0
 
-    const updated: OpenCodeEvent = {
+    const updated: SupercodeEvent = {
       id: "evt_credential.updated",
       created: 1,
       type: "credential.updated",
@@ -526,7 +526,7 @@ test("refreshes global credential events across every loaded location", async ()
     requests.length = 0
 
     for (const credentialID of ["credential", null]) {
-      const switched: OpenCodeEvent = {
+      const switched: SupercodeEvent = {
         id: `evt_credential.switched.${credentialID}`,
         created: 2,
         type: "credential.switched",
@@ -557,8 +557,8 @@ for (const resource of ["provider", "model"] as const) {
     const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
     const requests: URL[] = []
     const current = { name: "Before" }
-    const api = OpenCode.make({
-      baseUrl: "http://opencode.local",
+    const api = Supercode.make({
+      baseUrl: "http://supercode.local",
       fetch: async (input, init) => {
         const request = input instanceof Request ? input : new Request(input, init)
         const url = new URL(request.url)
@@ -605,7 +605,7 @@ for (const resource of ["provider", "model"] as const) {
       const untouchedLocation = setup.data.location[resource].list(other)
       requests.length = 0
       current.name = "After"
-      const event: OpenCodeEvent = {
+      const event: SupercodeEvent = {
         id: `evt_${resource}_updated`,
         created: 1,
         type: `${resource}.updated`,
@@ -633,8 +633,8 @@ test("revalidates model discovery when an update overtakes an in-flight model li
   const release = Promise.withResolvers<void>()
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   let requests = 0
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       if (new URL(request.url).pathname !== "/api/model") throw new Error(`Unexpected request: ${request.url}`)
@@ -668,7 +668,7 @@ test("revalidates model discovery when an update overtakes an in-flight model li
   try {
     const initial = setup.data.location.model.sync()
     await started.promise
-    const event: OpenCodeEvent = {
+    const event: SupercodeEvent = {
       id: "evt_models_discovered",
       created: 1,
       type: "model.updated",
@@ -689,8 +689,8 @@ test("revalidates model discovery when an update overtakes an in-flight model li
 test("refreshes references for the location an update names", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const requests: URL[] = []
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       const url = new URL(request.url)
@@ -726,7 +726,7 @@ test("refreshes references for the location an update names", async () => {
     await Promise.all([setup.data.location.reference.sync(), setup.data.location.reference.sync(other)])
     requests.length = 0
 
-    const updated: OpenCodeEvent = {
+    const updated: SupercodeEvent = {
       id: "evt_reference.updated",
       created: 1,
       type: "reference.updated",
@@ -748,8 +748,8 @@ test("preserves sibling catalogs through location preload, branch, shell, and we
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const location = { directory: "/project", project: { id: "project", directory: "/project", canonical: "/project" } }
   const requests: string[] = []
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const pathname = new URL((input instanceof Request ? input : new Request(input, init)).url).pathname
       requests.push(pathname)
@@ -782,7 +782,7 @@ test("preserves sibling catalogs through location preload, branch, shell, and we
     }),
     dispose,
   }))
-  const emit = (details: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
+  const emit = (details: SupercodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
   const shell = {
     id: "sh_first",
     status: "running" as const,
@@ -839,8 +839,8 @@ test("preserves sibling catalogs through location preload, branch, shell, and we
 
 test("reports optimistic sessions as creating until the request settles", async () => {
   const release = Promise.withResolvers<void>()
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       if (!request.url.endsWith("/api/session")) throw new Error(`Unexpected request: ${request.url}`)
@@ -870,8 +870,8 @@ test("reports optimistic sessions as creating until the request settles", async 
 
 test("loads bounded message pages", async () => {
   const requests: URL[] = []
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       const url = new URL(request.url)
@@ -908,8 +908,8 @@ test("loads bulk history only until a requested message arrives", async () => {
     p3: { ids: [1] },
   }
   const requests: { cursor: string | null; limit: string | null }[] = []
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
       const cursor = url.searchParams.get("cursor")
@@ -972,8 +972,8 @@ test.each(["success", "failure", "cancel", "cancel-retry", "cancel-page", "join-
     const controller = new AbortController()
     const requests: URL[] = []
     const publications: string[][] = []
-    const api = OpenCode.make({
-      baseUrl: "http://opencode.local",
+    const api = Supercode.make({
+      baseUrl: "http://supercode.local",
       fetch: async (input, init) => {
         const url = new URL(input instanceof Request ? input.url : String(input))
         requests.push(url)
@@ -1188,8 +1188,8 @@ function modelInfo(name: string): ModelInfo {
 
 function activityFixture(read: () => Response | Promise<Response>) {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       const path = new URL(request.url).pathname
@@ -1212,7 +1212,7 @@ function activityFixture(read: () => Response | Promise<Response>) {
         },
       },
     }),
-    emit: (details: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details })),
+    emit: (details: SupercodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details })),
     dispose,
   }))
 }

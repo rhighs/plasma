@@ -13,11 +13,11 @@ import {
   type ToolEntry,
   UnknownProviderError,
   type Usage,
-} from "@opencode/ai"
-import type { StreamOptions } from "@opencode/ai/route"
-import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
-import type { SessionError } from "@opencode/schema/session-error"
-import { makeLocationNode } from "@opencode/util/effect/app-node"
+} from "@supercode/ai"
+import type { StreamOptions } from "@supercode/ai/route"
+import type { SessionCompactionResult } from "@supercode/plugin/effect/session"
+import type { SessionError } from "@supercode/schema/session-error"
+import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { Context, DateTime, Effect, Layer, Result, Stream } from "effect"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
@@ -74,7 +74,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly compact: (trigger: Trigger) => Effect.Effect<Outcome>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/SessionCompaction") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/SessionCompaction") {}
 
 /** A summary fills `text` and `recent`; a native compaction fills `providerContext`. */
 type Result = {

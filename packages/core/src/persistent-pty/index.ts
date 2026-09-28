@@ -3,12 +3,12 @@ export * as PersistentPty from "./index.js"
 import os from "node:os"
 import path from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
-import { makeGlobalNode } from "@opencode/util/effect/app-node"
-import { Added, Handoff, PersistentPty, ReadLines, Removed, type ReadResult } from "@opencode/schema/persistent-pty"
-import { Session } from "@opencode/schema/session"
+import { makeGlobalNode } from "@supercode/util/effect/app-node"
+import { Added, Handoff, PersistentPty, ReadLines, Removed, type ReadResult } from "@supercode/schema/persistent-pty"
+import { Session } from "@supercode/schema/session"
 import { Bus } from "../bus.js"
-import { Pty } from "@opencode/schema/pty"
-import { Global } from "@opencode/util/global"
+import { Pty } from "@supercode/schema/pty"
+import { Global } from "@supercode/util/global"
 import { ShellSelect } from "../shell/select.js"
 import {
   makeDaemonTransport,
@@ -21,7 +21,7 @@ import {
 import { resolveBinary } from "#persistent-pty-binary"
 
 export type { Role, StreamEvent } from "./daemon.js"
-export { Handoff } from "@opencode/schema/persistent-pty"
+export { Handoff } from "@supercode/schema/persistent-pty"
 
 export const Options = Schema.Struct({ handoff: Schema.optional(Handoff) })
 export type Options = typeof Options.Type
@@ -110,7 +110,7 @@ export interface Interface {
   ) => Effect.Effect<Attachment, NotFoundError | UnavailableError>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/PersistentPty") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/PersistentPty") {}
 
 const makeLayer = (options: Options = {}) =>
   Layer.effect(

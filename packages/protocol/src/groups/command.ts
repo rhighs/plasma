@@ -1,5 +1,5 @@
-import { Command } from "@opencode/schema/command"
-import { Location } from "@opencode/schema/location"
+import { Command } from "@supercode/schema/command"
+import { Location } from "@supercode/schema/location"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { ServiceUnavailableError } from "../errors.js"

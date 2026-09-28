@@ -66,15 +66,15 @@ test("decodes ui.matches text params", () => {
       jsonrpc: "2.0",
       id: 1,
       method: "ui.matches",
-      params: { text: "OpenCode [ready].*" },
+      params: { text: "Supercode [ready].*" },
     }),
-  ).toMatchObject({ method: "ui.matches", params: { text: "OpenCode [ready].*" } })
+  ).toMatchObject({ method: "ui.matches", params: { text: "Supercode [ready].*" } })
   expect(() =>
     Frontend.decodeRequest({
       jsonrpc: "2.0",
       id: 1,
       method: "ui.matches",
-      params: { pattern: "OpenCode.*" },
+      params: { pattern: "Supercode.*" },
     }),
   ).toThrow()
 })
@@ -255,7 +255,7 @@ const params: Handshake.Params = {
 
 const ui: Handshake.DispatchAction = {
   role: "ui",
-  server: { name: "opencode", version: "test" },
+  server: { name: "supercode", version: "test" },
   capabilities: Frontend.Capabilities,
 }
 
@@ -305,7 +305,7 @@ describe("simulation.handshake", () => {
     await expect(Effect.runPromise(Handshake.dispatch(ui, params))).resolves.toEqual({
       protocolVersion: 1,
       role: "ui",
-      server: { name: "opencode", version: "test" },
+      server: { name: "supercode", version: "test" },
       capabilities: [...Frontend.Capabilities],
     })
   })

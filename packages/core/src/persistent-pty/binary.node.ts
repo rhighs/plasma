@@ -1,3 +1,3 @@
 export async function resolveBinary() {
-  return process.env.OPENCODE_PTY_BIN || "opencode-pty"
+  return process.env.SUPERCODE_PTY_BIN || "opencode-pty"
 }

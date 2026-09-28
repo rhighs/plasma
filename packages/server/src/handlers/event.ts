@@ -1,5 +1,5 @@
-import { Bus } from "@opencode/core/bus"
-import { Event } from "@opencode/schema/event"
+import { Bus } from "@supercode/core/bus"
+import { Event } from "@supercode/schema/event"
 import { Effect, Stream } from "effect"
 import { HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"

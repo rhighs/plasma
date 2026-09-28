@@ -9,10 +9,10 @@ import {
   isContextOverflowFailure,
   type ProviderErrorEvent,
   type ToolCall,
-} from "@opencode/ai"
-import type { Agent } from "@opencode/schema/agent"
+} from "@supercode/ai"
+import type { Agent } from "@supercode/schema/agent"
 import { Cause, Clock, Data, Effect, Exit, Fiber, Option, Stream } from "effect"
-import { SessionError } from "@opencode/schema/session-error"
+import { SessionError } from "@supercode/schema/session-error"
 import { Bus } from "../../bus.js"
 import { Permission } from "../../permission.js"
 import { Snapshot } from "../../snapshot.js"
@@ -64,7 +64,7 @@ const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupte
 const STEP_INTERRUPTED = { type: "aborted", message: "Step interrupted" } as const
 const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not return a tool result" } as const
 // Silence longer than this between model stream events is treated as a dead transport.
-const streamIdleTimeout = Number(process.env.OPENCODE_STREAM_IDLE_TIMEOUT_MS) || 600_000
+const streamIdleTimeout = Number(process.env.SUPERCODE_STREAM_IDLE_TIMEOUT_MS) || 600_000
 const INTERRUPTED_SNAPSHOT_TIMEOUT = "2 seconds"
 
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */

@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { getTreeSitterClient, SyntaxStyle, TreeSitterClient } from "@opentui/core"
 import { testRender } from "@opentui/solid"
-import type { SessionMessageAssistant } from "@opencode/client"
+import type { SessionMessageAssistant } from "@supercode/client"
 import { ConfigProvider } from "../src/config"
 import { ThemeProvider } from "../src/context/theme"
 import { ReasoningPart } from "../src/routes/session/message-parts"

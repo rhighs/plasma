@@ -1,13 +1,13 @@
-import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Global } from "@opencode/util/global"
-import { run } from "@opencode/tui"
+import { LayerNode } from "@supercode/util/effect/layer-node"
+import { Global } from "@supercode/util/global"
+import { run } from "@supercode/tui"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { Config } from "../../config"
 import { Context, Effect, FileSystem, Option, Queue } from "effect"
 import { ServerConnection } from "../../services/server-connection"
-import { Npm } from "@opencode/util/npm"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "../../version"
+import { Npm } from "@supercode/util/npm"
+import { SUPERCODE_ARTIFACT, SUPERCODE_CHANNEL, SUPERCODE_VERSION } from "../../version"
 import { Env } from "../../env"
 
 export default Runtime.handler(Commands, (input) =>
@@ -47,9 +47,9 @@ export default Runtime.handler(Commands, (input) =>
     const service = server.service
     yield* run({
       app: {
-        name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
-        version: OPENCODE_VERSION,
-        channel: process.env.OPENCODE_TUI_CHANNEL ?? OPENCODE_CHANNEL,
+        name: process.env.SUPERCODE_CLIENT ?? SUPERCODE_ARTIFACT,
+        version: SUPERCODE_VERSION,
+        channel: process.env.SUPERCODE_TUI_CHANNEL ?? SUPERCODE_CHANNEL,
       },
       server: {
         endpoint: server.endpoint,

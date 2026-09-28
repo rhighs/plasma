@@ -10,7 +10,7 @@
 //
 // Then, as if the earliest `--aged` fraction of steps had happened a month ago, it backdates the snapshot objects
 // they wrote and runs the product's own maintenance: Snapshot.maintain(), deleting the oldest `--prune` fraction of
-// sessions the way Session.remove does (what `ocl session prune` calls), and `ocl db vacuum` once the database is
+// sessions the way Session.remove does (what `supercode session prune` calls), and `supercode db vacuum` once the database is
 // closed.
 import fs from "fs/promises"
 import os from "os"
@@ -18,15 +18,15 @@ import path from "path"
 import { $ } from "bun"
 import { sql } from "drizzle-orm"
 import { Effect, Logger } from "effect"
-import { Agent } from "@opencode/schema/agent"
-import { Model } from "@opencode/schema/model"
-import { Money } from "@opencode/schema/money"
-import { Project } from "@opencode/schema/project"
-import { Provider } from "@opencode/schema/provider"
-import { Session } from "@opencode/schema/session"
-import { SessionMessage } from "@opencode/schema/session-message"
-import { Global } from "@opencode/util/global"
-import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Agent } from "@supercode/schema/agent"
+import { Model } from "@supercode/schema/model"
+import { Money } from "@supercode/schema/money"
+import { Project } from "@supercode/schema/project"
+import { Provider } from "@supercode/schema/provider"
+import { Session } from "@supercode/schema/session"
+import { SessionMessage } from "@supercode/schema/session-message"
+import { Global } from "@supercode/util/global"
+import { LayerNode } from "@supercode/util/effect/layer-node"
 import { AppNodeBuilder } from "../src/effect/app-node-builder"
 import { Bus } from "../src/bus"
 import { Database } from "../src/database/database"
@@ -51,7 +51,7 @@ const prune = flag("prune", 0.5)
 const jsonIndex = args.indexOf("--json")
 const jsonPath = jsonIndex === -1 ? undefined : args[jsonIndex + 1]
 
-const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "ocl-storage-bench-")))
+const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "supercode-storage-bench-")))
 const project = path.join(root, "project")
 const data = path.join(root, "data")
 const database = path.join(data, "bench.db")
@@ -63,7 +63,7 @@ await Promise.all(
     Bun.write(path.join(project, "src", `file-${index}.ts`), lines(`file ${index}`, 100)),
   ),
 )
-await $`git init -q && git add . && git -c user.email=bench@ocl -c user.name=bench commit -qm init`.cwd(project).quiet()
+await $`git init -q && git add . && git -c user.email=bench@supercode -c user.name=bench commit -qm init`.cwd(project).quiet()
 
 const projectID = Project.ID.make("bench-project")
 const sessions = Array.from({ length: sessionCount }, (_, index) =>
@@ -172,7 +172,7 @@ const program = Effect.gen(function* () {
   yield* Effect.promise(async () => {
     const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
     await Promise.all(agedObjects.files.map((file) => fs.utimes(file, old, old).catch(() => undefined)))
-    await Bun.write(path.join(snapshotDirectory, "opencode-maintenance"), "0")
+    await Bun.write(path.join(snapshotDirectory, "supercode-maintenance"), "0")
   })
   const maintenanceStarted = performance.now()
   yield* snapshot.maintain()
@@ -220,7 +220,7 @@ const vacuum = Bun.spawnSync(
     cwd: path.join(import.meta.dir, "../../cli"),
     env: {
       ...process.env,
-      OPENCODE_DB: database,
+      SUPERCODE_DB: database,
       XDG_DATA_HOME: path.join(root, "xdg-data"),
       XDG_CONFIG_HOME: path.join(root, "xdg-config"),
       XDG_STATE_HOME: path.join(root, "xdg-state"),

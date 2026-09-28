@@ -1,6 +1,6 @@
 import { TextAttributes, type CodeRenderable, type ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
-import type { SessionMessageAssistantTool } from "@opencode/client/promise"
+import type { SessionMessageAssistantTool } from "@supercode/client/promise"
 import { Option, Schema } from "effect"
 import { createMemo, createSignal, Show } from "solid-js"
 import stripAnsi from "strip-ansi"

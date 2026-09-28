@@ -1,16 +1,16 @@
 export * as Snapshot from "./snapshot.js"
 
-import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeGlobalNode, makeLocationNode } from "@supercode/util/effect/app-node"
 import path from "path"
 import { Context, Duration, Effect, Fiber, Layer, Schedule, Schema, Scope } from "effect"
 import { File } from "./file.js"
-import { FSUtil } from "@opencode/util/fs-util"
+import { FSUtil } from "@supercode/util/fs-util"
 import { Git } from "./git.js"
-import { Global } from "@opencode/util/global"
+import { Global } from "@supercode/util/global"
 import { Location } from "./location.js"
 import { AbsolutePath, RelativePath } from "./schema.js"
-import { ID } from "@opencode/schema/snapshot"
-import { Hash } from "@opencode/util/hash"
+import { ID } from "@supercode/schema/snapshot"
+import { Hash } from "@supercode/util/hash"
 import { State } from "./state.js"
 
 export { ID }
@@ -86,12 +86,12 @@ export interface Interface extends State.Transformable<Editor> {
   readonly maintain: () => Effect.Effect<void>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/Snapshot") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/Snapshot") {}
 
 const DIRECTORY = "snapshot"
-const MAINTENANCE_STAMP = "opencode-maintenance"
+const MAINTENANCE_STAMP = "supercode-maintenance"
 const MAINTENANCE_INTERVAL = Duration.days(1)
-const configuredRetentionDays = Number(process.env.OPENCODE_SNAPSHOT_RETENTION_DAYS)
+const configuredRetentionDays = Number(process.env.SUPERCODE_SNAPSHOT_RETENTION_DAYS)
 // Undo to a step whose snapshot is older than this may report the snapshot as unavailable.
 const retentionDays = configuredRetentionDays > 0 ? configuredRetentionDays : 14
 

@@ -1,11 +1,11 @@
-export * as OpenCodeTools from "./opencode.js"
+export * as SupercodeTools from "./supercode.js"
 
-import { SystemPart, ToolFailure } from "@opencode/ai"
-import type { Context } from "@opencode/plugin/effect/plugin"
-import type { SessionHooks } from "@opencode/plugin/effect/session"
-import { Model } from "@opencode/schema/model"
-import { AbsolutePath } from "@opencode/schema/schema"
-import { Session } from "@opencode/schema/session"
+import { SystemPart, ToolFailure } from "@supercode/ai"
+import type { Context } from "@supercode/plugin/effect/plugin"
+import type { SessionHooks } from "@supercode/plugin/effect/session"
+import { Model } from "@supercode/schema/model"
+import { AbsolutePath } from "@supercode/schema/schema"
+import { Session } from "@supercode/schema/session"
 import { Effect, Schema } from "effect"
 
 export const RenameInput = Schema.Struct({
@@ -66,13 +66,13 @@ const ModelsOutput = Schema.Struct({
 })
 
 export const Plugin = {
-  id: "opencode.tools",
-  effect: Effect.fn("OpenCodeTools.Plugin")(function* (ctx: Context) {
+  id: "supercode.tools",
+  effect: Effect.fn("SupercodeTools.Plugin")(function* (ctx: Context) {
     const hook = (event: SessionHooks["context"]) =>
       Effect.sync(() => {
         event.system.push(
           SystemPart.make(
-            "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session_move` and make the worktree the session's working directory.",
+            "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.supercode.session_move` and make the worktree the session's working directory.",
           ),
         )
       })
@@ -82,9 +82,9 @@ export const Plugin = {
     yield* ctx.tool
       .transform((draft) => {
         draft.namespace({
-          name: "opencode",
+          name: "supercode",
           description:
-            "Tools for managing OpenCode itself, such as working with sessions, searching the available models, and reading MCP resources.",
+            "Tools for managing Supercode itself, such as working with sessions, searching the available models, and reading MCP resources.",
         })
         draft.add({
           name: "session_rename",
@@ -92,7 +92,7 @@ export const Plugin = {
             "Rename a session, or omit sessionID to rename the current session. Use a short, specific title that summarizes the work being done.",
           input: RenameInput,
           output: RenameOutput,
-          options: { namespace: "opencode", codemode: true },
+          options: { namespace: "supercode", codemode: true },
           execute: (input, context) => {
             const sessionID = input.sessionID ?? context.sessionID
             const title = input.title.trim()
@@ -112,7 +112,7 @@ export const Plugin = {
             "Move a session to another directory, or omit sessionID to move the current session. The current session moves at the next safe boundary; do not run destination-dependent tools in the same execute call.",
           input: MoveInput,
           output: MoveOutput,
-          options: { namespace: "opencode", codemode: true, pinned: true },
+          options: { namespace: "supercode", codemode: true, pinned: true },
           execute: (input, context) =>
             Effect.gen(function* () {
               const sessionID = input.sessionID ?? context.sessionID
@@ -137,7 +137,7 @@ export const Plugin = {
             "Search the models available to use. Use this to turn a model name the user mentions into an exact reference before running a subagent on it. Check your own provider first.",
           input: ModelsInput,
           output: ModelsOutput,
-          options: { namespace: "opencode", codemode: true },
+          options: { namespace: "supercode", codemode: true },
           execute: (input, context) =>
             Effect.gen(function* () {
               const offset = input.offset ?? 0

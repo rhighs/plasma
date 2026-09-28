@@ -1,4 +1,4 @@
-import type { SessionMessageInfo } from "@opencode/client"
+import type { SessionMessageInfo } from "@supercode/client"
 import { directory, json } from "./tui-client"
 
 export const longSession = {

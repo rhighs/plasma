@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { Instructions } from "@opencode/core/instructions/index"
-import { SessionGoal } from "@opencode/core/session/goal"
-import { SessionSchema } from "@opencode/core/session/schema"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Project } from "@opencode/core/project"
-import { Money } from "@opencode/schema/money"
+import { Instructions } from "@supercode/core/instructions/index"
+import { SessionGoal } from "@supercode/core/session/goal"
+import { SessionSchema } from "@supercode/core/session/schema"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Project } from "@supercode/core/project"
+import { Money } from "@supercode/schema/money"
 import { DateTime, Effect } from "effect"
 
 const session = (goal: SessionSchema.Metadata[string], parentID?: SessionSchema.ID): SessionSchema.Info => ({

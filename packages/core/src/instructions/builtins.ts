@@ -1,9 +1,9 @@
 export * as InstructionBuiltIns from "./builtins.js"
 
-import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { Context, DateTime, Effect, Layer, Schema } from "effect"
-import type { Session } from "@opencode/schema/session"
-import { Global } from "@opencode/util/global"
+import type { Session } from "@supercode/schema/session"
+import { Global } from "@supercode/util/global"
 import { Location } from "../location.js"
 import { Instructions } from "./index.js"
 
@@ -12,7 +12,7 @@ export interface Interface {
   readonly session: (sessionID: Session.ID) => Effect.Effect<Instructions.List>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@opencode/InstructionBuiltIns") {}
+export class Service extends Context.Service<Service, Interface>()("@supercode/InstructionBuiltIns") {}
 
 const layer = Layer.effect(
   Service,

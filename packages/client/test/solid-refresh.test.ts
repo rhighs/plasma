@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createData, settleMs, type CreateDataInput } from "../src/solid"
-import { OpenCode, type OpenCodeEvent, type SessionInfo } from "../src/promise"
+import { Supercode, type SupercodeEvent, type SessionInfo } from "../src/promise"
 
 test("config reads and update refreshes are opt-in", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const requests: string[] = []
   const location = { directory: "/project" }
   let model = "provider/first"
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       const url = new URL(request.url)
@@ -35,7 +35,7 @@ test("config reads and update refreshes are opt-in", async () => {
     }),
     dispose,
   }))
-  const event: OpenCodeEvent = { id: "evt_config", created: 1, type: "config.updated", location, data: {} }
+  const event: SupercodeEvent = { id: "evt_config", created: 1, type: "config.updated", location, data: {} }
   try {
     await setup.data.location.sync()
     listeners.forEach((listener) => listener({ name: event.type, details: event }))
@@ -66,8 +66,8 @@ test("event refreshes report failures, remain retryable, and preserve explicit r
     time: { created: 0, updated: 0, idle: 2 },
     location: { directory: "/project" },
   }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async () => {
       state.requests++
       if (state.offline) throw new TypeError("Failed to fetch")
@@ -92,7 +92,7 @@ test("event refreshes report failures, remain retryable, and preserve explicit r
     }),
     dispose,
   }))
-  const event: OpenCodeEvent = {
+  const event: SupercodeEvent = {
     id: "evt_refresh_failure",
     created: 2,
     type: "session.viewed",
@@ -123,8 +123,8 @@ test.each(["reconnecting", "disposed"] as const)("background reads respect %s ow
   const pending = Promise.withResolvers<Response>()
   const errors: unknown[] = []
   const state = { requests: 0 }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: () => {
       state.requests++
       return pending.promise
@@ -146,7 +146,7 @@ test.each(["reconnecting", "disposed"] as const)("background reads respect %s ow
     }),
     dispose,
   }))
-  const event: OpenCodeEvent = {
+  const event: SupercodeEvent = {
     id: "evt_refresh_owner",
     type: "command.updated",
     location: { directory: "/project" },
@@ -170,8 +170,8 @@ test("a burst of mcp.status.changed events refetches the server list once it set
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const requests: string[] = []
   const location = { directory: "/project" }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       requests.push(new URL(request.url).pathname)
@@ -196,7 +196,7 @@ test("a burst of mcp.status.changed events refetches the server list once it set
     await setup.data.location.mcp.server.sync()
     expect(requests.filter((path) => path === "/api/mcp")).toHaveLength(1)
     for (const server of ["a", "b", "c", "d", "e"]) {
-      const event: OpenCodeEvent = { id: `evt_${server}`, created: 1, type: "mcp.status.changed", location, data: { server } }
+      const event: SupercodeEvent = { id: `evt_${server}`, created: 1, type: "mcp.status.changed", location, data: { server } }
       listeners.forEach((listener) => listener({ name: event.type, details: event }))
     }
     expect(requests.filter((path) => path === "/api/mcp")).toHaveLength(1)
@@ -210,8 +210,8 @@ test("a burst of mcp.status.changed events refetches the server list once it set
 test("invalidations that land before a queued reload starts are absorbed by it", async () => {
   const pending: Array<PromiseWithResolvers<Response>> = []
   const location = { directory: "/project" }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: () => {
       const deferred = Promise.withResolvers<Response>()
       pending.push(deferred)
@@ -254,8 +254,8 @@ test("catalog reads that failed while plugins were activating reload when activa
   const location = { directory: "/project" }
   const catalog = ["/api/agent", "/api/command", "/api/model", "/api/provider"]
   const state = { activating: true }
-  const api = OpenCode.make({
-    baseUrl: "http://opencode.local",
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
     fetch: async (input, init) => {
       const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
       if (state.activating && catalog.includes(url.pathname))
@@ -281,7 +281,7 @@ test("catalog reads that failed while plugins were activating reload when activa
     }),
     dispose,
   }))
-  const event: OpenCodeEvent = { id: "evt_plugins", created: 1, type: "plugin.updated", location, data: {} }
+  const event: SupercodeEvent = { id: "evt_plugins", created: 1, type: "plugin.updated", location, data: {} }
   try {
     await expect(setup.data.location.model.sync()).rejects.toThrow()
     await expect(setup.data.location.agent.sync()).rejects.toThrow()

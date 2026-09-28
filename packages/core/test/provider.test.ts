@@ -1,25 +1,25 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { Provider } from "@opencode/core/provider"
+import { Provider } from "@supercode/core/provider"
 
 describe("Provider", () => {
   test("loads bundled native provider entrypoints", async () => {
     const packages = [
-      "@opencode/ai/providers/baseten",
-      "@opencode/ai/providers/cerebras",
-      "@opencode/ai/providers/cloudflare-ai-gateway",
-      "@opencode/ai/providers/cloudflare-workers-ai",
-      "@opencode/ai/providers/deepinfra",
-      "@opencode/ai/providers/deepseek",
-      "@opencode/ai/providers/fireworks",
-      "@opencode/ai/providers/google-vertex",
-      "@opencode/ai/providers/google-vertex/gemini",
-      "@opencode/ai/providers/google-vertex/chat",
-      "@opencode/ai/providers/google-vertex/responses",
-      "@opencode/ai/providers/google-vertex/messages",
-      "@opencode/ai/providers/groq",
-      "@opencode/ai/providers/mistral",
-      "@opencode/ai/providers/togetherai",
+      "@supercode/ai/providers/baseten",
+      "@supercode/ai/providers/cerebras",
+      "@supercode/ai/providers/cloudflare-ai-gateway",
+      "@supercode/ai/providers/cloudflare-workers-ai",
+      "@supercode/ai/providers/deepinfra",
+      "@supercode/ai/providers/deepseek",
+      "@supercode/ai/providers/fireworks",
+      "@supercode/ai/providers/google-vertex",
+      "@supercode/ai/providers/google-vertex/gemini",
+      "@supercode/ai/providers/google-vertex/chat",
+      "@supercode/ai/providers/google-vertex/responses",
+      "@supercode/ai/providers/google-vertex/messages",
+      "@supercode/ai/providers/groq",
+      "@supercode/ai/providers/mistral",
+      "@supercode/ai/providers/togetherai",
     ]
 
     for (const specifier of packages) {

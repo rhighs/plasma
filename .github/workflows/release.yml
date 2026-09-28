@@ -1,6 +1,6 @@
 name: release
 
-# Optional: builds ocl for the two supported targets and attaches them to a GitHub release.
+# Optional: builds supercode for the two supported targets and attaches them to a GitHub release.
 # The repository itself is the primary distribution (./install.sh); this only exists for
 # machines without a checkout.
 on:
@@ -27,13 +27,13 @@ jobs:
       - uses: ./.github/actions/setup-bun
       - name: Build
         run: |
-          if [ "${{ github.ref_type }}" = tag ]; then export OPENCODE_VERSION="${GITHUB_REF_NAME#v}"; fi
+          if [ "${{ github.ref_type }}" = tag ]; then export SUPERCODE_VERSION="${GITHUB_REF_NAME#v}"; fi
           bun run --cwd packages/cli build --target=${{ matrix.target }}
-          tar -czf ocl-${{ matrix.target }}.tar.gz -C packages/cli/dist/${{ matrix.target }}/bin ocl
+          tar -czf supercode-${{ matrix.target }}.tar.gz -C packages/cli/dist/${{ matrix.target }}/bin supercode
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ocl-${{ matrix.target }}
-          path: ocl-${{ matrix.target }}.tar.gz
+          name: supercode-${{ matrix.target }}
+          path: supercode-${{ matrix.target }}.tar.gz
 
   release:
     if: github.ref_type == 'tag'
@@ -45,4 +45,4 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" ocl-*.tar.gz --repo "${{ github.repository }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" supercode-*.tar.gz --repo "${{ github.repository }}" --generate-notes

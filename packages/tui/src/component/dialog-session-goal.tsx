@@ -1,4 +1,4 @@
-import type { SessionGoal } from "@opencode/schema/session-goal"
+import type { SessionGoal } from "@supercode/schema/session-goal"
 import { type DialogContext, useDialog } from "../ui/dialog"
 import { DialogSelect, type DialogSelectOption } from "../ui/dialog-select"
 

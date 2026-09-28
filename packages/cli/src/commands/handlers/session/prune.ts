@@ -1,5 +1,5 @@
-import { OpenCode, type SessionInfo } from "@opencode/client"
-import { Service } from "@opencode/client/effect/service"
+import { Supercode, type SessionInfo } from "@supercode/client"
+import { Service } from "@supercode/client/effect/service"
 import { Effect, Option } from "effect"
 import { EOL } from "node:os"
 import { Commands } from "../../commands"
@@ -17,7 +17,7 @@ const handler = Effect.fn("cli.session.prune")(function* (
     server: Option.getOrUndefined(input.server),
     standalone: input.standalone,
   })
-  const client = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
+  const client = Supercode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
   const cutoff = Date.now() - input.olderThan * DAY
   // Root sessions come oldest first by last update, so the first recent one ends the scan.
   const stale = (cursor?: string): Effect.Effect<SessionInfo[], unknown> =>
@@ -61,7 +61,7 @@ const handler = Effect.fn("cli.session.prune")(function* (
   }
   process.stdout.write(`Deleted ${count}${EOL}`)
   if (sessions.length)
-    process.stdout.write(`Run \`ocl db vacuum\` with the service stopped to return the freed space to disk.${EOL}`)
+    process.stdout.write(`Run \`supercode db vacuum\` with the service stopped to return the freed space to disk.${EOL}`)
 })
 
 export default Runtime.handler(Commands.commands.session.commands.prune, (input) =>

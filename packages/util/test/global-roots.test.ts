@@ -4,11 +4,11 @@ import path from "path"
 import { pathToFileURL } from "url"
 
 const module = pathToFileURL(path.join(import.meta.dir, "../src/global-roots.ts")).href
-const tmp = path.join(os.tmpdir(), process.getuid ? `opencode-${process.getuid()}` : "opencode")
+const tmp = path.join(os.tmpdir(), process.getuid ? `supercode-${process.getuid()}` : "supercode")
 
 describe("global roots", () => {
   test("uses XDG overrides", () => {
-    const root = path.join(os.tmpdir(), "opencode-xdg-overrides")
+    const root = path.join(os.tmpdir(), "supercode-xdg-overrides")
     const env = {
       XDG_DATA_HOME: path.join(root, "data"),
       XDG_CACHE_HOME: path.join(root, "cache"),
@@ -17,16 +17,16 @@ describe("global roots", () => {
     }
 
     expect(run(env)).toEqual({
-      data: path.join(env.XDG_DATA_HOME, "opencode"),
-      cache: path.join(env.XDG_CACHE_HOME, "opencode"),
-      config: path.join(env.XDG_CONFIG_HOME, "opencode"),
-      state: path.join(env.XDG_STATE_HOME, "opencode"),
+      data: path.join(env.XDG_DATA_HOME, "supercode"),
+      cache: path.join(env.XDG_CACHE_HOME, "supercode"),
+      config: path.join(env.XDG_CONFIG_HOME, "supercode"),
+      state: path.join(env.XDG_STATE_HOME, "supercode"),
       tmp,
     })
   })
 
   test("empty XDG overrides use home directory defaults", () => {
-    const home = path.join(os.tmpdir(), "opencode-xdg-home")
+    const home = path.join(os.tmpdir(), "supercode-xdg-home")
 
     expect(
       run({
@@ -37,10 +37,10 @@ describe("global roots", () => {
         ...(process.platform === "win32" ? { USERPROFILE: home } : { HOME: home }),
       }),
     ).toEqual({
-      data: path.join(home, ".local", "share", "opencode"),
-      cache: path.join(home, ".cache", "opencode"),
-      config: path.join(home, ".config", "opencode"),
-      state: path.join(home, ".local", "state", "opencode"),
+      data: path.join(home, ".local", "share", "supercode"),
+      cache: path.join(home, ".cache", "supercode"),
+      config: path.join(home, ".config", "supercode"),
+      state: path.join(home, ".local", "state", "supercode"),
       tmp,
     })
   })
@@ -51,7 +51,7 @@ function run(env: Record<string, string>) {
     cmd: [
       process.execPath,
       "-e",
-      `const { roots } = await import(${JSON.stringify(module)}); console.log(JSON.stringify(roots("opencode")))`,
+      `const { roots } = await import(${JSON.stringify(module)}); console.log(JSON.stringify(roots("supercode")))`,
     ],
     env: { ...process.env, ...env },
     stdout: "pipe",

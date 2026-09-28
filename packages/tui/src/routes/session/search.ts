@@ -1,4 +1,4 @@
-import type { SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client"
+import type { SessionMessageAssistantTool, SessionMessageInfo } from "@supercode/client"
 
 export type SearchSource = "prompt" | "reply" | "tool" | "shell"
 

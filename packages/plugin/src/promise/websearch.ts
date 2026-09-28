@@ -1,5 +1,5 @@
-import type { WebSearch } from "@opencode/schema/websearch"
-import type { WebSearchApi } from "@opencode/client/promise/api"
+import type { WebSearch } from "@supercode/schema/websearch"
+import type { WebSearchApi } from "@supercode/client/promise/api"
 import type { Transform } from "./registration.js"
 
 export interface WebSearchDefinition {

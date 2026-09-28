@@ -5,7 +5,7 @@ Simple repeatable scripts; numbers are from one M-series Mac, bun 1.4.2. Re-run 
 | Script | Measures |
 |---|---|
 | `packages/core/script/bench-session-history.ts [--messages N] [--steps S] [--tool-bytes B]` | per-step session history assembly (what the runner reads before every model call), heap, RSS |
-| `script/smoke/tui-bench.sh [idle-seconds]` (`SESSION=1` to idle inside a session, `OCL_BIN=./bin/ocl` for the binary) | TUI startup to first render, idle CPU, RSS |
+| `script/smoke/tui-bench.sh [idle-seconds]` (`SESSION=1` to idle inside a session, `SUPERCODE_BIN=./bin/supercode` for the binary) | TUI startup to first render, idle CPU, RSS |
 | `script/smoke/tui-smoke.sh` | end-to-end correctness: render, streamed reply, tool call, bounded write preview, Esc interrupt, prompt after Esc |
 | `packages/tui/test/render-budget.test.tsx` | TUI render passes over 2 s with a session open (idle, running, running without tabs, animations off) |
 | `packages/client/test/solid-window.test.ts` | client store under 5,000 streamed steps (10,000 parts): retained messages and parts, heap growth |
@@ -30,9 +30,9 @@ Median per `SessionHistory.load`, alternating user / assistant(tool) messages:
 | Home screen, upstream-equivalent build | 3.5–5.4 s | 3.1–4.5 % | 830–860 MiB |
 | Idle inside a session after one reply | 4.0 s | 3.9 % | 774 MiB |
 
-## TUI (compiled `ocl` binary, `--standalone`, mock provider)
+## TUI (compiled `supercode` binary, `--standalone`, mock provider)
 
-TUI process plus its `serve --stdio` server; `OCL_BIN=./bin/ocl script/smoke/tui-bench.sh 10`.
+TUI process plus its `serve --stdio` server; `SUPERCODE_BIN=./bin/supercode script/smoke/tui-bench.sh 10`.
 
 | State | Startup to render | Idle CPU | RSS (TUI + server) |
 |---|---|---|---|

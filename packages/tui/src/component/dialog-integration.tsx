@@ -10,8 +10,8 @@ import type {
   FormFields,
   FormValue,
   LocationRef,
-} from "@opencode/client"
-import { openUrl } from "@opencode/util/open"
+} from "@supercode/client"
+import { openUrl } from "@supercode/util/open"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { copyNotice, useClipboard } from "../context/clipboard"
 import { useData } from "../context/data"

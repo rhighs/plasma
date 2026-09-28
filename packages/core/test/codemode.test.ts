@@ -1,8 +1,8 @@
 import { describe, expect } from "bun:test"
-import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { Location } from "@opencode/core/location"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Tool } from "@opencode/core/tool"
+import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { Location } from "@supercode/core/location"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Tool } from "@supercode/core/tool"
 import { Effect, Schema } from "effect"
 import { it } from "./lib/effect"
 

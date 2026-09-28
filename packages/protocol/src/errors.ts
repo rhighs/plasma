@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Skill } from "@opencode/schema/skill"
+import { Skill } from "@supercode/schema/skill"
 
 export class InvalidRequestError extends Schema.TaggedError<InvalidRequestError>()(
   "InvalidRequestError",

@@ -3,8 +3,8 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { sql } from "drizzle-orm"
 import { Effect, Layer } from "effect"
-import { Database } from "@opencode/core/database/database"
-import { Global } from "@opencode/util/global"
+import { Database } from "@supercode/core/database/database"
+import { Global } from "@supercode/util/global"
 import { tmpdir } from "./fixture/tmpdir"
 
 const limit = 8 * 1024 * 1024

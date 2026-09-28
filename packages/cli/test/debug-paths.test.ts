@@ -11,11 +11,11 @@ describe("debug paths command", () => {
     expect(debug.stdout).toContain("paths")
     expect(debug.stdout).toContain("Show global paths (data, config, cache, state)")
     expect(paths.exitCode).toBe(0)
-    expect(paths.stdout).toContain("ocl debug paths [flags]")
+    expect(paths.stdout).toContain("supercode debug paths [flags]")
   })
 
   test("prints resolved global paths without starting a server", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-debug-paths-"))
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "supercode-debug-paths-"))
 
     try {
       const result = await cli(["debug", "paths"], {
@@ -23,6 +23,7 @@ describe("debug paths command", () => {
         XDG_CONFIG_HOME: path.join(root, "config"),
         XDG_CACHE_HOME: path.join(root, "cache"),
         XDG_STATE_HOME: path.join(root, "state"),
+        SUPERCODE_TEST_HOME: root,
       })
       const paths = Object.fromEntries(
         result.stdout
@@ -33,17 +34,17 @@ describe("debug paths command", () => {
 
       expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
       expect(paths).toMatchObject({
-        home: os.homedir(),
-        data: path.join(root, "data", "ocl"),
-        config: path.join(root, "config", "ocl"),
-        cache: path.join(root, "cache", "ocl"),
-        state: path.join(root, "state", "ocl"),
-        bin: path.join(root, "cache", "ocl", "bin"),
-        log: path.join(root, "data", "ocl", "log"),
-        repos: path.join(root, "data", "ocl", "repos"),
+        home: root,
+        data: path.join(root, "data", "supercode"),
+        config: path.join(root, "config", "supercode"),
+        cache: path.join(root, "cache", "supercode"),
+        state: path.join(root, "state", "supercode"),
+        bin: path.join(root, "cache", "supercode", "bin"),
+        log: path.join(root, "data", "supercode", "log"),
+        repos: path.join(root, "data", "supercode", "repos"),
       })
       expect(paths.tmp).toBeTruthy()
-      expect(await Bun.file(path.join(root, "state", "ocl", "service-local.json")).exists()).toBe(false)
+      expect(await Bun.file(path.join(root, "state", "supercode", "service-local.json")).exists()).toBe(false)
     } finally {
       await fs.rm(root, { recursive: true, force: true })
     }
