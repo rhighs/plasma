@@ -40,6 +40,7 @@ cat >"$root/supercode.json" <<EOF
     }
   },
   "model": "mock/mock-model",
+  "goal": { "auto_continue": true },
   "permissions": [{ "action": "shell", "resource": "touch *", "effect": "ask" }]
 }
 EOF

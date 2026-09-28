@@ -11,6 +11,12 @@
 //   contains "hang"     -> streams one chunk, then never finishes (for interrupt and stall timeout tests)
 //   contains "ratelimit" -> the first request fails with 429 and retry-after: 600, later ones answer normally
 //   contains "session goal" -> a goal start gets "goal-seen", a goal continuation claims GOAL COMPLETE
+//   workflow stages     -> Ultra's plan, explore, implement, repair, review and acceptance prompts get
+//                          deterministic answers: implement writes a buggy calc.js, repair fixes it
+//   contains "explode"  -> the first request fails with a non-retryable 400, later ones answer normally
+//   contains "sleepy"   -> answers after 3 seconds
+//   contains "delegate" -> a background subagent call whose child is sleepy
+//   contains "forbidden" -> a shell call the workflow smoke's BeforeTool hook blocks
 //   otherwise           -> streams "smoke-ok: <prompt>"
 // GET /models lists mock-model plus mock-discovered, which only model discovery can add.
 const port = Number(process.env.PORT ?? 0)
@@ -47,6 +53,35 @@ const usage = (body: unknown) => {
 }
 
 const limited = new Set<string>()
+const exploded = new Set<string>()
+
+// Replies for Ultra's stages, recognized by the stage prompt the workflow sends each child session.
+const workflowAnswer = (prompt: string, toolResult: string | undefined) => {
+  if (prompt.includes("Plan this coding task"))
+    return JSON.stringify({
+      size: "medium",
+      summary: "Add an add() helper in calc.js",
+      steps: ["write calc.js exporting add(a, b)"],
+      explore: ["Where should calc.js live?", "How is the project checked?"],
+      verify: [],
+      criteria: ["add returns the sum"],
+    })
+  if (prompt.includes("Context: this informs the task")) return `explore-finding: ${prompt.includes("live") ? "root" : "grep check"}`
+  if (prompt.includes("Review the uncommitted changes"))
+    return JSON.stringify({ findings: [{ severity: "minor", file: "calc.js", issue: "no unit test", fix: "add one later" }] })
+  if (prompt.includes("Check whether the current code meets")) {
+    const criteria = prompt
+      .split("\n")
+      .filter((line) => line.startsWith("- ") && !line.includes(": exit "))
+      .map((line) => line.slice(2))
+    return JSON.stringify({
+      criteria: criteria.map((criterion) => ({ criterion, status: "met", evidence: "calc.js returns a + b; verify passed" })),
+    })
+  }
+  if (prompt.includes("Implement this task")) return toolResult === undefined ? undefined : "implemented add()"
+  if (prompt.includes("Verification failed")) return toolResult === undefined ? undefined : "fixed add()"
+  return null
+}
 
 // Goal prompts: the first reply keeps working, a continuation claims completion. Both check the goal reached context.
 const goalAnswer = (prompt: string, seen: boolean) => {
@@ -73,6 +108,11 @@ const server = Bun.serve({
     const lastUser = [...body.messages].reverse().find((message) => message.role === "user")
     const prompt = text(lastUser?.content)
     const toolResult = body.messages.at(-1)?.role === "tool" ? text(body.messages.at(-1)?.content) : undefined
+    if (prompt.includes("explode") && !exploded.has(prompt)) {
+      exploded.add(prompt)
+      return Response.json({ error: { message: "smoke explosion", type: "invalid_request_error" } }, { status: 400 })
+    }
+    if (prompt.includes("sleepy")) await Bun.sleep(3000)
     if (prompt.includes("ratelimit") && !limited.has(prompt)) {
       limited.add(prompt)
       return Response.json(
@@ -85,7 +125,7 @@ const server = Bun.serve({
       async start(controller) {
         const send = (value: string) => controller.enqueue(encoder.encode(value))
         send(chunk({ role: "assistant", content: "" }))
-        if (prompt.includes("hang")) {
+        if (/\bhang\b/.test(prompt)) {
           send(chunk({ content: "working on it" }))
           return
         }
@@ -111,6 +151,20 @@ const server = Bun.serve({
           send("data: [DONE]\n\n")
           controller.close()
         }
+        const staged = workflowAnswer(prompt, toolResult)
+        if (staged === undefined && prompt.includes("Implement this task"))
+          return call("write", { path: "calc.js", content: "export const add = (a, b) => a - b\n" })
+        if (staged === undefined && prompt.includes("Verification failed"))
+          return call("write", { path: "calc.js", content: "export const add = (a, b) => a + b\n" })
+        if (toolResult === undefined && prompt.includes("delegate"))
+          return call("subagent", {
+            agent: "general",
+            description: "background sleeper",
+            prompt: "sleepy background job",
+            background: true,
+          })
+        if (toolResult === undefined && prompt.includes("forbidden"))
+          return call("shell", { command: "echo forbidden-thing", description: "smoke forbidden" })
         if (toolResult === undefined && prompt.includes("long"))
           return call("shell", { command: "sleep 4242", description: "smoke" })
         if (toolResult === undefined && prompt.includes("write big"))
@@ -137,7 +191,9 @@ const server = Bun.serve({
               },
             ],
           })
-        const answer = prompt.includes("write a file")
+        const answer = staged
+          ? staged
+          : prompt.includes("write a file")
           ? "file written"
           : toolResult !== undefined
             ? `tool said: ${toolResult.trim().slice(0, 80)}`
