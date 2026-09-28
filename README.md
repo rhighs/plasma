@@ -4,6 +4,21 @@ A lean, TUI-first coding agent: the OpenCode v2 runtime, its local server, and i
 
 It is an internal fork of [OpenCode v2](https://github.com/anomalyco/opencode). The desktop and web apps, hosted services, installers, auto-updater, localization and upstream repository automation are gone; the TUI is the product. See [docs/upstream.md](docs/upstream.md) for what was removed and how upstream changes are evaluated.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Home](docs/screenshots/home-dark.png) | ![Session](docs/screenshots/workflow-inline.png) |
+| Home: the prompt stays at the bottom, with feature examples above it | A session: one-line tool cells, the Ultra result and the agent list |
+| ![Workflow graph](docs/screenshots/workflow-graph.png) | ![Commands](docs/screenshots/slash-popup.png) |
+| `/workflow status`: the interactive pipeline graph | `/` lists commands with their kind |
+| ![Settings](docs/screenshots/settings-general.png) | ![Model picker](docs/screenshots/model-picker.png) |
+| `/settings` (or `<leader>,`) | Pickers open as bottom sheets |
+| ![Darkened](docs/screenshots/home-darkened.png) | ![Brightened](docs/screenshots/home-brightened.png) |
+| Built-in `darkened` theme | Built-in `brightened` theme |
+
+The screenshots are taken from the real binary against a mock provider.
+
 ## Install
 
 Requires [Bun](https://bun.sh) 1.4.2+ (the version is pinned in `package.json`).
