@@ -181,12 +181,15 @@ export const layer = Layer.effect(
           const invalid = validateAnswer(entry.form.fields, input.answer)
           if (invalid) return yield* new InvalidAnswerError({ id: input.id, message: invalid })
           const next: TerminalState = { status: "answered", answer: input.answer }
-          yield* bus.publish(Form.Event.Replied, {
-            id: input.id,
-            sessionID: entry.form.sessionID,
-            answer: input.answer,
-          })
+          // Claim the form before publishing, so a racing reply or cancel sees it settled.
           yield* Cache.set(forms, input.id, { ...entry, state: next })
+          yield* bus
+            .publish(Form.Event.Replied, {
+              id: input.id,
+              sessionID: entry.form.sessionID,
+              answer: input.answer,
+            })
+            .pipe(Effect.onError(() => Cache.set(forms, input.id, entry)))
           yield* Deferred.succeed(entry.deferred, next)
         }),
       ),
@@ -198,8 +201,10 @@ export const layer = Layer.effect(
           const entry = yield* requireEntry(id)
           if (entry.state.status !== "pending") return yield* new AlreadySettledError({ id })
           const next: TerminalState = { status: "cancelled" }
-          yield* bus.publish(Form.Event.Cancelled, { id, sessionID: entry.form.sessionID })
           yield* Cache.set(forms, id, { ...entry, state: next })
+          yield* bus
+            .publish(Form.Event.Cancelled, { id, sessionID: entry.form.sessionID })
+            .pipe(Effect.onError(() => Cache.set(forms, id, entry)))
           yield* Deferred.succeed(entry.deferred, next)
         }),
       ),

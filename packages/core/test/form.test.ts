@@ -51,6 +51,27 @@ describe("Form", () => {
     }),
   )
 
+  it.effect("settles a form once when a reply and a cancel race", () =>
+    Effect.gen(function* () {
+      const service = yield* Form.Service
+      const bus = yield* Bus.Service
+      const settled: string[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === Form.Event.Replied.type || event.type === Form.Event.Cancelled.type) settled.push(event.type)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      const form = yield* service.create({ ...input, id: Form.ID.create("frm_race") })
+      const [replied, cancelled] = yield* Effect.all(
+        [service.reply({ id: form.id, answer: { name: "Ava" } }).pipe(Effect.exit), service.cancel(form.id).pipe(Effect.exit)],
+        { concurrency: "unbounded" },
+      )
+      expect([replied, cancelled].filter(Exit.isSuccess)).toHaveLength(1)
+      expect(settled).toHaveLength(1)
+    }),
+  )
+
   it.effect("supports the temporary global mcp elicitation owner", () =>
     Effect.gen(function* () {
       const service = yield* Form.Service
