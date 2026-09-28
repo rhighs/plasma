@@ -85,3 +85,33 @@ export const Info = Schema.Struct({
       empty: (id: ID): Info => ({ id, name: id, activation: "auto", package: "" }),
     })),
   )
+
+export const ProbePackage = Schema.Literals([
+  "@supercode/ai/providers/openai-compatible",
+  "@supercode/ai/providers/openai-compatible-responses",
+  "@supercode/ai/providers/anthropic-compatible",
+]).annotate({ identifier: "Provider.ProbePackage" })
+export type ProbePackage = typeof ProbePackage.Type
+
+export interface ProbeInput extends Schema.Schema.Type<typeof ProbeInput> {}
+export const ProbeInput = Schema.Struct({
+  package: ProbePackage,
+  baseURL: Schema.String,
+  key: Schema.String.pipe(optional),
+  headers: Schema.Record(Schema.String, Schema.String).pipe(optional),
+}).annotate({ identifier: "Provider.ProbeInput" })
+
+export interface ProbeModel extends Schema.Schema.Type<typeof ProbeModel> {}
+export const ProbeModel = Schema.Struct({
+  id: Schema.String,
+  context: Schema.Number.pipe(optional),
+}).annotate({ identifier: "Provider.ProbeModel" })
+
+export interface ProbeResult extends Schema.Schema.Type<typeof ProbeResult> {}
+export const ProbeResult = Schema.Struct({
+  ok: Schema.Boolean,
+  status: Schema.Number.pipe(optional),
+  ms: Schema.Number,
+  models: Schema.Array(ProbeModel),
+  error: Schema.String.pipe(optional),
+}).annotate({ identifier: "Provider.ProbeResult" })

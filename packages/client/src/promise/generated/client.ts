@@ -114,6 +114,8 @@ import type {
   ProviderListOutput,
   ProviderGetInput,
   ProviderGetOutput,
+  ProviderProbeInput,
+  ProviderProbeOutput,
   IntegrationListInput,
   IntegrationListOutput,
   IntegrationGetInput,
@@ -1229,6 +1231,23 @@ export function make(options: ClientOptions) {
             query: { location: input["location"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      probe: (input: ProviderProbeInput, requestOptions?: RequestOptions) =>
+        request<ProviderProbeOutput>(
+          {
+            method: "POST",
+            path: `/api/experimental/provider/probe`,
+            body: {
+              package: input["package"],
+              baseURL: input["baseURL"],
+              key: input["key"],
+              headers: input["headers"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
             empty: false,
           },
           requestOptions,

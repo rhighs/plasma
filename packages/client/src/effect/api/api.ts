@@ -1551,9 +1551,19 @@ export type ProviderGetInput = {
 export type ProviderGetOutput = { readonly location: Location.PublicRef; readonly data: Provider.Info }
 export type ProviderGetOperation<E = never> = (input: ProviderGetInput) => Effect.Effect<ProviderGetOutput, E>
 
+export type ProviderProbeInput = {
+  readonly package: Provider.ProbePackage
+  readonly baseURL: string
+  readonly key?: string | undefined
+  readonly headers?: { readonly [x: string]: string } | undefined
+}
+export type ProviderProbeOutput = Provider.ProbeResult
+export type ProviderProbeOperation<E = never> = (input: ProviderProbeInput) => Effect.Effect<ProviderProbeOutput, E>
+
 export interface ProviderApi<E = never> {
   readonly list: ProviderListOperation<E>
   readonly get: ProviderGetOperation<E>
+  readonly probe: ProviderProbeOperation<E>
 }
 
 export type IntegrationListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }

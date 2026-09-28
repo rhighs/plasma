@@ -27,7 +27,7 @@ export interface ProviderEditor {
   }
 }
 
-export interface ProviderDomain extends ProviderApi {
+export interface ProviderDomain extends Omit<ProviderApi, "probe"> {
   readonly transform: Transform<ProviderEditor>
   readonly reload: () => Promise<void>
 }

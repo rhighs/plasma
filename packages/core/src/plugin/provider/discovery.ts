@@ -1,24 +1,19 @@
 import { define } from "@supercode/plugin/effect/plugin"
 import type { Document, Entry } from "@supercode/schema/config"
-import { Duration, Effect, Schema, Stream } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
+import { Duration, Effect, Stream } from "effect"
+import { HttpClient } from "effect/unstable/http"
 import { Config } from "../../config.js"
 import { Integration } from "../../integration.js"
 import { Model } from "../../model.js"
 import { Provider } from "../../provider.js"
+import { ProviderProbe } from "../../provider/probe.js"
 import type { PluginInternal } from "../internal.js"
 
 const PACKAGES = new Set(["@supercode/ai/providers/openai-compatible", "@ai-sdk/openai-compatible"])
 // These have their own discovery plugins with richer metadata.
 const DEDICATED = new Set(["lmstudio", "ollama", "vllm"])
 
-const RemoteModel = Schema.Struct({
-  id: Schema.String,
-  context_length: Schema.optional(Schema.Number),
-  max_model_len: Schema.optional(Schema.Number),
-})
-type RemoteModel = typeof RemoteModel.Type
-const Response = Schema.Struct({ data: Schema.Array(RemoteModel) })
+type RemoteModel = ProviderProbe.RemoteModel
 
 /**
  * Adds the models an OpenAI-compatible server lists at `{baseURL}/models` to configured providers. Discovery is on by
@@ -35,11 +30,9 @@ export function make(interval: Duration.Input = "1 minute", timeout: Duration.In
 
       const discover = Effect.fn("ProviderDiscoveryPlugin.discover")(function* (target: Target) {
         const apiKey = target.apiKey ?? (yield* storedKey(integrations, target.providerID))
-        const request = HttpClientRequest.get(`${target.baseURL}/models`).pipe(HttpClientRequest.acceptJson)
-        const response = yield* http
-          .execute(apiKey ? request.pipe(HttpClientRequest.bearerToken(apiKey)) : request)
-          .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Response)), Effect.timeout(timeout))
-        return response.data.filter((model) => model.id.length > 0).toSorted((a, b) => a.id.localeCompare(b.id))
+        return yield* http
+          .execute(ProviderProbe.request(target.baseURL, { key: apiKey }))
+          .pipe(Effect.flatMap(ProviderProbe.decode), Effect.timeout(timeout))
       })
 
       const refresh = Effect.fn("ProviderDiscoveryPlugin.refresh")(function* (entries: readonly Entry[]) {
@@ -91,8 +84,8 @@ export function make(interval: Duration.Input = "1 minute", timeout: Duration.In
               model.name = item.id
               // The listing reports no capabilities, so assume text only rather than send images a model cannot read.
               model.capabilities = { tools: true, input: ["text"], output: ["text"] }
-              const context = item.context_length ?? item.max_model_len
-              if (context !== undefined && Number.isInteger(context) && context > 0) model.limit.context = context
+              const context = ProviderProbe.context(item)
+              if (context !== undefined) model.limit.context = context
             })
           }
         }

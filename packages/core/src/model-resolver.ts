@@ -450,6 +450,7 @@ function usesAPIKeyAuth(packageName: string | undefined) {
     name === "@supercode/ai/providers/deepseek" ||
     name === "@supercode/ai/providers/fireworks" ||
     name === "@supercode/ai/providers/openai-compatible" ||
+    name === "@supercode/ai/providers/openai-compatible-responses" ||
     name === "@supercode/ai/providers/google" ||
     name === "@supercode/ai/providers/groq" ||
     name === "@supercode/ai/providers/mistral" ||

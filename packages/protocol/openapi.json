@@ -5637,6 +5637,65 @@
         "summary": "Get provider"
       }
     },
+    "/api/experimental/provider/probe": {
+      "post": {
+        "tags": ["provider"],
+        "operationId": "experimental.provider.probe",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Provider.ProbeResult",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider.ProbeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Request {baseURL}/models with the given schema's auth headers and report status, latency and listed models. The key is used once and never stored.",
+        "summary": "Probe provider endpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Provider.ProbeInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/integration": {
       "get": {
         "tags": ["integration"],
@@ -19298,6 +19357,98 @@
           }
         },
         "required": ["id", "name", "activation", "package"],
+        "additionalProperties": false
+      },
+      "Provider.ProbeInput": {
+        "type": "object",
+        "properties": {
+          "package": {
+            "$ref": "#/components/schemas/Provider.ProbePackage"
+          },
+          "baseURL": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["package", "baseURL"],
+        "additionalProperties": false
+      },
+      "Provider.ProbeModel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "Provider.ProbePackage": {
+        "type": "string",
+        "enum": [
+          "@supercode/ai/providers/openai-compatible",
+          "@supercode/ai/providers/openai-compatible-responses",
+          "@supercode/ai/providers/anthropic-compatible"
+        ]
+      },
+      "Provider.ProbeResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Provider.ProbeModel"
+            }
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": ["ok", "ms", "models"],
         "additionalProperties": false
       },
       "Provider.Request": {

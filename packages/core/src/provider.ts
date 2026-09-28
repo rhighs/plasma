@@ -60,6 +60,7 @@ const builtins = new Map<string, () => Promise<unknown>>([
   ["@supercode/ai/providers/alibaba/messages", () => import("@supercode/ai/providers/alibaba/messages")],
   ["@supercode/ai/providers/alibaba/responses", () => import("@supercode/ai/providers/alibaba/responses")],
   ["@supercode/ai/providers/anthropic", () => import("@supercode/ai/providers/anthropic")],
+  ["@supercode/ai/providers/anthropic-compatible", () => import("@supercode/ai/providers/anthropic-compatible")],
   ["@supercode/ai/providers/azure", () => import("@supercode/ai/providers/azure")],
   ["@supercode/ai/providers/azure/chat", () => import("@supercode/ai/providers/azure/chat")],
   ["@supercode/ai/providers/azure/responses", () => import("@supercode/ai/providers/azure/responses")],
@@ -91,6 +92,10 @@ const builtins = new Map<string, () => Promise<unknown>>([
   ["@supercode/ai/providers/openai/chat", () => import("@supercode/ai/providers/openai/chat")],
   ["@supercode/ai/providers/openai/responses", () => import("@supercode/ai/providers/openai/responses")],
   ["@supercode/ai/providers/openai-compatible", () => import("@supercode/ai/providers/openai-compatible")],
+  [
+    "@supercode/ai/providers/openai-compatible-responses",
+    () => import("@supercode/ai/providers/openai-compatible-responses"),
+  ],
   ["@supercode/ai/providers/openrouter", () => import("@supercode/ai/providers/openrouter")],
   ["@supercode/ai/providers/togetherai", () => import("@supercode/ai/providers/togetherai")],
   ["@supercode/ai/providers/xai", () => import("@supercode/ai/providers/xai")],

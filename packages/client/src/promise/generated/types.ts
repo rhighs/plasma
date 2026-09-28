@@ -240,6 +240,8 @@ export type MoneyUSDPerMillionTokens = number
 
 export type GenerateTextResponse = { data: { text: string } }
 
+export type ProviderProbeModel = { id: string; context?: number | "Infinity" | "-Infinity" | "NaN" }
+
 export type IntegrationCommandMethod = { id: string; type: "command"; label: string; command: Array<string> }
 
 export type IntegrationEnvMethod = { type: "env"; names: Array<string> }
@@ -1608,6 +1610,14 @@ export type ModelCost = {
   input: MoneyUSDPerMillionTokens
   output: MoneyUSDPerMillionTokens
   cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens }
+}
+
+export type ProviderProbeResult = {
+  ok: boolean
+  status?: number | "Infinity" | "-Infinity" | "NaN"
+  ms: number | "Infinity" | "-Infinity" | "NaN"
+  models: Array<ProviderProbeModel>
+  error?: string
 }
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
@@ -5800,6 +5810,47 @@ export type ProviderGetInput = {
 }
 
 export type ProviderGetOutput = { location: LocationPublicRef; data: ProviderInfo }
+
+export type ProviderProbeInput = {
+  readonly package: {
+    readonly package:
+      | "@supercode/ai/providers/openai-compatible"
+      | "@supercode/ai/providers/openai-compatible-responses"
+      | "@supercode/ai/providers/anthropic-compatible"
+    readonly baseURL: string
+    readonly key?: string
+    readonly headers?: { readonly [x: string]: string }
+  }["package"]
+  readonly baseURL: {
+    readonly package:
+      | "@supercode/ai/providers/openai-compatible"
+      | "@supercode/ai/providers/openai-compatible-responses"
+      | "@supercode/ai/providers/anthropic-compatible"
+    readonly baseURL: string
+    readonly key?: string
+    readonly headers?: { readonly [x: string]: string }
+  }["baseURL"]
+  readonly key?: {
+    readonly package:
+      | "@supercode/ai/providers/openai-compatible"
+      | "@supercode/ai/providers/openai-compatible-responses"
+      | "@supercode/ai/providers/anthropic-compatible"
+    readonly baseURL: string
+    readonly key?: string
+    readonly headers?: { readonly [x: string]: string }
+  }["key"]
+  readonly headers?: {
+    readonly package:
+      | "@supercode/ai/providers/openai-compatible"
+      | "@supercode/ai/providers/openai-compatible-responses"
+      | "@supercode/ai/providers/anthropic-compatible"
+    readonly baseURL: string
+    readonly key?: string
+    readonly headers?: { readonly [x: string]: string }
+  }["headers"]
+}
+
+export type ProviderProbeOutput = ProviderProbeResult
 
 export type IntegrationListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

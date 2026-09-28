@@ -120,6 +120,8 @@ import type {
   ProviderListOutput,
   ProviderGetInput,
   ProviderGetOutput,
+  ProviderProbeInput,
+  ProviderProbeOutput,
   IntegrationListInput,
   IntegrationListOutput,
   IntegrationGetInput,
@@ -890,9 +892,17 @@ const EndpointProviderGet = (raw: RawClient["server.provider"]) => (input: Provi
     ),
   )
 
+const EndpointProviderProbe = (raw: RawClient["server.provider"]) => (input: ProviderProbeInput) =>
+  preserveEffect<ProviderProbeOutput>()(
+    raw["provider.probe"]({
+      payload: { package: input["package"], baseURL: input["baseURL"], key: input["key"], headers: input["headers"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const adaptGroupProvider = (raw: RawClient["server.provider"]) => ({
   list: EndpointProviderList(raw),
   get: EndpointProviderGet(raw),
+  probe: EndpointProviderProbe(raw),
 })
 
 const EndpointIntegrationList = (raw: RawClient["server.integration"]) => (input?: IntegrationListInput) =>
