@@ -191,7 +191,7 @@ test("left and right switch tabs and Tab jumps between rail groups", async () =>
   app.mockInput.pressTab({ shift: true })
   await app.until((f) => f.includes("▸ Session") && f.includes("▸ Verbosity"))
   app.mockInput.pressArrow("right")
-  await app.until((f) => f.includes("[Appearance]") && f.includes("Animations"))
+  await app.until((f) => f.includes("[Appearance]") && f.includes("Theme"))
   app.mockInput.pressArrow("left")
   await app.until((f) => f.includes("[General]"))
   app.mockInput.pressArrow("left")
@@ -199,8 +199,7 @@ test("left and right switch tabs and Tab jumps between rail groups", async () =>
 })
 
 test("changed rows carry a marker until reset to the default", async () => {
-  await using app = await setup({ tabs: TABS })
-  app.mockInput.pressArrow("right")
+  await using app = await setup({ tabs: TABS, focus: "animations" })
   await app.until((f) => f.includes("[Appearance]"))
   expect(app.line("Animations")).not.toContain("●")
   app.mockInput.pressEnter()
@@ -212,8 +211,7 @@ test("changed rows carry a marker until reset to the default", async () => {
 })
 
 test("number rows step with left and right, clamped to the max", async () => {
-  await using app = await setup({ tabs: TABS })
-  app.mockInput.pressArrow("down")
+  await using app = await setup({ tabs: TABS, focus: "scroll.speed" })
   await app.until((f) => f.includes("▸ Scroll speed"))
   expect(app.line("tab section")).toContain("←→ adjust")
   app.mockInput.pressArrow("right")
@@ -246,40 +244,39 @@ test("a query with no matches shows the empty-state line", async () => {
   expect(app.captureCharFrame()).not.toContain("Verbosity")
 })
 
-test("AE1: global ask with project auto shows ask and the override badge", async () => {
+test("AE1: a global model overridden by the project shows the global value and the badge", async () => {
   await using app = await setup({
     tabs: TABS,
-    global: { permission_mode: "ask" },
+    global: { model: "acme/a" },
     entries: [
-      { type: "document", path: "/g/supercode.json", info: { permission_mode: "ask" } },
-      { type: "document", path: "/p/supercode.json", info: { permission_mode: "auto" } },
+      { type: "document", path: "/g/supercode.json", info: { model: "acme/a" } },
+      { type: "document", path: "/p/supercode.json", info: { model: "acme/b" } },
     ],
-    focus: "permission_mode",
+    focus: "model",
   })
-  await app.until(() => app.line("Default mode").includes("overridden by project → auto"))
-  expect(app.line("Default mode")).toContain("ask")
-  expect(app.captureCharFrame()).toContain("[Agent]")
+  await app.until(() => app.line("Default model").includes("overridden by project → acme/b"))
+  expect(app.line("Default model")).toContain("acme/a")
+  expect(app.captureCharFrame()).toContain("[Models]")
 })
 
 test("a server write sends a patch and shows the new global value", async () => {
-  await using app = await setup({ tabs: TABS, focus: "permission_mode", global: { permission_mode: "ask" } })
+  await using app = await setup({ tabs: TABS, focus: "goal.auto_continue", global: {} })
   app.mockInput.pressEnter()
-  await app.until(() => app.line("Default mode").includes("auto") && !app.line("Default mode").includes("saving"))
-  expect(app.patches).toEqual([{ permission_mode: "auto" }])
+  await app.until(() => app.line("Auto-continue").includes("on") && !app.line("Auto-continue").includes("saving"))
+  expect(app.patches).toEqual([{ goal: { auto_continue: true } }])
 })
 
 test("a failing server write shows the error on the row and restores the value", async () => {
   await using app = await setup({
     tabs: TABS,
-    focus: "permission_mode",
-    global: { permission_mode: "ask" },
+    focus: "goal.auto_continue",
+    global: {},
     patch: () =>
-      json({ _tag: "ConfigInvalidError", path: "permission_mode", message: "rejected by schema" }, { status: 400 }),
+      json({ _tag: "ConfigInvalidError", path: "goal.auto_continue", message: "rejected by schema" }, { status: 400 }),
   })
   app.mockInput.pressEnter()
-  await app.until(() => app.line("Default mode").includes("rejected by schema"))
-  expect(app.line("Default mode")).toContain("ask")
-  expect(app.line("Default mode")).not.toContain("auto")
+  await app.until(() => app.line("Auto-continue").includes("rejected by schema"))
+  expect(app.line("Auto-continue")).toContain("off")
 })
 
 test("a global config invalid error shows a banner and TUI rows stay editable", async () => {
@@ -365,8 +362,8 @@ test("/settings opens the page and a command palette setting deep-links to its r
 
   setup.mockInput.pressKey("p", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("Commands"))
-  await setup.mockInput.typeText("Default mode")
+  await setup.mockInput.typeText("Auto-continue")
   await setup.waitForFrame((frame) => frame.includes("Settings · Agent"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("[Agent]") && frame.includes("▸ Default mode"))
+  await setup.waitForFrame((frame) => frame.includes("[Agent]") && frame.includes("▸ Auto-continue"))
 })

@@ -415,6 +415,7 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
   }))
 
   const hints = () => {
+    if (store.screen) return ""
     if (store.edit) return "enter save · empty unsets · esc cancel"
     if (store.sub) return "enter choose · ↑↓ move · esc close"
     if (store.query) return "enter jump · ↑↓ move · esc clear search"
@@ -549,6 +550,7 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
                     screenBack = undefined
                     setStore("screen", undefined)
                     refocus()
+                    void refresh()
                   },
                   back: (fn) => (screenBack = fn),
                 }),

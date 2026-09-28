@@ -4,23 +4,23 @@ import { badge, override } from "../../src/component/settings/overrides"
 import { entries as serverEntries } from "../../src/component/settings/registry-server"
 
 const doc = (info: Record<string, unknown>, path?: string) => ({ type: "document", path, info }) as ConfigEntry
-const mode = serverEntries.find((s) => s.id === "permission_mode")!
+const mode = serverEntries.find((s) => s.id === "model")!
 
 test("latest keys badge the project value over the global one (AE1)", () => {
-  const global = { permission_mode: "ask" }
+  const global = { model: "acme/a" }
   const entries = [
     doc(global, "/home/.config/supercode/supercode.json"),
-    doc({ permission_mode: "auto" }, "/p/supercode.json"),
+    doc({ model: "acme/b" }, "/p/supercode.json"),
   ]
   const hit = override(mode, global, entries)
-  expect(hit).toEqual({ value: "auto" })
-  expect(badge(mode, hit!.value)).toBe("overridden by project → auto")
+  expect(hit).toEqual({ value: "acme/b" })
+  expect(badge(mode, hit!.value)).toBe("overridden by project → acme/b")
 })
 
 test("latest keys do not badge when the global document is the effective one", () => {
-  const global = { permission_mode: "auto" }
-  expect(override(mode, global, [doc({ permission_mode: "ask" }), doc(global)])).toBeUndefined()
-  expect(override(mode, global, [doc(global), doc({ permission_mode: "auto" })])).toBeUndefined()
+  const global = { model: "acme/b" }
+  expect(override(mode, global, [doc({ model: "acme/a" }), doc(global)])).toBeUndefined()
+  expect(override(mode, global, [doc(global), doc({ model: "acme/b" })])).toBeUndefined()
   expect(override(mode, {}, [])).toBeUndefined()
 })
 

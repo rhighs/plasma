@@ -3,7 +3,7 @@ import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { Schema } from "effect"
 import { resolve, ConfigProvider, Info, useConfig, type Interface } from "../src/config"
-import { settings } from "../src/component/dialog-config"
+import { entries as settings } from "../src/component/settings/registry-tui"
 import { TuiKeybind } from "../src/config/keybind"
 import { CommandMap, Definitions } from "../src/config/v1/keybind"
 
@@ -101,13 +101,13 @@ test("shows the new session location default in settings", () => {
 
 test("shows the TPS default in session settings", () => {
   const setting = settings.find((setting) => setting.path.join(".") === "session.tps")
-  expect(setting?.category).toBe("Session")
+  expect(setting?.group).toBe("Session")
   expect(setting?.default).toBe(true)
 })
 
 test("shows transcript verbosity in session settings", () => {
   expect(settings.find((setting) => setting.path.join(".") === "session.verbosity")).toMatchObject({
-    category: "Session",
+    group: "Session",
     default: "medium",
     values: ["low", "medium", "high"],
   })
@@ -115,8 +115,8 @@ test("shows transcript verbosity in session settings", () => {
 
 test("names tool grouping explicitly in settings", () => {
   expect(settings.find((setting) => setting.path.join(".") === "session.grouping")).toMatchObject({
-    title: "Tool grouping",
-    category: "Session",
+    label: "Tool grouping",
+    group: "Session",
     default: "auto",
     values: ["none", "auto"],
   })
@@ -137,7 +137,7 @@ test("validates the Kitty keyboard protocol toggle", () => {
   expect(() => decodeInfo({ terminal: { kitty_keyboard: "off" } })).toThrow()
 
   const setting = settings.find((setting) => setting.path.join(".") === "terminal.kitty_keyboard")
-  expect(setting?.values).toEqual([false, true])
+  expect(setting?.kind).toBe("toggle")
   expect(setting?.default).toBe(true)
 })
 
@@ -280,7 +280,7 @@ test("uses ctrl+z for input undo when terminal suspend is unavailable", () => {
 })
 
 test("keeps turn token usage inside developer tools", () => {
-  expect(settings.find((setting) => setting.path.join(".") === "debug.devtools")?.title).toBe("Developer tools")
+  expect(settings.find((setting) => setting.path.join(".") === "debug.devtools")?.label).toBe("Developer tools")
   expect(settings.some((setting) => setting.path.join(".") === "debug.turn_tokens")).toBe(false)
 })
 
