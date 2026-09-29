@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { isSessionNotFoundError, isUnauthorizedError, Supercode } from "../src/promise/index"
+import { forkV2, forkV3, frame } from "./fixture/session-fork-log"
 
 test("exposes every standard HTTP API group", () => {
   const client = Supercode.make({ baseUrl: "http://localhost:3000" })
@@ -1096,6 +1097,19 @@ test("session.log decodes SessionNotFoundError", async () => {
   } catch (error) {
     expect(isSessionNotFoundError(error)).toBe(true)
   }
+})
+
+test("session.log preserves v2 and v3 fork SSE frames", async () => {
+  const client = Supercode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async () =>
+      new Response(frame(forkV2, forkV3, synced), { headers: { "content-type": "text/event-stream" } }),
+  })
+  const events = []
+  for await (const event of client.session.log({ sessionID: "ses_test" })) events.push(event)
+
+  expect(events).toEqual([forkV2, forkV3, synced])
+  expect(events.flatMap((event) => (event.type === "session.forked" ? [event.durable.version] : []))).toEqual([2, 3])
 })
 
 const session = {

@@ -300,17 +300,19 @@ export function emitEffect(contract: Contract): Output {
   return { operations: operations(contract.groups), files: renderEffectFiles(contract.groups) }
 }
 
-export function emitEffectImported(
-  contract: Contract,
-  options:
-    | { readonly module: string; readonly api: string; readonly shapeModule?: string }
-    | { readonly module: string; readonly group: string; readonly shapeModule?: string }
-    | {
-        readonly module: string
-        readonly endpoints: Readonly<Record<string, string>>
-        readonly shapeModule?: string
-      },
-): Output {
+type ImportedEffectOptions = (
+  | { readonly module: string; readonly api: string; readonly shapeModule?: string }
+  | { readonly module: string; readonly group: string; readonly shapeModule?: string }
+  | {
+      readonly module: string
+      readonly endpoints: Readonly<Record<string, string>>
+      readonly shapeModule?: string
+    }
+) & {
+  readonly streamOutputDecoders?: Readonly<Record<string, { readonly schema: string; readonly import: string }>>
+}
+
+export function emitEffectImported(contract: Contract, options: ImportedEffectOptions): Output {
   return {
     operations: operations(contract.groups),
     files: renderImportedEffectFiles(contract.groups, options),
@@ -340,6 +342,7 @@ export function emitPromise(
   options?: {
     readonly outputTypes?: Readonly<Record<string, { readonly name: string; readonly import: string }>>
     readonly mutableOutputs?: boolean
+    readonly typeAliases?: Readonly<Record<string, string>>
   },
 ): Output {
   const groups = contract.groups
@@ -349,7 +352,7 @@ export function emitPromise(
   return {
     operations: promiseOperations(groups),
     files: [
-      { path: "types.ts", content: renderPromiseTypes(groups, options?.outputTypes, options?.mutableOutputs ?? false) },
+      { path: "types.ts", content: renderPromiseTypes(groups, options?.outputTypes, options?.mutableOutputs ?? false, options?.typeAliases) },
       {
         path: "client-error.ts",
         content: `export type ClientErrorReason = "Transport" | "UnexpectedStatus" | "UnsupportedContentType" | "MalformedResponse" | "SseEventTooLarge"\n\nexport class ClientError extends Error {\n  override readonly name = "ClientError"\n  constructor(readonly reason: ClientErrorReason, options?: ErrorOptions & { readonly detail?: string | null }) {\n    const detail = options?.detail ?? (options?.cause instanceof Error ? options.cause.message : undefined)\n    super(detail ? \`\${reason}: \${detail}\` : reason, options)\n  }\n}\n`,
@@ -649,14 +652,7 @@ function renderEffectFiles(groups: ReadonlyArray<Group>): Output["files"] {
 
 function renderImportedEffectFiles(
   groups: ReadonlyArray<Group>,
-  options:
-    | { readonly module: string; readonly api: string; readonly shapeModule?: string }
-    | { readonly module: string; readonly group: string; readonly shapeModule?: string }
-    | {
-        readonly module: string
-        readonly endpoints: Readonly<Record<string, string>>
-        readonly shapeModule?: string
-      },
+  options: ImportedEffectOptions,
 ): Output["files"] {
   const adapters = groups.map((group) => {
     const rawGroup = group.endpoints[0]?.topLevel ? "RawClient" : `RawClient[${JSON.stringify(group.sourceIdentifier)}]`
@@ -699,10 +695,12 @@ function renderImportedEffectFiles(
         item.operation.success === "stream"
           ? `Stream.unwrap(${rawCall}.pipe(Effect.mapError(mapClientError), Effect.map((stream) => stream.pipe(Stream.mapError(mapClientError)))))`
           : mapped
+      const decoder = options.streamOutputDecoders?.[clientOperationKey(group, item)]
+      const decoded = decoder === undefined ? result : `${result}.pipe(Stream.map((value) => Schema.decodeUnknownSync(${decoder.schema})(value)))`
       const output =
         options.shapeModule === undefined
-          ? result
-          : `${item.operation.success === "stream" ? "preserveStream" : "preserveEffect"}<${prefix}Output>()(${result})`
+          ? decoded
+          : `${item.operation.success === "stream" ? "preserveStream" : "preserveEffect"}<${prefix}Output>()(${decoded})`
       const declarations =
         options.shapeModule === undefined && item.operation.inputMode !== "none"
           ? `type ${prefix}Request = Parameters<${rawGroup}[${JSON.stringify(item.endpoint.identifier)}]>[0]\ntype ${prefix}Input = { ${input} }\n`
@@ -748,6 +746,7 @@ function renderImportedEffectFiles(
       ? `import { ${api} } from ${JSON.stringify(options.module)}`
       : `import { HttpApi, HttpApiClient${"endpoints" in options ? ", HttpApiGroup" : ""} } from "effect/unstable/httpapi"\nimport { ${projection.imports.join(", ")} } from ${JSON.stringify(options.module)}`
   const httpApiImport = projection === undefined ? 'import { HttpApiClient } from "effect/unstable/httpapi"\n' : ""
+  const decoderImports = [...new Set(Object.values(options.streamOutputDecoders ?? {}).map((decoder) => decoder.import))].join("\n")
   const shapeTypes = groups.flatMap((group) =>
     group.endpoints.flatMap((endpoint) => [
       ...(endpoint.operation.inputMode === "none" ? [] : [`${endpointTypeName(group, endpoint)}Input`]),
@@ -762,7 +761,7 @@ function renderImportedEffectFiles(
     options.shapeModule === undefined
       ? ""
       : `const preserveEffect = <A>() => <E, R>(effect: Effect.Effect<A, E, R>) => effect\n${usesStream ? "const preserveStream = <A>() => <E, R>(stream: Stream.Stream<A, E, R>) => stream\n" : ""}\n`
-  const client = `// Generated by @supercode/httpapi-codegen. Do not edit.\nimport { Effect${usesStream ? ", Stream" : ""}, Schema } from "effect"\nimport { Sse } from "effect/unstable/encoding"\nimport { HttpClientError } from "effect/unstable/http"\n${httpApiImport}${imports}\n${shapeImport}import { ClientError } from "./client-error.js"\n\n${projection?.source ?? ""}type RawClient = HttpApiClient.ForApi<typeof ${api}>\n\nconst mapClientError = <E>(error: E) => HttpClientError.isHttpClientError(error) || Schema.isSchemaError(error) || Sse.Retry.is(error) ? new ClientError({ cause: error }) : error\n\n${preserve}${adapters.join("\n\n")}\n\nconst adaptClient = (raw: RawClient) => ({ ${fields.join(", ")} })\n\nexport const make = (options?: { readonly baseUrl?: URL | string }) => HttpApiClient.make(${api}, options).pipe(Effect.map(adaptClient))\n`
+  const client = `// Generated by @supercode/httpapi-codegen. Do not edit.\nimport { Effect${usesStream ? ", Stream" : ""}, Schema } from "effect"\nimport { Sse } from "effect/unstable/encoding"\nimport { HttpClientError } from "effect/unstable/http"\n${httpApiImport}${imports}\n${decoderImports}\n${shapeImport}import { ClientError } from "./client-error.js"\n\n${projection?.source ?? ""}type RawClient = HttpApiClient.ForApi<typeof ${api}>\n\nconst mapClientError = <E>(error: E) => HttpClientError.isHttpClientError(error) || Schema.isSchemaError(error) || Sse.Retry.is(error) ? new ClientError({ cause: error }) : error\n\n${preserve}${adapters.join("\n\n")}\n\nconst adaptClient = (raw: RawClient) => ({ ${fields.join(", ")} })\n\nexport const make = (options?: { readonly baseUrl?: URL | string }) => HttpApiClient.make(${api}, options).pipe(Effect.map(adaptClient))\n`
   return [
     {
       path: "client-error.ts",
@@ -809,6 +808,7 @@ function renderPromiseTypes(
   groups: ReadonlyArray<Group>,
   outputTypes?: Readonly<Record<string, { readonly name: string; readonly import: string }>>,
   mutableOutputs = false,
+  typeAliases?: Readonly<Record<string, string>>,
 ) {
   const types = new Map<SchemaAST.AST, string>()
   const typeOf = (schema: Schema.Top, decoded = false) => {
@@ -895,6 +895,13 @@ function renderPromiseTypes(
     ...Object.values(outputTypes ?? {}).map((output) => output.name),
   ])
   const rendered = structuralTypes(outputSchemas, mutableOutputs, reservedNames)
+  const definitions = new Set(rendered.definitions.map((definition) => definition.match(/^export type (\w+)/)?.[1]))
+  const aliases = Object.entries(typeAliases ?? {}).map(([name, target]) => {
+    if (definitions.has(name) || reservedNames.has(name))
+      throw new GenerationError({ reason: `Duplicate Promise type alias: ${name}` })
+    if (!definitions.has(target)) throw new GenerationError({ reason: `Unknown Promise type alias target: ${target}` })
+    return `export type ${name} = ${target}`
+  })
   const resolve = (source: string) =>
     rendered.types.reduce((result, type, index) => result.replaceAll(`__PROMISE_TYPE_${index}__`, type), source)
   const resolvedErrors = errorTypes.map(resolve)
@@ -905,7 +912,7 @@ function renderPromiseTypes(
     ? `export type JsonValue = null | boolean | number | string | ${mutableOutputs ? "Array<JsonValue> | { [key: string]: JsonValue }" : "ReadonlyArray<JsonValue> | { readonly [key: string]: JsonValue }"}`
     : ""
   const imports = [...new Set(Object.values(outputTypes ?? {}).map((override) => override.import))]
-  return [...imports, json, ...rendered.definitions, ...resolvedErrors, resolvedOperations].filter(Boolean).join("\n\n")
+  return [...imports, json, ...rendered.definitions, ...aliases, ...resolvedErrors, resolvedOperations].filter(Boolean).join("\n\n")
 }
 
 function mutableType(type: string) {

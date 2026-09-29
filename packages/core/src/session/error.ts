@@ -24,6 +24,15 @@ export class ForkEmptyError extends Schema.TaggedError<ForkEmptyError>()("Sessio
   }
 }
 
+export class ForkBoundaryConflictError extends Schema.TaggedError<ForkBoundaryConflictError>()(
+  "Session.ForkBoundaryConflictError",
+  { sessionID: SessionSchema.ID },
+) {
+  override get message() {
+    return "Specify only one fork boundary: before or through"
+  }
+}
+
 export class MessageDecodeError extends Schema.TaggedError<MessageDecodeError>()("Session.MessageDecodeError", {
   sessionID: SessionSchema.ID,
   messageID: SessionMessage.ID,

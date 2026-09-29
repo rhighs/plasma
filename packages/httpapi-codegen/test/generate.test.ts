@@ -50,6 +50,36 @@ async function emittedModule(output: Output) {
 }
 
 describe("HttpApiCodegen.generate", () => {
+  test("emits compatibility aliases from named Promise types", () => {
+    const contract = compileContract(api(HttpApiEndpoint.get("log", "/session/log", {
+      success: Schema.Struct({ data: Schema.String.annotate({ identifier: "SessionLogItem" }) }),
+    })))
+    const output = emitPromise(contract, { typeAliases: { LegacyLogItem: "SessionLogItem" } })
+
+    expect(output.files.find((file) => file.path === "types.ts")?.content).toContain(
+      "export type LegacyLogItem = SessionLogItem",
+    )
+    expect(() => emitPromise(contract, { typeAliases: { Missing: "NoSuchType" } })).toThrow(GenerationError)
+  })
+
+  test("decodes imported Effect streams through a configured source schema", () => {
+    const contract = compileContract(api(HttpApiEndpoint.get("log", "/session/log", {
+      success: HttpApiSchema.StreamSse({ data: Schema.Struct({ version: Schema.Number }) }),
+    })))
+    const output = emitEffectImported(contract, {
+      module: "./fixture",
+      api: "FixtureApi",
+      shapeModule: "../api",
+      streamOutputDecoders: {
+        "session.log": { schema: "LogItem", import: 'import { LogItem } from "./schema"' },
+      },
+    })
+
+    expect(output.files.find((file) => file.path === "client.ts")?.content).toContain(
+      "Stream.map((value) => Schema.decodeUnknownSync(LogItem)(value))",
+    )
+  })
+
   test("compiles one contract for Promise and Effect emitters", () => {
     const contract = compileContract(
       api(

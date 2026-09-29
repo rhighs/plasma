@@ -26,7 +26,10 @@ export type PluginFeatures = { server?: true; tui?: true; rpc?: true }
 
 export type PluginState = { status: "active" } | { status: "failed"; error: string; ref?: string }
 
-export type SessionForkBoundary = { type: "before"; messageID: string } | { type: "through"; messageID: string }
+export type SessionForkBoundary =
+  | { type: "empty" }
+  | { type: "before"; messageID: string }
+  | { type: "through"; messageID: string }
 
 export type MoneyUSD = number
 
@@ -179,8 +182,6 @@ export type SessionContextBreakdownCategory =
   | "other"
 
 export type InstructionEntryKey = string
-
-export type SessionGenerateResponse = { data: { text: string } }
 
 export type LocationRef = { directory: string; workspaceID?: string }
 
@@ -623,6 +624,8 @@ export type SessionMessageModelSelected = {
   model: ModelRef
   previous?: ModelRef
 }
+
+export type SessionGenerateResponse = { data: { text: string; agent: string; model: ModelRef } }
 
 export type PromptFileAttachment = {
   data: PromptBase64
@@ -2049,12 +2052,15 @@ export type SessionForked = {
   created: number
   metadata?: { [x: string]: any }
   type: "session.forked"
-  durable: { aggregateID: string; seq: number; version: 2 }
+  durable: { aggregateID: string; seq: number; version: 3 }
   location?: LocationRef
   data: {
     sessionID: string
     parentID: string
     boundary: SessionForkBoundary
+    appended?: { question: string; answer: string; agent: string; model: ModelRef }
+    agent?: string
+    model?: ModelRef
     instructions?: { [x: string]: string }
     instructionEntries?: InstructionEntrySnapshot
   }
@@ -2586,7 +2592,7 @@ export type SessionMessagesResponse = {
   cursor: { previous?: string | null; next?: string | null }
 }
 
-export type SessionEventDurable =
+export type SessionEventDurableLog =
   | SessionCreated
   | SessionAgentSelected
   | SessionModelSelected
@@ -2596,7 +2602,6 @@ export type SessionEventDurable =
   | SessionPermissions
   | SessionViewed
   | SessionDeleted
-  | SessionForked
   | SessionInboxDelivered
   | SessionInboxEnqueued
   | SessionInboxCancelled
@@ -2632,6 +2637,39 @@ export type SessionEventDurable =
   | SessionRevertCommitted
   | SessionUsageRecorded
   | SessionMessageContentUpdated
+  | {
+      id: string
+      created: number
+      metadata?: { [x: string]: any }
+      type: "session.forked"
+      durable: { aggregateID: string; seq: number; version: 2 }
+      location?: LocationRef
+      data: {
+        sessionID: string
+        parentID: string
+        boundary: { type: "before"; messageID: string } | { type: "through"; messageID: string }
+        instructions?: { [x: string]: string }
+        instructionEntries?: InstructionEntrySnapshot
+      }
+    }
+  | {
+      id: string
+      created: number
+      metadata?: { [x: string]: any }
+      type: "session.forked"
+      durable: { aggregateID: string; seq: number; version: 3 }
+      location?: LocationRef
+      data: {
+        sessionID: string
+        parentID: string
+        boundary: SessionForkBoundary
+        appended?: { question: string; answer: string; agent: string; model: ModelRef }
+        agent?: string
+        model?: ModelRef
+        instructions?: { [x: string]: string }
+        instructionEntries?: InstructionEntrySnapshot
+      }
+    }
 
 export type IntegrationInfo = {
   id: string
@@ -2744,7 +2782,9 @@ export type V2Event =
   | V2EventRpc
   | V2EventServerConnected
 
-export type SessionLogItem = SessionEventDurable | EventLogSynced
+export type SessionLogItem = SessionEventDurableLog | EventLogSynced
+
+export type SessionEventDurable = SessionEventDurableLog
 
 export type InvalidRequestError = {
   readonly _tag: "InvalidRequestError"
@@ -3279,6 +3319,7 @@ export type SessionImportInput = {
       readonly fork?: {
         readonly sessionID: string
         readonly boundary:
+          | { readonly type: "empty" }
           | { readonly type: "before"; readonly messageID: string }
           | { readonly type: "through"; readonly messageID: string }
       }
@@ -3602,6 +3643,7 @@ export type SessionImportInput = {
       readonly fork?: {
         readonly sessionID: string
         readonly boundary:
+          | { readonly type: "empty" }
           | { readonly type: "before"; readonly messageID: string }
           | { readonly type: "through"; readonly messageID: string }
       }
@@ -3925,6 +3967,7 @@ export type SessionImportInput = {
       readonly fork?: {
         readonly sessionID: string
         readonly boundary:
+          | { readonly type: "empty" }
           | { readonly type: "before"; readonly messageID: string }
           | { readonly type: "through"; readonly messageID: string }
       }
@@ -4264,7 +4307,36 @@ export type SessionRemoveOutput = void
 
 export type SessionForkInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
-  readonly before?: { readonly before?: string | undefined }["before"]
+  readonly before?: {
+    readonly before?: string
+    readonly through?: string | null
+    readonly appended?: {
+      readonly question: string
+      readonly answer: string
+      readonly agent: string
+      readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+    }
+  }["before"]
+  readonly through?: {
+    readonly before?: string
+    readonly through?: string | null
+    readonly appended?: {
+      readonly question: string
+      readonly answer: string
+      readonly agent: string
+      readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+    }
+  }["through"]
+  readonly appended?: {
+    readonly before?: string
+    readonly through?: string | null
+    readonly appended?: {
+      readonly question: string
+      readonly answer: string
+      readonly agent: string
+      readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
+    }
+  }["appended"]
 }
 
 export type SessionForkOutput = { data: SessionInfo }["data"]

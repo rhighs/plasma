@@ -30,6 +30,7 @@ import {
   AttachmentError,
   BusyError,
   CompactionConflictError,
+  ForkBoundaryConflictError,
   ForkEmptyError,
   InboxConflictError,
   MessageDecodeError,
@@ -96,6 +97,9 @@ type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: Sess
 type ForkInput = {
   sessionID: SessionSchema.ID
   before?: SessionMessage.ID
+  /** Inclusive snapshot boundary; null denotes an empty parent transcript. */
+  through?: SessionMessage.ID | null
+  appended?: { question: string; answer: string; agent: Agent.ID; model: Model.Ref }
 }
 
 export {
@@ -122,7 +126,7 @@ export interface Interface {
   readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly fork: (
     input: ForkInput,
-  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
+  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError | ForkBoundaryConflictError>
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly environment: (input: {
     readonly sessionID: SessionSchema.ID
@@ -167,7 +171,7 @@ export interface Interface {
     sessionID: SessionSchema.ID
     after?: number
     follow?: boolean
-  }) => Stream.Stream<SessionEvent.DurableEvent | EventLog.Synced, NotFoundError>
+  }) => Stream.Stream<SessionEvent.DurableLogEvent | EventLog.Synced, NotFoundError>
   readonly switchAgent: (input: { sessionID: SessionSchema.ID; agent: Agent.ID }) => Effect.Effect<void, NotFoundError>
   readonly switchModel: (input: { sessionID: SessionSchema.ID; model: Model.Ref }) => Effect.Effect<void, NotFoundError>
   readonly rename: (input: { sessionID: SessionSchema.ID; title: string }) => Effect.Effect<void, NotFoundError>
@@ -187,7 +191,7 @@ export interface Interface {
   readonly generate: (input: {
     sessionID: SessionSchema.ID
     prompt: string
-  }) => Effect.Effect<string, NotFoundError | SessionGenerate.Error>
+  }) => Effect.Effect<{ text: string; agent: Agent.ID; model: Model.Ref }, NotFoundError | SessionGenerate.Error>
   readonly command: (input: {
     sessionID: SessionSchema.ID
     command: string
@@ -247,7 +251,7 @@ const layer = Layer.effect(
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
     const sessions = yield* Session.make()
-    const isDurableSessionEvent = Schema.is(SessionEvent.Durable)
+    const isDurableSessionEvent = Schema.is(SessionEvent.DurableLog)
 
     const result = Service.of({
       create: Effect.fn("Session.create")(function* (input) {
@@ -308,26 +312,28 @@ const layer = Layer.effect(
         return yield* result.get(sessionID).pipe(Effect.orDie)
       }),
       fork: Effect.fn("Session.fork")(function* (input) {
+        if (input.before !== undefined && input.through !== undefined)
+          return yield* new ForkBoundaryConflictError({ sessionID: input.sessionID })
         const parent = yield* result.get(input.sessionID)
-        const boundary = yield* db
+        const boundary = input.through === null ? undefined : yield* db
           .select({ id: SessionMessageTable.id })
           .from(SessionMessageTable)
           .where(
             and(
               eq(SessionMessageTable.session_id, input.sessionID),
-              input.before ? eq(SessionMessageTable.id, input.before) : undefined,
+              input.before || input.through ? eq(SessionMessageTable.id, input.before ?? input.through!) : undefined,
             ),
           )
           .orderBy(desc(SessionMessageTable.seq))
           .limit(1)
           .get()
           .pipe(Effect.orDie)
-        if (!boundary && input.before)
+        if (!boundary && (input.before || input.through))
           return yield* new MessageNotFoundError({
             sessionID: input.sessionID,
-            messageID: input.before,
+            messageID: input.before ?? input.through!,
           })
-        if (!boundary) return yield* new ForkEmptyError({ sessionID: input.sessionID })
+        if (!boundary && !input.appended) return yield* new ForkEmptyError({ sessionID: input.sessionID })
         const sessionID = SessionSchema.ID.create()
         const inherited = yield* db
           .transaction(() =>
@@ -343,7 +349,12 @@ const layer = Layer.effect(
         yield* bus.publish(SessionEvent.Forked, {
           sessionID,
           parentID: parent.id,
-          boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
+          boundary: boundary
+            ? { type: input.before ? "before" : "through", messageID: boundary.id }
+            : { type: "empty" },
+          appended: input.appended,
+          agent: parent.agent ?? input.appended?.agent,
+          model: parent.model ?? input.appended?.model,
           ...inherited,
         })
         return yield* result.get(sessionID).pipe(Effect.orDie)
@@ -400,7 +411,7 @@ const layer = Layer.effect(
             .pipe(Effect.as(bus.log({ aggregateID: input.sessionID, after: input.after, follow: input.follow }))),
         ).pipe(
           Stream.filter(
-            (item): item is SessionEvent.DurableEvent | EventLog.Synced =>
+            (item): item is SessionEvent.DurableLogEvent | EventLog.Synced =>
               Bus.isSynced(item) || isDurableSessionEvent(item),
           ),
         ),

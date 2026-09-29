@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { SessionMessage } from "./session-message.js"
 
 export const Boundary = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("empty") }),
   Schema.Struct({ type: Schema.Literal("before"), messageID: SessionMessage.ID }),
   Schema.Struct({ type: Schema.Literal("through"), messageID: SessionMessage.ID }),
 ]).annotate({ identifier: "Session.ForkBoundary" })

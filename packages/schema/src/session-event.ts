@@ -187,7 +187,8 @@ export const Deleted = Event.durable({
 })
 export type Deleted = typeof Deleted.Type
 
-export const Forked = Event.durable({
+// Replay-only: v2 forks always named a parent message and had no appended exchange.
+export const ForkedV2 = Event.durable({
   type: "session.forked",
   durable: {
     aggregate: "sessionID",
@@ -196,7 +197,33 @@ export const Forked = Event.durable({
   schema: {
     ...Base,
     parentID: SessionID,
+    boundary: Schema.Union([
+      Schema.Struct({ type: Schema.Literal("before"), messageID: SessionMessage.ID }),
+      Schema.Struct({ type: Schema.Literal("through"), messageID: SessionMessage.ID }),
+    ]),
+    instructions: Instruction.Values.pipe(optional),
+    instructionEntries: InstructionEntry.Snapshot.pipe(optional),
+  },
+})
+
+export const Forked = Event.durable({
+  type: "session.forked",
+  durable: {
+    aggregate: "sessionID",
+    version: 3,
+  },
+  schema: {
+    ...Base,
+    parentID: SessionID,
     boundary: SessionFork.Boundary,
+    appended: Schema.Struct({
+      question: Schema.String,
+      answer: Schema.String,
+      agent: Agent.ID,
+      model: Model.Ref,
+    }).pipe(optional),
+    agent: Agent.ID.pipe(optional),
+    model: Model.Ref.pipe(optional),
     instructions: Instruction.Values.pipe(optional),
     instructionEntries: InstructionEntry.Snapshot.pipe(optional),
   },
@@ -711,6 +738,7 @@ export const Definitions = Event.inventory(
 // Internal and replay-only events are excluded from the public manifest.
 export const DurableDefinitions = Event.inventory(
   ...Definitions.filter((definition) => definition.durability === "durable"),
+  ForkedV2,
   UsageRecorded,
   MessageContentUpdated,
 )
@@ -718,7 +746,24 @@ export const EphemeralDefinitions = Event.inventory(
   ...Definitions.filter((definition) => definition.durability === "ephemeral"),
 )
 
-export const Durable = Schema.Union(DurableDefinitions, { mode: "oneOf" })
+// Current public event stream has one definition per type. Historical log entries
+// retain their own versioned schema instead of being re-encoded as the latest type.
+const ForkedV2Log = Schema.Struct({
+  ...ForkedV2.fields,
+  durable: Schema.Struct({ ...ForkedV2.fields.durable.fields, version: Schema.Literal(2).pipe(Schema.brand("Event.Version")) }),
+})
+const ForkedLog = Schema.Struct({
+  ...Forked.fields,
+  durable: Schema.Struct({ ...Forked.fields.durable.fields, version: Schema.Literal(3).pipe(Schema.brand("Event.Version")) }),
+})
+export const DurableLog = Schema.Union([
+  ...DurableDefinitions.filter((definition) => definition !== Forked && definition !== ForkedV2),
+  ForkedV2Log,
+  ForkedLog,
+], { mode: "oneOf" }).annotate({ identifier: "Session.Event.DurableLog" })
+export type DurableLogEvent = typeof DurableLog.Type
+
+export const Durable = Schema.Union(DurableDefinitions.filter((definition) => definition !== ForkedV2), { mode: "oneOf" })
   .pipe(Schema.toTaggedUnion("type"))
   .annotate({ identifier: "Session.Event.Durable" })
 export type DurableEvent = typeof Durable.Type

@@ -12,6 +12,7 @@ import {
   Session,
   SessionMessage,
 } from "../src/effect/index"
+import { forkV2, forkV3, frame } from "./fixture/session-fork-log"
 
 const synced = { type: "log.synced" as const, aggregateID: "ses_test", seq: Event.Seq.make(1) }
 
@@ -315,6 +316,49 @@ test("session.log retains the typed SessionNotFoundError", async () => {
   }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.runPromise)
 
   expect(error._tag).toBe("SessionNotFoundError")
+})
+
+test("session.log decodes v2 and v3 fork events without changing their versions", async () => {
+  const httpClient = HttpClient.make((request) =>
+    Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        new Response(frame(forkV2, forkV3, synced), { headers: { "content-type": "text/event-stream" } }),
+      ),
+    ),
+  )
+  const events = await Effect.gen(function* () {
+    const client = yield* Supercode.make({ baseUrl: "http://localhost:3000" })
+    return yield* client.session.log({ sessionID: Session.ID.make("ses_test") }).pipe(Stream.runCollect)
+  }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.runPromise)
+
+  const logged = Array.from(events)
+  expect(logged).toEqual([forkV2, forkV3, synced])
+  expect(logged.flatMap((event) => (event.type === "session.forked" ? [event.durable.version] : []))).toEqual([2, 3])
+})
+
+test("session.log rejects mismatched fork versions and boundaries", async () => {
+  const invalid = [
+    { ...forkV2, data: { ...forkV2.data, boundary: { type: "empty" } } },
+    { ...forkV3, durable: { ...forkV3.durable, version: 2 } },
+    { ...forkV3, durable: { ...forkV3.durable, version: 4 } },
+  ]
+  for (const event of invalid) {
+    const httpClient = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(frame(event), { headers: { "content-type": "text/event-stream" } }),
+        ),
+      ),
+    )
+    await expect(
+      Effect.gen(function* () {
+        const client = yield* Supercode.make({ baseUrl: "http://localhost:3000" })
+        return yield* client.session.log({ sessionID: Session.ID.make("ses_test") }).pipe(Stream.runCollect)
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.runPromise),
+    ).rejects.toThrow()
+  }
 })
 
 const session = {

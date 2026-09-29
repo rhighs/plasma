@@ -4,6 +4,7 @@ import { Sse } from "effect/unstable/encoding"
 import { HttpClientError } from "effect/unstable/http"
 import { HttpApiClient } from "effect/unstable/httpapi"
 import { ClientApi } from "../../contract"
+import { SessionLogItem } from "@supercode/protocol/groups/session"
 import type {
   ServerInfoOutput,
   LocationGetInput,
@@ -466,7 +467,10 @@ const EndpointSessionRemove = (raw: RawClient["server.session"]) => (input: Sess
 
 const EndpointSessionFork = (raw: RawClient["server.session"]) => (input: SessionForkInput) =>
   preserveEffect<SessionForkOutput>()(
-    raw["session.fork"]({ params: { sessionID: input["sessionID"] }, payload: { before: input["before"] } }).pipe(
+    raw["session.fork"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { before: input["before"], through: input["through"], appended: input["appended"] },
+    }).pipe(
       Effect.mapError(mapClientError),
       Effect.map((value) => value.data),
     ),
@@ -702,7 +706,7 @@ const EndpointSessionLog = (raw: RawClient["server.session"]) => (input: Session
         Effect.mapError(mapClientError),
         Effect.map((stream) => stream.pipe(Stream.mapError(mapClientError))),
       ),
-    ),
+    ).pipe(Stream.map((value) => Schema.decodeUnknownSync(SessionLogItem)(value))),
   )
 
 const EndpointSessionInterrupt = (raw: RawClient["server.session"]) => (input: SessionInterruptInput) =>

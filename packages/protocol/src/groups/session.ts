@@ -12,6 +12,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   RelativePath,
+  optional,
   statics,
 } from "@supercode/schema/schema"
 import { Event } from "@supercode/schema/event"
@@ -43,6 +44,10 @@ import { EventLog } from "@supercode/schema/event-log"
 import { FileDiff } from "@supercode/schema/file-diff"
 import { Form } from "@supercode/schema/form"
 import { PublicSessionMessage } from "./message.js"
+
+export const SessionLogItem = Schema.Union([SessionEvent.DurableLog, EventLog.Synced]).annotate({
+  identifier: "SessionLogItem",
+})
 
 const ParentIDFilter = Schema.Union([
   Session.ID,
@@ -309,7 +314,16 @@ export const makeSessionGroup = <
     .add(
       HttpApiEndpoint.post("session.fork", "/api/session/:sessionID/fork", {
         params: { sessionID: Session.ID },
-        payload: Schema.Struct({ before: SessionMessage.ID.pipe(Schema.optional) }),
+        payload: Schema.Struct({
+          before: SessionMessage.ID.pipe(optional),
+          through: Schema.NullOr(SessionMessage.ID).pipe(optional),
+          appended: Schema.Struct({
+            question: Schema.String,
+            answer: Schema.String,
+            agent: Agent.ID,
+            model: Model.Ref,
+          }).pipe(optional),
+        }),
         success: Schema.Struct({ data: PublicSessionInfo }),
         error: [SessionNotFoundError, MessageNotFoundError, InvalidRequestError],
       })
@@ -319,7 +333,7 @@ export const makeSessionGroup = <
             identifier: "session.fork",
             summary: "Fork session",
             description:
-              "Create a child session by copying projected history before a message. Omit before to copy the full history.",
+              "Copy projected history before a message, through a snapshot message, or append a side exchange as normal turns. Omit boundaries for full history; through: null copies no parent messages. before and through are mutually exclusive.",
           }),
         ),
     )
@@ -724,7 +738,7 @@ export const makeSessionGroup = <
         params: { sessionID: Session.ID },
         payload: Schema.Struct({ prompt: Schema.String }),
         success: Schema.Struct({
-          data: Schema.Struct({ text: Schema.String }),
+          data: Schema.Struct({ text: Schema.String, agent: Agent.ID, model: Model.Ref }),
         }).annotate({ identifier: "SessionGenerateResponse" }),
         error: [SessionNotFoundError, ServiceUnavailableError],
       })
@@ -745,7 +759,7 @@ export const makeSessionGroup = <
           follow: BooleanFromString.pipe(Schema.optional),
         },
         success: HttpApiSchema.StreamSse({
-          data: Schema.Union([SessionEvent.Durable, EventLog.Synced]).annotate({ identifier: "SessionLogItem" }),
+          data: SessionLogItem,
         }),
         error: SessionNotFoundError,
       }).annotateMerge(

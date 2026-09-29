@@ -89,6 +89,7 @@ await Effect.runPromise(
       write(
         emitPromise(promiseContract, {
           mutableOutputs: true,
+          typeAliases: { SessionEventDurable: "SessionEventDurableLog" },
         }),
         fileURLToPath(new URL("../src/promise/generated", import.meta.url)),
       ),
@@ -97,6 +98,12 @@ await Effect.runPromise(
           module: "../../contract",
           api: "ClientApi",
           shapeModule: "../api/api.js",
+          streamOutputDecoders: {
+            "session.log": {
+              schema: "SessionLogItem",
+              import: 'import { SessionLogItem } from "@supercode/protocol/groups/session"',
+            },
+          },
         }),
         fileURLToPath(new URL("../src/effect/generated", import.meta.url)),
       ),
@@ -107,6 +114,10 @@ await Effect.runPromise(
             "event.subscribe": {
               name: "SupercodeEvent",
               import: 'import type { SupercodeEvent } from "@supercode/protocol/groups/event"',
+            },
+            "session.log": {
+              name: "SessionEvent.DurableLogEvent | EventLog.Synced",
+              import: 'import type { SessionEvent } from "@supercode/schema/session-event"\nimport type { EventLog } from "@supercode/schema/event-log"',
             },
           },
         }),

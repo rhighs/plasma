@@ -605,6 +605,103 @@ describe("Session.create", () => {
     }),
   )
 
+  it.effect("forks a captured /btw exchange after the selected history, not later parent messages", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const agent = Agent.ID.make("build")
+      const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") })
+      const parent = yield* session.create({ location, agent, model })
+      yield* session.prompt({ sessionID: parent.id, text: "At the start", resume: false })
+      yield* SessionInbox.promote(db, bus, parent.id, "steer")
+      const through = (yield* session.context(parent.id)).at(-1)!.id
+      yield* session.prompt({ sessionID: parent.id, text: "Arrived during generation", resume: false })
+      yield* SessionInbox.promote(db, bus, parent.id, "steer")
+      const forked = yield* session.fork({ sessionID: parent.id, through, appended: { question: "Why?", answer: "Because.", agent, model } })
+      expect(forked).toMatchObject({ agent, model, fork: { sessionID: parent.id, boundary: { type: "through", messageID: through } } })
+      expect(yield* session.context(forked.id)).toMatchObject([
+        { type: "user", text: "At the start" },
+        { type: "user", text: "Why?" },
+        { type: "assistant", agent, model, content: [{ type: "text", text: "Because." }] },
+      ])
+      expect((yield* session.context(parent.id)).map((message) => message.type)).toEqual(["user", "user"])
+      yield* session.prompt({ sessionID: forked.id, text: "Follow up", resume: false })
+      yield* SessionInbox.promote(db, bus, forked.id, "steer")
+      expect((yield* session.context(forked.id)).at(-1)).toMatchObject({ type: "user", text: "Follow up" })
+      expect(Array.from(yield* Stream.runCollect(logEvents(session, forked.id))).map((event): number | undefined => event.durable?.seq)).toEqual([0, 5, 6])
+    }),
+  )
+
+  it.effect("replays an empty-parent /btw fork as normal turns with stable identities", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const agent = Agent.ID.make("build")
+      const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") })
+      const parent = yield* session.create({ location, agent, model })
+      const forked = yield* session.fork({ sessionID: parent.id, through: null, appended: { question: "What?", answer: "This.", agent, model } })
+      const original = yield* session.context(forked.id)
+      expect(original).toMatchObject([{ type: "user", text: "What?" }, { type: "assistant", content: [{ type: "text", text: "This." }] }])
+      expect(yield* session.context(parent.id)).toEqual([])
+      expect(forked.fork?.boundary).toEqual({ type: "empty" })
+      const recorded = yield* db.select().from(EventTable).where(eq(EventTable.aggregate_id, forked.id)).get().pipe(Effect.orDie)
+      if (!recorded) return yield* Effect.die(new Error("Fork event not found"))
+      yield* bus.remove(forked.id)
+      yield* db.delete(SessionTable).where(eq(SessionTable.id, forked.id)).run().pipe(Effect.orDie)
+      yield* bus.replay({ id: recorded.id, created: recorded.created, aggregateID: recorded.aggregate_id, seq: recorded.seq, type: recorded.type, data: recorded.data })
+      expect(yield* session.context(forked.id)).toEqual(original)
+    }),
+  )
+
+  it.effect("rejects both fork boundaries even when through explicitly clears the transcript", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const parent = yield* session.create({ location })
+      const before = SessionMessage.ID.create()
+
+      expect(yield* Effect.flip(session.fork({ sessionID: parent.id, before, through: null }))).toMatchObject({
+        _tag: "Session.ForkBoundaryConflictError",
+      })
+      expect(yield* Effect.flip(session.fork({ sessionID: parent.id, before, through: before }))).toMatchObject({
+        _tag: "Session.ForkBoundaryConflictError",
+      })
+      expect((yield* session.list({ parentID: null })).data).toHaveLength(1)
+    }),
+  )
+
+  it.effect("replays a stored v2 fork with its original boundary contract", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const parent = yield* session.create({ location })
+      yield* session.prompt({ sessionID: parent.id, text: "Before", resume: false })
+      yield* SessionInbox.promote(db, bus, parent.id, "steer")
+      const boundary = (yield* session.context(parent.id))[0].id
+      const forkID = Session.ID.create()
+      const event = yield* bus.publish(SessionEvent.ForkedV2, {
+        sessionID: forkID,
+        parentID: parent.id,
+        boundary: { type: "through", messageID: boundary },
+      })
+      expect(yield* session.context(forkID)).toMatchObject([{ type: "user", text: "Before" }])
+
+      yield* bus.remove(forkID)
+      yield* db.delete(SessionTable).where(eq(SessionTable.id, forkID)).run().pipe(Effect.orDie)
+      yield* bus.replay({
+        id: event.id,
+        created: event.created,
+        aggregateID: event.durable.aggregateID,
+        seq: event.durable.seq,
+        type: "session.forked.2",
+        data: event.data,
+      })
+      expect(yield* session.context(forkID)).toMatchObject([{ type: "user", text: "Before" }])
+    }),
+  )
+
   it.effect("keeps a fork untitled when its parent is untitled", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service

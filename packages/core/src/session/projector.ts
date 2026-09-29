@@ -106,7 +106,7 @@ const publishSessionUsage = Effect.fn("SessionProjector.publishUsage")(function*
 
 const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
   db: DatabaseService,
-  event: typeof SessionEvent.Forked.Type,
+  event: typeof SessionEvent.Forked.Type | typeof SessionEvent.ForkedV2.Type,
 ) {
   const parent = yield* db
     .select()
@@ -115,34 +115,38 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     .get()
     .pipe(Effect.orDie)
   if (!parent) return yield* Effect.die(new Error(`Fork parent session not found: ${event.data.parentID}`))
-  const boundary = yield* db
-    .select({ seq: SessionMessageTable.seq })
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, event.data.parentID),
-        eq(SessionMessageTable.id, event.data.boundary.messageID),
-      ),
-    )
-    .get()
-    .pipe(Effect.orDie)
-  if (!boundary)
+  const boundary = event.data.boundary.type === "empty"
+    ? undefined
+    : yield* db
+        .select({ seq: SessionMessageTable.seq })
+        .from(SessionMessageTable)
+        .where(
+          and(
+            eq(SessionMessageTable.session_id, event.data.parentID),
+            eq(SessionMessageTable.id, event.data.boundary.messageID),
+          ),
+        )
+        .get()
+        .pipe(Effect.orDie)
+  if (!boundary && event.data.boundary.type !== "empty")
     return yield* Effect.die(new Error(`Fork boundary message not found: ${event.data.boundary.messageID}`))
-  const copied = yield* db
-    .select({ seq: SessionMessageTable.seq })
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, event.data.parentID),
-        event.data.boundary.type === "before"
-          ? lt(SessionMessageTable.seq, boundary.seq)
-          : lte(SessionMessageTable.seq, boundary.seq),
-      ),
-    )
-    .orderBy(desc(SessionMessageTable.seq))
-    .limit(1)
-    .get()
-    .pipe(Effect.orDie)
+  const copied = !boundary
+    ? undefined
+    : yield* db
+        .select({ seq: SessionMessageTable.seq })
+        .from(SessionMessageTable)
+        .where(
+          and(
+            eq(SessionMessageTable.session_id, event.data.parentID),
+            event.data.boundary.type === "before"
+              ? lt(SessionMessageTable.seq, boundary.seq)
+              : lte(SessionMessageTable.seq, boundary.seq),
+          ),
+        )
+        .orderBy(desc(SessionMessageTable.seq))
+        .limit(1)
+        .get()
+        .pipe(Effect.orDie)
   const copiedSeq = copied?.seq
 
   const stored = yield* db
@@ -158,8 +162,8 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       directory: parent.directory,
       path: parent.path,
       title: forkTitle(parent.title ?? undefined),
-      agent: parent.agent,
-      model: parent.model,
+      agent: ("agent" in event.data ? event.data.agent : undefined) ?? parent.agent,
+      model: ("model" in event.data ? event.data.model : undefined) ?? parent.model,
       metadata: parent.metadata,
       permission: parent.permission,
       version: parent.version,
@@ -221,7 +225,45 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
 
     cursor = rows.at(-1)!.seq
   }
-  if (copiedSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, copiedSeq)
+  if ("appended" in event.data && event.data.appended) {
+    const appended = event.data.appended
+    const seq = (copiedSeq ?? event.durable.seq) + 1
+    const time = DateTime.makeUnsafe(event.created)
+    const messages: SessionMessage.Info[] = [
+      {
+        id: SessionMessage.ID.make(`${SessionMessage.ID.fromEvent(event.id)}_question`),
+        type: "user",
+        text: appended.question,
+        time: { created: time },
+      },
+      {
+        id: SessionMessage.ID.make(`${SessionMessage.ID.fromEvent(event.id)}_answer`),
+        type: "assistant",
+        agent: appended.agent,
+        model: appended.model,
+        content: [{ type: "text", text: appended.answer }],
+        finish: "stop",
+        time: { created: time, completed: time },
+      },
+    ]
+    yield* db
+      .insert(SessionMessageTable)
+      .values(messages.map((message, index) => {
+        const encoded = encodeMessage(message)
+        const { id, type, ...data } = encoded
+        return {
+          id: SessionMessage.ID.make(id),
+          session_id: event.data.sessionID,
+          type,
+          seq: seq + index,
+          time_created: event.created,
+          data,
+        }
+      }))
+      .run()
+      .pipe(Effect.orDie)
+    yield* Bus.reserveSequence(db, event.data.sessionID, seq + 1)
+  } else if (copiedSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, copiedSeq)
   if (event.data.instructions)
     yield* InstructionState.initialize(db, event.data.sessionID, event.durable.seq, event.data.instructions)
 })
@@ -609,6 +651,7 @@ const layer = Layer.effectDiscard(
     })
     yield* bus.project(SessionEvent.MessageContentUpdated, (event) => run(db, event))
     yield* bus.project(SessionEvent.UsageRecorded, (event) => applyUsage(db, event.data.sessionID, event.data))
+    yield* bus.project(SessionEvent.ForkedV2, (event) => projectFork(db, event))
     yield* bus.project(SessionEvent.Forked, (event) => projectFork(db, event))
     yield* bus.project(SessionEvent.InboxDelivered, (event) =>
       Effect.gen(function* () {

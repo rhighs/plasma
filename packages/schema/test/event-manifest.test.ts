@@ -123,6 +123,7 @@ describe("public event manifest", () => {
         "session.message.content.updated.1",
         "session.usage.recorded.1",
         "session.forked.2",
+        "session.forked.3",
         "session.inbox.delivered.1",
         "session.inbox.enqueued.1",
         "session.inbox.cancelled.1",
@@ -161,9 +162,14 @@ describe("public event manifest", () => {
     )
     expect(SessionEvent.DurableDefinitions).toEqual([
       ...SessionEvent.Definitions.filter((definition) => definition.durability === "durable"),
+      SessionEvent.ForkedV2,
       SessionEvent.UsageRecorded,
       SessionEvent.MessageContentUpdated,
     ])
+    expect(EventManifest.Durable.get("session.forked.2")).toBe(SessionEvent.ForkedV2)
+    expect(EventManifest.Durable.get("session.forked.3")).toBe(SessionEvent.Forked)
+    expect(EventManifest.Latest.get("session.forked")).toBe(SessionEvent.Forked)
+    expect(SessionEvent.Definitions).not.toContain(SessionEvent.ForkedV2)
     expect(SessionEvent.UsageRecorded.durability).toBe("durable")
     expect(EventManifest.Durable.get("session.usage.recorded.1")).toBe(SessionEvent.UsageRecorded)
     expect(SessionEvent.Definitions).not.toContain(SessionEvent.UsageRecorded)
@@ -177,6 +183,32 @@ describe("public event manifest", () => {
     expect(EventManifest.Durable.has("session.compaction.delta.1")).toBe(false)
     expect(EventManifest.ServerDefinitions).toContain(SessionEvent.UsageUpdated)
     expect(EventManifest.Definitions.every((definition) => definition.durability !== undefined)).toBe(true)
+  })
+
+  test("keeps historical fork versions intact when encoding the session log", () => {
+    const base = {
+      id: "evt_fork_test",
+      type: "session.forked",
+      created: 12,
+      data: {
+        sessionID: "ses_child",
+        parentID: "ses_parent",
+        boundary: { type: "through", messageID: "msg_first" },
+      },
+    }
+    for (const version of [2, 3]) {
+      const event = { ...base, durable: { aggregateID: "ses_child", seq: 0, version } }
+      const decoded = Schema.decodeUnknownSync(SessionEvent.DurableLog)(event)
+      const encoded = Schema.encodeUnknownSync(SessionEvent.DurableLog)(decoded)
+      expect(encoded).toMatchObject({ durable: { version } })
+    }
+    expect(() =>
+      Schema.decodeUnknownSync(SessionEvent.ForkedV2)({
+        ...base,
+        durable: { aggregateID: "ses_child", seq: 0, version: 2 },
+        data: { ...base.data, boundary: { type: "empty" } },
+      }),
+    ).toThrow()
   })
 
   test("uses the current Session skill event as durable version 1", () => {

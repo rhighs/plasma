@@ -62,6 +62,6 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
     })
     const response = yield* llm.generate(prepared.request, prepared.options)
     yield* Effect.logInfo("session generation usage diagnostic", { usage: response.usage })
-    return response.text
+    return { text: response.text, agent: selection.agent.id, model: model.ref }
   }).pipe(instances.provide(input.session))
 })
