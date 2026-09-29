@@ -38,18 +38,20 @@ export const entries = [
     tab: "agent",
     group: "Goal",
     label: "Auto-continue",
-    description: "Queue bounded 'keep working toward the goal' prompts after each run while a goal is active.",
+    description:
+      "Keep the session going while a goal is active: after each run a bounded 'keep working toward the goal' prompt starts the next turn. Off hands the pacing back to you.",
     kind: "toggle",
     path: ["goal", "auto_continue"],
     merge: "leaf",
-    default: false,
+    default: true,
     keywords: ["goal", "continue", "loop"],
   }),
   serverSetting({
     tab: "agent",
     group: "Goal",
     label: "Auto-complete",
-    description: "Mark the goal completed once every acceptance criterion has evidence that it is met.",
+    description:
+      "Close the goal once every acceptance criterion has evidence that it is met. Off stops the loop there and leaves completion to you.",
     kind: "toggle",
     path: ["goal", "auto_complete"],
     merge: "leaf",

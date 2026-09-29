@@ -313,7 +313,7 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/exit` | `/quit`, `/q` | Exit | |
 | `/export` | | Export the transcript as Markdown or JSON (session) | |
 | `/fork` | | Fork the session from a message (session) | |
-| `/goal` | | Show or change the session goal (session). See below. | `set`, `accept`, `pause`, `resume`, `done`, `clear` |
+| `/goal` | | Show or change the session goal (session). See below. | `<condition>`, `set`, `status`, `accept`, `pause`, `resume`, `done`, `clear` |
 | `/help` | | Help sheet | |
 | `/init` | | Guided `AGENTS.md` setup (server command) | extra instructions (optional) |
 | `/mcps` | | MCP servers | |
@@ -357,17 +357,25 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 
 ### `/goal`
 
+Set a completion condition and the session keeps working toward it, starting a new turn after each one, until it is
+met, you stop it, or the continuation allowance runs out. While a goal is active the prompt footer shows `◎ goal: …`
+with how long it has been running; a goal with acceptance criteria stops continuing once every criterion has met
+evidence, and `goal.auto_complete` closes it automatically.
+
 | Form | What it does |
 |---|---|
-| `/goal` | Show the goal and its criteria |
-| `/goal set <text>` | Set the goal and start working toward it |
+| `/goal` | Show the goal, its criteria, evidence and running time; asks for a condition when none is set |
+| `/goal <condition>` (or `/goal set <condition>`) | Set the goal and start working toward it |
+| `/goal status` | Show the goal |
 | `/goal accept <criterion>` | Add an acceptance criterion |
 | `/goal pause` | Pause an active goal |
 | `/goal resume` | Resume the goal and continue working |
 | `/goal done` (or `complete`) | Mark the goal completed |
-| `/goal clear` | Remove the goal |
+| `/goal clear` (or `stop`, `off`, `reset`, `none`, `cancel`) | Remove the goal |
 
-Goals apply to the top-level session, not to a subagent's session.
+Goals apply to the top-level session, not to a subagent's session. Auto-continue is on by default
+(`goal.auto_continue: false` hands the pacing back to you) and skips a turn while background subagents, teammates or
+workflows are still running.
 
 ## Unbound by default (bind in settings › Keys)
 

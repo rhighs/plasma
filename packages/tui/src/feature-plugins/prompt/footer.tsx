@@ -2,6 +2,9 @@ import { Plugin } from "@supercode/plugin/tui"
 import { createMemo, Match, Show, Switch } from "solid-js"
 import { SessionGoal } from "@supercode/schema/session-goal"
 import { Locale } from "../../util/locale"
+import { goalRun } from "../../util/goal"
+import { clock } from "../../component/progress/format"
+import { useNow } from "../../component/progress/pulse"
 import { useTerminalDimensions } from "@opentui/solid"
 
 export function PromptFooter(props: {
@@ -12,16 +15,28 @@ export function PromptFooter(props: {
 }) {
   const dimensions = useTerminalDimensions()
   const theme = () => props.context.theme
-  const goal = createMemo(() => {
+  const info = createMemo(() => {
     if (!props.sessionID || !props.showDetails) return
     const session = props.context.data.session.get(props.sessionID)
     if (!session || session.parentID) return
-    const info = SessionGoal.fromMetadata(session.metadata)
-    if (!info) return
-    const suffix = info.status === "active" ? "" : ` (${info.status})`
-    const room = Math.floor(dimensions().width * 0.4) - `goal: ${suffix}`.length
+    return SessionGoal.fromMetadata(session.metadata)
+  })
+  const now = useNow(() => info()?.status === "active")
+  const goal = createMemo(() => {
+    const value = info()
+    if (!value) return
+    const active = value.status === "active"
+    const run = goalRun(props.context.data.session.message.list(props.sessionID!))
+    // Active goals read like Claude Code's indicator: a marker, the condition, and how long it has been running.
+    const marker = active ? "◎ " : ""
+    const suffix = active
+      ? run.startedAt === undefined
+        ? ""
+        : ` · ${clock(now() - run.startedAt)}`
+      : ` (${value.status})`
+    const room = Math.floor(dimensions().width * 0.4) - `goal: ${suffix}`.length - marker.length
     if (room < 6) return
-    return `goal: ${Locale.truncateWidth(info.text, room)}${suffix}`
+    return `${marker}goal: ${Locale.truncateWidth(value.text, room)}${suffix}`
   })
 
   return (

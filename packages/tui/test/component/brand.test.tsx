@@ -99,7 +99,8 @@ for (const width of [80, 120]) {
       const frame = app.captureCharFrame()
       for (const text of [
         "/workflow ultra <task>",
-        "/goal set <criteria>",
+        "/goal <condition>",
+        "/goal status · accept · pause · resume · done · clear",
         "/tasks",
         "@file",
         "/btw",

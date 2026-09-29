@@ -6,11 +6,11 @@ import { optional } from "../schema.js"
 export const Info = Schema.Struct({
   auto_continue: Schema.Boolean.pipe(optional).annotate({
     description:
-      "Queue a bounded number of automatic 'keep working toward the goal' prompts after each run while a goal is active. Defaults to false; workflows are the intended way to drive multi-step work.",
+      "Keep the session going while a goal is active: after each successful run, a bounded 'keep working toward the goal' prompt starts the next turn. Defaults to true; set false to drive the work yourself. Skips a turn while background work is still running, and stops when the agent claims completion, when every acceptance criterion has met evidence, or when the allowance is spent.",
   }),
   auto_complete: Schema.Boolean.pipe(optional).annotate({
     description:
-      "Mark the goal completed once every acceptance criterion has evidence that it is met. Defaults to false: only you complete a goal.",
+      "Mark the goal completed automatically once every acceptance criterion has evidence that it is met. Defaults to false: the loop stops there and you complete it with /goal done.",
   }),
 }).annotate({ identifier: "Config.Goal" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}

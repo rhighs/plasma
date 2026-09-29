@@ -41,8 +41,8 @@ export function helpSections(key: (id: string) => string | undefined): HelpSecti
     {
       title: "goals",
       rows: [
-        ["/goal set <criteria>", "keep working until the criteria hold"],
-        ["/goal accept · pause · resume · done · clear", ""],
+        ["/goal <condition>", "keep working until it holds; no argument opens the goal"],
+        ["/goal status · accept · pause · resume · done · clear", "check, add criteria, stop, resume, complete, remove"],
       ],
     },
     {

@@ -38,5 +38,6 @@ The theme row on the Appearance tab opens a picker with live preview. `darkened`
 
 ## Defaults worth knowing
 
+- A session goal keeps the session working toward it: after each run a bounded continue prompt starts the next turn (`goal.auto_continue`, on by default; set it to `false` to drive the work yourself). Set one with `/goal <condition>`.
 - The right sidebar is hidden by default (`"session": { "sidebar": "hide" }`). Toggle it with `<leader>b` or set Sidebar to `auto` to show it whenever the window is wide enough.
 - Supercode is always autonomous, so there is no permission prompt setting. An old `session.permissions` key in `cli.json` is ignored.

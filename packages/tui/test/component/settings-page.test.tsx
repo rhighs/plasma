@@ -262,8 +262,9 @@ test("AE1: a global model overridden by the project shows the global value and t
 test("a server write sends a patch and shows the new global value", async () => {
   await using app = await setup({ tabs: TABS, focus: "goal.auto_continue", global: {} })
   app.mockInput.pressEnter()
-  await app.until(() => app.line("Auto-continue").includes("on") && !app.line("Auto-continue").includes("saving"))
-  expect(app.patches).toEqual([{ goal: { auto_continue: true } }])
+  await app.until(() => app.line("Auto-continue").includes("off") && !app.line("Auto-continue").includes("saving"))
+  // Auto-continue is on by default, so the first write turns it off.
+  expect(app.patches).toEqual([{ goal: { auto_continue: false } }])
 })
 
 test("a failing server write shows the error on the row and restores the value", async () => {
@@ -276,7 +277,7 @@ test("a failing server write shows the error on the row and restores the value",
   })
   app.mockInput.pressEnter()
   await app.until(() => app.line("Auto-continue").includes("rejected by schema"))
-  expect(app.line("Auto-continue")).toContain("off")
+  expect(app.line("Auto-continue")).toContain("on")
 })
 
 test("a global config invalid error shows a banner and TUI rows stay editable", async () => {

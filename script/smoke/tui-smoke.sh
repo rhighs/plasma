@@ -37,7 +37,6 @@ cat >"$root/supercode.json" <<EOF
     }
   },
   "model": "mock/mock-model",
-  "goal": { "auto_continue": true },
   "permissions": [{ "action": "shell", "resource": "touch *", "effect": "ask" }]
 }
 EOF
@@ -233,8 +232,10 @@ wait_for "smoke-ok: ratelimit please" 15
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "/goal runs, continues once, completes"
-type_prompt "/goal set write a haiku"
+step "/goal opens a prompt, continues by default and completes"
+type_prompt "/goal"
+wait_for "session goal" 15
+type_prompt "write a haiku"
 wait_for "goal: write a haiku" 30
 wait_for "goal-seen: working" 30
 wait_for "GOAL COMPLETE" 30
@@ -349,8 +350,7 @@ screen | grep -q "you are here" || { echo "FAIL: roster lost after returning" >&
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "db vacuum refuses while the TUI is open"
-if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
+step "db vacuum refuses while the TUI is open"if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
   echo "FAIL: db vacuum did not refuse a database in use" >&2
   cat "$root/vacuum.log" >&2
   exit 1

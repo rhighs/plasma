@@ -36,6 +36,7 @@ import { ProjectTable } from "@supercode/core/project/sql"
 import { Form } from "@supercode/core/form"
 import { AbsolutePath } from "@supercode/core/schema"
 import { Session } from "@supercode/core/session"
+import { Task } from "@supercode/core/task"
 import { Snapshot } from "@supercode/core/snapshot"
 import { SessionEvent } from "@supercode/core/session/event"
 import { SessionCompaction } from "@supercode/core/session/compaction"
@@ -417,7 +418,7 @@ const layer = Layer.unwrap(
             buffer: 3_000,
             keep: new ConfigCompaction.Keep({ tokens: 1_000 }),
           }),
-          goal: { auto_continue: true },
+          goal: { auto_complete: true },
         }),
       }),
     ])
@@ -507,6 +508,7 @@ const layer = Layer.unwrap(
         ReferenceInstructions.node,
         Config.node,
         Snapshot.node,
+        Task.node,
         SessionCompaction.node,
         LayerNodePlatform.llmClient,
         SessionRunnerLLM.node,
@@ -6904,5 +6906,59 @@ describe("session goal", () => {
     expect(yield* status(s)).toBe("paused")
     expect(yield* s.inbox).toEqual([])
     expect(yield* continuations(s)).toBe(GoalPlugin.MAX_CONTINUATIONS)
+  })
+
+  scenario("carries the remaining criteria into the next turn and closes the goal once they all have evidence", function* (s) {
+    yield* GoalPlugin.Plugin.effect(host())
+    const steps = yield* signals(s, SessionEvent.Step.Ended)
+    const metadata = yield* signals(s, SessionEvent.MetadataUpdated)
+    const found = { status: "met" as const, evidence: "checked", time: 1 }
+    const goal = (evidence?: Record<string, typeof found>) => ({
+      goal: {
+        text: "Ship the parser",
+        status: "active" as const,
+        acceptance: ["tests pass", "docs updated"],
+        ...(evidence ? { evidence } : {}),
+      },
+    })
+
+    yield* s.session.setMetadata({ sessionID, metadata: goal({ "tests pass": found }) })
+    yield* Queue.take(metadata)
+    yield* s.llm.push(TestLLM.text("Working", "goal-partial"), TestLLM.text("More", "goal-partial-more"))
+    yield* s.runPrompt("Start")
+    yield* Queue.take(steps)
+
+    // Goals continue by default (no goal.auto_continue set here); the unmet criterion is the reason it keeps going.
+    yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+    yield* Queue.take(steps)
+    yield* s.session.wait(sessionID)
+    const continuation = userTexts(s.requests[1]!).find((text) =>
+      text.includes("Continue working toward the session goal"),
+    )
+    expect(continuation).toContain("docs updated")
+    expect(continuation).not.toContain("tests pass")
+    expect(yield* status(s)).toBe("active")
+
+    // Every criterion has evidence, so the loop stops and goal.auto_complete closes the goal.
+    yield* s.session.setMetadata({ sessionID, metadata: goal({ "tests pass": found, "docs updated": found }) })
+    yield* Queue.take(metadata)
+    yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+    yield* Queue.take(metadata)
+    expect(yield* status(s)).toBe("completed")
+    expect(yield* continuations(s)).toBe(1)
+  })
+
+  scenario("skips a continuation while the session still has unfinished tasks", function* (s) {
+    yield* GoalPlugin.Plugin.effect(host())
+    const tasks = yield* Task.Service
+    yield* s.session.setMetadata({ sessionID, metadata: goal("active") })
+    yield* tasks.create({ title: "background work", parentID: sessionID, running: true })
+    yield* s.llm.push(TestLLM.text("Working", "goal-busy"))
+    yield* s.runPrompt("Start")
+
+    yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+    yield* s.session.wait(sessionID)
+    expect(yield* continuations(s)).toBe(0)
+    expect(yield* status(s)).toBe("active")
   })
 })

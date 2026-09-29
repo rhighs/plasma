@@ -5,24 +5,26 @@ import { Global } from "@supercode/util/global"
 import { createEventStream, createFetch, directory, json } from "./fixture/tui-client"
 import { tmpdir } from "./fixture/fixture"
 
-test("/goal set stores the goal in session metadata and asks the agent to start", async () => {
-  await using state = await tmpdir()
+const session = (metadata: unknown) => ({
+  id: "ses_goal",
+  title: "Goal fixture",
+  projectID: "project",
+  location: { directory },
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 0, updated: 0 },
+  metadata,
+})
+
+async function fixture(metadata: unknown = { theme: "dark" }) {
+  const state = await tmpdir()
   const setup = await createTestRenderer({ width: 100, height: 30, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
-  const session = {
-    id: "ses_goal",
-    title: "Goal fixture",
-    projectID: "project",
-    location: { directory },
-    cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    time: { created: 0, updated: 0 },
-    metadata: { theme: "dark" },
-  }
+  const info = session(metadata)
   const requests: { method: string; path: string; body: unknown }[] = []
   const started = Promise.withResolvers<void>()
   const calls = createFetch(async (url, request) => {
-    if (request.method !== "GET" && url.pathname.startsWith(`/api/session/${session.id}`)) {
+    if (request.method !== "GET" && url.pathname.startsWith(`/api/session/${info.id}`)) {
       requests.push({ method: request.method, path: url.pathname, body: await request.clone().json() })
       if (url.pathname.endsWith("/synthetic")) {
         started.resolve()
@@ -30,11 +32,11 @@ test("/goal set stores the goal in session metadata and asks the agent to start"
       }
       return new Response(null, { status: 204 })
     }
-    if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-    if (url.pathname === `/api/session/${session.id}/message`)
+    if (url.pathname === `/api/session/${info.id}`) return json({ data: info })
+    if (url.pathname === `/api/session/${info.id}/message`)
       return json({ data: [{ id: "user-0", type: "user", text: "Hello", time: { created: 0 } }], cursor: {} })
-    if (url.pathname === `/api/session/${session.id}/inbox`) return json({ data: [] })
-    if (url.pathname === `/api/session/${session.id}/permission`) return json({ data: [] })
+    if (url.pathname === `/api/session/${info.id}/inbox`) return json({ data: [] })
+    if (url.pathname === `/api/session/${info.id}/permission`) return json({ data: [] })
     return undefined
   }, createEventStream())
   const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
@@ -48,31 +50,75 @@ test("/goal set stores the goal in session metadata and asks the agent to start"
         update: async () => ({}),
       },
       packages: { prepare: async () => ({ directory: "" }) },
-      args: { sessionID: session.id },
+      args: { sessionID: info.id },
       terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
       log: () => {},
     }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
   )
-  try {
-    await setup.waitForFrame((frame) => frame.includes("Hello"))
-    await setup.mockInput.typeText("/goal set Ship the parser")
-    setup.mockInput.pressEnter()
-    await started.promise
-    expect(requests).toEqual([
-      {
-        method: "PATCH",
-        path: `/api/session/${session.id}`,
-        body: { metadata: { theme: "dark", goal: { text: "Ship the parser", status: "active" } } },
-      },
-      {
-        method: "POST",
-        path: `/api/session/${session.id}/synthetic`,
-        body: expect.objectContaining({ description: "Goal set: Ship the parser", metadata: { goal: "start" } }),
-      },
-    ])
-  } finally {
-    setup.renderer.destroy()
-    await task
-    await server.stop()
+  await setup.waitForFrame((frame) => frame.includes("Hello"))
+  return {
+    setup,
+    requests,
+    started,
+    async [Symbol.asyncDispose]() {
+      setup.renderer.destroy()
+      await task
+      await server.stop()
+      await state[Symbol.asyncDispose]()
+    },
   }
+}
+
+const set = (text: string) => [
+  {
+    method: "PATCH",
+    path: "/api/session/ses_goal",
+    body: { metadata: { theme: "dark", goal: { text, status: "active" } } },
+  },
+  {
+    method: "POST",
+    path: "/api/session/ses_goal/synthetic",
+    body: expect.objectContaining({ description: `Goal set: ${text}`, metadata: { goal: "start" } }),
+  },
+]
+
+test("/goal <condition> stores the goal in session metadata and asks the agent to start", async () => {
+  await using app = await fixture()
+  app.setup.mockInput.typeText("/goal Ship the parser")
+  app.setup.mockInput.pressEnter()
+  await app.started.promise
+  expect(app.requests).toEqual(set("Ship the parser"))
+})
+
+test("/goal without a goal asks for the condition and sets it on submit", async () => {
+  await using app = await fixture()
+  // The trailing space keeps the command popup from staying open, the way the completion inserts one.
+  app.setup.mockInput.typeText("/goal ")
+  app.setup.mockInput.pressEnter()
+  await app.setup.waitForFrame((frame) => frame.includes("session goal") && frame.includes("work toward"))
+  app.setup.mockInput.typeText("Ship the parser")
+  app.setup.mockInput.pressEnter()
+  await app.started.promise
+  expect(app.requests).toEqual(set("Ship the parser"))
+})
+
+test("/goal with a goal shows its state, criteria and actions", async () => {
+  await using app = await fixture({
+    theme: "dark",
+    goal: {
+      text: "Ship the parser",
+      status: "active",
+      acceptance: ["tests pass"],
+      evidence: { "tests pass": { status: "met", evidence: "bun test green", time: 1 } },
+    },
+  })
+  app.setup.mockInput.typeText("/goal ")
+  app.setup.mockInput.pressEnter()
+  await app.setup.waitForFrame((frame) => frame.includes("Ship the parser") && frame.includes("Change the condition"))
+  const frame = app.setup.captureCharFrame()
+  expect(frame).toContain("✓ tests pass — bun test green")
+  expect(frame).toContain("Every criterion has met evidence")
+  expect(frame).toContain("Pause")
+  expect(frame).toContain("Clear")
+  expect(app.requests).toEqual([])
 })

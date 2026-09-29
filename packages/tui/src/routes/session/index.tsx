@@ -63,6 +63,7 @@ import { openEditor } from "../../editor"
 import { DialogSheet, useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
+import { DialogPrompt } from "../../ui/dialog-prompt"
 import { DialogImagePreview } from "../../component/dialog-image-preview"
 import { DialogMessage } from "./dialog-message"
 import { DialogFork } from "./dialog-fork"
@@ -1035,6 +1036,23 @@ export function Session(props: {
     },
   ]
 
+  // `/goal` without a goal asks for the condition instead of dead-ending on a usage message.
+  const promptGoal = (sessionID: string, current?: SessionGoal.Info) =>
+    dialog.replace(() => (
+      <DialogPrompt
+        title={current ? "Change the session goal" : "Session goal"}
+        placeholder="What should this session work toward? Add a finish line for a completion check."
+        value={current?.text}
+        onConfirm={(value) => {
+          const text = value.trim()
+          if (!text) return
+          dialog.clear()
+          runGoal(`set ${text}`)
+        }}
+        onCancel={() => dialog.clear()}
+      />
+    ))
+
   const runGoal = (input?: string) => {
     const info = session()
     if (!info) return
@@ -1045,9 +1063,8 @@ export function Session(props: {
     const current = SessionGoal.fromMetadata(info.metadata)
     const change = goalChange(input, current)
     if (change.type === "show") {
-      if (current) return DialogSessionGoal.show(dialog, info.id, runGoal)
-      toast.show({ message: "No goal is set. Use /goal set <text>.", variant: "info", duration: 4000 })
-      return
+      if (current) return DialogSessionGoal.show(dialog, info.id, runGoal, () => promptGoal(info.id, current))
+      return promptGoal(info.id)
     }
     if (change.type === "error") {
       toast.show({ message: change.message, variant: "error", duration: 4000 })

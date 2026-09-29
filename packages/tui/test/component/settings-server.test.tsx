@@ -227,10 +227,11 @@ test("max_parallel rejects 0 inline without calling the server", async () => {
 test("agent rows write goal, compaction and subagent leaves", async () => {
   await using app = await setup({ focus: "goal.auto_continue" })
   expect(app.captureCharFrame()).toContain("[Agent]")
+  // Auto-continue is on by default, so flipping it turns it off.
   app.mockInput.pressEnter()
   await app.until(() => app.patches.length === 1)
-  expect(app.patches[0]).toEqual({ goal: { auto_continue: true } })
-  await app.until(() => app.line("Auto-continue").includes("on") && !app.line("Auto-continue").includes("saving"))
+  expect(app.patches[0]).toEqual({ goal: { auto_continue: false } })
+  await app.until(() => app.line("Auto-continue").includes("off") && !app.line("Auto-continue").includes("saving"))
   await app.reopen("experimental.subagent_depth")
   app.mockInput.pressArrow("right")
   await app.until(() => app.patches.length === 2)
