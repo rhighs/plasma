@@ -11,7 +11,7 @@ test("variant picker can explicitly reset an agent variant", async () => {
   })
   expect(setup.local.model.variant.current()).toBe("high")
   setup.dialog.replace(() => <DialogVariant />)
-  await setup.waitForFrame((frame) => frame.includes("Select variant") && frame.includes("Default"))
+  await setup.waitForFrame((frame) => frame.includes("select variant") && frame.includes("Default"))
   // The dialog paints before its deferred filter focus is ready for typing.
   if (!(setup.renderer.currentFocusedRenderable instanceof InputRenderable))
     await once(setup.renderer, CliRenderEvents.FOCUSED_RENDERABLE)

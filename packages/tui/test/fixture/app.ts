@@ -5,6 +5,7 @@ import { Global } from "@supercode/util/global"
 import type { TuiInput } from "../../src/app"
 import type { Config } from "../../src/config"
 import { createEventStream, createFetch, type FetchHandler } from "./tui-client"
+import { takeDraft } from "../../src/component/prompt/draft-stash"
 
 export async function createAppFixture(
   input: {
@@ -16,6 +17,8 @@ export async function createAppFixture(
     fetch?: FetchHandler
   } = {},
 ) {
+  // A real TUI process has one app; independent app fixtures must not inherit its module-level home draft.
+  takeDraft(undefined)
   const { run } = await import("../../src/app")
   const setup = await createTestRenderer({
     width: input.width ?? 100,

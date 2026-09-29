@@ -99,14 +99,14 @@ async function render(width: number) {
     }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
   )
   try {
-    const frame = await setup.waitForFrame((frame) => frame.includes("esc interrupt") && frame.includes("Looks fine."))
+    const frame = await setup.waitForFrame((frame) => frame.includes("ctrl+c interrupt") && frame.includes("Looks fine."))
     console.log(`--- session @${width}\n${frame}`)
     expect(frame).toContain('• Read a.ts, b.ts · Searched "retry" · 14 hits')
     expect(frame).toContain("• Edited src/x.ts (+6 -1)")
     expect(frame).toContain("• Ran bun test · exit 0")
     expect(frame).toContain("× Ran bun run lint · exit 1")
     expect(frame).toContain("◆ editing src/auth.ts")
-    expect(frame).toContain("◆ editing src/auth.ts · ↓3.1k · esc interrupt")
+    expect(frame).toContain("◆ editing src/auth.ts · ↓3.1k · ctrl+c interrupt")
     expect(frame).toContain("Plan · fixture/fixture")
     expect(frame).not.toContain("Build ·")
     expect(frame).not.toContain("--- a/")

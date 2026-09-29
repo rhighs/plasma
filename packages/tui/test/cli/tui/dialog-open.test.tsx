@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
 import { once } from "node:events"
-import { CliRenderEvents, TextAttributes } from "@opentui/core"
+import { CliRenderEvents } from "@opentui/core"
 import path from "path"
 import { testRender } from "@opentui/solid"
 import { createSignal, onMount } from "solid-js"
@@ -17,7 +17,7 @@ import { TuiAppProvider } from "../../../src/context/runtime"
 import { SessionTabsProvider } from "../../../src/context/session-tabs"
 import { StorageProvider, useStorage } from "../../../src/context/storage"
 import { ThemeProvider } from "../../../src/context/theme"
-import { DialogProvider, useDialog } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { createApi, createEventStream, createFetch, json, type FetchHandler } from "../../fixture/tui-client"
 import { emptyThemeSource } from "../../fixture/fixture"
@@ -124,7 +124,7 @@ test("shows the current project and opens its root", async () => {
   )
 
   try {
-    const frame = await fixture.app.waitForFrame((value) => value.includes("Supercode") && value.includes("●"))
+    const frame = await fixture.app.waitForFrame((value) => value.includes("Supercode") && value.includes("current"))
     expect(frame).toContain(root)
 
     fixture.app.mockInput.pressEnter()
@@ -183,7 +183,7 @@ test("shows only canonical projects while retaining sessions from other director
 
   try {
     const frame = await fixture.app.waitForFrame(
-      (value) => value.includes("Standalone session") && value.includes("feature-branch") && value.includes("Projects"),
+      (value) => value.includes("Standalone session") && value.includes("feature-branch") && value.includes("projects"),
     )
     expect(frame).toContain("standalone-notes")
     expect(frame).toContain("Supercode · feature-branch")
@@ -233,7 +233,7 @@ test("keeps nested Git session directories out of projects and in their session 
 
   try {
     const frame = await fixture.app.waitForFrame(
-      (value) => value.includes("Improve dashboard") && value.includes("Projects"),
+      (value) => value.includes("Improve dashboard") && value.includes("projects"),
     )
     expect(frame).toContain("Supercode · dashboard")
     expect(frame).not.toContain("browse directories")
@@ -292,8 +292,8 @@ test("loads Git worktrees only when drilling into the canonical project", async 
       (frame) => frame.includes("other-branch") && frame.includes("ctrl+n"),
     )
     expect(requests).toBe(1)
-    expect(worktrees).toContain("Worktrees")
-    expect(worktrees).toContain("●")
+    expect(worktrees).toContain("worktrees")
+    expect(worktrees).toContain("current")
     expect(worktrees.indexOf("Supercode")).toBeLessThan(worktrees.indexOf("current-branch"))
     expect(worktrees.indexOf("current-branch")).toBeLessThan(worktrees.indexOf("other-branch"))
 
@@ -382,7 +382,7 @@ test("does not show the previous project's worktrees while loading another proje
     await fixture.app.mockInput.typeText("Beta")
     fixture.app.mockInput.pressArrow("right")
     const loading = await fixture.app.waitForFrame(
-      (frame) => frame.includes("Beta / Worktrees") && frame.includes("Loading worktrees"),
+      (frame) => frame.includes("beta / worktrees") && frame.includes("Loading worktrees"),
     )
     expect(loading).not.toContain("alpha-checkout")
     pending.resolve(json([{ directory: "/tmp/supercode/beta-checkout", strategy: "git" }]))
@@ -441,7 +441,7 @@ test.each(["", "search-ui"])("creates a worktree named '%s' by project and opens
     expect(worktrees).not.toContain("Actions")
     expect(worktrees).not.toContain("+ New worktree")
     await fixture.app.mockInput.typeText("unmatched-search")
-    const filtered = await fixture.app.waitForFrame((frame) => frame.includes("unmatched-search"))
+    const filtered = await fixture.app.waitForFrame((frame) => frame.includes("No matching worktrees"))
     expect(filtered).toContain("ctrl+n")
     expect(filtered).toContain("No matching worktrees")
     fixture.app.mockInput.pressKey("n", { ctrl: true })
@@ -457,9 +457,9 @@ test.each(["", "search-ui"])("creates a worktree named '%s' by project and opens
     expect(fixture.app.captureCharFrame()).toContain("Worktree name (optional)")
     fixture.app.mockInput.pressEscape()
     const restored = await fixture.app.waitForFrame(
-      (frame) => frame.includes("unmatched-search") && frame.includes("ctrl+n"),
+      (frame) => frame.includes("No matching worktrees") && frame.includes("ctrl+n"),
     )
-    expect(restored).toContain("unmatched-search")
+    expect(restored).toContain("No matching worktrees")
     expect(payload).toBeUndefined()
     fixture.app.mockInput.pressKey("n", { ctrl: true })
     await fixture.app.waitForFrame((frame) => frame.includes("Worktree name (optional)"))
@@ -554,15 +554,16 @@ test.each([false, true])("keeps a filtered selection visible after refresh with 
       ])
     return undefined
   })
+  let selectedBackground = ""
   const selectedTitle = () =>
     fixture.app
       .captureSpans()
-      .lines.flatMap((line) => line.spans)
-      .filter((span) => span.attributes & TextAttributes.BOLD)
-      .map((span) => span.text)
-      .join("")
+      .lines.find((line) => line.spans.some((span) => span.bg.toInts().join(",") === selectedBackground && span.text.includes("shared")))
+      ?.spans.map((span) => span.text)
+      .join("") ?? ""
   try {
     await fixture.app.waitForFrame((frame) => frame.includes("Second shared project") && frame.includes("Refreshing"))
+    selectedBackground = fixture.app.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("First shared project"))!.bg.toInts().join(",")
     await fixture.app.mockInput.typeText("shared")
     await fixture.app.waitForFrame(() => selectedTitle().includes("First shared project"))
     fixture.app.mockInput.pressArrow("down")
@@ -579,7 +580,7 @@ test.each([false, true])("keeps a filtered selection visible after refresh with 
         cursor: {},
       }),
     )
-    await fixture.app.waitForFrame((frame) => frame.includes("Open") && !frame.includes("Refreshing"))
+    await fixture.app.waitForFrame((frame) => frame.includes("open") && !frame.includes("Refreshing"))
     // Selection reveal runs on FRAME; the following paint must show the selected row.
     const frame = once(fixture.app.renderer, CliRenderEvents.FRAME)
     fixture.app.renderer.requestRender()
@@ -901,7 +902,8 @@ async function renderOpen(
                           <SessionTabsProvider>
                             <ThemeProvider source={emptyThemeSource}>
                               <DialogProvider>
-                                <Probe />
+                                 <Probe />
+                                 <DialogSheet />
                               </DialogProvider>
                             </ThemeProvider>
                           </SessionTabsProvider>

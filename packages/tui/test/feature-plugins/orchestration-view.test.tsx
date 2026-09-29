@@ -7,6 +7,7 @@ import { resolveThemeDocument } from "@supercode/theme/tui"
 import { setRuns, setSteps, setTasks } from "../../src/context/orchestration"
 import { Progress, WorkflowPage } from "../../src/feature-plugins/orchestration/view"
 import { builtinTheme } from "../../src/theme"
+import { createSignal } from "solid-js"
 import { markSelected } from "../fixture/selection"
 
 const NOW = 1_000_800
@@ -18,10 +19,15 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
   const layers: (() => Layer)[] = []
   const calls: string[] = []
   const nav: unknown[] = []
+  const [family, setFamily] = createSignal(["ses_v", "ses_e3", "ses_team", "ses_wait", "ses_done"])
+  const [running, setRunning] = createSignal(["ses_v", "ses_e3", "ses_team"])
   const ctx = {
     theme,
     data: {
       session: {
+        family: () => family(),
+        status: (id: string) => running().includes(id) ? "running" : "idle",
+        get: (id: string) => ({ id, agent: id === "ses_team" ? "teammate" : "explore", title: id === "ses_team" ? "Review the API" : "Explore: question 3" }),
         message: { list: (id: string) => messages[id] ?? [], sync: async () => {} },
       },
     },
@@ -48,7 +54,7 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
       if (cmd) return void cmd.run()
     }
   }
-  return { ctx, press, calls, nav }
+  return { ctx, press, calls, nav, setFamily, setRunning }
 }
 
 const run: WorkflowRun = {
@@ -179,11 +185,11 @@ afterEach(() => {
   Date.now = realNow
 })
 
-test("inline progress shows the compact pipeline and the agent tree", async () => {
+test("inline progress shows the pipeline and only running child sessions at 44/80/120 columns", async () => {
   Date.now = () => NOW
   seed()
   const { ctx } = context(messages)
-  for (const width of [80, 120]) {
+  for (const width of [44, 80, 120]) {
     const app = await testRender(() => <Progress context={ctx} sessionID="ses_v" animate={false} />, {
       width,
       height: 8,
@@ -192,34 +198,77 @@ test("inline progress shows the compact pipeline and the agent tree", async () =
       await app.renderOnce()
       const frame = app.captureCharFrame()
       console.log(`--- progress @${width}\n${frame}`)
-      expect(frame).toContain("ultra · ✓ plan ─▶ ◆ explore ×4 3/4 1m ─▶ ○ implement +3")
-      expect(frame).toMatch(/◆ explore\s+reading src\/db\.ts\s+1m · 2\.1k/)
-      expect(frame).toMatch(/✓ explore\s+Explore: question 0\s+40s/)
-      expect(frame).not.toContain("planner")
+      expect(frame).toContain("Agents")
+      expect(frame).toContain("◆ explore: Explore")
+      expect(frame).not.toContain("ses_wait")
+      expect(frame).not.toContain("ses_done")
+      expect(frame).not.toContain("○ 4 idle")
+      if (width === 44) expect(frame).toContain("+1")
+      else expect(frame).toContain("teammate: Review the API")
+      if (width > 44) expect(frame).toContain("ultra · ✓ plan ─▶ ◆ explore ×4")
     } finally {
       app.renderer.destroy()
     }
   }
 })
 
-test("the agent tree collapses more than three idle agents", async () => {
+test("focused running agent selection survives other children disappearing, then blurs on empty", async () => {
   Date.now = () => NOW
-  setRuns("ses_idle", [])
-  setTasks("ses_idle", [
-    task("a", "running", { agent: "lead", parentID: "ses_idle", title: "coordinating" }),
-    ...["w1", "w2", "w3", "w4"].map((id) => task(id, "pending", { parentID: "ses_idle", agent: "worker" })),
-  ])
-  const { ctx } = context()
-  const app = await testRender(() => <Progress context={ctx} sessionID="ses_idle" animate={false} />, {
-    width: 80,
+  setRuns("ses_v", [])
+  const { ctx, press, nav, setRunning, setFamily } = context()
+  const [focused, setFocused] = createSignal(false)
+  const app = await testRender(() => <Progress context={ctx} sessionID="ses_v" animate={false} focused={focused()} onBlur={() => setFocused(false)} />, {
+    width: 44,
     height: 6,
   })
   try {
     await app.renderOnce()
-    const frame = app.captureCharFrame()
-    expect(frame).toMatch(/◆ lead\s+coordinating/)
-    expect(frame).toContain("○ 4 idle")
-    expect(frame).not.toContain("worker")
+    press("right")
+    expect(nav).toEqual([])
+    setFocused(true)
+    press("right")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("▸ teammate:")
+    setRunning(["ses_team"])
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("▸ teammate:")
+    press("return")
+    expect(nav).toEqual([{ type: "session", sessionID: "ses_team" }])
+    setFocused(true)
+    setRunning(["ses_e3"])
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("▸ explore:")
+    press("return")
+    expect(nav).toEqual([
+      { type: "session", sessionID: "ses_team" },
+      { type: "session", sessionID: "ses_e3" },
+    ])
+    setFamily(["ses_v", "ses_done"])
+    await app.renderOnce()
+    expect(focused()).toBe(false)
+    expect(app.captureCharFrame()).not.toContain("Agents")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("agent row uses its rendered pane width and scrolls selection into view", async () => {
+  setRuns("ses_v", [])
+  const { ctx, press } = context()
+  const [focused, setFocused] = createSignal(true)
+  const app = await testRender(() => <box width={44}><Progress context={ctx} sessionID="ses_v" animate={false} focused={focused()} onBlur={() => setFocused(false)} /></box>, {
+    width: 120,
+    height: 6,
+  })
+  try {
+    await app.renderOnce()
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("+1")
+    expect(app.captureCharFrame()).not.toContain("teammate: Review")
+    press("right")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("▸ teammate:")
+    expect(app.captureCharFrame()).not.toContain("explore: Explore")
   } finally {
     app.renderer.destroy()
   }

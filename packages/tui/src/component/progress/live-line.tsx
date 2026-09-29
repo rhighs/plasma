@@ -41,7 +41,7 @@ export function InterruptStatus(props: {
 
   return (
     <text fg={props.armed ? armedColor() : props.text} wrapMode="none" flexShrink={0}>
-      esc{" "}
+       ctrl+c{" "}
       <span style={{ fg: props.armed ? armedColor() : props.subdued }}>
         {props.armed ? "interrupting" : "interrupt"}
       </span>

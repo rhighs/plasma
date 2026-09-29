@@ -1,12 +1,9 @@
-import { TextAttributes } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { DialogHints, useDialog } from "./dialog"
 import { sheetGutter } from "./layout"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createStore } from "solid-js/store"
-import { For } from "solid-js"
-import { Locale } from "../util/locale"
 
 export type DialogConfirmProps = {
   title: string
@@ -30,6 +27,18 @@ export function DialogConfirm(props: DialogConfirmProps) {
   Keymap.createLayer(() => ({
     mode: "modal",
     commands: [
+      {
+        bind: "y",
+        title: "Yes",
+        group: "Dialog",
+        run: () => { props.onConfirm?.(); dialog.clear() },
+      },
+      {
+        bind: "n",
+        title: "No",
+        group: "Dialog",
+        run: () => { props.onCancel?.(); dialog.clear() },
+      },
       {
         bind: "return",
         title: "Confirm dialog selection",
@@ -60,37 +69,17 @@ export function DialogConfirm(props: DialogConfirmProps) {
   }))
   const gutter = () => sheetGutter(dimensions().width)
   return (
-    <box paddingLeft={gutter()} paddingRight={gutter()}>
-      <text fg={theme.text.muted}>{props.title}</text>
-      <text fg={theme.text.base} wrapMode="word">
-        {props.message}
-      </text>
-      <box flexDirection="row" gap={3} paddingTop={1}>
-        <For each={["confirm", "cancel"] as const}>
-          {(key) => (
-            <text
-              fg={key === store.active ? theme.hue.accent[200] : theme.text.muted}
-              attributes={key === store.active ? TextAttributes.BOLD : undefined}
-              onMouseUp={() => {
-                if (key === "confirm") props.onConfirm?.()
-                if (key === "cancel") props.onCancel?.()
-                dialog.clear()
-              }}
-            >
-              {(key === store.active ? "› " : "  ") + Locale.titlecase(props.label?.[key] ?? key)}
-            </text>
-          )}
-        </For>
+    <box paddingLeft={gutter()} paddingRight={gutter()} paddingBottom={1}>
+      <text fg={theme.text.muted}>{props.title.toLowerCase()}</text>
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+      <box flexDirection="row" flexWrap="wrap" gap={2}>
+        <text fg={theme.text.base} wrapMode="word">{props.message}</text>
+        <text fg={theme.text.muted} onMouseUp={() => { props.onConfirm?.(); dialog.clear() }}>{`y ${props.label?.confirm?.toLowerCase() ?? "yes"}`}</text>
+        <text fg={theme.text.muted}>·</text>
+        <text fg={theme.text.muted} onMouseUp={() => { props.onCancel?.(); dialog.clear() }}>{`n ${props.label?.cancel?.toLowerCase() ?? "no"}`}</text>
       </box>
-      <box paddingTop={1}>
-        <DialogHints
-          hints={[
-            ["←→", "choose"],
-            ["enter", (props.label?.[store.active] ?? store.active).toLowerCase()],
-            ["esc", "cancel"],
-          ]}
-        />
-      </box>
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+      <DialogHints hints={[["enter", (props.label?.[store.active] ?? store.active).toLowerCase()], ["esc", "close"]]} />
     </box>
   )
 }

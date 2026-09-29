@@ -1,5 +1,5 @@
 import { Plugin } from "@supercode/plugin/tui"
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { createMemo, createSignal, Show } from "solid-js"
 import { Spinner } from "../../component/spinner"
@@ -11,6 +11,9 @@ import { usePlugin } from "../../plugin/context"
 import { useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
 import { getScrollAcceleration } from "../../util/scroll"
+import { useClient } from "../../context/client"
+import { useRoute } from "../../context/route"
+import { openFork } from "../../routes/session/dialog-fork"
 
 // session.generate exposes the session's tools but runs no tool loop, so a
 // tool call would surface as an empty answer.
@@ -43,6 +46,7 @@ export default Plugin.define({
       append: "app",
       render() {
         const toast = useToast()
+        const route = useRoute()
         // Dialogs render beside PluginProvider, so Answer cannot call usePlugin().
         const plugins = usePlugin()
         context.keymap.layer(() => ({
@@ -56,22 +60,28 @@ export default Plugin.define({
               palette: true,
               slash: { name: "btw", arguments: true },
               async run(input) {
-                const route = context.ui.router.current()
-                if (route.type !== "session") {
+                if (route.data.type !== "session") {
                   toast.show({ message: "Open a session first", variant: "warning" })
                   return
                 }
+                const sessionID = route.data.sessionID
                 const question =
                   input?.trim() || (await context.ui.dialog.prompt({ title: "/btw", placeholder: "Ask anything" }))
                 if (!question) return
+                const current = route.data
+                if (current.type !== "session" || current.sessionID !== sessionID) return
+                // Capture the transcript boundary before generation; the parent can advance while /btw runs.
+                const through = context.data.session.message.list(sessionID).at(-1)?.id ?? null
                 setPending((count) => count + 1)
                 await context.client.session
-                  .generate({ sessionID: route.sessionID, prompt: [instructions, question].join("\n\n") })
+                  .generate({ sessionID, prompt: [instructions, question].join("\n\n") })
                   .then((result) => {
+                    const current = route.data
+                    if (current.type !== "session" || current.sessionID !== sessionID) return
                     context.ui.dialog.show(() => (
-                      <Answer question={question} answer={result.text.trim()} markdown={plugins.markdown} />
+                      <Answer sessionID={sessionID} through={through} question={question} answer={result.text.trim()} agent={result.agent} model={result.model} markdown={plugins.markdown} />
                     ))
-                    context.ui.dialog.set({ size: "large", centered: true })
+                    context.ui.dialog.set({ size: "large" })
                   })
                   .catch((cause: unknown) => toast.error(cause))
                   .finally(() => setPending((count) => count - 1))
@@ -86,20 +96,28 @@ export default Plugin.define({
 })
 
 export function Answer(props: {
+  sessionID: string
+  through: string | null
   question: string
   answer: string
+  agent: string
+  model: { id: string; providerID: string; variant?: string }
   markdown: ReturnType<typeof usePlugin>["markdown"]
 }) {
   const dialog = useDialog()
   const toast = useToast()
+  const client = useClient()
+  const route = useRoute()
   const clipboard = useClipboard()
   const theme = useTheme().surface("dialog")
   const overlay = useTheme()
-  const syntax = useThemes().currentSyntax
+  const themes = useThemes()
+  const syntax = themes.currentSyntax
   const config = useConfig().data
   const dimensions = useTerminalDimensions()
-  const maxHeight = createMemo(() => Math.max(8, Math.floor(dimensions().height * 0.6)))
+  const maxHeight = createMemo(() => Math.max(3, Math.floor(dimensions().height * 0.6) - 7))
   const [copied, setCopied] = createSignal(false)
+  const [forking, setForking] = createSignal(false)
   let scroll: ScrollBoxRenderable | undefined
 
   const copy = () => {
@@ -108,10 +126,22 @@ export function Answer(props: {
       .then((result) => (result === "copied" ? setCopied(true) : toast.show(unconfirmedCopy)))
       .catch(toast.error)
   }
+  const fork = async () => {
+    if (forking()) return
+    setForking(true)
+    await client.api.session.fork({ sessionID: props.sessionID, through: props.through, appended: { question: props.question, answer: props.answer, agent: props.agent, model: props.model } })
+      .then((session) => openFork({ sessionID: session.id, route, dialog, toast }))
+      .catch(toast.error)
+      .finally(() => setForking(false))
+  }
 
   Keymap.createLayer(() => ({
     mode: "modal",
-    commands: [{ bind: "c", title: "Copy answer", group: "Dialog", run: copy }],
+    commands: [
+      { bind: "c", title: "Copy answer", group: "Dialog", run: copy },
+      { bind: "f", title: "Fork side answer", group: "Dialog", run: fork },
+      { id: "btw_fork", title: "Fork side answer", group: "Dialog", run: fork },
+    ],
   }))
 
   useKeyboard((event) => {
@@ -127,25 +157,24 @@ export function Answer(props: {
   return (
     <box gap={1} paddingBottom={1}>
       <box flexDirection="row" gap={2} paddingLeft={2} paddingRight={2}>
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base} flexShrink={0}>
+        <text fg={theme.text.muted} flexShrink={0}>
           /btw
         </text>
-        <text fg={theme.text.muted} wrapMode="word" flexGrow={1}>
-          {props.question}
-        </text>
+        <box flexGrow={1} />
         <text fg={theme.text.muted} flexShrink={0} onMouseUp={() => dialog.clear()}>
           esc
         </text>
       </box>
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>{"─".repeat(dimensions().width)}</text>
       <scrollbox
         ref={(element: ScrollBoxRenderable) => (scroll = element)}
         maxHeight={maxHeight()}
         contentOptions={{ minHeight: 0 }}
-        backgroundColor={overlay.background.raised.high}
         scrollbarOptions={{ visible: false }}
         scrollAcceleration={getScrollAcceleration(config)}
       >
         <box paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1}>
+          <text fg={theme.text.muted} wrapMode="word">{props.question}</text>
           <markdown
             syntaxStyle={syntax()}
             renderNode={props.markdown()}
@@ -154,7 +183,7 @@ export function Answer(props: {
             internalBlockMode="top-level"
             tableOptions={{ style: "grid", cellPaddingX: 1 }}
             fg={overlay.markdown.text}
-            bg={overlay.background.raised.high}
+            bg={themes.currentTokens().background.base}
           />
         </box>
       </scrollbox>
@@ -165,6 +194,7 @@ export function Answer(props: {
           </span>
           <span style={{ fg: theme.text.muted }}>{copied() ? "" : " copy"}</span>
         </text>
+        <text fg={theme.text.muted} onMouseUp={() => void fork()}>{forking() ? "forking…" : "f fork"}</text>
         <text fg={theme.text.muted}>j/k ↑/↓ scroll</text>
       </box>
     </box>

@@ -1,9 +1,9 @@
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
+import { type ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, For, onMount } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useDialog } from "./dialog"
+import { DialogHints, useDialog } from "./dialog"
 
 export type HelpSection = { title: string; rows: readonly (readonly [string, string])[] }
 
@@ -27,7 +27,7 @@ export function helpSections(key: (id: string) => string | undefined): HelpSecti
       title: "autonomy",
       rows: [
         ["enter", "send a task · the agent acts on its own"],
-        [key("session.interrupt") ?? "esc", "interrupt the running agent"],
+        [key("session.interrupt") ?? "ctrl+c", "interrupt the running agent"],
       ],
     },
     {
@@ -57,7 +57,8 @@ export function helpSections(key: (id: string) => string | undefined): HelpSecti
       rows: [
         ["@file", "attach a file"],
         ["@agent · @skill", "hand off to an agent or load a skill"],
-        ["/btw <question>", "a side question · the run keeps going"],
+        ["/btw <question>", "a side question · f forks the answer"],
+        ["?/<command>", "show help for one command without running it"],
       ],
     },
     {
@@ -90,9 +91,8 @@ export function DialogHelp() {
   const sections = createMemo(() => helpSections((id) => shortcuts.get(id)))
   const pad = createMemo(() => Math.max(...sections().flatMap((s) => s.rows.map(([k, d]) => (d ? k.length : 0)))) + 3)
   const lines = createMemo(() => sections().reduce((n, s) => n + s.rows.length + 2, -1))
-  const height = createMemo(() =>
-    Math.max(5, Math.min(lines(), dimensions().height - Math.floor(dimensions().height / 4) - 6)),
-  )
+  // Keep the title, intro, separators, footer and bottom padding inside Dialog's 60% cap.
+  const height = createMemo(() => Math.max(3, Math.min(lines(), Math.floor(dimensions().height * 0.6) - 6)))
   let scroll: ScrollBoxRenderable | undefined
 
   onMount(() => dialog.setSize("large"))
@@ -110,15 +110,9 @@ export function DialogHelp() {
   }))
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          help
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
+    <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
+      <text fg={theme.text.muted}>help</text>
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
       <text fg={theme.text.muted}>supercode acts on its own · you watch, steer and interrupt</text>
       <scrollbox
         ref={(val: ScrollBoxRenderable) => (scroll = val)}
@@ -129,8 +123,8 @@ export function DialogHelp() {
           <For each={sections()}>
             {(section) => (
               <box>
-                <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                  {section.title}
+                <text fg={theme.text.muted}>
+                  {section.title.toLowerCase()}
                 </text>
                 <For each={section.rows}>
                   {([k, desc]) => (
@@ -145,6 +139,28 @@ export function DialogHelp() {
           </For>
         </box>
       </scrollbox>
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+      <DialogHints hints={[["↑↓", "scroll"], ["esc", "close"]]} />
+    </box>
+  )
+}
+
+export function DialogCommandHelp(props: { name: string; title: string; description?: string; shortcut?: string; arguments?: boolean; aliases?: readonly string[] }) {
+  const dialog = useDialog()
+  const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
+  Keymap.createLayer(() => ({ mode: "modal", commands: [{ bind: "return", title: "Close command help", group: "Dialog", run: () => dialog.clear() }] }))
+  return (
+    <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
+      <text fg={theme.text.muted}>{`help · /${props.name}`}</text>
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+      <text fg={theme.text.base}>{props.title}</text>
+      <text fg={theme.text.muted} wrapMode="word">{props.description ?? props.title}</text>
+      <text fg={theme.text.muted}>{`/${props.name}${props.arguments ? " <arguments>" : ""}`}</text>
+      <For each={props.aliases ?? []}>{(alias) => <text fg={theme.text.muted}>{`alias · /${alias}`}</text>}</For>
+      {props.shortcut ? <text fg={theme.text.muted}>{`key · ${props.shortcut}`}</text> : null}
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+      <DialogHints hints={[["esc", "close"]]} />
     </box>
   )
 }

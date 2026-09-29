@@ -18,7 +18,7 @@ import { DataProvider } from "../../../src/context/data"
 import { LocationProvider } from "../../../src/context/location"
 import { RouteProvider } from "../../../src/context/route"
 import { PluginsDialog } from "../../../src/feature-plugins/system/plugins"
-import { DialogProvider } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { emptyThemeSource, tmpdir } from "../../fixture/fixture"
 import { createApi, createFetch, json } from "../../fixture/tui-client"
@@ -101,6 +101,7 @@ async function renderPlugins(
                     <ThemeProvider source={emptyThemeSource}>
                       <ToastProvider>
                         <DialogProvider>
+                          <DialogSheet />
                           <Content />
                         </DialogProvider>
                       </ToastProvider>

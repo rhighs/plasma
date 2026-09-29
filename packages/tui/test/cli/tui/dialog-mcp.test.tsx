@@ -10,7 +10,7 @@ import { Keymap } from "../../../src/context/keymap"
 import { LocationProvider, useLocation } from "../../../src/context/location"
 import { RouteProvider, useRoute } from "../../../src/context/route"
 import { ThemeProvider } from "../../../src/context/theme"
-import { DialogProvider, useDialog } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { createApi, createEventStream, createFetch, json } from "../../fixture/tui-client"
 import { emptyThemeSource } from "../../fixture/fixture"
@@ -74,9 +74,9 @@ test("groups MCP servers by scope and shows each operational state", async () =>
   try {
     await fixture.app.waitForFrame((frame) => frame.includes("Ready ✓"))
     const frame = fixture.app.captureCharFrame()
-    expect(frame.indexOf("Global")).toBeLessThan(frame.indexOf("context7"))
-    expect(frame.indexOf("context7")).toBeLessThan(frame.indexOf("Project"))
-    expect(frame.indexOf("Project")).toBeLessThan(frame.indexOf("linear"))
+    expect(frame.indexOf("global")).toBeLessThan(frame.indexOf("context7"))
+    expect(frame.indexOf("context7")).toBeLessThan(frame.indexOf("project"))
+    expect(frame.indexOf("project")).toBeLessThan(frame.indexOf("linear"))
     expect(frame).toContain("Restarting (attempt 2)")
     expect(frame).toContain("Failed !")
     expect(frame).toContain("Disabled ○")
@@ -227,6 +227,7 @@ async function renderMcp(options?: {
                       <ThemeProvider source={emptyThemeSource}>
                         <DialogProvider>
                           <Probe />
+                          <DialogSheet />
                         </DialogProvider>
                       </ThemeProvider>
                     </LocationProvider>

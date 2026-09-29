@@ -2,8 +2,7 @@ import { batch, createEffect, createMemo, createResource, createSignal, onCleanu
 import type { SupercodeEvent, SessionInfo } from "@supercode/client"
 import path from "path"
 import { useTerminalDimensions } from "@opentui/solid"
-import type { RGBA } from "@opentui/core"
-import { dialogWidth, useDialog } from "../ui/dialog"
+import { useDialog } from "../ui/dialog"
 import { DialogSelect, dialogSelectContentWidth, type DialogSelectRef } from "../ui/dialog-select"
 import { DialogPrompt } from "../ui/dialog-prompt"
 import { useRoute } from "../context/route"
@@ -111,7 +110,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
     if (projectsSelection) restore(projectsSelection)
   }
   function newWorktree() {
-    if (!projectID()) return
+    if (!projectID() || creation()) return
     setCreation(snapshot())
   }
   function cancelCreation() {
@@ -194,13 +193,8 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
         searchText: `${session.id} ${session.location.directory}`,
         value: { type: "session", sessionID: session.id } as OpenTarget,
         category: "Sessions",
-        footer: `${label ? `${Locale.truncate(label, 30)} · ` : ""}${timeAgo(session.time.updated)}`,
+        footer: `${running ? "running · " : ""}${tabs.has(session.id) ? "open · " : ""}${label ? `${Locale.truncate(label, 30)} · ` : ""}${timeAgo(session.time.updated)}`,
         onSelect: () => location.set(session.location),
-        gutter: running
-          ? (color: RGBA) => <Spinner color={color} />
-          : tabs.has(session.id)
-            ? () => <text fg={theme.hue.accent[200]}>▪</text>
-            : undefined,
       }
     })
 
@@ -217,12 +211,12 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
         const footer = abbreviateHome(item.directory, paths.home)
         const git = item.project?.vcs === "git"
         const width =
-          dialogSelectContentWidth(Math.min(dialogWidth("large"), dimensions().width - 2)) -
+          dialogSelectContentWidth(dimensions().width - 2) -
           stringWidth(title) -
           (git ? 2 : 0)
         return {
           title,
-          footer: `${truncateFilePath(footer, width)}${git ? " →" : ""}`,
+          footer: `${item.directory === current.directory || item.directory === location.current?.project.canonical ? "current · " : ""}${truncateFilePath(footer, width)}${git ? " →" : ""}`,
           searchText: `${footer} ${projectName(item.project) ?? ""}`,
           value: {
             type: "project",
@@ -230,11 +224,6 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
             ...(git ? { projectID: item.project!.id } : {}),
           } as OpenTarget,
           category: "Projects",
-          gutter:
-            item.directory === current.directory ||
-            item.directory === location.current?.project.canonical
-              ? () => <text fg={theme.text.formfield.selected}>●</text>
-              : undefined,
         }
       })
 
@@ -253,7 +242,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
     ]
     const width = Math.max(
       0,
-      dialogSelectContentWidth(Math.min(dialogWidth("large"), dimensions().width - 2)) -
+       dialogSelectContentWidth(dimensions().width - 2) -
         Math.max(
           ...directories.map((directory) =>
             stringWidth(
@@ -281,10 +270,8 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
         const footer = truncateFilePath(abbreviateHome(directory, paths.home), width)
         return {
           title,
-          footer: footer + " ".repeat(Math.max(0, width - stringWidth(footer))),
+           footer: `${directory === current.directory ? "current · " : ""}${footer}`,
           value: { type: "project", directory } as OpenTarget,
-          gutter:
-            directory === current.directory ? () => <text fg={theme.text.formfield.selected}>●</text> : undefined,
         }
       })
   })

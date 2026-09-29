@@ -7,7 +7,7 @@ import { Keymap } from "../../src/context/keymap"
 import { ThemeProvider, useTheme } from "../../src/context/theme"
 import { Logo } from "../../src/component/logo"
 import { DialogHelp, helpSections } from "../../src/ui/dialog-help"
-import { DialogProvider, useDialog } from "../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
 import { wordmark } from "../../src/logo"
 import { emptyThemeSource } from "../fixture/fixture"
@@ -22,7 +22,10 @@ const render = (fn: () => JSX.Element, width: number, height: number) =>
           <Keymap.Provider>
             <ThemeProvider source={emptyThemeSource}>
               <ToastProvider>
-                <DialogProvider>{fn()}</DialogProvider>
+                <DialogProvider>
+                  {fn()}
+                  <DialogSheet />
+                </DialogProvider>
               </ToastProvider>
             </ThemeProvider>
           </Keymap.Provider>
@@ -94,7 +97,6 @@ for (const width of [80, 120]) {
       dialog.replace(() => <DialogHelp />)
       await app.waitForFrame((frame) => frame.includes("autonomy") && frame.includes("/settings"))
       const frame = app.captureCharFrame()
-      console.log(`help ${width}x60\n${frame}`)
       for (const text of [
         "/workflow ultra <task>",
         "/goal set <criteria>",

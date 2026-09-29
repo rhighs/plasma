@@ -466,15 +466,9 @@ export function FormPrompt(props: { form: FormWithLocation }) {
     move()
   }
 
-  // Dismissing is the universal stop: the form leaves at once and the turn that asked is interrupted,
-  // including a parent that would otherwise continue after its subagent's question is cancelled.
+  // Escape dismisses the form without sending a separate session interruption.
   function cancel() {
-    void Promise.all([
-      data.session.form.cancel({ sessionID: props.form.sessionID, formID: props.form.id }, props.form.location),
-      props.form.sessionID === "global"
-        ? undefined
-        : client.api.session.interrupt({ sessionID: data.session.root(props.form.sessionID), resume: false }),
-    ]).catch(toast.error)
+    void data.session.form.cancel({ sessionID: props.form.sessionID, formID: props.form.id }, props.form.location).catch(toast.error)
   }
 
   function showError(error: unknown) {

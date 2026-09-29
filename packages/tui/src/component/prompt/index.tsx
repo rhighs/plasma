@@ -42,6 +42,7 @@ import { Locale } from "../../util/locale"
 import { errorMessage } from "../../util/error"
 import { useDialog } from "../../ui/dialog"
 import { DialogIntegration } from "../dialog-integration"
+import { DialogCommandHelp } from "../../ui/dialog-help"
 import { useConnected } from "../use-connected"
 import { useToast } from "../../ui/toast"
 import { createFadeIn } from "../../util/signal"
@@ -173,6 +174,7 @@ export function Prompt(props: PromptProps) {
   const data = useData()
   const directoryRecents = useDirectoryRecents()
   const keymapCommands = Keymap.useCommands()
+  const shortcuts = Keymap.useShortcuts()
   const currentLocation = useLocation()
   const config = useConfig().data
   const dialog = useDialog()
@@ -496,13 +498,7 @@ export function Prompt(props: PromptProps) {
         palette: undefined,
         enabled: status() === "running",
         run: () => {
-          if (auto()?.visible) return
-          // TODO: this should be its own command
-          if (store.mode === "shell") {
-            setStore("mode", "normal")
-            return
-          }
-          if (!props.sessionID) return
+           if (!props.sessionID) return
           // One press interrupts; repeated presses resend the idempotent request.
           setStore("interrupt", store.interrupt + 1)
           client.api.session
@@ -646,6 +642,12 @@ export function Prompt(props: PromptProps) {
       "session.background",
       "session.move",
     ],
+  }))
+
+  Keymap.createLayer(() => ({
+    mode: "autocomplete",
+    enabled: !disabled() && status() === "running",
+    bindings: ["session.interrupt"],
   }))
 
   const ref: PromptRef = {
@@ -933,7 +935,7 @@ export function Prompt(props: PromptProps) {
   Keymap.createLayer(() => {
     return {
       target: inputTarget,
-      enabled: inputTarget() !== undefined && !disabled() && store.prompt.text !== "",
+       enabled: inputTarget() !== undefined && !disabled() && store.prompt.text !== "" && status() !== "running",
       bindings: ["prompt.clear"],
     }
   })
@@ -976,7 +978,7 @@ export function Prompt(props: PromptProps) {
           bind: "ctrl+c",
           title: "Exit shell mode",
           group: "Prompt",
-          enabled: () => store.prompt.text === "",
+           enabled: () => store.prompt.text === "" && status() !== "running",
           run: () => setStore("mode", "normal"),
         },
       ],
@@ -1100,6 +1102,23 @@ export function Prompt(props: PromptProps) {
     if (move.creating()) return false
     if (auto()?.visible) return false
     const trimmed = store.prompt.text.trim()
+    const help = store.mode === "normal" ? /^\?\/([^\s]+)\s*$/.exec(trimmed) : null
+    if (help) {
+      const name = help[1]!
+      const command = keymapCommands().find((item) => item.slash?.name === name || item.slash?.aliases?.includes(name))
+      const configured = (data.location.command.list(currentLocation.ref) ?? []).find((item) => item.name === name)
+      clearPrompt()
+      if (command) {
+        dialog.replace(() => <DialogCommandHelp name={command.slash!.name} title={command.title ?? name} description={command.description} aliases={command.slash?.aliases} arguments={command.slash?.arguments} shortcut={command.id ? shortcuts.get(command.id) : undefined} />)
+        return true
+      }
+      if (configured) {
+        dialog.replace(() => <DialogCommandHelp name={name} title={configured.description ?? name} description={configured.description} arguments />)
+        return true
+      }
+      toast.show({ message: `Unknown command: /${name}`, variant: "warning" })
+      return true
+    }
     if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue"))
       return delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
@@ -1515,6 +1534,7 @@ export function Prompt(props: PromptProps) {
     agentName: string | undefined
     agentColor: RGBA | undefined
     modelLabel: string
+    providerLabel: string
     variant: string | undefined
   }>(
     (previous) => {
@@ -1534,6 +1554,7 @@ export function Prompt(props: PromptProps) {
         agentName: agent && agent.id !== fallback?.id ? Locale.titlecase(agent.id) : undefined,
         agentColor: agent ? theme.hue.accent[500] : undefined,
         modelLabel: local.model.parsed().model,
+        providerLabel: local.model.parsed().provider,
         variant: local.model.variant.current(),
       }
     },
@@ -1542,6 +1563,7 @@ export function Prompt(props: PromptProps) {
       agentName: undefined,
       agentColor: undefined,
       modelLabel: local.model.parsed().model,
+      providerLabel: local.model.parsed().provider,
       variant: undefined,
     },
   )
@@ -1673,6 +1695,7 @@ export function Prompt(props: PromptProps) {
     return promptStatus({
       width: locationWidth() - 1,
       model: shellMode ? undefined : promptDisplay().modelLabel,
+      provider: shellMode ? undefined : promptDisplay().providerLabel,
       variant: shellMode ? undefined : promptDisplay().variant,
       ctx: ctxUsage(),
       usage: usage(),
@@ -1966,7 +1989,7 @@ export function Prompt(props: PromptProps) {
                                 fg={tone(span.tone)}
                                 wrapMode="none"
                                 flexShrink={0}
-                                onMouseUp={() => keymap.dispatch("session.child.first")}
+                                onMouseUp={() => keymap.dispatch("agents.focus")}
                               >
                                 {span.text}
                               </text>

@@ -8,7 +8,7 @@ import { useConfig } from "../../config"
 import { unconfirmedCopy, useClipboard } from "../../context/clipboard"
 import { Keymap } from "../../context/keymap"
 import { useTheme, useThemes } from "../../context/theme"
-import { dialogWidth, useDialog } from "../../ui/dialog"
+import { useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
 import { Locale } from "../../util/locale"
 import { getScrollAcceleration } from "../../util/scroll"
@@ -39,7 +39,6 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
   }
 
   dialog.setSize("xlarge")
-  dialog.setCentered(true)
 
   const code = createMemo(() => executeCode(props.part.state.input))
   const text = createMemo(() => outputText(props.part.state))
@@ -58,7 +57,7 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
   // Code and JSON never wrap, so the content height is known up front. Sizing
   // synchronously lets the dialog open complete instead of growing over frames.
   const height = createMemo(() => {
-    const width = Math.max(20, Math.min(dialogWidth(dialog.size), dimensions().width - 2) - 4)
+     const width = Math.max(20, dimensions().width - 6)
     const body = highlighted()
     const outputRows = body ? lineCount(body.json) + wrappedRows(body.rest, width) : wrappedRows(text(), width) || 1
     return Math.min(maxHeight(), (lineCount(code()) || 1) + outputRows + 3)

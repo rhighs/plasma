@@ -10,6 +10,7 @@ import { useLocation } from "../context/location"
 import { FormPrompt } from "./session/form"
 import { Slot } from "../plugin/render"
 import { useTerminalDimensions } from "@opentui/solid"
+import { DialogSheet, useDialog } from "../ui/dialog"
 
 let once = false
 const placeholder = {
@@ -26,6 +27,7 @@ export function Home() {
   const data = useData()
   const location = useLocation()
   const dimensions = useTerminalDimensions()
+  const dialog = useDialog()
   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
   const currentLocation = () => route.location ?? data.location.default()
   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
@@ -80,7 +82,8 @@ export function Home() {
       >
         <box flexGrow={1} minHeight={0} />
         <box width="100%" zIndex={1000} flexShrink={0} position="relative">
-          <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
+          <DialogSheet />
+          <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} visible={dialog.stack.length === 0} />
         </box>
       </box>
       <box width="100%" flexShrink={0}>

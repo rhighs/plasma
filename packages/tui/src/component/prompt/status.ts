@@ -6,6 +6,7 @@ export type PromptStatusSpan = { text: string; tone: PromptStatusTone; id?: stri
 export type PromptStatusInput = {
   width: number
   model?: string
+  provider?: string
   variant?: string
   ctx?: { tokens: number; percent?: number; window?: number }
   usage?: { input: number; output: number; cache?: number }
@@ -72,6 +73,7 @@ function build(input: PromptStatusInput, level: Level) {
     segs.push([
       { text: input.model, tone: "base" },
       ...(input.variant ? [{ text: ` ${input.variant}`, tone: "accent2" as const }] : []),
+      ...(input.provider ? [{ text: ` · ${input.provider}`, tone: "muted" as const }] : []),
     ])
   if (input.ctx) segs.push(ctx(input.ctx, level.bar))
   if (input.usage && level.usage)

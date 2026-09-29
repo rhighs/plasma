@@ -9,7 +9,7 @@ import { ConfigProvider, Info, resolve, type Interface } from "../../src/config"
 import { Keymap } from "../../src/context/keymap"
 import { ThemeProvider, useThemes, type ThemeSource } from "../../src/context/theme"
 import { DialogThemeList } from "../../src/component/dialog-theme-list"
-import { DialogProvider, useDialog } from "../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { supercodeV1 } from "../fixture/themes"
@@ -64,6 +64,7 @@ async function mount(root: string, json: unknown, opts: { source?: ThemeSource; 
               <ToastProvider>
                 <DialogProvider>
                   <Probe />
+                  <DialogSheet />
                 </DialogProvider>
               </ToastProvider>
             </ThemeProvider>
@@ -75,7 +76,7 @@ async function mount(root: string, json: unknown, opts: { source?: ThemeSource; 
   )
   app.renderer.start()
   await app.waitFor(() => themes?.ready === true)
-  if (opts.dialog) await app.waitForFrame((frame) => frame.includes("Themes"))
+  if (opts.dialog) await app.waitForFrame((frame) => frame.includes("themes"))
   const current = () => {
     if (!themes) throw new Error("Theme provider is not mounted")
     return themes

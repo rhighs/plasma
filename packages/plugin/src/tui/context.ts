@@ -337,7 +337,6 @@ export type DialogSize = "medium" | "large" | "xlarge"
 
 export interface DialogOptions {
   readonly size?: DialogSize
-  readonly centered?: boolean
 }
 
 export interface DialogAlertOptions {

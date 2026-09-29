@@ -18,6 +18,14 @@ const text = (width: number, input: Partial<typeof base> = {}) =>
   promptStatusText(promptStatus({ ...base, ...input, width }))
 
 describe("promptStatus", () => {
+  test("shows the provider next to the model", () => {
+    expect(promptStatus({ width: 80, model: "Opus 4.1", variant: "high", provider: "Anthropic" }).slice(0, 3)).toEqual([
+      { text: "Opus 4.1", tone: "base" },
+      { text: " high", tone: "accent2" },
+      { text: " · Anthropic", tone: "muted" },
+    ])
+  })
+
   test("hides a zero side of the diff", () => {
     expect(text(200, { diff: { additions: 450, deletions: 0 } })).toContain("main +450 │")
     expect(text(200, { diff: { additions: 0, deletions: 3 } })).toContain("main -3 │")

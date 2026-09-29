@@ -4,7 +4,7 @@ import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
-import { onMount, type JSX } from "solid-js"
+import { createSignal, onMount, type JSX } from "solid-js"
 import { sheetHeight } from "../../src/ui/layout"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
@@ -21,7 +21,7 @@ const models = [
   })),
 ]
 
-async function mount(root: string, width: number, height: number, view: "select" | "confirm" | "prompt") {
+async function mount(root: string, width: number, height: number, view: "select" | "confirm" | "prompt" | "help", size?: "xlarge") {
   const state = path.join(root, "state")
   await mkdir(state, { recursive: true })
   const cfg = createTuiResolvedConfig()
@@ -29,10 +29,11 @@ async function mount(root: string, width: number, height: number, view: "select"
     { ConfigProvider },
     { ThemeProvider },
     { Keymap },
-    { DialogProvider, useDialog },
+    { DialogProvider, DialogSheet, useDialog },
     { DialogSelect },
     { DialogConfirm },
     { DialogPrompt },
+    { DialogHelp },
     { ToastProvider },
   ] = await Promise.all([
     import("../../src/config"),
@@ -42,6 +43,7 @@ async function mount(root: string, width: number, height: number, view: "select"
     import("../../src/ui/dialog-select"),
     import("../../src/ui/dialog-confirm"),
     import("../../src/ui/dialog-prompt"),
+    import("../../src/ui/dialog-help"),
     import("../../src/ui/toast"),
   ])
 
@@ -51,9 +53,10 @@ async function mount(root: string, width: number, height: number, view: "select"
       select: () => <DialogSelect title="Select model" options={models} current="gpt5" />,
       confirm: () => <DialogConfirm title="Delete session" message="This cannot be undone." />,
       prompt: () => <DialogPrompt title="Rename session" placeholder="name" />,
+      help: () => <DialogHelp />,
     }
-    onMount(() => dialog.replace(views[view]))
-    return <text>transcript line</text>
+    onMount(() => dialog.replace(views[view], undefined, { size }))
+    return <box height="100%"><box flexGrow={1}><text>transcript line</text></box><DialogSheet /></box>
   }
 
   const app = await testRender(
@@ -75,14 +78,14 @@ async function mount(root: string, width: number, height: number, view: "select"
     { width, height, kittyKeyboard: true },
   )
   app.renderer.start()
-  const title = { select: "Select model", confirm: "Delete session", prompt: "Rename session" }[view]
+  const title = { select: "select model", confirm: "delete session", prompt: "rename session", help: "help" }[view]
   await app.waitForFrame((frame) => frame.includes(title))
   return app
 }
 
 function sheet(frame: string) {
   const lines = frame.split("\n")
-  const top = lines.findIndex((line) => line.startsWith("──"))
+   const top = lines.findIndex((line) => line.trimStart().startsWith("──"))
   return { lines, top }
 }
 
@@ -105,18 +108,82 @@ test.each([
     const { lines, top } = sheet(frame)
     expect(lines[0]).toContain("transcript line")
     expect(top).toBeGreaterThanOrEqual(height - sheetHeight(height))
-    expect(lines[top]!.trimEnd()).toBe("─".repeat(width))
-    expect(lines[top + 1]!.startsWith("  Select model")).toBe(true)
+     expect(lines[top]!.trim()).toBe("─".repeat(width))
+     expect(lines[top - 2]!.startsWith("  select model")).toBe(true)
+     expect(frame).toContain("◆")
     expect(frame).not.toContain("┃")
     const selected = lines.find((line) => line.includes("gpt-5"))!
-    expect(selected.startsWith("  ✓ gpt-5")).toBe(true)
+     expect(selected.startsWith("  gpt-5")).toBe(true)
     expect(frame).not.toContain("▎")
-    expect(lines.find((line) => line.includes("claude-opus-4-5"))!.startsWith("    claude-opus-4-5")).toBe(true)
+     expect(lines.find((line) => line.includes("claude-opus-4-5"))!.startsWith("  claude-opus-4-5")).toBe(true)
     const footer = lines.findLast((line) => line.trim().length > 0)!
     expect(footer).toContain("enter select")
     expect(footer).toContain(" · ")
     expect(footer).toContain("esc close")
     expect(lines.indexOf(footer)).toBeGreaterThanOrEqual(height - 2)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("xlarge select keeps its footer and last item reachable under the sheet cap", async () => {
+  await using tmp = await tmpdir()
+  const app = await mount(tmp.path, 80, 24, "select", "xlarge")
+  try {
+    await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
+    for (let i = 0; i < 30; i++) app.mockInput.pressArrow("down")
+    const frame = await app.waitForFrame((text) => text.includes("model-29"))
+    const lines = frame.split("\n")
+    expect(lines.findIndex((line) => line.includes("model-29"))).toBeGreaterThanOrEqual(24 - sheetHeight(24))
+    expect(lines.findLastIndex((line) => line.includes("esc close"))).toBeGreaterThan(lines.findIndex((line) => line.includes("model-29")))
+    expect(lines.findLastIndex((line) => line.includes("enter select"))).toBeGreaterThan(lines.findIndex((line) => line.includes("model-29")))
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("navigation closes session sheets without closing a home sheet when entering a session", async () => {
+  await using tmp = await tmpdir()
+  const [{ ConfigProvider }, { ThemeProvider }, { Keymap }, { DialogProvider, DialogSheet, useDialog }, { ToastProvider }] = await Promise.all([
+    import("../../src/config"), import("../../src/context/theme"), import("../../src/context/keymap"),
+    import("../../src/ui/dialog"), import("../../src/ui/toast"),
+  ])
+  const [session, setSession] = createSignal<string | undefined>("first")
+  let close = 0
+  let dialog!: ReturnType<typeof useDialog>
+  function Fixture() {
+    dialog = useDialog()
+    onMount(() => dialog.replace(() => <text>first sheet</text>, () => close++))
+    return <DialogSheet />
+  }
+  const app = await testRender(() => (
+    <TestTuiContexts directory={tmp.path} paths={{ home: tmp.path, state: tmp.path, worktree: tmp.path }}>
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <Keymap.Provider><ThemeProvider source={emptyThemeSource}><ToastProvider>
+          <DialogProvider scope={session}><Fixture /></DialogProvider>
+        </ToastProvider></ThemeProvider></Keymap.Provider>
+      </ConfigProvider>
+    </TestTuiContexts>
+  ), { width: 80, height: 24, kittyKeyboard: true })
+  app.renderer.start()
+  try {
+    await app.waitForFrame((frame) => frame.includes("first sheet"))
+    setSession("second")
+    await app.waitForFrame((frame) => !frame.includes("first sheet"))
+    expect(close).toBe(1)
+    dialog.replace(() => <text>second sheet</text>, () => close++)
+    setSession(undefined)
+    await app.waitForFrame((frame) => !frame.includes("second sheet"))
+    expect(close).toBe(2)
+    dialog.replace(() => <text>home sheet</text>, () => close++)
+    setSession("third")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("home sheet")
+    expect(close).toBe(2)
+    setSession("fourth")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("home sheet")
+    expect(close).toBe(2)
   } finally {
     app.renderer.destroy()
   }
@@ -130,12 +197,12 @@ test("select marks the moved row with the highlight background only", async () =
     const bg = (name: string) =>
       app
         .captureSpans()
-        .lines.find((line) => line.spans.some((span) => span.text.includes(name)))!
-        .spans.find((span) => span.text.includes(name))!
+        .lines.find((line) => line.spans.map((span) => span.text).join("").includes(name))!
+        .spans.find((span) => span.text.trim().length > 0)!
         .bg.toInts()
     const idle = bg("claude-opus-4-5")
     await app.mockInput.typeText("opus")
-    const frame = await app.waitForFrame((frame) => frame.includes("    claude-opus-4-5") && !frame.includes("gpt-5"))
+     const frame = await app.waitForFrame((frame) => frame.includes("  claude-opus-4-5") && !frame.includes("gpt-5"))
     expect(frame).not.toContain("▎")
     expect(frame).not.toContain("›")
     expect(bg("claude-opus-4-5")).not.toEqual(idle)
@@ -172,10 +239,11 @@ test.each([
     const frame = app.captureCharFrame()
     const { lines, top } = sheet(frame)
     expect(top).toBeGreaterThan(height / 2)
-    expect(lines[top + 1]!.startsWith("  Delete session")).toBe(true)
+     expect(lines[top - 1]!.startsWith("  delete session")).toBe(true)
     expect(frame).toContain("This cannot be undone.")
-    expect(frame).toContain("› Confirm")
-    expect(frame).toContain("esc cancel")
+     expect(frame).toContain("y yes")
+     expect(frame).toContain("n no")
+     expect(frame).toContain("esc close")
   } finally {
     app.renderer.destroy()
   }
@@ -188,19 +256,41 @@ test("prompt renders as a bottom sheet with a key hint footer", async () => {
     const frame = app.captureCharFrame()
     const { lines, top } = sheet(frame)
     expect(top).toBeGreaterThan(12)
-    expect(lines[top + 1]!.startsWith("  Rename session")).toBe(true)
+     expect(lines[top - 1]!.startsWith("  rename session")).toBe(true)
+     expect(frame).toContain("◆")
     expect(frame).toContain("esc close")
   } finally {
     app.renderer.destroy()
   }
 })
 
-test("clicking above the sheet closes it", async () => {
+test("clicking the transcript above the inline sheet leaves the sheet open", async () => {
   await using tmp = await tmpdir()
   const app = await mount(tmp.path, 80, 24, "confirm")
   try {
     await app.mockMouse.click(10, 2)
-    await app.waitForFrame((frame) => !frame.includes("Delete session"))
+     await app.renderOnce()
+     expect(app.captureCharFrame()).toContain("delete session")
+     expect(app.captureCharFrame()).toContain("transcript line")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("help keeps its close hint visible when scrolling through its final section", async () => {
+  await using tmp = await tmpdir()
+  const app = await mount(tmp.path, 80, 24, "help")
+  try {
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("autonomy")
+    expect(frame).toContain("esc close")
+    for (let i = 0; i < 48; i++) {
+      app.mockInput.pressArrow("down")
+      await app.renderOnce()
+    }
+    await app.waitForFrame((next) => next.includes("settings") && next.includes("/settings") && next.includes("esc close"))
+    const lines = app.captureCharFrame().split("\n")
+    expect(lines.findLast((line) => line.trim().length > 0)).toContain("esc close")
   } finally {
     app.renderer.destroy()
   }

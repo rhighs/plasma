@@ -11,7 +11,7 @@ import { DataProvider, useData } from "../../../src/context/data"
 import { Keymap } from "../../../src/context/keymap"
 import { LocationProvider, useLocation } from "../../../src/context/location"
 import { ThemeProvider } from "../../../src/context/theme"
-import { DialogProvider, useDialog } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { emptyThemeSource } from "../../fixture/fixture"
 import { createApi, createEventStream, createFetch, json } from "../../fixture/tui-client"
@@ -25,11 +25,11 @@ test("renders account management with an uncategorized add row and marks the act
     const frame = fixture.app.captureCharFrame()
     const lines = frame.split("\n")
 
-    expect(frame.indexOf("Add account")).toBeLessThan(frame.indexOf("Connected accounts"))
-    expect(frame.indexOf("Connected accounts")).toBeLessThan(frame.indexOf("Personal"))
+    expect(frame.indexOf("Add account")).toBeLessThan(frame.indexOf("connected accounts"))
+    expect(frame.indexOf("connected accounts")).toBeLessThan(frame.indexOf("Personal"))
     expect(frame.indexOf("Personal")).toBeLessThan(frame.indexOf("Work"))
-    expect(lines.find((line) => line.includes("Personal"))).toContain("✓")
-    expect(lines.find((line) => line.includes("Work"))).not.toContain("✓")
+    expect(lines.find((line) => line.includes("Personal"))).toContain("current")
+    expect(lines.find((line) => line.includes("Work"))).not.toContain("current")
     expect(frame).not.toContain("OPENAI_API_KEY")
   } finally {
     fixture.app.renderer.destroy()
@@ -41,7 +41,7 @@ test("opens the key connection prompt from the initially focused add account row
 
   try {
     fixture.app.mockInput.pressEnter()
-    await fixture.app.waitForFrame((frame) => frame.includes("API key") && !frame.includes("Connected accounts"))
+    await fixture.app.waitForFrame((frame) => frame.includes("api key") && !frame.includes("connected accounts"))
 
     expect(fixture.requests).toEqual([])
   } finally {
@@ -84,7 +84,7 @@ test("switches the selected account with enter and keeps the reactive account ma
 
     await fixture.app.waitForFrame((frame) => {
       const line = frame.split("\n").find((entry) => entry.includes("Work"))
-      return frame.includes("Connected accounts") && line?.includes("✓") === true
+      return frame.includes("connected accounts") && line?.includes("current") === true
     })
 
     expect(fixture.requests).toEqual([{ method: "POST", path: "/api/credential/cred_work/activate" }])
@@ -129,7 +129,7 @@ test("renames the selected account through a prefilled prompt and reopens the ac
 
     await fixture.app.mockInput.typeText(" Account")
     fixture.app.mockInput.pressEnter()
-    await fixture.app.waitForFrame((frame) => frame.includes("Connected accounts") && frame.includes("Work Account"))
+    await fixture.app.waitForFrame((frame) => frame.includes("connected accounts") && frame.includes("Work Account"))
 
     expect(fixture.requests).toEqual([
       { method: "PATCH", path: "/api/credential/cred_work", body: { label: "Work Account" } },
@@ -151,7 +151,7 @@ test("requires delete confirmation and preserves the account manager when anothe
     expect(fixture.requests).toEqual([])
 
     fixture.app.mockInput.pressKey("d", { ctrl: true })
-    await fixture.app.waitForFrame((frame) => frame.includes("Connected accounts") && !frame.includes("Work"))
+    await fixture.app.waitForFrame((frame) => frame.includes("connected accounts") && !frame.includes("Work"))
 
     expect(fixture.requests).toEqual([{ method: "DELETE", path: "/api/credential/cred_work" }])
     expect(fixture.accounts).toEqual([{ type: "credential", method: "key", id: "cred_personal", label: "Personal" }])
@@ -194,7 +194,7 @@ test("marks the remaining account active after deleting the active credential", 
 
     await fixture.app.waitForFrame((frame) => {
       const line = frame.split("\n").find((entry) => entry.includes("Work"))
-      return !frame.includes("Personal") && line?.includes("✓") === true
+      return !frame.includes("Personal") && line?.includes("current") === true
     })
 
     expect(fixture.requests).toEqual([{ method: "DELETE", path: "/api/credential/cred_personal" }])
@@ -217,7 +217,7 @@ test("hides account rename and delete actions while the add account row is selec
 
     expect(fixture.requests).toEqual([])
     expect(fixture.app.renderer.currentFocusedEditor).toBeInstanceOf(InputRenderable)
-    expect(fixture.app.captureCharFrame()).toContain("Connected accounts")
+    expect(fixture.app.captureCharFrame()).toContain("connected accounts")
 
     fixture.app.mockInput.pressArrow("down")
     await fixture.app.waitForFrame((frame) => frame.includes("rename") && frame.includes("delete"))
@@ -367,6 +367,7 @@ async function renderIntegration(activeLocation?: LocationRef, form?: FormFields
                   <LocationProvider>
                     <ThemeProvider source={emptyThemeSource}>
                       <DialogProvider>
+                        <DialogSheet />
                         <Probe />
                       </DialogProvider>
                     </ThemeProvider>

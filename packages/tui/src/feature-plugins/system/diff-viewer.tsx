@@ -794,7 +794,7 @@ export function DiffViewerContent(props: {
 
   const openHelpDialog = () => {
     dialog.show(() => <DiffViewerHelpDialog context={props.context} single={singlePatch()} />)
-    dialog.set({ size: "medium", centered: true })
+    dialog.set({ size: "medium" })
   }
 
   const HelpShortcut = (props: { compact?: boolean }) => (
@@ -1168,7 +1168,7 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean 
   ]
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
+    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1} backgroundColor={props.context.theme.background.base}>
       <box flexDirection="row" justifyContent="space-between">
         <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
           Diff shortcuts
@@ -1183,7 +1183,7 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean 
         height={Math.max(
           1,
           Math.min(
-            dimensions().height - 6,
+            Math.max(4, Math.floor(dimensions().height * 0.6)) - 3,
             groups.reduce((height, group) => height + group.rows.length + 2, -1),
           ),
         )}

@@ -11,7 +11,7 @@ import { Keymap } from "../../src/context/keymap"
 import { RouteProvider } from "../../src/context/route"
 import { ThemeProvider } from "../../src/context/theme"
 import { Composer } from "../../src/routes/session/composer"
-import { DialogProvider } from "../../src/ui/dialog"
+import { DialogProvider, DialogSheet } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { createApi, createEventStream, createFetch, json } from "../fixture/tui-client"
@@ -75,6 +75,7 @@ async function setup(width: number, output = "") {
                     <ToastProvider>
                       <DialogProvider>
                         <Shells />
+                        <DialogSheet />
                       </DialogProvider>
                     </ToastProvider>
                   </Keymap.Provider>

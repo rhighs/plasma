@@ -1,9 +1,9 @@
-import { TextAttributes } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useDialog, type DialogContext } from "./dialog"
+import { DialogHints, type DialogContext } from "./dialog"
 import { createStore } from "solid-js/store"
 import { For, Show } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
 
 export type ExportFormat = "markdown" | "json"
 
@@ -22,9 +22,8 @@ export type DialogExportOptionsProps = {
 type Active = ExportFormat | "thinking" | "tools" | "sanitize" | "copy" | "export"
 
 export function DialogExportOptions(props: DialogExportOptionsProps) {
-  const dialog = useDialog()
   const theme = useTheme().surface("dialog")
-  const overlayTheme = useTheme()
+  const dimensions = useTerminalDimensions()
   const [store, setStore] = createStore({
     format: "markdown" as ExportFormat,
     thinking: props.defaultThinking,
@@ -83,190 +82,35 @@ export function DialogExportOptions(props: DialogExportOptionsProps) {
   }
 
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          Export session
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
-      <box flexDirection="row" gap={1}>
-        <text fg={theme.text.base}>Export as:</text>
-        <box flexDirection="row" gap={1}>
-          <For each={["markdown", "json"] as const}>
-            {(format) => (
-              <box
-                paddingLeft={1}
-                paddingRight={1}
-                backgroundColor={
-                  store.active === format
-                    ? theme.background.formfield.focused
-                    : store.format === format
-                      ? theme.background.formfield.selected
-                      : theme.background.formfield.base
-                }
-                onMouseUp={() => selectFormat(format)}
-              >
-                <text
-                  fg={
-                    store.active === format
-                      ? theme.text.formfield.focused
-                      : store.format === format
-                        ? theme.text.formfield.selected
-                        : theme.text.formfield.base
-                  }
-                >
-                  {store.format === format ? "◉" : "○"} {format === "markdown" ? "Markdown" : "JSON"}
-                </text>
-              </box>
-            )}
-          </For>
+    <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
+      <text fg={theme.text.muted}>export session</text>
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+      <text fg={theme.text.muted}>format</text>
+      <For each={["markdown", "json"] as const}>{(format) => (
+        <box backgroundColor={store.active === format ? theme.background.action.primary.focused : theme.background.base} onMouseUp={() => selectFormat(format)}>
+          <text fg={theme.text.base}>{format}{store.format === format ? " · selected" : ""}</text>
         </box>
-      </box>
+      )}</For>
       <Show when={store.format === "markdown"}>
-        <box
-          flexDirection="row"
-          gap={1}
-          backgroundColor={
-            store.active === "thinking"
-              ? theme.background.formfield.focused
-              : store.thinking
-                ? theme.background.formfield.selected
-                : theme.background.formfield.base
-          }
-          onMouseUp={() => {
-            setStore("active", "thinking")
-            setStore("thinking", !store.thinking)
-          }}
-        >
-          <text
-            fg={
-              store.active === "thinking"
-                ? theme.text.formfield.focused
-                : store.thinking
-                  ? theme.text.formfield.selected
-                  : theme.text.formfield.base
-            }
-          >
-            {store.thinking ? "[x]" : "[ ]"}
-          </text>
-          <text
-            fg={
-              store.active === "thinking"
-                ? theme.text.formfield.focused
-                : store.thinking
-                  ? theme.text.formfield.selected
-                  : theme.text.formfield.base
-            }
-          >
-            Include thinking
-          </text>
+        <box backgroundColor={store.active === "thinking" ? theme.background.action.primary.focused : theme.background.base} onMouseUp={() => { setStore("active", "thinking"); setStore("thinking", !store.thinking) }}>
+          <text fg={theme.text.base}>include thinking <span style={{ fg: theme.text.muted }}>{store.thinking ? "yes" : "no"}</span></text>
         </box>
-        <box
-          flexDirection="row"
-          gap={1}
-          backgroundColor={
-            store.active === "tools"
-              ? theme.background.formfield.focused
-              : store.tools
-                ? theme.background.formfield.selected
-                : theme.background.formfield.base
-          }
-          onMouseUp={() => {
-            setStore("active", "tools")
-            setStore("tools", !store.tools)
-          }}
-        >
-          <text
-            fg={
-              store.active === "tools"
-                ? theme.text.formfield.focused
-                : store.tools
-                  ? theme.text.formfield.selected
-                  : theme.text.formfield.base
-            }
-          >
-            {store.tools ? "[x]" : "[ ]"}
-          </text>
-          <text
-            fg={
-              store.active === "tools"
-                ? theme.text.formfield.focused
-                : store.tools
-                  ? theme.text.formfield.selected
-                  : theme.text.formfield.base
-            }
-          >
-            Include tools
-          </text>
+        <box backgroundColor={store.active === "tools" ? theme.background.action.primary.focused : theme.background.base} onMouseUp={() => { setStore("active", "tools"); setStore("tools", !store.tools) }}>
+          <text fg={theme.text.base}>include tools <span style={{ fg: theme.text.muted }}>{store.tools ? "yes" : "no"}</span></text>
         </box>
       </Show>
       <Show when={store.format === "json"}>
-        <box
-          flexDirection="row"
-          gap={1}
-          backgroundColor={
-            store.active === "sanitize"
-              ? theme.background.formfield.focused
-              : store.sanitize
-                ? theme.background.formfield.selected
-                : theme.background.formfield.base
-          }
-          onMouseUp={() => {
-            setStore("active", "sanitize")
-            setStore("sanitize", !store.sanitize)
-          }}
-        >
-          <text
-            fg={
-              store.active === "sanitize"
-                ? theme.text.formfield.focused
-                : store.sanitize
-                  ? theme.text.formfield.selected
-                  : theme.text.formfield.base
-            }
-          >
-            {store.sanitize ? "[x]" : "[ ]"}
-          </text>
-          <text
-            fg={
-              store.active === "sanitize"
-                ? theme.text.formfield.focused
-                : store.sanitize
-                  ? theme.text.formfield.selected
-                  : theme.text.formfield.base
-            }
-          >
-            Sanitize sensitive data
-          </text>
+        <box backgroundColor={store.active === "sanitize" ? theme.background.action.primary.focused : theme.background.base} onMouseUp={() => { setStore("active", "sanitize"); setStore("sanitize", !store.sanitize) }}>
+          <text fg={theme.text.base}>sanitize sensitive data <span style={{ fg: theme.text.muted }}>{store.sanitize ? "yes" : "no"}</span></text>
         </box>
       </Show>
-      <box flexDirection="row" justifyContent="flex-end" gap={1} paddingBottom={1}>
-        <box
-          paddingLeft={4}
-          paddingRight={4}
-          backgroundColor={overlayTheme.background.raised.high}
-          onMouseUp={() => confirm("copy")}
-        >
-          <text fg={overlayTheme.text.base}>Copy</text>
+      <For each={["copy", "export"] as const}>{(action) => (
+        <box backgroundColor={store.active === action ? theme.background.action.primary.focused : theme.background.base} onMouseUp={() => confirm(action)}>
+          <text fg={theme.text.base}>{action}</text>
         </box>
-        <box
-          paddingLeft={4}
-          paddingRight={4}
-          backgroundColor={
-            store.active === "export"
-              ? theme.background.action.primary.focused
-              : theme.background.action.primary.base
-          }
-          onMouseUp={() => confirm("export")}
-        >
-          <text fg={store.active === "export" ? theme.text.action.primary.focused : theme.text.action.primary.base}>
-            Export
-          </text>
-        </box>
-      </box>
+      )}</For>
+      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+      <DialogHints hints={[["tab", "move"], ["enter", "pick"], ["esc", "close"]]} />
     </box>
   )
 }

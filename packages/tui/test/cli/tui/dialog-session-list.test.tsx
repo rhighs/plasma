@@ -16,7 +16,7 @@ import { TuiAppProvider } from "../../../src/context/runtime"
 import { SessionTabsProvider } from "../../../src/context/session-tabs"
 import { StorageProvider, useStorage } from "../../../src/context/storage"
 import { ThemeProvider } from "../../../src/context/theme"
-import { DialogProvider, useDialog } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { createApi, createEventStream, createFetch, json } from "../../fixture/tui-client"
 import { emptyThemeSource, tmpdir } from "../../fixture/fixture"
@@ -97,6 +97,7 @@ test("scopes sessions to the active session location", async () => {
                                   <LocalProvider>
                                     <DialogProvider>
                                       <Probe />
+                                      <DialogSheet />
                                     </DialogProvider>
                                   </LocalProvider>
                                 </ThemeProvider>

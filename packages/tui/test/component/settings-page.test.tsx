@@ -361,7 +361,7 @@ test("/settings opens the page and a command palette setting deep-links to its r
   await setup.waitForFrame((frame) => !frame.includes("[General]") && frame.includes("◆ auto"))
 
   setup.mockInput.pressKey("p", { ctrl: true })
-  await setup.waitForFrame((frame) => frame.includes("Commands"))
+  await setup.waitForFrame((frame) => frame.includes("commands"))
   await setup.mockInput.typeText("Auto-continue")
   await setup.waitForFrame((frame) => frame.includes("Settings · Agent"))
   setup.mockInput.pressEnter()

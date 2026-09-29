@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end TUI smoke test against a mock OpenAI-compatible provider, driven through tmux.
-# Covers the settings page, streaming, tool calls, Esc interrupts, ask rules running without a
-# prompt, and Esc on question prompts.
+# Covers settings, streaming, tool calls, Ctrl+C interrupts, ask rules without a
+# prompt, and Escape dismissing question prompts.
 # Uses isolated XDG directories and service port; never touches the user's real config or data.
 #   script/smoke/tui-smoke.sh            # runs the CLI from source
 #   SUPERCODE_BIN=./bin/supercode script/smoke/tui-smoke.sh
@@ -147,25 +147,25 @@ wait_for "more lines, click to show all" 10
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "Esc interrupts a hanging stream"
+step "Ctrl+C interrupts a hanging stream"
 type_prompt "hang now"
 wait_for "working on it" 60
 sleep 1
-tmux send-keys -t "$session" Escape
-wait_for "esc interrupt" 5 || true
+tmux send-keys -t "$session" C-c
+wait_for "ctrl+c interrupt" 5 || true
 for _ in $(seq 1 40); do
-  screen | grep -q "esc interrupt" || break
+  screen | grep -q "ctrl+c interrupt" || break
   sleep 0.5
 done
-if screen | grep -q "esc interrupt"; then
-  echo "FAIL: session still running after Esc" >&2
+if screen | grep -q "ctrl+c interrupt"; then
+  echo "FAIL: session still running after Ctrl+C" >&2
   screen >&2
   exit 1
 fi
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "Esc kills a running shell tool"
+step "Ctrl+C kills a running shell tool"
 type_prompt "run a long command"
 wait_for "sleep 4242" 60
 for _ in $(seq 1 20); do
@@ -173,22 +173,22 @@ for _ in $(seq 1 20); do
   sleep 0.25
 done
 pgrep -f "sleep 4242" >/dev/null || { echo "FAIL: shell tool process never started" >&2; exit 1; }
-tmux send-keys -t "$session" Escape
+tmux send-keys -t "$session" C-c
 for _ in $(seq 1 40); do
-  screen | grep -q "esc interrupt" || pgrep -f "sleep 4242" >/dev/null || break
+  screen | grep -q "ctrl+c interrupt" || pgrep -f "sleep 4242" >/dev/null || break
   sleep 0.25
 done
-if screen | grep -q "esc interrupt" || pgrep -f "sleep 4242" >/dev/null; then
-  echo "FAIL: shell tool still running after Esc" >&2
+if screen | grep -q "ctrl+c interrupt" || pgrep -f "sleep 4242" >/dev/null; then
+  echo "FAIL: shell tool still running after Ctrl+C" >&2
   screen >&2
   exit 1
 fi
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "new prompt after Esc works"
-type_prompt "after esc"
-wait_for "smoke-ok: after esc" 60
+step "new prompt after Ctrl+C works"
+type_prompt "after interrupt"
+wait_for "smoke-ok: after interrupt" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
@@ -196,16 +196,16 @@ step "search finds tool output and its reply"
 tmux send-keys -t "$session" C-x
 sleep 0.2
 tmux send-keys -t "$session" f
-wait_for "Search session" 10
+wait_for "search session" 10
 sleep 0.3
 tmux send-keys -t "$session" -l "smoke-tool"
 wait_for "2 matches" 10
 tmux send-keys -t "$session" Escape
 for _ in $(seq 1 20); do
-  screen | grep -q "Search session" || break
+  screen | grep -q "search session" || break
   sleep 0.25
 done
-if screen | grep -q "Search session"; then
+if screen | grep -q "search session"; then
   echo "FAIL: search dialog still open after Esc" >&2
   screen >&2
   exit 1
@@ -215,7 +215,7 @@ ok $((SECONDS - t))
 t=$SECONDS
 step "/context shows the context breakdown"
 type_prompt "/context"
-wait_for "By category" 30
+wait_for "by category" 30
 screen | grep -q "Conversation" || { echo "FAIL: context breakdown has no conversation row" >&2; screen >&2; exit 1; }
 screen | grep -q "Next request" || { echo "FAIL: context breakdown has no total" >&2; screen >&2; exit 1; }
 tmux send-keys -t "$session" Escape
@@ -317,16 +317,16 @@ for _ in $(seq 1 60); do
 done
 [ -e "$root/project/smoke-guarded" ] || { echo "FAIL: guarded command did not run" >&2; screen >&2; exit 1; }
 rm -f "$root/project/smoke-guarded"
-wait_gone "esc interrupt" 30
+wait_gone "ctrl+c interrupt" 30
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "Esc on a question cancels it and stops the turn"
+step "Escape on a question dismisses the form without interrupting the session"
 type_prompt "quiz time"
 wait_for "Which smoke color?" 60
 tmux send-keys -t "$session" Escape
 wait_gone "Which smoke color?" 10
-wait_gone "esc interrupt" 20
+wait_gone "ctrl+c interrupt" 20
 type_prompt "after dismissal"
 wait_for "smoke-ok: after dismissal" 60
 ok $((SECONDS - t))

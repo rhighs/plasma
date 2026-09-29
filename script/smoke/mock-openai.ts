@@ -104,10 +104,19 @@ const server = Bun.serve({
         ],
       })
     if (!url.pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 })
-    const body = (await req.json()) as { messages: Message[] }
+    const body = (await req.json()) as { messages: Message[]; stream?: boolean }
     const msgs = body.messages.filter((msg) => !(msg.role === "user" && text(msg.content).startsWith("<system-update>")))
     const lastUser = [...msgs].reverse().find((message) => message.role === "user")
     const prompt = text(lastUser?.content)
+    if (!body.stream && prompt.startsWith("The user is asking a quick side question"))
+      return Response.json({
+        id: "chatcmpl_smoke_btw",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "mock-model",
+        choices: [{ index: 0, message: { role: "assistant", content: "The last task was writing a large file." }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 100, completion_tokens: 9, total_tokens: 109 },
+      })
     const toolResult = msgs.at(-1)?.role === "tool" ? text(msgs.at(-1)?.content) : undefined
     if (prompt.includes("explode") && !exploded.has(prompt)) {
       exploded.add(prompt)
@@ -179,7 +188,7 @@ const server = Bun.serve({
           })
         if (toolResult === undefined && prompt.includes("write a file"))
           return call("shell", { command: "printf undo-me > undo.txt", description: "smoke" })
-        if (toolResult === undefined && prompt.includes("tool"))
+        if (toolResult === undefined && prompt.includes("tool") && !prompt.includes("Do not call any tools"))
           return call("shell", { command: "echo smoke-tool-ok", description: "smoke" })
         if (toolResult === undefined && guarded)
           return call("shell", { command: "touch smoke-guarded", description: "smoke guard" })
@@ -196,7 +205,9 @@ const server = Bun.serve({
               },
             ],
           })
-        const answer = staged
+        const answer = prompt.startsWith("The user is asking a quick side question")
+          ? "The last task was writing a large file."
+          : staged
           ? staged
           : prompt.includes("write a file")
           ? "file written"

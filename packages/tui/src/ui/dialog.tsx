@@ -4,6 +4,7 @@ import {
   createContext,
   createEffect,
   For,
+  on,
   onCleanup,
   Show,
   useContext,
@@ -12,28 +13,20 @@ import {
 } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { ThemeContextProvider, useTheme } from "../context/theme"
-import { InputRenderable, MouseButton, Renderable } from "@opentui/core"
+import { InputRenderable, Renderable } from "@opentui/core"
 import { createStore } from "solid-js/store"
-import { useToast } from "./toast"
-import { useClipboard } from "../context/clipboard"
-import { useConfig } from "../config"
-import { copy, copyOnSelectRelease } from "../util/selection"
 
 export type DialogSize = "medium" | "large" | "xlarge"
 
-export function dialogWidth(_size: DialogSize): number {
-  return Number.MAX_SAFE_INTEGER
-}
-
 export function DialogHints(props: { hints: readonly (readonly [string, string])[] }) {
-  const theme = useTheme().surface("dialog")
+  const theme = useTheme()
   return (
     <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
       <For each={props.hints}>
         {([key, label], idx) => (
           <>
             {idx() > 0 ? " · " : ""}
-            <span style={{ fg: theme.text.base }}>{key}</span> {label}
+            {key} {label}
           </>
         )}
       </For>
@@ -41,71 +34,31 @@ export function DialogHints(props: { hints: readonly (readonly [string, string])
   )
 }
 
-export function Dialog(
-  props: ParentProps<{
-    onClose: () => void
-  }>,
-) {
+export function Dialog(props: ParentProps) {
   const dimensions = useTerminalDimensions()
-  const theme = useTheme().surface("dialog")
-  const renderer = useRenderer()
-
-  let dismiss = false
   return (
     <ThemeContextProvider context="dialog">
       <box
-        onMouseDown={() => {
-          dismiss = !!renderer.getSelection()
-        }}
-        onMouseUp={() => {
-          if (dismiss) {
-            dismiss = false
-            return
-          }
-          props.onClose?.()
-        }}
-        width={dimensions().width}
-        height={dimensions().height}
-        flexDirection="column"
-        justifyContent="flex-end"
-        position="absolute"
-        zIndex={3000}
-        left={0}
-        top={0}
+        width="100%"
+        maxHeight={Math.max(4, Math.floor(dimensions().height * 0.6))}
+        overflow="hidden"
+        flexShrink={0}
       >
-        <box
-          onMouseUp={(e: { stopPropagation(): void }) => {
-            // A selection release must bubble up to the copy-on-select handler in
-            // DialogProvider; the backdrop's dismiss flag keeps it from closing the dialog.
-            if (renderer.getSelection()?.getSelectedText()) return
-            dismiss = false
-            e.stopPropagation()
-          }}
-          width={dimensions().width}
-          maxHeight={dimensions().height - 1}
-          overflow="hidden"
-          flexShrink={0}
-          backgroundColor={theme.background.base}
-        >
-          <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
-            {"─".repeat(dimensions().width)}
-          </text>
-          {props.children}
-        </box>
+        {props.children}
       </box>
     </ThemeContextProvider>
   )
 }
 
-function init() {
+function init(onInterrupt?: () => boolean, scope?: () => string | undefined) {
   const [store, setStore] = createStore({
     stack: [] as {
       element: JSX.Element
       onClose?: () => void
       key?: unknown
+      scope?: string
     }[],
     size: "medium" as DialogSize,
-    centered: false,
   })
 
   const renderer = useRenderer()
@@ -160,6 +113,7 @@ function init() {
         title: "Close dialog",
         group: "Dialog",
         run: () => {
+          if (onInterrupt?.()) return
           if (renderer.getSelection()) {
             renderer.clearSelection()
             return
@@ -186,7 +140,6 @@ function init() {
       }
       batch(() => {
         setStore("size", "medium")
-        setStore("centered", false)
         setStore("stack", [])
       })
       refocus()
@@ -201,12 +154,12 @@ function init() {
       }
       batch(() => {
         setStore("size", options?.size ?? "medium")
-        setStore("centered", false)
         setStore("stack", [
           {
             element: input,
             onClose,
             key: options?.key,
+            scope: scope?.(),
           },
         ])
       })
@@ -217,17 +170,11 @@ function init() {
     get size() {
       return store.size
     },
-    get centered() {
-      return store.centered
-    },
     get key() {
       return store.stack.at(-1)?.key
     },
     setSize(size: "medium" | "large" | "xlarge") {
       setStore("size", size)
-    },
-    setCentered(centered: boolean) {
-      setStore("centered", centered)
     },
   }
 }
@@ -236,41 +183,24 @@ export type DialogContext = ReturnType<typeof init>
 
 const ctx = createContext<DialogContext>()
 
-export function DialogProvider(props: ParentProps) {
-  const value = init()
-  const renderer = useRenderer()
-  const toast = useToast()
-  const clipboard = useClipboard()
-  const config = useConfig()
-  const copyOnSelectEnabled = () =>
-    (config.data.terminal?.copy ?? (process.platform === "win32" ? "manual" : "select")) === "select"
-
-  return (
-    <ctx.Provider value={value}>
-      {props.children}
-      <box
-        position="absolute"
-        zIndex={3000}
-        top={0}
-        left={0}
-        onMouseDown={(evt: { button: number; preventDefault(): void; stopPropagation(): void }) => {
-          if (copyOnSelectEnabled()) return
-          if (evt.button !== MouseButton.RIGHT) return
-
-          if (!copy(renderer, toast, clipboard)) return
-          evt.preventDefault()
-          evt.stopPropagation()
-        }}
-        onMouseUp={
-          copyOnSelectEnabled() ? (event) => copyOnSelectRelease(event, renderer, toast, clipboard) : undefined
-        }
-      >
-        <Show when={value.stack.length}>
-          <Dialog onClose={() => value.clear()}>{value.stack.at(-1)!.element}</Dialog>
-        </Show>
-      </box>
-    </ctx.Provider>
+export function DialogProvider(props: ParentProps<{ onInterrupt?: () => boolean; scope?: () => string | undefined }>) {
+  const value = init(props.onInterrupt, props.scope)
+  // A sheet opened in a session must not follow the user into another tab or route.
+  createEffect(
+    on(
+      () => props.scope?.(),
+      (next) => {
+        if (value.stack.some((item) => item.scope !== undefined && item.scope !== next)) value.clear()
+      },
+    ),
   )
+  return <ctx.Provider value={value}>{props.children}</ctx.Provider>
+}
+
+/** A single prompt-position host; never render it inside the transcript scrollbox. */
+export function DialogSheet() {
+  const dialog = useDialog()
+  return <Show when={dialog.stack.length}><Dialog>{dialog.stack.at(-1)!.element}</Dialog></Show>
 }
 
 export function useDialog() {

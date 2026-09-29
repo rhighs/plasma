@@ -189,11 +189,11 @@ for (const status of [404, 409] as const) {
   })
 }
 
-test("ctrl+c leaves a form while the server never answers", async () => {
+test("Escape leaves a form while the server never answers", async () => {
   await using tmp = await tmpdir()
   const prompt = await mountRecoveringForm(tmp.path, { cancel: "stall" })
   try {
-    prompt.app.mockInput.pressKey("c", { ctrl: true })
+    prompt.app.mockInput.pressEscape()
     await prompt.app.waitForFrame((frame) => frame.includes("Composer ready"))
 
     expect(prompt.cancellations).toHaveLength(1)

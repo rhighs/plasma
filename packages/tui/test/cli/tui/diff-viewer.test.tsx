@@ -34,7 +34,7 @@ import diffViewerPlugin from "../../../src/feature-plugins/system/diff-viewer"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { createApi, createEventStream, createFetch, json } from "../../fixture/tui-client"
-import { DialogProvider, useDialog } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../../src/ui/dialog"
 import { createDialogApi } from "../../../src/plugin/api"
 import { ToastProvider } from "../../../src/ui/toast"
 import { createSignal, Show } from "solid-js"
@@ -69,11 +69,11 @@ test("closing the diff viewer returns to the route it opened from", async () => 
   }
 })
 
-test("ctrl+c closes the diff viewer without exiting the application", async () => {
+test("q closes the diff viewer without exiting the application", async () => {
   const viewer = await renderDiffViewer([])
 
   try {
-    viewer.app.mockInput.pressKey("c", { ctrl: true })
+    viewer.app.mockInput.pressKey("q")
     await viewer.app.waitFor(() => viewer.current().type !== "plugin")
     expect(viewer.current()).toEqual(startRoute)
   } finally {
@@ -312,7 +312,7 @@ test("the turn source is unavailable outside a session and falls back to the bra
     })
     expect(viewer.turnDiffRequests).toHaveLength(0)
     viewer.app.mockInput.pressKey("d")
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
     expect(viewer.app.captureCharFrame()).not.toContain("Last turn")
     expect(viewer.app.captureCharFrame()).toMatch(/Base\s+v2/)
   } finally {
@@ -344,7 +344,7 @@ test.each([50, 80, 160])(
       expect(viewer.app.captureCharFrame()).not.toContain("reviewed")
       expect(viewer.vcsDiffInput()).toMatchObject({ base: "refs/remotes/origin/release" })
       await viewer.app.mockMouse.click(source.x, source.y)
-      await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+      await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
       expect(viewer.app.captureCharFrame()).toMatch(/Base\s+release/)
       const rows = viewer.app.captureCharFrame().split("\n")
       const first = rows.findIndex((row) => row.includes("Branch + local changes"))
@@ -357,14 +357,14 @@ test.each([50, 80, 160])(
       expect(rows[first + 2].indexOf("Local changes only")).toBe(rows[first].indexOf("Branch + local changes"))
       expect(rows[first + 3].indexOf("Latest session turn")).toBe(rows[first].indexOf("Branch + local changes"))
       viewer.app.mockInput.pressEscape()
-      await viewer.app.waitForFrame((frame) => !frame.includes("Diff source"))
+      await viewer.app.waitForFrame((frame) => !frame.includes("diff source"))
       viewer.commands.get("diff.mark_reviewed")!.run()
       await viewer.app.flush()
       expect(viewer.app.captureCharFrame().split("\n")[header.y]).toMatch(/All · vs release\s+1\/1/)
       await chooseSource(viewer, 2)
       await viewer.app.waitForFrame((frame) => frame.includes("Uncommitted · vs HEAD"))
       viewer.app.mockInput.pressKey("d")
-      await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+      await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
       expect(viewer.app.captureCharFrame()).toMatch(/Base\s+release/)
       expect(viewer.app.captureCharFrame()).not.toMatch(/Base\s+HEAD/)
       expect(viewer.baseRequests).toHaveLength(1)
@@ -408,7 +408,7 @@ test("opening the source chooser from initial Uncommitted does not resolve a bra
   const viewer = await renderDiffViewer(hunkDiff, { source: "working", height: 30 })
   try {
     viewer.app.mockInput.pressKey("d")
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
     expect(viewer.app.captureCharFrame()).toContain("Uncommitted · vs HEAD")
     expect(viewer.app.captureCharFrame()).toMatch(/Base\s+Choose…/)
     expect(viewer.baseRequests).toHaveLength(0)
@@ -427,8 +427,8 @@ test.each(["branch", "committed", "working"] as const)(
       await viewer.app.flush()
       expect(viewer.app.captureCharFrame()).toContain("1/1")
       await chooseSource(viewer, 4)
-      await viewer.app.waitForFrame((frame) => frame.includes("Base branch") && frame.includes("origin/release"))
-      expect(viewer.app.captureCharFrame()).toMatch(/✓\s+v2/)
+      await viewer.app.waitForFrame((frame) => frame.includes("base branch") && frame.includes("origin/release"))
+      expect(viewer.app.captureCharFrame()).toMatch(/v2\s+current/)
       expect(viewer.branchesRequests[0].searchParams.get("location[directory]")).toBe("/repo/session")
       expect(viewer.branchesRequests[0].searchParams.get("limit")).toBe("100")
       // The picker can paint before its deferred input focus.
@@ -439,7 +439,7 @@ test.each(["branch", "committed", "working"] as const)(
       await viewer.app.waitFor(() => viewer.branchesRequests.at(-1)?.searchParams.get("search") === "origin/release")
       await viewer.app.waitForFrame((frame) => frame.includes("origin/release") && !frame.includes("Loading branches"))
       viewer.app.mockInput.pressEnter()
-      await viewer.app.waitForFrame((frame) => !frame.includes("Base branch") && frame.includes("src/file.txt"))
+      await viewer.app.waitForFrame((frame) => !frame.includes("base branch") && frame.includes("src/file.txt"))
       expect(viewer.mutationRequests).toHaveLength(0)
       expect(viewer.vcsDiffInput()).toEqual({
         location: session.location,
@@ -461,7 +461,7 @@ test.each(["branch", "committed", "working"] as const)(
       expect(viewer.diffRequests).toHaveLength(source === "working" ? 2 : 3)
       if (source !== "working") expect(viewer.vcsDiffInput()).toMatchObject({ base: "origin/release" })
       await chooseSource(viewer, 4)
-      await viewer.app.waitForFrame((frame) => /✓\s+origin\/release/.test(frame))
+      await viewer.app.waitForFrame((frame) => /origin\/release\s+current/.test(frame))
       expect(viewer.baseRequests).toHaveLength(1)
     } finally {
       viewer.app.renderer.destroy()
@@ -485,7 +485,7 @@ test.each(["branch", "committed"] as const)("an ambiguous base never requests a 
     expect(viewer.app.captureCharFrame()).not.toContain("No changes to show")
     expect(viewer.diffRequests).toHaveLength(0)
     await chooseSource(viewer, 4)
-    await viewer.app.waitForFrame((frame) => frame.includes("Base branch") && frame.includes("origin/release"))
+    await viewer.app.waitForFrame((frame) => frame.includes("base branch") && frame.includes("origin/release"))
     viewer.app.mockInput.pressKey("HOME")
     viewer.app.mockInput.pressArrow("down")
     viewer.app.mockInput.pressEnter()
@@ -505,7 +505,7 @@ test("base and scope choices survive reopening but not a new TUI instance", asyn
     await viewer.app.waitForFrame((frame) => frame.includes("origin/release"))
     viewer.app.mockInput.pressArrow("down")
     viewer.app.mockInput.pressEnter()
-    await viewer.app.waitForFrame((frame) => !frame.includes("Base branch"))
+    await viewer.app.waitForFrame((frame) => !frame.includes("base branch"))
     await chooseSource(viewer, 1)
     await viewer.app.waitForFrame((frame) => frame.includes("Committed · vs release") && frame.includes("const first"))
     viewer.commands.get("diff.close")!.run()
@@ -621,7 +621,7 @@ test("a late base lookup cannot overwrite an in-memory base choice", async () =>
     await viewer.app.waitForFrame((frame) => frame.includes("Committed · vs release"))
     expect(viewer.vcsDiffInput()).toMatchObject({ mode: "committed", base: "release" })
     viewer.app.mockInput.pressKey("d")
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
     expect(viewer.app.captureCharFrame()).toMatch(/Base\s+release/)
   } finally {
     pending.resolve(json({ location: session.location, data: baseFixture }))
@@ -639,10 +639,10 @@ test("dismissing the base picker leaves the comparison unchanged", async () => {
     await viewer.app.waitForFrame((frame) => frame.includes("origin/release"))
     viewer.app.mockInput.pressArrow("down")
     viewer.app.mockInput.pressEscape()
-    await viewer.app.waitForFrame((frame) => !frame.includes("Base branch"))
+    await viewer.app.waitForFrame((frame) => !frame.includes("base branch"))
     viewer.app.mockInput.pressKey("d")
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
-    expect(viewer.app.captureCharFrame()).toContain("Diff source")
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
+    expect(viewer.app.captureCharFrame()).toContain("diff source")
     expect(viewer.app.captureCharFrame()).toContain("All · vs v2")
     expect(viewer.diffRequests).toHaveLength(1)
   } finally {
@@ -659,7 +659,7 @@ test("the base picker remembers its captured location without refreshing a moved
     await viewer.app.flush()
     viewer.app.mockInput.pressArrow("down")
     viewer.app.mockInput.pressEnter()
-    await viewer.app.waitForFrame((frame) => !frame.includes("Base branch"))
+    await viewer.app.waitForFrame((frame) => !frame.includes("base branch"))
     expect(viewer.mutationRequests).toHaveLength(0)
     expect(viewer.vcsDiffInput()).toMatchObject({ location: { directory: "/repo/moved" }, base: "refs/heads/v2" })
     expect(viewer.diffRequests).toHaveLength(2)
@@ -692,12 +692,12 @@ test("the remapped source chooser preserves its current selection marker", async
   try {
     viewer.app.mockInput.pressKey("d")
     await viewer.app.flush()
-    expect(viewer.app.captureCharFrame()).not.toContain("Diff source")
+    expect(viewer.app.captureCharFrame()).not.toContain("diff source")
     await chooseSource(viewer, 1, "x")
     await viewer.app.waitForFrame((frame) => frame.includes("Committed") && frame.includes("const first"))
     viewer.app.mockInput.pressKey("x")
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
-    expect(viewer.app.captureCharFrame()).toMatch(/✓\s+Committed/)
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
+    expect(viewer.app.captureCharFrame()).toMatch(/Committed\s+Branch commits only\s+current/)
     expect(viewer.app.captureCharFrame()).toContain("Branch commits only")
     expect(viewer.app.captureCharFrame()).toContain("Local changes only")
     expect(viewer.app.captureCharFrame()).toMatch(/Base\s+v2/)
@@ -884,7 +884,7 @@ test.each([undefined, "Binary files a/assets/preview.png and b/assets/preview.pn
 
 async function chooseSource(viewer: Awaited<ReturnType<typeof renderDiffViewer>>, index: number, key = "d") {
   viewer.app.mockInput.pressKey(key)
-  await viewer.app.waitForFrame((frame) => /^  Diff source *$/m.test(frame))
+  await viewer.app.waitForFrame((frame) => /^  diff source *$/m.test(frame))
   viewer.app.mockInput.pressKey("HOME")
   await viewer.app.flush()
   for (let i = 0; i < index; i++) {
@@ -892,7 +892,7 @@ async function chooseSource(viewer: Awaited<ReturnType<typeof renderDiffViewer>>
     await viewer.app.flush()
   }
   viewer.app.mockInput.pressEnter()
-  await viewer.app.waitForFrame((frame) => !/^  Diff source *$/m.test(frame))
+  await viewer.app.waitForFrame((frame) => !/^  diff source *$/m.test(frame))
 }
 
 test("brackets navigate diff hunks", async () => {
@@ -1193,9 +1193,9 @@ test("compact gutter help leaves the full patch viewport available when the side
     expect(viewer.app.captureCharFrame()).not.toContain("? help")
     expect(viewer.app.captureCharFrame().split("\n")[0].at(-1)).toBe("?")
     viewer.app.mockInput.pressKey("d")
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
     viewer.app.mockInput.pressEscape()
-    await viewer.app.waitForFrame((frame) => !frame.includes("Diff source"))
+    await viewer.app.waitForFrame((frame) => !frame.includes("diff source"))
   } finally {
     viewer.app.renderer.destroy()
   }
@@ -2098,7 +2098,12 @@ async function renderDiffViewer(
                 <ToastProvider>
                   <ThemeProvider source={emptyThemeSource}>
                     <DialogProvider>
-                      <Content />
+                      <box width="100%" height="100%" flexDirection="column">
+                        <box flexGrow={1} minHeight={0}>
+                          <Content />
+                        </box>
+                        <DialogSheet />
+                      </box>
                     </DialogProvider>
                   </ThemeProvider>
                 </ToastProvider>
@@ -2432,9 +2437,9 @@ test.each([100, 160])("the sidebar source picker switches VCS sources at %i colu
     expect(viewer.app.captureCharFrame().split("\n")[1]).toContain("All")
     await viewer.app.mockMouse.click(source().x, source().y, MouseButton.RIGHT)
     await viewer.app.flush()
-    expect(viewer.app.captureCharFrame()).not.toContain("Diff source")
+    expect(viewer.app.captureCharFrame()).not.toContain("diff source")
     await viewer.app.mockMouse.click(source().x, source().y)
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
     expect(viewer.app.renderer.getSelection()).toBeNull()
     viewer.app.mockInput.pressKey("HOME")
     viewer.app.mockInput.pressArrow("down")
@@ -2444,7 +2449,7 @@ test.each([100, 160])("the sidebar source picker switches VCS sources at %i colu
     await viewer.app.waitForFrame((frame) => frame.includes("Uncommitted") && frame.includes("const first"))
     expect(viewer.vcsDiffInput()).toEqual({ location: { directory: "/repo/session" }, mode: "working", context: "12" })
     await viewer.app.mockMouse.click(source().x, source().y)
-    await viewer.app.waitForFrame((frame) => frame.includes("Diff source"))
+    await viewer.app.waitForFrame((frame) => frame.includes("diff source"))
     viewer.app.mockInput.pressKey("HOME")
     await viewer.app.flush()
     viewer.app.mockInput.pressEnter()

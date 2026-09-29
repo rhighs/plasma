@@ -119,10 +119,10 @@ test("reserves home and end for navigation", () => {
   expect(config.keybinds.get("input.visual.line.end")).toMatchObject([{ key: "alt+e" }])
 })
 
-test("opens the subagent picker with down", () => {
+test("retired v1 subagent picker has no binding", () => {
   const config = resolve({}, { terminalSuspend: true })
 
-  expect(config.keybinds.get("session.child.first")).toMatchObject([{ key: "down" }])
+  expect(config.keybinds.get("session.child.first")).toEqual([])
 })
 
 test("navigates session tabs with option arrows", () => {

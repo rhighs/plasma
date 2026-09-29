@@ -60,7 +60,7 @@ import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { useClient } from "../../context/client"
 import { useEditorContext } from "../../context/editor"
 import { openEditor } from "../../editor"
-import { useDialog } from "../../ui/dialog"
+import { DialogSheet, useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
 import { DialogImagePreview } from "../../component/dialog-image-preview"
@@ -252,7 +252,7 @@ export function Session(props: {
   Keymap.createLayer(() => ({
     priority: 10,
     enabled: () => props.sidebarVisible && dimensions().width - props.verticalTabsWidth <= 120 && !disabled(),
-    commands: [{ bind: "escape,ctrl+c", title: "Close sidebar", group: "Session", run: props.onToggleSidebar }],
+    commands: [{ bind: "escape", title: "Close sidebar", group: "Session", run: props.onToggleSidebar }],
   }))
   const contentWidth = createMemo(() => (props.width ?? dimensions().width - props.verticalTabsWidth) - 4)
   const models = createMemo(() => data.location.model.list(location()) ?? [])
@@ -260,9 +260,30 @@ export function Session(props: {
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const toast = useToast()
   const client = useClient()
-  // A subagent view has no prompt: the interrupt key stops the running subagent before it leaves the view.
+  // Form and permission prompts replace the composer (and its interrupt binding).
+  // Keep Ctrl+C available for the current running session while either is on screen.
   Keymap.createLayer(() => ({
-    mode: "composer",
+    mode: "global",
+    priority: 20,
+    enabled: () =>
+      !composer.open &&
+      data.session.status(route.sessionID) === "running" &&
+      (forms().length > 0 || promptedPermissions().length > 0),
+    commands: [
+      {
+        bind: "ctrl+c",
+        title: "Interrupt session",
+        group: "Session",
+        run: () => {
+          void client.api.session
+            .interrupt({ sessionID: route.sessionID, resume: false })
+            .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
+        },
+      },
+    ],
+  }))
+  // Child sessions have no prompt; Ctrl+C interrupts this child, never its parent.
+  Keymap.createLayer(() => ({
     priority: 2,
     enabled: () => !!session()?.parentID && data.session.status(route.sessionID) === "running",
     commands: [
@@ -274,6 +295,21 @@ export function Session(props: {
           client.api.session
             .interrupt({ sessionID: route.sessionID, resume: false })
             .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
+        },
+      },
+    ],
+  }))
+  Keymap.createLayer(() => ({
+    enabled: () => !!session()?.parentID && !composer.open && !disabled(),
+    priority: 2,
+    commands: [
+      {
+        bind: "escape",
+        title: "Return to parent",
+        group: "Session",
+        run: () => {
+          const parentID = session()?.parentID
+          if (parentID) navigate({ type: "session", sessionID: parentID })
         },
       },
     ],
@@ -1450,16 +1486,6 @@ export function Session(props: {
       },
     },
     {
-      title: "Toggle subagent picker",
-      id: "session.child.first",
-      group: "Session",
-      run: () => {
-        if (composer.open || session()?.parentID) setComposer("open", false)
-        else setComposer({ open: true, tab: "subagents" })
-        dialog.clear()
-      },
-    },
-    {
       title: "View queued prompts",
       id: "session.queued_prompts",
       group: "Prompt",
@@ -1652,27 +1678,30 @@ export function Session(props: {
               </Show>
             </box>
             <box flexShrink={0}>
+              <DialogSheet />
+              <Show when={dialog.stack.length === 0}>
               <Show when={!composer.open && !disabled() && queuedPrompts().length > 0}>
                 <QueuedPromptDock prompts={queuedPrompts()} onOpen={openQueuedPrompts} />
               </Show>
-              <Slot path="session.composer.top" input={{ sessionID: route.sessionID }} />
               <SessionLiveLine sessionID={route.sessionID} />
               <Composer
                 sessionID={route.sessionID}
-                open={composer.open || (!!session()?.parentID && forms().length === 0)}
-                defaultTab={composer.tab ?? (session()?.parentID ? "subagents" : undefined)}
+                open={composer.open}
+                defaultTab={composer.tab}
                 onClose={() => {
-                  const parent = session()?.parentID
-                  if (parent) {
-                    navigate({ type: "session", sessionID: parent })
-                    return
-                  }
                   setComposer("open", false)
                 }}
                 visibleTerminalID={props.visibleTerminalID}
               />
-              <Switch>
-                <Match when={composer.open || (!!session()?.parentID && forms().length === 0)}>{null}</Match>
+              </Show>
+               <Switch>
+                <Match when={composer.open || (!!session()?.parentID && forms().length === 0)}>
+                  <Show when={!composer.open && dialog.stack.length === 0 && session()?.parentID}>
+                    <text fg={theme.text.muted} wrapMode="none" truncate paddingLeft={1}>
+                      Child session · esc parent · ctrl+c interrupt
+                    </text>
+                  </Show>
+                </Match>
                 <Match when={promptedPermissions().length > 0}>
                   <Show when={promptedPermissions()[0]?.id} keyed>
                     {(_) => {
@@ -1704,8 +1733,11 @@ export function Session(props: {
                   />
                 </Match>
                 <Match when={!disabled()}>
+                  <Show when={dialog.stack.length === 0}>
+                    <Slot path="session.composer.top" input={{ sessionID: route.sessionID }} />
+                  </Show>
                   <Prompt
-                    visible={true}
+                     visible={dialog.stack.length === 0}
                     ref={bind}
                     muted={props.promptMuted}
                     onSubmit={() => {

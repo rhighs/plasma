@@ -3,7 +3,6 @@ import { Plugin } from "@supercode/plugin/tui"
 import path from "path"
 import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { DialogErrorDetails } from "../../component/dialog-error-details"
-import { Spinner } from "../../component/spinner"
 import { usePlugin } from "../../plugin/context"
 import { DialogSelect, type DialogSelectOption } from "../../ui/dialog-select"
 import { useDialog } from "../../ui/dialog"
@@ -96,18 +95,13 @@ export function PluginsDialog(props: {
         value: entry.key,
         category: entry.runtime === "tui" ? "TUI" : "Server",
         searchText: entry.runtime === "tui" ? entry.target : source(entry.plugin, props.context),
-        footer: updating(entry) ? "updating" : footer(entry),
+        footer: updating(entry) ? "updating" : status(entry) === "failed" ? `failed · ${footer(entry)}` : footer(entry),
         footerColor:
           status(entry) === "failed"
             ? props.context.theme.text.feedback.error.base
             : outdated(entry)
               ? props.context.theme.text.feedback.info.base
               : props.context.theme.text.muted,
-        gutter: updating(entry)
-          ? (color) => <Spinner color={color} />
-          : status(entry) === "failed"
-            ? () => <text fg={props.context.theme.text.feedback.error.base}>x</text>
-            : undefined,
       }),
     ),
   )

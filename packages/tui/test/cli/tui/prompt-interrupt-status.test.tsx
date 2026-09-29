@@ -17,7 +17,7 @@ test("armed interrupt status renders visible warning text", async () => {
     await app.renderOnce()
     const line = app.renderer.currentRenderBuffer.getSpanLines()[0]!
 
-    expect(line.spans.map((span) => span.text).join("")).toContain("esc interrupting")
+    expect(line.spans.map((span) => span.text).join("")).toContain("ctrl+c interrupting")
     expect(line.spans.filter((span) => span.text.trim()).every((span) => span.fg.equals(warning))).toBeTrue()
   } finally {
     app.renderer.destroy()

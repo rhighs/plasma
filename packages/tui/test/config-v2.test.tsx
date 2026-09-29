@@ -146,9 +146,11 @@ test("uses command IDs as keybind keys", () => {
 
   expect(config.keybinds.get("session.list")).toMatchObject([{ key: "ctrl+l" }])
   expect(TuiKeybind.unknownKeys({ session_list: "ctrl+l" })).toEqual(["session_list"])
+  expect(TuiKeybind.unknownKeys({ btw_fork: "ctrl+x f" })).toEqual([])
+  expect(resolve({}, { terminalSuspend: true }).keybinds.get("btw_fork")).toMatchObject([{ key: "<leader>f" }])
   expect(
     Object.keys(TuiKeybind.Definitions)
-      .filter((key) => key !== "leader")
+      .filter((key) => key !== "leader" && key !== "btw_fork")
       .every((key) => key.includes(".")),
   ).toBe(true)
 })
@@ -174,7 +176,6 @@ test("preserves current navigation defaults", () => {
 
 test("preserves migrated v1 keybind defaults", () => {
   const pairs = [
-    ["app.exit", "app_exit"],
     ["prompt.paste", "input_paste"],
     ["prompt.queue", "prompt_queue"],
     ["session.delete", "session_delete"],
@@ -186,15 +187,13 @@ test("preserves migrated v1 keybind defaults", () => {
     expect(CommandMap[name]).toBe(command)
     expect(TuiKeybind.Definitions[command].default).toEqual(Definitions[name].default)
   })
+  expect(TuiKeybind.Definitions["app.exit"].default).toBe("ctrl+d,<leader>q")
 })
 
 test("accepts every v2-only named command ID", () => {
   const commands = [
     "session.toggle.exploration_grouping",
-    "composer.subagent.up",
-    "composer.subagent.down",
-    "composer.subagent.select",
-    "composer.subagent.interrupt",
+    "agents.focus",
     "composer.shell.up",
     "composer.shell.down",
     "composer.shell.kill",
@@ -222,10 +221,7 @@ test("accepts every v2-only named command ID", () => {
 
 test("centralizes named command defaults and resolves explicit none", () => {
   const defaults = {
-    "composer.subagent.up": "up",
-    "composer.subagent.down": "down",
-    "composer.subagent.select": "return",
-    "composer.subagent.interrupt": "ctrl+d",
+    "agents.focus": "<leader>o",
     "composer.shell.up": "up",
     "composer.shell.down": "down",
     "composer.shell.kill": "ctrl+d",

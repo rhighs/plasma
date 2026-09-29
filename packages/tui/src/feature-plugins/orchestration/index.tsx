@@ -2,7 +2,6 @@ import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import { Plugin } from "@supercode/plugin/tui"
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import {
-  activeRun,
   currentRun,
   orchestration,
   setRuns,
@@ -159,6 +158,13 @@ export default Plugin.define({
     }
 
     const [agentsFocused, setAgentsFocused] = createSignal(false)
+    createEffect(on(() => {
+      const route = context.ui.router.current()
+      return route.type === "session" ? route.sessionID : route.type
+    }, () => setAgentsFocused(false), { defer: true }))
+    createEffect(() => {
+      if (context.keymap.mode.current() === "modal") setAgentsFocused(false)
+    })
 
     context.ui.router.register({
       name: ROUTE,
@@ -259,10 +265,17 @@ export default Plugin.define({
             {
               id: "agents.focus",
               title: "Agents",
-              description: "Move to the running agents under the transcript; enter opens one",
+              description: "Focus running child sessions above the prompt; arrows select, enter opens, esc leaves",
               group: "Session",
               palette: true,
-              bind: "<leader>o",
+              bind: false,
+              enabled: () => {
+                const id = sessionID()
+                return (
+                  id !== undefined &&
+                  context.data.session.family(id).some((child) => child !== id && context.data.session.status(child) === "running")
+                )
+              },
               run() {
                 setAgentsFocused(true)
               },
@@ -296,28 +309,8 @@ export default Plugin.define({
             },
           ],
         }))
+        context.keymap.layer(() => ({ bindings: ["agents.focus"] }))
 
-        // In the owner session Esc pauses a running workflow as well as the turn, so one press stops everything.
-        // Inside a task's session Esc interrupts that child instead, which pauses the run from the server side.
-        context.keymap.layer(() => ({
-          enabled: () => {
-            const current = route()
-            const id = sessionID()
-            return current.type === "session" && current.sessionID === id && activeRun(id) !== undefined
-          },
-          commands: [
-            {
-              bind: "escape",
-              title: "Pause workflow",
-              group: "Session",
-              run: () => {
-                const id = sessionID()
-                if (id) void client.workflow.interrupt({ sessionID: id }).catch((error: unknown) => toast(message(error), "error"))
-                return false
-              },
-            },
-          ],
-        }))
         return null
       },
     })

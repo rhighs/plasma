@@ -32,11 +32,13 @@ export function DialogAlert(props: DialogAlertProps) {
   const gutter = () => sheetGutter(dimensions().width)
   return (
     <box paddingLeft={gutter()} paddingRight={gutter()}>
-      <text fg={theme.text.muted}>{props.title}</text>
+       <text fg={theme.text.muted}>{props.title.toLowerCase()}</text>
+       <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
       <text fg={theme.text.base} wrapMode="word">
         {props.message}
       </text>
-      <box paddingTop={1}>
+       <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+       <box>
         <DialogHints
           hints={[
             ["enter", "ok"],

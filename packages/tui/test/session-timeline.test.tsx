@@ -34,7 +34,7 @@ test("timeline lists prompts older than the loaded window, jumps to them, and pr
 
     setup.mockInput.pressKey("x", { ctrl: true })
     setup.mockInput.pressKey("g")
-    await setup.waitForFrame((frame) => frame.includes("Timeline") && frame.includes("Prompt 30"))
+    await setup.waitForFrame((frame) => frame.includes("timeline") && frame.includes("Prompt 30"))
     await setup.waitFor(() => requests.some((url) => url.searchParams.get("type") === "user"))
     await setup.waitForFrame((frame) => !frame.includes("Loading older prompts"))
     setup.mockInput.pressKey("END")
@@ -46,7 +46,7 @@ test("timeline lists prompts older than the loaded window, jumps to them, and pr
     )
     setup.mockInput.pressEscape()
     await setup.waitForFrame(
-      (frame) => !frame.includes("Timeline") && frame.includes("Prompt 01") && frame.includes("Reply 01"),
+      (frame) => !frame.includes("timeline") && frame.includes("Prompt 01") && frame.includes("Reply 01"),
     )
     expect(setup.captureCharFrame()).not.toContain("Reply 30")
 

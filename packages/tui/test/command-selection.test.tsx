@@ -61,24 +61,29 @@ test("custom commands commit the captured agent, model and variant before execut
   })
   try {
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("first model │") && !frame.includes("Build"))
+    await setup.waitForFrame((frame) => frame.includes("first model · Demo │") && !frame.includes("Build"))
+    await setup.waitFor(() => setup.renderer.currentFocusedEditor instanceof TextareaRenderable)
+    const editor = setup.renderer.currentFocusedEditor
+    if (!(editor instanceof TextareaRenderable)) throw new Error("Expected a session prompt")
+    editor.setText("")
+    await setup.renderOnce()
     setup.mockInput.pressKey("F6")
     await setup.waitForFrame((frame) => frame.includes("Plan"))
     setup.mockInput.pressKey("F8")
     await setup.waitForFrame(
-      (frame) => frame.includes("Select model") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+      (frame) => frame.includes("select model") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
     )
     await setup.mockInput.typeText("second")
     await setup.renderOnce()
     setup.mockInput.pressEnter()
-    await setup.waitForFrame((frame) => frame.includes("Select variant") && frame.includes("low"))
+    await setup.waitForFrame((frame) => frame.includes("select variant") && frame.includes("low"))
     await setup.mockInput.typeText("low")
     await setup.renderOnce()
     setup.mockInput.pressEnter()
     await setup.waitForFrame(
       (frame) =>
         frame.includes("Plan") &&
-        frame.includes("second model low │") &&
+        frame.includes("second model low · Demo │") &&
         setup.renderer.currentFocusedRenderable instanceof TextareaRenderable,
     )
     await setup.mockInput.typeText("/review selected input")
@@ -88,7 +93,7 @@ test("custom commands commit the captured agent, model and variant before execut
     expect(mutations).toEqual([{ type: "agent", body: { agent: "plan" } }])
 
     // A later local edit must not change the in-flight command's selection.
-    await waitForFrame(setup, (frame) => frame.includes("Plan") && frame.includes("second model low │"))
+    await waitForFrame(setup, (frame) => frame.includes("Plan") && frame.includes("second model low · Demo │"))
     setup.mockInput.pressKey("F7")
     await waitForFrame(setup, (frame) => frame.includes("high"))
     agent.resolve(new Response(null, { status: 204 }))

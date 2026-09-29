@@ -83,13 +83,11 @@ export interface DialogSelectOption<T = any> {
   disabled?: boolean
   bg?: RGBA
   fg?: RGBA
-  gutter?: (color: RGBA) => JSX.Element
-  margin?: JSX.Element
   onSelect?: (ctx: DialogContext) => void
 }
 
 export function dialogSelectContentWidth(dialogWidth: number) {
-  return dialogWidth - 8
+  return dialogWidth - 4
 }
 
 export type DialogSelectRef<T> = {
@@ -241,7 +239,11 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const height = createMemo(() =>
     Math.max(
       1,
-      Math.min(rows(), sheetHeight(dimensions().height, dialog.size) - (props.renderFilter === false ? 5 : 6)),
+       Math.min(
+         rows(),
+         Math.min(sheetHeight(dimensions().height, dialog.size), Math.max(4, Math.floor(dimensions().height * 0.6))) -
+           (props.renderFilter === false ? 5 : 6),
+       ),
     ),
   )
 
@@ -641,10 +643,12 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       <box paddingLeft={gutter()} paddingRight={gutter()} flexShrink={0}>
         {props.titleView ?? (
           <text fg={theme.text.muted} wrapMode="none">
-            {props.title}
+            {props.title.toLowerCase()}
           </text>
         )}
         <Show when={props.renderFilter !== false}>
+          <box flexDirection="row" gap={1}>
+          <text fg={theme.text.formfield.selected}>◆</text>
           <input
             onInput={(e) => {
               if (props.locked) return
@@ -653,8 +657,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                 props.onFilter?.(e)
               })
             }}
-            backgroundColor={theme.background.base}
-            focusedBackgroundColor={theme.background.base}
+            backgroundColor={RGBA.fromInts(0, 0, 0, 0)}
+            focusedBackgroundColor={RGBA.fromInts(0, 0, 0, 0)}
             textColor={theme.text.base}
             cursorColor={theme.hue.accent[200]}
             cursorStyle={config.cursor}
@@ -668,12 +672,14 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                 r.focus()
               }, 1)
             }}
-            placeholder={props.placeholder ?? "Search"}
+            placeholder={props.placeholder ?? "filter"}
             placeholderColor={theme.text.muted}
           />
+          </box>
         </Show>
       </box>
-      <box flexShrink={0} paddingTop={1}>
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>{"─".repeat(dimensions().width)}</text>
+      <box flexShrink={0}>
         <Show
           when={grouped().length > 0}
           fallback={
@@ -706,7 +712,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                 <>
                   <Show when={category}>
                     <box paddingTop={index() > 0 ? 1 : 0} paddingLeft={gutter()}>
-                      <Show when={options[0]?.categoryView} fallback={<text fg={theme.text.muted}>{category}</text>}>
+                       <Show when={options[0]?.categoryView} fallback={<text fg={theme.text.muted}>{category.toLowerCase()}</text>}>
                         {options[0]?.categoryView}
                       </Show>
                     </box>
@@ -761,9 +767,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                               current={current()}
                               muted={actionFocused()}
                               activeColor={option.fg}
-                              gutter={option.gutter}
-                              margin={current() ? undefined : option.margin}
-                              indent={gutter()}
+                               indent={gutter()}
                             />
                           </box>
                           <For each={option.details}>
@@ -790,7 +794,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           </scrollbox>
         </Show>
       </box>
-      <box
+       <text fg={theme.border.base} wrapMode="none" flexShrink={0}>{"─".repeat(dimensions().width)}</text>
+       <box
         paddingTop={1}
         paddingLeft={gutter()}
         paddingRight={gutter()}
@@ -840,15 +845,13 @@ function Option(props: {
   footerColor?: RGBA
   titleWidth?: number
   truncateTitle?: boolean | "left"
-  gutter?: (color: RGBA) => JSX.Element
-  margin?: JSX.Element
   activeColor?: RGBA
   indent: number
 }) {
   const theme = useTheme().surface("dialog")
-  const selected = () => props.active && !props.muted
-  const text = createMemo(() => {
-    if (selected()) return props.activeColor ?? theme.text.action.primary.focused
+   const selected = () => props.active && !props.muted
+   const text = createMemo(() => {
+     if (selected()) return props.activeColor ?? theme.text.base
     if (props.muted && (props.active || props.current)) return theme.text.muted
     return theme.text.base
   })
@@ -864,29 +867,9 @@ function Option(props: {
   return (
     <>
       <box flexShrink={0} width={props.indent} />
-      <box flexShrink={0} width={2}>
-        <Show
-          when={props.gutter}
-          fallback={
-            <Show
-              when={props.current}
-              fallback={
-                <Show when={props.margin} fallback={<text> </text>}>
-                  {props.margin}
-                </Show>
-              }
-            >
-              <text fg={selected() ? theme.hue.accent[200] : theme.text.base}>✓</text>
-            </Show>
-          }
-        >
-          {props.gutter?.(selected() ? theme.hue.accent[200] : text())}
-        </Show>
-      </box>
       <text
         flexGrow={1}
         fg={text()}
-        attributes={selected() ? TextAttributes.BOLD : undefined}
         overflow="hidden"
         wrapMode="none"
       >
@@ -895,7 +878,10 @@ function Option(props: {
           <span style={{ fg: theme.text.muted }}>{"  " + props.description}</span>
         </Show>
       </text>
-      <Show when={props.footer}>
+       <Show when={props.current}>
+         <text fg={theme.text.muted}>current</text>
+       </Show>
+       <Show when={props.footer}>
         <box flexShrink={0} paddingLeft={1}>
           <text
             fg={

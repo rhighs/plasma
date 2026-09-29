@@ -10,6 +10,22 @@ import { errorMessage } from "../../util/error"
 import { Locale } from "../../util/locale"
 import { projectedPromptInput } from "../../prompt/codec"
 
+export function openFork(input: {
+  sessionID: string
+  route: ReturnType<typeof useRoute>
+  dialog: ReturnType<typeof useDialog>
+  toast: ReturnType<typeof useToast>
+  prompt?: ReturnType<typeof projectedPromptInput>
+}) {
+  input.route.navigate({
+    sessionID: input.sessionID,
+    type: "session",
+    prompt: input.prompt ? { ...input.prompt, agents: input.prompt.agents ?? [], pasted: [] } : undefined,
+  })
+  input.dialog.clear()
+  input.toast.show({ message: "Forked session", variant: "success", duration: 4000 })
+}
+
 export function DialogFork(props: { sessionID: string; messageID?: string; onMove?: (messageID?: string) => void }) {
   const data = useData()
   const dialog = useDialog()
@@ -32,19 +48,7 @@ export function DialogFork(props: { sessionID: string; messageID?: string; onMov
     if (!result) return dialog.clear()
     const message = messageID ? data.session.message.get(props.sessionID, messageID) : undefined
     const prompt = message?.type === "user" ? projectedPromptInput(message) : undefined
-    route.navigate({
-      sessionID: result.id,
-      type: "session",
-      prompt: prompt
-        ? {
-            ...prompt,
-            agents: prompt.agents ?? [],
-            pasted: [],
-          }
-        : undefined,
-    })
-    dialog.clear()
-    toast.show({ message: "Forked session", variant: "success", duration: 4000 })
+    openFork({ sessionID: result.id, prompt, route, dialog, toast })
   }
 
   onMount(() => {

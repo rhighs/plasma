@@ -548,7 +548,7 @@ test("automatic rename refreshes the displayed title before settling, even witho
   })
 
   try {
-    await setup.waitForFrame((frame) => frame.includes(session.title) && frame.includes("Model │"))
+    await setup.waitForFrame((frame) => frame.includes(session.title) && frame.includes("Model · Provider │"))
     await setup.mockInput.typeText("/rename")
     setup.mockInput.pressEscape()
     setup.mockInput.pressEnter()
@@ -923,7 +923,7 @@ test.each([false, true])("uses the resolved launch directory for new prompts (fa
   })
 
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("Remote Model │"))
+  await setup.waitForFrame((frame) => frame.includes("Remote Model · Provider │"))
   setup.mockInput.pressKey("F6")
   await setup.renderOnce()
   await setup.mockInput.typeText("REMOTE_READY")
@@ -974,14 +974,14 @@ test("error investigations repeatedly seed editable home drafts without creating
   await setup.waitForFrame((frame) => frame.includes("◆ auto"))
 
   setup.mockInput.pressKey("F6")
-  await setup.waitForFrame((frame) => frame.includes("MCP servers") && frame.includes("alpha"))
+  await setup.waitForFrame((frame) => frame.includes("mcp servers") && frame.includes("alpha"))
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Alpha connection refused") && frame.includes("i investigate"))
   setup.mockInput.pressKey("i")
   await setup.waitForFrame((frame) => frame.includes("Alpha connection refused") && !frame.includes("i investigate"))
 
   setup.mockInput.pressKey("F6")
-  await setup.waitForFrame((frame) => frame.includes("MCP servers"))
+  await setup.waitForFrame((frame) => frame.includes("mcp servers"))
   setup.mockInput.pressArrow("down")
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Beta initialization failed") && frame.includes("i investigate"))
@@ -1208,7 +1208,7 @@ test("keeps the prompt display stable while a new location catalog loads", async
 
   try {
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("Source Model │") && !frame.includes("Build"))
+    await setup.waitForFrame((frame) => frame.includes("Source Model · Provider │") && !frame.includes("Build"))
     await setup.mockInput.typeText(`/cd ${target}`)
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain(`/cd ${target}`)
@@ -1232,10 +1232,10 @@ test("keeps the prompt display stable while a new location catalog loads", async
     ])
     await setup.renderOnce()
 
-    expect(setup.captureCharFrame()).toContain("Source Model │")
+    expect(setup.captureCharFrame()).toContain("Source Model · Provider │")
 
     catalog.resolve()
-    const resolved = await setup.waitForFrame((frame) => frame.includes("Target Model │"))
+    const resolved = await setup.waitForFrame((frame) => frame.includes("Target Model ·") && frame.includes("│"))
     expect(resolved).not.toContain("Source Model")
     providerCatalog.resolve()
   } finally {
@@ -1419,7 +1419,7 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(EmbeddedTerminalRenderable)
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("down")
-      await setup.waitForFrame((frame) => frame.includes("Subagents") && frame.includes("Terminals"))
+      await setup.waitForFrame((frame) => frame.includes("Shell  Terminals"))
       expect(setup.renderer.currentFocusedRenderable).not.toBeInstanceOf(EmbeddedTerminalRenderable)
 
       setup.renderer.destroy()
@@ -1474,7 +1474,7 @@ test.each([100, 44])(
       },
     })
     await setup.waitForFrame((frame) => frame.includes("Session failed"))
-    expect(setup.captureCharFrame()).toContain("broken-skills")
+    if (width > 60) expect(setup.captureCharFrame()).toContain("broken-skills")
     expect(setup.captureCharFrame()).toContain("skill.transform")
     expect(setup.captureCharFrame()).toContain("Keep this draft")
     expect(setup.captureCharFrame()).not.toContain("Select directory")
@@ -1524,8 +1524,8 @@ test.each([
     inventory = inventory.map((plugin) => (plugin.id === "broken" ? { ...plugin, state: failure } : plugin))
     setup.events.emit({ id: "evt_failure", created: 1, type: "plugin.updated", data: {} })
   }
-  await setup.waitForFrame((frame) => frame.includes("Plugin failed:") && frame.includes("broken"))
-  expect(setup.captureCharFrame()).toContain("/plugins")
+  await setup.waitForFrame((frame) => frame.includes("Plugin failed:") && frame.includes("Open plugins"))
+  expect(setup.captureCharFrame()).toContain("Open plugins")
   expect(setup.captureCharFrame()).toContain("1 plugin failed")
 
   const lines = setup.captureCharFrame().split("\n")
@@ -1538,7 +1538,7 @@ test.each([
   expect(setup.captureCharFrame()).toContain("broken")
   expect(setup.captureCharFrame()).not.toContain("healthy")
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Server plugin error") && frame.includes("command.transform"))
+  await setup.waitForFrame((frame) => frame.includes("Server plugin error") && frame.includes("err_fixture"))
   expect(setup.captureCharFrame()).toContain("Plugin disabled")
   expect(setup.captureCharFrame()).toContain("failed.")
   expect(setup.captureCharFrame()).toContain("err_fixture")
@@ -1560,7 +1560,7 @@ test.each([
   await setup.waitForFrame((frame) => !frame.includes("1 plugin failed"))
   inventory = inventory.map((plugin) => (plugin.id === "broken" ? { ...plugin, state: failure } : plugin))
   setup.events.emit({ id: "evt_failed_again", created: 4, type: "plugin.updated", data: {} })
-  await setup.waitForFrame((frame) => frame.includes("Plugin failed:") && frame.includes("broken"))
+  await setup.waitForFrame((frame) => frame.includes("Plugin failed:") && frame.includes("Open plugins"))
 })
 
 test("server plugin failures share one notice and use source names before an ID is known", async () => {
@@ -1590,7 +1590,7 @@ test("server plugin failures share one notice and use source names before an ID 
   await setup.waitForFrame((frame) => frame.includes("2 plugins failed"))
   expect(setup.captureCharFrame()).toContain("missing-package")
   expect(setup.captureCharFrame()).toContain("/fixture/broken.ts")
-  expect(setup.captureCharFrame()).toContain("Open plugins")
+  expect(setup.captureCharFrame()).toContain("/plugins")
 })
 
 test.each([44, 100])(

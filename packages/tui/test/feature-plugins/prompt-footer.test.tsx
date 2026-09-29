@@ -22,7 +22,7 @@ function makeContext(input: {
     theme: { text: { base, muted }, border: { base: muted }, hue: { accent: { 500: accent } } },
     keymap: {
       shortcuts: (id: string) =>
-        id === "command.palette.show" ? ["ctrl+p"] : id === "session.child.first" ? ["ctrl+j"] : [],
+        id === "command.palette.show" ? ["ctrl+p"] : id === "agents.focus" ? ["ctrl+j"] : [],
       dispatch: (id: string) => input.dispatched?.push(id),
     },
     data: {

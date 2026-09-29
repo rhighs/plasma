@@ -309,7 +309,6 @@ export function createDialogApi(
     },
     set(options) {
       dialog.setSize(options.size ?? "medium")
-      dialog.setCentered(options.centered ?? false)
     },
     clear() {
       dialog.clear()

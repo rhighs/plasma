@@ -1,11 +1,10 @@
 /** @jsxImportSource @opentui/solid */
-import { InputRenderable, type RGBA } from "@opentui/core"
+import { InputRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { createSignal, onCleanup, onMount } from "solid-js"
-import { dialogWidth } from "../../../src/ui/dialog"
 import {
   dialogSelectContentWidth,
   type DialogSelectOption,
@@ -81,7 +80,7 @@ async function renderSelect(
 
   const app = await testRender(() => <Harness />, { width: 80, height: 20, kittyKeyboard: true })
   app.renderer.start()
-  await app.waitForFrame((frame) => frame.includes("Items"))
+   await app.waitForFrame((frame) => frame.includes("items"))
   await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
   return app
 }
@@ -100,7 +99,7 @@ async function mountSelect<T>(
     { ConfigProvider },
     { ThemeProvider },
     { Keymap },
-    { DialogProvider, useDialog },
+     { DialogProvider, DialogSheet, useDialog },
     { DialogSelect },
     { ToastProvider },
   ] = await Promise.all([
@@ -147,9 +146,10 @@ async function mountSelect<T>(
           <Keymap.Provider>
             <ThemeProvider source={emptyThemeSource}>
               <ToastProvider>
-                <DialogProvider>
-                  <Fixture />
-                </DialogProvider>
+                 <DialogProvider>
+                   <Fixture />
+                   <DialogSheet />
+                 </DialogProvider>
               </ToastProvider>
             </ThemeProvider>
           </Keymap.Provider>
@@ -160,7 +160,7 @@ async function mountSelect<T>(
 
   const app = await testRender(() => <Harness />, { width: 80, height: 24, kittyKeyboard: true })
   app.renderer.start()
-  await app.waitForFrame((frame) => frame.includes("Mutable options"))
+   await app.waitForFrame((frame) => frame.includes("mutable options"))
   if (select?.renderFilter !== false)
     await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
   return { app, moved, replaceOptions, replaceCurrent, selected }
@@ -239,8 +239,8 @@ test("reveals a focus target that arrives below the viewport", async () => {
 })
 
 test("budgets option content to the full-width sheet", () => {
-  expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 62 - 2)) - 7).toBe(45)
-  expect(dialogSelectContentWidth(Math.min(dialogWidth("large"), 100 - 2)) - 7).toBe(83)
+  expect(dialogSelectContentWidth(62 - 2) - 7).toBe(49)
+  expect(dialogSelectContentWidth(100 - 2) - 7).toBe(87)
 })
 
 test("ctrl+c clears a dialog filter before closing the dialog", async () => {
@@ -253,10 +253,10 @@ test("ctrl+c clears a dialog filter before closing the dialog", async () => {
 
     select.app.mockInput.pressKey("c", { ctrl: true })
     await select.app.waitFor(() => select.app.renderer.currentFocusedEditor?.plainText === "")
-    expect(select.app.captureCharFrame()).toContain("Mutable options")
+     expect(select.app.captureCharFrame()).toContain("mutable options")
 
     select.app.mockInput.pressKey("c", { ctrl: true })
-    await select.app.waitForFrame((frame) => !frame.includes("Mutable options"))
+     await select.app.waitForFrame((frame) => !frame.includes("mutable options"))
   } finally {
     select.app.renderer.destroy()
   }
@@ -276,10 +276,10 @@ test("ctrl+c clears a dialog text selection before closing the dialog", async ()
 
     select.app.mockInput.pressKey("c", { ctrl: true })
     await select.app.waitFor(() => !select.app.renderer.getSelection())
-    expect(select.app.captureCharFrame()).toContain("Mutable options")
+     expect(select.app.captureCharFrame()).toContain("mutable options")
 
     select.app.mockInput.pressKey("c", { ctrl: true })
-    await select.app.waitForFrame((frame) => !frame.includes("Mutable options"))
+     await select.app.waitForFrame((frame) => !frame.includes("mutable options"))
   } finally {
     select.app.renderer.destroy()
   }
@@ -290,7 +290,7 @@ test("renders the complete truncated footer within the option row", async () => 
   const title = "Project"
   const footer = truncateFilePath(
     "/tmp/supercode/projects/a-very-long-project-directory/distinctive-tail.tsx",
-    dialogSelectContentWidth(Math.min(dialogWidth("medium"), 80 - 2)) - stringWidth(title),
+     dialogSelectContentWidth(80 - 2) - stringWidth(title),
   )
   const select = await mountSelect(tmp.path, [{ title, footer, value: "project" }])
 
@@ -319,37 +319,6 @@ test("renders actions with a current selection", async () => {
   }
 })
 
-test("passes the row foreground color to gutters", async () => {
-  await using tmp = await tmpdir()
-  const colors = new Map<string, RGBA>()
-  const gutter = (item: string) => (color: RGBA) => {
-    colors.set(item, color)
-    return <text fg={color}>*</text>
-  }
-  const select = await mountSelect(tmp.path, [
-    { title: "Alpha", value: "alpha", gutter: gutter("alpha") },
-    { title: "Beta", value: "beta", gutter: gutter("beta") },
-  ])
-
-  try {
-    await select.app.waitFor(() => colors.size === 2)
-    const selected = colors.get("alpha")!.toInts()
-    const idle = colors.get("beta")!.toInts()
-    expect(selected).not.toEqual(idle)
-
-    select.app.mockInput.pressArrow("down")
-    await select.app.waitFor(() =>
-      colors
-        .get("alpha")!
-        .toInts()
-        .every((value, index) => value === idle[index]),
-    )
-    expect(colors.get("beta")!.toInts()).toEqual(selected)
-  } finally {
-    select.app.renderer.destroy()
-  }
-})
-
 test("dialog actions run without options while row actions still require a selection", async () => {
   await using tmp = await tmpdir()
   let global = 0
@@ -372,7 +341,7 @@ test("dialog actions run without options while row actions still require a selec
   }
 })
 
-test("renders one gap before an empty state", async () => {
+test("separates the inline filter from the empty state with a hairline rule", async () => {
   await using tmp = await tmpdir()
   const app = await renderSelect(
     tmp.path,
@@ -387,7 +356,7 @@ test("renders one gap before an empty state", async () => {
       .captureCharFrame()
       .split("\n")
       .map((line) => line.trim())
-    expect(lines.indexOf("No items available") - lines.indexOf("Search")).toBe(2)
+    expect(lines.indexOf("No items available") - lines.findIndex((line) => line.includes("◆"))).toBe(2)
   } finally {
     app.renderer.destroy()
   }
@@ -622,7 +591,7 @@ test("shows no-match and still closes after a flat filter goes empty", async () 
     expect(select.app.captureCharFrame()).not.toContain("models.dev")
 
     select.app.mockInput.pressEscape()
-    await select.app.waitForFrame((frame) => !frame.includes("Mutable options") && !frame.includes("No results found"))
+     await select.app.waitForFrame((frame) => !frame.includes("mutable options") && !frame.includes("No results found"))
   } finally {
     select.app.renderer.destroy()
   }

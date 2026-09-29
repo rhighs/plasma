@@ -255,22 +255,22 @@ test("permission layers leave the focused peer's Enter and navigation alone unti
   }
 })
 
-test("Esc on a subagent's permission rejects it and interrupts the root turn", async () => {
+test("Esc on a subagent's permission rejects it without sending an interrupt", async () => {
   await using tmp = await tmpdir()
   const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />, "ses_parent")
   try {
     panes.setActive(true)
     panes.app.mockInput.pressEscape()
-    await panes.app.waitFor(() => panes.replies.length === 1 && panes.interrupts.length === 1)
+    await panes.app.waitFor(() => panes.replies.length === 1)
     expect(panes.replies).toEqual([{ decision: "reject" }])
-    expect(panes.interrupts).toEqual(["/api/session/ses_parent/interrupt"])
+    expect(panes.interrupts).toEqual([])
     expect(panes.app.captureCharFrame()).not.toContain("Tell Supercode what to do differently")
   } finally {
     panes.app.renderer.destroy()
   }
 })
 
-test("Esc on a subagent's question cancels it and interrupts the root turn", async () => {
+test("Esc on a subagent's question cancels it without sending an interrupt", async () => {
   await using tmp = await tmpdir()
   const panes = await mountPanes(
     tmp.path,
@@ -282,9 +282,9 @@ test("Esc on a subagent's question cancels it and interrupts the root turn", asy
   try {
     panes.setActive(true)
     panes.app.mockInput.pressEscape()
-    await panes.app.waitFor(() => panes.cancellations.length === 1 && panes.interrupts.length === 1)
+    await panes.app.waitFor(() => panes.cancellations.length === 1)
     expect(panes.cancellations).toEqual(["/api/session/ses_scoped/form/frm_scoped"])
-    expect(panes.interrupts).toEqual(["/api/session/ses_parent/interrupt"])
+    expect(panes.interrupts).toEqual([])
   } finally {
     panes.app.renderer.destroy()
   }

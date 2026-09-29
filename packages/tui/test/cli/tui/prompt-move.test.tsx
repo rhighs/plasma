@@ -10,7 +10,7 @@ import { Keymap } from "../../../src/context/keymap"
 import { LocationProvider, useLocation } from "../../../src/context/location"
 import { RouteProvider, useRoute } from "../../../src/context/route"
 import { ThemeProvider } from "../../../src/context/theme"
-import { DialogProvider } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet } from "../../../src/ui/dialog"
 import { ToastProvider, useToast } from "../../../src/ui/toast"
 import { SessionLocationMissing } from "../../../src/routes/session/location-missing"
 import { emptyThemeSource } from "../../fixture/fixture"
@@ -105,6 +105,22 @@ test.each([false, true])("selecting a workspace opens Home without moving a sess
     expect(fixture.requests).toEqual([])
     expect(fixture.move.pending()).toBe(false)
     if (!home) expect(fixture.data.session.get("ses_clone")?.location.directory).toBe(clone)
+  } finally {
+    fixture.app.renderer.destroy()
+  }
+})
+
+test("the worktree picker scrolls to its last option without clipping its footer at 24 rows", async () => {
+  const fixture = await renderMove({ directory: clone, home: true, many: true, height: 24 })
+  try {
+    await fixture.move.open()
+    await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof InputRenderable)
+    for (let index = 0; index < 32; index++) fixture.app.mockInput.pressArrow("down")
+    const frame = await fixture.app.waitForFrame((text) => text.includes("branch-29"))
+    const lines = frame.split("\n")
+    expect(lines.findIndex((line) => line.includes("branch-29"))).toBeLessThan(lines.findIndex((line) => line.includes("esc close")))
+    expect(lines.findIndex((line) => line.includes("esc close"))).toBeLessThan(14)
+    expect(frame).toContain("enter select")
   } finally {
     fixture.app.renderer.destroy()
   }
@@ -281,6 +297,8 @@ test("does not open creation when the selected Home location lookup fails", asyn
 
 async function renderMove(input: {
   directory: string
+  height?: number
+  many?: boolean
   worktree?: string
   home?: boolean
   launch?: string
@@ -338,7 +356,7 @@ async function renderMove(input: {
         return json(
           projectID === input.launchProjectID
             ? [{ directory: launch }]
-            : [{ directory: main }, { directory: clone }, { directory: linked, strategy: "git" }],
+            : [{ directory: main }, { directory: clone }, { directory: linked, strategy: "git" }, ...(input.many ? Array.from({ length: 30 }, (_, index) => ({ directory: `${main}/branch-${index}`, strategy: "git" })) : [])],
         )
       }
       if (request.method === "POST") {
@@ -397,6 +415,7 @@ async function renderMove(input: {
                       <ThemeProvider source={emptyThemeSource}>
                         <DialogProvider>
                           <Probe />
+                          <DialogSheet />
                         </DialogProvider>
                       </ThemeProvider>
                     </LocationProvider>
@@ -408,7 +427,7 @@ async function renderMove(input: {
         </ConfigProvider>
       </TestTuiContexts>
     ),
-    { width: 100, height: 30, kittyKeyboard: true },
+    { width: 100, height: input.height ?? 30, kittyKeyboard: true },
   )
   app.renderer.start()
   await app.waitFor(() => move !== undefined)

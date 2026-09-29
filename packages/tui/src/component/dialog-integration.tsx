@@ -110,11 +110,9 @@ export function DialogIntegration(
         title: integration.name,
         value: integration.id,
         description: methods.length === 0 ? "Environment only" : undefined,
-        footer: connectionSummary(integration) || undefined,
+        footer: `${integration.connections.length > 0 ? "connected · " : ""}${connectionSummary(integration)}` || undefined,
         category,
         disabled: methods.length === 0 && credentials.length === 0,
-        gutter:
-          integration.connections.length > 0 ? () => <text fg={theme.text.feedback.success.base}>✓</text> : undefined,
         onSelect: () => {
           if (credentials.length) return manageConnections(integration, methods, location, dialog, props.onConnected)
           return selectMethod(integration, methods, location, dialog, props.onConnected)

@@ -10,7 +10,7 @@ import { Keymap } from "../../src/context/keymap"
 import { LocationProvider } from "../../src/context/location"
 import { RouteProvider, useRoute } from "../../src/context/route"
 import { ThemeProvider } from "../../src/context/theme"
-import { DialogProvider, useDialog } from "../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { createApi, createEventStream, createFetch } from "../fixture/tui-client"
@@ -72,6 +72,7 @@ for (const width of [40, 100]) {
                         <ToastProvider>
                           <DialogProvider>
                             <OpenDialog />
+                            <DialogSheet />
                           </DialogProvider>
                         </ToastProvider>
                       </Keymap.Provider>

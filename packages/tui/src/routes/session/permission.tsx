@@ -137,17 +137,13 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
       .catch((error: unknown) => toast.error(error))
   }
 
-  // Esc is the universal stop: reject this request and interrupt the whole turn, including a
-  // parent that would otherwise continue after its subagent is declined.
+  // Escape rejects this request; Ctrl+C is the separate session interruption shortcut.
   function stop() {
-    void Promise.all([
-      data.session.permission.reply({
+    void data.session.permission.reply({
         sessionID: props.request.sessionID,
         requestID: props.request.id,
         decision: "reject",
-      }),
-      client.api.session.interrupt({ sessionID: data.session.root(props.request.sessionID), resume: false }),
-    ]).catch((error: unknown) => toast.error(error))
+      }).catch((error: unknown) => toast.error(error))
   }
 
   return (

@@ -1,10 +1,8 @@
 import { createContext, createSignal, onCleanup, useContext, type ParentProps, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useTheme } from "../context/theme"
-import { useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { TextAttributes } from "@opentui/core"
+import { useRenderer } from "@opentui/solid"
 import { errorMessage } from "../util/error"
-import { stringWidth } from "../util/string-width"
 export type ToastOptions = {
   title?: string
   message: string
@@ -31,49 +29,19 @@ function ToastSurface(props: {
   onActivate: () => void
 }) {
   const theme = useTheme()
-  const dimensions = useTerminalDimensions()
   const renderer = useRenderer()
   const [hovered, setHovered] = createSignal(false)
   const hover = (value: boolean) => {
     setHovered(value)
     props.onHover?.(value)
   }
-  const max = () => Math.min(64, dimensions().width - 4)
-  const tail = () =>
-    (props.pending ? String(props.pending).length + 9 : 0) +
-    (props.toast.action ? stringWidth(props.toast.action.label) + 4 : 0)
-  const head = () => (props.toast.title ? 2 + stringWidth(props.toast.title) : 0)
-  const inline = () => 2 + (head() ? head() + 1 : 0) + stringWidth(props.toast.message) + tail() + 2 <= max()
-  const width = () =>
-    inline()
-      ? 2 + (head() ? head() + 1 : 0) + stringWidth(props.toast.message) + tail() + 2
-      : Math.min(max(), Math.max(head(), 2 + stringWidth(props.toast.message)) + 2)
   const glyph = () => (props.toast.variant === "error" ? theme.text.feedback.error.base : theme.text.muted)
-  const rest = () => (
-    <>
-      {props.toast.message}
-      <Show when={props.pending}>
-        <span style={{ fg: theme.text.muted }}>{` · +${props.pending} more`}</span>
-      </Show>
-      <Show when={inline() && props.toast.action}>
-        {(action) => <span style={actionStyle()}>{`  › ${action().label}`}</span>}
-      </Show>
-    </>
-  )
-  const actionStyle = () => ({
-    fg: hovered() ? theme.hue.accent[200] : theme.text.muted,
-    attributes: hovered() ? TextAttributes.BOLD : undefined,
-  })
-
   return (
     <box
-      position="absolute"
-      top={1}
-      right={2}
-      width={width()}
-      paddingLeft={1}
-      paddingRight={1}
-      backgroundColor={theme.background.raised.base}
+      height={1}
+      flexShrink={0}
+      paddingLeft={2}
+      paddingRight={2}
       onMouseOver={() => hover(true)}
       onMouseOut={() => hover(false)}
       onMouseUp={() => {
@@ -81,32 +49,13 @@ function ToastSurface(props: {
         props.onActivate()
       }}
     >
-      <text fg={theme.text.base} wrapMode="word">
+      <text fg={theme.text.muted} wrapMode="none" truncate>
         <span style={{ fg: glyph() }}>{GLYPH[props.toast.variant] + " "}</span>
-        <Show when={props.toast.title} fallback={rest()}>
-          {props.toast.title}
-          <Show when={inline()}>
-            <span style={{ fg: theme.text.muted }}>{" · "}</span>
-            {rest()}
-          </Show>
-        </Show>
+        <Show when={props.toast.title}>{props.toast.title} · </Show>
+        {props.toast.message}
+        <Show when={props.pending}>{` · +${props.pending} more`}</Show>
+        <Show when={props.toast.action}>{(action) => <span style={{ fg: hovered() ? theme.text.base : theme.text.muted }}>{` · ${action().label}`}</span>}</Show>
       </text>
-      <Show when={!inline()}>
-        <box paddingLeft={2}>
-          <Show when={props.toast.title}>
-            <text fg={theme.text.base} wrapMode="word">
-              {rest()}
-            </text>
-          </Show>
-          <Show when={props.toast.action}>
-            {(action) => (
-              <text wrapMode="none">
-                <span style={actionStyle()}>{`› ${action().label}`}</span>
-              </text>
-            )}
-          </Show>
-        </box>
-      </Show>
     </box>
   )
 }

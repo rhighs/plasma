@@ -7,7 +7,7 @@ import { tmpdir } from "./fixture/fixture"
 
 test("/context lists the next request by category with right-aligned, marked estimates", async () => {
   await using state = await tmpdir()
-  const setup = await createTestRenderer({ width: 100, height: 36, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: 100, height: 60, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const session = {
     id: "ses_context",
@@ -64,7 +64,7 @@ test("/context lists the next request by category with right-aligned, marked est
     await setup.mockInput.typeText("/context")
     setup.mockInput.pressEnter()
     const frame = await setup.waitForFrame((frame) => frame.includes("MCP & Code Mode tools"))
-    expect(frame).toContain("By category")
+    expect(frame).toContain("by category")
     const lines = frame.split("\n")
     const line = (title: string) => {
       const found = lines.find((item) => item.includes(title))

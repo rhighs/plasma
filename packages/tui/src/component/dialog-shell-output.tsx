@@ -24,7 +24,6 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
   let scroll: ScrollBoxRenderable | undefined
 
   dialog.setSize("xlarge")
-  dialog.setCentered(true)
 
   createEffect(() => {
     // The running-shell inventory drops exited commands. Keep this view tied to

@@ -12,7 +12,7 @@ import { PermissionProvider } from "../../src/context/permission"
 import { RouteProvider, useRoute } from "../../src/context/route"
 import { ThemeProvider } from "../../src/context/theme"
 import { ToastProvider } from "../../src/ui/toast"
-import { DialogProvider, useDialog } from "../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../src/ui/dialog"
 import type { ModelPreference } from "../../src/model-preference"
 import { tmpdir } from "./fixture"
 import { createApi, createEventStream, createFetch, directory, json, type FetchHandler } from "./tui-client"
@@ -72,6 +72,7 @@ export async function renderLocal(
                             <LocalProvider>
                               <DialogProvider>
                                 <Probe />
+                                <DialogSheet />
                               </DialogProvider>
                             </LocalProvider>
                           </PermissionProvider>

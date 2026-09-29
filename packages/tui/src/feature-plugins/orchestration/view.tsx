@@ -2,13 +2,12 @@ import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import type { Plugin } from "@supercode/plugin/tui"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
-import { agentTree, type AgentInfo } from "../../component/progress/agent-tree"
-import { AgentTreeView } from "../../component/progress/agent-tree-view"
+import { Locale } from "../../util/locale"
 import { clock, count, GLYPH, SEP, type Mark } from "../../component/progress/format"
 import { focus, live, stages } from "../../component/progress/pipeline"
 import { accent, PipelineGraph, PipelineLine, stageSummary, tone } from "../../component/progress/pipeline-view"
 import { pulseAt, useNow } from "../../component/progress/pulse"
-import { activity, outcome, outputTokens as tokens, running, target, verb } from "../../component/progress/verb"
+import { outcome, outputTokens as tokens, running, target, verb } from "../../component/progress/verb"
 import { currentRun, orchestration } from "../../context/orchestration"
 
 type Context = Plugin.Context
@@ -16,20 +15,6 @@ type Context = Plugin.Context
 export const ROUTE = "workflow"
 
 const UNSETTLED = new Set<WorkflowRun["status"]>(["queued", "running", "waiting", "paused"])
-
-export function useAgentInfo(context: Context) {
-  const synced = new Set<string>()
-  return (task: TaskInfo): AgentInfo => {
-    const id = task.sessionID
-    if (!id) return {}
-    if (task.status === "running" && !synced.has(id)) {
-      synced.add(id)
-      void context.data.session.message.sync(id).catch(() => synced.delete(id))
-    }
-    const messages = context.data.session.message.list(id)
-    return { activity: activity(messages, context.ui.format.path), tokens: tokens(messages) }
-  }
-}
 
 export function Progress(props: {
   context: Context
@@ -41,6 +26,7 @@ export function Progress(props: {
 }) {
   const theme = () => props.context.theme
   const animate = () => props.animate ?? true
+  const dims = useTerminalDimensions()
   const tasks = createMemo(() => orchestration.tasks[props.sessionID] ?? [])
   const run = createMemo(() => currentRun(props.sessionID))
   const busy = createMemo(
@@ -51,41 +37,66 @@ export function Progress(props: {
   const ticking = createMemo(() => animate() && tasks().length + (run() ? 1 : 0) > 0)
   const now = useNow(ticking)
   const pulse = () => pulseAt(now(), animate() && busy())
-  const info = useAgentInfo(props.context)
-  const tree = createMemo(() => agentTree(tasks(), now(), info))
+  const children = createMemo(() =>
+    props.context.data.session.family(props.sessionID)
+      .filter((id) => id !== props.sessionID && props.context.data.session.status(id) === "running")
+      .map((id) => ({ id, session: props.context.data.session.get(id) })),
+  )
   const list = createMemo(() => {
     const item = run()
     if (!item || !UNSETTLED.has(item.status)) return []
     return stages(item, orchestration.steps[item.id] ?? [], tasks())
   })
-  const [sel, setSel] = createSignal(0)
-  const rows = () => tree().rows
+  const [selected, setSelected] = createSignal("")
+  const [width, setWidth] = createSignal(dims().width)
+  const selectedIndex = () => Math.max(0, children().findIndex((child) => child.id === selected()))
+  const capacity = () => width() < 60 ? 1 : width() < 100 ? 2 : 3
+  const first = () => Math.max(0, Math.min(selectedIndex(), children().length - capacity()))
+  const shown = () => children().slice(first(), first() + capacity())
+  const cellWidth = () => Math.max(8, Math.floor((width() - 23) / Math.max(1, shown().length)))
   const open = (id: string | undefined) => {
     if (!id) return
     props.onBlur?.()
     props.context.ui.router.navigate({ type: "session", sessionID: id })
   }
   createEffect(() => {
-    if (props.focused && rows().length === 0) props.onBlur?.()
+    const list = children()
+    if (list.length === 0) {
+      setSelected("")
+      if (props.focused) props.onBlur?.()
+      return
+    }
+    if (!list.some((child) => child.id === selected())) setSelected(list[0]!.id)
   })
-  createEffect(on(() => props.focused, (on) => on && setSel(0)))
   props.context.keymap.layer(() => ({
-    enabled: () => Boolean(props.focused) && rows().length > 0,
+    enabled: () => Boolean(props.focused) && children().length > 0,
     priority: 20,
     commands: [
-      { bind: "up,k", title: "Previous agent", group: "Agents", run: () => void setSel((idx) => Math.max(0, idx - 1)) },
       {
-        bind: "down,j",
+        bind: "left,up",
+        title: "Previous agent",
+        group: "Agents",
+        run: () => setSelected(children()[Math.max(0, selectedIndex() - 1)]!.id),
+      },
+      {
+        bind: "right,down",
         title: "Next agent",
         group: "Agents",
-        run: () => void setSel((idx) => Math.min(rows().length - 1, idx + 1)),
+        run: () => setSelected(children()[Math.min(children().length - 1, selectedIndex() + 1)]!.id),
       },
-      { bind: "return", title: "Open agent session", group: "Agents", run: () => open(rows()[sel()]?.sessionID) },
+      { bind: "return", title: "Open agent session", group: "Agents", run: () => open(children()[selectedIndex()]?.id) },
       { bind: "escape", title: "Leave agents", group: "Agents", run: () => props.onBlur?.() },
     ],
   }))
   return (
-    <box flexDirection="column" flexShrink={0}>
+    <box
+      width="100%"
+      flexDirection="column"
+      flexShrink={0}
+      onSizeChange={function () {
+        setWidth(this.width)
+      }}
+    >
       <Show when={list().length > 0 && run()}>
         {(item) => (
           <box paddingLeft={1}>
@@ -100,13 +111,36 @@ export function Progress(props: {
           </box>
         )}
       </Show>
-      <AgentTreeView
-        theme={theme()}
-        tree={tree()}
-        pulse={pulse()}
-        selected={props.focused ? Math.min(sel(), rows().length - 1) : undefined}
-        onOpen={open}
-      />
+      <Show when={children().length > 0}>
+         <box width="100%" height={1} flexShrink={0} flexDirection="row" paddingLeft={1} gap={1}>
+           <text fg={theme().text.muted} wrapMode="none" flexShrink={0}>Agents</text>
+          <Show when={first() > 0}>
+            <text fg={theme().text.muted} wrapMode="none">+{first()}</text>
+          </Show>
+          <For each={shown()}>
+            {(child) => (
+              <text
+                wrapMode="none"
+                fg={
+                  props.focused && selected() === child.id
+                    ? theme().text.formfield.focused
+                    : theme().text.action.secondary.base
+                }
+                onMouseUp={() => open(child.id)}
+              >
+                {props.focused && selected() === child.id ? "▸" : "◆"}{" "}
+                {Locale.truncateWidth(
+                  [child.session?.agent, child.session?.title].filter(Boolean).join(": ") || child.id,
+                  cellWidth(),
+                )}
+              </text>
+            )}
+          </For>
+          <Show when={first() + shown().length < children().length}>
+            <text fg={theme().text.muted} wrapMode="none">+{children().length - first() - shown().length}</text>
+          </Show>
+        </box>
+      </Show>
     </box>
   )
 }
@@ -436,4 +470,3 @@ function StageUnits(props: {
     </box>
   )
 }
-

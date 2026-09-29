@@ -6,7 +6,7 @@ import { createSignal, Show, type JSX } from "solid-js"
 import { ConfigProvider } from "../../../src/config"
 import { ThemeProvider } from "../../../src/context/theme"
 import { Keymap } from "../../../src/context/keymap"
-import { DialogProvider } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { DiffViewerImage, isDiffImageFile } from "../../../src/feature-plugins/system/diff-viewer-image"
 import { diffImageFixture } from "../../fixture/diff-image"
@@ -155,7 +155,10 @@ function renderImage(
           <Keymap.Provider>
             <ThemeProvider source={emptyThemeSource}>
               <ToastProvider>
-                <DialogProvider>{component()}</DialogProvider>
+                 <DialogProvider>
+                   {component()}
+                   <DialogSheet />
+                 </DialogProvider>
               </ToastProvider>
             </ThemeProvider>
           </Keymap.Provider>

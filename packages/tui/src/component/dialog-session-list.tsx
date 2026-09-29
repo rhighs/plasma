@@ -1,9 +1,7 @@
-import { createMemo, createResource, createSignal, onMount, Show } from "solid-js"
+import { createMemo, createResource, createSignal, onMount } from "solid-js"
 import path from "path"
 import type { SessionInfo } from "@supercode/client"
 import { Project } from "@supercode/schema/project"
-import { TextAttributes } from "@opentui/core"
-import type { RGBA } from "@opentui/core"
 import { useDialog } from "../ui/dialog"
 import { DialogSelect } from "../ui/dialog-select"
 import { useRoute } from "../context/route"
@@ -16,7 +14,6 @@ import { useLocal } from "../context/local"
 import { createDebouncedSignal } from "../util/signal"
 import { useToast } from "../ui/toast"
 import { DialogSessionRename } from "./dialog-session-rename"
-import { Spinner } from "./spinner"
 import { errorMessage } from "../util/error"
 import { useSessionTabs } from "../context/session-tabs"
 import { useStorage } from "../context/storage"
@@ -167,16 +164,9 @@ export function DialogSessionList() {
           : withTimestampedFallback(session),
         value: session.id,
         category,
-        footer,
+        footer: [slot !== undefined ? `slot ${slot}` : undefined, data.session.status(session.id) === "running" || data.session.family(session.id).some((id) => data.session.status(id) === "running") ? "running" : undefined, footer].filter(Boolean).join(" · "),
         bg: deleting ? theme.background.action.destructive.focused : undefined,
         fg: deleting ? theme.text.action.destructive.focused : undefined,
-        gutter:
-          data.session.status(session.id) === "running" ||
-          data.session.family(session.id).some((id) => data.session.status(id) === "running")
-            ? (color: RGBA) => <Spinner color={color} />
-            : slot === undefined
-              ? undefined
-              : () => <text fg={theme.hue.accent[200]}>{slot}</text>,
       }
     }
 
@@ -194,17 +184,7 @@ export function DialogSessionList() {
 
   return (
     <DialogSelect
-      title="Sessions"
-      titleView={
-        <box flexDirection="row">
-          <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-            Sessions
-          </text>
-          <Show when={!allProjects() && currentProjectName()}>
-            <text fg={theme.text.muted}> for {currentProjectName()}</text>
-          </Show>
-        </box>
-      }
+      title={`sessions${!allProjects() && currentProjectName() ? ` for ${currentProjectName()}` : ""}`}
       options={options()}
       skipFilter={true}
       current={currentSessionID()}

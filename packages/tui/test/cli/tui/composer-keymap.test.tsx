@@ -11,7 +11,7 @@ import { LocationProvider } from "../../../src/context/location"
 import { RouteProvider, useRoute } from "../../../src/context/route"
 import { ThemeProvider } from "../../../src/context/theme"
 import { Composer } from "../../../src/routes/session/composer"
-import { DialogProvider } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { createApi, createEventStream, createFetch, directory, json } from "../../fixture/tui-client"
 import { TestTuiContexts } from "../../fixture/tui-environment"
@@ -26,7 +26,7 @@ const sessions = {
 const shells = [shell("sh-a", "bun test"), shell("sh-b", "bun dev"), shell("sh-c", "python3 - <<'PY'\nimport json")]
 
 async function renderComposer(
-  defaultTab: "subagents" | "shell",
+  defaultTab: "shell",
   keybinds: Partial<TuiKeybind.Keybinds>,
   focusedTextarea = false,
 ) {
@@ -87,6 +87,7 @@ async function renderComposer(
       <>
         {focusedTextarea && <textarea focused={true} initialValue="draft" />}
         <Composer sessionID="parent" open={true} defaultTab={defaultTab} onClose={() => closed++} />
+        <DialogSheet />
       </>
     )
   }
@@ -140,31 +141,6 @@ async function renderComposer(
   }
 }
 
-test("disabled subagent bindings have no component fallbacks", async () => {
-  const composer = await renderComposer("subagents", {
-    "composer.subagent.up": "none",
-    "composer.subagent.down": "none",
-    "composer.subagent.select": "none",
-    "composer.subagent.interrupt": "none",
-  })
-  try {
-    expect(composer.app.captureCharFrame()).toContain("First")
-    composer.app.mockInput.pressArrow("up")
-    composer.app.mockInput.pressEnter()
-    composer.app.mockInput.pressKey("d", { ctrl: true })
-    await composer.app.renderOnce()
-    expect(composer.closed()).toBe(0)
-    expect(composer.route()).toMatchObject({ type: "session", sessionID: "parent" })
-    expect(composer.interrupted).toEqual([])
-
-    composer.app.mockInput.pressArrow("down")
-    composer.dispatch("composer.subagent.select")
-    expect(composer.route()).toMatchObject({ type: "session", sessionID: "child-a" })
-  } finally {
-    composer.app.renderer.destroy()
-  }
-})
-
 test("disabled shell bindings have no component fallbacks", async () => {
   const composer = await renderComposer("shell", {
     "composer.shell.up": "none",
@@ -203,10 +179,8 @@ test("shell list shows one line per command", async () => {
 })
 
 test("configured composer bindings work with a focused textarea", async () => {
-  const composer = await renderComposer("subagents", { "composer.shell.kill": "ctrl+u" }, true)
+  const composer = await renderComposer("shell", { "composer.shell.kill": "ctrl+u" }, true)
   try {
-    composer.app.mockInput.pressArrow("right")
-    await composer.app.renderOnce()
     expect(composer.app.captureCharFrame()).toContain("bun test")
     composer.app.mockInput.pressKey("u", { ctrl: true })
     await wait(() => composer.removed.length === 1)

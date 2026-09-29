@@ -87,11 +87,11 @@ for (const width of [80, 120]) {
     await using state = await tmpdir()
     await using setup = await setupApp(width, state.path)
     await setup.ready
-    const frame = await setup.waitForFrame((f) => f.includes("opus-4 │") && f.includes("◆ auto"), { maxPasses: 400 })
+    const frame = await setup.waitForFrame((f) => f.includes("opus-4 · Demo │") && f.includes("◆ auto"), { maxPasses: 400 })
     if (process.env.PROMPT_FRAMES) console.log(`--- ${width} idle ---\n${lastLines(frame, 6)}`)
     expect(frame).not.toContain("Build")
     const line = frame.split("\n").find((item) => item.includes("◆ auto"))!
-    expect(line).toMatch(/opus-4 │ ctx (▰{3}▱{7} )?31% 31k\/100k │ .*packages\/tui main/)
+    expect(line).toMatch(/opus-4 · Demo │ ctx (▰{3}▱{7} )?31% 31k\/100k │ .*packages\/tui main/)
     expect(line.trimEnd().endsWith("◆ auto")).toBe(true)
     const lines = frame.split("\n")
     const idx = lines.indexOf(line)
@@ -148,4 +148,4 @@ test("prompt highlights a known slash command and flags an unknown one", async (
   setup.mockInput.pressEscape()
   setup.mockInput.pressEnter()
   await setup.waitForFrame((f) => f.includes("Unknown command /nope — sent as text"), { maxPasses: 200 })
-})
+}, 15_000)

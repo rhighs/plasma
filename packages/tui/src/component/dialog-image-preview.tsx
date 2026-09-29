@@ -17,10 +17,10 @@ export function DialogImagePreview(props: { images: readonly ImagePreviewItem[];
   const [index, setIndex] = createSignal(Math.max(0, Math.min(props.images.length - 1, props.initial)))
   const [failed, setFailed] = createSignal(false)
   const current = createMemo(() => props.images[index()])
-  const imageHeight = createMemo(() => Math.max(3, dimensions().height - 8))
+  // Leave room in the inline sheet for its heading, footer, two gaps, and bottom padding.
+  const imageHeight = createMemo(() => Math.max(1, Math.floor(dimensions().height * 0.6) - 5))
 
   dialog.setSize("xlarge")
-  dialog.setCentered(true)
 
   function move(direction: number) {
     if (props.images.length < 2) return

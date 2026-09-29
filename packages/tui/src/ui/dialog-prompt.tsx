@@ -99,11 +99,12 @@ export function DialogPrompt(props: DialogPromptProps) {
 
   return (
     <box paddingLeft={sheetGutter(dimensions().width)} paddingRight={sheetGutter(dimensions().width)}>
-      <text fg={theme.text.muted}>{props.title}</text>
+       <text fg={theme.text.muted}>{props.title.toLowerCase()}</text>
+       <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
       {props.description?.()}
       <box flexDirection="row" paddingTop={1}>
         <text fg={props.busy ? theme.text.muted : theme.hue.accent[200]} flexShrink={0}>
-          {"› "}
+           {"◆ "}
         </text>
         <textarea
           height={1}
@@ -125,7 +126,8 @@ export function DialogPrompt(props: DialogPromptProps) {
       <Show when={props.busy}>
         <Spinner color={theme.text.muted}>{props.busyText ?? "Working…"}</Spinner>
       </Show>
-      <box paddingTop={1}>
+       <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+       <box>
         <Show when={!props.busy} fallback={<text fg={theme.text.muted}>processing…</text>}>
           <DialogHints
             hints={[

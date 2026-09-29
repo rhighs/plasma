@@ -31,6 +31,7 @@ import {
   onCleanup,
   batch,
   Show,
+  type ParentProps,
 } from "solid-js"
 import {
   TuiLifecycleProvider,
@@ -43,7 +44,7 @@ import {
   useTuiTerminalEnvironment,
   type TuiApp,
 } from "./context/runtime"
-import { DialogProvider, useDialog } from "./ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "./ui/dialog"
 import { DialogIntegration } from "./component/dialog-integration"
 import { ErrorComponent } from "./component/error-component"
 import { PluginRouteMissing } from "./component/plugin-route-missing"
@@ -389,7 +390,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                           <TmuxEscapeToast />
                                                           <LocalProvider>
                                                             <PromptStashProvider>
-                                                              <DialogProvider>
+                                                               <SessionDialogProvider>
                                                                 <FrecencyProvider>
                                                                   <PromptHistoryProvider>
                                                                     <PromptRefProvider>
@@ -408,7 +409,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                     </PromptRefProvider>
                                                                   </PromptHistoryProvider>
                                                                 </FrecencyProvider>
-                                                              </DialogProvider>
+                                                               </SessionDialogProvider>
                                                             </PromptStashProvider>
                                                           </LocalProvider>
                                                         </ThemeProvider>
@@ -451,6 +452,25 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     if (result.epilogue) process.stdout.write(result.epilogue + "\n")
   })
 })
+
+function SessionDialogProvider(props: ParentProps) {
+  const route = useRoute()
+  const data = useData()
+  const client = useClient()
+  const toast = useToast()
+  return (
+    <DialogProvider
+      scope={() => (route.data.type === "session" ? route.data.sessionID : undefined)}
+      onInterrupt={() => {
+        if (route.data.type !== "session" || data.session.status(route.data.sessionID) !== "running") return false
+        void client.api.session.interrupt({ sessionID: route.data.sessionID, resume: false }).catch(toast.error)
+        return true
+      }}
+    >
+      {props.children}
+    </DialogProvider>
+  )
+}
 
 function App() {
   const log = useLog({ component: "app" })
@@ -1330,6 +1350,9 @@ function App() {
               </Switch>
             </box>
             <Slot path="app" />
+            <Show when={route.data.type === "settings" || route.data.type === "plugin"}>
+              <DialogSheet />
+            </Show>
           </Show>
         </box>
         <Show when={verticalTabsVisible()}>

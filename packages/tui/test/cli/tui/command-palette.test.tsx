@@ -8,7 +8,7 @@ import { CommandPaletteDialog } from "../../../src/component/command-palette"
 import { Keymap } from "../../../src/context/keymap"
 import { RouteProvider, useRoute } from "../../../src/context/route"
 import { ThemeProvider } from "../../../src/context/theme"
-import { DialogProvider, useDialog } from "../../../src/ui/dialog"
+import { DialogProvider, DialogSheet, useDialog } from "../../../src/ui/dialog"
 import { ToastProvider } from "../../../src/ui/toast"
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { emptyThemeSource } from "../../fixture/fixture"
@@ -61,6 +61,7 @@ test("searches settings globally and opens the settings page on the matching row
                 <ToastProvider>
                   <DialogProvider>
                     <Fixture />
+                    <DialogSheet />
                   </DialogProvider>
                 </ToastProvider>
               </ThemeProvider>
