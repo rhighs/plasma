@@ -11,7 +11,7 @@ Multi-step work in supercode runs as **workflows**: small TypeScript scripts the
 /tasks                          open the session of any task, subagent or teammate
 ```
 
-- **Esc** in the owner session pauses the running workflow along with the turn. Esc inside a task's session interrupts that task, which pauses the run.
+- **Ctrl+C** interrupts the current running session. **Esc** remains back/close: inside a child session it returns to the parent without interrupting it. Use `/workflow pause` to pause a run explicitly.
 - **Resume** replays finished steps from the journal and re-runs the interrupted step. **Retry** re-runs a failed run from its failed step; earlier steps are not repeated.
 - Runs are stored in SQLite. A server restart marks running runs paused; `/workflow resume` continues them.
 - The sidebar shows the current run, its phase, and a task tree (active tasks plus the last five finished). Click a task to open its session.

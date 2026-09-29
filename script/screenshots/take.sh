@@ -7,15 +7,15 @@ out="${OUT:-$repo/docs/screenshots}"
 mkdir -p "$out"
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 bin="$repo/packages/cli/dist/supercode"
-port=48191
+port="${SHOTS_PORT:-$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')}"
 
-root=/tmp/sc; rm -rf /tmp/sc; mkdir -p /tmp/sc
+root="$(mktemp -d "${TMPDIR:-/tmp}/supercode-shots.XXXXXX")"
 session="supercode-shots-$$"
 cleanup() {
   tmux kill-session -t "$session" 2>/dev/null || true
   [ -n "${mock_pid:-}" ] && kill "$mock_pid" 2>/dev/null || true
   XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache" "$bin" service stop >/dev/null 2>&1 || true
-  rm -rf "$root"
+  [ "${KEEP:-0}" = 1 ] || rm -rf "$root"
 }
 trap cleanup EXIT
 
@@ -24,6 +24,12 @@ mkdir -p "$XDG_CONFIG_HOME/supercode" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_C
 
 PORT="$port" bun "$repo/script/smoke/mock-openai.ts" >"$root/mock.log" 2>&1 &
 mock_pid=$!
+for _ in $(seq 1 30); do
+  curl -fsS "http://127.0.0.1:$port/v1/models" >/dev/null 2>&1 && break
+  kill -0 "$mock_pid" 2>/dev/null || { cat "$root/mock.log" >&2; exit 1; }
+  sleep 0.2
+done
+curl -fsS "http://127.0.0.1:$port/v1/models" >/dev/null
 
 cat >"$root/supercode.json" <<EOF
 {
@@ -99,6 +105,7 @@ shot model-picker
 keys Escape
 sleep 0.5
 
+
 typ "run a tool please"
 keys Enter
 wait_for "smoke-tool-ok\|Ran" 60 || true
@@ -106,6 +113,26 @@ typ "write big file"
 keys Enter
 wait_for "Wrote big.txt" 60 || true
 shot session-dark 1.5
+
+keys C-x l
+wait_for "sessions for" 10
+shot session-picker
+keys C-d
+wait_for "Press ctrl+d again to confirm" 10
+shot session-confirm
+keys Escape
+sleep 0.5
+keys Escape
+sleep 0.5
+
+typ "/btw what was the last task?"
+keys Enter
+wait_for "The last task was writing a large file." 60
+wait_for "f fork" 10
+shot btw-answer
+keys f
+wait_for "Fork" 20 || true
+shot btw-fork 1.5
 
 typ "/settings"
 keys Enter

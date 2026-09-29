@@ -550,7 +550,7 @@ A session is a conversation stored in the database. New session IDs start with `
 
 **Compaction.** When the context nears the model's window (leaving `compaction.buffer` free, 10% by default), supercode writes a checkpoint: older history becomes a summary, or a provider-native compaction where the model supports one, and the last `compaction.keep.tokens` (15000) stay verbatim. Older rows stay in the database. A checkpoint that can't fit the window is refused rather than written.
 
-**`/btw`.** Asks a one-shot side question with the session's context. It runs no tools and adds nothing to the conversation, and the running turn keeps going. The answer opens in a sheet; press `c` to copy it.
+**`/btw`.** Asks a one-shot side question with the session's context. It runs no tools and adds nothing to the parent conversation, and the running turn keeps going. The answer opens in a sheet; press `c` to copy it or `f` to fork the answer into a new session.
 
 **`/context`.** Breaks the next request down by category: system, instructions, skills, conversation, tool results, compaction, tools, MCP and other.
 
@@ -838,7 +838,7 @@ Pick one with `/themes`, or Settings › Appearance › Theme: moving through th
 
 On narrow terminals the segments drop in this order: speed, cache rate, diff, cost, tokens, context bar, then the directory shortens.
 
-**Live line.** While the agent works, one line above the prompt shows a pulsing glyph, the current activity, elapsed time, output tokens and `esc interrupt`. After Esc it reads `esc interrupting`.
+**Live line.** While the agent works, one line above the prompt shows a pulsing glyph, the current activity, elapsed time, output tokens and `ctrl+c interrupt`. After Ctrl+C it reads `ctrl+c interrupting`.
 
 **Tool cells.** Each tool call is one line: `• Ran bun test · exit 0`, `• Wrote src/export.ts (+24 -3)`. Failures show `×` and the first line of the error. Related searches and reads are grouped (`Searched a, b, c +2 · 12 hits`). Click a cell to expand it, or set `session.verbosity: "high"`.
 
@@ -850,7 +850,7 @@ On narrow terminals the segments drop in this order: speed, cache rate, diff, co
 
 **Sidebar.** Hidden by default. `ctrl+x b` toggles it; `session.sidebar: "auto"` shows it on wide windows. It lists the current workflow run, its phase and a task tree.
 
-**Exit.** `ctrl+c` (on an empty prompt), `ctrl+d`, `ctrl+x q` or `/exit`. supercode prints the session title and `continue supercode -s <id>` so you can come back.
+**Exit.** `ctrl+d`, `ctrl+x q` or `/exit`. supercode prints the session title and `continue supercode -s <id>` so you can come back.
 
 ### Terminal notes
 
@@ -894,7 +894,8 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `/context` | What fills the context window |
 | `/connect` · `/models` · `/themes` | Providers, models, themes |
 | `/init` · `/review [commit\|branch\|pr]` | Guided `AGENTS.md` setup · review changes |
-| `ctrl+c`, `ctrl+d`, `ctrl+x q`, `/exit` | Exit |
+| `ctrl+c` | Interrupt the running agent; clear the idle prompt |
+| `ctrl+d`, `ctrl+x q`, `/exit` | Exit |
 
 ---
 
@@ -913,7 +914,11 @@ Taken from the real binary against a mock provider, in the default `darkened` th
 | ![Settings](docs/screenshots/settings-general.png) | ![Appearance](docs/screenshots/settings-appearance.png) |
 | `/settings`, General tab | Appearance tab: theme with live preview, motion, tabs, diffs |
 | ![Model picker](docs/screenshots/model-picker.png) | ![Help](docs/screenshots/help.png) |
-| The model picker as a bottom sheet | The help sheet (`f1`) |
+| The model picker beneath the transcript | The inline help sheet (`f1`) |
+| ![Session picker](docs/screenshots/session-picker.png) | ![Delete confirmation](docs/screenshots/session-confirm.png) |
+| Browse sessions in the inline picker | Confirm deletion in place with a second `ctrl+d` |
+| ![/btw answer](docs/screenshots/btw-answer.png) | ![/btw fork](docs/screenshots/btw-fork.png) |
+| Ask a side question without adding to the parent transcript | Fork its answer into a normal session with `f` |
 
 Themes:
 

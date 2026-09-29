@@ -19,14 +19,14 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
   ```
 
   A value is one key, a comma-separated list, or `"none"` (or `false`) to unbind. Rows without an id are fixed keys inside one view.
-- Some defaults share a key and depend on focus: `ctrl+x q` is both exit and the queued-prompts view, `ctrl+b` is both cursor-left in the prompt and "send blocking tools to the background", and `ctrl+c` clears a non-empty prompt before it exits. Rebind one of a pair if it gets in your way.
+- Some defaults share a key and depend on focus: `ctrl+x q` is both exit and the queued-prompts view, and `ctrl+b` is both cursor-left in the prompt and "send blocking tools to the background". `ctrl+c` interrupts a running session; when idle it clears prompt input. `ctrl+d` or `ctrl+x q` exits.
 - `ctrl+p` opens the command palette, which lists every command with its current binding. `f1` opens the help sheet. `ctrl+alt+k` toggles the which-key panel, which lists the available bindings.
 
 ## Global
 
 | Key | Action | Keybind id |
 |---|---|---|
-| `ctrl+c, ctrl+d, ctrl+x q` | Exit the application | `app.exit` |
+| `ctrl+d, ctrl+x q` | Exit the application | `app.exit` |
 | `ctrl+p` | Command palette | `command.palette.show` |
 | `f1` | Help sheet | `help.show` |
 | `ctrl+x ,` | Settings page | `supercode.settings` |
@@ -65,7 +65,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `enter` | Submit | `input.submit` |
 | `ctrl+x enter` | Queue the prompt | `prompt.queue` |
 | `shift+enter, ctrl+enter, alt+enter, ctrl+j` | Insert a newline (`shift+enter` and `ctrl+enter` only where the terminal reports them) | `input.newline` |
-| `ctrl+c` | Clear the input | `prompt.clear` |
+| `ctrl+c` | Clear the input when idle; interrupt instead while running | `prompt.clear` |
 | `ctrl+v` | Paste from the clipboard | `prompt.paste` |
 | `↑` / `↓` | Previous / next prompt from history | `prompt.history.previous`, `prompt.history.next` |
 | `ctrl+x i` | View image attachments | `prompt.images.view` |
@@ -120,6 +120,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | Type | What happens |
 |---|---|
 | `/` at the start of the prompt | Lists slash commands, server and custom commands, and skills. Known commands are highlighted as you type; an unknown one is marked. |
+| `?/<command>` | Show help for one slash command, such as `?/fork`, without executing it. |
 | `@` after a space or at the start | Lists files, skills, configured references and subagents. Choosing one attaches it to the prompt. |
 | `@path#10` or `@path#10-20` | Attaches a file limited to line 10, or lines 10 to 20. |
 | `@<agent>` | Hands the prompt to that subagent. |
@@ -131,7 +132,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 
 | Key | Action | Keybind id |
 |---|---|---|
-| `escape` | Interrupt: stops generation, tools, foreground subagents, a retry wait or a pending question. In a session with a running workflow it pauses the workflow too. | `session.interrupt` |
+| `ctrl+c` | Interrupt: stops generation, tools, foreground subagents, a retry wait or a pending question. `escape` remains back/close. | `session.interrupt` |
 | `ctrl+x shift+r` | Retry now instead of waiting out a retry backoff | `session.retry` |
 | `ctrl+b` | Send blocking tools to the background | `session.background` |
 | `ctrl+x n` | New session | `session.new` |
@@ -152,23 +153,19 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+alt+y` / `ctrl+alt+e` | Scroll one line | `session.line.up`, `session.line.down` |
 | `ctrl+g, home, alt+home` | First message | `session.first` |
 | `ctrl+alt+g, end` | Last message | `session.last` |
-| `↓` | Toggle the subagent picker under the prompt | `session.child.first` |
 | `←` / `→` | Previous / next child session (inside a subagent's session) | `session.child.previous`, `session.child.next` |
 | `↑` | Go to the parent session (inside a subagent's session) | `session.parent` |
-| `ctrl+x o` | Focus the running agents under the transcript | none (fixed) |
+| `ctrl+x o` | Focus running child agents above the prompt; arrows select, `enter` opens, `escape` leaves. Click an agent to open it. | `agents.focus` |
 | `ctrl+x p` | Workflow graph of the current run | none (fixed) |
 
-### Composer panel (subagents, shells, terminals)
+### Composer panel (shells and terminals)
 
-The panel under the prompt lists running subagents, shell jobs and terminals.
+The panel under the prompt lists shell jobs and terminals. Running child agents (including teammates and workflow children) appear in a compact row directly above the prompt; `/tasks` retains the task history.
 
 | Key | Action | Keybind id |
 |---|---|---|
 | `←` / `→` | Switch panel tab | none (fixed) |
 | `escape`, `ctrl+c` | Close the panel | none (fixed) |
-| `↑` / `↓` | Previous / next subagent | `composer.subagent.up`, `composer.subagent.down` |
-| `enter` | Open the subagent's session | `composer.subagent.select` |
-| `ctrl+d` | Interrupt the subagent | `composer.subagent.interrupt` |
 | `↑` / `↓` | Previous / next shell | `composer.shell.up`, `composer.shell.down` |
 | `enter` | View shell output | `composer.shell.select` |
 | `ctrl+d` | Kill the shell command | `composer.shell.kill` |
@@ -245,9 +242,10 @@ Pickers (models, sessions, agents, themes, workflows, tasks) open as bottom shee
 | `space` | Plugins: view the error | `dialog.plugins.error` |
 | `shift+i` / `ctrl+u` / `ctrl+r` | Plugins: install / update / check for updates | `dialog.plugins.install`, `dialog.plugins.update`, `dialog.plugins.check` |
 | `ctrl+f` | Permission prompt: fullscreen | `permission.prompt.fullscreen` |
-| `←` / `→` | Confirm dialog: move between buttons | none (fixed) |
+| `y` / `n` | Confirm dialog: yes / no (`←` / `→` and `enter` also work) | none (fixed) |
 | `↓, j` / `↑, k`, `pgdn` / `pgup` | Help sheet: scroll | none (fixed) |
 | `c` | `/btw` answer: copy it | none (fixed) |
+| `f`, `ctrl+x f` | `/btw` answer: fork the question and answer into a new session | `btw_fork` (`ctrl+x f`) |
 | `↑` / `↓`, `pgup` / `pgdn`, `home` / `end` | Shell output: scroll; `end` follows the output | none (fixed) |
 
 ## Settings page
@@ -302,7 +300,7 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | Command | Aliases | What it does | Arguments |
 |---|---|---|---|
 | `/agents` | | Agent picker | |
-| `/btw` | | Ask a one-shot side question from the session's context; the answer is not added to the conversation | `<question>` (optional; asks if omitted) |
+| `/btw` | | Ask a one-shot side question from the session's context; press `f` in the answer to fork it into a new session | `<question>` (optional; asks if omitted) |
 | `/cd` | | Change the working directory | `<dir>` (required; `~` expands) |
 | `/clear` | | Close the current tab and start fresh on the home screen, keeping the model and agent | |
 | `/compact` | | Compact the session (session) | |

@@ -38,8 +38,8 @@ These were deleted on purpose. Upstream changes that only touch them can be igno
 - AI SDK streams pass an abort signal owned by the stream scope (`packages/core/src/aisdk.ts`); a silent model stream fails after `SUPERCODE_STREAM_IDLE_TIMEOUT_MS` (default 10 min).
 - The session ID is its own trailing instruction block, so the prompt prefix stays cacheable across sessions.
 - The agent's scratch tmp dir is `<tmpdir>/supercode-<uid>`, mode 0700.
-- Esc interrupts with a single press regardless of prompt focus.
-- Esc also stops tool execution, foreground subagents, retry waits and pending permission/question prompts; an end-to-end interrupt suite lives in `packages/core/test/session-interrupt.test.ts`.
+- Ctrl+C interrupts the running session with a single press regardless of prompt focus, including while a dialog is open; Escape closes or backs out of dialogs without interrupting.
+- Ctrl+C also stops tool execution, foreground subagents and retry waits; an end-to-end interrupt suite lives in `packages/core/test/session-interrupt.test.ts`.
 - Compaction keeps its verbatim tail within `keep` tokens, refuses a checkpoint that cannot fit the model window, stops re-compacting when it cannot make progress, and can summarize with the compaction agent's own model.
 - Subagents: wall-clock timeouts, model tiers (`model_tiers`), a `subagent_cancel` tool, and every child busy period reported to the parent.
 - MCP servers from the global config are shared across locations. `patches/effect@4.0.0-rc.112.patch` backports the RcMap release fix (Effect-TS/effect#7516); drop it when Effect is upgraded past rc.113.
