@@ -38,6 +38,19 @@ export const entries = [
   tuiSetting({
     tab: "general",
     group: "Session",
+    label: "Agent roster",
+    description:
+      "How running subagents are shown above the prompt: a nested tree, numbered tabs, a one-line bar, or a list you open from the footer chip. The tree also stays visible inside a child session.",
+    kind: "choice",
+    path: ["session", "agents"],
+    default: "tree",
+    values: ["tree", "tabs", "bar", "palette"],
+    labels: ["tree", "numbered tabs", "one-line bar", "list from the footer"],
+    keywords: ["subagents", "agents", "roster", "tree", "tabs", "delegation", "children"],
+  }),
+  tuiSetting({
+    tab: "general",
+    group: "Session",
     label: "Markdown",
     description: "Render markdown in messages or show its source.",
     kind: "choice",

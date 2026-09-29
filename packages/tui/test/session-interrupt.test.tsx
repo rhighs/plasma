@@ -22,6 +22,9 @@ const child = session("ses_child", "Child work", parent.id)
 const other = session("ses_other", "Other work")
 const otherChild = session("ses_other_child", "Other child", other.id)
 
+/** The roster line mentioning `text`; cursor assertions stay valid as the roster columns change. */
+const rosterLine = (frame: string, text: string) => frame.split("\n").find((line) => line.includes(text)) ?? ""
+
 async function renderSession(sessionID: string, running: string[], blocked?: "form", width = 100, families = false) {
   const state = await tmpdir()
   if (families) {
@@ -99,7 +102,7 @@ test("explicit focus navigates the running child without consuming prompt letter
   await setup.waitForFrame((frame) => frame.includes("Agents") && frame.includes("Child work"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
-  await setup.waitForFrame((frame) => frame.includes("▸ Child work"))
+  await setup.waitForFrame((frame) => rosterLine(frame, "Child work").includes("▸"))
   await setup.mockInput.typeText("draft")
   expect(setup.renderer.currentFocusedEditor?.plainText).toBe("draft")
   setup.mockInput.pressEscape()
@@ -122,7 +125,7 @@ test("opening a dialog blurs the focused agents row before returning to the prom
   await setup.waitForFrame((frame) => frame.includes("◆ Child work"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
-  await setup.waitForFrame((frame) => frame.includes("▸ Child work"))
+  await setup.waitForFrame((frame) => rosterLine(frame, "Child work").includes("▸"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("l")
   await setup.waitForFrame((frame) => frame.includes("sessions") && frame.includes("ctrl+d delete"))
@@ -130,7 +133,7 @@ test("opening a dialog blurs the focused agents row before returning to the prom
   await setup.waitForFrame((frame) => frame.includes("◆ Child work") && !frame.includes("ctrl+d delete"))
   setup.mockInput.pressArrow("right")
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).not.toContain("▸ Child work")
+  expect(rosterLine(setup.captureCharFrame(), "Child work")).not.toContain("▸")
 })
 
 test("switching tabs blurs agents so arrows stay with the new session prompt", async () => {
@@ -139,13 +142,13 @@ test("switching tabs blurs agents so arrows stay with the new session prompt", a
   await setup.waitForFrame((frame) => frame.includes("◆ Child work"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
-  await setup.waitForFrame((frame) => frame.includes("▸ Child work"))
+  await setup.waitForFrame((frame) => rosterLine(frame, "Child work").includes("▸"))
   setup.mockInput.pressKey("2", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("Other child"))
   expect(setup.captureCharFrame()).toContain("◆ Other child")
   setup.mockInput.pressArrow("right")
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).not.toContain("▸ Other child")
+  expect(rosterLine(setup.captureCharFrame(), "Other child")).not.toContain("▸")
 })
 
 test("Ctrl+C interrupts a running session with resume disabled even when the prompt is not focused; Escape does not", async () => {

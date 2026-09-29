@@ -27,7 +27,11 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
       session: {
         family: () => family(),
         status: (id: string) => running().includes(id) ? "running" : "idle",
-        get: (id: string) => ({ id, agent: id === "ses_team" ? "teammate" : "explore", title: id === "ses_team" ? "Review the API" : "Explore: question 3" }),
+        get: (id: string) => ({
+          id,
+          agent: id === "ses_team" ? "teammate" : "explore",
+          title: id === "ses_v" ? "auth refactor" : id === "ses_team" ? "Review the API" : "Explore: question 3",
+        }),
         message: { list: (id: string) => messages[id] ?? [], sync: async () => {} },
       },
     },
@@ -190,10 +194,13 @@ test("inline progress shows the pipeline and only running child sessions at 44/8
   seed()
   const { ctx } = context(messages)
   for (const width of [44, 80, 120]) {
-    const app = await testRender(() => <Progress context={ctx} sessionID="ses_v" animate={false} />, {
-      width,
-      height: 8,
-    })
+    const app = await testRender(
+      () => <Progress context={ctx} sessionID="ses_v" current="ses_v" style="bar" animate={false} />,
+      {
+        width,
+        height: 8,
+      },
+    )
     try {
       await app.renderOnce()
       const frame = app.captureCharFrame()
@@ -217,10 +224,23 @@ test("focused running agent selection survives other children disappearing, then
   setRuns("ses_v", [])
   const { ctx, press, nav, setRunning, setFamily } = context()
   const [focused, setFocused] = createSignal(false)
-  const app = await testRender(() => <Progress context={ctx} sessionID="ses_v" animate={false} focused={focused()} onBlur={() => setFocused(false)} />, {
-    width: 44,
-    height: 6,
-  })
+  const app = await testRender(
+    () => (
+      <Progress
+        context={ctx}
+        sessionID="ses_v"
+        current="ses_v"
+        style="bar"
+        animate={false}
+        focused={focused()}
+        onBlur={() => setFocused(false)}
+      />
+    ),
+    {
+      width: 44,
+      height: 6,
+    },
+  )
   try {
     await app.renderOnce()
     press("right")
@@ -256,10 +276,25 @@ test("agent row uses its rendered pane width and scrolls selection into view", a
   setRuns("ses_v", [])
   const { ctx, press } = context()
   const [focused, setFocused] = createSignal(true)
-  const app = await testRender(() => <box width={44}><Progress context={ctx} sessionID="ses_v" animate={false} focused={focused()} onBlur={() => setFocused(false)} /></box>, {
-    width: 120,
-    height: 6,
-  })
+  const app = await testRender(
+    () => (
+      <box width={44}>
+        <Progress
+          context={ctx}
+          sessionID="ses_v"
+          current="ses_v"
+          style="bar"
+          animate={false}
+          focused={focused()}
+          onBlur={() => setFocused(false)}
+        />
+      </box>
+    ),
+    {
+      width: 120,
+      height: 6,
+    },
+  )
   try {
     await app.renderOnce()
     await app.renderOnce()
@@ -269,6 +304,112 @@ test("agent row uses its rendered pane width and scrolls selection into view", a
     await app.renderOnce()
     expect(app.captureCharFrame()).toContain("▸ teammate:")
     expect(app.captureCharFrame()).not.toContain("explore: Explore")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("the tree roster marks the session on screen, nests children and opens rows from the keyboard", async () => {
+  Date.now = () => NOW
+  setRuns("ses_v", [])
+  const { ctx, press, nav } = context()
+  setTasks("ses_v", [
+    task("tsk_build", "running", {
+      agent: "build",
+      title: "refactor jwt middleware",
+      sessionID: "ses_build",
+      time: { created: 0, updated: 0, started: NOW - 60_000 },
+    }),
+    task("tsk_probe", "running", {
+      agent: "explore",
+      title: "find flaky test",
+      parentID: "ses_build",
+      sessionID: "ses_probe",
+      time: { created: 0, updated: 0, started: NOW - 30_000 },
+    }),
+  ])
+  const app = await testRender(
+    () => <Progress context={ctx} sessionID="ses_v" current="ses_v" style="tree" focused animate={false} />,
+    { width: 100, height: 8 },
+  )
+  try {
+    await app.renderOnce()
+    const frame = app.captureCharFrame()
+    console.log(`--- tree at root\n${frame}`)
+    expect(frame).toContain("auth refactor")
+    expect(frame).toContain("you are here")
+    expect(frame).toContain("build")
+    expect(frame).toContain("└ ◆ explore")
+    expect(frame).toContain("refactor jwt middleware")
+    expect(frame).not.toContain("◆ explore: Explore")
+  } finally {
+    app.renderer.destroy()
+  }
+
+  const child = await testRender(
+    () => <Progress context={ctx} sessionID="ses_v" current="ses_probe" style="tree" focused animate={false} />,
+    { width: 100, height: 8 },
+  )
+  try {
+    await child.renderOnce()
+    const frame = child.captureCharFrame()
+    console.log(`--- tree inside a child\n${frame}`)
+    // The roster survives inside a child session and says where you are.
+    expect(frame).toContain("parent session")
+    expect(frame).toMatch(/▍.*explore/)
+    expect(frame).toContain("↑↓ move · ⏎ open · ← parent session · esc back")
+    child.renderOnce()
+    press("down")
+    await child.renderOnce()
+    press("down")
+    press("return")
+    expect(nav).toEqual([{ type: "session", sessionID: "ses_probe" }])
+    press("left")
+    expect(nav).toEqual([
+      { type: "session", sessionID: "ses_probe" },
+      { type: "session", sessionID: "ses_build" },
+    ])
+  } finally {
+    child.renderer.destroy()
+  }
+})
+
+test("the tabs roster numbers running agents and marks the one on screen", async () => {
+  Date.now = () => NOW
+  setRuns("ses_v", [])
+  setTasks("ses_v", [])
+  const { ctx } = context()
+  const app = await testRender(
+    () => <Progress context={ctx} sessionID="ses_v" current="ses_team" style="tabs" animate={false} />,
+    { width: 120, height: 6 },
+  )
+  try {
+    await app.renderOnce()
+    const frame = app.captureCharFrame()
+    console.log(`--- tabs\n${frame}`)
+    expect(frame).toContain("1 ◆ explore: Explore")
+    expect(frame).toContain("2 ● teammate: Review the API")
+    expect(frame).not.toContain("○ 4 idle")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("the palette style keeps the roster out of the way", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx } = context(messages)
+  const app = await testRender(
+    () => <Progress context={ctx} sessionID="ses_v" current="ses_v" style="palette" focused animate={false} />,
+    { width: 100, height: 8 },
+  )
+  try {
+    await app.renderOnce()
+    const frame = app.captureCharFrame()
+    console.log(`--- palette\n${frame}`)
+    expect(frame).not.toContain("Agents")
+    expect(frame).not.toContain("↑↓ move")
+    expect(frame).toContain("ultra · ✓ plan ─▶ ◆ explore ×4")
   } finally {
     app.renderer.destroy()
   }

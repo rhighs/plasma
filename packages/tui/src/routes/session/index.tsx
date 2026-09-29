@@ -1697,6 +1697,7 @@ export function Session(props: {
                <Switch>
                 <Match when={composer.open || (!!session()?.parentID && forms().length === 0)}>
                   <Show when={!composer.open && dialog.stack.length === 0 && session()?.parentID}>
+                    <Slot path="session.child.top" input={{ sessionID: route.sessionID }} />
                     <text fg={theme.text.muted} wrapMode="none" truncate paddingLeft={1}>
                       Child session · esc parent · ctrl+c interrupt
                     </text>

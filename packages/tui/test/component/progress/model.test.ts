@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionMessageInfo, TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
-import { agentTree, FADE_MS } from "../../../src/component/progress/agent-tree"
+import { agentTree, appendUnlistedSessions, FADE_MS, treeRows } from "../../../src/component/progress/agent-tree"
 import { clock, count } from "../../../src/component/progress/format"
 import { focus, stages, status, title } from "../../../src/component/progress/pipeline"
 import { activity, changes, outcome, target, verb } from "../../../src/component/progress/verb"
@@ -138,6 +138,46 @@ describe("agent tree", () => {
     const tree = agentTree([task("a", "pending"), task("b", "blocked"), task("c", "running")], 0)
     expect(tree.idle).toBe(0)
     expect(tree.rows.map((r) => r.mark)).toEqual(["pending", "pending", "active"])
+  })
+
+  test("keeps running children visible when their task row has not arrived yet", () => {
+    const rows = appendUnlistedSessions(
+      [{ id: "t1", sessionID: "ses_a", name: "build", activity: "refactor jwt", mark: "active", prefix: "" }],
+      [
+        { id: "ses_a", agent: "build", title: "refactor jwt" },
+        { id: "ses_b", agent: "explore", title: "find flaky test" },
+        { id: "ses_c", title: "no agent yet" },
+      ],
+    )
+    expect(rows.map((row) => `${row.name}:${row.activity}:${row.mark}`)).toEqual([
+      "build:refactor jwt:active",
+      "explore:find flaky test:active",
+      "no agent yet::active",
+    ])
+  })
+
+  test("resolves the root row, the cursor and the session on screen", () => {
+    const tree = agentTree(
+      [
+        task("planner", "running", { agent: "planner", sessionID: "ses_p" }),
+        task("reader", "running", { agent: "reader", parentID: "ses_p", sessionID: "ses_r" }),
+      ],
+      0,
+    )
+    const rows = treeRows(tree, { sessionID: "ses_r", selected: 2, root: { name: "auth refactor", sessionID: "ses_v" } })
+    expect(rows.map((r) => `${r.name}:${r.root ? "root" : "task"}:${r.cursor ? "cursor" : "-"}:${r.here ? "here" : "-"}`)).toEqual([
+      "auth refactor:root:-:-",
+      "planner:task:-:-",
+      "reader:task:cursor:here",
+    ])
+    // Without a root the tree stands alone and the cursor indexes tree rows directly.
+    const bare = treeRows(tree, { sessionID: "ses_p", selected: 0 })
+    expect(bare.map((r) => `${r.name}:${r.cursor ? "cursor" : "-"}:${r.here ? "here" : "-"}`)).toEqual([
+      "planner:cursor:here",
+      "reader:-:-",
+    ])
+    // Inside a child, the first row walks back to the session that started it.
+    expect(treeRows(tree, { sessionID: "ses_r" }).find((r) => r.here)?.parentID).toBe("ses_p")
   })
 })
 

@@ -332,6 +332,23 @@ wait_for "smoke-ok: after dismissal" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
+step "agent roster shows a running child and opens it from the keyboard"
+type_prompt "delegate long to a subagent"
+wait_for "long background job" 30
+wait_for "you are here" 10
+tmux send-keys -t "$session" C-x
+sleep 0.2
+tmux send-keys -t "$session" o
+wait_for "esc back" 10
+tmux send-keys -t "$session" Enter
+wait_for "Child session · esc parent" 15
+screen | grep -q "parent session" || { echo "FAIL: child roster has no parent row" >&2; screen >&2; exit 1; }
+tmux send-keys -t "$session" Escape
+wait_gone "Child session · esc parent" 15
+screen | grep -q "you are here" || { echo "FAIL: roster lost after returning" >&2; screen >&2; exit 1; }
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "db vacuum refuses while the TUI is open"
 if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
   echo "FAIL: db vacuum did not refuse a database in use" >&2

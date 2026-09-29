@@ -1,71 +1,94 @@
 import type { ResolvedTheme } from "@supercode/theme/tui"
 import { Index, Show } from "solid-js"
 import { stringWidth } from "../../util/string-width"
-import type { AgentRow, AgentTree } from "./agent-tree"
+import type { AgentTreeRow } from "./agent-tree"
 import { clock, count, GLYPH, SEP } from "./format"
 import { tone } from "./pipeline-view"
 
-const meta = (row: AgentRow) =>
+const meta = (row: AgentTreeRow) =>
   [row.elapsed === undefined ? "" : clock(row.elapsed), row.tokens ? count(row.tokens) : ""].filter(Boolean).join(SEP)
 
 export function AgentTreeView(props: {
   theme: ResolvedTheme
-  tree: AgentTree
+  rows: AgentTreeRow[]
   pulse: string
-  selected?: number
+  idle?: number
   onOpen?: (sessionID: string) => void
 }) {
   const t = () => props.theme
-  const nameWidth = () => Math.max(0, ...props.tree.rows.map((r) => stringWidth(r.prefix + r.name)))
+  const nameWidth = () =>
+    Math.max(0, ...props.rows.map((row) => stringWidth((row.root ? " " : row.prefix) + row.name)))
+  const marker = (row: AgentTreeRow) => (row.cursor ? "▸" : row.here ? "▍" : " ")
   return (
-    <Show when={props.tree.rows.length > 0 || props.tree.idle > 0}>
+    <Show when={props.rows.length > 0 || (props.idle ?? 0) > 0}>
       <box flexDirection="column" flexShrink={0}>
-        <Index each={props.tree.rows}>
-          {(item, idx) => {
-            const selected = () => props.selected === idx
-            const finished = () => item().mark === "done" || item().mark === "failed"
+        <Index each={props.rows}>
+          {(item) => {
+            const row = () => item()
+            const finished = () => row().mark === "done" || row().mark === "failed"
             return (
               <box
                 height={1}
                 flexDirection="row"
                 gap={2}
-                backgroundColor={selected() ? t().background.action.primary.focused : undefined}
+                backgroundColor={row().cursor ? t().background.action.primary.focused : undefined}
                 onMouseUp={() => {
-                  const id = item().sessionID
+                  const id = row().sessionID
                   if (id) props.onOpen?.(id)
                 }}
               >
                 <text wrapMode="none" flexShrink={0}>
                   <span> </span>
-                  <span style={{ fg: t().text.muted }}>{item().prefix}</span>
-                  <span style={{ fg: tone(t(), item().mark === "done" ? "pending" : item().mark) }}>
-                    {item().mark === "active" ? props.pulse : GLYPH[item().mark]}{" "}
-                  </span>
                   <span
                     style={{
-                      fg: selected() ? t().text.action.primary.focused : finished() ? t().text.muted : t().text.base,
+                      fg: row().cursor
+                        ? t().text.action.primary.focused
+                        : row().here
+                          ? t().hue.accent[500]
+                          : t().text.muted,
                     }}
                   >
-                    {item().name}
-                    {" ".repeat(Math.max(0, nameWidth() - stringWidth(item().prefix + item().name)))}
+                    {marker(row())}
+                  </span>
+                  <span style={{ fg: t().text.muted }}>{row().root ? (row().name ? " " : "") : row().prefix}</span>
+                  <Show when={!row().root}>
+                    <span style={{ fg: tone(t(), row().mark === "done" ? "pending" : row().mark) }}>
+                      {row().mark === "active" ? props.pulse : GLYPH[row().mark]}{" "}
+                    </span>
+                  </Show>
+                  <span
+                    style={{
+                      fg: row().cursor
+                        ? t().text.action.primary.focused
+                        : row().here
+                          ? t().text.base
+                          : finished()
+                            ? t().text.muted
+                            : t().text.base,
+                    }}
+                  >
+                    {row().name}
+                    {" ".repeat(
+                      Math.max(0, nameWidth() - stringWidth((row().root ? " " : row().prefix) + row().name)),
+                    )}
                   </span>
                 </text>
                 <text wrapMode="none" truncate flexGrow={1} flexShrink={1} minWidth={0} fg={t().text.muted}>
-                  {item().activity}
+                  {row().activity}
                 </text>
-                <Show when={meta(item())}>
+                <Show when={meta(row())}>
                   <text wrapMode="none" flexShrink={0} fg={t().text.muted}>
-                    {meta(item())}
+                    {meta(row())}
                   </text>
                 </Show>
               </box>
             )
           }}
         </Index>
-        <Show when={props.tree.idle > 0}>
+        <Show when={(props.idle ?? 0) > 0}>
           <text height={1} wrapMode="none" fg={t().text.muted}>
             {"  "}
-            {GLYPH.pending} {props.tree.idle} idle
+            {GLYPH.pending} {props.idle} idle
           </text>
         </Show>
       </box>

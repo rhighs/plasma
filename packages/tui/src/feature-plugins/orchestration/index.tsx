@@ -11,6 +11,8 @@ import {
   upsertStep,
   upsertTask,
 } from "../../context/orchestration"
+import { useConfig } from "../../config"
+import { agentTree } from "../../component/progress/agent-tree"
 import { Progress, ROUTE, WorkflowPage } from "./view"
 
 const FINISHED_SHOWN = 5
@@ -122,6 +124,29 @@ export default Plugin.define({
     const view = (sessionID: string) =>
       context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID } })
 
+    const runningChildren = (sessionID: string) =>
+      context.data.session
+        .family(sessionID)
+        .filter((id) => id !== sessionID && context.data.session.status(id) === "running")
+
+    const pickTask = async (sessionID: string) => {
+      await refresh(sessionID)
+      const all = orchestration.tasks[sessionID] ?? []
+      const tasks = all.toReversed()
+      if (tasks.length === 0) return toast("No tasks in this session", "info")
+      const picked = await context.ui.dialog.select({
+        title: "Tasks",
+        options: tasks.map((task) => ({
+          title: `${"  ".repeat(depth(task, all))}${glyph(task.status)} ${task.title}`,
+          value: task.sessionID ?? "",
+          description: [task.agent, task.owner, task.status].filter(Boolean).join(" · "),
+          disabled: !task.sessionID,
+          category: task.workflow ? "Workflow" : task.teamID ? "Team" : "Subagents",
+        })),
+      })
+      if (picked) context.ui.router.navigate({ type: "session", sessionID: picked })
+    }
+
     const control = async (sessionID: string, action: Control) => {
       const run = currentRun(sessionID)
       if (!run) return toast("No workflow in this session", "warning")
@@ -182,20 +207,46 @@ export default Plugin.define({
 
     context.ui.slot({
       append: "session.composer.top",
-      render: (props) => (
-        <Progress
-          context={context}
-          sessionID={root(props.sessionID)}
-          focused={agentsFocused()}
-          onBlur={() => setAgentsFocused(false)}
-          onOpenRun={() => view(root(props.sessionID))}
-        />
-      ),
+      render: (props) => {
+        const config = useConfig()
+        return (
+          <Progress
+            context={context}
+            sessionID={root(props.sessionID)}
+            current={props.sessionID}
+            style={config.data.session.agents}
+            focused={agentsFocused()}
+            onBlur={() => setAgentsFocused(false)}
+            onOpenRun={() => view(root(props.sessionID))}
+          />
+        )
+      },
+    })
+
+    // Child sessions have no composer, so the roster lives above the child session line.
+    context.ui.slot({
+      append: "session.child.top",
+      render: (props) => {
+        const config = useConfig()
+        return (
+          <Progress
+            context={context}
+            sessionID={root(props.sessionID)}
+            current={props.sessionID}
+            style={config.data.session.agents}
+            focused={agentsFocused()}
+            onBlur={() => setAgentsFocused(false)}
+            onOpenRun={() => view(root(props.sessionID))}
+          />
+        )
+      },
     })
 
     context.ui.slot({
       append: "app",
       render() {
+        const config = useConfig()
+        const style = () => config.data.session.agents
         const route = createMemo(() => context.ui.router.current())
         const sessionID = createMemo(() => {
           const current = route()
@@ -265,21 +316,41 @@ export default Plugin.define({
             {
               id: "agents.focus",
               title: "Agents",
-              description: "Focus running child sessions above the prompt; arrows select, enter opens, esc leaves",
+              description:
+                "Focus the agent roster above the prompt; arrows select, enter opens, esc leaves. With the list style this opens the agent list instead",
               group: "Session",
               palette: true,
               bind: false,
               enabled: () => {
                 const id = sessionID()
-                return (
-                  id !== undefined &&
-                  context.data.session.family(id).some((child) => child !== id && context.data.session.status(child) === "running")
-                )
+                if (id === undefined) return false
+                if (style() === "palette") return (orchestration.tasks[id] ?? []).some((task) => task.sessionID !== undefined)
+                if (style() === "tree")
+                  return (
+                    agentTree(orchestration.tasks[id] ?? [], Date.now()).rows.length > 0 ||
+                    runningChildren(id).length > 0
+                  )
+                return runningChildren(id).length > 0
               },
-              run() {
+              async run() {
+                const id = sessionID()
+                if (!id) return
+                if (style() === "palette") return void pickTask(id)
                 setAgentsFocused(true)
               },
             },
+            ...Array.from({ length: 9 }, (_, index) => ({
+              id: `agents.open.${index + 1}`,
+              title: `Open agent ${index + 1}`,
+              group: "Session",
+              bind: `alt+${index + 1}`,
+              enabled: () => style() === "tabs" && runningChildren(sessionID() ?? "").length > index,
+              run() {
+                const id = sessionID()
+                const child = id ? runningChildren(id)[index] : undefined
+                if (child) context.ui.router.navigate({ type: "session", sessionID: child })
+              },
+            })),
             {
               id: "task.list",
               title: "Tasks",
@@ -290,21 +361,7 @@ export default Plugin.define({
               async run() {
                 const id = sessionID()
                 if (!id) return toast("Open a session first", "warning")
-                await refresh(id)
-                const all = orchestration.tasks[id] ?? []
-                const tasks = all.toReversed()
-                if (tasks.length === 0) return toast("No tasks in this session", "info")
-                const picked = await context.ui.dialog.select({
-                  title: "Tasks",
-                  options: tasks.map((task) => ({
-                    title: `${"  ".repeat(depth(task, all))}${glyph(task.status)} ${task.title}`,
-                    value: task.sessionID ?? "",
-                    description: [task.agent, task.owner, task.status].filter(Boolean).join(" · "),
-                    disabled: !task.sessionID,
-                    category: task.workflow ? "Workflow" : task.teamID ? "Team" : "Subagents",
-                  })),
-                })
-                if (picked) context.ui.router.navigate({ type: "session", sessionID: picked })
+                await pickTask(id)
               },
             },
           ],

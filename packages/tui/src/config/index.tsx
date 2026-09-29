@@ -134,6 +134,10 @@ export const Info = Schema.Struct({
       sidebar: Schema.optional(Schema.Literals(["auto", "hide"])).annotate({
         description: "Session sidebar visibility; 'auto' shows it when space permits",
       }),
+      agents: Schema.optional(Schema.Literals(["tree", "tabs", "bar", "palette"])).annotate({
+        description:
+          "How running subagents are shown above the prompt: a nested tree, numbered tabs, a one-line bar, or a list opened from the footer chip",
+      }),
       scrollbar: Schema.optional(Schema.Boolean).annotate({ description: "Show the session transcript scrollbar" }),
       thinking: Schema.optional(Schema.Literals(["show", "hide"])).annotate({
         description: "Show or hide model reasoning by default",
@@ -210,11 +214,12 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
     style: "block" | "underline" | "line" | "default"
     blinking: boolean
   }
-  session: Omit<NonNullable<Info["session"]>, "new_location" | "sidebar" | "tps"> & {
+  session: Omit<NonNullable<Info["session"]>, "new_location" | "sidebar" | "tps" | "agents"> & {
     new_location: "launch" | "inherit"
     sidebar: "auto" | "hide"
     terminal: boolean
     tps: boolean
+    agents: "tree" | "tabs" | "bar" | "palette"
   }
   tabs: {
     mode: "auto" | "on" | "off"
@@ -266,6 +271,7 @@ export function resolve(
       ...input.session,
       new_location: input.session?.new_location ?? "launch",
       sidebar: input.session?.sidebar ?? "hide",
+      agents: input.session?.agents ?? "tree",
       // Persistent terminal panes need the opencode-pty daemon, which does not ship Windows binaries.
       terminal: process.platform !== "win32",
       tps: input.session?.tps ?? true,

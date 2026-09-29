@@ -16,6 +16,7 @@
 //   contains "explode"  -> the first request fails with a non-retryable 400, later ones answer normally
 //   contains "sleepy"   -> answers after 3 seconds
 //   contains "delegate" -> a background subagent call whose child is sleepy
+//   contains "delegate long" -> a background subagent whose child streams slowly and stays running
 //   contains "forbidden" -> a shell call the workflow smoke's BeforeTool hook blocks
 //   otherwise           -> streams "smoke-ok: <prompt>"
 // GET /models lists mock-model plus mock-discovered, which only model discovery can add.
@@ -139,6 +140,22 @@ const server = Bun.serve({
           send(chunk({ content: "working on it" }))
           return
         }
+        if (/\bdrip\b/.test(prompt)) {
+          let ticks = 0
+          const timer = setInterval(() => {
+            if (req.signal.aborted || ++ticks > 300) {
+              clearInterval(timer)
+              if (!req.signal.aborted) {
+                send(chunk({}, "stop"))
+                send("data: [DONE]\n\n")
+                controller.close()
+              }
+              return
+            }
+            send(chunk({ content: "." }))
+          }, 2000)
+          return
+        }
         const guarded =
           prompt.includes("guard") ||
           (prompt.includes("server restarted") &&
@@ -170,6 +187,13 @@ const server = Bun.serve({
           return call("team_spawn", { name: "tester", agent: "general", prompt: "teammate check-in" })
         if (toolResult === undefined && prompt.includes("isolated edit"))
           return call("write", { path: "isolated.txt", content: "from worktree\n" })
+        if (toolResult === undefined && prompt.includes("delegate long"))
+          return call("subagent", {
+            agent: "general",
+            description: "long background job",
+            prompt: "drip slowly",
+            background: true,
+          })
         if (toolResult === undefined && prompt.includes("delegate"))
           return call("subagent", {
             agent: "general",
