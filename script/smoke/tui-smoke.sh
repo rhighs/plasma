@@ -350,7 +350,8 @@ screen | grep -q "you are here" || { echo "FAIL: roster lost after returning" >&
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "db vacuum refuses while the TUI is open"if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
+step "db vacuum refuses while the TUI is open"
+if $cmd db vacuum >"$root/vacuum.log" 2>&1 || ! grep -q "in use" "$root/vacuum.log"; then
   echo "FAIL: db vacuum did not refuse a database in use" >&2
   cat "$root/vacuum.log" >&2
   exit 1
