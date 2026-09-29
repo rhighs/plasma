@@ -18,7 +18,7 @@ Multi-step work in supercode runs as **workflows**: small TypeScript scripts the
 
 ## Ultra
 
-`/workflow ultra <request>` (built in) runs: understand → inspect → plan (read-only `planner` agent) → parallel exploration on the fast tier → implement → verify → fix (up to 3 repairs) → review (read-only `review` agent) → acceptance check → complete.
+`/workflow ultra <request>` (built in) runs: plan (read-only `planner` agent) → explore (parallel, fast tier) → implement → verify (up to 3 repairs) → review (read-only `review` agent) → fix → acceptance check → complete. Small tasks skip explore and review.
 
 - Tiny requests (the planner says `small`) run as one implementation task plus verification.
 - Verification uses `workflow.verify` commands. Without them, Ultra asks the planner for commands and runs them only through your shell permission rules.
@@ -26,7 +26,7 @@ Multi-step work in supercode runs as **workflows**: small TypeScript scripts the
 
 ## Writing a workflow
 
-Put a file in `.supercode/workflows/<name>.ts` (project) or `~/.config/supercode/workflows/<name>.ts` (global). Project files override global ones, which override built-ins, by name.
+Put a file in `.supercode/workflows/<name>.ts` (project) or `~/.config/supercode/workflows/<name>.ts` (global). Project files override global ones, which override built-ins, by name. A file may export `{ description, run }` (below), `workflow(name, fn)`, or a bare default function.
 
 ```ts
 export default {
@@ -69,7 +69,7 @@ A task has one of the statuses `pending`, `blocked`, `ready`, `running`, `waitin
 
 - **Background.** The subagent tool's `background: true` returns immediately; the parent is notified through the mailbox when the task finishes.
 - **Worktree isolation.** `isolation: "worktree"` (and automatically for concurrent writing workflow tasks) runs the task in its own git worktree. When the task ends, a worktree with no changes and no commits is removed; any other worktree is kept, on a `supercode/<task>` branch when it has commits, and its path is reported. supercode never deletes a worktree that has changes.
-- **Teams.** A team exists only when you ask for one: the `team_spawn` tool (permission `team`, asked by default) adds a named background teammate. Teammates share the `tasklist` tool and reach each other by name with `message`.
+- **Teams.** A team exists only when you ask for one: the `team_spawn` tool (permission `team`, runs without a prompt; add a deny rule to block it) adds a named background teammate. Teammates share the `tasklist` tool and reach each other by name with `message`.
 
 ## Mailbox
 
