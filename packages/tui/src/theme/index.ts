@@ -6,19 +6,86 @@ import {
 } from "@supercode/theme/tui"
 import { resolveThemeColors } from "./resolve"
 import type { Theme, ThemeV1Json } from "./v1"
-import supercodeDark from "./assets/supercode-dark.json" with { type: "json" }
-import supercodeLight from "./assets/supercode-light.json" with { type: "json" }
 import darkened from "./assets/darkened.json" with { type: "json" }
 import brightened from "./assets/brightened.json" with { type: "json" }
+import ayuDark from "./assets/ayu-dark.json" with { type: "json" }
+import ayuLight from "./assets/ayu-light.json" with { type: "json" }
+import ayuMirage from "./assets/ayu-mirage.json" with { type: "json" }
+import catppuccinFrappe from "./assets/catppuccin-frappe.json" with { type: "json" }
+import catppuccinLatte from "./assets/catppuccin-latte.json" with { type: "json" }
+import catppuccinMacchiato from "./assets/catppuccin-macchiato.json" with { type: "json" }
+import catppuccinMocha from "./assets/catppuccin-mocha.json" with { type: "json" }
+import dracula from "./assets/dracula.json" with { type: "json" }
+import everforestDark from "./assets/everforest-dark.json" with { type: "json" }
+import everforestLight from "./assets/everforest-light.json" with { type: "json" }
+import githubDark from "./assets/github-dark.json" with { type: "json" }
+import githubLight from "./assets/github-light.json" with { type: "json" }
+import gruvboxDark from "./assets/gruvbox-dark.json" with { type: "json" }
+import gruvboxLight from "./assets/gruvbox-light.json" with { type: "json" }
+import kanagawaWave from "./assets/kanagawa-wave.json" with { type: "json" }
+import monokai from "./assets/monokai.json" with { type: "json" }
+import nightOwl from "./assets/night-owl.json" with { type: "json" }
+import nightfox from "./assets/nightfox.json" with { type: "json" }
+import nord from "./assets/nord.json" with { type: "json" }
+import oneDark from "./assets/one-dark.json" with { type: "json" }
+import oneLight from "./assets/one-light.json" with { type: "json" }
+import rosePine from "./assets/rose-pine.json" with { type: "json" }
+import rosePineDawn from "./assets/rose-pine-dawn.json" with { type: "json" }
+import rosePineMoon from "./assets/rose-pine-moon.json" with { type: "json" }
+import solarizedDark from "./assets/solarized-dark.json" with { type: "json" }
+import solarizedLight from "./assets/solarized-light.json" with { type: "json" }
+import tokyoNight from "./assets/tokyo-night.json" with { type: "json" }
+import tokyoNightDay from "./assets/tokyo-night-day.json" with { type: "json" }
+import tokyoNightStorm from "./assets/tokyo-night-storm.json" with { type: "json" }
 
 export { generateSyntax, selectedForeground, type Theme, type ThemeV1Json } from "./v1"
 export { resolveThemeDocument, type ThemeDocument }
 
 export type ThemeDocumentSource = Record<string, unknown>
 
-const builtins = { "supercode-dark": supercodeDark, "supercode-light": supercodeLight, darkened, brightened }
+const builtins = {
+  darkened,
+  brightened,
+  "ayu-dark": ayuDark,
+  "ayu-light": ayuLight,
+  "ayu-mirage": ayuMirage,
+  "catppuccin-frappe": catppuccinFrappe,
+  "catppuccin-latte": catppuccinLatte,
+  "catppuccin-macchiato": catppuccinMacchiato,
+  "catppuccin-mocha": catppuccinMocha,
+  dracula,
+  "everforest-dark": everforestDark,
+  "everforest-light": everforestLight,
+  "github-dark": githubDark,
+  "github-light": githubLight,
+  "gruvbox-dark": gruvboxDark,
+  "gruvbox-light": gruvboxLight,
+  "kanagawa-wave": kanagawaWave,
+  monokai,
+  "night-owl": nightOwl,
+  nightfox,
+  nord,
+  "one-dark": oneDark,
+  "one-light": oneLight,
+  "rose-pine": rosePine,
+  "rose-pine-dawn": rosePineDawn,
+  "rose-pine-moon": rosePineMoon,
+  "solarized-dark": solarizedDark,
+  "solarized-light": solarizedLight,
+  "tokyo-night": tokyoNight,
+  "tokyo-night-day": tokyoNightDay,
+  "tokyo-night-storm": tokyoNightStorm,
+}
 export type BuiltinTheme = keyof typeof builtins
-export const DEFAULT_THEME: BuiltinTheme = "supercode-dark"
+export const DEFAULT_THEME: BuiltinTheme = "darkened"
+export const BUILTIN_THEMES = Object.keys(builtins) as BuiltinTheme[]
+
+const legacy: Record<string, BuiltinTheme> = { "supercode-dark": "darkened", "supercode-light": "brightened" }
+
+export function themeName(name: string, themes: Record<string, unknown> = allThemes()) {
+  if (themes[name] !== undefined) return name
+  return legacy[name] ?? name
+}
 
 const pluginThemes: Record<string, ThemeDocumentSource> = {}
 let customThemes: Record<string, ThemeDocumentSource> = {}
@@ -36,10 +103,7 @@ export function builtinTheme(name: BuiltinTheme) {
 
 function listThemes(): Record<string, ThemeDocumentSource> {
   return {
-    "supercode-dark": builtinTheme("supercode-dark"),
-    "supercode-light": builtinTheme("supercode-light"),
-    darkened: builtinTheme("darkened"),
-    brightened: builtinTheme("brightened"),
+    ...Object.fromEntries(BUILTIN_THEMES.map((name) => [name, builtinTheme(name)])),
     ...pluginThemes,
     ...customThemes,
   }

@@ -10,7 +10,7 @@ import { builtinTheme } from "../../src/theme"
 import { markSelected } from "../fixture/selection"
 
 const NOW = 1_000_800
-const theme = resolveThemeDocument(builtinTheme("supercode-dark"), "dark")
+const theme = resolveThemeDocument(builtinTheme("darkened"), "dark")
 
 type Layer = { enabled?: () => boolean; commands?: { bind?: string; run: () => unknown }[] }
 

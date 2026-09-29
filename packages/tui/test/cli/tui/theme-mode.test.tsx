@@ -101,7 +101,7 @@ test("there is no system theme", async () => {
     expect(themes.has("system")).toBeFalse()
     expect(themes.set("system")).toBeFalse()
     expect(themes.mode()).toBe("dark")
-    expect(themes.currentTokens().background.base.equals(RGBA.fromHex("#0b0c0e"))).toBeTrue()
+    expect(themes.currentTokens().background.base.equals(RGBA.fromHex("#000000"))).toBeTrue()
   } finally {
     app.renderer.destroy()
   }
@@ -145,7 +145,7 @@ test.each([
 
   try {
     await wait(() => themes?.ready === true)
-    expect(themes?.selected).toBe("supercode-dark")
+    expect(themes?.selected).toBe("darkened")
     expect(failure?.name).toBe("invalid")
     expect(failure?.error).toBeInstanceOf(Error)
     expect(failure?.error.message.length).toBeGreaterThan(0)
@@ -177,7 +177,7 @@ test("dialog surfaces are absolute and can be inherited through the theme contex
 
   const app = await testRender(
     () => (
-      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "supercode-dark" } })}>
+      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: "darkened" } })}>
         <ThemeProvider source={{ discover: async () => ({}) }}>
           <Probe />
         </ThemeProvider>
@@ -196,7 +196,7 @@ test("dialog surfaces are absolute and can be inherited through the theme contex
     expect(dialog.background.base).toBe(themes.currentTokens().background.raised.base)
     expect(contextual.background.base).toBe(dialog.background.base)
     expect(contextual.text.base).toBe(dialog.text.base)
-    expect(dialog.decrease(dialog.background.raised.base)).toBe(themes.currentTokens().hue.neutral[600])
+    expect(dialog.decrease(dialog.background.raised.base)).toBe(themes.currentTokens().hue.neutral[700])
   } finally {
     app.renderer.destroy()
   }

@@ -1,9 +1,10 @@
 import type { CapturedFrame } from "@opentui/core"
+import { resolveThemeDocument } from "@supercode/theme/tui"
+import { builtinTheme } from "../../src/theme"
 
-const HIGHLIGHT = [
-  [30, 42, 102],
-  [228, 232, 255],
-]
+const HIGHLIGHT = (["darkened", "brightened"] as const).map((name) =>
+  resolveThemeDocument(builtinTheme(name)).background.action.primary.focused.toInts().slice(0, 3),
+)
 
 export function markSelected(frame: CapturedFrame) {
   return frame.lines

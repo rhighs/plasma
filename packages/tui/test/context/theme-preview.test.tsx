@@ -15,8 +15,8 @@ import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { supercodeV1 } from "../fixture/themes"
 import { TestTuiContexts } from "../fixture/tui-environment"
 
-const DARK_BG = "#0b0c0e"
-const LIGHT_BG = "#fafaf8"
+const DARK_BG = "#000000"
+const LIGHT_BG = "#ffffff"
 const decode = Schema.decodeUnknownSync(Info)
 
 type Themes = ReturnType<typeof useThemes>
@@ -92,22 +92,22 @@ function hex(ints: readonly number[]) {
     .join("")}`
 }
 
-test("AE4: browsing to supercode-light then Esc restores dark without writing config", async () => {
+test("AE4: browsing to brightened then Esc restores dark without writing config", async () => {
   await using tmp = await tmpdir()
-  const ui = await mount(tmp.path, { theme: { name: "supercode-dark" } }, { dialog: true })
+  const ui = await mount(tmp.path, { theme: { name: "darkened" } }, { dialog: true })
   try {
     expect(ui.bg()).toBe(DARK_BG)
     ui.app.mockInput.pressArrow("down")
     await ui.app.waitFor(() => ui.bg() === LIGHT_BG)
     expect(ui.current().mode()).toBe("light")
-    expect(ui.current().selected).toBe("supercode-dark")
+    expect(ui.current().selected).toBe("darkened")
     ui.app.mockInput.pressEscape()
     await ui.app.waitFor(() => ui.bg() === DARK_BG)
     expect(ui.current().mode()).toBe("dark")
-    expect(ui.current().selected).toBe("supercode-dark")
+    expect(ui.current().selected).toBe("darkened")
     await Bun.sleep(50)
     expect(ui.writes()).toBe(0)
-    expect(await ui.saved()).toEqual({ theme: { name: "supercode-dark" } })
+    expect(await ui.saved()).toEqual({ theme: { name: "darkened" } })
   } finally {
     ui.app.renderer.destroy()
   }
@@ -115,9 +115,9 @@ test("AE4: browsing to supercode-light then Esc restores dark without writing co
 
 test("filtering previews the first match without writing config", async () => {
   await using tmp = await tmpdir()
-  const ui = await mount(tmp.path, { theme: { name: "supercode-dark" } }, { dialog: true })
+  const ui = await mount(tmp.path, { theme: { name: "darkened" } }, { dialog: true })
   try {
-    await ui.app.mockInput.typeText("light")
+    await ui.app.mockInput.typeText("bright")
     await ui.app.waitFor(() => ui.bg() === LIGHT_BG)
     ui.app.mockInput.pressEscape()
     ui.app.mockInput.pressEscape()
@@ -131,7 +131,7 @@ test("filtering previews the first match without writing config", async () => {
 
 test("preview then commit writes theme.name once", async () => {
   await using tmp = await tmpdir()
-  const ui = await mount(tmp.path, { theme: { name: "supercode-dark" } }, { dialog: true })
+  const ui = await mount(tmp.path, { theme: { name: "darkened" } }, { dialog: true })
   try {
     ui.app.mockInput.pressArrow("down")
     await ui.app.waitFor(() => ui.bg() === LIGHT_BG)
@@ -140,8 +140,8 @@ test("preview then commit writes theme.name once", async () => {
     await ui.app.waitFor(() => ui.writes() === 1)
     await Bun.sleep(50)
     expect(ui.writes()).toBe(1)
-    expect(await ui.saved()).toEqual({ theme: { name: "supercode-light" } })
-    expect(ui.current().selected).toBe("supercode-light")
+    expect(await ui.saved()).toEqual({ theme: { name: "brightened" } })
+    expect(ui.current().selected).toBe("brightened")
     expect(ui.bg()).toBe(LIGHT_BG)
   } finally {
     ui.app.renderer.destroy()
@@ -150,14 +150,14 @@ test("preview then commit writes theme.name once", async () => {
 
 test("preview(undefined) returns to the committed theme and set clears the preview", async () => {
   await using tmp = await tmpdir()
-  const ui = await mount(tmp.path, { theme: { name: "supercode-dark" } })
+  const ui = await mount(tmp.path, { theme: { name: "darkened" } })
   try {
-    ui.current().preview("supercode-light")
+    ui.current().preview("brightened")
     await ui.app.waitFor(() => ui.bg() === LIGHT_BG)
     ui.current().preview(undefined)
     await ui.app.waitFor(() => ui.bg() === DARK_BG)
-    ui.current().preview("supercode-light")
-    expect(ui.current().set("supercode-dark")).toBeTrue()
+    ui.current().preview("brightened")
+    expect(ui.current().set("darkened")).toBeTrue()
     await ui.app.waitFor(() => ui.writes() === 1)
     expect(ui.bg()).toBe(DARK_BG)
   } finally {
@@ -167,8 +167,8 @@ test("preview(undefined) returns to the committed theme and set clears the previ
 
 test("a cli.json with theme.mode loads and the mode is ignored", async () => {
   await using tmp = await tmpdir()
-  expect(decode({ theme: { name: "supercode-dark", mode: "light" } })).toEqual({ theme: { name: "supercode-dark" } })
-  const ui = await mount(tmp.path, { theme: { name: "supercode-dark", mode: "light" } })
+  expect(decode({ theme: { name: "darkened", mode: "light" } })).toEqual({ theme: { name: "darkened" } })
+  const ui = await mount(tmp.path, { theme: { name: "darkened", mode: "light" } })
   try {
     expect(ui.current().mode()).toBe("dark")
     expect(ui.bg()).toBe(DARK_BG)
@@ -177,7 +177,7 @@ test("a cli.json with theme.mode loads and the mode is ignored", async () => {
   }
 })
 
-test("a saved name of a removed theme renders supercode-dark", async () => {
+test("a saved name of a removed theme renders darkened", async () => {
   await using tmp = await tmpdir()
   const ui = await mount(tmp.path, { theme: { name: "tokyonight" } })
   try {
@@ -186,6 +186,26 @@ test("a saved name of a removed theme renders supercode-dark", async () => {
     expect(ui.writes()).toBe(0)
   } finally {
     ui.app.renderer.destroy()
+  }
+})
+
+test("legacy supercode theme names render darkened and brightened", async () => {
+  await using tmp = await tmpdir()
+  const dark = await mount(tmp.path, { theme: { name: "supercode-dark" } })
+  try {
+    expect(dark.bg()).toBe(DARK_BG)
+    expect(dark.current().selected).toBe("darkened")
+  } finally {
+    dark.app.renderer.destroy()
+  }
+  const light = await mount(tmp.path, { theme: { name: "supercode-light" } })
+  try {
+    expect(light.current().mode()).toBe("light")
+    expect(light.bg()).toBe(LIGHT_BG)
+    expect(light.current().selected).toBe("brightened")
+    expect(light.writes()).toBe(0)
+  } finally {
+    light.app.renderer.destroy()
   }
 })
 

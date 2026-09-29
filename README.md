@@ -14,10 +14,23 @@ It is an internal fork of [OpenCode v2](https://github.com/anomalyco/opencode). 
 | `/workflow status`: the interactive pipeline graph | `/` lists commands with their kind |
 | ![Settings](docs/screenshots/settings-general.png) | ![Model picker](docs/screenshots/model-picker.png) |
 | `/settings` (or `<leader>,`) | Pickers open as bottom sheets |
-| ![Darkened](docs/screenshots/home-darkened.png) | ![Brightened](docs/screenshots/home-brightened.png) |
-| Built-in `darkened` theme | Built-in `brightened` theme |
+| ![Session](docs/screenshots/session-dark.png) | ![Brightened](docs/screenshots/home-brightened.png) |
+| Tool cells in the default `darkened` theme | The `brightened` theme |
 
-The screenshots are taken from the real binary against a mock provider.
+The screenshots are taken from the real binary against a mock provider, in the default `darkened` theme unless a caption names another theme.
+
+## Themes
+
+`darkened` is the default theme and `brightened` is its light counterpart. supercode also ships a collection of popular themes, with colors taken from each theme's upstream palette: Catppuccin (Mocha, Macchiato, Frappé, Latte), Tokyo Night (Night, Storm, Day), Dracula, Nord, Gruvbox (Dark, Light), Rosé Pine (Main, Moon, Dawn), One Dark and One Light, Solarized (Dark, Light), Kanagawa Wave, Everforest (Dark, Light), GitHub (Dark, Light), Monokai, Ayu (Dark, Mirage, Light), Night Owl and Nightfox. Pick one under `/settings` → Appearance → Theme, or set `theme.name` in `~/.config/supercode/cli.json`. [docs/themes.md](docs/themes.md) lists the ids and upstream sources, and [docs/settings.md](docs/settings.md#themes) covers custom theme files.
+
+| | |
+|---|---|
+| ![Catppuccin Mocha](docs/screenshots/session-catppuccin-mocha.png) | ![Tokyo Night](docs/screenshots/session-tokyo-night.png) |
+| `catppuccin-mocha` | `tokyo-night` |
+| ![Gruvbox Dark](docs/screenshots/session-gruvbox-dark.png) | ![Rosé Pine Dawn](docs/screenshots/session-rose-pine-dawn.png) |
+| `gruvbox-dark` | `rose-pine-dawn` |
+| ![GitHub Light](docs/screenshots/home-github-light.png) | ![Brightened session](docs/screenshots/session-brightened.png) |
+| `github-light` | `brightened` |
 
 ## Install
 

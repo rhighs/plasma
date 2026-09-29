@@ -120,7 +120,7 @@ test("merges inline CLI config content over the global config", async () => {
 test("loads a cli.json with the removed theme.mode and ignores it", async () => {
   await using directory = await tmpdir()
   const file = path.join(directory.path, "cli.json")
-  await Bun.write(file, JSON.stringify({ theme: { name: "supercode-light", mode: "light" } }))
+  await Bun.write(file, JSON.stringify({ theme: { name: "brightened", mode: "light" } }))
 
   const [loaded, updated] = await run(
     directory.path,
@@ -128,15 +128,15 @@ test("loads a cli.json with the removed theme.mode and ignores it", async () => 
       const service = yield* Config.Service
       const loaded = yield* service.get()
       const updated = yield* service.update((draft) => {
-        draft.theme = { ...draft.theme, name: "supercode-dark" }
+        draft.theme = { ...draft.theme, name: "darkened" }
       })
       return [loaded, updated] as const
     }),
   )
 
-  expect(loaded).toEqual({ theme: { name: "supercode-light" } })
-  expect(updated).toEqual({ theme: { name: "supercode-dark" } })
-  expect((await Bun.file(file).json()).theme.name).toBe("supercode-dark")
+  expect(loaded).toEqual({ theme: { name: "brightened" } })
+  expect(updated).toEqual({ theme: { name: "darkened" } })
+  expect((await Bun.file(file).json()).theme.name).toBe("darkened")
 })
 
 test("reads the legacy tabs toggle without rewriting it", async () => {

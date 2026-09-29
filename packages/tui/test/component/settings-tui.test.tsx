@@ -144,26 +144,26 @@ test("scroll speed steps with right and clamps to its max", async () => {
 
 test("theme sub-list previews on highlight and commits on Enter", async () => {
   await using app = await setup({ focus: "theme.name" })
-  expect(app.line("▸ Theme")).toContain("Supercode Dark")
+  expect(app.line("▸ Theme")).toContain("Darkened")
   app.mockInput.pressEnter()
-  await app.until((f) => f.includes("Supercode Light") && f.includes("mode:dark"))
+  await app.until((f) => f.includes("Brightened") && f.includes("mode:dark"))
   app.mockInput.pressArrow("down")
-  await app.until((f) => f.includes("mode:light") && app.line("Supercode Light").includes("▸"))
+  await app.until((f) => f.includes("mode:light") && app.line("Brightened").includes("▸"))
   expect(app.writes).toEqual([])
   app.mockInput.pressEnter()
-  await app.until(() => app.line("▸ Theme").includes("Supercode Light"))
-  expect(app.writes).toEqual([{ theme: { name: "supercode-light" } }])
+  await app.until(() => app.line("▸ Theme").includes("Brightened"))
+  expect(app.writes).toEqual([{ theme: { name: "brightened" } }])
   expect(app.captureCharFrame()).toContain("mode:light")
 })
 
 test("AE4: Esc in the theme list restores the previous theme without writing", async () => {
   await using app = await setup({ focus: "theme.name" })
   app.mockInput.pressEnter()
-  await app.until((f) => f.includes("Supercode Light"))
+  await app.until((f) => f.includes("Brightened"))
   app.mockInput.pressArrow("down")
   await app.until((f) => f.includes("mode:light"))
   app.mockInput.pressEscape()
-  await app.until((f) => f.includes("mode:dark") && app.line("▸ Theme").includes("Supercode Dark"))
+  await app.until((f) => f.includes("mode:dark") && app.line("▸ Theme").includes("Darkened"))
   expect(app.writes).toEqual([])
 })
 

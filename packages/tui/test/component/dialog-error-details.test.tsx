@@ -62,7 +62,7 @@ for (const width of [40, 100]) {
             },
           }}
         >
-          <ConfigProvider config={createTuiResolvedConfig({ theme: { name: width === 40 ? "supercode-light" : "supercode-dark" } })}>
+          <ConfigProvider config={createTuiResolvedConfig({ theme: { name: width === 40 ? "brightened" : "darkened" } })}>
             <RouteProvider initialRoute={{ type: "home" }}>
               <ClientProvider api={api}>
                 <DataProvider directory={temporary.path}>

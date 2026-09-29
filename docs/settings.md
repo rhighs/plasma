@@ -34,7 +34,7 @@ The Providers tab lists configured providers and adds custom ones through a wiza
 
 ## Themes
 
-The theme row on the Appearance tab opens a picker with live preview. `supercode-dark` and `supercode-light` ship with supercode; theme files you add to a `themes/` directory in the global or project config directory appear beside them. Leaving the picker without choosing drops the preview.
+The theme row on the Appearance tab opens a picker with live preview. `darkened` is the default and `brightened` is its light counterpart. After them the picker lists the built-in collection in alphabetical order: Ayu, Catppuccin, Dracula, Everforest, GitHub, Gruvbox, Kanagawa, Monokai, Night Owl, Nightfox, Nord, One Dark and One Light, Rosé Pine, Solarized and Tokyo Night. Theme files you add to a `themes/` directory in the global or project config directory come last; a file with a built-in's name replaces that built-in. Leaving the picker without choosing drops the preview. A `cli.json` that still names `supercode-dark` or `supercode-light` loads `darkened` or `brightened`. [themes.md](themes.md) lists each theme's id and where its colors come from.
 
 ## Defaults worth knowing
 

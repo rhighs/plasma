@@ -67,14 +67,14 @@ launch() {
   printf '{ "theme": { "name": "%s" } }\n' "$1" >"$XDG_CONFIG_HOME/supercode/cli.json"
   tmux kill-session -t "$session" 2>/dev/null || true
   sleep 1
-  rm -rf "$XDG_DATA_HOME" && mkdir -p "$XDG_DATA_HOME"
+  rm -rf "$XDG_DATA_HOME" "$XDG_STATE_HOME" && mkdir -p "$XDG_DATA_HOME" "$XDG_STATE_HOME"
   tmux new-session -d -s "$session" -x 120 -y 36 \
     "cd '$root/acme-api' && XDG_CONFIG_HOME='$XDG_CONFIG_HOME' XDG_DATA_HOME='$XDG_DATA_HOME' XDG_STATE_HOME='$XDG_STATE_HOME' XDG_CACHE_HOME='$XDG_CACHE_HOME' SUPERCODE_CONFIG='$root/supercode.json' '$bin' '$root/acme-api' --standalone 2>>'$root/stderr.log'; sleep 60"
   wait_for "auto" 90
   sleep 1.5
 }
 
-launch supercode-dark
+launch darkened
 shot home-dark 1.5
 
 typ "/"
@@ -125,7 +125,7 @@ keys Enter
 sleep 1.5
 shot workflow-graph
 
-for theme in darkened brightened supercode-light; do
+for theme in brightened catppuccin-mocha tokyo-night gruvbox-dark rose-pine-dawn github-light; do
   launch "$theme"
   shot "home-$theme" 1.5
   typ "run a tool please"

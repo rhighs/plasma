@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { allThemes, builtinTheme, hasTheme, parseTheme, resolveTheme } from "../src/theme"
+import { allThemes, builtinTheme, hasTheme, parseTheme, resolveTheme, setCustomThemes, themeName } from "../src/theme"
 import { discoverThemes } from "../src/theme/discovery"
 import { configDirectories } from "../src/util/config-directories"
 import { tmpdir } from "./fixture/fixture"
@@ -12,10 +12,20 @@ test("rejects unrecognized theme structures", () => {
   expect(() => parseTheme({ version: 3 })).toThrow("Invalid theme")
 })
 
-test("registers the supercode pair as native V2 themes", () => {
-  expect(allThemes()["supercode-dark"]).toBe(builtinTheme("supercode-dark"))
-  expect(allThemes()["supercode-light"]).toBe(builtinTheme("supercode-light"))
-  expect(parseTheme(builtinTheme("supercode-dark")).base).toBeDefined()
+test("registers the darkened pair as native V2 themes", () => {
+  expect(allThemes()["darkened"]).toBe(builtinTheme("darkened"))
+  expect(allThemes()["brightened"]).toBe(builtinTheme("brightened"))
+  expect(parseTheme(builtinTheme("darkened")).base).toBeDefined()
+})
+
+test("maps the removed supercode theme names to darkened and brightened", () => {
+  expect(themeName("supercode-dark")).toBe("darkened")
+  expect(themeName("supercode-light")).toBe("brightened")
+  expect(themeName("dracula")).toBe("dracula")
+  expect(themeName("missing-theme")).toBe("missing-theme")
+  setCustomThemes({ "supercode-dark": supercodeV2 })
+  expect(themeName("supercode-dark")).toBe("supercode-dark")
+  setCustomThemes({})
 })
 
 test("detects V1 themes from their theme field and caches migrations", () => {
@@ -68,8 +78,9 @@ test("replacement sources receive independent parse caches", () => {
 
 test("hasTheme checks theme presence", () => {
   expect(hasTheme("missing-theme")).toBe(false)
-  expect(hasTheme("supercode-dark")).toBe(true)
-  expect(hasTheme("supercode-light")).toBe(true)
+  expect(hasTheme("darkened")).toBe(true)
+  expect(hasTheme("catppuccin-mocha")).toBe(true)
+  expect(hasTheme("supercode-dark")).toBe(false)
   expect(hasTheme("supercode")).toBe(false)
 })
 

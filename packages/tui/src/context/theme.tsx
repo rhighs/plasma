@@ -16,6 +16,7 @@ import {
   selectedForeground,
   setCustomThemes,
   subscribeThemes,
+  themeName,
   upsertTheme,
   type Theme,
   type ThemeDocumentSource,
@@ -158,7 +159,7 @@ const themeContext = createSimpleContext({
     const initStarted = performance.now()
     const selected = createMemo(() => {
       const sources = themeSources()
-      const wanted = store.preview ?? store.active
+      const wanted = themeName(store.preview ?? store.active, sources)
       const name = sources[wanted] ? wanted : DEFAULT_THEME
       try {
         return loadTheme(sources[name], name)
@@ -184,7 +185,7 @@ const themeContext = createSimpleContext({
       currentTokens: tokens,
       currentSyntax,
       get selected() {
-        return store.active
+        return themeName(store.active, themeSources())
       },
       all: allThemes,
       has: hasTheme,
