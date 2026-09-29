@@ -103,13 +103,20 @@ export function PipelineGraph(props: {
         <box flexDirection="column" flexShrink={0}>
           <For each={props.stages}>
             {(stage, idx) => (
-              <box height={1} flexDirection="row" onMouseUp={() => props.onSelect?.(idx())}>
+              <box
+                height={1}
+                flexDirection="row"
+                backgroundColor={idx() === props.selected ? t().background.action.primary.focused : undefined}
+                onMouseUp={() => props.onSelect?.(idx())}
+              >
                 <text wrapMode="none" truncate flexGrow={1} minWidth={0}>
-                  <span style={{ fg: accent(t()) }}>{idx() === props.selected ? "› " : "  "}</span>
-                  <span style={{ fg: tone(t(), stage.paused ? "pending" : stage.mark) }}>{glyph(stage, props.pulse)} </span>
+                  <span>{"  "}</span>
+                  <span style={{ fg: tone(t(), stage.paused ? "pending" : stage.mark) }}>
+                    {glyph(stage, props.pulse)}{" "}
+                  </span>
                   <span
                     style={{
-                      fg: nameColor(stage, idx()),
+                      fg: idx() === props.selected ? t().text.action.primary.focused : nameColor(stage, idx()),
                       attributes: idx() === props.selected ? TextAttributes.BOLD : undefined,
                     }}
                   >

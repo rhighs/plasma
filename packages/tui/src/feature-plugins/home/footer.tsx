@@ -8,7 +8,6 @@ export function homeFooterVisibility(width: number) {
   return {
     mcpCommand: width >= 64,
     pluginCommand: width >= 80,
-    version: width >= 64,
   }
 }
 
@@ -20,7 +19,7 @@ function Mcp(props: { context: Plugin.Context }) {
   const count = createMemo(() => list().filter((item) => item.status.status === "connected").length)
 
   return (
-    <Show when={list().length}>
+    <Show when={failed()}>
       <box gap={1} flexDirection="row" flexShrink={0} onMouseUp={() => props.context.keymap.dispatch("mcp.list")}>
         <text fg={props.context.theme.text.base}>
           <Switch>
@@ -93,12 +92,6 @@ function View(props: { context: Plugin.Context }) {
         <Mcp context={props.context} />
         <Plugins context={props.context} />
         <Slot path="home.footer.status" />
-        <box flexGrow={1} />
-        <Show when={visibility().version}>
-          <box flexShrink={0}>
-            <text fg={props.context.theme.text.muted}>{props.context.app.version}</text>
-          </box>
-        </Show>
       </box>
     </Show>
   )

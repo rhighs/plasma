@@ -6,7 +6,6 @@ import { ConfigProvider } from "../../src/config"
 import { Keymap } from "../../src/context/keymap"
 import { ThemeProvider, useTheme } from "../../src/context/theme"
 import { Logo } from "../../src/component/logo"
-import { HomeIntro, examples, tips } from "../../src/feature-plugins/home/intro"
 import { DialogHelp, helpSections } from "../../src/ui/dialog-help"
 import { DialogProvider, useDialog } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
@@ -67,33 +66,6 @@ test("compact logo is one line with version", async () => {
   try {
     await app.waitForFrame((f) => f.includes("◆"))
     expect(app.captureCharFrame().split("\n")[0].trimEnd()).toBe("◆ supercode · 1.2.3")
-  } finally {
-    app.renderer.destroy()
-  }
-})
-
-for (const width of [80, 120]) {
-  test(`home intro shows logo, location, examples and a tip at ${width} columns`, async () => {
-    const app = await render(() => <HomeIntro directory="~/opencode" branch="main" />, width, 30)
-    try {
-      const frame = await app.waitForFrame((f) => f.includes("try"))
-      console.log(`home intro ${width}x30\n${frame}`)
-      expect(frame).toContain(wordmark[1])
-      expect(frame).toContain("~/opencode (main)")
-      for (const [cmd] of examples) expect(frame).toContain(cmd)
-      expect(tips.some((tip) => frame.includes(tip))).toBe(true)
-    } finally {
-      app.renderer.destroy()
-    }
-  })
-}
-
-test("home intro falls back to the one-line mark on short terminals", async () => {
-  const app = await render(() => <HomeIntro directory="~/opencode" branch="main" />, 60, 14)
-  try {
-    const frame = await app.waitForFrame((f) => f.includes("◆"))
-    expect(frame).toContain("◆ supercode · ~/opencode (main)")
-    expect(frame).not.toContain(wordmark[1])
   } finally {
     app.renderer.destroy()
   }

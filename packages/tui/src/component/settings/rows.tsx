@@ -26,7 +26,7 @@ export function Row(props: {
       onMouseUp={props.onMouseUp}
     >
       <text flexShrink={0} wrapMode="none" fg={fg()} attributes={props.active ? TextAttributes.BOLD : undefined}>
-        {(props.active ? "▸ " : "  ") + Locale.truncate(props.label, props.width).padEnd(props.width) + "  "}
+        {"  " + Locale.truncate(props.label, props.width).padEnd(props.width) + "  "}
       </text>
       <Show
         when={props.edit}

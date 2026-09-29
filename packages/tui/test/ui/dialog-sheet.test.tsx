@@ -109,7 +109,8 @@ test.each([
     expect(lines[top + 1]!.startsWith("  Select model")).toBe(true)
     expect(frame).not.toContain("┃")
     const selected = lines.find((line) => line.includes("gpt-5"))!
-    expect(selected.startsWith("▎ ✓ gpt-5")).toBe(true)
+    expect(selected.startsWith("  ✓ gpt-5")).toBe(true)
+    expect(frame).not.toContain("▎")
     expect(lines.find((line) => line.includes("claude-opus-4-5"))!.startsWith("    claude-opus-4-5")).toBe(true)
     const footer = lines.findLast((line) => line.trim().length > 0)!
     expect(footer).toContain("enter select")
@@ -121,14 +122,23 @@ test.each([
   }
 })
 
-test("select marks the moved row with the accent bar and chevron and bolds matches", async () => {
+test("select marks the moved row with the highlight background only", async () => {
   await using tmp = await tmpdir()
   const app = await mount(tmp.path, 80, 24, "select")
   try {
     await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
+    const bg = (name: string) =>
+      app
+        .captureSpans()
+        .lines.find((line) => line.spans.some((span) => span.text.includes(name)))!
+        .spans.find((span) => span.text.includes(name))!
+        .bg.toInts()
+    const idle = bg("claude-opus-4-5")
     await app.mockInput.typeText("opus")
-    await app.waitForFrame((frame) => frame.includes("▎ › claude-opus-4-5"))
-    expect(app.captureCharFrame()).not.toContain("gpt-5")
+    const frame = await app.waitForFrame((frame) => frame.includes("    claude-opus-4-5") && !frame.includes("gpt-5"))
+    expect(frame).not.toContain("▎")
+    expect(frame).not.toContain("›")
+    expect(bg("claude-opus-4-5")).not.toEqual(idle)
   } finally {
     app.renderer.destroy()
   }

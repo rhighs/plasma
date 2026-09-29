@@ -13,7 +13,6 @@ import { useTuiPaths } from "../../context/runtime"
 import { useConfig } from "../../config"
 import { useLocation } from "../../context/location"
 import { useTheme } from "../../context/theme"
-import { SplitBorder } from "../../ui/border"
 import { useTerminalDimensions } from "@opentui/solid"
 import { Locale } from "../../util/locale"
 import type { PromptInfo, PromptPartRef } from "../../prompt/history"
@@ -884,8 +883,6 @@ export function Autocomplete(props: {
       left={position().x}
       width={position().width}
       zIndex={100}
-      {...SplitBorder}
-      borderColor={theme.border.base}
     >
       <scrollbox
         ref={(r: ScrollBoxRenderable) => {
@@ -914,7 +911,7 @@ export function Autocomplete(props: {
             }
             const contentWidth = () => {
               const text = label()
-              return Math.max(1, position().width - 4 - (text ? stringWidth(text) + 2 : 0))
+              return Math.max(1, position().width - 2 - (text ? stringWidth(text) + 2 : 0))
             }
             const confirmingAction = () => {
               const action = destructive()

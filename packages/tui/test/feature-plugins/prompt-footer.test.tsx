@@ -19,9 +19,10 @@ function makeContext(input: {
 }) {
   return {
     location: { directory: "/workspace" },
-    theme: { text: { base, muted }, hue: { accent: { 500: accent } } },
+    theme: { text: { base, muted }, border: { base: muted }, hue: { accent: { 500: accent } } },
     keymap: {
-      shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : id === "session.child.first" ? ["ctrl+j"] : []),
+      shortcuts: (id: string) =>
+        id === "command.palette.show" ? ["ctrl+p"] : id === "session.child.first" ? ["ctrl+j"] : [],
       dispatch: (id: string) => input.dispatched?.push(id),
     },
     data: {
@@ -45,54 +46,35 @@ function makeContext(input: {
   } as unknown as Context
 }
 
-test("prompt footer shows autonomy, running agents and the palette key", async () => {
-  const dispatched: string[] = []
-  const context = makeContext({ running: ["a", "b"], shells: 1, dispatched })
-  const app = await testRender(
-    () => <PromptFooter context={context} sessionID="session" mode="normal" showDetails={true} />,
-    { width: 80, height: 1 },
-  )
-  try {
-    await app.renderOnce()
-    const frame = app.captureCharFrame()
-    expect(frame).toContain("◆ auto · 2 agents · 1 shell · ctrl+p")
-    expect(frame).not.toContain("$1.00")
-    expect(frame).not.toContain("ctrl+j")
-    const spans = app.captureSpans().lines.flatMap((line) => line.spans)
-    expect(spans.find((span) => span.text.includes("◆ auto"))?.fg.toInts()).toEqual(accent.toInts())
-    expect(spans.find((span) => span.text.includes("agents"))?.fg.toInts()).toEqual(muted.toInts())
-
-    const col = frame.split("\n")[0]!.indexOf("2 agents")
-    await app.mockMouse.click(col + 1, 0)
-    expect(dispatched).toEqual(["session.child.first"])
-  } finally {
-    app.renderer.destroy()
-  }
-})
-
-test("prompt footer hides agents when none run and details when asked", async () => {
+test("prompt footer shows only autonomy without a goal", async () => {
   const [showDetails, setShowDetails] = createSignal(true)
   const [sessionID, setSessionID] = createSignal<string | undefined>("session")
   const app = await testRender(
     () => (
-      <PromptFooter context={makeContext({})} sessionID={sessionID()} mode="normal" showDetails={showDetails()} />
+      <PromptFooter
+        context={makeContext({ running: ["a"] })}
+        sessionID={sessionID()}
+        mode="normal"
+        showDetails={showDetails()}
+      />
     ),
     { width: 80, height: 1 },
   )
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("◆ auto · ctrl+p")
-    expect(app.captureCharFrame()).not.toContain("agent")
+    const frame = app.captureCharFrame()
+    expect(frame.trim()).toBe("◆ auto")
+    const spans = app.captureSpans().lines.flatMap((line) => line.spans)
+    expect(spans.find((span) => span.text.includes("◆ auto"))?.fg.toInts()).toEqual(accent.toInts())
 
     setShowDetails(false)
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("◆ auto")
-    expect(app.captureCharFrame()).not.toContain("ctrl+p")
+    expect(app.captureCharFrame().trim()).toBe("◆ auto")
 
     setShowDetails(true)
     setSessionID(undefined)
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("◆ auto · ctrl+p")
+    expect(app.captureCharFrame().trim()).toBe("◆ auto")
   } finally {
     app.renderer.destroy()
   }
@@ -116,12 +98,12 @@ test("prompt footer shows the session goal and its status", async () => {
   )
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("goal: Ship the parser · ◆ auto · ctrl+p")
+    expect(app.captureCharFrame()).toContain("goal: Ship the parser │ ◆ auto")
     expect(app.captureCharFrame()).not.toContain("(active)")
 
     setMetadata({ goal: { text: "Ship the parser", status: "paused" } })
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("goal: Ship the parser (paused)")
+    expect(app.captureCharFrame()).toMatch(/goal: Ship the.* \(paused\)/)
 
     setParentID("parent")
     await app.renderOnce()
@@ -142,7 +124,7 @@ test("prompt footer truncates a long goal at 80 columns", async () => {
   try {
     await app.renderOnce()
     const frame = app.captureCharFrame()
-    expect(frame).toMatch(/goal: Refactor the[^·]*… \(paused\) · ◆ auto · ctrl\+p/)
+    expect(frame).toMatch(/goal: Refactor[^│]*… \(paused\) │ ◆ auto/)
     expect(frame).not.toContain("everywhere")
   } finally {
     app.renderer.destroy()

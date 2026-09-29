@@ -7,6 +7,7 @@ import { resolveThemeDocument } from "@supercode/theme/tui"
 import { setRuns, setSteps, setTasks } from "../../src/context/orchestration"
 import { Progress, WorkflowPage } from "../../src/feature-plugins/orchestration/view"
 import { builtinTheme } from "../../src/theme"
+import { markSelected } from "../fixture/selection"
 
 const NOW = 1_000_800
 const theme = resolveThemeDocument(builtinTheme("supercode-dark"), "dark")
@@ -103,12 +104,23 @@ function seed() {
   )
   setSteps(run.id, [
     step("phase#1", "phase", "Plan", "completed"),
-    step("plan", "task", "Plan", "completed", { started: NOW - 75_000, completed: NOW - 71_000 }, { taskID: "tsk_plan" }),
+    step(
+      "plan",
+      "task",
+      "Plan",
+      "completed",
+      { started: NOW - 75_000, completed: NOW - 71_000 },
+      { taskID: "tsk_plan" },
+    ),
     step("phase#2", "phase", "Explore", "completed"),
     ...explore,
   ])
   setTasks("ses_v", [
-    task("tsk_plan", "completed", { agent: "planner", title: "Plan", time: { created: 0, updated: 0, started: NOW - 75_000, completed: NOW - 71_000 } }),
+    task("tsk_plan", "completed", {
+      agent: "planner",
+      title: "Plan",
+      time: { created: 0, updated: 0, started: NOW - 75_000, completed: NOW - 71_000 },
+    }),
     ...[0, 1, 2].map((idx) =>
       task(`tsk_e${idx}`, "completed", {
         agent: "explore",
@@ -142,10 +154,21 @@ const messages: Record<string, SessionMessageInfo[]> = {
           type: "tool",
           id: "t1",
           name: "grep",
-          state: { status: "completed", input: { pattern: "retry" }, content: [{ type: "text", text: "" }], metadata: { matches: 14 } },
+          state: {
+            status: "completed",
+            input: { pattern: "retry" },
+            content: [{ type: "text", text: "" }],
+            metadata: { matches: 14 },
+          },
           time: { created: 1, completed: 2 },
         },
-        { type: "tool", id: "t2", name: "read", state: { status: "running", input: { path: "src/db.ts" }, metadata: {} }, time: { created: 3 } },
+        {
+          type: "tool",
+          id: "t2",
+          name: "read",
+          state: { status: "running", input: { path: "src/db.ts" }, metadata: {} },
+          time: { created: 3 },
+        },
       ],
     } as SessionMessageInfo,
   ],
@@ -161,7 +184,10 @@ test("inline progress shows the compact pipeline and the agent tree", async () =
   seed()
   const { ctx } = context(messages)
   for (const width of [80, 120]) {
-    const app = await testRender(() => <Progress context={ctx} sessionID="ses_v" animate={false} />, { width, height: 8 })
+    const app = await testRender(() => <Progress context={ctx} sessionID="ses_v" animate={false} />, {
+      width,
+      height: 8,
+    })
     try {
       await app.renderOnce()
       const frame = app.captureCharFrame()
@@ -184,7 +210,10 @@ test("the agent tree collapses more than three idle agents", async () => {
     ...["w1", "w2", "w3", "w4"].map((id) => task(id, "pending", { parentID: "ses_idle", agent: "worker" })),
   ])
   const { ctx } = context()
-  const app = await testRender(() => <Progress context={ctx} sessionID="ses_idle" animate={false} />, { width: 80, height: 6 })
+  const app = await testRender(() => <Progress context={ctx} sessionID="ses_idle" animate={false} />, {
+    width: 80,
+    height: 6,
+  })
   try {
     await app.renderOnce()
     const frame = app.captureCharFrame()
@@ -202,19 +231,19 @@ test("the workflow page moves between stages, drills in and drives the run", asy
   const { ctx, press, calls } = context(messages)
   let back = 0
   for (const width of [120, 80]) {
-    const app = await testRender(
-      () => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => back++} />,
-      { width, height: 24 },
-    )
+    const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => back++} />, {
+      width,
+      height: 24,
+    })
     try {
       await app.renderOnce()
-      const graph = app.captureCharFrame()
+      const graph = markSelected(app.captureSpans())
       console.log(`--- workflow @${width}\n${graph}`)
       if (width >= 90) {
         expect(graph).toMatch(/plan ──▶ explore ×4 ──▶ implement ──▶ verify ──▶ review ──▶ acceptance/)
         expect(graph).toMatch(/✓ 4s\s+◆ 3\/4 1m\s+○/)
       } else {
-        expect(graph).toMatch(/› ◆ explore ×4\s+3\/4 1m/)
+        expect(graph).toMatch(/▸ ◆ explore ×4\s+3\/4 1m/)
         expect(graph).toMatch(/ {2}✓ plan\s+4s/)
       }
       expect(graph).toContain("explore ×4 · running · 3/4 · 1m")
@@ -222,16 +251,16 @@ test("the workflow page moves between stages, drills in and drives the run", asy
 
       press("return")
       await app.renderOnce()
-      const drilled = app.captureCharFrame()
+      const drilled = markSelected(app.captureSpans())
       console.log(`--- workflow drilled @${width}\n${drilled}`)
-      expect(drilled).toContain("› ✓ Explore: question 0")
+      expect(drilled).toContain("▸ ✓ Explore: question 0")
       press("down")
       press("down")
       press("down")
       await app.renderOnce()
-      const agent = app.captureCharFrame()
+      const agent = markSelected(app.captureSpans())
       console.log(`--- workflow agent @${width}\n${agent}`)
-      expect(agent).toMatch(/› ◆ Explore: question 3\s+explore · 1m · 2\.1k/)
+      expect(agent).toMatch(/▸ ◆ Explore: question 3\s+explore · 1m · 2\.1k/)
       expect(agent).toContain('• Searched "retry" · 14 hits')
       expect(agent).toContain("◆ reading src/db.ts")
 

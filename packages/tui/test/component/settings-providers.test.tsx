@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { testRender } from "@opentui/solid"
+import { markSelected } from "../fixture/selection"
 import type { IntegrationInfo, JsonValue } from "@supercode/client"
 import { expect, test } from "bun:test"
 import { ConfigProvider, type Info } from "../../src/config"
@@ -121,7 +122,7 @@ async function setup(opts: { global?: Json; integrations?: IntegrationInfo[]; pr
   app.renderer.start()
   await app.waitForFrame((f) => f.includes("Add custom provider"))
   await Bun.sleep(10)
-  const until = (fn: (frame: string) => boolean) => app.waitForFrame(fn)
+  const until = (fn: (frame: string) => boolean) => app.waitForFrame(() => fn(markSelected(app.captureSpans())))
   return {
     ...app,
     global,
@@ -132,8 +133,7 @@ async function setup(opts: { global?: Json; integrations?: IntegrationInfo[]; pr
     log,
     until,
     line: (text: string) =>
-      app
-        .captureCharFrame()
+      markSelected(app.captureSpans())
         .split("\n")
         .find((l) => l.includes(text)) ?? "",
     async enter(text: string, wait: (frame: string) => boolean) {

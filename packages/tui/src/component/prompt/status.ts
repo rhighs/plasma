@@ -1,50 +1,151 @@
-import { Locale } from "../../util/locale"
 import { stringWidth } from "../../util/string-width"
-import { truncateFilePath } from "../../ui/file-path"
 
-export type PromptStatusLine = { model?: string; location?: string; ctx?: string }
+export type PromptStatusTone = "base" | "muted" | "sep" | "accent" | "accent2" | "success" | "error"
+export type PromptStatusSpan = { text: string; tone: PromptStatusTone; id?: string }
 
-const SEP = " · "
-
-export function promptStatusText(line: PromptStatusLine) {
-  return [line.model, line.location, line.ctx].filter(Boolean).join(SEP)
-}
-
-function fits(line: PromptStatusLine, width: number) {
-  return stringWidth(promptStatusText(line)) <= width
-}
-
-function location(directory: string, branch: string | undefined, room: number) {
-  const branchRoom = room - stringWidth(directory) - 3
-  if (branch && branchRoom >= 6) return `${directory} (${Locale.truncateWidth(branch, branchRoom)})`
-  if (stringWidth(directory) <= room) return directory
-  if (room >= 12) return truncateFilePath(directory, room)
-}
-
-export function promptStatusLine(input: {
+export type PromptStatusInput = {
   width: number
   model?: string
+  variant?: string
+  ctx?: { tokens: number; percent?: number; window?: number }
+  usage?: { input: number; output: number; cache?: number }
+  cost?: number
   directory?: string
   branch?: string
-  ctx?: string
-}): PromptStatusLine {
-  const all = {
-    model: input.model,
-    location: input.directory ? `${input.directory}${input.branch ? ` (${input.branch})` : ""}` : undefined,
-    ctx: input.ctx,
+  diff?: { additions: number; deletions: number }
+  tps?: number
+  agents?: number
+}
+
+type Level = {
+  tps: boolean
+  cache: boolean
+  diff: boolean
+  cost: boolean
+  usage: boolean
+  bar: boolean
+  directory?: string
+  place: boolean
+}
+
+const SEP: PromptStatusSpan = { text: " │ ", tone: "sep" }
+const CELLS = 10
+
+export function promptStatusText(spans: PromptStatusSpan[]) {
+  return spans.map((span) => span.text).join("")
+}
+
+export function promptStatus(input: PromptStatusInput): PromptStatusSpan[] {
+  const full: Level = {
+    tps: true,
+    cache: true,
+    diff: true,
+    cost: true,
+    usage: true,
+    bar: true,
+    directory: input.directory,
+    place: true,
   }
-  if (fits(all, input.width)) return all
-  const place = (model: string | undefined) => {
-    if (!input.directory) return
-    const rest = promptStatusText({ model, ctx: input.ctx })
-    const room = input.width - stringWidth(rest) - (rest ? SEP.length : 0)
-    const loc = location(input.directory, input.branch, room)
-    if (loc) return { model, location: loc, ctx: input.ctx }
-  }
-  const placed = place(input.model) ?? place(undefined)
-  if (placed) return placed
-  const bare = { model: input.model, ctx: input.ctx }
+  const steps: Partial<Level>[] = [
+    { tps: false },
+    { cache: false },
+    { diff: false },
+    { cost: false },
+    { usage: false },
+    { bar: false },
+  ]
+  const levels = steps.reduce<Level[]>((acc, step) => [...acc, { ...acc[acc.length - 1]!, ...step }], [full])
+  const hit = levels.map((level) => build(input, level)).find((spans) => fits(spans, input.width))
+  if (hit) return hit
+  const last = levels[levels.length - 1]!
+  const room = input.width - width(build(input, { ...last, directory: "x" })) + 1
+  const short = input.directory ? shorten(input.directory, room) : undefined
+  if (short) return build(input, { ...last, directory: short })
+  const bare = build(input, { ...last, directory: undefined })
   if (fits(bare, input.width)) return bare
-  if (input.ctx && fits({ ctx: input.ctx }, input.width)) return { ctx: input.ctx }
-  return {}
+  return build(input, { ...last, directory: undefined, place: false })
+}
+
+function build(input: PromptStatusInput, level: Level) {
+  const segs: PromptStatusSpan[][] = []
+  if (input.model)
+    segs.push([
+      { text: input.model, tone: "base" },
+      ...(input.variant ? [{ text: ` ${input.variant}`, tone: "accent2" as const }] : []),
+    ])
+  if (input.ctx) segs.push(ctx(input.ctx, level.bar))
+  if (input.usage && level.usage)
+    segs.push([
+      { text: "↑", tone: "muted" },
+      { text: compact(input.usage.input), tone: "base" },
+      { text: " ↓", tone: "muted" },
+      { text: compact(input.usage.output), tone: "base" },
+      ...(level.cache && input.usage.cache !== undefined
+        ? [
+            { text: " ⟳", tone: "muted" as const },
+            { text: `${input.usage.cache}%`, tone: "base" as const },
+          ]
+        : []),
+    ])
+  if (input.cost && level.cost) segs.push([{ text: `$${input.cost.toFixed(2)}`, tone: "base" }])
+  const place = [
+    ...(level.directory ? [{ text: level.directory, tone: "muted" as const, id: "location" }] : []),
+    ...(input.branch ? [{ text: input.branch, tone: "muted" as const }] : []),
+  ].flatMap((span, idx) => (idx ? [{ text: " ", tone: "muted" as const }, span] : [span]))
+  const diff = (
+    input.diff && level.diff
+      ? [
+          ...(input.diff.additions ? [{ text: `+${input.diff.additions}`, tone: "success" as const }] : []),
+          ...(input.diff.deletions ? [{ text: `-${input.diff.deletions}`, tone: "error" as const }] : []),
+        ]
+      : []
+  ).flatMap((span, idx) => (idx ? [{ text: " ", tone: "muted" as const }, span] : [span]))
+  if (level.place && (place.length || diff.length))
+    segs.push([...place, ...(place.length && diff.length ? [{ text: " ", tone: "muted" as const }] : []), ...diff])
+  if (input.tps && level.tps) segs.push([{ text: `${Math.round(input.tps)} tok/s`, tone: "base" }])
+  if (input.agents)
+    segs.push([{ text: `${input.agents} agent${input.agents === 1 ? "" : "s"}`, tone: "accent", id: "agents" }])
+  return segs.flatMap((seg, idx) => (idx ? [SEP, ...seg] : seg))
+}
+
+function ctx(value: NonNullable<PromptStatusInput["ctx"]>, bar: boolean): PromptStatusSpan[] {
+  if (value.percent === undefined)
+    return [
+      { text: "ctx ", tone: "muted" },
+      { text: compact(value.tokens), tone: "base" },
+    ]
+  const filled = Math.max(0, Math.min(CELLS, Math.round(value.percent / CELLS)))
+  return [
+    { text: "ctx ", tone: "muted" },
+    ...(bar
+      ? [
+          { text: "▰".repeat(filled), tone: "accent" as const },
+          { text: "▱".repeat(CELLS - filled) + " ", tone: "sep" as const },
+        ]
+      : []),
+    { text: `${value.percent}%`, tone: "base" },
+    ...(value.window ? [{ text: ` ${compact(value.tokens)}/${compact(value.window)}`, tone: "muted" as const }] : []),
+  ]
+}
+
+function shorten(dir: string, room: number) {
+  if (stringWidth(dir) <= room) return dir
+  const parts = dir.split("/")
+  return parts
+    .map((_, idx) => `…/${parts.slice(idx + 1).join("/")}`)
+    .find((val, idx) => idx < parts.length - 1 && stringWidth(val) <= room && val !== "…/")
+}
+
+function width(spans: PromptStatusSpan[]) {
+  return stringWidth(promptStatusText(spans))
+}
+
+function fits(spans: PromptStatusSpan[], max: number) {
+  return width(spans) <= max
+}
+
+export function compact(n: number) {
+  if (n < 1000) return `${Math.round(n)}`
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 100_000 ? 1 : 0).replace(/\.0$/, "")}k`
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
 }

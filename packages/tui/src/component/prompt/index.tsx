@@ -12,7 +12,7 @@ import path from "path"
 import { useLocal } from "../../context/local"
 import { useTheme, useThemes } from "../../context/theme"
 import { tint } from "../../theme/color"
-import { EmptyBorder, SplitBorder } from "../../ui/border"
+import { EmptyBorder } from "../../ui/border"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
@@ -56,6 +56,7 @@ import { useInteractivity } from "../../context/interactivity"
 import { abbreviateHome } from "../../runtime"
 import { Slot } from "../../plugin/render"
 import type { SessionInbox } from "@supercode/schema/session-inbox"
+import type { SessionMessageAssistant } from "@supercode/client"
 import {
   deduplicatePromptImages,
   preserveMentionlessPromptAttachments,
@@ -66,7 +67,8 @@ import { useDirectoryRecents } from "../../prompt/directory-recents"
 import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { slashNames, slashToken } from "./slash"
-import { promptStatusLine } from "./status"
+import { promptStatus, type PromptStatusTone } from "./status"
+import { turnTokensPerSecond } from "../../routes/session/rows"
 import { contextUsage } from "../../util/session"
 
 export type PromptProps = {
@@ -1591,34 +1593,106 @@ export function Prompt(props: PromptProps) {
     }
     return data.session.get(props.sessionID)?.location
   })
-  const ctxLabel = createMemo(() => {
+  const running = createMemo(() => status() === "running")
+  const ctxUsage = createMemo(() => {
     if (!props.sessionID) return
     const session = data.session.get(props.sessionID)
     if (!session) return
-    const usage = contextUsage(
+    return contextUsage(
       data.session.message.list(props.sessionID),
       data.location.model.list(session.location),
       session.revert?.messageID,
     )
-    if (!usage) return
-    return usage.percent === undefined ? `ctx ${Locale.number(usage.tokens)}` : `ctx ${usage.percent}%`
   })
+  const usage = createMemo(() => {
+    const tokens = props.sessionID ? data.session.get(props.sessionID)?.tokens : undefined
+    if (!tokens) return
+    const input = tokens.input + tokens.cache.read + tokens.cache.write
+    const output = tokens.output + tokens.reasoning
+    if (input + output <= 0) return
+    return { input, output, cache: input ? Math.round((tokens.cache.read / input) * 100) : undefined }
+  })
+  const tps = createMemo(() => {
+    if (!props.sessionID || !running()) return
+    const messages = data.session.message.list(props.sessionID)
+    const last = messages.findLast(
+      (item): item is SessionMessageAssistant => item.type === "assistant" && item.time.streamed !== undefined,
+    )
+    return last ? turnTokensPerSecond(last, messages) : undefined
+  })
+  const agents = createMemo(() => {
+    const id = props.sessionID
+    if (!id) return 0
+    return data.session.family(id).filter((item) => item !== id && data.session.status(item) === "running").length
+  })
+  const [vcsDiff, setVcsDiff] = createSignal<{ additions: number; deletions: number }>()
+  const loadDiff = (dir: string) =>
+    client.api.vcs
+      .status({ location: { directory: dir } })
+      .then((res) => {
+        if (footerLocation()?.directory !== dir) return
+        setVcsDiff(
+          res.data.reduce(
+            (acc, file) => ({ additions: acc.additions + file.additions, deletions: acc.deletions + file.deletions }),
+            { additions: 0, deletions: 0 },
+          ),
+        )
+      })
+      .catch(() => setVcsDiff(undefined))
+  createEffect(
+    on(
+      () => footerLocation()?.directory,
+      (dir) => {
+        setVcsDiff(undefined)
+        if (dir) void loadDiff(dir)
+      },
+    ),
+  )
+  createEffect(
+    on(running, (cur, prev) => {
+      const dir = footerLocation()?.directory
+      if (prev && !cur && dir) void loadDiff(dir)
+    }),
+  )
+  let diffTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(diffTimer))
+  onCleanup(
+    data.on("filesystem.edited", () => {
+      clearTimeout(diffTimer)
+      diffTimer = setTimeout(() => {
+        const dir = footerLocation()?.directory
+        if (dir) void loadDiff(dir)
+      }, 1000)
+    }),
+  )
   const [locationWidth, setLocationWidth] = createSignal(dimensions().width)
-  const statusLine = createMemo(() => {
+  const statusSpans = createMemo(() => {
     const pending = pendingDirectory()
     const location = pending ? { directory: pending } : footerLocation()
-    const variant = promptDisplay().variant
-    return promptStatusLine({
+    const shellMode = store.mode === "shell" || !promptDisplay().agentLabel
+    return promptStatus({
       width: locationWidth() - 1,
-      model:
-        store.mode === "shell" || !promptDisplay().agentLabel
-          ? undefined
-          : [promptDisplay().modelLabel, variant].filter(Boolean).join(" "),
+      model: shellMode ? undefined : promptDisplay().modelLabel,
+      variant: shellMode ? undefined : promptDisplay().variant,
+      ctx: ctxUsage(),
+      usage: usage(),
+      cost: props.sessionID ? data.session.cost(props.sessionID) : undefined,
       directory: location ? abbreviateHome(location.directory, paths.home) : undefined,
       branch: location ? data.location.vcs.info(location)?.branch.current : undefined,
-      ctx: ctxLabel(),
+      diff: pending ? undefined : vcsDiff(),
+      tps: tps(),
+      agents: agents(),
     })
   })
+  const tone = (val: PromptStatusTone) => {
+    if (val === "muted") return theme.text.muted
+    if (val === "sep") return theme.border.base
+    if (val === "accent") return theme.hue.accent[500]
+    if (val === "accent2") return theme.hue.interactive[200]
+    if (val === "success") return theme.text.feedback.success.base
+    if (val === "error") return theme.text.feedback.error.base
+    return theme.text.base
+  }
   const locationActions = useWorkingDirectoryActions({
     directory: () => footerLocation()?.directory,
     onMove: () => void move.open(),
@@ -1626,29 +1700,27 @@ export function Prompt(props: PromptProps) {
 
   const maxHeight = createMemo(() => Math.max(6, Math.floor(dimensions().height / 3)))
 
-  const promptBg = createMemo(() => theme.decrease(theme.background.raised.base))
+  const caret = createMemo(() => {
+    if (muted() || running()) return theme.text.muted
+    if (store.mode === "shell") return theme.text.action.primary.selected
+    return theme.hue.accent[500]
+  })
 
   return (
     <>
       <box ref={(r: BoxRenderable) => (anchor = r)} visible={props.visible !== false} width="100%">
         <box
+          height={1}
           width="100%"
-          border={["left"]}
-          borderColor={borderHighlight()}
-          customBorderChars={{
-            ...SplitBorder.customBorderChars,
-            bottomLeft: "╹",
-          }}
-        >
-          <box
-            paddingLeft={dimensions().width < 44 ? 1 : 2}
-            paddingRight={dimensions().width < 44 ? 1 : 2}
-            paddingTop={1}
-            flexShrink={0}
-            backgroundColor={promptBg()}
-            flexGrow={1}
-            width="100%"
-          >
+          border={["top"]}
+          borderColor={theme.border.base}
+          customBorderChars={{ ...EmptyBorder, horizontal: "─" }}
+        />
+        <box width="100%" flexDirection="row" paddingRight={1}>
+          <text fg={caret()} flexShrink={0} width={2} wrapMode="none">
+            ◆
+          </text>
+          <box flexShrink={1} flexGrow={1} minWidth={0}>
             <Show when={config.prompt?.image_preview && visibleImageAttachments().length > 0}>
               <box
                 width="100%"
@@ -1807,7 +1879,7 @@ export function Prompt(props: PromptProps) {
               syntaxStyle={syntax()}
             />
             <Show when={agentLabel() || hasRightContent()}>
-              <box flexDirection="row" flexShrink={0} paddingTop={1} gap={1} justifyContent="space-between">
+              <box flexDirection="row" flexShrink={0} gap={1} justifyContent="space-between">
                 <text fg={borderHighlight()} wrapMode="none" truncate flexShrink={1}>
                   {agentLabel() ?? ""}
                 </text>
@@ -1822,30 +1894,11 @@ export function Prompt(props: PromptProps) {
         </box>
         <box
           height={1}
-          border={["left"]}
-          borderColor={borderHighlight()}
-          customBorderChars={{
-            ...EmptyBorder,
-            vertical: promptBg().a !== 0 ? "╹" : " ",
-          }}
-        >
-          <box
-            height={1}
-            border={["bottom"]}
-            borderColor={promptBg()}
-            customBorderChars={
-              promptBg().a !== 0
-                ? {
-                    ...EmptyBorder,
-                    horizontal: "▀",
-                  }
-                : {
-                    ...EmptyBorder,
-                    horizontal: " ",
-                  }
-            }
-          />
-        </box>
+          width="100%"
+          border={["bottom"]}
+          borderColor={theme.border.base}
+          customBorderChars={{ ...EmptyBorder, horizontal: "─" }}
+        />
         <box width="100%" flexDirection="row" justifyContent="space-between" gap={2}>
           <Slot path="prompt.footer" input={footerInput()}>
             <Slot path="prompt.footer.status" input={footerInput()}>
@@ -1861,7 +1914,7 @@ export function Prompt(props: PromptProps) {
                 <Switch>
                   <Match when={move.progress()}>
                     {(progress) => (
-                      <box paddingLeft={3} height={1} minHeight={0} flexShrink={1}>
+                      <box height={1} minHeight={0} flexShrink={1}>
                         <Spinner color={theme.hue.accent[500]}>
                           {progress()}
                           <span style={{ fg: theme.text.muted }}>{".".repeat(move.creatingDots())}</span>
@@ -1870,7 +1923,7 @@ export function Prompt(props: PromptProps) {
                     )}
                   </Match>
                   <Match when={move.pendingNew()}>
-                    <box paddingLeft={3} height={1} minHeight={0} flexShrink={1}>
+                    <box height={1} minHeight={0} flexShrink={1}>
                       <text fg={theme.hue.accent[500]} wrapMode="none" truncate>
                         (new worktree)
                       </text>
@@ -1878,45 +1931,49 @@ export function Prompt(props: PromptProps) {
                   </Match>
                   <Match when={props.hint}>{props.hint}</Match>
                   <Match when={slashMark()?.known === false}>
-                    <box paddingLeft={1} flexShrink={1} minWidth={0}>
+                    <box flexShrink={1} minWidth={0}>
                       <text fg={theme.text.muted} wrapMode="none" truncate>
                         unknown command · sent as text
                       </text>
                     </box>
                   </Match>
                   <Match when={true}>
-                    <box flexDirection="row" flexShrink={1} minWidth={0} paddingLeft={1}>
-                      <Show when={statusLine().model}>
-                        {(model) => (
-                          <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
-                            {model()}
-                            {statusLine().location || statusLine().ctx ? " · " : ""}
-                          </text>
-                        )}
-                      </Show>
-                      <Show when={statusLine().location}>
-                        {(location) => (
-                          <text
-                            id="prompt.footer.location"
-                            fg={locationActions.hovered() ? theme.text.base : theme.text.muted}
-                            wrapMode="none"
-                            flexShrink={0}
-                            onMouseOver={locationActions.onMouseOver}
-                            onMouseOut={locationActions.onMouseOut}
-                            onMouseUp={locationActions.onMouseUp}
+                    <box flexDirection="row" flexShrink={1} minWidth={0}>
+                      <For each={statusSpans()}>
+                        {(span) => (
+                          <Switch
+                            fallback={
+                              <text fg={tone(span.tone)} wrapMode="none" flexShrink={0}>
+                                {span.text}
+                              </text>
+                            }
                           >
-                            {location()}
-                          </text>
+                            <Match when={span.id === "location"}>
+                              <text
+                                id="prompt.footer.location"
+                                fg={locationActions.hovered() ? theme.text.base : tone(span.tone)}
+                                wrapMode="none"
+                                flexShrink={0}
+                                onMouseOver={locationActions.onMouseOver}
+                                onMouseOut={locationActions.onMouseOut}
+                                onMouseUp={locationActions.onMouseUp}
+                              >
+                                {span.text}
+                              </text>
+                            </Match>
+                            <Match when={span.id === "agents"}>
+                              <text
+                                fg={tone(span.tone)}
+                                wrapMode="none"
+                                flexShrink={0}
+                                onMouseUp={() => keymap.dispatch("session.child.first")}
+                              >
+                                {span.text}
+                              </text>
+                            </Match>
+                          </Switch>
                         )}
-                      </Show>
-                      <Show when={statusLine().ctx}>
-                        {(ctx) => (
-                          <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
-                            {statusLine().model || statusLine().location ? " · " : ""}
-                            {ctx()}
-                          </text>
-                        )}
-                      </Show>
+                      </For>
                     </box>
                   </Match>
                 </Switch>

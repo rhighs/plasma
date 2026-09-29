@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { testRender } from "@opentui/solid"
+import { markSelected } from "../fixture/selection"
 import type { ConfigEntry, JsonValue } from "@supercode/client"
 import { expect, test } from "bun:test"
 import { Match, Switch } from "solid-js"
@@ -160,11 +161,10 @@ async function setup(opts: Options = {}) {
     cli,
     patches,
     line: (text: string) =>
-      app
-        .captureCharFrame()
+      markSelected(app.captureSpans())
         .split("\n")
         .find((l) => l.includes(text)) ?? "",
-    until: (fn: (frame: string) => boolean) => app.waitForFrame(fn),
+    until: (fn: (frame: string) => boolean) => app.waitForFrame(() => fn(markSelected(app.captureSpans()))),
     async [Symbol.asyncDispose]() {
       app.renderer.destroy()
       await temporary[Symbol.asyncDispose]()
@@ -365,5 +365,7 @@ test("/settings opens the page and a command palette setting deep-links to its r
   await setup.mockInput.typeText("Auto-continue")
   await setup.waitForFrame((frame) => frame.includes("Settings · Agent"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("[Agent]") && frame.includes("▸ Auto-continue"))
+  await setup.waitForFrame(
+    (frame) => frame.includes("[Agent]") && markSelected(setup.captureSpans()).includes("▸ Auto-continue"),
+  )
 })

@@ -373,11 +373,21 @@ function StageUnits(props: {
           const mark = () => stepMark(u.step.state)
           return (
             <box flexDirection="column">
-              <box height={1} flexDirection="row" gap={2} onMouseUp={() => props.onSelect(idx())}>
+              <box
+                height={1}
+                flexDirection="row"
+                gap={2}
+                backgroundColor={on() ? theme().background.action.primary.focused : undefined}
+                onMouseUp={() => props.onSelect(idx())}
+              >
                 <text wrapMode="none" truncate flexGrow={1} minWidth={0}>
-                  <span style={{ fg: accent(theme()) }}>{on() ? "› " : "  "}</span>
-                  <span style={{ fg: tone(theme(), mark()) }}>{mark() === "active" ? props.pulse : GLYPH[mark()]} </span>
-                  <span style={{ fg: on() ? accent(theme()) : theme().text.base }}>{u.step.title}</span>
+                  <span>{"  "}</span>
+                  <span style={{ fg: tone(theme(), mark()) }}>
+                    {mark() === "active" ? props.pulse : GLYPH[mark()]}{" "}
+                  </span>
+                  <span style={{ fg: on() ? theme().text.action.primary.focused : theme().text.base }}>
+                    {u.step.title}
+                  </span>
                 </text>
                 <text wrapMode="none" flexShrink={0} fg={theme().text.muted}>
                   {meta(u)}

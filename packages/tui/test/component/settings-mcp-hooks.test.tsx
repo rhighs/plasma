@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { testRender } from "@opentui/solid"
+import { markSelected } from "../fixture/selection"
 import type { ConfigEntry, JsonValue, McpServer } from "@supercode/client"
 import { expect, test } from "bun:test"
 import { ConfigProvider } from "../../src/config"
@@ -79,11 +80,10 @@ async function setup(opts: Opts) {
   await app.waitForFrame((frame) => frame.includes("type to search"))
   await Bun.sleep(5)
   const line = (text: string) =>
-    app
-      .captureCharFrame()
+    markSelected(app.captureSpans())
       .split("\n")
       .find((l) => l.includes(text)) ?? ""
-  const until = (fn: (frame: string) => boolean) => app.waitForFrame(fn)
+  const until = (fn: (frame: string) => boolean) => app.waitForFrame(() => fn(markSelected(app.captureSpans())))
   return {
     ...app,
     patches,

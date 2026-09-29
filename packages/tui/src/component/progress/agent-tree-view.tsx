@@ -3,7 +3,7 @@ import { Index, Show } from "solid-js"
 import { stringWidth } from "../../util/string-width"
 import type { AgentRow, AgentTree } from "./agent-tree"
 import { clock, count, GLYPH, SEP } from "./format"
-import { accent, tone } from "./pipeline-view"
+import { tone } from "./pipeline-view"
 
 const meta = (row: AgentRow) =>
   [row.elapsed === undefined ? "" : clock(row.elapsed), row.tokens ? count(row.tokens) : ""].filter(Boolean).join(SEP)
@@ -29,18 +29,23 @@ export function AgentTreeView(props: {
                 height={1}
                 flexDirection="row"
                 gap={2}
+                backgroundColor={selected() ? t().background.action.primary.focused : undefined}
                 onMouseUp={() => {
                   const id = item().sessionID
                   if (id) props.onOpen?.(id)
                 }}
               >
                 <text wrapMode="none" flexShrink={0}>
-                  <span style={{ fg: selected() ? accent(t()) : t().text.muted }}>{selected() ? "›" : " "}</span>
+                  <span> </span>
                   <span style={{ fg: t().text.muted }}>{item().prefix}</span>
                   <span style={{ fg: tone(t(), item().mark === "done" ? "pending" : item().mark) }}>
                     {item().mark === "active" ? props.pulse : GLYPH[item().mark]}{" "}
                   </span>
-                  <span style={{ fg: selected() ? accent(t()) : finished() ? t().text.muted : t().text.base }}>
+                  <span
+                    style={{
+                      fg: selected() ? t().text.action.primary.focused : finished() ? t().text.muted : t().text.base,
+                    }}
+                  >
                     {item().name}
                     {" ".repeat(Math.max(0, nameWidth() - stringWidth(item().prefix + item().name)))}
                   </span>

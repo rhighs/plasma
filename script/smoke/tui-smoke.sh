@@ -248,7 +248,7 @@ ok $((SECONDS - t))
 t=$SECONDS
 step "goal stays beside usage at 80 columns"
 tmux resize-window -t "$session" -x 80 -y 36
-wait_for "ctx [0-9]*%  *goal: write a" 15
+wait_for "ctx [0-9]*%.* goal: write a" 15
 tmux resize-window -t "$session" -x 120 -y 36
 ok $((SECONDS - t))
 

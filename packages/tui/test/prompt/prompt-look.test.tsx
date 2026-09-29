@@ -69,7 +69,8 @@ async function setupApp(width: number, dir: string, agents = ["build", "plan"]) 
           cursor: {},
         })
       if (/^\/api\/session\/[^/]+\/(agent|model)$/.test(url.pathname)) return new Response(null, { status: 204 })
-      if (/^\/api\/session\/[^/]+\/prompt$/.test(url.pathname)) return Bun.sleep(1000).then(() => new Response(null, { status: 204 }))
+      if (/^\/api\/session\/[^/]+\/prompt$/.test(url.pathname))
+        return Bun.sleep(1000).then(() => new Response(null, { status: 204 }))
       if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname))
         return json({ data: [], cursor: {} })
     },
@@ -82,16 +83,23 @@ function lastLines(frame: string, n: number) {
 }
 
 for (const width of [80, 120]) {
-  test(`prompt shows no default agent label and one status line at ${width} columns`, async () => {
+  test(`prompt is a bare line between rules with one status line at ${width} columns`, async () => {
     await using state = await tmpdir()
     await using setup = await setupApp(width, state.path)
     await setup.ready
-    const frame = await setup.waitForFrame((f) => f.includes("opus-4 ·") && f.includes("◆ auto"), { maxPasses: 400 })
+    const frame = await setup.waitForFrame((f) => f.includes("opus-4 │") && f.includes("◆ auto"), { maxPasses: 400 })
     if (process.env.PROMPT_FRAMES) console.log(`--- ${width} idle ---\n${lastLines(frame, 6)}`)
     expect(frame).not.toContain("Build")
     const line = frame.split("\n").find((item) => item.includes("◆ auto"))!
-    expect(line).toMatch(/opus-4 · .*packages\/tui.* · ctx 31%/)
-    expect(line.trimEnd().endsWith("◆ auto · ctrl+p")).toBe(true)
+    expect(line).toMatch(/opus-4 │ ctx (▰{3}▱{7} )?31% 31k\/100k │ .*packages\/tui main/)
+    expect(line.trimEnd().endsWith("◆ auto")).toBe(true)
+    const lines = frame.split("\n")
+    const idx = lines.indexOf(line)
+    expect(lines[idx - 1]).toMatch(/^\s*─{20,}\s*$/)
+    expect(lines[idx - 2]).toMatch(/^\s*◆ /)
+    expect(lines[idx - 3]).toMatch(/^\s*─{20,}\s*$/)
+    expect(frame).not.toContain("┃")
+    expect(frame).not.toContain("▀")
     expect(line.length).toBeLessThanOrEqual(width)
 
     setup.mockInput.pressKey("F6")
@@ -111,11 +119,14 @@ test("prompt highlights a known slash command and flags an unknown one", async (
   if (process.env.PROMPT_FRAMES) console.log(`--- popup ---\n${popup}`)
   const row = async (query: string, name: string) => {
     await setup.mockInput.typeText(query)
-    const frame = await setup.waitForFrame((f) => f.split("\n").some((item) => item.includes(name) && item.includes("┃ ")), {
-      maxPasses: 200,
-    })
+    const frame = await setup.waitForFrame(
+      (f) => f.split("\n").some((item) => item.includes(name) && !item.trimStart().startsWith("◆")),
+      {
+        maxPasses: 200,
+      },
+    )
     for (let i = 0; i < query.length; i++) setup.mockInput.pressBackspace()
-    return frame.split("\n").find((item) => item.includes(name))!
+    return frame.split("\n").find((item) => item.includes(name) && !item.trimStart().startsWith("◆"))!
   }
   expect(await row("revi", "/review")).toMatch(/Review the input\s+command\s/)
   expect(await row("triag", "/github:triage")).toMatch(/\s+mcp\s/)

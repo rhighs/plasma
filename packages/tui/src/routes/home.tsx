@@ -1,8 +1,5 @@
 import { Prompt, type PromptRef } from "../component/prompt"
 import { createEffect, createMemo, createSignal, onMount, Show, untrack } from "solid-js"
-import { HomeIntro } from "../feature-plugins/home/intro"
-import { abbreviateHome } from "../util/path-format"
-import { useTuiPaths } from "../context/runtime"
 import { useArgs } from "../context/args"
 import { useRouteData } from "../context/route"
 import { usePromptRef } from "../context/prompt"
@@ -29,12 +26,9 @@ export function Home() {
   const data = useData()
   const location = useLocation()
   const dimensions = useTerminalDimensions()
-  const paths = useTuiPaths()
   // Global MCP elicitations can arrive without a session route, so keep them reachable from Home.
   const currentLocation = () => route.location ?? data.location.default()
   const forms = createMemo(() => data.session.form.list("global", currentLocation()) ?? [])
-  const directory = createMemo(() => abbreviateHome(currentLocation().directory, paths.home))
-  const branch = createMemo(() => data.location.vcs.info(currentLocation())?.branch.current)
   let sent = false
 
   // Track only the route location and (when absent) the default location; location.set
@@ -84,11 +78,7 @@ export function Home() {
         paddingLeft={dimensions().width < 44 ? 1 : 2}
         paddingRight={dimensions().width < 44 ? 1 : 2}
       >
-        <box flexGrow={2} minHeight={0} />
-        <box flexShrink={0}>
-          <HomeIntro directory={directory()} branch={branch()} />
-        </box>
-        <box flexGrow={3} minHeight={1} />
+        <box flexGrow={1} minHeight={0} />
         <box width="100%" zIndex={1000} flexShrink={0} position="relative">
           <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} />
         </box>

@@ -548,7 +548,7 @@ test("automatic rename refreshes the displayed title before settling, even witho
   })
 
   try {
-    await setup.waitForFrame((frame) => frame.includes(session.title) && frame.includes("Model ·"))
+    await setup.waitForFrame((frame) => frame.includes(session.title) && frame.includes("Model │"))
     await setup.mockInput.typeText("/rename")
     setup.mockInput.pressEscape()
     setup.mockInput.pressEnter()
@@ -923,7 +923,7 @@ test.each([false, true])("uses the resolved launch directory for new prompts (fa
   })
 
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("Remote Model ·"))
+  await setup.waitForFrame((frame) => frame.includes("Remote Model │"))
   setup.mockInput.pressKey("F6")
   await setup.renderOnce()
   await setup.mockInput.typeText("REMOTE_READY")
@@ -1208,7 +1208,7 @@ test("keeps the prompt display stable while a new location catalog loads", async
 
   try {
     await setup.ready
-    await setup.waitForFrame((frame) => frame.includes("Source Model ·") && !frame.includes("Build"))
+    await setup.waitForFrame((frame) => frame.includes("Source Model │") && !frame.includes("Build"))
     await setup.mockInput.typeText(`/cd ${target}`)
     await setup.renderOnce()
     expect(setup.captureCharFrame()).toContain(`/cd ${target}`)
@@ -1232,10 +1232,10 @@ test("keeps the prompt display stable while a new location catalog loads", async
     ])
     await setup.renderOnce()
 
-    expect(setup.captureCharFrame()).toContain("Source Model ·")
+    expect(setup.captureCharFrame()).toContain("Source Model │")
 
     catalog.resolve()
-    const resolved = await setup.waitForFrame((frame) => frame.includes("Target Model ·"))
+    const resolved = await setup.waitForFrame((frame) => frame.includes("Target Model │"))
     expect(resolved).not.toContain("Source Model")
     providerCatalog.resolve()
   } finally {

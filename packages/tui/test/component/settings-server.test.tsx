@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { testRender } from "@opentui/solid"
+import { markSelected } from "../fixture/selection"
 import type { JsonValue } from "@supercode/client"
 import { expect, test } from "bun:test"
 import { Match, Switch } from "solid-js"
@@ -103,11 +104,10 @@ async function setup(opts: Options = {}) {
     ...app,
     patches,
     line: (text: string) =>
-      app
-        .captureCharFrame()
+      markSelected(app.captureSpans())
         .split("\n")
         .find((l) => l.includes(text)) ?? "",
-    until: (fn: (frame: string) => boolean) => app.waitForFrame(fn),
+    until: (fn: (frame: string) => boolean) => app.waitForFrame(() => fn(markSelected(app.captureSpans()))),
     async reopen(focus: string) {
       route.navigate({ type: "home" })
       await app.waitForFrame((f) => f.includes("HOME ROUTE"))

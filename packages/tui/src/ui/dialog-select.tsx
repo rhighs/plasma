@@ -740,7 +740,11 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                           <box
                             flexDirection="row"
                             paddingRight={gutter()}
-                            backgroundColor={active() && option.bg ? option.bg : RGBA.fromInts(0, 0, 0, 0)}
+                            backgroundColor={
+                              active() && !actionFocused()
+                                ? (option.bg ?? theme.background.action.primary.focused)
+                                : RGBA.fromInts(0, 0, 0, 0)
+                            }
                           >
                             <Option
                               title={option.title}
@@ -859,9 +863,7 @@ function Option(props: {
 
   return (
     <>
-      <text flexShrink={0} width={props.indent} fg={theme.hue.accent[200]} wrapMode="none">
-        {props.active ? "▎" : " "}
-      </text>
+      <box flexShrink={0} width={props.indent} />
       <box flexShrink={0} width={2}>
         <Show
           when={props.gutter}
@@ -869,7 +871,7 @@ function Option(props: {
             <Show
               when={props.current}
               fallback={
-                <Show when={props.margin} fallback={<text fg={theme.hue.accent[200]}>{props.active ? "›" : " "}</text>}>
+                <Show when={props.margin} fallback={<text> </text>}>
                   {props.margin}
                 </Show>
               }

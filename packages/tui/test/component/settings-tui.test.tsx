@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { testRender } from "@opentui/solid"
+import { markSelected } from "../fixture/selection"
 import { expect, test } from "bun:test"
 import { createSignal, Match, Switch } from "solid-js"
 import { SettingsPage, TABS } from "../../src/component/settings/page"
@@ -96,11 +97,10 @@ async function setup(opts: { focus?: string; info?: Info } = {}) {
     ...app,
     writes,
     line: (text: string) =>
-      app
-        .captureCharFrame()
+      markSelected(app.captureSpans())
         .split("\n")
         .find((l) => l.includes(text)) ?? "",
-    until: (fn: (frame: string) => boolean) => app.waitForFrame(fn),
+    until: (fn: (frame: string) => boolean) => app.waitForFrame(() => fn(markSelected(app.captureSpans()))),
     async [Symbol.asyncDispose]() {
       app.renderer.destroy()
       await tmp[Symbol.asyncDispose]()

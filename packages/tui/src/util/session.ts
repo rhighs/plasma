@@ -70,6 +70,7 @@ export function contextUsage(
   const window = model ? model.limit.input || model.limit.context : 0
   return {
     tokens,
+    window: window || undefined,
     percent: window ? Math.round((tokens / window) * 100) : undefined,
   }
 }
