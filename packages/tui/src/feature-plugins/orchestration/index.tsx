@@ -13,6 +13,7 @@ import {
 } from "../../context/orchestration"
 import { useConfig } from "../../config"
 import { agentTree } from "../../component/progress/agent-tree"
+import { clock } from "../../component/progress/format"
 import { Progress, ROUTE, WorkflowPage } from "./view"
 
 const FINISHED_SHOWN = 5
@@ -76,7 +77,7 @@ export default Plugin.define({
     const toast = (message: string, variant: "info" | "success" | "warning" | "error", sessionID?: string) =>
       context.ui.toast.show({ message, variant, ...(sessionID ? { sessionID } : {}) })
 
-    const refresh = async (sessionID: string) => {
+    const refresh = async (sessionID: string, runID?: string) => {
       const [tasks, runs] = await Promise.all([
         client.task.list({ sessionID }).catch(() => undefined),
         client.workflow.list({ sessionID }).catch(() => undefined),
@@ -84,7 +85,7 @@ export default Plugin.define({
       if (tasks) setTasks(sessionID, [...tasks])
       if (!runs) return
       setRuns(sessionID, [...runs])
-      const shown = currentRun(sessionID)
+      const shown = runID ? runs.find((run) => run.id === runID) : currentRun(sessionID)
       if (!shown) return
       const detail = await client.workflow.get({ runID: shown.id }).catch(() => undefined)
       if (detail) setSteps(shown.id, [...detail.steps])
@@ -121,8 +122,10 @@ export default Plugin.define({
       }),
     ]
 
-    const view = (sessionID: string) =>
-      context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID } })
+    const view = async (sessionID: string, runID?: string) => {
+      if (runID) await refresh(sessionID, runID)
+      context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID, ...(runID ? { runID } : {}) } })
+    }
 
     const runningChildren = (sessionID: string) =>
       context.data.session
@@ -195,10 +198,12 @@ export default Plugin.define({
       name: ROUTE,
       render: (input) => {
         const sessionID = typeof input.data?.sessionID === "string" ? input.data.sessionID : ""
+        const runID = typeof input.data?.runID === "string" ? input.data.runID : undefined
         return (
           <WorkflowPage
             context={context}
             sessionID={sessionID}
+            runID={runID}
             onBack={() => context.ui.router.navigate({ type: "session", sessionID })}
           />
         )
@@ -310,7 +315,68 @@ export default Plugin.define({
               },
               run() {
                 const id = sessionID()
-                if (id) view(id)
+                if (id) void view(id)
+              },
+            },
+            {
+              id: "workflow.list",
+              title: "Workflows",
+              description: "List this session's workflow runs and open one",
+              group: "Session",
+              palette: true,
+              slash: { name: "workflows" },
+              async run() {
+                const id = sessionID()
+                if (!id) return toast("Open a session first", "warning")
+                await refresh(id)
+                const runs = orchestration.runs[id] ?? []
+                if (runs.length === 0) return toast("No workflows in this session", "info")
+                const picked = await context.ui.dialog.select({
+                  title: "Workflows",
+                  options: runs.map((run) => ({
+                    title: run.workflow,
+                    value: run.id,
+                    description: [
+                      run.status,
+                      run.source,
+                      clock((run.time.completed ?? Date.now()) - run.time.created),
+                      run.input?.split("\n")[0]?.slice(0, 60),
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  })),
+                })
+                if (picked) void view(id, picked)
+              },
+            },
+            {
+              id: "ultracode.toggle",
+              title: "Ultracode",
+              description: "Toggle ultracode for this session: plan a dynamic workflow for every substantive task",
+              group: "Session",
+              palette: true,
+              slash: { name: "ultracode", arguments: true },
+              async run(input) {
+                const id = sessionID()
+                if (!id) return toast("Open a session first", "warning")
+                const session = context.data.session.get(id)
+                const arg = (input ?? "").trim().toLowerCase()
+                const current = session?.metadata?.ultracode === true
+                const on = arg === "off" || arg === "high" ? false : arg === "on" ? true : !current
+                const done = await context.client.session
+                  .update({ sessionID: id, metadata: { ...(session?.metadata ?? {}), ultracode: on } })
+                  .then(() => true)
+                  .catch((error: unknown) => {
+                    toast(message(error), "error")
+                    return false
+                  })
+                if (done)
+                  toast(
+                    on
+                      ? "Ultracode on: each substantive task is planned as a dynamic workflow"
+                      : "Ultracode off",
+                    "info",
+                  )
               },
             },
             {

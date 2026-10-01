@@ -396,7 +396,8 @@ export type WorkflowRun = {
   id: string
   sessionID: string
   workflow: string
-  source: "builtin" | "project" | "global"
+  source: "builtin" | "project" | "global" | "dynamic"
+  path?: string
   input?: string
   status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   currentStep?: string
@@ -495,7 +496,12 @@ export type ConfigCompatClaude = { skills?: boolean; mcp?: boolean }
 
 export type ConfigGoal = { auto_continue?: boolean; auto_complete?: boolean }
 
-export type ConfigWorkflow = { verify?: Array<string>; max_parallel?: number; max_tasks?: number }
+export type ConfigWorkflow = {
+  verify?: Array<string>
+  max_parallel?: number
+  max_tasks?: number
+  size?: "small" | "medium" | "large" | "unrestricted"
+}
 
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
 
@@ -514,7 +520,7 @@ export type MailboxInfo1 = {
 export type WorkflowDefinition = {
   name: string
   description?: string
-  source: "builtin" | "project" | "global"
+  source: "builtin" | "project" | "global" | "dynamic"
   path?: string
 }
 
@@ -522,7 +528,8 @@ export type WorkflowRun1 = {
   id: string
   sessionID: string
   workflow: string
-  source: "builtin" | "project" | "global"
+  source: "builtin" | "project" | "global" | "dynamic"
+  path?: string
   input?: string
   status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   currentStep?: string
@@ -8996,8 +9003,30 @@ export type WorkflowListOutput = { data: Array<WorkflowRun1> }["data"]
 
 export type WorkflowStartInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
-  readonly workflow: { readonly workflow: string; readonly input?: string | undefined }["workflow"]
-  readonly input?: { readonly workflow: string; readonly input?: string | undefined }["input"]
+  readonly workflow: {
+    readonly workflow: string
+    readonly input?: string | undefined
+    readonly script?: string | undefined
+    readonly path?: string | undefined
+  }["workflow"]
+  readonly input?: {
+    readonly workflow: string
+    readonly input?: string | undefined
+    readonly script?: string | undefined
+    readonly path?: string | undefined
+  }["input"]
+  readonly script?: {
+    readonly workflow: string
+    readonly input?: string | undefined
+    readonly script?: string | undefined
+    readonly path?: string | undefined
+  }["script"]
+  readonly path?: {
+    readonly workflow: string
+    readonly input?: string | undefined
+    readonly script?: string | undefined
+    readonly path?: string | undefined
+  }["path"]
 }
 
 export type WorkflowStartOutput = WorkflowRun1
@@ -9025,6 +9054,14 @@ export type WorkflowRetryOutput = WorkflowRun1
 export type WorkflowCancelInput = { readonly runID: { readonly runID: string }["runID"] }
 
 export type WorkflowCancelOutput = WorkflowRun1
+
+export type WorkflowSaveInput = {
+  readonly runID: { readonly runID: string }["runID"]
+  readonly name?: { readonly name?: string | undefined; readonly scope?: "project" | "global" | undefined }["name"]
+  readonly scope?: { readonly name?: string | undefined; readonly scope?: "project" | "global" | undefined }["scope"]
+}
+
+export type WorkflowSaveOutput = WorkflowDefinition
 
 export type TeamGetInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 

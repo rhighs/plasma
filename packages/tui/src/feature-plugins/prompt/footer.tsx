@@ -22,6 +22,11 @@ export function PromptFooter(props: {
     return SessionGoal.fromMetadata(session.metadata)
   })
   const now = useNow(() => info()?.status === "active")
+  const ultracode = createMemo(() => {
+    if (!props.sessionID || !props.showDetails) return false
+    const session = props.context.data.session.get(props.sessionID)
+    return session?.parentID ? false : session?.metadata?.ultracode === true
+  })
   const goal = createMemo(() => {
     const value = info()
     if (!value) return
@@ -43,6 +48,12 @@ export function PromptFooter(props: {
     <Switch>
       <Match when={props.mode === "normal"}>
         <box flexDirection="row" flexShrink={0}>
+          <Show when={ultracode()}>
+            <text fg={theme().text.action.secondary.base} wrapMode="none">
+              ultracode
+              <span style={{ fg: theme().border.base }}>{" │ "}</span>
+            </text>
+          </Show>
           <Show when={goal()}>
             {(val) => (
               <text fg={theme().text.muted} wrapMode="none">

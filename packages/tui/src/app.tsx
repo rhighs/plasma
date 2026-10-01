@@ -950,8 +950,29 @@ function App() {
         title: "Switch model variant",
         category: "Agent",
         palette: local.model.variant.list().length === 0 ? undefined : (true as const),
-        slash: { name: "variants", aliases: ["thinking", "effort"] },
-        run: () => {
+        slash: { name: "variants", aliases: ["thinking", "effort"], arguments: true as const },
+        run: (input?: string) => {
+          const arg = (input ?? "").trim().toLowerCase()
+          if (arg === "ultracode" || arg === "high" || arg === "off") {
+            const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
+            if (!sessionID)
+              return toast.show({ title: "Ultracode", message: "Open a session first.", variant: "warning" })
+            const session = data.session.get(sessionID)
+            const on = arg === "ultracode"
+            void client.api.session
+              .update({ sessionID, metadata: { ...(session?.metadata ?? {}), ultracode: on } })
+              .then(() =>
+                toast.show({
+                  title: on ? "Ultracode on" : "Ultracode off",
+                  message: on
+                    ? "Each substantive task is planned as a dynamic workflow."
+                    : "Back to normal orchestration.",
+                  variant: "info",
+                }),
+              )
+              .catch(toast.error)
+            return
+          }
           if (local.model.variant.list().length === 0) {
             return toast.show({
               title: "No variants available",

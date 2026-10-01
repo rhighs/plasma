@@ -39,6 +39,10 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
       format: { path: (p: string) => p },
       router: { navigate: (to: unknown) => nav.push(to) },
       toast: { show: () => {} },
+      dialog: {
+        prompt: async () => "dynamic-check",
+        select: async () => "project",
+      },
     },
     keymap: { layer: (fn: () => Layer) => layers.push(fn) },
     client: {
@@ -47,6 +51,10 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
         resume: async () => void calls.push("resume"),
         retry: async () => void calls.push("retry"),
         cancel: async () => void calls.push("cancel"),
+        save: async (input: { name?: string; scope?: string }) => {
+          calls.push(`save:${input.name}:${input.scope}`)
+          return { name: input.name, source: input.scope, path: "/tmp/saved.ts" }
+        },
       },
     },
   } as unknown as Context
@@ -415,59 +423,118 @@ test("the palette style keeps the roster out of the way", async () => {
   }
 })
 
-test("the workflow page moves between stages, drills in and drives the run", async () => {
+test("the wide workflow page lists phases and agents and opens an agent session", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx, press, nav } = context(messages)
+  const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => {}} />, {
+    width: 120,
+    height: 24,
+  })
+  try {
+    await app.renderOnce()
+    const frame = markSelected(app.captureSpans())
+    console.log(`--- workflow wide\n${frame}`)
+    expect(frame).toContain("Phases")
+    expect(frame).toMatch(/1 plan/)
+    expect(frame).toMatch(/2 explore/)
+    expect(frame).toContain("explore · 4 agents")
+    expect(frame).toContain("Explore: question 3")
+    expect(frame).toMatch(/explore · 2\.1k · 1m/)
+
+    press("down")
+    press("down")
+    press("down")
+    await app.renderOnce()
+    const agent = markSelected(app.captureSpans())
+    console.log(`--- workflow wide agent\n${agent}`)
+    expect(agent).toMatch(/▸ ◆ Explore: question 3/)
+    expect(agent).toContain('• Searched "retry" · 14 hits')
+    expect(agent).toContain("◆ reading src/db.ts")
+    press("return")
+    expect(nav).toEqual([{ type: "session", sessionID: "ses_e3" }])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("the narrow workflow page moves between stages, drills in and drives the run", async () => {
   Date.now = () => NOW
   seed()
   const { ctx, press, calls } = context(messages)
   let back = 0
-  for (const width of [120, 80]) {
-    const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => back++} />, {
-      width,
-      height: 24,
-    })
-    try {
-      await app.renderOnce()
-      const graph = markSelected(app.captureSpans())
-      console.log(`--- workflow @${width}\n${graph}`)
-      if (width >= 90) {
-        expect(graph).toMatch(/plan ──▶ explore ×4 ──▶ implement ──▶ verify ──▶ review ──▶ acceptance/)
-        expect(graph).toMatch(/✓ 4s\s+◆ 3\/4 1m\s+○/)
-      } else {
-        expect(graph).toMatch(/▸ ◆ explore ×4\s+3\/4 1m/)
-        expect(graph).toMatch(/ {2}✓ plan\s+4s/)
-      }
-      expect(graph).toContain("explore ×4 · running · 3/4 · 1m")
-      expect(graph).not.toContain("Explore: question 3")
+  const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => back++} />, {
+    width: 80,
+    height: 24,
+  })
+  try {
+    await app.renderOnce()
+    const graph = markSelected(app.captureSpans())
+    console.log(`--- workflow narrow\n${graph}`)
+    expect(graph).toMatch(/▸ ◆ explore ×4\s+3\/4 1m/)
+    expect(graph).toMatch(/ {2}✓ plan\s+4s/)
+    expect(graph).toContain("explore ×4 · running · 3/4 · 1m")
+    expect(graph).not.toContain("Explore: question 3")
 
-      press("return")
-      await app.renderOnce()
-      const drilled = markSelected(app.captureSpans())
-      console.log(`--- workflow drilled @${width}\n${drilled}`)
-      expect(drilled).toContain("▸ ✓ Explore: question 0")
-      press("down")
-      press("down")
-      press("down")
-      await app.renderOnce()
-      const agent = markSelected(app.captureSpans())
-      console.log(`--- workflow agent @${width}\n${agent}`)
-      expect(agent).toMatch(/▸ ◆ Explore: question 3\s+explore · 1m · 2\.1k/)
-      expect(agent).toContain('• Searched "retry" · 14 hits')
-      expect(agent).toContain("◆ reading src/db.ts")
+    press("return")
+    await app.renderOnce()
+    const drilled = markSelected(app.captureSpans())
+    console.log(`--- workflow narrow drilled\n${drilled}`)
+    expect(drilled).toContain("▸ ✓ Explore: question 0")
+    press("down")
+    press("down")
+    press("down")
+    await app.renderOnce()
+    const agent = markSelected(app.captureSpans())
+    console.log(`--- workflow narrow agent\n${agent}`)
+    expect(agent).toMatch(/▸ ◆ Explore: question 3\s+explore · 1m · 2\.1k/)
+    expect(agent).toContain('• Searched "retry" · 14 hits')
+    expect(agent).toContain("◆ reading src/db.ts")
 
-      press("escape")
-      await app.renderOnce()
-      expect(app.captureCharFrame()).not.toContain('Searched "retry"')
-      press("left")
-      await app.renderOnce()
-      expect(app.captureCharFrame()).toContain("plan · done · 4s")
-      press("escape")
-      press("p")
-      press("x")
-      press("r")
-    } finally {
-      app.renderer.destroy()
-    }
+    press("escape")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain('Searched "retry"')
+    press("left")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("plan · done · 4s")
+    press("escape")
+    press("p")
+    press("x")
+    press("r")
+  } finally {
+    app.renderer.destroy()
   }
-  expect(back).toBe(2)
-  expect(calls).toEqual(["pause", "cancel", "retry", "pause", "cancel", "retry"])
+  expect(back).toBe(1)
+  expect(calls).toEqual(["pause", "cancel", "retry"])
+})
+
+test("the workflow page saves a run that has a script", async () => {
+  Date.now = () => NOW
+  setSteps("wfr_dyn", [])
+  setTasks("ses_v", [])
+  setRuns("ses_v", [
+    {
+      ...run,
+      id: "wfr_dyn",
+      workflow: "dynamic-check",
+      source: "dynamic",
+      path: "/tmp/dynamic-check.ts",
+      status: "completed",
+      time: { created: NOW - 5_000, updated: NOW, completed: NOW },
+    },
+  ])
+  const { ctx, press, calls } = context()
+  const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => {}} />, {
+    width: 120,
+    height: 20,
+  })
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("s save")
+    press("s")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(calls).toContain("save:dynamic-check:project")
+  } finally {
+    app.renderer.destroy()
+  }
 })

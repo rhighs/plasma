@@ -338,6 +338,8 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/undo` | | Undo the last prompt (session) | |
 | `/variants` | `/thinking`, `/effort` | Model variant picker | |
 | `/workflow` | `/wf` | Start or control a workflow. See below. | `<name> [task]`, `run <name> [task]`, `pause`, `resume`, `retry`, `cancel`, `status` |
+| `/workflows` | | List this session's runs and open one | |
+| `/ultracode` | | Toggle ultracode for the session (each substantive task is planned as a workflow) | `on`, `off` |
 | `/worktrees` | | Manage worktrees and move the session between them | |
 
 `/share` and `/unshare` are registered but only report that sharing is not available. Custom commands (`command/*.md` in your config directories) and MCP prompts also appear in the `/` list; an MCP prompt is named `<server>:<prompt>`.
@@ -354,6 +356,12 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/workflow retry` | Re-run a failed run from its failed step |
 | `/workflow cancel` | Cancel the run |
 | `/workflow status` | Open the pipeline graph |
+
+The workflow page shows phases on the left and agents on the right: `p` pause/resume, `r` retry, `x` stop, `s` save a dynamic run's script as a named workflow, `enter` open the selected agent's session.
+
+### `/ultracode`
+
+Type `ultracode` in a prompt and the agent writes a workflow for that task and runs it instead of working through it inline. `/ultracode` keeps that on for the session (`/ultracode off`, `/effort high`, or `/effort ultracode` also work); the footer shows an `ultracode` badge while it is on. The mode is session-only. Saved scripts land in `.supercode/workflows/` (project) or `~/.config/supercode/workflows/` (global). See `docs/workflows.md`.
 
 ### `/goal`
 

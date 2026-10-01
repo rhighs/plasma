@@ -309,22 +309,38 @@ function resultText(unit: Unit): string | undefined {
   return undefined
 }
 
-export function WorkflowPage(props: { context: Context; sessionID: string; onBack: () => void }) {
+/** The last tool calls an agent made, for the detail pane under its row. */
+function calls(context: Context, u: Unit) {
+  const id = u.task?.sessionID
+  if (!id) return []
+  return context.data.session.message
+    .list(id)
+    .flatMap((msg) => (msg.type === "assistant" ? msg.content.filter((p) => p.type === "tool") : []))
+    .slice(-5)
+}
+
+export function WorkflowPage(props: { context: Context; sessionID: string; runID?: string; onBack: () => void }) {
   const context = props.context
   const theme = () => context.theme
   const dims = useTerminalDimensions()
-  const run = createMemo(() => currentRun(props.sessionID))
+  const run = createMemo(() => {
+    const list = orchestration.runs[props.sessionID]
+    if (props.runID) return list?.find((item) => item.id === props.runID)
+    return currentRun(props.sessionID)
+  })
   const tasks = createMemo(() => orchestration.tasks[props.sessionID] ?? [])
-  const running = createMemo(() => {
+  const active = createMemo(() => {
     const item = run()
     return item !== undefined && live(item)
   })
+  const wide = () => dims().width >= 90
   const now = useNow(() => true)
-  const pulse = () => pulseAt(now(), running())
+  const pulse = () => pulseAt(now(), active())
   const list = createMemo(() => {
     const item = run()
     return item ? stages(item, orchestration.steps[item.id] ?? [], tasks()) : []
   })
+  const agents = createMemo(() => list().flatMap((stage) => stage.units))
   const [sel, setSel] = createSignal(-1)
   const [drill, setDrill] = createSignal(false)
   const [unit, setUnit] = createSignal(0)
@@ -343,7 +359,7 @@ export function WorkflowPage(props: { context: Context; sessionID: string; onBac
     on(
       () => picked()?.task?.sessionID,
       (id) => {
-        if (id && drill()) void context.data.session.message.sync(id).catch(() => {})
+        if (id && (drill() || wide())) void context.data.session.message.sync(id).catch(() => {})
       },
     ),
   )
@@ -354,22 +370,66 @@ export function WorkflowPage(props: { context: Context; sessionID: string; onBac
     const call = context.client.workflow[name]({ runID: item.id })
     void call.catch((err: unknown) => toast(err instanceof Error ? err.message : String(err), "error"))
   }
+  const save = async () => {
+    const item = run()
+    if (!item) return
+    if (!item.path) return toast("This run has no script to save", "error")
+    const name = await context.ui.dialog.prompt({ title: "Save workflow", placeholder: item.workflow })
+    if (!name) return
+    const scope = await context.ui.dialog.select({
+      title: `Save ${name} where?`,
+      options: [
+        { title: "Project", value: "project", description: ".supercode/workflows in this repository" },
+        { title: "Global", value: "global", description: "every project on this machine" },
+      ],
+    })
+    if (!scope) return
+    await context.client.workflow
+      .save({ runID: item.id, name, scope: scope as "project" | "global" })
+      .then((definition) => toast(`Saved ${definition.name}; run it with /workflow ${definition.name}`, "info"))
+      .catch((error: unknown) => toast(error instanceof Error ? error.message : String(error), "error"))
+  }
   const move = (delta: number) => {
-    if (drill()) return setUnit((idx) => Math.max(0, Math.min(units().length - 1, idx + delta)))
+    if (drill() || wide()) return setUnit((idx) => Math.max(0, Math.min(units().length - 1, idx + delta)))
     setSel(Math.max(0, Math.min(list().length - 1, selected() + delta)))
   }
 
   context.keymap.layer(() => ({
     commands: [
-      { bind: "left,h", title: "Previous stage", group: "Workflow", run: () => (drill() ? undefined : move(-1)) },
-      { bind: "right,l", title: "Next stage", group: "Workflow", run: () => (drill() ? undefined : move(1)) },
-      { bind: "up,k", title: "Previous agent", group: "Workflow", run: () => (drill() ? move(-1) : undefined) },
-      { bind: "down,j", title: "Next agent", group: "Workflow", run: () => (drill() ? move(1) : undefined) },
+      {
+        bind: "left,h",
+        title: "Previous stage",
+        group: "Workflow",
+        run: () => (drill() ? undefined : setSel(Math.max(0, selected() - 1))),
+      },
+      {
+        bind: "right,l",
+        title: "Next stage",
+        group: "Workflow",
+        run: () => (drill() ? undefined : setSel(Math.min(list().length - 1, selected() + 1))),
+      },
+      {
+        bind: "up,k",
+        title: "Previous agent",
+        group: "Workflow",
+        run: () => (drill() || wide() ? move(-1) : undefined),
+      },
+      {
+        bind: "down,j",
+        title: "Next agent",
+        group: "Workflow",
+        run: () => (drill() || wide() ? move(1) : undefined),
+      },
       {
         bind: "return",
-        title: "Open stage",
+        title: "Open agent session",
         group: "Workflow",
         run: () => {
+          if (wide()) {
+            const id = picked()?.task?.sessionID
+            if (id) context.ui.router.navigate({ type: "session", sessionID: id })
+            return
+          }
           if (!drill()) {
             setUnit(0)
             return void setDrill(true)
@@ -383,6 +443,13 @@ export function WorkflowPage(props: { context: Context; sessionID: string; onBac
         title: "Back",
         group: "Workflow",
         run: () => (drill() ? void setDrill(false) : props.onBack()),
+      },
+      {
+        bind: "s",
+        title: "Save workflow script",
+        group: "Workflow",
+        enabled: () => run()?.path !== undefined,
+        run: () => void save(),
       },
       {
         bind: "p",
@@ -399,17 +466,31 @@ export function WorkflowPage(props: { context: Context; sessionID: string; onBac
     const item = run()
     if (!item) return ""
     const end = item.time.completed ?? (live(item) ? now() : item.time.updated)
-    return [item.workflow, item.status, clock(end - item.time.created)].join(SEP)
+    const done = agents().filter((step) => step.state === "completed").length
+    return [item.workflow, item.status, `${done}/${agents().length} agents`, clock(end - item.time.created)].join(SEP)
   }
   const hints = () =>
     [
-      drill() ? "↑↓ agent" : "←→ stage",
-      drill() ? "enter open session" : "enter details",
-      "esc back",
+      wide() ? "←→ phase" : "←→ stage",
+      wide() || drill() ? "↑↓ agent" : "",
+      wide() || drill() ? "enter open session" : "enter details",
+      run()?.path ? "s save" : "",
       run()?.status === "paused" ? "p resume" : "p pause",
       "r retry",
-      "x cancel",
-    ].join(SEP)
+      "x stop",
+      "esc back",
+    ]
+      .filter(Boolean)
+      .join(SEP)
+  const phaseWidth = () => Math.max(22, Math.min(34, Math.floor(dims().width * 0.28)))
+  const agentMeta = (u: Unit) => {
+    const start = u.step.time.started ?? u.task?.time.started
+    const end = u.step.time.completed ?? (u.step.state === "running" ? now() : u.step.time.updated)
+    const used = u.task?.sessionID ? tokens(context.data.session.message.list(u.task.sessionID)) : 0
+    return [u.task?.agent ?? u.step.kind, u.task?.model, used ? count(used) : "", start === undefined ? "" : clock(end - start)]
+      .filter(Boolean)
+      .join(SEP)
+  }
 
   return (
     <box
@@ -433,8 +514,8 @@ export function WorkflowPage(props: { context: Context; sessionID: string; onBac
           <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
             <box flexDirection="column" flexShrink={0}>
               <text wrapMode="none" truncate fg={theme().text.base}>
-                <span style={{ fg: running() ? accent(theme()) : theme().text.muted }}>
-                  {running() ? pulse() : GLYPH[item().status === "failed" ? "failed" : item().status === "completed" ? "done" : "pending"]}{" "}
+                <span style={{ fg: active() ? accent(theme()) : theme().text.muted }}>
+                  {active() ? pulse() : GLYPH[item().status === "failed" ? "failed" : item().status === "completed" ? "done" : "pending"]}{" "}
                 </span>
                 {header()}
               </text>
@@ -456,42 +537,164 @@ export function WorkflowPage(props: { context: Context; sessionID: string; onBac
                 )}
               </Show>
             </box>
-            <PipelineGraph
-              theme={theme()}
-              stages={list()}
-              selected={selected()}
-              width={dims().width - 4}
-              now={now()}
-              pulse={pulse()}
-              onSelect={(idx) => {
-                setSel(idx)
-                setDrill(false)
-              }}
-            />
-            <Show when={stage()}>
-              {(cur) => (
-                <box flexDirection="column" flexGrow={1} minHeight={0}>
-                  <text wrapMode="none" truncate fg={theme().text.base}>
-                    {stageSummary(cur(), now())}
-                    <Show when={!drill() && units().length > 0}>
-                      <span style={{ fg: theme().text.muted }}>
-                        {SEP}
-                        {units().length} {units().length === 1 ? "step" : "steps"}
-                      </span>
-                    </Show>
-                  </text>
-                  <Show when={drill()}>
-                    <StageUnits
-                      context={context}
-                      units={units()}
-                      selected={Math.min(unit(), units().length - 1)}
-                      now={now()}
-                      pulse={pulse()}
-                      onSelect={setUnit}
-                    />
+            <Show
+              when={wide()}
+              fallback={
+                <>
+                  <PipelineGraph
+                    theme={theme()}
+                    stages={list()}
+                    selected={selected()}
+                    width={dims().width - 4}
+                    now={now()}
+                    pulse={pulse()}
+                    onSelect={(idx) => {
+                      setSel(idx)
+                      setDrill(false)
+                    }}
+                  />
+                  <Show when={stage()}>
+                    {(cur) => (
+                      <box flexDirection="column" flexGrow={1} minHeight={0}>
+                        <text wrapMode="none" truncate fg={theme().text.base}>
+                          {stageSummary(cur(), now())}
+                          <Show when={!drill() && units().length > 0}>
+                            <span style={{ fg: theme().text.muted }}>
+                              {SEP}
+                              {units().length} {units().length === 1 ? "step" : "steps"}
+                            </span>
+                          </Show>
+                        </text>
+                        <Show when={drill()}>
+                          <StageUnits
+                            context={context}
+                            units={units()}
+                            selected={Math.min(unit(), units().length - 1)}
+                            now={now()}
+                            pulse={pulse()}
+                            onSelect={setUnit}
+                          />
+                        </Show>
+                      </box>
+                    )}
                   </Show>
+                </>
+              }
+            >
+              <box flexDirection="row" flexGrow={1} minHeight={0} gap={2}>
+                <box width={phaseWidth()} flexShrink={0} flexDirection="column">
+                  <text wrapMode="none" fg={theme().text.muted}>
+                    Phases
+                  </text>
+                  <For each={list()}>
+                    {(entry, idx) => (
+                      <box
+                        height={1}
+                        flexDirection="row"
+                        gap={1}
+                        backgroundColor={idx() === selected() ? theme().background.action.primary.focused : undefined}
+                        onMouseUp={() => {
+                          setSel(idx())
+                          setUnit(0)
+                        }}
+                      >
+                        <text wrapMode="none" truncate flexGrow={1} minWidth={0}>
+                          <span style={{ fg: tone(theme(), entry.paused ? "pending" : entry.mark) }}>
+                            {entry.paused ? GLYPH.pending : GLYPH[entry.mark]}{" "}
+                          </span>
+                          <span
+                            style={{
+                              fg:
+                                idx() === selected()
+                                  ? theme().text.action.primary.focused
+                                  : entry.mark === "pending"
+                                    ? theme().text.muted
+                                    : theme().text.base,
+                            }}
+                          >
+                            {idx() + 1} {entry.name}
+                          </span>
+                        </text>
+                        <text wrapMode="none" flexShrink={0} fg={theme().text.muted}>
+                          {entry.total > 0 ? `${entry.done}/${entry.total}` : ""}
+                        </text>
+                      </box>
+                    )}
+                  </For>
                 </box>
-              )}
+                <box flexGrow={1} minWidth={0} flexDirection="column">
+                  <text wrapMode="none" truncate fg={theme().text.base}>
+                    {stage() ? `${stage()!.name}${SEP}${units().length} ${units().length === 1 ? "agent" : "agents"}` : ""}
+                  </text>
+                  <For each={units()}>
+                    {(u, idx) => {
+                      const on = () => idx() === Math.min(unit(), units().length - 1)
+                      const mark = () => stepMark(u.step.state)
+                      return (
+                        <box flexDirection="column">
+                          <box
+                            height={1}
+                            flexDirection="row"
+                            gap={2}
+                            backgroundColor={on() ? theme().background.action.primary.focused : undefined}
+                            onMouseUp={() => setUnit(idx())}
+                          >
+                            <text wrapMode="none" truncate flexGrow={1} minWidth={0}>
+                              <span>{"  "}</span>
+                              <span style={{ fg: tone(theme(), mark()) }}>
+                                {mark() === "active" ? pulse() : GLYPH[mark()]}{" "}
+                              </span>
+                              <span style={{ fg: on() ? theme().text.action.primary.focused : theme().text.base }}>
+                                {u.step.title}
+                              </span>
+                            </text>
+                            <text wrapMode="none" flexShrink={0} fg={theme().text.muted}>
+                              {agentMeta(u)}
+                            </text>
+                          </box>
+                          <Show when={on()}>
+                            <box flexDirection="column" paddingLeft={4}>
+                              <For each={calls(context, u)}>
+                                {(part) => {
+                                  const failed = () => part.state.status === "error"
+                                  const busy = () => running(part)
+                                  const tgt = () => target(part, (value) => context.ui.format.path(value))
+                                  const out = () => outcome(part)
+                                  return (
+                                    <text
+                                      wrapMode="none"
+                                      truncate
+                                      fg={failed() ? theme().text.feedback.error.base : theme().text.muted}
+                                    >
+                                      <span style={{ fg: busy() ? accent(theme()) : undefined }}>
+                                        {failed() ? GLYPH.failed : busy() ? pulse() : "•"}
+                                      </span>{" "}
+                                      {busy() ? verb(part.name).ing : verb(part.name).past}
+                                      {tgt() ? ` ${tgt()}` : ""}
+                                      {out() ? `${SEP}${out()}` : ""}
+                                    </text>
+                                  )
+                                }}
+                              </For>
+                              <For each={lines(resultText(u), 4)}>
+                                {(line) => (
+                                  <text
+                                    wrapMode="none"
+                                    truncate
+                                    fg={u.step.error || u.task?.error ? theme().text.feedback.error.base : theme().text.base}
+                                  >
+                                    {line}
+                                  </text>
+                                )}
+                              </For>
+                            </box>
+                          </Show>
+                        </box>
+                      )
+                    }}
+                  </For>
+                </box>
+              </box>
             </Show>
             <text flexShrink={0} wrapMode="none" truncate fg={theme().text.muted}>
               {hints()}
@@ -513,14 +716,6 @@ function StageUnits(props: {
 }) {
   const theme = () => props.context.theme
   const fmt = (path: string) => props.context.ui.format.path(path)
-  const calls = (u: Unit) => {
-    const id = u.task?.sessionID
-    if (!id) return []
-    return props.context.data.session.message
-      .list(id)
-      .flatMap((msg) => (msg.type === "assistant" ? msg.content.filter((p) => p.type === "tool") : []))
-      .slice(-5)
-  }
   const meta = (u: Unit) => {
     const start = u.step.time.started ?? u.task?.time.started
     const end = u.step.time.completed ?? (u.step.state === "running" ? props.now : u.step.time.updated)
@@ -562,7 +757,7 @@ function StageUnits(props: {
               </box>
               <Show when={on()}>
                 <box flexDirection="column" paddingLeft={4}>
-                  <For each={calls(u)}>
+                  <For each={calls(props.context, u)}>
                     {(part) => {
                       const failed = () => part.state.status === "error"
                       const busy = () => running(part)

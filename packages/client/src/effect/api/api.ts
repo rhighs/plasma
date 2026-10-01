@@ -1839,7 +1839,7 @@ export type WorkflowDefinitionListInput = { readonly sessionID: Session.ID }
 export type WorkflowDefinitionListOutput = ReadonlyArray<{
   readonly name: string
   readonly description?: string | undefined
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
   readonly path?: string | undefined
 }>
 export type WorkflowDefinitionListOperation<E = never> = (
@@ -1851,7 +1851,8 @@ export type WorkflowListOutput = ReadonlyArray<{
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
   readonly input?: string | undefined
   readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   readonly currentStep?: string | undefined
@@ -1866,12 +1867,15 @@ export type WorkflowStartInput = {
   readonly sessionID: Session.ID
   readonly workflow: string
   readonly input?: string | undefined
+  readonly script?: string | undefined
+  readonly path?: string | undefined
 }
 export type WorkflowStartOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
   readonly input?: string | undefined
   readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   readonly currentStep?: string | undefined
@@ -1887,7 +1891,8 @@ export type WorkflowInterruptOutput = ReadonlyArray<{
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
   readonly input?: string | undefined
   readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   readonly currentStep?: string | undefined
@@ -1906,7 +1911,8 @@ export type WorkflowGetOutput = {
     readonly id: string & Brand.Brand<"Workflow.RunID">
     readonly sessionID: Session.ID
     readonly workflow: string
-    readonly source: "builtin" | "project" | "global"
+    readonly source: "builtin" | "project" | "global" | "dynamic"
+    readonly path?: string | undefined
     readonly input?: string | undefined
     readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
     readonly currentStep?: string | undefined
@@ -1942,7 +1948,8 @@ export type WorkflowPauseOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
   readonly input?: string | undefined
   readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   readonly currentStep?: string | undefined
@@ -1958,7 +1965,8 @@ export type WorkflowResumeOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
   readonly input?: string | undefined
   readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   readonly currentStep?: string | undefined
@@ -1974,7 +1982,8 @@ export type WorkflowRetryOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
   readonly input?: string | undefined
   readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   readonly currentStep?: string | undefined
@@ -1990,7 +1999,8 @@ export type WorkflowCancelOutput = {
   readonly id: string & Brand.Brand<"Workflow.RunID">
   readonly sessionID: Session.ID
   readonly workflow: string
-  readonly source: "builtin" | "project" | "global"
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
   readonly input?: string | undefined
   readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
   readonly currentStep?: string | undefined
@@ -2000,6 +2010,19 @@ export type WorkflowCancelOutput = {
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }
 export type WorkflowCancelOperation<E = never> = (input: WorkflowCancelInput) => Effect.Effect<WorkflowCancelOutput, E>
+
+export type WorkflowSaveInput = {
+  readonly runID: string & Brand.Brand<"Workflow.RunID">
+  readonly name?: string | undefined
+  readonly scope?: "project" | "global" | undefined
+}
+export type WorkflowSaveOutput = {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
+}
+export type WorkflowSaveOperation<E = never> = (input: WorkflowSaveInput) => Effect.Effect<WorkflowSaveOutput, E>
 
 export interface WorkflowApi<E = never> {
   readonly definition: { readonly list: WorkflowDefinitionListOperation<E> }
@@ -2011,6 +2034,7 @@ export interface WorkflowApi<E = never> {
   readonly resume: WorkflowResumeOperation<E>
   readonly retry: WorkflowRetryOperation<E>
   readonly cancel: WorkflowCancelOperation<E>
+  readonly save: WorkflowSaveOperation<E>
 }
 
 export type TeamGetInput = { readonly sessionID: Session.ID }

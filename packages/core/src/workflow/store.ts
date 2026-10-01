@@ -15,6 +15,7 @@ export function run(row: RunRow): Workflow.Run {
     sessionID: row.session_id,
     workflow: row.workflow,
     source: row.source,
+    ...(row.path ? { path: row.path } : {}),
     ...(row.input !== null ? { input: row.input } : {}),
     status: row.status,
     ...(row.current_step ? { currentStep: row.current_step } : {}),

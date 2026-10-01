@@ -292,6 +292,8 @@ import type {
   WorkflowRetryOutput,
   WorkflowCancelInput,
   WorkflowCancelOutput,
+  WorkflowSaveInput,
+  WorkflowSaveOutput,
   TeamGetInput,
   TeamGetOutput,
 } from "./types.js"
@@ -2375,7 +2377,7 @@ export function make(options: ClientOptions) {
           {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow`,
-            body: { workflow: input["workflow"], input: input["input"] },
+            body: { workflow: input["workflow"], input: input["input"], script: input["script"], path: input["path"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,
@@ -2442,6 +2444,18 @@ export function make(options: ClientOptions) {
           {
             method: "POST",
             path: `/api/workflow/${encodeURIComponent(input.runID)}/cancel`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      save: (input: WorkflowSaveInput, requestOptions?: RequestOptions) =>
+        request<WorkflowSaveOutput>(
+          {
+            method: "POST",
+            path: `/api/workflow/${encodeURIComponent(input.runID)}/save`,
+            body: { name: input["name"], scope: input["scope"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 409],
             empty: false,
