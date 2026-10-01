@@ -30,6 +30,8 @@ describe("SessionGoal.instructions", () => {
     const text = rendered(session({ text: "Ship it", status: "active", acceptance: ["tests pass"] }))
     expect(text).toContain("Ship it")
     expect(text).toContain("- tests pass")
+    expect(text).toContain("record met evidence for each")
+    expect(text).toContain("GOAL COMPLETE")
   })
 
   test("leaves paused, completed, and malformed goals, and subagent sessions, out of the instructions", () => {

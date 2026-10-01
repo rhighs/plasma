@@ -9,7 +9,7 @@ export type Status = typeof Status.Type
 export const CriterionStatus = Schema.Literals(["met", "unmet"])
 export type CriterionStatus = typeof CriterionStatus.Type
 
-/** What an agent or workflow found about one acceptance criterion. It never completes the goal by itself. */
+/** What an agent or workflow found about one acceptance criterion. */
 export const Evidence = Schema.Struct({
   status: CriterionStatus,
   evidence: Schema.String,
@@ -20,8 +20,7 @@ export interface Evidence extends Schema.Schema.Type<typeof Evidence> {}
 
 /**
  * A goal the user set for a Session, kept in Session metadata under `goal`. An active goal is part of the agent's
- * instructions. Agents and workflows record evidence against its acceptance criteria, keyed by criterion text; only
- * the user completes the goal unless `goal.auto_complete` is configured.
+ * instructions. Agents and workflows record evidence against its acceptance criteria, keyed by criterion text.
  */
 export const Info = Schema.Struct({
   text: Schema.String,
@@ -45,7 +44,7 @@ export const key = "goal"
 export const Mark = Schema.Literals(["start", "continue"])
 export type Mark = typeof Mark.Type
 
-/** The line that ends automatic goal continuation (`goal.auto_continue`); it never completes the goal. */
+/** The completion claim that closes a goal when all its criteria have met evidence. */
 export const COMPLETE = "GOAL COMPLETE"
 
 const decode = Schema.decodeUnknownOption(Info)

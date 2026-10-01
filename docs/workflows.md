@@ -22,7 +22,7 @@ Multi-step work in supercode runs as **workflows**: small TypeScript scripts the
 
 - Tiny requests (the planner says `small`) run as one implementation task plus verification.
 - Verification uses `workflow.verify` commands. Without them, Ultra asks the planner for commands and runs them only through your shell permission rules.
-- Acceptance criteria come from the session goal (`/goal accept <criterion>`). Ultra records evidence per criterion; it never completes the goal — you do (`/goal done`).
+- Acceptance criteria come from the session goal (`/goal accept <criterion>`). Ultra records evidence per criterion; once all are met, the agent can end its completion reply with `GOAL COMPLETE` to close the goal, or call `goal` with `complete`. You can also close it with `/goal done` or reopen it with `/goal resume`.
 
 ## Writing a workflow
 
@@ -96,6 +96,6 @@ Events: `WorkflowStart`, `WorkflowStop`, `TaskCreated`, `TaskStarted`, `TaskComp
 | `workflow.max_parallel` | 3 | Concurrent tasks per run. |
 | `workflow.max_tasks` | 40 | Tasks per run, retries included. |
 | `model_tiers.fast` / `.standard` / `.strong` | session model | Models for tier names. |
-| `goal.auto_continue` | false | Automatic "keep going" prompts while a goal is active. |
-| `goal.auto_complete` | false | Complete the goal once every criterion is met. |
+| `goal.auto_continue` | true | Automatic "keep going" prompts while a goal is active; set to `false` to disable. |
+| `goal.auto_complete` | false | Complete the goal as soon as every criterion is met, without a completion claim. |
 | `hooks` | none | See above. |

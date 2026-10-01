@@ -64,7 +64,12 @@ import { Document, Info } from "@supercode/schema/config"
 import { ConfigCompaction } from "@supercode/schema/config/compaction"
 import { Tool } from "@supercode/core/tool"
 import type { Info as ToolInfo } from "@supercode/schema/tool"
-import { InstructionStateTable, SessionInboxTable, SessionMessageTable, SessionTable } from "@supercode/core/session/sql"
+import {
+  InstructionStateTable,
+  SessionInboxTable,
+  SessionMessageTable,
+  SessionTable,
+} from "@supercode/core/session/sql"
 import { InstructionEntry } from "@supercode/core/session/instruction-entry"
 import { SessionStore } from "@supercode/core/session/store"
 import { Instructions } from "@supercode/core/instructions/index"
@@ -211,6 +216,7 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
       if (toolBarrier === barrier) toolBarrier = undefined
     }).pipe(Effect.andThen(Deferred.succeed(barrier.release, undefined)), Effect.asVoid)
   return {
+    goalAutoComplete: true,
     currentModel: model,
     compaction,
     modelResolveHook: resolvesModel,
@@ -410,18 +416,22 @@ const layer = Layer.unwrap(
       load: () => Effect.succeed(Instructions.empty),
     })
     const mcpInstructions = Layer.mock(McpInstructions.Service, { load: () => Effect.succeed(Instructions.empty) })
-    const config = Config.testLayer([
-      new Document({
-        type: "document",
-        info: new Info({
-          compaction: new ConfigCompaction.Info({
-            buffer: 3_000,
-            keep: new ConfigCompaction.Keep({ tokens: 1_000 }),
+    const config = Layer.mock(Config.Service, {
+      entries: () =>
+        Effect.succeed([
+          new Document({
+            type: "document",
+            info: new Info({
+              compaction: new ConfigCompaction.Info({
+                buffer: 3_000,
+                keep: new ConfigCompaction.Keep({ tokens: 1_000 }),
+              }),
+              goal: { auto_complete: state.goalAutoComplete },
+            }),
           }),
-          goal: { auto_complete: true },
-        }),
-      }),
-    ])
+        ]),
+      changes: () => Stream.empty,
+    })
     const promptModels = Layer.mock(Model.Service, {
       get: () => Effect.undefined,
       all: () => Effect.succeed([]),
@@ -6872,6 +6882,7 @@ describe("session goal", () => {
 
       // The reply claims completion, so success does not continue; the interruption after it pauses the goal.
       yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      expect(yield* status(s)).toBe("active")
       yield* s.bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "user" })
       yield* Queue.take(metadata)
       expect(yield* status(s)).toBe("paused")
@@ -6908,44 +6919,92 @@ describe("session goal", () => {
     expect(yield* continuations(s)).toBe(GoalPlugin.MAX_CONTINUATIONS)
   })
 
-  scenario("carries the remaining criteria into the next turn and closes the goal once they all have evidence", function* (s) {
+  scenario(
+    "carries the remaining criteria into the next turn and closes the goal once they all have evidence",
+    function* (s) {
+      yield* GoalPlugin.Plugin.effect(host())
+      const steps = yield* signals(s, SessionEvent.Step.Ended)
+      const metadata = yield* signals(s, SessionEvent.MetadataUpdated)
+      const found = { status: "met" as const, evidence: "checked", time: 1 }
+      const goal = (evidence?: Record<string, typeof found>) => ({
+        goal: {
+          text: "Ship the parser",
+          status: "active" as const,
+          acceptance: ["tests pass", "docs updated"],
+          ...(evidence ? { evidence } : {}),
+        },
+      })
+
+      yield* s.session.setMetadata({ sessionID, metadata: goal({ "tests pass": found }) })
+      yield* Queue.take(metadata)
+      yield* s.llm.push(TestLLM.text("Working", "goal-partial"), TestLLM.text("More", "goal-partial-more"))
+      yield* s.runPrompt("Start")
+      yield* Queue.take(steps)
+
+      // Goals continue by default (no goal.auto_continue set here); the unmet criterion is the reason it keeps going.
+      yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      yield* Queue.take(steps)
+      yield* s.session.wait(sessionID)
+      const continuation = userTexts(s.requests[1]!).find((text) =>
+        text.includes("Continue working toward the session goal"),
+      )
+      expect(continuation).toContain("docs updated")
+      expect(continuation).not.toContain("tests pass")
+      expect(yield* status(s)).toBe("active")
+
+      // Every criterion has evidence, so the loop stops and goal.auto_complete closes the goal.
+      yield* s.session.setMetadata({ sessionID, metadata: goal({ "tests pass": found, "docs updated": found }) })
+      yield* Queue.take(metadata)
+      yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      yield* Queue.take(metadata)
+      expect(yield* status(s)).toBe("completed")
+      expect(yield* continuations(s)).toBe(1)
+    },
+  )
+
+  scenario("completes a claimed goal only when every criterion has met evidence", function* (s) {
     yield* GoalPlugin.Plugin.effect(host())
-    const steps = yield* signals(s, SessionEvent.Step.Ended)
+    s.goalAutoComplete = false
     const metadata = yield* signals(s, SessionEvent.MetadataUpdated)
-    const found = { status: "met" as const, evidence: "checked", time: 1 }
-    const goal = (evidence?: Record<string, typeof found>) => ({
-      goal: {
-        text: "Ship the parser",
-        status: "active" as const,
-        acceptance: ["tests pass", "docs updated"],
-        ...(evidence ? { evidence } : {}),
+    const found = { status: "met" as const, evidence: "bun test passed", time: 1 }
+    yield* s.session.setMetadata({
+      sessionID,
+      metadata: {
+        goal: {
+          text: "Ship the parser",
+          status: "active",
+          acceptance: ["tests pass", "docs updated"],
+          evidence: { "tests pass": found },
+        },
       },
     })
-
-    yield* s.session.setMetadata({ sessionID, metadata: goal({ "tests pass": found }) })
     yield* Queue.take(metadata)
-    yield* s.llm.push(TestLLM.text("Working", "goal-partial"), TestLLM.text("More", "goal-partial-more"))
+    yield* s.llm.push(TestLLM.text(`Done.\n${SessionGoal.COMPLETE}`, "goal-claim-unmet"))
     yield* s.runPrompt("Start")
-    yield* Queue.take(steps)
-
-    // Goals continue by default (no goal.auto_continue set here); the unmet criterion is the reason it keeps going.
     yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
-    yield* Queue.take(steps)
-    yield* s.session.wait(sessionID)
-    const continuation = userTexts(s.requests[1]!).find((text) =>
-      text.includes("Continue working toward the session goal"),
-    )
-    expect(continuation).toContain("docs updated")
-    expect(continuation).not.toContain("tests pass")
     expect(yield* status(s)).toBe("active")
 
-    // Every criterion has evidence, so the loop stops and goal.auto_complete closes the goal.
-    yield* s.session.setMetadata({ sessionID, metadata: goal({ "tests pass": found, "docs updated": found }) })
+    yield* s.session.setMetadata({
+      sessionID,
+      metadata: {
+        goal: {
+          text: "Ship the parser",
+          status: "active",
+          acceptance: ["tests pass", "docs updated"],
+          evidence: { "tests pass": found, "docs updated": found },
+        },
+      },
+    })
     yield* Queue.take(metadata)
+    yield* s.llm.push(TestLLM.text(`Verified.\n${SessionGoal.COMPLETE}`, "goal-claim-met"))
+    yield* s.runPrompt("Finish")
     yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
     yield* Queue.take(metadata)
     expect(yield* status(s)).toBe("completed")
-    expect(yield* continuations(s)).toBe(1)
+    expect(yield* continuations(s)).toBe(0)
+    expect(SessionGoal.fromMetadata((yield* s.session.get(sessionID)).metadata)?.evidence?.["docs updated"]).toEqual(
+      found,
+    )
   })
 
   scenario("skips a continuation while the session still has unfinished tasks", function* (s) {
