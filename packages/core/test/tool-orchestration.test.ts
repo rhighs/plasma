@@ -64,6 +64,10 @@ describe("orchestration tools", () => {
       expect(yield* goal).toEqual({ text: "Ship login", status: "active", acceptance: ["tests pass"] })
 
       yield* run(session.id, "goal", { action: "accept", criterion: "docs updated" })
+      const missing = yield* run(session.id, "goal", { action: "complete" })
+      expect(missing.status).toBe("error")
+      expect(missing.error?.message).toContain("tests pass")
+      expect(missing.error?.message).toContain("docs updated")
       const recorded = yield* run(session.id, "goal", {
         action: "evidence",
         criterion: "tests pass",
@@ -79,6 +83,22 @@ describe("orchestration tools", () => {
       expect(shown).toContain("Goal [active]: Ship login")
       expect(shown).toContain("- tests pass: met (bun test: 12 pass)")
       expect(shown).toContain("- docs updated: no evidence yet")
+      const incomplete = yield* run(session.id, "goal", { action: "complete" })
+      expect(incomplete.status).toBe("error")
+      expect(incomplete.error?.message).toContain("docs updated")
+
+      yield* run(session.id, "goal", {
+        action: "evidence",
+        criterion: "docs updated",
+        status: "met",
+        evidence: "README checked",
+      })
+      expect((yield* run(session.id, "goal", { action: "complete" })).status).toBe("completed")
+      expect((yield* goal)?.status).toBe("completed")
+      expect((yield* goal)?.evidence?.["docs updated"]?.evidence).toBe("README checked")
+      yield* run(session.id, "goal", { action: "resume" })
+      expect((yield* goal)?.status).toBe("active")
+      expect((yield* goal)?.evidence?.["docs updated"]?.status).toBe("met")
 
       yield* run(session.id, "goal", { action: "pause" })
       expect((yield* goal)?.status).toBe("paused")
@@ -91,6 +111,11 @@ describe("orchestration tools", () => {
 
       yield* run(session.id, "goal", { action: "clear" })
       expect(yield* goal).toBeUndefined()
+
+      yield* run(session.id, "goal", { action: "set", text: "No criteria" })
+      expect((yield* run(session.id, "goal", { action: "complete" })).error?.message).toContain(
+        "add acceptance criteria first",
+      )
     }),
   )
 

@@ -2,7 +2,7 @@ export * as OrchestrationTools from "./orchestration.js"
 
 import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
-import { COMPLETE, criteria, fromMetadata, key, type Info as GoalInfo } from "@supercode/schema/session-goal"
+import { COMPLETE, criteria, fromMetadata, key, met, type Info as GoalInfo } from "@supercode/schema/session-goal"
 import { Effect, Schema } from "effect"
 import { Mailbox } from "../../mailbox.js"
 import { Permission } from "../../permission.js"
@@ -15,7 +15,8 @@ import { Team } from "../../team.js"
 const MessageInput = Schema.Struct({
   action: Schema.Literals(["send", "read"]),
   to: Schema.optionalKey(Schema.String).annotate({
-    description: 'send: a sessionID, a teammate name, "lead" for your team lead, or "parent" for the session that started you.',
+    description:
+      'send: a sessionID, a teammate name, "lead" for your team lead, or "parent" for the session that started you.',
   }),
   text: Schema.optionalKey(Schema.String).annotate({ description: "send: the message." }),
   kind: Schema.optionalKey(Schema.Literals(["message", "request", "result"])).annotate({
@@ -46,7 +47,7 @@ const TeamSpawnInput = Schema.Struct({
 })
 
 const GoalInput = Schema.Struct({
-  action: Schema.Literals(["get", "set", "accept", "pause", "resume", "clear", "evidence"]),
+  action: Schema.Literals(["get", "set", "accept", "pause", "resume", "clear", "evidence", "complete"]),
   text: Schema.optionalKey(Schema.String).annotate({ description: "set: the goal, specific and checkable." }),
   criteria: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
     description: "set: acceptance criteria that define done.",
@@ -54,7 +55,9 @@ const GoalInput = Schema.Struct({
   criterion: Schema.optionalKey(Schema.String).annotate({
     description: "accept: a new acceptance criterion. evidence: an existing criterion, verbatim.",
   }),
-  status: Schema.optionalKey(Schema.Literals(["met", "unmet"])).annotate({ description: "evidence: whether it is met." }),
+  status: Schema.optionalKey(Schema.Literals(["met", "unmet"])).annotate({
+    description: "evidence: whether it is met.",
+  }),
   evidence: Schema.optionalKey(Schema.String).annotate({
     description: "evidence: what shows it, such as tests, files or command output.",
   }),
@@ -120,7 +123,9 @@ export const Plugin = {
       const member = team?.members.find((item) => item.name === to)
       if (member) return member.sessionID
       if (!Schema.is(SessionSchema.ID)(to))
-        return yield* new ToolFailure({ message: `Unknown recipient "${to}". Use a sessionID, a teammate name, "lead" or "parent".` })
+        return yield* new ToolFailure({
+          message: `Unknown recipient "${to}". Use a sessionID, a teammate name, "lead" or "parent".`,
+        })
       yield* sessions.get(to).pipe(Effect.mapError(() => new ToolFailure({ message: `Session not found: ${to}` })))
       return to
     })
@@ -150,7 +155,9 @@ export const Plugin = {
                 })
                 return {
                   output: { count: messages.length },
-                  content: messages.length ? messages.map((item) => Mailbox.envelope(item)).join("\n\n") : "No messages.",
+                  content: messages.length
+                    ? messages.map((item) => Mailbox.envelope(item)).join("\n\n")
+                    : "No messages.",
                 }
               }
               if (!input.to || !input.text) return yield* new ToolFailure({ message: "send needs to and text" })
@@ -248,7 +255,9 @@ export const Plugin = {
                 .pipe(Effect.mapError((error) => new ToolFailure({ message: "Team creation denied", error })))
               const team = yield* teams.ensure(context.sessionID)
               if (team.members.some((member) => member.name === input.name))
-                return yield* new ToolFailure({ message: `Teammate "${input.name}" already exists; message it instead.` })
+                return yield* new ToolFailure({
+                  message: `Teammate "${input.name}" already exists; message it instead.`,
+                })
               const launched = yield* runner.launch({
                 parentID: context.sessionID,
                 title: input.name,
@@ -279,8 +288,8 @@ export const Plugin = {
           description: [
             "The session goal: what the session works toward across turns, with acceptance criteria that define done.",
             "get: text, status, criteria and recorded evidence. set: a new active goal (replaces the current one). accept: adds an acceptance criterion.",
-            "pause, resume and clear change the goal; evidence records whether a criterion is met, with proof.",
-            `Only the user marks the goal complete; when it is achieved and verified, say so and end your reply with a line containing only ${COMPLETE}.`,
+            "pause, resume and clear change the goal; evidence records whether a criterion is met, with proof. complete requires met evidence for every criterion.",
+            `Record met evidence for every criterion, then report completion and end your reply with a line containing only ${COMPLETE}; the harness completes the goal. The user can reopen or clear it.`,
           ].join("\n"),
           input: GoalInput,
           output: Schema.Struct({ status: Schema.String }),
@@ -293,7 +302,10 @@ export const Plugin = {
               const done = (goal: GoalInfo | undefined, msg: string) =>
                 save(goal).pipe(Effect.as({ output: { status: goal?.status ?? "none" }, content: msg }))
               if (input.action === "get")
-                return { output: { status: cur?.status ?? "none" }, content: cur ? describeGoal(cur) : "No goal is set." }
+                return {
+                  output: { status: cur?.status ?? "none" },
+                  content: cur ? describeGoal(cur) : "No goal is set.",
+                }
               if (input.action !== "evidence" && top.id !== context.sessionID)
                 return yield* new ToolFailure({ message: "Only the top-level session can change the goal." })
               if (input.action === "set") {
@@ -306,6 +318,18 @@ export const Plugin = {
               }
               if (!cur) return yield* new ToolFailure({ message: "The session has no goal. Use set first." })
               if (input.action === "clear") return yield* done(undefined, "Goal cleared.")
+              if (input.action === "complete") {
+                if (!met(cur))
+                  return yield* new ToolFailure({
+                    message: `Cannot complete the goal. Criteria without met evidence: ${
+                      criteria(cur)
+                        .filter((item) => item.evidence?.status !== "met")
+                        .map((item) => item.text)
+                        .join("; ") || "none (add acceptance criteria first)"
+                    }`,
+                  })
+                return yield* done({ ...cur, status: "completed" }, "Goal completed.")
+              }
               if (input.action === "accept") {
                 if (!input.criterion?.trim()) return yield* new ToolFailure({ message: "accept needs a criterion" })
                 return yield* done(
@@ -314,7 +338,8 @@ export const Plugin = {
                 )
               }
               if (input.action === "pause") {
-                if (cur.status !== "active") return yield* new ToolFailure({ message: `The goal is already ${cur.status}.` })
+                if (cur.status !== "active")
+                  return yield* new ToolFailure({ message: `The goal is already ${cur.status}.` })
                 return yield* done({ ...cur, status: "paused" }, "Goal paused.")
               }
               if (input.action === "resume") {

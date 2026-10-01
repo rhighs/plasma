@@ -31,7 +31,7 @@ export const continueText = (goal: Info) => {
 /**
  * While a goal is active the session keeps working toward it without the user prompting each step: after every
  * successful run the plugin queues the next turn, a bounded number of times. It stops when the agent's reply claims
- * completion (the user then confirms with /goal done), when every acceptance criterion has met evidence, or when
+ * completion with met evidence for every criterion, when auto_complete is enabled and every criterion is met, or when
  * background work is still in flight — that work delivers its own next turn. It pauses the goal when the allowance
  * runs out or when the user interrupts or the run fails, so nothing re-arms it until the user resumes it. The count is
  * read from durable history, so a restart cannot reset it.
@@ -102,18 +102,17 @@ export const Plugin = {
         return
       }
       const settings = Config.latest(yield* config.entries(), "goal")
+      if (met(goal) && settings?.auto_complete === true) return yield* complete(session, goal)
+      const found = yield* progress(session.id)
+      if (found.claimed && met(goal)) return yield* complete(session, goal)
       // Goals keep the session going by default; goal.auto_continue false hands the pacing back to the user.
       if (settings?.auto_continue === false) return
-      const found = yield* progress(session.id)
       if (found.claimed) return
-      if (met(goal)) {
-        // Every criterion has evidence: the loop has nothing left to check, so it stops here. Auto-complete closes
-        // the goal; otherwise the user confirms with /goal done.
-        if (settings?.auto_complete === true) yield* complete(session, goal)
-        return
-      }
+      if (met(goal)) return
       // Running subagents, teammates and workflows deliver their own next turn; continuing now would overlap them.
-      const unfinished = yield* tasks.list({ rootID: session.id, finished: false }).pipe(Effect.catch(() => Effect.succeed([])))
+      const unfinished = yield* tasks
+        .list({ rootID: session.id, finished: false })
+        .pipe(Effect.catch(() => Effect.succeed([])))
       if (unfinished.length > 0) return
       if (found.continued >= MAX_CONTINUATIONS) return yield* pause(session, goal)
       yield* sessions.synthetic({

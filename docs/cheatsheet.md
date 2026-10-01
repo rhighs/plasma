@@ -359,8 +359,10 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 
 Set a completion condition and the session keeps working toward it, starting a new turn after each one, until it is
 met, you stop it, or the continuation allowance runs out. While a goal is active the prompt footer shows `◎ goal: …`
-with how long it has been running; a goal with acceptance criteria stops continuing once every criterion has met
-evidence, and `goal.auto_complete` closes it automatically.
+with how long it has been running. The agent records met evidence for every criterion, then ends its completion reply
+with `GOAL COMPLETE` on its own line; the harness closes the goal. The `goal` tool also offers `complete` once every
+criterion is met. Without criteria, neither agent path can complete it. `goal.auto_complete` closes it as soon as all
+criteria are met, without a completion claim.
 
 | Form | What it does |
 |---|---|
@@ -369,7 +371,7 @@ evidence, and `goal.auto_complete` closes it automatically.
 | `/goal status` | Show the goal |
 | `/goal accept <criterion>` | Add an acceptance criterion |
 | `/goal pause` | Pause an active goal |
-| `/goal resume` | Resume the goal and continue working |
+| `/goal resume` | Resume a paused or completed goal and continue working |
 | `/goal done` (or `complete`) | Mark the goal completed |
 | `/goal clear` (or `stop`, `off`, `reset`, `none`, `cancel`) | Remove the goal |
 
