@@ -65,7 +65,7 @@ supercode is built around those problems:
 | **Always autonomous** | The agent never waits on a permission prompt. Every rule that would ask runs as allow; `deny` rules still block. |
 | **Durable sessions** | Prompts, messages, tasks and workflow steps are rows in SQLite. Esc stops work cleanly, and a server restart resumes it. |
 | **Code-first workflows** | Multi-step work is a small TypeScript file. The built-in **Ultra** plans, explores in parallel, implements, verifies with up to 3 repairs, reviews and checks acceptance. |
-| **Goals with acceptance criteria** | `/goal set` keeps a goal in the instructions; workflows record evidence against each criterion. Only you mark it done. |
+| **Goals with acceptance criteria** | `/goal set` keeps a goal in the instructions; workflows record evidence against each criterion. The agent can complete it once all criteria are met. |
 | **Visible subagents** | Every subagent, workflow task and teammate is a task you can open, with a live agent tree above the prompt. |
 | **Local and private** | One local server per channel. No account, no telemetry, no update checks. Only the providers you configure are contacted. |
 | **Any model** | The models.dev catalog is bundled. Add any OpenAI Chat, OpenAI Responses or Anthropic compatible endpoint in a wizard; keys go to a credential store, not a config file. |
@@ -158,7 +158,7 @@ Then give the session a goal with criteria. Ultra records evidence against each 
 /goal accept the README documents --json
 ```
 
-When you're satisfied, close it with `/goal done`.
+Once all criteria have met evidence, the agent can complete it by reporting success with `GOAL COMPLETE`; you can also close it with `/goal done`.
 
 </details>
 
@@ -354,8 +354,8 @@ The model IDs and the MCP URL are placeholders; the keys and shapes are real.
 | `workflow.verify` | list of shell commands | `[]` | Gate commands for workflows (tests, typecheck, lint). |
 | `workflow.max_parallel` | integer | `3` | Concurrent tasks per workflow run. |
 | `workflow.max_tasks` | integer | `40` | Tasks per run, retries included. |
-| `goal.auto_continue` | boolean | `false` | Send "keep going" prompts while a goal is active (at most 20). |
-| `goal.auto_complete` | boolean | `false` | Complete the goal once every criterion is met. |
+| `goal.auto_continue` | boolean | `true` | Send "keep going" prompts while a goal is active (at most 20); set to `false` to stop automatic prompting. |
+| `goal.auto_complete` | boolean | `false` | Complete the goal as soon as every criterion is met, without waiting for a completion claim. |
 | `compaction.auto` | boolean | `true` | Compact automatically near the context limit. |
 | `compaction.keep.tokens` | integer | `15000` | Recent history kept verbatim after a compaction. |
 | `compaction.buffer` | integer | 10% of the window | Tokens kept free before compaction triggers. |
@@ -562,7 +562,7 @@ A session is a conversation stored in the database. New session IDs start with `
 
 ### Goals
 
-A goal is a standing objective that stays in the agent's instructions until you close it.
+A goal is a standing objective that stays in the agent's instructions until it is completed, paused or cleared.
 
 | Command | What it does |
 |---|---|
@@ -575,8 +575,9 @@ A goal is a standing objective that stays in the agent's instructions until you 
 
 - The goal shows on the right of the status line (`goal: <text>`).
 - Workflows record evidence against each criterion (`met` or `unmet`). Ultra's last phase is an acceptance check.
-- The agent can read and update the goal with the `goal` tool, but it has no way to complete it. Only `/goal done` does, unless you set `goal.auto_complete`.
-- `goal.auto_continue: true` sends up to 20 "continue" prompts while the goal is active. It stops when a reply ends with the line `GOAL COMPLETE`, and pauses the goal on interrupt, failure, or when the 20 run out.
+- The agent records met evidence for every criterion, then ends its completion reply with a line containing only `GOAL COMPLETE`; the harness completes the goal. The agent can also call `goal` with `complete` once every criterion is met. Goals without criteria cannot complete through either agent path. You can reopen a completed goal with `/goal resume` or clear it.
+- `goal.auto_continue` sends up to 20 "continue" prompts while the goal is active (on by default; set it to `false` to hand pacing back to you). A completion claim stops continuation even if evidence is missing, but only closes the goal when all criteria are met. Interruption, failure or exhausting the allowance pauses the goal.
+- `goal.auto_complete: true` completes the goal as soon as every criterion is met, even without a completion claim.
 - Goals belong to the top-level session, not to a subagent's session.
 
 ### Workflows
@@ -685,7 +686,7 @@ Add or override agents under `agents` in config, or as Markdown files in `agent(
 | `skill` | Load a skill's instructions. |
 | `subagent`, `subagent_cancel` | Start or cancel a child session. |
 | `workflow` | `list`, `start`, `status` or `cancel` workflows. |
-| `goal` | `get`, `set`, `accept`, `pause`, `resume`, `clear` the goal, or record `evidence`. No "done". |
+| `goal` | `get`, `set`, `accept`, `pause`, `resume`, `clear`, record `evidence`, or `complete` when every criterion is met. |
 | `tasklist` | Shared team task list: `list`, `create`, `claim`, `assign`, `complete`, `fail`, `cancel`, `wait`, `resume`. |
 | `team_spawn` | Start a named background teammate. |
 | `message` | `send` or `read` mailbox messages; `to` is a session ID, a teammate name, `lead` or `parent`. |
