@@ -48,6 +48,7 @@ import { Image } from "../image.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Integration } from "../integration.js"
 import { Job } from "../job.js"
+import { Channel } from "../channel.js"
 import { Mailbox } from "../mailbox.js"
 import { Task } from "../task.js"
 import { TaskRunner } from "../task/runner.js"
@@ -132,6 +133,7 @@ const services = [
   Integration.Service,
   Job.Service,
   Mailbox.Service,
+  Channel.Service,
   Task.Service,
   TaskRunner.Service,
   Team.Service,
@@ -189,6 +191,7 @@ export const requirements = LayerNode.group([
   Integration.node,
   Job.node,
   Mailbox.node,
+  Channel.node,
   Task.node,
   TaskRunner.node,
   Team.node,

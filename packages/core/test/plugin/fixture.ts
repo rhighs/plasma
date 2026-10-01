@@ -1,3 +1,4 @@
+import { Channel } from "@supercode/core/channel"
 import { Mailbox } from "@supercode/core/mailbox"
 import { Task } from "@supercode/core/task"
 import { TaskRunner } from "@supercode/core/task/runner"
@@ -109,6 +110,7 @@ export const PluginTestLayer = AppNodeBuilder.build(
     Task.node,
     TaskRunner.node,
     Mailbox.node,
+    Channel.node,
     Team.node,
     Workflow.node,
   ]),

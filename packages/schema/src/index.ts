@@ -40,6 +40,7 @@ export { Prompt, PromptMention, FileSource, FileAttachment, AgentAttachment } fr
 export { PromptInput } from "./prompt-input.js"
 export * from "./schema.js"
 export { Task } from "./task.js"
+export { Channel } from "./channel.js"
 export { Mailbox } from "./mailbox.js"
 export { Workflow } from "./workflow.js"
 export { Team } from "./team.js"

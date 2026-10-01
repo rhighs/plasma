@@ -10,6 +10,7 @@ import { Event } from "./event.js"
 import { FileSystem } from "./filesystem.js"
 import { FileSystemV1 } from "./filesystem-v1.js"
 import { Form } from "./form.js"
+import { Channel } from "./channel.js"
 import { Mailbox } from "./mailbox.js"
 import { InstallationEvent } from "./installation-event.js"
 import { Integration } from "./integration.js"
@@ -72,6 +73,7 @@ const featureDefinitions = Event.inventory(
   ...WebSearch.Event.Definitions,
   ...Task.Event.Definitions,
   ...Mailbox.Event.Definitions,
+  ...Channel.Event.Definitions,
   ...Workflow.Event.Definitions,
   ...Team.Event.Definitions,
 )

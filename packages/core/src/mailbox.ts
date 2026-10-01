@@ -85,7 +85,7 @@ export function envelope(input: Pick<Info, "id" | "from" | "kind" | "text" | "re
 }
 
 // Message text is untrusted: escaping keeps it from closing the envelope or forging attributes.
-const escape = (text: string) =>
+export const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 
 const layer = Layer.effect(
