@@ -81,7 +81,7 @@ export const Info = Schema.Struct({
       "Default agent to use when none is specified. Must be a primary agent. Falls back to 'build' if not set or if the specified agent is invalid.",
   }),
   subagent_depth: Schema.optional(NonNegativeInt).annotate({
-    description: "Maximum subagent nesting depth. Defaults to 3, which prevents subagents from launching subagents.",
+    description: "Maximum subagent nesting depth. Defaults to 3. Set to 1 to prevent subagents from launching subagents.",
   }),
   username: Schema.optional(Schema.String).annotate({
     description: "Custom username to display in conversations instead of system username",
@@ -176,7 +176,7 @@ export const Info = Schema.Struct({
         description: "Tools that should only be available to primary agents.",
       }),
       subagent_depth: Schema.optional(NonNegativeInt).annotate({
-        description: "Maximum subagent nesting depth. Defaults to 3.",
+        description: "Maximum subagent nesting depth. Defaults to 3. Set to 1 to prevent subagents from launching subagents.",
       }),
       continue_loop_on_deny: Schema.optional(Schema.Boolean).annotate({
         description: "Continue the agent loop when a tool call is denied",

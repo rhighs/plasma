@@ -3,7 +3,7 @@ export * as Channel from "./channel.js"
 import { Channel } from "@supercode/schema/channel"
 import { makeGlobalNode, Node } from "@supercode/util/effect/app-node"
 import type { LayerNode } from "@supercode/util/effect/layer-node"
-import { and, asc, desc, eq, gt, inArray, like, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, ne, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Bus } from "./bus.js"
 import { ChannelQuery } from "./channel/query.js"
@@ -14,7 +14,6 @@ import { Session } from "./session.js"
 import { SessionBackgroundNotice } from "./session/background-notice.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
-import { SessionTable } from "./session/sql.js"
 import { Team } from "./team.js"
 
 export const ID = Channel.ID
@@ -35,7 +34,9 @@ export const LIMITS = {
   perHour: 60,
   perDay: 500,
   wakesPerHour: 10,
+  pushesPerHour: 30,
   read: 50,
+  topic: 200,
 } as const
 
 const MINUTE = 60_000
@@ -109,9 +110,9 @@ type Row = ChannelQuery.Row
 type PostRow = typeof ChannelPostTable.$inferSelect
 type MemberRow = ChannelQuery.MemberRow
 
-export const fromRow = ChannelQuery.fromRow
+const fromRow = ChannelQuery.fromRow
 
-export const fromPostRow = (row: PostRow): Post => ({
+const fromPostRow = (row: PostRow): Post => ({
   id: row.id,
   channelID: row.channel_id,
   seq: row.seq,
@@ -138,6 +139,7 @@ export const normalize = (name: string) => name.trim().replace(/^#/, "").toLower
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,47}$/
 const MENTION = /(?:^|[^\w@])@([\w.:-]+)/g
+const TRAILING = /[.:-]+$/
 const AUTO = new Set(["team", "tree"])
 
 const layer = Layer.effect(
@@ -149,11 +151,12 @@ const layer = Layer.effect(
     const teams = yield* Team.Service
     const query = ChannelQuery.make(db, teams)
 
-    const sent = new Map<string, number[]>()
+    // Wake and push budgets live in process memory: a restart forgets them, unlike the durable post limits.
     const wakes = new Map<SessionSchema.ID, number[]>()
+    const pushes = new Map<SessionSchema.ID, number[]>()
 
-    const recent = (map: Map<string, number[]>, key: string, window: number, now: number) => {
-      const times = (map.get(key) ?? []).filter((time) => time > now - window)
+    const recent = (map: Map<SessionSchema.ID, number[]>, key: SessionSchema.ID, now: number) => {
+      const times = (map.get(key) ?? []).filter((time) => time > now - HOUR)
       map.set(key, times)
       return times
     }
@@ -235,13 +238,9 @@ const layer = Layer.effect(
       const rootID = yield* query.root(input.sessionID)
       if (yield* byName(rootID, name)) return yield* new RejectedError({ message: `#${name} already exists.` })
       const extra = input.members ?? []
-      const outside = yield* Effect.filter(extra, (id) =>
-        query.root(id).pipe(
-          Effect.map((other) => other !== rootID),
-          Effect.catchDefect(() => Effect.succeed(true)),
-        ),
-      )
+      const outside = yield* Effect.filter(extra, (id) => query.root(id).pipe(Effect.map((other) => other !== rootID)))
       if (outside.length) return yield* new RejectedError({ message: `Not in your session tree: ${outside.join(", ")}` })
+      if (input.topic !== undefined) yield* checkTopic(input.topic)
       const channel = yield* insert({
         rootID,
         name,
@@ -261,10 +260,15 @@ const layer = Layer.effect(
       return fromRow(channel)
     })
 
+    const checkTopic = (topic: string) =>
+      /[\r\n]/.test(topic) || topic.length > LIMITS.topic
+        ? new RejectedError({ message: `A topic is one line of at most ${LIMITS.topic} characters.` })
+        : Effect.void
+
     const list: Interface["list"] = Effect.fn("Channel.list")(function* (scope) {
       const rootID = yield* query.root(scope.sessionID)
-      yield* auto(scope, rootID, "tree").pipe(Effect.orDie)
-      yield* auto(scope, rootID, "team").pipe(Effect.ignore)
+      if (!(yield* byName(rootID, "tree"))) yield* auto(scope, rootID, "tree").pipe(Effect.orDie)
+      if (!(yield* byName(rootID, "team"))) yield* auto(scope, rootID, "team").pipe(Effect.ignore)
       return yield* Effect.forEach(yield* query.inRoot(rootID), (channel) => query.summary(scope, channel))
     })
 
@@ -284,6 +288,7 @@ const layer = Layer.effect(
 
     const setTopic: Interface["setTopic"] = Effect.fn("Channel.setTopic")(function* (scope, id, topic) {
       yield* scoped(scope, id)
+      yield* checkTopic(topic)
       yield* db.update(ChannelTable).set({ topic }).where(eq(ChannelTable.id, id)).run().pipe(Effect.orDie)
       const channel = fromRow(yield* row(id))
       yield* bus.publish(Channel.Event.Updated, { channel })
@@ -291,7 +296,7 @@ const layer = Layer.effect(
     })
 
     const mentioned = Effect.fnUntraced(function* (scope: Scope, rootID: SessionSchema.ID, text: string) {
-      const tokens = [...text.matchAll(MENTION)].map((match) => match[1]!)
+      const tokens = [...text.matchAll(MENTION)].map((match) => match[1]!.replace(TRAILING, ""))
       const team = yield* teams.forSession(scope.user ? rootID : scope.sessionID)
       const self = scope.user ? undefined : yield* sessions.get(scope.sessionID).pipe(Effect.orDie)
       const ids = yield* Effect.forEach(tokens, (token) =>
@@ -301,30 +306,22 @@ const layer = Layer.effect(
           const teammate = team?.members.find((item) => item.name === token)
           if (teammate) return [teammate.sessionID]
           if (!Schema.is(SessionSchema.ID)(token)) return []
-          const other = yield* query.root(token).pipe(Effect.catchDefect(() => Effect.succeed(undefined)))
-          return other === rootID ? [token] : []
+          return (yield* query.root(token)) === rootID ? [token] : []
         }),
       )
       return { all: tokens.includes("channel"), ids: [...new Set(ids.flat())] }
     })
 
-    const limit = (scope: Scope, channel: Row, text: string, now: number) => {
+    const limit = (channel: Row, text: string) => {
       if (channel.time_archived !== null) return `#${channel.name} is archived.`
       if (text.length > LIMITS.text) return `Post is ${text.length} characters; the limit is ${LIMITS.text}.`
-      if (recent(sent, channel.id, DAY, now).length >= LIMITS.perDay)
-        return `#${channel.name} reached its limit of ${LIMITS.perDay} posts per day.`
-      if (scope.user) return undefined
-      const times = recent(sent, `${channel.id}:${scope.sessionID}`, HOUR, now)
-      if (times.filter((time) => time > now - MINUTE).length >= LIMITS.perMinute)
-        return `Rate limit: ${LIMITS.perMinute} posts per minute per channel.`
-      if (times.length >= LIMITS.perHour) return `Rate limit: ${LIMITS.perHour} posts per hour per channel.`
       return undefined
     }
 
     const post: Interface["post"] = Effect.fn("Channel.post")(function* (input) {
       const channel = yield* scoped(input, input.channelID)
       const now = Date.now()
-      const refused = limit(input, channel, input.text, now)
+      const refused = limit(channel, input.text)
       if (refused) return yield* new RejectedError({ message: refused })
       const from = input.user ? "user" : input.sessionID
       const mentions = yield* mentioned(input, channel.root_session_id, input.text)
@@ -345,6 +342,28 @@ const layer = Layer.effect(
       const created = yield* db
         .transaction((tx) =>
           Effect.gen(function* () {
+            // Counted inside the transaction from durable rows, so parallel posts and restarts cannot slip past.
+            const since = (window: number, sender?: string) =>
+              tx
+                .select({ n: count() })
+                .from(ChannelPostTable)
+                .where(
+                  and(
+                    eq(ChannelPostTable.channel_id, channel.id),
+                    gt(ChannelPostTable.time_created, now - window),
+                    sender ? eq(ChannelPostTable.sender, sender) : ne(ChannelPostTable.sender, "user"),
+                  ),
+                )
+                .get()
+                .pipe(Effect.map((row) => row?.n ?? 0))
+            if (!input.user) {
+              if ((yield* since(DAY)) >= LIMITS.perDay)
+                return { ok: false as const, refused: `#${channel.name} reached its limit of ${LIMITS.perDay} agent posts per day.` }
+              if ((yield* since(MINUTE, from)) >= LIMITS.perMinute)
+                return { ok: false as const, refused: `Rate limit: ${LIMITS.perMinute} posts per minute per channel.` }
+              if ((yield* since(HOUR, from)) >= LIMITS.perHour)
+                return { ok: false as const, refused: `Rate limit: ${LIMITS.perHour} posts per hour per channel.` }
+            }
             const bumped = yield* tx
               .update(ChannelTable)
               .set({ seq: sql`${ChannelTable.seq} + 1` })
@@ -366,26 +385,45 @@ const layer = Layer.effect(
                 time_created: now,
               })
               .run()
-            if (!input.user)
+            // A sender's own post moves its cursor only when nothing unread sits before it.
+            if (input.user && channel.user_cursor === seq - 1)
+              yield* tx.update(ChannelTable).set({ user_cursor: seq }).where(eq(ChannelTable.id, channel.id)).run()
+            const own = input.user
+              ? undefined
+              : yield* tx
+                  .select()
+                  .from(ChannelMemberTable)
+                  .where(
+                    and(eq(ChannelMemberTable.channel_id, channel.id), eq(ChannelMemberTable.session_id, input.sessionID)),
+                  )
+                  .get()
+            if (!input.user && (own || channel.rule !== "static") && (own?.cursor ?? 0) === seq - 1)
               yield* tx
-                .update(ChannelMemberTable)
-                .set({ cursor: seq })
-                .where(
-                  and(eq(ChannelMemberTable.channel_id, channel.id), eq(ChannelMemberTable.session_id, input.sessionID)),
-                )
+                .insert(ChannelMemberTable)
+                .values({ channel_id: channel.id, session_id: input.sessionID, time_joined: now, cursor: seq })
+                .onConflictDoUpdate({
+                  target: [ChannelMemberTable.channel_id, ChannelMemberTable.session_id],
+                  set: { cursor: seq },
+                })
                 .run()
-            return seq
+            return { ok: true as const, seq }
           }),
         )
         .pipe(Effect.orDie)
-      if (input.user) yield* db.update(ChannelTable).set({ user_cursor: created }).where(eq(ChannelTable.id, channel.id)).run().pipe(Effect.orDie)
-      recent(sent, channel.id, DAY, now).push(now)
-      if (!input.user) recent(sent, `${channel.id}:${input.sessionID}`, HOUR, now).push(now)
+      if (!created.ok) return yield* new RejectedError({ message: created.refused })
 
-      const result = fromPostRow(
-        (yield* db.select().from(ChannelPostTable).where(eq(ChannelPostTable.id, id)).get().pipe(Effect.orDie))!,
-      )
-      const info = fromRow(yield* row(channel.id))
+      const result: Post = {
+        id,
+        channelID: channel.id,
+        seq: created.seq,
+        from,
+        text: input.text,
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+        mentions: mentions.ids,
+        ...(input.taskID ? { taskID: input.taskID } : {}),
+        time: { created: now },
+      }
+      const info = fromRow({ ...channel, seq: created.seq })
       yield* bus.publish(Channel.Event.Posted, { channel: info, post: result })
 
       const rows = yield* db
@@ -401,6 +439,9 @@ const layer = Layer.effect(
       const targets = [...new Set([...addressed, ...loud])].filter((target) => target !== from && !muted.has(target))
       const pushed = yield* Effect.forEach(targets, (target) =>
         Effect.gen(function* () {
+          const budget = recent(pushes, target, now)
+          if (budget.length >= LIMITS.pushesPerHour) return []
+          budget.push(now)
           const wake = addressed.has(target) && (yield* allowWake(target, now))
           yield* sessions
             .synthetic({
@@ -415,17 +456,22 @@ const layer = Layer.effect(
               Effect.catchTag("Session.SyntheticConflictError", () => Effect.void),
               Effect.catchTag("Session.NotFoundError", () => Effect.void),
             )
-          return { sessionID: target, wake }
-        }),
+          return [{ sessionID: target, wake }]
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("channel push failed", { postID: id, target, cause }).pipe(Effect.as([])),
+          ),
+        ),
       )
-      return { post: result, pushed }
+      return { post: result, pushed: pushed.flat() }
     })
 
+    // Only a wake that actually starts an idle Session spends a slot; a running Session takes the post at its next step.
     const allowWake = Effect.fnUntraced(function* (target: SessionSchema.ID, now: number) {
       if (!(yield* SessionBackgroundNotice.wakes(sessions, target).pipe(Effect.orElseSucceed(() => false))))
         return false
-      const times = (wakes.get(target) ?? []).filter((time) => time > now - HOUR)
-      wakes.set(target, times)
+      if ((yield* sessions.active).has(target)) return true
+      const times = recent(wakes, target, now)
       if (times.length >= LIMITS.wakesPerHour) return false
       times.push(now)
       return true
@@ -435,6 +481,7 @@ const layer = Layer.effect(
       const channel = yield* scoped(input, input.channelID)
       const own = input.user ? undefined : yield* query.member(channel.id, input.sessionID)
       const cursor = input.user ? channel.user_cursor : (own?.cursor ?? 0)
+      const unread = !input.thread && input.since === undefined && input.last === undefined
       const rows = input.thread
         ? yield* thread(channel.id, input.thread)
         : input.last !== undefined
@@ -443,7 +490,7 @@ const layer = Layer.effect(
               .from(ChannelPostTable)
               .where(eq(ChannelPostTable.channel_id, channel.id))
               .orderBy(desc(ChannelPostTable.seq))
-              .limit(input.last)
+              .limit(Math.max(1, Math.min(Math.floor(input.last), LIMITS.read)))
               .all()
               .pipe(Effect.orDie)).reverse()
           : yield* db
@@ -454,33 +501,29 @@ const layer = Layer.effect(
               .limit(LIMITS.read)
               .all()
               .pipe(Effect.orDie)
-      const top = Math.max(cursor, ...rows.map((item) => item.seq))
-      if (top === cursor) return rows.map(fromPostRow)
+      // Only a contiguous unread read may move the cursor; thread and ranged reads skip posts in between.
+      const top = rows.reduce((max, item) => Math.max(max, item.seq), cursor)
+      if (!unread || top === cursor) return rows.map(fromPostRow)
       if (input.user)
         yield* db.update(ChannelTable).set({ user_cursor: top }).where(eq(ChannelTable.id, channel.id)).run().pipe(Effect.orDie)
-      if (!input.user && (yield* query.follows(channel, input.sessionID, own)))
-        yield* upsert(input.sessionID, channel.id, { cursor: top })
-      if (!input.user || (yield* query.follows(channel, input.sessionID, own)))
+      const follows = !input.user && (yield* query.follows(channel, input.sessionID, own))
+      if (follows) yield* upsert(input.sessionID, channel.id, { cursor: top })
+      if (input.user || follows)
         yield* bus.publish(Channel.Event.Read, { channelID: channel.id, sessionID: input.sessionID, cursor: top })
       return rows.map(fromPostRow)
     })
 
-    const thread = Effect.fnUntraced(function* (channelID: ID, start: PostID) {
-      const rows = yield* db
+    const thread = (channelID: ID, start: PostID) =>
+      db
         .select()
         .from(ChannelPostTable)
-        .where(eq(ChannelPostTable.channel_id, channelID))
+        .where(
+          sql`${ChannelPostTable.id} IN (WITH RECURSIVE chain(id) AS (SELECT id FROM channel_post WHERE id = ${start} AND channel_id = ${channelID} UNION SELECT channel_post.id FROM channel_post JOIN chain ON channel_post.reply_to = chain.id) SELECT id FROM chain)`,
+        )
         .orderBy(asc(ChannelPostTable.seq))
+        .limit(LIMITS.read)
         .all()
         .pipe(Effect.orDie)
-      const ids = new Set<string>([start])
-      return rows.filter((item) => {
-        if (ids.has(item.id)) return true
-        if (!item.reply_to || !ids.has(item.reply_to)) return false
-        ids.add(item.id)
-        return true
-      })
-    })
 
     return Service.of({
       resolve,

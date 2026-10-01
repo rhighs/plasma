@@ -2,6 +2,7 @@ export * as OrchestrationTools from "./orchestration.js"
 
 import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
+import { NonNegativeInt, PositiveInt } from "@supercode/schema/schema"
 import { COMPLETE, criteria, fromMetadata, key, type Info as GoalInfo } from "@supercode/schema/session-goal"
 import { Effect, Schema } from "effect"
 import { Channel } from "../../channel.js"
@@ -38,8 +39,8 @@ const ChannelInput = Schema.Struct({
   members: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
     description: "create: teammate names or sessionIDs to add besides you.",
   }),
-  since: Schema.optionalKey(Schema.Number).annotate({ description: "read: posts after this seq; defaults to your unread." }),
-  last: Schema.optionalKey(Schema.Number).annotate({ description: "read: only the last N posts." }),
+  since: Schema.optionalKey(NonNegativeInt).annotate({ description: "read: posts after this seq; defaults to your unread." }),
+  last: Schema.optionalKey(PositiveInt).annotate({ description: "read: only the last N posts." }),
   thread: Schema.optionalKey(Schema.String).annotate({ description: "read: a post ID; returns that post and its replies." }),
   notify: Schema.optionalKey(Schema.Literals(["all", "mentions", "none"])).annotate({
     description: "notify: which posts reach you directly. mentions (default) is mentions and replies to you.",
@@ -187,6 +188,16 @@ export const Plugin = {
               }
               if (!input.to || !input.text) return yield* new ToolFailure({ message: "send needs to and text" })
               if (input.to.startsWith("#")) {
+                if (input.kind) return yield* new ToolFailure({ message: "kind is not supported for channel posts" })
+                yield* permission
+                  .assert({
+                    action: "channel",
+                    resources: [Channel.normalize(input.to)],
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    source: { type: "tool", messageID: context.messageID, id: context.id },
+                  })
+                  .pipe(Effect.mapError((error) => new ToolFailure({ message: "Channel post denied", error })))
                 const scope = { sessionID: context.sessionID }
                 const channel = yield* channels.resolve(scope, input.to)
                 const replyTo = input.reply_to ? yield* postID(input.reply_to) : undefined
@@ -234,7 +245,7 @@ export const Plugin = {
                   content: list
                     .map(
                       (item) =>
-                        `#${item.channel.name} [${item.channel.rule}] unread ${item.unread}, mentions ${item.mentions}${item.channel.topic ? ` — ${item.channel.topic}` : ""}`,
+                        `#${item.channel.name} [${item.channel.rule}] unread ${item.unread}, mentions ${item.mentions}${item.channel.topic ? ` — ${Mailbox.escape(item.channel.topic)}` : ""}`,
                     )
                     .join("\n"),
                 }

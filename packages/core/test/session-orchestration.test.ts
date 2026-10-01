@@ -74,7 +74,8 @@ describe("SessionOrchestration", () => {
         location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
       })
       const child = yield* sessions.create({ parentID: root.id })
-      const sources = yield* (yield* SessionOrchestration.Service).load(child.id)
+      const orchestration = yield* SessionOrchestration.Service
+      const sources = yield* orchestration.load(child.id)
       const initial = yield* readInitial(sources)
       expect(initial.text).not.toContain("# Channels")
 
@@ -87,8 +88,12 @@ describe("SessionOrchestration", () => {
       expect(unread.text).not.toContain("secret plan details")
       expect(unread.text).not.toContain("# Orchestration state")
 
+      yield* channels.post({ sessionID: root.id, channelID: tree.id, text: `@${child.id} please review` })
+      const mentioned = yield* readUpdate(sources, unread)
+      expect(mentioned.text).toContain(`#tree 2 unread · 1 mention (last: ${root.id})`)
+
       yield* channels.read({ sessionID: child.id, channelID: tree.id })
-      expect((yield* readUpdate(sources, unread)).text).toContain("No unread channel posts.")
+      expect((yield* readUpdate(sources, mentioned)).text).toContain("No unread channel posts.")
     }),
   )
 

@@ -1,7 +1,7 @@
 export * as ChannelQuery from "./query.js"
 
 import type { Channel } from "@supercode/schema/channel"
-import { and, asc, desc, eq, gt, inArray, like } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, inArray, ne, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import type { Database } from "../database/database.js"
 import type { SessionSchema } from "../session/schema.js"
@@ -32,6 +32,7 @@ export const fromRow = (row: Row): Channel.Info => ({
 
 // Read-only channel queries with no Session service dependency, so session instructions can use them without an import cycle.
 export function make(db: Database.Interface["db"], teams: Team.Interface) {
+  // An unknown Session is its own root and a dangling parent ends the walk, so neither matches another tree.
   const root = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
     let cur = sessionID
     while (true) {
@@ -41,8 +42,7 @@ export function make(db: Database.Interface["db"], teams: Team.Interface) {
         .where(eq(SessionTable.id, cur))
         .get()
         .pipe(Effect.orDie)
-      if (!found) return yield* Effect.die(new Error(`Session not found: ${cur}`))
-      if (!found.parent) return cur
+      if (!found?.parent) return cur
       cur = found.parent
     }
   })
@@ -94,6 +94,7 @@ export function make(db: Database.Interface["db"], teams: Team.Interface) {
   const follows = Effect.fnUntraced(function* (channel: Row, sessionID: SessionSchema.ID, own?: MemberRow) {
     if (own) return own.time_left === null
     if (channel.rule === "static") return false
+    if (channel.rule === "tree") return true
     return (yield* ruleMembers(channel)).includes(sessionID)
   })
 
@@ -106,38 +107,41 @@ export function make(db: Database.Interface["db"], teams: Team.Interface) {
       .all()
       .pipe(Effect.orDie)
 
+  // Unread excludes the reader's own posts; mentions match the JSON array exactly, not by LIKE.
+  const counts = (channelID: Channel.ID, cursor: number, reader: string) =>
+    db
+      .select({
+        unread: count(),
+        mentions: sql<number>`coalesce(sum(exists(select 1 from json_each(${ChannelPostTable.mentions}) where value = ${reader})), 0)`,
+      })
+      .from(ChannelPostTable)
+      .where(
+        and(eq(ChannelPostTable.channel_id, channelID), gt(ChannelPostTable.seq, cursor), ne(ChannelPostTable.sender, reader)),
+      )
+      .get()
+      .pipe(
+        Effect.orDie,
+        Effect.map((row) => ({ unread: row?.unread ?? 0, mentions: Number(row?.mentions ?? 0) })),
+      )
+
   const summary = Effect.fnUntraced(function* (scope: Scope, channel: Row) {
     if (scope.user)
       return {
         channel: fromRow(channel),
         member: true,
         notify: "all" as const,
-        unread: channel.seq - channel.user_cursor,
+        unread: (yield* counts(channel.id, channel.user_cursor, "user")).unread,
         mentions: 0,
       }
     const own = yield* member(channel.id, scope.sessionID)
     const followed = yield* follows(channel, scope.sessionID, own)
-    const cursor = own?.cursor ?? 0
-    const mentions = followed
-      ? (yield* db
-          .select({ id: ChannelPostTable.id })
-          .from(ChannelPostTable)
-          .where(
-            and(
-              eq(ChannelPostTable.channel_id, channel.id),
-              gt(ChannelPostTable.seq, cursor),
-              like(ChannelPostTable.mentions, `%"${scope.sessionID}"%`),
-            ),
-          )
-          .all()
-          .pipe(Effect.orDie)).length
-      : 0
+    const found = followed ? yield* counts(channel.id, own?.cursor ?? 0, scope.sessionID) : { unread: 0, mentions: 0 }
     return {
       channel: fromRow(channel),
       member: followed,
       notify: own?.notify ?? "mentions",
-      unread: followed ? channel.seq - cursor : 0,
-      mentions,
+      unread: found.unread,
+      mentions: found.mentions,
     }
   })
 

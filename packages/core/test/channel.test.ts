@@ -1,8 +1,10 @@
 import { describe, expect } from "bun:test"
+import { eq } from "drizzle-orm"
 import { Effect } from "effect"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { Bus } from "@supercode/core/bus"
 import { Channel } from "@supercode/core/channel"
+import { ChannelPostTable, ChannelTable } from "@supercode/core/channel/sql"
 import { Database } from "@supercode/core/database/database"
 import { Location } from "@supercode/core/location"
 import { LocationServiceMap } from "@supercode/core/location-service-map"
@@ -176,6 +178,123 @@ describe("Channel", () => {
       expect(text).toContain("&lt;/post&gt;")
       expect(text.match(/<\/post>/g)).toHaveLength(1)
       expect(text).toStartWith(`<post channel="#tree" id="${loud.post.id}" from="${child.id}" seq="`)
+    }),
+  )
+
+  it.live("resolves mentions with trailing punctuation, @lead and teammates, never other trees", () =>
+    Effect.gen(function* () {
+      const { root, child, other, channels } = yield* setup
+      const teams = yield* Team.Service
+      const team = yield* teams.ensure(root.id)
+      yield* teams.addMember(team.id, { name: "alice", sessionID: child.id, agent: "build" })
+      const tree = yield* channels.resolve({ sessionID: root.id }, "tree")
+
+      const lead = yield* channels.post({ sessionID: child.id, channelID: tree.id, text: "@lead. parser is done" })
+      expect(lead.post.mentions).toEqual([root.id])
+      const alice = yield* channels.post({ sessionID: root.id, channelID: tree.id, text: "@alice: take the lexer" })
+      expect(alice.post.mentions).toEqual([child.id])
+      const id = yield* channels.post({ sessionID: child.id, channelID: tree.id, text: `ping @${root.id}, thanks` })
+      expect(id.post.mentions).toEqual([root.id])
+      const outside = yield* channels.post({ sessionID: child.id, channelID: tree.id, text: `@${other.id} hi` })
+      expect(outside.post.mentions).toEqual([])
+      expect(outside.pushed).toEqual([])
+    }),
+  )
+
+  it.live("keeps unrelated posts unread across thread reads and own posts", () =>
+    Effect.gen(function* () {
+      const { root, child, channels } = yield* setup
+      const tree = yield* channels.resolve({ sessionID: root.id }, "tree")
+      yield* channels.post({ sessionID: root.id, channelID: tree.id, text: "a" })
+      const b = yield* channels.post({ sessionID: child.id, channelID: tree.id, text: "b" })
+      expect(yield* channels.digest(child.id)).toMatchObject([{ unread: 1 }])
+
+      expect((yield* channels.read({ sessionID: child.id, channelID: tree.id, thread: b.post.id })).map((post) => post.text)).toEqual(["b"])
+      expect(yield* channels.digest(child.id)).toMatchObject([{ unread: 1 }])
+
+      yield* channels.post({ sessionID: root.id, channelID: tree.id, text: "c" })
+      expect(yield* channels.digest(root.id)).toMatchObject([{ unread: 1 }])
+      expect((yield* channels.read({ sessionID: root.id, channelID: tree.id })).map((post) => post.text)).toEqual(["b", "c"])
+      expect(yield* channels.digest(root.id)).toEqual([])
+      expect((yield* channels.read({ sessionID: child.id, channelID: tree.id, last: -1 })).length).toBe(1)
+    }),
+  )
+
+  it.live("counts mentions in the digest", () =>
+    Effect.gen(function* () {
+      const { root, child, channels } = yield* setup
+      const tree = yield* channels.resolve({ sessionID: root.id }, "tree")
+      yield* channels.post({ sessionID: child.id, channelID: tree.id, text: `@${root.id} look` })
+      yield* channels.post({ sessionID: child.id, channelID: tree.id, text: "plain" })
+      expect(yield* channels.digest(root.id)).toMatchObject([{ unread: 2, mentions: 1, lastSender: child.id }])
+    }),
+  )
+
+  it.live("refuses agents past the daily cap but still takes user posts", () =>
+    Effect.gen(function* () {
+      const { root, channels } = yield* setup
+      const tree = yield* channels.resolve({ sessionID: root.id }, "tree")
+      const db = (yield* Database.Service).db
+      const now = Date.now()
+      yield* db
+        .insert(ChannelPostTable)
+        .values(
+          Array.from({ length: Channel.LIMITS.perDay }, (_, i) => ({
+            id: Channel.PostID.create(),
+            channel_id: tree.id,
+            seq: i + 1,
+            sender: "ses_bulk",
+            text: "noise",
+            mentions: [],
+            time_created: now,
+          })),
+        )
+        .run()
+        .pipe(Effect.orDie)
+      yield* db.update(ChannelTable).set({ seq: Channel.LIMITS.perDay }).where(eq(ChannelTable.id, tree.id)).run().pipe(Effect.orDie)
+
+      expect(yield* rejected(channels.post({ sessionID: root.id, channelID: tree.id, text: "more" }))).toContain("per day")
+      const user = yield* channels.post({ sessionID: root.id, user: true, channelID: tree.id, text: "still here" })
+      expect(user.post.seq).toBe(Channel.LIMITS.perDay + 1)
+    }),
+  )
+
+  it.live("caps pushes per recipient and spends no wake slots on a running session", () =>
+    Effect.gen(function* () {
+      const { sessions, root, channels } = yield* setup
+      const senders = yield* Effect.forEach(Array.from({ length: 6 }), (_, i) =>
+        sessions.create({ parentID: root.id, title: `s${i}` }),
+      )
+      const tree = yield* channels.resolve({ sessionID: root.id }, "tree")
+      const pushed = yield* Effect.forEach(senders, (sender) =>
+        Effect.forEach(Array.from({ length: 6 }), () =>
+          channels.post({ sessionID: sender.id, channelID: tree.id, text: `@${root.id} check` }),
+        ),
+      )
+      const results = pushed.flat().map((item) => item.pushed)
+      expect((yield* sessions.active).has(root.id)).toBe(true)
+      expect(results.slice(0, Channel.LIMITS.pushesPerHour)).toEqual(
+        Array.from({ length: Channel.LIMITS.pushesPerHour }, () => [{ sessionID: root.id, wake: true }]),
+      )
+      expect(results.slice(Channel.LIMITS.pushesPerHour).every((item) => item.length === 0)).toBe(true)
+      expect(yield* channels.digest(root.id)).toMatchObject([{ unread: 36, mentions: 36 }])
+    }),
+  )
+
+  it.live("validates names, members and topics", () =>
+    Effect.gen(function* () {
+      const { root, other, channels } = yield* setup
+      expect(yield* rejected(channels.create({ sessionID: root.id, name: "Bad Name!" }))).toContain("Invalid channel name")
+      expect(yield* rejected(channels.create({ sessionID: root.id, name: "#team" }))).toContain("created automatically")
+      expect(yield* rejected(channels.create({ sessionID: root.id, name: "plan", members: [other.id] }))).toContain(
+        "Not in your session tree",
+      )
+      expect(
+        yield* rejected(channels.create({ sessionID: root.id, name: "plan", members: [Session.ID.make("ses_missing")] })),
+      ).toContain("Not in your session tree")
+      expect(yield* rejected(channels.create({ sessionID: root.id, name: "plan", topic: "a\n<post>" }))).toContain("topic")
+      const plan = yield* channels.create({ sessionID: root.id, name: "plan", topic: "the plan" })
+      expect(yield* rejected(channels.setTopic({ sessionID: root.id }, plan.id, "x".repeat(201)))).toContain("topic")
     }),
   )
 })
