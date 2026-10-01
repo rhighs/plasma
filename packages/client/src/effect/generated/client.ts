@@ -277,6 +277,14 @@ import type {
   MailboxListOutput,
   MailboxSendInput,
   MailboxSendOutput,
+  ChannelListInput,
+  ChannelListOutput,
+  ChannelCreateInput,
+  ChannelCreateOutput,
+  ChannelReadInput,
+  ChannelReadOutput,
+  ChannelPostInput,
+  ChannelPostOutput,
   WorkflowDefinitionListInput,
   WorkflowDefinitionListOutput,
   WorkflowListInput,
@@ -1653,6 +1661,48 @@ const adaptGroupMailbox = (raw: RawClient["server.mailbox"]) => ({
   send: EndpointMailboxSend(raw),
 })
 
+const EndpointChannelList = (raw: RawClient["server.channel"]) => (input: ChannelListInput) =>
+  preserveEffect<ChannelListOutput>()(
+    raw["channel.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointChannelCreate = (raw: RawClient["server.channel"]) => (input: ChannelCreateInput) =>
+  preserveEffect<ChannelCreateOutput>()(
+    raw["channel.create"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { name: input["name"], topic: input["topic"], members: input["members"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointChannelRead = (raw: RawClient["server.channel"]) => (input: ChannelReadInput) =>
+  preserveEffect<ChannelReadOutput>()(
+    raw["channel.read"]({
+      params: { sessionID: input["sessionID"], channelID: input["channelID"] },
+      query: { since: input["since"], last: input["last"], thread: input["thread"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointChannelPost = (raw: RawClient["server.channel"]) => (input: ChannelPostInput) =>
+  preserveEffect<ChannelPostOutput>()(
+    raw["channel.post"]({
+      params: { sessionID: input["sessionID"], channelID: input["channelID"] },
+      payload: { text: input["text"], replyTo: input["replyTo"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupChannel = (raw: RawClient["server.channel"]) => ({
+  list: EndpointChannelList(raw),
+  create: EndpointChannelCreate(raw),
+  read: EndpointChannelRead(raw),
+  post: EndpointChannelPost(raw),
+})
+
 const EndpointWorkflowDefinitionList = (raw: RawClient["server.workflow"]) => (input: WorkflowDefinitionListInput) =>
   preserveEffect<WorkflowDefinitionListOutput>()(
     raw["workflow.definition.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
@@ -1765,6 +1815,7 @@ const adaptClient = (raw: RawClient) => ({
   config: adaptGroupConfig(raw["server.config"]),
   task: adaptGroupTask(raw["server.task"]),
   mailbox: adaptGroupMailbox(raw["server.mailbox"]),
+  channel: adaptGroupChannel(raw["server.channel"]),
   workflow: adaptGroupWorkflow(raw["server.workflow"]),
   team: adaptGroupTeam(raw["server.team"]),
 })

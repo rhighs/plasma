@@ -1,3 +1,4 @@
+import { Channel } from "@supercode/core/channel"
 import { LocationServiceMap } from "@supercode/core/location-service-map"
 import { Mailbox } from "@supercode/core/mailbox"
 import { Session } from "@supercode/core/session"
@@ -6,7 +7,11 @@ import { TaskRunner } from "@supercode/core/task/runner"
 import { Team } from "@supercode/core/team"
 import { Workflow } from "@supercode/core/workflow"
 import { ConflictError, InvalidRequestError } from "@supercode/protocol/errors"
-import { TaskNotFoundError, WorkflowRunNotFoundError } from "@supercode/protocol/groups/orchestration"
+import {
+  ChannelNotFoundError,
+  TaskNotFoundError,
+  WorkflowRunNotFoundError,
+} from "@supercode/protocol/groups/orchestration"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Api } from "../api"
@@ -23,6 +28,14 @@ const runErrors = <A, R>(effect: Effect.Effect<A, Workflow.NotFoundError | Workf
     Effect.catchTag("Workflow.NotFoundError", (error) => Effect.fail(missingRun(error))),
     Effect.catchTag("Workflow.StateError", (error) => Effect.fail(new ConflictError({ message: error.message }))),
     Effect.catchTag("Workflow.StartError", (error) => Effect.fail(new InvalidRequestError({ message: error.message }))),
+  )
+
+const channelErrors = <A, R>(effect: Effect.Effect<A, Channel.NotFoundError | Channel.RejectedError, R>) =>
+  effect.pipe(
+    Effect.catchTag("Channel.NotFoundError", (error) =>
+      Effect.fail(new ChannelNotFoundError({ channel: error.channel, message: `Channel not found: ${error.channel}` })),
+    ),
+    Effect.catchTag("Channel.RejectedError", (error) => Effect.fail(new InvalidRequestError({ message: error.message }))),
   )
 
 export const TaskHandler = HttpApiBuilder.group(Api, "server.task", (handlers) =>
@@ -79,6 +92,69 @@ export const MailboxHandler = HttpApiBuilder.group(Api, "server.mailbox", (handl
             ...(ctx.payload.replyTo ? { replyTo: ctx.payload.replyTo } : {}),
           })
           .pipe(Effect.mapError(missingSession)),
+      )
+  }),
+)
+
+export const ChannelHandler = HttpApiBuilder.group(Api, "server.channel", (handlers) =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const channels = yield* Channel.Service
+    const session = (sessionID: Session.ID) => sessions.get(sessionID).pipe(Effect.mapError(missingSession))
+    return handlers
+      .handle("channel.list", (ctx) =>
+        session(ctx.params.sessionID).pipe(
+          Effect.andThen(channels.list({ sessionID: ctx.params.sessionID, user: true })),
+          Effect.map((data) => ({ data })),
+        ),
+      )
+      .handle("channel.create", (ctx) =>
+        session(ctx.params.sessionID).pipe(
+          Effect.andThen(
+            channelErrors(
+              channels.create({
+                sessionID: ctx.params.sessionID,
+                user: true,
+                name: ctx.payload.name,
+                ...(ctx.payload.topic ? { topic: ctx.payload.topic } : {}),
+                ...(ctx.payload.members ? { members: ctx.payload.members } : {}),
+              }),
+            ),
+          ),
+        ),
+      )
+      .handle("channel.read", (ctx) =>
+        session(ctx.params.sessionID).pipe(
+          Effect.andThen(
+            channelErrors(
+              channels.read({
+                sessionID: ctx.params.sessionID,
+                user: true,
+                channelID: ctx.params.channelID,
+                ...(ctx.query.since !== undefined ? { since: ctx.query.since } : {}),
+                ...(ctx.query.last !== undefined ? { last: ctx.query.last } : {}),
+                ...(ctx.query.thread ? { thread: ctx.query.thread } : {}),
+              }),
+            ),
+          ),
+          Effect.map((data) => ({ data })),
+        ),
+      )
+      .handle("channel.post", (ctx) =>
+        session(ctx.params.sessionID).pipe(
+          Effect.andThen(
+            channelErrors(
+              channels.post({
+                sessionID: ctx.params.sessionID,
+                user: true,
+                channelID: ctx.params.channelID,
+                text: ctx.payload.text,
+                ...(ctx.payload.replyTo ? { replyTo: ctx.payload.replyTo } : {}),
+              }),
+            ),
+          ),
+          Effect.map((res) => ({ post: res.post, pushed: res.pushed.length })),
+        ),
       )
   }),
 )

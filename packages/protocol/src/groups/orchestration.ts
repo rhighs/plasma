@@ -1,7 +1,9 @@
+import { Channel } from "@supercode/schema/channel"
 import { Mailbox } from "@supercode/schema/mailbox"
 import { Session } from "@supercode/schema/session"
 import { Task } from "@supercode/schema/task"
 import { Team } from "@supercode/schema/team"
+import { NonNegativeInt, PositiveInt } from "@supercode/schema/schema"
 import { Workflow } from "@supercode/schema/workflow"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
@@ -16,6 +18,12 @@ export class TaskNotFoundError extends Schema.TaggedError<TaskNotFoundError>()(
 export class WorkflowRunNotFoundError extends Schema.TaggedError<WorkflowRunNotFoundError>()(
   "WorkflowRunNotFoundError",
   { runID: Schema.String, message: Schema.String },
+  { httpApiStatus: 404 },
+) {}
+
+export class ChannelNotFoundError extends Schema.TaggedError<ChannelNotFoundError>()(
+  "ChannelNotFoundError",
+  { channel: Schema.String, message: Schema.String },
   { httpApiStatus: 404 },
 ) {}
 
@@ -71,6 +79,55 @@ export const MailboxGroup = HttpApiGroup.make("server.mailbox")
     }).annotateMerge(docs("mailbox.send", "Send message", "Send a durable message to a session from the user.")),
   )
   .annotateMerge(OpenApi.annotations({ title: "mailbox", description: "Durable messages between sessions." }))
+
+const ChannelParams = { sessionID: Session.ID, channelID: Channel.ID }
+const ChannelErrors = [SessionNotFoundError, ChannelNotFoundError, InvalidRequestError]
+
+export const ChannelGroup = HttpApiGroup.make("server.channel")
+  .add(
+    HttpApiEndpoint.get("channel.list", "/api/session/:sessionID/channel", {
+      params: { sessionID: Session.ID },
+      success: Schema.Struct({ data: Schema.Array(Channel.Summary) }),
+      error: SessionNotFoundError,
+    }).annotateMerge(
+      docs("channel.list", "List channels", "Channels in a session's tree, with the user's unread counts."),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("channel.create", "/api/session/:sessionID/channel", {
+      params: { sessionID: Session.ID },
+      payload: Schema.Struct({
+        name: Schema.String,
+        topic: Schema.optional(Schema.String),
+        members: Schema.optional(Schema.Array(Session.ID)),
+      }),
+      success: Channel.Info,
+      error: ChannelErrors,
+    }).annotateMerge(docs("channel.create", "Create channel", "Create a channel in a session's tree as the user.")),
+  )
+  .add(
+    HttpApiEndpoint.get("channel.read", "/api/session/:sessionID/channel/:channelID/post", {
+      params: ChannelParams,
+      query: Schema.Struct({
+        since: Schema.NumberFromString.pipe(Schema.decodeTo(NonNegativeInt), Schema.optional),
+        last: Schema.NumberFromString.pipe(Schema.decodeTo(PositiveInt), Schema.optional),
+        thread: Schema.optional(Channel.PostID),
+      }),
+      success: Schema.Struct({ data: Schema.Array(Channel.Post) }),
+      error: ChannelErrors,
+    }).annotateMerge(
+      docs("channel.read", "Read channel", "Posts after the user's read cursor, or since, last or a thread; advances the cursor."),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("channel.post", "/api/session/:sessionID/channel/:channelID/post", {
+      params: ChannelParams,
+      payload: Schema.Struct({ text: Schema.String, replyTo: Schema.optional(Channel.PostID) }),
+      success: Schema.Struct({ post: Channel.Post, pushed: Schema.Finite }),
+      error: ChannelErrors,
+    }).annotateMerge(docs("channel.post", "Post to channel", "Post to a channel as the user; @name and @channel notify.")),
+  )
+  .annotateMerge(OpenApi.annotations({ title: "channel", description: "Shared post logs inside one session tree." }))
 
 export const WorkflowGroup = HttpApiGroup.make("server.workflow")
   .add(

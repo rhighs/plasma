@@ -1687,7 +1687,7 @@
             }
           }
         },
-        "description": "Create a child session by copying projected history before a message. Omit before to copy the full history.",
+        "description": "Copy projected history before a message, through a snapshot message, or append a side exchange as normal turns. Omit boundaries for full history; through: null copies no parent messages. before and through are mutually exclusive.",
         "summary": "Fork session",
         "requestBody": {
           "content": {
@@ -1696,6 +1696,10 @@
                 "type": "object",
                 "properties": {
                   "before": {
+                    "type": "string",
+                    "pattern": "^msg_"
+                  },
+                  "through": {
                     "anyOf": [
                       {
                         "type": "string",
@@ -1705,6 +1709,25 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "appended": {
+                    "type": "object",
+                    "properties": {
+                      "question": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "string"
+                      },
+                      "agent": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "$ref": "#/components/schemas/Model.Ref"
+                      }
+                    },
+                    "required": ["question", "answer", "agent", "model"],
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false
@@ -13243,6 +13266,455 @@
         }
       }
     },
+    "/api/session/{sessionID}/channel": {
+      "get": {
+        "tags": ["channel"],
+        "operationId": "channel.list",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Channel.Summary"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Channels in a session's tree, with the user's unread counts.",
+        "summary": "List channels"
+      },
+      "post": {
+        "tags": ["channel"],
+        "operationId": "channel.create",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Channel.Info",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel.Info"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | ChannelNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChannelNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Create a channel in a session's tree as the user.",
+        "summary": "Create channel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "topic": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "members": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^(?:sc_|ses)"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/session/{sessionID}/channel/{channelID}/post": {
+      "get": {
+        "tags": ["channel"],
+        "operationId": "channel.read",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          },
+          {
+            "name": "channelID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^chn_"
+            },
+            "required": true
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "last",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "thread",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^chp_"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Channel.Post"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | ChannelNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChannelNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Posts after the user's read cursor, or since, last or a thread; advances the cursor.",
+        "summary": "Read channel"
+      },
+      "post": {
+        "tags": ["channel"],
+        "operationId": "channel.post",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          },
+          {
+            "name": "channelID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^chn_"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "post": {
+                      "$ref": "#/components/schemas/Channel.Post"
+                    },
+                    "pushed": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["post", "pushed"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | ChannelNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChannelNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Post to a channel as the user; @name and @channel notify.",
+        "summary": "Post to channel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "replyTo": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^chp_"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["text"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/session/{sessionID}/workflow/definition": {
       "get": {
         "tags": ["workflow"],
@@ -14064,6 +14536,141 @@
           }
         },
         "required": ["_tag", "agentID", "message"],
+        "additionalProperties": false
+      },
+      "Channel.Info": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^chn_"
+          },
+          "rootID": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          },
+          "name": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string",
+            "enum": ["static", "team", "tree"]
+          },
+          "ruleRef": {
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "number"
+          },
+          "time": {
+            "type": "object",
+            "properties": {
+              "created": {
+                "type": "number"
+              },
+              "archived": {
+                "type": "number"
+              }
+            },
+            "required": ["created"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "rootID", "name", "rule", "createdBy", "seq", "time"],
+        "additionalProperties": false
+      },
+      "Channel.Post": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^chp_"
+          },
+          "channelID": {
+            "type": "string",
+            "pattern": "^chn_"
+          },
+          "seq": {
+            "type": "number"
+          },
+          "from": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "replyTo": {
+            "type": "string",
+            "pattern": "^chp_"
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            }
+          },
+          "taskID": {
+            "type": "string"
+          },
+          "time": {
+            "type": "object",
+            "properties": {
+              "created": {
+                "type": "number"
+              }
+            },
+            "required": ["created"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "channelID", "seq", "from", "text", "mentions", "time"],
+        "additionalProperties": false
+      },
+      "Channel.Summary": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel.Info"
+          },
+          "member": {
+            "type": "boolean"
+          },
+          "notify": {
+            "type": "string",
+            "enum": ["all", "mentions", "none"]
+          },
+          "unread": {
+            "type": "number"
+          },
+          "mentions": {
+            "type": "number"
+          }
+        },
+        "required": ["channel", "member", "notify", "unread", "mentions"],
+        "additionalProperties": false
+      },
+      "ChannelNotFoundErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["ChannelNotFoundError"]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["_tag", "channel", "message"],
         "additionalProperties": false
       },
       "Command.Info": {
@@ -19826,6 +20433,17 @@
             "properties": {
               "type": {
                 "type": "string",
+                "enum": ["empty"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
                 "enum": ["before"]
               },
               "messageID": {
@@ -21303,9 +21921,15 @@
             "properties": {
               "text": {
                 "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "model": {
+                "$ref": "#/components/schemas/Model.Ref"
               }
             },
-            "required": ["text"],
+            "required": ["text", "agent", "model"],
             "additionalProperties": false
           }
         },
@@ -22614,6 +23238,10 @@
     {
       "name": "mailbox",
       "description": "Durable messages between sessions."
+    },
+    {
+      "name": "channel",
+      "description": "Shared post logs inside one session tree."
     },
     {
       "name": "workflow",

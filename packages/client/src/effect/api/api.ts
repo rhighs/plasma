@@ -1835,6 +1835,94 @@ export interface MailboxApi<E = never> {
   readonly send: MailboxSendOperation<E>
 }
 
+export type ChannelListInput = { readonly sessionID: Session.ID }
+export type ChannelListOutput = ReadonlyArray<{
+  readonly channel: {
+    readonly id: string & Brand.Brand<"Channel.ID">
+    readonly rootID: Session.ID
+    readonly name: string
+    readonly topic?: string | undefined
+    readonly rule: "static" | "team" | "tree"
+    readonly ruleRef?: string | undefined
+    readonly createdBy: string
+    readonly seq: number
+    readonly time: { readonly created: number; readonly archived?: number | undefined }
+  }
+  readonly member: boolean
+  readonly notify: "all" | "mentions" | "none"
+  readonly unread: number
+  readonly mentions: number
+}>
+export type ChannelListOperation<E = never> = (input: ChannelListInput) => Effect.Effect<ChannelListOutput, E>
+
+export type ChannelCreateInput = {
+  readonly sessionID: Session.ID
+  readonly name: string
+  readonly topic?: string | undefined
+  readonly members?: ReadonlyArray<Session.ID> | undefined
+}
+export type ChannelCreateOutput = {
+  readonly id: string & Brand.Brand<"Channel.ID">
+  readonly rootID: Session.ID
+  readonly name: string
+  readonly topic?: string | undefined
+  readonly rule: "static" | "team" | "tree"
+  readonly ruleRef?: string | undefined
+  readonly createdBy: string
+  readonly seq: number
+  readonly time: { readonly created: number; readonly archived?: number | undefined }
+}
+export type ChannelCreateOperation<E = never> = (input: ChannelCreateInput) => Effect.Effect<ChannelCreateOutput, E>
+
+export type ChannelReadInput = {
+  readonly sessionID: Session.ID
+  readonly channelID: string & Brand.Brand<"Channel.ID">
+  readonly since?: number | undefined
+  readonly last?: number | undefined
+  readonly thread?: (string & Brand.Brand<"Channel.PostID">) | undefined
+}
+export type ChannelReadOutput = ReadonlyArray<{
+  readonly id: string & Brand.Brand<"Channel.PostID">
+  readonly channelID: string & Brand.Brand<"Channel.ID">
+  readonly seq: number
+  readonly from: string
+  readonly text: string
+  readonly replyTo?: (string & Brand.Brand<"Channel.PostID">) | undefined
+  readonly mentions: ReadonlyArray<Session.ID>
+  readonly taskID?: string | undefined
+  readonly time: { readonly created: number }
+}>
+export type ChannelReadOperation<E = never> = (input: ChannelReadInput) => Effect.Effect<ChannelReadOutput, E>
+
+export type ChannelPostInput = {
+  readonly sessionID: Session.ID
+  readonly channelID: string & Brand.Brand<"Channel.ID">
+  readonly text: string
+  readonly replyTo?: (string & Brand.Brand<"Channel.PostID">) | undefined
+}
+export type ChannelPostOutput = {
+  readonly post: {
+    readonly id: string & Brand.Brand<"Channel.PostID">
+    readonly channelID: string & Brand.Brand<"Channel.ID">
+    readonly seq: number
+    readonly from: string
+    readonly text: string
+    readonly replyTo?: (string & Brand.Brand<"Channel.PostID">) | undefined
+    readonly mentions: ReadonlyArray<Session.ID>
+    readonly taskID?: string | undefined
+    readonly time: { readonly created: number }
+  }
+  readonly pushed: number
+}
+export type ChannelPostOperation<E = never> = (input: ChannelPostInput) => Effect.Effect<ChannelPostOutput, E>
+
+export interface ChannelApi<E = never> {
+  readonly list: ChannelListOperation<E>
+  readonly create: ChannelCreateOperation<E>
+  readonly read: ChannelReadOperation<E>
+  readonly post: ChannelPostOperation<E>
+}
+
 export type WorkflowDefinitionListInput = { readonly sessionID: Session.ID }
 export type WorkflowDefinitionListOutput = ReadonlyArray<{
   readonly name: string
@@ -2060,6 +2148,7 @@ export interface AppApi<E = never> {
   readonly config: ConfigApi<E>
   readonly task: TaskApi<E>
   readonly mailbox: MailboxApi<E>
+  readonly channel: ChannelApi<E>
   readonly workflow: WorkflowApi<E>
   readonly team: TeamApi<E>
 }

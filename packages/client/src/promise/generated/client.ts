@@ -274,6 +274,14 @@ import type {
   MailboxListOutput,
   MailboxSendInput,
   MailboxSendOutput,
+  ChannelListInput,
+  ChannelListOutput,
+  ChannelCreateInput,
+  ChannelCreateOutput,
+  ChannelReadInput,
+  ChannelReadOutput,
+  ChannelPostInput,
+  ChannelPostOutput,
   WorkflowDefinitionListInput,
   WorkflowDefinitionListOutput,
   WorkflowListInput,
@@ -2338,6 +2346,55 @@ export function make(options: ClientOptions) {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/mailbox`,
             body: { text: input["text"], kind: input["kind"], replyTo: input["replyTo"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    channel: {
+      list: (input: ChannelListInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: ChannelListOutput }>(
+          {
+            method: "GET",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/channel`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      create: (input: ChannelCreateInput, requestOptions?: RequestOptions) =>
+        request<ChannelCreateOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/channel`,
+            body: { name: input["name"], topic: input["topic"], members: input["members"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      read: (input: ChannelReadInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: ChannelReadOutput }>(
+          {
+            method: "GET",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/channel/${encodeURIComponent(input.channelID)}/post`,
+            query: { since: input["since"], last: input["last"], thread: input["thread"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      post: (input: ChannelPostInput, requestOptions?: RequestOptions) =>
+        request<ChannelPostOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/channel/${encodeURIComponent(input.channelID)}/post`,
+            body: { text: input["text"], replyTo: input["replyTo"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

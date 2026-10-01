@@ -33,7 +33,7 @@ import { WorktreeGroup } from "./groups/worktree.js"
 import { VcsGroup } from "./groups/vcs.js"
 import { MigrationGroup } from "./groups/migration.js"
 import { ConfigGroup } from "./groups/config.js"
-import { MailboxGroup, TaskGroup, TeamGroup, WorkflowGroup } from "./groups/orchestration.js"
+import { ChannelGroup, MailboxGroup, TaskGroup, TeamGroup, WorkflowGroup } from "./groups/orchestration.js"
 
 type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
   | HttpApiGroup.AddMiddleware<typeof AgentGroup, LocationId>
@@ -96,6 +96,7 @@ type ApiGroups<
   | typeof CredentialGroup
   | typeof TaskGroup
   | typeof MailboxGroup
+  | typeof ChannelGroup
   | typeof WorkflowGroup
   | typeof TeamGroup
   | LocationGroups<LocationId>
@@ -190,6 +191,7 @@ const makeApiFromGroup = <
     .add(ConfigGroup.middleware(locationMiddleware))
     .add(TaskGroup)
     .add(MailboxGroup)
+    .add(ChannelGroup)
     .add(WorkflowGroup)
     .add(TeamGroup)
     .annotateMerge(

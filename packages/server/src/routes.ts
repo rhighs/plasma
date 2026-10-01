@@ -20,6 +20,7 @@ import { Instance } from "@supercode/core/instance/service"
 import { SessionTransfer } from "@supercode/core/session/transfer"
 import { ShellSelect } from "@supercode/core/shell/select"
 import { Job } from "@supercode/core/job"
+import { Channel } from "@supercode/core/channel"
 import { Mailbox } from "@supercode/core/mailbox"
 import { Task } from "@supercode/core/task"
 import { Team } from "@supercode/core/team"
@@ -78,6 +79,7 @@ const applicationServiceNodes = [
   Workspace.node,
   Task.node,
   Mailbox.node,
+  Channel.node,
   Team.node,
   Workflow.node,
 ] as const

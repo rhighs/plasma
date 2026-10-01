@@ -30,7 +30,7 @@ import { VcsHandler } from "./handlers/vcs"
 import { EventFeed } from "./event-feed"
 import { MigrationHandler } from "./handlers/migration"
 import { ConfigHandler } from "./handlers/config"
-import { MailboxHandler, TaskHandler, TeamHandler, WorkflowHandler } from "./handlers/orchestration"
+import { ChannelHandler, MailboxHandler, TaskHandler, TeamHandler, WorkflowHandler } from "./handlers/orchestration"
 
 export const handlers = Layer.mergeAll(
   ServerHandler,
@@ -65,6 +65,7 @@ export const handlers = Layer.mergeAll(
   ConfigHandler,
   TaskHandler,
   MailboxHandler,
+  ChannelHandler,
   WorkflowHandler,
   TeamHandler,
 )

@@ -392,6 +392,30 @@ export type MailboxInfo = {
   time: { created: number; read?: number }
 }
 
+export type ChannelInfo = {
+  id: string
+  rootID: string
+  name: string
+  topic?: string
+  rule: "static" | "team" | "tree"
+  ruleRef?: string
+  createdBy: string
+  seq: number
+  time: { created: number; archived?: number }
+}
+
+export type ChannelPost = {
+  id: string
+  channelID: string
+  seq: number
+  from: string
+  text: string
+  replyTo?: string
+  mentions: Array<string>
+  taskID?: string
+  time: { created: number }
+}
+
 export type WorkflowRun = {
   id: string
   sessionID: string
@@ -1253,6 +1277,15 @@ export type MailboxRead = {
   data: { id: string; to: string; read: number }
 }
 
+export type ChannelRead = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "channel.read"
+  location?: LocationRef
+  data: { channelID: string; sessionID: string; cursor: number }
+}
+
 export type SessionIdle = {
   id: string
   created: number
@@ -1844,6 +1877,41 @@ export type MailboxSent = {
   type: "mailbox.sent"
   location?: LocationRef
   data: { message: MailboxInfo }
+}
+
+export type ChannelCreated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "channel.created"
+  location?: LocationRef
+  data: { channel: ChannelInfo }
+}
+
+export type ChannelUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "channel.updated"
+  location?: LocationRef
+  data: { channel: ChannelInfo }
+}
+
+export type ChannelSummary = {
+  channel: ChannelInfo
+  member: boolean
+  notify: "all" | "mentions" | "none"
+  unread: number
+  mentions: number
+}
+
+export type ChannelPosted = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "channel.posted"
+  location?: LocationRef
+  data: { channel: ChannelInfo; post: ChannelPost }
 }
 
 export type WorkflowRunUpdated = {
@@ -2765,6 +2833,10 @@ export type V2Event =
   | TaskUpdated
   | MailboxSent
   | MailboxRead
+  | ChannelCreated
+  | ChannelUpdated
+  | ChannelPosted
+  | ChannelRead
   | WorkflowRunUpdated
   | WorkflowStepUpdated
   | TeamUpdated
@@ -3038,6 +3110,14 @@ export type TaskNotFoundError = {
 }
 export const isTaskNotFoundError = (value: unknown): value is TaskNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "TaskNotFoundError"
+
+export type ChannelNotFoundError = {
+  readonly _tag: "ChannelNotFoundError"
+  readonly channel: string
+  readonly message: string
+}
+export const isChannelNotFoundError = (value: unknown): value is ChannelNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ChannelNotFoundError"
 
 export type WorkflowRunNotFoundError = {
   readonly _tag: "WorkflowRunNotFoundError"
@@ -8985,6 +9065,62 @@ export type MailboxSendInput = {
 }
 
 export type MailboxSendOutput = MailboxInfo1
+
+export type ChannelListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type ChannelListOutput = { data: Array<ChannelSummary> }["data"]
+
+export type ChannelCreateInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly name: {
+    readonly name: string
+    readonly topic?: string | undefined
+    readonly members?: ReadonlyArray<string> | undefined
+  }["name"]
+  readonly topic?: {
+    readonly name: string
+    readonly topic?: string | undefined
+    readonly members?: ReadonlyArray<string> | undefined
+  }["topic"]
+  readonly members?: {
+    readonly name: string
+    readonly topic?: string | undefined
+    readonly members?: ReadonlyArray<string> | undefined
+  }["members"]
+}
+
+export type ChannelCreateOutput = ChannelInfo
+
+export type ChannelReadInput = {
+  readonly sessionID: { readonly sessionID: string; readonly channelID: string }["sessionID"]
+  readonly channelID: { readonly sessionID: string; readonly channelID: string }["channelID"]
+  readonly since?: {
+    readonly since?: number | undefined
+    readonly last?: number | undefined
+    readonly thread?: string | undefined
+  }["since"]
+  readonly last?: {
+    readonly since?: number | undefined
+    readonly last?: number | undefined
+    readonly thread?: string | undefined
+  }["last"]
+  readonly thread?: {
+    readonly since?: number | undefined
+    readonly last?: number | undefined
+    readonly thread?: string | undefined
+  }["thread"]
+}
+
+export type ChannelReadOutput = { data: Array<ChannelPost> }["data"]
+
+export type ChannelPostInput = {
+  readonly sessionID: { readonly sessionID: string; readonly channelID: string }["sessionID"]
+  readonly channelID: { readonly sessionID: string; readonly channelID: string }["channelID"]
+  readonly text: { readonly text: string; readonly replyTo?: string | undefined }["text"]
+  readonly replyTo?: { readonly text: string; readonly replyTo?: string | undefined }["replyTo"]
+}
+
+export type ChannelPostOutput = { post: ChannelPost; pushed: number }
 
 export type WorkflowDefinitionListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
