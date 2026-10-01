@@ -122,6 +122,8 @@ export const Plugin = {
       if (!Schema.is(SessionSchema.ID)(to))
         return yield* new ToolFailure({ message: `Unknown recipient "${to}". Use a sessionID, a teammate name, "lead" or "parent".` })
       yield* sessions.get(to).pipe(Effect.mapError(() => new ToolFailure({ message: `Session not found: ${to}` })))
+      if ((yield* root(to)).id !== (yield* root(sessionID)).id)
+        return yield* new ToolFailure({ message: `Session ${to} is outside your session tree` })
       return to
     })
 

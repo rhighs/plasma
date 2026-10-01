@@ -76,13 +76,17 @@ export function fromRow(row: Row): Info {
 
 export function envelope(input: Pick<Info, "id" | "from" | "kind" | "text" | "replyTo">) {
   const attrs = [
-    `id="${input.id}"`,
-    `from="${input.from}"`,
-    `kind="${input.kind}"`,
-    ...(input.replyTo ? [`reply_to="${input.replyTo}"`] : []),
+    `id="${escape(input.id)}"`,
+    `from="${escape(input.from)}"`,
+    `kind="${escape(input.kind)}"`,
+    ...(input.replyTo ? [`reply_to="${escape(input.replyTo)}"`] : []),
   ].join(" ")
-  return `<message ${attrs}>\n${input.text}\n</message>`
+  return `<message ${attrs}>\n${escape(input.text)}\n</message>`
 }
+
+// Message text is untrusted: escaping keeps it from closing the envelope or forging attributes.
+const escape = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 
 const layer = Layer.effect(
   Service,
