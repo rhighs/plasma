@@ -64,6 +64,7 @@ async function setupApp(dir: string, onPrompt: (body: unknown) => void) {
   return {
     setup,
     suggest,
+    sessionID: session.id,
     async [Symbol.asyncDispose]() {
       await setup[Symbol.asyncDispose]()
     },
@@ -112,4 +113,22 @@ test("typing dismisses the suggestion", async () => {
 
   await setup.mockInput.typeText("x")
   await setup.waitForFrame((f) => !f.includes(suggestion), { maxPasses: 200 })
+})
+
+test("marks the suggestion with an arrow instead of the placeholder", async () => {
+  await using state = await tmpdir()
+  await using fixture = await setupApp(state.path, () => {})
+  const { setup, suggest } = fixture
+  await setup.ready
+  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
+
+  suggest()
+  const ghost = await setup.waitForFrame((f) => f.includes(`→ ${suggestion}`), { maxPasses: 200 })
+  expect(ghost).toContain(`→ ${suggestion}`)
+  expect(ghost).not.toContain("ask anything, supercode will plan and act")
+
+  const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+  const marker = spans.find((item) => item.text.includes("→"))
+  const text = spans.find((item) => item.text.includes(suggestion))
+  expect(marker?.fg.toInts()).not.toEqual(text?.fg.toInts())
 })

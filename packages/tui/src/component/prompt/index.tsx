@@ -356,6 +356,10 @@ export function Prompt(props: PromptProps) {
     if (status() === "running") return
     setSuggestion(evt.data.suggestion)
   })
+  // The suggestion stays on screen while a turn runs, dimmed, so it reads as the next prompt.
+  const showSuggestion = createMemo(
+    () => !!suggestion() && store.mode === "normal" && store.prompt.text === "" && props.visible !== false,
+  )
 
   const knownSlash = createMemo(() =>
     slashNames(keymapCommands(), data.location.command.list(currentLocation.ref) ?? []),
@@ -507,7 +511,7 @@ export function Prompt(props: PromptProps) {
         name: "prompt.suggestion.accept",
         category: "Prompt",
         palette: undefined,
-        enabled: () => !!suggestion() && store.mode === "normal" && status() !== "running" && !auto()?.visible,
+        enabled: () => !!suggestion() && store.mode === "normal" && !auto()?.visible,
         run: (_input: string | undefined, event?: KeyEvent) => {
           const text = suggestion()
           if (!text) return
@@ -1680,8 +1684,8 @@ export function Prompt(props: PromptProps) {
         if (!shell().length) return undefined
         return `Run a command… "${shell()[store.placeholder % shell().length]}"`
       }
-      const suggested = suggestion()
-      if (suggested && store.prompt.text === "" && status() !== "running") return suggested
+      // A suggestion renders as its own marked line instead of the placeholder.
+      if (showSuggestion()) return undefined
       if (!list().length) return undefined
       return list()[store.placeholder % list().length]
     })()
@@ -1983,6 +1987,21 @@ export function Prompt(props: PromptProps) {
               cursorColor={disabled() ? theme.text.formfield.disabled : theme.text.base}
               syntaxStyle={syntax()}
             />
+            <Show when={showSuggestion()}>
+              <text
+                position="absolute"
+                left={0}
+                top={0}
+                wrapMode="none"
+                truncate
+                flexShrink={0}
+                fg={running() ? theme.decrease(theme.text.muted) : theme.text.muted}
+                onMouseUp={() => keymap.dispatch("prompt.suggestion.accept")}
+              >
+                <span style={{ fg: running() ? theme.decrease(theme.text.activity) : theme.text.activity }}>→ </span>
+                {suggestion()}
+              </text>
+            </Show>
             <Show when={agentLabel() || hasRightContent()}>
               <box flexDirection="row" flexShrink={0} gap={1} justifyContent="space-between">
                 <text fg={borderHighlight()} wrapMode="none" truncate flexShrink={1}>

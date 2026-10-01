@@ -104,8 +104,9 @@ for (const width of [80, 120]) {
     // The commands line sits under the status bar and drops hints that do not fit.
     const hints = lines[idx + 1]!
     expect(hints).toContain("ctrl+p commands")
-    expect(hints).toContain("/mcps mcp servers")
-    expect(hints).toContain("ctrl+x m models")
+    expect(hints).toContain("ctrl+x o agents")
+    expect(hints).toContain("ctrl+x shift+m mcp servers")
+    expect(hints.includes("ctrl+x m models")).toBe(width >= 120)
     expect(hints.includes("f1 help")).toBe(width >= 120)
     expect(hints.trimEnd().length).toBeLessThanOrEqual(width)
     expect(frame).not.toContain("┃")
