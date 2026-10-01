@@ -2,13 +2,25 @@
 import type { ChannelPost, ChannelSummary, MailboxInfo } from "@supercode/client"
 import type { Context } from "@supercode/plugin/tui/context"
 import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
+import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
-import { clock, display, fromMessage, fromPost, hue, pairKey, pairs, segments, thread } from "../../util/conversation"
+import {
+  clock,
+  display,
+  excerpt,
+  fromMessage,
+  fromPost,
+  hue,
+  pairKey,
+  pairs,
+  segments,
+  thread,
+  type Line,
+} from "../../util/conversation"
 
 export const CONVERSATIONS_ROUTE = "conversations"
 const HISTORY = 50
 const RELOAD_MS = 100
-const LIST_WIDTH = 30
 
 type Item =
   | { kind: "channel"; key: string; summary: ChannelSummary }
@@ -29,6 +41,9 @@ export function ConversationsPage(props: {
   const [posts, setPosts] = createSignal<ChannelPost[]>([])
   const [selectedKey, setSelectedKey] = createSignal(props.channelID ? `channel:${props.channelID}` : "")
   const [focus, setFocus] = createSignal<Focus>("list")
+  const [unseen, setUnseen] = createSignal(0)
+  const dimensions = useTerminalDimensions()
+  const listWidth = createMemo(() => Math.max(18, Math.min(30, Math.floor(dimensions().width / 4))))
   let input: InputRenderable | undefined
   let scroll: ScrollBoxRenderable | undefined
 
@@ -56,12 +71,49 @@ export function ConversationsPage(props: {
   const title = (item: Item) =>
     item.kind === "channel" ? `#${item.summary.channel.name}` : `${name(item.a)} ↔ ${name(item.b)}`
 
+  // Reloads rebuild every entry; reusing unchanged lines keeps rendered rows, and so the scroll position, intact.
+  const known = new Map<string, Line>()
   const lines = createMemo(() => {
     const item = selected()
     if (!item) return []
-    if (item.kind === "channel") return thread(posts().map(fromPost))
-    return thread(mail().data.filter((message) => pairKey(message.from, message.to) === item.key.slice("direct:".length)).map(fromMessage))
+    const fresh =
+      item.kind === "channel"
+        ? thread(posts().map(fromPost))
+        : thread(
+            mail()
+              .data.filter((message) => pairKey(message.from, message.to) === item.key.slice("direct:".length))
+              .map(fromMessage),
+          )
+    return fresh.map((line) => {
+      const prev = known.get(line.id)
+      if (prev && prev.text === line.text && prev.reply === line.reply && prev.parent?.id === line.parent?.id) return prev
+      known.set(line.id, line)
+      return line
+    })
   })
+  const atBottom = () => !scroll || scroll.scrollTop + scroll.viewport.height >= scroll.scrollHeight - 1
+  const latest = () => {
+    if (scroll) scroll.stickyScroll = true
+    scroll?.scrollTo(Infinity)
+    setUnseen(0)
+  }
+  // Keyboard scrolling does not count as a manual scroll for the scrollbox, so stickiness is managed here.
+  const scrollBy = (step: number) => {
+    if (!scroll) return
+    scroll.scrollBy(step)
+    scroll.stickyScroll = atBottom()
+    if (scroll.stickyScroll) setUnseen(0)
+  }
+  createEffect(
+    on(
+      () => lines().length,
+      (count, prev) => {
+        if (prev === undefined || count <= prev) return
+        if (atBottom()) return setUnseen(0)
+        setUnseen((value) => value + count - prev)
+      },
+    ),
+  )
 
   const fail = (err: unknown) => context.ui.toast.show({ message: errorText(err), variant: "error" })
 
@@ -113,13 +165,15 @@ export function ConversationsPage(props: {
     disposers.forEach((dispose) => dispose())
   })
 
+  const selectedID = createMemo(() => selected()?.key)
   createEffect(
     on(
-      () => selected()?.key,
+      selectedID,
       () => {
+        known.clear()
         setPosts([])
         loadPosts()
-        scroll?.scrollTo(Infinity)
+        latest()
       },
       { defer: true },
     ),
@@ -154,25 +208,28 @@ export function ConversationsPage(props: {
     enabled: () => focus() !== "input",
     commands: [
       {
-        bind: "up",
+        bind: "up,k",
         title: "Previous",
         group: "Conversations",
-        run: () => (focus() === "list" ? move(-1) : scroll?.scrollBy(-1)),
+        run: () => (focus() === "list" ? move(-1) : scrollBy(-1)),
       },
       {
-        bind: "down",
+        bind: "down,j",
         title: "Next",
         group: "Conversations",
-        run: () => (focus() === "list" ? move(1) : scroll?.scrollBy(1)),
+        run: () => (focus() === "list" ? move(1) : scrollBy(1)),
       },
-      { bind: "pageup", title: "Page up", group: "Conversations", run: () => scroll?.scrollBy(-page()) },
-      { bind: "pagedown", title: "Page down", group: "Conversations", run: () => scroll?.scrollBy(page()) },
+      { bind: "pageup", title: "Page up", group: "Conversations", run: () => scrollBy(-page()) },
+      { bind: "pagedown", title: "Page down", group: "Conversations", run: () => scrollBy(page()) },
+      { bind: "end", title: "Jump to latest", group: "Conversations", run: latest },
       {
         bind: "tab",
         title: "Switch pane",
         group: "Conversations",
         run: () => setFocus(focus() === "list" ? "transcript" : "list"),
       },
+      { bind: "left,h", title: "Focus list", group: "Conversations", run: () => setFocus("list") },
+      { bind: "right,l", title: "Focus transcript", group: "Conversations", run: () => setFocus("transcript") },
       { bind: "return", title: "Post to channel", group: "Conversations", run: compose },
       {
         bind: "escape",
@@ -190,7 +247,9 @@ export function ConversationsPage(props: {
   const hint = createMemo(() => {
     if (focus() === "input") return "enter send · esc stop typing"
     const post = selected()?.kind === "channel" ? " · enter post" : ""
-    return focus() === "list" ? `↑/↓ select · tab transcript${post} · esc back` : `↑/↓ scroll · tab list${post} · esc list`
+    return focus() === "list"
+      ? `↑/↓ select · tab transcript${post} · esc back`
+      : `↑/↓ scroll · end latest · tab list${post} · esc list`
   })
 
   return (
@@ -204,9 +263,9 @@ export function ConversationsPage(props: {
         </text>
       </box>
       <box flexDirection="row" flexGrow={1} gap={2} minHeight={0}>
-        <box width={LIST_WIDTH} flexShrink={0} gap={1}>
+        <box width={listWidth()} flexShrink={0} gap={1}>
           <Section title="Channels" context={context} focused={focus() === "list"}>
-            <Show when={channels().length > 0} fallback={<text fg={theme.text.muted}>none yet</text>}>
+            <Show when={channels().length > 0} fallback={<text fg={theme.text.muted}>  none yet</text>}>
               <For each={items().filter((item) => item.kind === "channel")}>
                 {(item) => (
                   <Row
@@ -227,7 +286,7 @@ export function ConversationsPage(props: {
           <Section title="Direct" context={context} focused={focus() === "list"}>
             <Show
               when={items().some((item) => item.kind === "direct")}
-              fallback={<text fg={theme.text.muted}>no messages yet</text>}
+              fallback={<text fg={theme.text.muted}>  none yet</text>}
             >
               <For each={items().filter((item) => item.kind === "direct")}>
                 {(item) => (
@@ -246,15 +305,23 @@ export function ConversationsPage(props: {
         <box flexGrow={1} minWidth={0} gap={1}>
           <Show when={selected()} fallback={<text fg={theme.text.muted}>No conversations in this session yet.</text>}>
             {(item) => (
-              <text fg={theme.text.base} wrapMode="none" truncate>
-                <b>{title(item())}</b>
+              <box minWidth={0} flexShrink={0}>
+                <box flexDirection="row" gap={2} minWidth={0}>
+                  <text fg={theme.text.base} wrapMode="none" truncate flexGrow={1} minWidth={0}>
+                    <b>{title(item())}</b>
+                  </text>
+                  <Show when={item().kind === "direct"}>
+                    <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+                      read only
+                    </text>
+                  </Show>
+                </box>
                 <Show when={topic()}>
-                  <span style={{ fg: theme.text.muted }}> · {topic()}</span>
+                  <text fg={theme.text.muted} wrapMode="none" truncate minWidth={0}>
+                    {topic()}
+                  </text>
                 </Show>
-                <Show when={item().kind === "direct"}>
-                  <span style={{ fg: theme.text.muted }}> · read only</span>
-                </Show>
-              </text>
+              </box>
             )}
           </Show>
           <scrollbox
@@ -267,47 +334,69 @@ export function ConversationsPage(props: {
             stickyStart="bottom"
             scrollbarOptions={{ visible: false }}
           >
+            <Show when={selected()?.kind === "channel" && posts().length >= HISTORY}>
+              <text fg={theme.text.muted}>Showing the latest {HISTORY} posts.</text>
+            </Show>
             <Show when={lines().length > 0} fallback={<text fg={theme.text.muted}>Nothing said here yet.</text>}>
               <For each={lines()}>
                 {(line) => (
-                  <box flexDirection="row" paddingLeft={line.depth * 2} minWidth={0}>
-                    <text fg={theme.text.base} wrapMode="word" flexGrow={1} minWidth={0}>
-                      <span style={{ fg: theme.text.muted }}>
-                        {line.depth > 0 ? "↳ " : ""}
+                  <box paddingLeft={line.reply ? 2 : 0} minWidth={0}>
+                    <Show when={line.parent}>
+                      {(parent) => (
+                        <text fg={theme.text.muted} wrapMode="none" truncate minWidth={0}>
+                          ┆ {name(parent().from)}: {excerpt(parent().text, 120)}
+                        </text>
+                      )}
+                    </Show>
+                    <box flexDirection="row" minWidth={0}>
+                      <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
+                        {line.reply ? "↳ " : ""}
                         {clock(line.time)}{" "}
-                      </span>
-                      <span style={{ fg: color(name(line.from)) }}>{name(line.from)}</span>
-                      <Show when={line.tag}>{(tag) => <span style={{ fg: theme.text.muted }}> [{tag()}]</span>}</Show>
-                      <span style={{ fg: theme.text.muted }}>: </span>
-                      <For each={segments(line.text, mail().names)}>
-                        {(part) =>
-                          part.mention ? (
-                            <span style={{ fg: color(part.mention) }}>
-                              <b>{part.text}</b>
-                            </span>
-                          ) : (
-                            part.text
-                          )
-                        }
-                      </For>
-                    </text>
+                        <span style={{ fg: color(name(line.from)) }}>{name(line.from)}</span>
+                        {line.tag ? ` [${line.tag}]` : ""}:{" "}
+                      </text>
+                      <text fg={theme.text.base} wrapMode="word" flexGrow={1} minWidth={0}>
+                        <For each={segments(line.text, mail().names)}>
+                          {(part) =>
+                            part.mention ? (
+                              <span style={{ fg: color(part.mention) }}>
+                                <b>{part.text}</b>
+                              </span>
+                            ) : (
+                              part.text
+                            )
+                          }
+                        </For>
+                      </text>
+                    </box>
                   </box>
                 )}
               </For>
             </Show>
           </scrollbox>
+          <Show when={unseen() > 0}>
+            <text fg={theme.text.base} wrapMode="none" truncate flexShrink={0}>
+              ↓ {unseen()} new below · end jumps to latest
+            </text>
+          </Show>
           <Show when={selected()?.kind === "channel" && focus() === "input"}>
-            <input
-              ref={(value: InputRenderable) => {
-                input = value
-              }}
-              onSubmit={() => submit(input?.value ?? "")}
-              placeholder="Post as you (@name wakes an agent)"
-              placeholderColor={theme.text.muted}
-              textColor={theme.text.formfield.base}
-              focusedTextColor={theme.text.formfield.base}
-              cursorColor={theme.text.formfield.base}
-            />
+            <box flexDirection="row" gap={1} minWidth={0} flexShrink={0}>
+              <text fg={theme.text.formfield.selected} flexShrink={0}>
+                you ›
+              </text>
+              <input
+                ref={(value: InputRenderable) => {
+                  input = value
+                }}
+                flexGrow={1}
+                onSubmit={() => submit(input?.value ?? "")}
+                placeholder="Post to the channel (@name wakes an agent)"
+                placeholderColor={theme.text.muted}
+                textColor={theme.text.formfield.base}
+                focusedTextColor={theme.text.formfield.base}
+                cursorColor={theme.text.formfield.base}
+              />
+            </box>
           </Show>
         </box>
       </box>

@@ -9,13 +9,11 @@ export type Entry = {
   tag?: string
 }
 
-export type Line = Entry & { depth: number }
+export type Line = Entry & { reply: boolean; parent?: Entry }
 
 export type Pair = { key: string; a: string; b: string; count: number; last: number }
 
 export type Segment = { text: string; mention?: string }
-
-const MAX_DEPTH = 3
 
 export function display(id: string, names: Readonly<Record<string, string>>) {
   if (id === "user") return "you"
@@ -55,24 +53,32 @@ export const fromMessage = (message: MailboxInfo): Entry => ({
   ...(message.kind === "request" || message.kind === "result" ? { tag: message.kind } : {}),
 })
 
-/** Entries in time order with each reply placed under its parent, indented one step per level. */
+/**
+ * Entries in time order, so new activity always lands at the bottom. A reply quotes its parent unless
+ * the parent is the line directly above it.
+ */
 export function thread(entries: readonly Entry[]): Line[] {
-  const ids = new Set(entries.map((item) => item.id))
-  const sorted = entries.toSorted((a, b) => a.time - b.time)
-  const children = Map.groupBy(
-    sorted.filter((item) => item.replyTo && ids.has(item.replyTo)),
-    (item) => item.replyTo ?? "",
-  )
-  const walk = (item: Entry, depth: number): Line[] => [
-    { ...item, depth: Math.min(depth, MAX_DEPTH) },
-    ...(children.get(item.id) ?? []).flatMap((child) => walk(child, depth + 1)),
-  ]
-  return sorted.filter((item) => !item.replyTo || !ids.has(item.replyTo)).flatMap((item) => walk(item, 0))
+  const byID = new Map(entries.map((item) => [item.id, item]))
+  return entries
+    .toSorted((a, b) => a.time - b.time)
+    .map((item, idx, sorted) => {
+      const parent = item.replyTo ? byID.get(item.replyTo) : undefined
+      if (!parent) return { ...item, reply: false }
+      return sorted[idx - 1]?.id === parent.id ? { ...item, reply: true } : { ...item, reply: true, parent }
+    })
 }
 
-export function clock(ms: number) {
+export function clock(ms: number, now = Date.now()) {
   const date = new Date(ms)
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  if (date.toDateString() === new Date(now).toDateString()) return time
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
+}
+
+export function excerpt(text: string, size: number) {
+  const flat = text.replace(/\s+/g, " ").trim()
+  return flat.length > size ? `${flat.slice(0, size - 1)}…` : flat
 }
 
 /** Splits text around `@name` mentions that resolve to a known session, name or broadcast word. */
