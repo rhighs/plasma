@@ -86,7 +86,6 @@ export type PromptProps = {
   right?: JSX.Element
   showPlaceholder?: boolean
   placeholders?: {
-    normal?: string[]
     shell?: string[]
   }
 }
@@ -104,12 +103,6 @@ export type PromptRef = {
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
-const PROMPT_PLACEHOLDERS = [
-  "/workflow ultra add retry to the fetcher",
-  "/goal set all tests pass",
-  "@ to reference a file",
-  "ask anything, supercode will plan and act",
-]
 const revealedPromptMetadata = new WeakSet<object>()
 
 function randomIndex(count: number) {
@@ -193,7 +186,6 @@ export function Prompt(props: PromptProps) {
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const animationsEnabled = createMemo(() => config.animations ?? true)
-  const list = createMemo(() => props.placeholders?.normal ?? PROMPT_PLACEHOLDERS)
   const shell = createMemo(() => props.placeholders?.shell ?? [])
   const fileContextEnabled = createMemo(() => config.prompt?.editor ?? true)
   const [dismissedEditorSelectionKey, setDismissedEditorSelectionKey] = createSignal<string>()
@@ -340,7 +332,7 @@ export function Prompt(props: PromptProps) {
     interrupt: number
     placeholder: number
   }>({
-    placeholder: randomIndex(list().length),
+    placeholder: 0,
     prompt: emptyPrompt(),
     mode: "normal",
     extmarkToPart: new Map(),
@@ -417,7 +409,6 @@ export function Prompt(props: PromptProps) {
     on(
       () => props.sessionID,
       () => {
-        setStore("placeholder", randomIndex(list().length))
         setSuggestion(undefined)
       },
       { defer: true },
@@ -1679,17 +1670,10 @@ export function Prompt(props: PromptProps) {
 
   const placeholderText = createMemo(() => {
     if (props.showPlaceholder === false) return undefined
-    const value = (() => {
-      if (store.mode === "shell") {
-        if (!shell().length) return undefined
-        return `Run a command… "${shell()[store.placeholder % shell().length]}"`
-      }
-      // A suggestion renders as its own marked line instead of the placeholder.
-      if (showSuggestion()) return undefined
-      if (!list().length) return undefined
-      return list()[store.placeholder % list().length]
-    })()
-    if (!value) return undefined
+    // Normal prompts stay blank until a suggestion arrives; only the shell mode recalls a recent command.
+    if (store.mode !== "shell") return undefined
+    if (!shell().length) return undefined
+    const value = `Run a command… "${shell()[store.placeholder % shell().length]}"`
     const width = dimensions().width < 44 ? dimensions().width - 5 : Math.min(75, dimensions().width - 4) - 5
     return Locale.takeWidth(value, Math.max(1, width)).trimEnd()
   })

@@ -99,7 +99,8 @@ for (const width of [80, 120]) {
     const lines = frame.split("\n")
     const idx = lines.indexOf(line)
     expect(lines[idx - 1]).toMatch(/^\s*─{20,}\s*$/)
-    expect(lines[idx - 2]).toMatch(/^\s*◆ /)
+    // No deterministic placeholder: the prompt stays blank until a suggestion arrives.
+    expect(lines[idx - 2]).toMatch(/^\s*◆\s*$/)
     expect(lines[idx - 3]).toMatch(/^\s*─{20,}\s*$/)
     // The commands line sits under the status bar and drops hints that do not fit.
     const hints = lines[idx + 1]!
