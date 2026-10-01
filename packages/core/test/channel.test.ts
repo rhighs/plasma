@@ -98,12 +98,49 @@ describe("Channel", () => {
         room: true,
       })
       const events = yield* Fiber.join(created)
-      expect(events[0]?.data).toMatchObject({ room: true, channel: { name: "parser", rule: "static" } })
+      expect(events[0]?.data).toMatchObject({ channel: { name: "parser", rule: "room" } })
       expect((yield* channels.members(room.id)).sort()).toEqual([root.id, child.id].sort())
 
       const wake = yield* channels.post({ sessionID: root.id, channelID: room.id, text: "@child take the lexer" })
       expect(wake.post.mentions).toEqual([child.id])
       expect(wake.pushed).toEqual([{ sessionID: child.id, wake: true }])
+    }),
+  )
+
+  it.live("keeps a room alive: the user wakes every member and each voice wakes the ones that have not spoken", () =>
+    Effect.gen(function* () {
+      const { sessions, root, child, channels } = yield* setup
+      const second = yield* sessions.create({ parentID: root.id, title: "second" })
+      const room = yield* channels.create({
+        sessionID: root.id,
+        name: "debate",
+        topic: "argue about the parser",
+        room: true,
+        members: [child.id, second.id],
+      })
+
+      const opening = yield* channels.post({
+        sessionID: root.id,
+        user: true,
+        channelID: room.id,
+        text: "the parser is slow — argue",
+      })
+      expect(opening.pushed.map((item) => item.sessionID).sort()).toEqual([root.id, child.id, second.id].sort())
+      expect(opening.pushed.every((item) => item.wake)).toBe(true)
+
+      const first = yield* channels.post({ sessionID: child.id, channelID: room.id, text: "the lexer is the problem" })
+      expect(first.pushed.map((item) => item.sessionID).sort()).toEqual([root.id, second.id].sort())
+
+      const last = yield* channels.post({ sessionID: second.id, channelID: room.id, text: "I agree, start there" })
+      expect(last.pushed.map((item) => item.sessionID)).toEqual([root.id])
+
+      // The round ends once every voice has spoken, and the room rests.
+      const closing = yield* channels.post({ sessionID: root.id, channelID: room.id, text: "then fix it" })
+      expect(closing.pushed).toEqual([])
+
+      // The user speaks again and a new round opens for every member.
+      const again = yield* channels.post({ sessionID: root.id, user: true, channelID: room.id, text: "next topic" })
+      expect(again.pushed.map((item) => item.sessionID).sort()).toEqual([root.id, child.id, second.id].sort())
     }),
   )
 

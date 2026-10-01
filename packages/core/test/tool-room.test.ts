@@ -101,15 +101,17 @@ describe("room tool", () => {
       })
 
       const events = yield* Fiber.join(created)
-      expect(events[0]?.data).toMatchObject({ room: true, channel: { name: "parser-rewrite", rule: "static" } })
+      expect(events[0]?.data).toMatchObject({ channel: { name: "parser-rewrite", rule: "room" } })
 
       const channels = yield* Channel.Service
       const room = yield* roomOf(session.id, "parser-rewrite")
       expect(room).toBeDefined()
+      expect(room!.rule).toBe("room")
       expect(
         (yield* channels.read({ sessionID: session.id, channelID: room!.id, last: 10 })).map((post) => post.text),
       ).toEqual(["The parser is slow."])
-      expect(yield* channels.members(room!.id)).toContain(session.id)
+      // The organizer session is not a voice in the room; the cast is.
+      expect(yield* channels.members(room!.id)).not.toContain(session.id)
 
       expect(result.output.members).toHaveLength(1)
       const member = result.output.members[0] as { sessionID: Session.ID; name: string; agent: string }

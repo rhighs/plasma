@@ -20,8 +20,8 @@ export const PostID = PostIDSchema.pipe(
 )
 export type PostID = typeof PostID.Type
 
-/** Who belongs: explicit members, a team's lead and members, or every Session under the root. */
-export const Rule = Schema.Literals(["static", "team", "tree"])
+/** Who belongs: explicit members (`static` or `room`), a team's lead and members, or every Session under the root. */
+export const Rule = Schema.Literals(["static", "room", "team", "tree"])
 export type Rule = typeof Rule.Type
 
 /** `all` pushes every post, `mentions` pushes mentions and replies, `none` shows the digest only. */
@@ -77,7 +77,7 @@ export const Digest = Schema.Struct({
 }).annotate({ identifier: "Channel.Digest" })
 export interface Digest extends Schema.Schema.Type<typeof Digest> {}
 
-const Created = ephemeral({ type: "channel.created", schema: { channel: Info, room: optional(Schema.Boolean) } })
+const Created = ephemeral({ type: "channel.created", schema: { channel: Info } })
 const Updated = ephemeral({ type: "channel.updated", schema: { channel: Info } })
 const Posted = ephemeral({ type: "channel.posted", schema: { channel: Info, post: Post } })
 const Read = ephemeral({

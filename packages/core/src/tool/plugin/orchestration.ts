@@ -395,10 +395,10 @@ export const Plugin = {
           name: "channel",
           options: { codemode: false, permission: "channel" },
           description: [
-            "Channels are shared, durable logs where the sessions of your session tree talk: #team for your team, #tree for every session under your root session, and channels you create for a workstream. The user reads every channel.",
-            'Post with the message tool and a "#channel" recipient. A plain post wakes nobody: members see an unread count and read when they choose. "@name" (a teammate, a room member, "lead", "parent" or a sessionID) and replies reach that session directly and wake it.',
+            "Channels are shared, durable logs where the sessions of your session tree talk: #team for your team, #tree for every session under your root session, and channels you create for a workstream. A room (created with the room tool) is a channel that behaves like a group chat: the user's post wakes every member, and a member's post wakes whoever has not spoken since the user last did. The user reads every channel.",
+            'Post with the message tool and a "#channel" recipient. Outside a room a plain post wakes nobody: members see an unread count and read when they choose. "@name" (a teammate, a room member, "lead", "parent" or a sessionID) and replies reach that session directly and wake it.',
             "list shows channels with unread counts; read returns your unread posts (or since, last, thread) and marks them read; create, join, leave, topic and notify manage channels.",
-            "Write like a person in a group chat: one or two short sentences per post, no headings or bullet lists, and no acknowledgements or thanks — post only new information, decisions or questions.",
+            "Write like a person in a group chat: one or two short sentences per post, no headings or bullet lists, and no acknowledgements or thanks — post only new information, decisions or questions. When a room post wakes you, answer in the room.",
           ].join("\n"),
           input: ChannelInput,
           output: Schema.Struct({ count: Schema.Number }),
@@ -670,6 +670,7 @@ export const Plugin = {
                 }
               const room = yield* channels.create({
                 sessionID: context.sessionID,
+                user: true,
                 name,
                 topic: description,
                 room: true,

@@ -62,12 +62,37 @@ export function make(db: Database.Interface["db"], teams: Team.Interface) {
     return rows.filter((item) => item.time_left === null).map((item) => item.session_id)
   })
 
-  // Dynamic rules count a Session in until it leaves; static channels count only active member rows.
+  // Dynamic rules count a Session in until it leaves; explicit-membership channels count only member rows.
   const follows = Effect.fnUntraced(function* (channel: Row, sessionID: SessionSchema.ID, own?: MemberRow) {
     if (own) return own.time_left === null
-    if (channel.rule === "static") return false
+    if (channel.rule === "static" || channel.rule === "room") return false
     if (channel.rule === "tree") return true
     return (yield* ruleMembers(channel)).includes(sessionID)
+  })
+
+  /**
+   * Room members who have not spoken since the user last spoke. A room round wakes
+   * each voice once, so agents answer each other and then the room rests until the
+   * user speaks again.
+   */
+  const quiet = Effect.fnUntraced(function* (channel: Row, sender: string) {
+    const last = yield* db
+      .select({ seq: ChannelPostTable.seq })
+      .from(ChannelPostTable)
+      .where(and(eq(ChannelPostTable.channel_id, channel.id), eq(ChannelPostTable.sender, "user")))
+      .orderBy(desc(ChannelPostTable.seq))
+      .limit(1)
+      .get()
+      .pipe(Effect.orDie)
+    const spoken = new Set(
+      (yield* db
+        .select({ sender: ChannelPostTable.sender })
+        .from(ChannelPostTable)
+        .where(and(eq(ChannelPostTable.channel_id, channel.id), gt(ChannelPostTable.seq, last?.seq ?? 0)))
+        .all()
+        .pipe(Effect.orDie)).map((row) => row.sender),
+    )
+    return (yield* ruleMembers(channel)).filter((id) => id !== sender && !spoken.has(id))
   })
 
   const inRoot = (rootID: SessionSchema.ID) =>
@@ -88,7 +113,11 @@ export function make(db: Database.Interface["db"], teams: Team.Interface) {
       })
       .from(ChannelPostTable)
       .where(
-        and(eq(ChannelPostTable.channel_id, channelID), gt(ChannelPostTable.seq, cursor), ne(ChannelPostTable.sender, reader)),
+        and(
+          eq(ChannelPostTable.channel_id, channelID),
+          gt(ChannelPostTable.seq, cursor),
+          ne(ChannelPostTable.sender, reader),
+        ),
       )
       .get()
       .pipe(
@@ -131,11 +160,19 @@ export function make(db: Database.Interface["db"], teams: Team.Interface) {
           .limit(1)
           .get()
           .pipe(Effect.orDie)
-        return [{ id: channel.id, name: channel.name, unread: info.unread, mentions: info.mentions, lastSender: last?.sender ?? "" }]
+        return [
+          {
+            id: channel.id,
+            name: channel.name,
+            unread: info.unread,
+            mentions: info.mentions,
+            lastSender: last?.sender ?? "",
+          },
+        ]
       }),
     )
     return entries.flat()
   })
 
-  return { root, tree, member, teamOf, ruleMembers, follows, inRoot, summary, digest }
+  return { root, tree, member, teamOf, ruleMembers, follows, quiet, inRoot, summary, digest }
 }

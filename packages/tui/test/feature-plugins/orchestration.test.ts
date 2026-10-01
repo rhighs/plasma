@@ -15,7 +15,7 @@ const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> =
 })
 
 describe("room navigation", () => {
-  const event = { room: true as const, channel: { id: "chn_1", rootID: "ses_root" } }
+  const event = { channel: { id: "chn_1", rootID: "ses_root", rule: "room" } }
 
   test("opens a room created for the tree the user is viewing", () => {
     expect(roomToOpen(event, { type: "session", sessionID: "ses_child" }, () => "ses_root")).toEqual({
@@ -26,11 +26,15 @@ describe("room navigation", () => {
 
   test("ignores ordinary channels, other trees and non-session routes", () => {
     expect(
-      roomToOpen({ channel: event.channel }, { type: "session", sessionID: "ses_a" }, () => "ses_root"),
+      roomToOpen(
+        { channel: { id: "chn_1", rootID: "ses_root", rule: "static" } },
+        { type: "session", sessionID: "ses_a" },
+        () => "ses_root",
+      ),
     ).toBeUndefined()
     expect(
       roomToOpen(
-        { room: true, channel: { id: "chn_1", rootID: "ses_other" } },
+        { channel: { id: "chn_1", rootID: "ses_other", rule: "room" } },
         { type: "session", sessionID: "ses_a" },
         () => "ses_root",
       ),

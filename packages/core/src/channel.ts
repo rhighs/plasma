@@ -186,7 +186,6 @@ const layer = Layer.effect(
       ruleRef?: string
       createdBy: string
       topic?: string
-      room?: boolean
     }) {
       const id = Channel.ID.create()
       yield* db
@@ -205,11 +204,7 @@ const layer = Layer.effect(
         .run()
         .pipe(Effect.orDie)
       const created = yield* byName(input.rootID, input.name)
-      if (created!.id === id)
-        yield* bus.publish(Channel.Event.Created, {
-          channel: fromRow(created!),
-          ...(input.room ? { room: true } : {}),
-        })
+      if (created!.id === id) yield* bus.publish(Channel.Event.Created, { channel: fromRow(created!) })
       return created!
     })
 
@@ -254,10 +249,9 @@ const layer = Layer.effect(
       const channel = yield* insert({
         rootID,
         name,
-        rule: "static",
+        rule: input.room ? "room" : "static",
         createdBy: input.user ? "user" : input.sessionID,
         ...(input.topic ? { topic: input.topic } : {}),
-        ...(input.room ? { room: true } : {}),
       })
       const now = Date.now()
       const ids = [...new Set([...(input.user ? [] : [input.sessionID]), ...extra])]
@@ -355,6 +349,14 @@ const layer = Layer.effect(
       const mentions = yield* mentioned(input, channel, input.text)
       if (mentions.all && !input.user)
         return yield* new RejectedError({ message: "@channel is reserved for the user." })
+      // A room is alive: the user's post wakes every member, and an agent's post wakes
+      // whoever has not spoken since the user last did, so each voice gets one turn a round.
+      const round =
+        channel.rule !== "room"
+          ? []
+          : input.user
+            ? yield* query.ruleMembers(channel)
+            : yield* query.quiet(channel, from)
       const parent = input.replyTo
         ? yield* db
             .select()
@@ -431,7 +433,11 @@ const layer = Layer.effect(
                     ),
                   )
                   .get()
-            if (!input.user && (own || channel.rule !== "static") && (own?.cursor ?? 0) === seq - 1)
+            if (
+              !input.user &&
+              (own || (channel.rule !== "static" && channel.rule !== "room")) &&
+              (own?.cursor ?? 0) === seq - 1
+            )
               yield* tx
                 .insert(ChannelMemberTable)
                 .values({ channel_id: channel.id, session_id: input.sessionID, time_joined: now, cursor: seq })
@@ -475,6 +481,7 @@ const layer = Layer.effect(
         ...mentions.ids,
         ...replied,
         ...(mentions.all ? yield* query.ruleMembers(channel) : []),
+        ...round,
       ])
       const targets = [...new Set([...addressed, ...loud])].filter((target) => target !== from && !muted.has(target))
       const pushed = yield* Effect.forEach(targets, (target) =>

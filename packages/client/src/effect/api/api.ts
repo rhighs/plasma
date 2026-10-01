@@ -1896,7 +1896,7 @@ export type ChannelListOutput = ReadonlyArray<{
     readonly rootID: Session.ID
     readonly name: string
     readonly topic?: string | undefined
-    readonly rule: "static" | "team" | "tree"
+    readonly rule: "static" | "room" | "team" | "tree"
     readonly ruleRef?: string | undefined
     readonly createdBy: string
     readonly seq: number
@@ -1920,7 +1920,7 @@ export type ChannelCreateOutput = {
   readonly rootID: Session.ID
   readonly name: string
   readonly topic?: string | undefined
-  readonly rule: "static" | "team" | "tree"
+  readonly rule: "static" | "room" | "team" | "tree"
   readonly ruleRef?: string | undefined
   readonly createdBy: string
   readonly seq: number

@@ -399,7 +399,7 @@ export type ChannelInfo = {
   rootID: string
   name: string
   topic?: string
-  rule: "static" | "team" | "tree"
+  rule: "static" | "room" | "team" | "tree"
   ruleRef?: string
   createdBy: string
   seq: number
@@ -1913,7 +1913,7 @@ export type ChannelCreated = {
   metadata?: { [x: string]: any }
   type: "channel.created"
   location?: LocationRef
-  data: { channel: ChannelInfo; room?: boolean }
+  data: { channel: ChannelInfo }
 }
 
 export type ChannelUpdated = {
