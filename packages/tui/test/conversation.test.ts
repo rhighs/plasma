@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { MailboxInfo } from "@supercode/client"
-import { display, hue, pairs, segments, thread } from "../src/util/conversation"
+import { clock, display, hue, pairs, segments, thread } from "../src/util/conversation"
 
 const message = (id: string, from: string, to: string, created: number): MailboxInfo => ({
   id,
@@ -32,21 +32,29 @@ test("pairs groups both directions of a conversation, newest first", () => {
   ])
 })
 
-test("thread places replies under their parent", () => {
+test("thread keeps time order and quotes a parent that is not directly above", () => {
   const lines = thread([
     { id: "p1", from: "a", text: "plan?", time: 1 },
-    { id: "p2", from: "b", text: "unrelated", time: 2 },
     { id: "p3", from: "c", text: "yes", time: 3, replyTo: "p1" },
+    { id: "p2", from: "b", text: "unrelated", time: 2 },
     { id: "p4", from: "a", text: "ok", time: 4, replyTo: "p3" },
     { id: "p5", from: "a", text: "orphan", time: 5, replyTo: "gone" },
+    { id: "p6", from: "b", text: "late answer to the very first question", time: 6, replyTo: "p1" },
   ])
-  expect(lines.map((line) => [line.id, line.depth])).toEqual([
-    ["p1", 0],
-    ["p3", 1],
-    ["p4", 2],
-    ["p2", 0],
-    ["p5", 0],
+  expect(lines.map((line) => [line.id, line.reply, line.parent?.id])).toEqual([
+    ["p1", false, undefined],
+    ["p2", false, undefined],
+    ["p3", true, "p1"],
+    ["p4", true, undefined],
+    ["p5", false, undefined],
+    ["p6", true, "p1"],
   ])
+})
+
+test("clock shows the date only for days other than today", () => {
+  const now = new Date(2026, 9, 1, 15, 0).getTime()
+  expect(clock(new Date(2026, 9, 1, 9, 5).getTime(), now)).toBe("09:05")
+  expect(clock(new Date(2026, 8, 30, 23, 59).getTime(), now)).toBe("09-30 23:59")
 })
 
 test("segments marks only mentions that resolve", () => {

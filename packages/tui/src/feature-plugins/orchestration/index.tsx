@@ -14,7 +14,7 @@ import {
 import { useConfig } from "../../config"
 import { agentTree } from "../../component/progress/agent-tree"
 import { Progress, ROUTE, WorkflowPage } from "./view"
-import { ChannelList } from "./channel"
+import { ChannelList, UnreadHint } from "./channel"
 import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
 
 const FINISHED_SHOWN = 5
@@ -257,6 +257,13 @@ export default Plugin.define({
 
     context.ui.slot({
       append: "session.composer.top",
+      render: (props) => (
+        <UnreadHint context={context} sessionID={root(props.sessionID)} onOpen={() => conversations(root(props.sessionID))} />
+      ),
+    })
+
+    context.ui.slot({
+      append: "session.composer.top",
       render: (props) => {
         const config = useConfig()
         return (
@@ -420,6 +427,7 @@ export default Plugin.define({
               description: "Watch the channels and direct messages of this session tree",
               group: "Session",
               palette: true,
+              bind: false,
               slash: { name: "conversations", aliases: ["convo"] },
               run() {
                 const id = sessionID()
@@ -442,7 +450,7 @@ export default Plugin.define({
             },
           ],
         }))
-        context.keymap.layer(() => ({ bindings: ["agents.focus"] }))
+        context.keymap.layer(() => ({ bindings: ["agents.focus", "conversations.open"] }))
 
         return null
       },

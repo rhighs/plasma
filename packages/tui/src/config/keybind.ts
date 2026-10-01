@@ -136,6 +136,7 @@ export const Definitions = {
   "session.toggle.exploration_grouping": keybind("none", "Toggle related tool call grouping"),
   "session.verbosity.cycle": keybind("none", "Cycle transcript verbosity"),
   "agents.focus": keybind("<leader>o", "Focus running child agents"),
+  "conversations.open": keybind("<leader>d", "Open the conversations of this session tree"),
   "session.child.next": keybind("right", "Go to next child session"),
   "session.child.previous": keybind("left", "Go to previous child session"),
   "session.parent": keybind("up", "Go to parent session"),
