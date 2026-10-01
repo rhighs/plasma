@@ -1913,7 +1913,7 @@ export type ChannelCreated = {
   metadata?: { [x: string]: any }
   type: "channel.created"
   location?: LocationRef
-  data: { channel: ChannelInfo }
+  data: { channel: ChannelInfo; room?: boolean }
 }
 
 export type ChannelUpdated = {

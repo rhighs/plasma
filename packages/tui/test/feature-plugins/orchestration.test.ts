@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import { currentRun, orchestration, setRuns, setTasks, upsertTask } from "../../src/context/orchestration"
-import { depth, parse, phase, visible } from "../../src/feature-plugins/orchestration"
+import { depth, parse, phase, roomToOpen, visible } from "../../src/feature-plugins/orchestration"
 
 const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> = {}): TaskInfo => ({
   id,
@@ -12,6 +12,31 @@ const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> =
   background: false,
   time: { created: 0, updated: Number(id.replace(/\D/g, "")) || 0 },
   ...extra,
+})
+
+describe("room navigation", () => {
+  const event = { room: true as const, channel: { id: "chn_1", rootID: "ses_root" } }
+
+  test("opens a room created for the tree the user is viewing", () => {
+    expect(roomToOpen(event, { type: "session", sessionID: "ses_child" }, () => "ses_root")).toEqual({
+      sessionID: "ses_root",
+      channelID: "chn_1",
+    })
+  })
+
+  test("ignores ordinary channels, other trees and non-session routes", () => {
+    expect(
+      roomToOpen({ channel: event.channel }, { type: "session", sessionID: "ses_a" }, () => "ses_root"),
+    ).toBeUndefined()
+    expect(
+      roomToOpen(
+        { room: true, channel: { id: "chn_1", rootID: "ses_other" } },
+        { type: "session", sessionID: "ses_a" },
+        () => "ses_root",
+      ),
+    ).toBeUndefined()
+    expect(roomToOpen(event, { type: "home" }, () => "ses_root")).toBeUndefined()
+  })
 })
 
 describe("orchestration sidebar", () => {
@@ -54,7 +79,9 @@ describe("orchestration sidebar", () => {
 
   test("keeps active tasks and only the latest finished ones", () => {
     const tasks = [
-      ...Array.from({ length: 8 }, (_, index) => task(`t${index + 1}`, "completed", { time: { created: 0, updated: 0, completed: index + 1 } })),
+      ...Array.from({ length: 8 }, (_, index) =>
+        task(`t${index + 1}`, "completed", { time: { created: 0, updated: 0, completed: index + 1 } }),
+      ),
       task("r1", "running"),
       task("b1", "blocked"),
     ]
@@ -79,9 +106,9 @@ describe("orchestration sidebar", () => {
       attempt: 1,
       time: { created: 0, updated: 0 },
     })
-    expect(phase([step("phase#1", "phase", "Plan"), step("plan", "task", "Plan"), step("phase#2", "phase", "Verify")])).toBe(
-      "Verify",
-    )
+    expect(
+      phase([step("phase#1", "phase", "Plan"), step("plan", "task", "Plan"), step("phase#2", "phase", "Verify")]),
+    ).toBe("Verify")
     expect(phase(undefined)).toBeUndefined()
   })
 })

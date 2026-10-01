@@ -73,6 +73,18 @@ export function parse(
   return { workflow: name, input: rest.slice(name.length).trim() }
 }
 
+/** The room a creation event should open, when it belongs to the tree the user is viewing. */
+export function roomToOpen(
+  event: { readonly channel: { readonly id: string; readonly rootID: string }; readonly room?: boolean },
+  route: { readonly type: string; readonly sessionID?: string },
+  root: (sessionID: string) => string,
+): { readonly sessionID: string; readonly channelID: string } | undefined {
+  if (event.room !== true) return undefined
+  if (route.type !== "session" || route.sessionID === undefined) return undefined
+  if (root(route.sessionID) !== event.channel.rootID) return undefined
+  return { sessionID: event.channel.rootID, channelID: event.channel.id }
+}
+
 export default Plugin.define({
   id: "supercode.orchestration",
   setup(context) {
@@ -138,10 +150,20 @@ export default Plugin.define({
         name: CONVERSATIONS_ROUTE,
         data: channelID ? { sessionID, channelID } : { sessionID },
       })
+
+    // A room created for the tree the user is viewing opens itself, so the introductions land in view.
+    disposers.push(
+      context.data.on("channel.created", (event) => {
+        const target = roomToOpen(event.data, context.ui.router.current(), root)
+        if (target) conversations(target.sessionID, target.channelID)
+      }),
+    )
     const openChannel = (sessionID: string, channelID: string) => conversations(sessionID, channelID)
 
     const pickChannel = async (sessionID: string, name: string) => {
-      const list = await client.channel.list({ sessionID }).catch((error: unknown) => void toast(message(error), "error"))
+      const list = await client.channel
+        .list({ sessionID })
+        .catch((error: unknown) => void toast(message(error), "error"))
       if (!list) return
       const wanted = name.trim().replace(/^#/, "").toLowerCase()
       const found = wanted ? list.find((item) => item.channel.name === wanted) : undefined
@@ -158,7 +180,9 @@ export default Plugin.define({
         options: list.map((item) => ({
           title: `#${item.channel.name}`,
           value: item.channel.id,
-          description: [item.unread > 0 ? `${item.unread} unread` : "", item.channel.topic ?? ""].filter(Boolean).join(" · "),
+          description: [item.unread > 0 ? `${item.unread} unread` : "", item.channel.topic ?? ""]
+            .filter(Boolean)
+            .join(" · "),
         })),
       })
       if (picked) openChannel(sessionID, picked)
@@ -272,7 +296,11 @@ export default Plugin.define({
     context.ui.slot({
       append: "session.composer.top",
       render: (props) => (
-        <UnreadHint context={context} sessionID={root(props.sessionID)} onOpen={() => conversations(root(props.sessionID))} />
+        <UnreadHint
+          context={context}
+          sessionID={root(props.sessionID)}
+          onOpen={() => conversations(root(props.sessionID))}
+        />
       ),
     })
 

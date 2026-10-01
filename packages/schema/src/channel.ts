@@ -77,7 +77,7 @@ export const Digest = Schema.Struct({
 }).annotate({ identifier: "Channel.Digest" })
 export interface Digest extends Schema.Schema.Type<typeof Digest> {}
 
-const Created = ephemeral({ type: "channel.created", schema: { channel: Info } })
+const Created = ephemeral({ type: "channel.created", schema: { channel: Info, room: optional(Schema.Boolean) } })
 const Updated = ephemeral({ type: "channel.updated", schema: { channel: Info } })
 const Posted = ephemeral({ type: "channel.posted", schema: { channel: Info, post: Post } })
 const Read = ephemeral({
