@@ -272,6 +272,8 @@ import type {
   TaskCancelOutput,
   MailboxListInput,
   MailboxListOutput,
+  MailboxTreeInput,
+  MailboxTreeOutput,
   MailboxSendInput,
   MailboxSendOutput,
   ChannelListInput,
@@ -2340,6 +2342,17 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ).then((value) => value.data),
+      tree: (input: MailboxTreeInput, requestOptions?: RequestOptions) =>
+        request<MailboxTreeOutput>(
+          {
+            method: "GET",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/mailbox/tree`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
       send: (input: MailboxSendInput, requestOptions?: RequestOptions) =>
         request<MailboxSendOutput>(
           {

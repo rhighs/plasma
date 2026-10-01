@@ -74,7 +74,32 @@ export const MailboxHandler = HttpApiBuilder.group(Api, "server.mailbox", (handl
   Effect.gen(function* () {
     const sessions = yield* Session.Service
     const mailbox = yield* Mailbox.Service
+    const teams = yield* Team.Service
+    // Teammates by name, the team lead as "lead", other sessions by title or a short ID.
+    const names = Effect.fnUntraced(function* (tree: Mailbox.Tree) {
+      const team = yield* teams.forSession(tree.rootID)
+      const entries = yield* Effect.forEach(tree.sessions, (id) =>
+        sessions.get(id).pipe(
+          Effect.map((info) => info.title),
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((title) => {
+            const member = team?.members.find((item) => item.sessionID === id)
+            if (member) return [id, member.name] as const
+            if (team?.leadSessionID === id) return [id, "lead"] as const
+            return [id, title || id.slice(-6)] as const
+          }),
+        ),
+      )
+      return Object.fromEntries(entries)
+    })
     return handlers
+      .handle("mailbox.tree", (ctx) =>
+        sessions.get(ctx.params.sessionID).pipe(
+          Effect.mapError(missingSession),
+          Effect.andThen(mailbox.tree(ctx.params.sessionID)),
+          Effect.flatMap((tree) => names(tree).pipe(Effect.map((map) => ({ data: tree.data, names: map })))),
+        ),
+      )
       .handle("mailbox.list", (ctx) =>
         sessions.get(ctx.params.sessionID).pipe(
           Effect.mapError(missingSession),

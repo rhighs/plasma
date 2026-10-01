@@ -9045,6 +9045,10 @@ export type MailboxListInput = {
 
 export type MailboxListOutput = { data: Array<MailboxInfo1> }["data"]
 
+export type MailboxTreeInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type MailboxTreeOutput = { data: Array<MailboxInfo1>; names: { [x: string]: string } }
+
 export type MailboxSendInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly text: {

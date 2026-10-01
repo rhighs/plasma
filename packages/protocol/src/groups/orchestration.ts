@@ -67,6 +67,22 @@ export const MailboxGroup = HttpApiGroup.make("server.mailbox")
     }).annotateMerge(docs("mailbox.list", "List messages", "Messages sent to a session.")),
   )
   .add(
+    HttpApiEndpoint.get("mailbox.tree", "/api/session/:sessionID/mailbox/tree", {
+      params: { sessionID: Session.ID },
+      success: Schema.Struct({
+        data: Schema.Array(Mailbox.Info),
+        names: Schema.Record(Schema.String, Schema.String),
+      }),
+      error: SessionNotFoundError,
+    }).annotateMerge(
+      docs(
+        "mailbox.tree",
+        "List tree messages",
+        "The newest messages sent to any session in a session's tree, oldest first, with display names for its sessions.",
+      ),
+    ),
+  )
+  .add(
     HttpApiEndpoint.post("mailbox.send", "/api/session/:sessionID/mailbox", {
       params: { sessionID: Session.ID },
       payload: Schema.Struct({

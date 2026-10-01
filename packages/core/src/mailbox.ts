@@ -3,7 +3,7 @@ export * as Mailbox from "./mailbox.js"
 import { Mailbox } from "@supercode/schema/mailbox"
 import { makeGlobalNode, Node } from "@supercode/util/effect/app-node"
 import type { LayerNode } from "@supercode/util/effect/layer-node"
-import { and, desc, eq, isNull } from "drizzle-orm"
+import { and, desc, eq, inArray, isNull } from "drizzle-orm"
 import { Context, Effect, Layer, Schema, Stream } from "effect"
 import { Bus } from "./bus.js"
 import { Database } from "./database/database.js"
@@ -12,6 +12,7 @@ import { SessionBackgroundNotice } from "./session/background-notice.js"
 import { SessionEvent } from "./session/event.js"
 import { SessionMessage } from "./session/message.js"
 import type { SessionSchema } from "./session/schema.js"
+import { SessionTree } from "./session/tree.js"
 import { MailboxTable } from "./mailbox/sql.js"
 
 export const ID = Mailbox.ID
@@ -49,11 +50,21 @@ export interface ListInput {
   readonly limit?: number
 }
 
+export interface Tree {
+  readonly rootID: SessionSchema.ID
+  readonly sessions: SessionSchema.ID[]
+  /** The newest messages sent to any Session in the tree, oldest first. */
+  readonly data: Info[]
+}
+
+export const TREE_LIMIT = 500
+
 export interface Interface {
   readonly send: (input: SendInput) => Effect.Effect<Info, Session.NotFoundError>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input: ListInput) => Effect.Effect<Info[]>
   readonly markRead: (id: ID) => Effect.Effect<Info, NotFoundError>
+  readonly tree: (sessionID: SessionSchema.ID) => Effect.Effect<Tree>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Mailbox") {}
@@ -179,7 +190,21 @@ const layer = Layer.effect(
       return rows.map(fromRow).reverse()
     })
 
-    return Service.of({ send, get: Effect.fn("Mailbox.get")((id) => read(id)), list, markRead })
+    const tree: Interface["tree"] = Effect.fn("Mailbox.tree")(function* (sessionID) {
+      const rootID = yield* SessionTree.root(db, sessionID)
+      const sessions = yield* SessionTree.ids(db, rootID)
+      const rows = yield* db
+        .select()
+        .from(MailboxTable)
+        .where(inArray(MailboxTable.recipient, sessions))
+        .orderBy(desc(MailboxTable.time_created), desc(MailboxTable.id))
+        .limit(TREE_LIMIT)
+        .all()
+        .pipe(Effect.orDie)
+      return { rootID, sessions, data: rows.map(fromRow).reverse() }
+    })
+
+    return Service.of({ send, get: Effect.fn("Mailbox.get")((id) => read(id)), list, markRead, tree })
   }),
 )
 

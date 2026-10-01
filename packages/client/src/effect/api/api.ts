@@ -1811,6 +1811,23 @@ export type MailboxListOutput = ReadonlyArray<{
 }>
 export type MailboxListOperation<E = never> = (input: MailboxListInput) => Effect.Effect<MailboxListOutput, E>
 
+export type MailboxTreeInput = { readonly sessionID: Session.ID }
+export type MailboxTreeOutput = {
+  readonly data: ReadonlyArray<{
+    readonly id: string & Brand.Brand<"Mailbox.ID">
+    readonly from: string
+    readonly to: Session.ID
+    readonly kind: "message" | "request" | "result" | "event"
+    readonly text: string
+    readonly payload?: unknown | undefined
+    readonly replyTo?: (string & Brand.Brand<"Mailbox.ID">) | undefined
+    readonly taskID?: string | undefined
+    readonly time: { readonly created: number; readonly read?: number | undefined }
+  }>
+  readonly names: { readonly [x: string]: string }
+}
+export type MailboxTreeOperation<E = never> = (input: MailboxTreeInput) => Effect.Effect<MailboxTreeOutput, E>
+
 export type MailboxSendInput = {
   readonly sessionID: Session.ID
   readonly text: string
@@ -1832,6 +1849,7 @@ export type MailboxSendOperation<E = never> = (input: MailboxSendInput) => Effec
 
 export interface MailboxApi<E = never> {
   readonly list: MailboxListOperation<E>
+  readonly tree: MailboxTreeOperation<E>
   readonly send: MailboxSendOperation<E>
 }
 

@@ -14,7 +14,8 @@ import {
 import { useConfig } from "../../config"
 import { agentTree } from "../../component/progress/agent-tree"
 import { Progress, ROUTE, WorkflowPage } from "./view"
-import { CHANNEL_ROUTE, ChannelList, ChannelPage } from "./channel"
+import { ChannelList } from "./channel"
+import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
 
 const FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
@@ -125,8 +126,13 @@ export default Plugin.define({
     const view = (sessionID: string) =>
       context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID } })
 
-    const openChannel = (sessionID: string, channelID: string) =>
-      context.ui.router.navigate({ type: "plugin", name: CHANNEL_ROUTE, data: { sessionID, channelID } })
+    const conversations = (sessionID: string, channelID?: string) =>
+      context.ui.router.navigate({
+        type: "plugin",
+        name: CONVERSATIONS_ROUTE,
+        data: channelID ? { sessionID, channelID } : { sessionID },
+      })
+    const openChannel = (sessionID: string, channelID: string) => conversations(sessionID, channelID)
 
     const pickChannel = async (sessionID: string, name: string) => {
       const list = await client.channel.list({ sessionID }).catch((error: unknown) => void toast(message(error), "error"))
@@ -234,15 +240,15 @@ export default Plugin.define({
     })
 
     context.ui.router.register({
-      name: CHANNEL_ROUTE,
+      name: CONVERSATIONS_ROUTE,
       render: (input) => {
         const sessionID = typeof input.data?.sessionID === "string" ? input.data.sessionID : ""
-        const channelID = typeof input.data?.channelID === "string" ? input.data.channelID : ""
+        const channelID = typeof input.data?.channelID === "string" ? input.data.channelID : undefined
         return (
-          <ChannelPage
+          <ConversationsPage
             context={context}
             sessionID={sessionID}
-            channelID={channelID}
+            {...(channelID ? { channelID } : {})}
             onBack={() => context.ui.router.navigate({ type: "session", sessionID })}
           />
         )
@@ -406,6 +412,19 @@ export default Plugin.define({
                 const id = sessionID()
                 if (!id) return toast("Open a session first", "warning")
                 await pickChannel(id, input ?? "")
+              },
+            },
+            {
+              id: "conversations.open",
+              title: "Conversations",
+              description: "Watch the channels and direct messages of this session tree",
+              group: "Session",
+              palette: true,
+              slash: { name: "conversations", aliases: ["convo"] },
+              run() {
+                const id = sessionID()
+                if (!id) return toast("Open a session first", "warning")
+                conversations(id)
               },
             },
             {

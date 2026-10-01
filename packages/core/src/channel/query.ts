@@ -1,11 +1,11 @@
 export * as ChannelQuery from "./query.js"
 
 import type { Channel } from "@supercode/schema/channel"
-import { and, asc, count, desc, eq, gt, inArray, ne, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, ne, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import type { Database } from "../database/database.js"
 import type { SessionSchema } from "../session/schema.js"
-import { SessionTable } from "../session/sql.js"
+import { SessionTree } from "../session/tree.js"
 import type { Team } from "../team.js"
 import { ChannelMemberTable, ChannelPostTable, ChannelTable } from "./sql.js"
 
@@ -32,36 +32,8 @@ export const fromRow = (row: Row): Channel.Info => ({
 
 // Read-only channel queries with no Session service dependency, so session instructions can use them without an import cycle.
 export function make(db: Database.Interface["db"], teams: Team.Interface) {
-  // An unknown Session is its own root and a dangling parent ends the walk, so neither matches another tree.
-  const root = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-    let cur = sessionID
-    while (true) {
-      const found = yield* db
-        .select({ parent: SessionTable.parent_id })
-        .from(SessionTable)
-        .where(eq(SessionTable.id, cur))
-        .get()
-        .pipe(Effect.orDie)
-      if (!found?.parent) return cur
-      cur = found.parent
-    }
-  })
-
-  const tree = Effect.fnUntraced(function* (rootID: SessionSchema.ID) {
-    const ids = [rootID]
-    let frontier = [rootID]
-    while (frontier.length) {
-      const rows = yield* db
-        .select({ id: SessionTable.id })
-        .from(SessionTable)
-        .where(inArray(SessionTable.parent_id, frontier))
-        .all()
-        .pipe(Effect.orDie)
-      frontier = rows.map((row) => row.id).filter((id) => !ids.includes(id))
-      ids.push(...frontier)
-    }
-    return ids
-  })
+  const root = (sessionID: SessionSchema.ID) => SessionTree.root(db, sessionID)
+  const tree = (rootID: SessionSchema.ID) => SessionTree.ids(db, rootID)
 
   const member = (channelID: Channel.ID, sessionID: SessionSchema.ID) =>
     db

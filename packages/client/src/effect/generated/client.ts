@@ -275,6 +275,8 @@ import type {
   TaskCancelOutput,
   MailboxListInput,
   MailboxListOutput,
+  MailboxTreeInput,
+  MailboxTreeOutput,
   MailboxSendInput,
   MailboxSendOutput,
   ChannelListInput,
@@ -1648,6 +1650,11 @@ const EndpointMailboxList = (raw: RawClient["server.mailbox"]) => (input: Mailbo
     ),
   )
 
+const EndpointMailboxTree = (raw: RawClient["server.mailbox"]) => (input: MailboxTreeInput) =>
+  preserveEffect<MailboxTreeOutput>()(
+    raw["mailbox.tree"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointMailboxSend = (raw: RawClient["server.mailbox"]) => (input: MailboxSendInput) =>
   preserveEffect<MailboxSendOutput>()(
     raw["mailbox.send"]({
@@ -1658,6 +1665,7 @@ const EndpointMailboxSend = (raw: RawClient["server.mailbox"]) => (input: Mailbo
 
 const adaptGroupMailbox = (raw: RawClient["server.mailbox"]) => ({
   list: EndpointMailboxList(raw),
+  tree: EndpointMailboxTree(raw),
   send: EndpointMailboxSend(raw),
 })
 
