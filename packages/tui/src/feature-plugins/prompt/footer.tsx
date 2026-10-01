@@ -49,7 +49,8 @@ export function PromptFooter(props: {
       <Match when={props.mode === "normal"}>
         <Show when={ultracode()}>
           <text fg={theme().text.action.secondary.base} wrapMode="none" flexShrink={0}>
-            ultracode
+            ultracode on
+            <span style={{ fg: theme().text.muted }}> (/effort)</span>
           </text>
         </Show>
         <Show when={goal()}>

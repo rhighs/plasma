@@ -198,6 +198,7 @@ export const Definitions = {
 
   "prompt.submit": keybind("none", "Submit prompt"),
   "prompt.suggestion.accept": keybind("tab", "Accept the suggested prompt"),
+  "prompt.ultracode.ignore": keybind("alt+u", "Ignore the ultracode keyword for this prompt"),
   "prompt.queue": keybind("<leader>return", "Queue prompt"),
   "prompt.editor_context.clear": keybind("none", "Clear editor context"),
   "prompt.images.view": keybind("<leader>i", "View image attachments"),

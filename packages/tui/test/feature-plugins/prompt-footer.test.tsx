@@ -144,7 +144,7 @@ test("prompt footer shows the ultracode badge", async () => {
   )
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("ultracode")
+    expect(app.captureCharFrame()).toContain("ultracode on (/effort)")
     const spans = app.captureSpans().lines.flatMap((line) => line.spans)
     expect(spans.find((span) => span.text.includes("ultracode"))?.fg.toInts()).toEqual(secondary.toInts())
     setMetadata({})
