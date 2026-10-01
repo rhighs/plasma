@@ -104,3 +104,13 @@ describe("Config.Entry", () => {
     expect(encoded.info.providers?.custom).not.toHaveProperty("canonical")
   })
 })
+
+describe("Config.Patch", () => {
+  test("carries an agent model and allows clearing it", () => {
+    const decode = Schema.decodeUnknownSync(Config.Patch)
+    expect(decode({ agents: { title: { model: "acme/small" } } })).toEqual({
+      agents: { title: { model: "acme/small" } },
+    })
+    expect(decode({ agents: { title: { model: null } } })).toEqual({ agents: { title: { model: null } } })
+  })
+})

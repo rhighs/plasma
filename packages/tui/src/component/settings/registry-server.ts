@@ -158,6 +158,20 @@ export const entries = [
     keywords: ["suggest", "suggestion", "prompt", "tab", "ghost", "placeholder"],
   }),
   serverSetting({
+    tab: "agent",
+    group: "Prompt",
+    label: "Suggestion model",
+    description:
+      "Model that writes the next-prompt suggestion and session titles. Unset uses a small model from the session's provider when one exists, then the session model.",
+    kind: "choice",
+    path: ["agents", "title", "model"],
+    merge: "leaf",
+    default: undefined,
+    format: (val) => modelRef(val) ?? "unset",
+    screen: ModelList,
+    keywords: ["suggestion", "title", "model", "fast", "auxiliary", "prompt", "ghost"],
+  }),
+  serverSetting({
     tab: "workflows",
     group: "Verification",
     label: "Verify commands",
