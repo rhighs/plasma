@@ -1,6 +1,8 @@
 export type SessionTab = {
   sessionID: string
   title?: string
+  /** Explicitly resumed children keep their own inspection tab instead of folding into their root. */
+  requesterID?: string
 }
 
 export type SessionTabUnread = "activity" | "error"
@@ -39,8 +41,16 @@ export const sessionTabOverflowWidth = (count: number) => String(count).length +
 export function openSessionTab(tabs: SessionTab[], tab: SessionTab): SessionTab[] {
   const index = tabs.findIndex((item) => item.sessionID === tab.sessionID)
   if (index === -1) return [...tabs, tab]
-  if (!tab.title || tabs[index]?.title === tab.title) return tabs
-  return tabs.map((item, position) => (position === index ? { ...item, title: tab.title } : item))
+  if (
+    (!tab.title || tabs[index]?.title === tab.title) &&
+    (tab.requesterID === undefined || tabs[index]?.requesterID === tab.requesterID)
+  )
+    return tabs
+  return tabs.map((item, position) =>
+    position === index
+      ? { ...item, ...(tab.title ? { title: tab.title } : {}), ...(tab.requesterID ? { requesterID: tab.requesterID } : {}) }
+      : item,
+  )
 }
 
 export function closeSessionTab(tabs: SessionTab[], sessionID: string) {

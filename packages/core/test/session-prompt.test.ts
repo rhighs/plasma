@@ -48,6 +48,7 @@ const execution = Layer.succeed(
       Effect.sync(() => {
         executionCalls.push(sessionID)
       }),
+    reserveRecovery: () => Effect.succeed(undefined),
     interrupt: (sessionID, options) =>
       Effect.sync(() => {
         interruptCalls.push(sessionID)

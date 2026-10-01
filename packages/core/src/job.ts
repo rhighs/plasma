@@ -6,6 +6,7 @@ import { Identifier } from "./id/id.js"
 import { KV } from "./kv.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
+import { Task } from "@supercode/schema/task"
 
 const Background = Schema.Struct({
   id: Schema.String,
@@ -21,6 +22,9 @@ const Background = Schema.Struct({
       kind: Schema.Literal("subagent"),
       parentSessionID: SessionSchema.ID,
       childSessionID: SessionSchema.ID,
+      taskID: Schema.optionalKey(Schema.NullOr(Task.ID)),
+      resume: Schema.optionalKey(Schema.Boolean),
+      idle: Schema.optionalKey(Schema.Number),
       agent: Schema.String,
       description: Schema.String,
       timeout: Schema.optionalKey(Schema.Number),
@@ -45,6 +49,7 @@ const backgroundPrefix = "job.background/"
 const COMPLETED_LIMIT = 25
 
 export type Info = {
+  generation?: string
   id: string
   type: string
   title?: string
@@ -55,6 +60,7 @@ export type Info = {
   error?: string
   metadata?: Record<string, unknown>
   notificationID?: SessionMessage.ID
+  recovery?: Recovery
 }
 
 type Active = {
@@ -100,6 +106,7 @@ type BlockStart =
   | { type: "wait"; wait: BlockWait }
 
 export type StartInput = {
+  generation?: string
   id?: string
   type: string
   title?: string
@@ -138,7 +145,7 @@ export interface Interface {
   readonly block: (input: BlockInput) => Effect.Effect<BlockResult | undefined>
   readonly background: (id: string) => Effect.Effect<Info | undefined>
   readonly backgroundAll: (input: BackgroundAllInput) => Effect.Effect<Info[]>
-  readonly cancel: (id: string) => Effect.Effect<Info | undefined>
+  readonly cancel: (id: string, options?: { readonly generation: string }) => Effect.Effect<Info | undefined>
   readonly pendingBackground: Effect.Effect<readonly Background[]>
   readonly completeBackground: (notificationID: SessionMessage.ID) => Effect.Effect<void>
 }
@@ -148,6 +155,7 @@ export class Service extends Context.Service<Service, Interface>()("@supercode/J
 function snapshot(job: Active): Info {
   return {
     ...job.info,
+    ...(job.recovery ? { recovery: job.recovery } : {}),
     ...(job.info.metadata ? { metadata: { ...job.info.metadata } } : {}),
   }
 }
@@ -282,6 +290,7 @@ export const make = Effect.gen(function* () {
                 id,
                 type: input.type,
                 title: input.title,
+                generation: input.generation,
                 status: "running" as const,
                 started_at,
                 metadata: input.metadata,
@@ -422,13 +431,14 @@ export const make = Effect.gen(function* () {
     return result.map((item) => item.info)
   })
 
-  const cancel: Interface["cancel"] = Effect.fn("Job.cancel")(function* (id) {
+  const cancel: Interface["cancel"] = Effect.fn("Job.cancel")(function* (id, options) {
     const completed_at = yield* Clock.currentTimeMillis
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
       Effect.fnUntraced(function* (jobs): Effect.fn.Return<readonly [FinishResult, Map<string, Active>]> {
         const job = jobs.get(id)
         if (!job) return [{}, jobs]
+        if (options && job.info.generation !== options.generation) return [{}, jobs]
         if (job.info.status !== "running") return [{ info: snapshot(job), generation: job.scope }, jobs]
         const next = {
           ...job,

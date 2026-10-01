@@ -22,6 +22,8 @@ export interface Interface {
   readonly isActive: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
   /** Starts execution while idle or joins the active execution. */
   readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, SessionRunner.RunError>
+  /** Reserves a recovered execution before asynchronous restart preparation finishes. */
+  readonly reserveRecovery: (sessionID: SessionSchema.ID) => Effect.Effect<SessionRunCoordinator.Reservation | undefined>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**
@@ -171,6 +173,7 @@ export const layer = Layer.effect(
           return interrupted
         }),
       resume: coordinator.run,
+      reserveRecovery: coordinator.reserve,
       wake: coordinator.wake,
       awaitIdle: coordinator.awaitIdle,
     })
@@ -190,6 +193,7 @@ export const noopLayer = Layer.succeed(
     active: Effect.succeed(new Set()),
     isActive: () => Effect.succeed(false),
     resume: () => Effect.void,
+    reserveRecovery: () => Effect.succeed(undefined),
     wake: () => Effect.void,
     interrupt: () => Effect.succeed(false),
     awaitIdle: () => Effect.void,

@@ -23,6 +23,13 @@ export type TuiTerminalEnvironment = Readonly<{
 export type TuiStartup = Readonly<{
   initialRoute?: unknown
   skipInitialLoading: boolean
+  reload?: {
+    readonly promptID?: string
+    readonly routeConsumed: () => boolean
+    readonly promptConsumed: () => boolean
+    readonly completeRoute: () => void
+    readonly completePrompt: () => void
+  }
 }>
 
 export type TuiLifecycle = Readonly<{

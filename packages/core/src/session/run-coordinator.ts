@@ -11,6 +11,12 @@ export interface Coordinator<Key, E, Reason = never> {
   readonly isActive: (key: Key) => Effect.Effect<boolean>
   /** Starts an execution while idle, or joins the active execution and returns its exit. */
   readonly run: (key: Key) => Effect.Effect<void, E>
+  /**
+   * Claims process-local ownership without starting lifecycle hooks or a drain. Wakes join the
+   * reservation until it starts. Abandoning suppresses settlement for the reserved attempt but
+   * preserves a pending wake as a fresh execution.
+   */
+  readonly reserve: (key: Key) => Effect.Effect<Reservation | undefined>
   /** Rings the doorbell: an idle key starts an execution; an active one drains again before settling. */
   readonly wake: (key: Key, scope?: Promotable) => Effect.Effect<void>
   /**
@@ -29,6 +35,14 @@ export interface Coordinator<Key, E, Reason = never> {
   readonly awaitIdle: (key: Key) => Effect.Effect<void>
 }
 
+export interface Reservation {
+  readonly active: Effect.Effect<boolean>
+  /** Atomically wakes unless a deliberate stop has invalidated this recovery reservation. */
+  readonly wake: Effect.Effect<boolean>
+  readonly start: Effect.Effect<void>
+  readonly abandon: Effect.Effect<void>
+}
+
 /**
  * One execution is a busy period for one key: one fiber that drains from the first wake
  * until the key would stay idle. `pendingWake` is the doorbell: work recorded during the
@@ -43,7 +57,13 @@ type Execution<E, Reason> = {
   scope: Promotable
   pendingWake?: Promotable
   stopping: boolean
+  publishSettlement: boolean
   interruptionReason?: Reason
+}
+
+type ReservationState = {
+  cancelled: boolean
+  started: boolean
 }
 
 /**
@@ -69,6 +89,7 @@ export const make = <Key, E, Reason = never>(options: {
 }): Effect.Effect<Coordinator<Key, E, Reason>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const executions = new Map<Key, Execution<E, Reason>>()
+    const reservations = new Map<Key, Set<ReservationState>>()
     const fork = yield* FiberSet.makeRuntime<never, void, never>()
 
     const loop = (key: Key, execution: Execution<E, Reason>, force: boolean): Effect.Effect<void, E> =>
@@ -84,11 +105,12 @@ export const make = <Key, E, Reason = never>(options: {
         ),
       )
 
-    const start = (key: Key, force: boolean, scope: Promotable) => {
+    const start = (key: Key, force: boolean, scope: Promotable, gate?: Deferred.Deferred<void>) => {
       const execution: Execution<E, Reason> = {
         done: Deferred.makeUnsafe<void, E>(),
         scope,
         stopping: false,
+        publishSettlement: true,
       }
       executions.set(key, execution)
       // The leading yield lets `owner` be assigned before the drain can settle, and keeps
@@ -96,12 +118,19 @@ export const make = <Key, E, Reason = never>(options: {
       // Drains start one tick after wake; callers observe progress through events or run.
       execution.owner = fork(
         Effect.yieldNow.pipe(
+          Effect.andThen(gate ? Deferred.await(gate) : Effect.void),
           Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
           Effect.andThen(loop(key, execution, force)),
           Effect.onExit((exit) =>
             Effect.sync(() => {
               execution.owner = undefined
-            }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)),
+            }).pipe(
+              Effect.andThen(
+                execution.publishSettlement
+                  ? options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void
+                  : Effect.void,
+              ),
+            ),
           ),
           Effect.onExit((exit) => Effect.sync(() => settle(key, execution, exit))),
           Effect.exit,
@@ -133,6 +162,40 @@ export const make = <Key, E, Reason = never>(options: {
         return Deferred.await(start(key, true, "input").done)
       })
 
+    const reserve = (key: Key): Effect.Effect<Reservation | undefined> =>
+      Effect.sync(() => {
+        if (executions.has(key)) return
+        const gate = Deferred.makeUnsafe<void>()
+        const execution = start(key, true, "input", gate)
+        const reservation = { cancelled: false, started: false }
+        const existing = reservations.get(key)
+        if (existing) existing.add(reservation)
+        else reservations.set(key, new Set([reservation]))
+        return {
+          active: Effect.sync(() => executions.get(key) === execution && !execution.stopping),
+          wake: Effect.sync(() => {
+            if (!reservation.started || reservation.cancelled) return false
+            const current = executions.get(key)
+            if (current?.stopping) return false
+            if (current) current.pendingWake = "input"
+            else start(key, false, "input")
+            return true
+          }),
+          start: Effect.sync(() => {
+            if (executions.get(key) !== execution || execution.stopping) return
+            reservation.started = true
+            Deferred.doneUnsafe(gate, Exit.void)
+          }),
+          abandon: Effect.sync(() => {
+            if (executions.get(key) !== execution || execution.stopping || execution.owner === undefined) return
+            reservation.cancelled = true
+            execution.stopping = true
+            execution.publishSettlement = false
+            fork(Fiber.interrupt(execution.owner))
+          }),
+        }
+      })
+
     const wake = (key: Key, scope: Promotable = "input") =>
       Effect.sync(() => {
         const execution = executions.get(key)
@@ -156,6 +219,8 @@ export const make = <Key, E, Reason = never>(options: {
           return false
         }
         execution.stopping = true
+        for (const reservation of reservations.get(key) ?? []) reservation.cancelled = true
+        reservations.delete(key)
         // Wakes recorded so far belong to the interrupted intent; the interrupt claims them.
         // Wakes arriving during cleanup are new admissions and restart normally at settle.
         execution.pendingWake = undefined
@@ -179,6 +244,7 @@ export const make = <Key, E, Reason = never>(options: {
       active: Effect.sync(() => new Set(executions.keys())),
       isActive,
       run,
+      reserve,
       wake,
       interrupt: (key, reason, options) =>
         Effect.suspend(() => {

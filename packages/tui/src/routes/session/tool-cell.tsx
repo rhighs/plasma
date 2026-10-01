@@ -82,11 +82,12 @@ export function ToolCell(props: { part: SessionMessageAssistantTool; detail: () 
   const pulse = () => pulseAt(now(), busy() && animate())
   const failed = createMemo(() => cellFailed(props.part))
   const label = createMemo(() => cellLabel(props.part, ctx.formatPath ?? ((p) => p), animate() ? now() : undefined))
-  const fg = () => (failed() ? theme.text.feedback.error.base : hover() ? theme.text.base : theme.text.muted)
+  const fg = () => (failed() ? theme.text.feedback.error.base : hover() ? theme.text.base : theme.text.activity)
   return (
     <box flexDirection="column" flexShrink={0}>
       <box
         paddingLeft={3}
+        paddingRight={3}
         flexDirection="row"
         onMouseOver={() => setHover(true)}
         onMouseOut={() => setHover(false)}

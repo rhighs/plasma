@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "a0a716dc-9aab-4a34-a2a3-2b7c80bce14f",
-  "prevIds": ["692ce168-c368-4aa0-b33e-33127c7ad9f8"],
+  "id": "6615fb41-4b5e-41dc-9e8c-e52b9dc91623",
+  "prevIds": ["a0a716dc-9aab-4a34-a2a3-2b7c80bce14f"],
   "ddl": [
     {
       "name": "account_state",
@@ -1639,6 +1639,26 @@
       "default": null,
       "generated": null,
       "name": "metadata",
+      "entityType": "columns",
+      "table": "session_v2"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "resume_requester_id",
+      "entityType": "columns",
+      "table": "session_v2"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "resume_task_id",
       "entityType": "columns",
       "table": "session_v2"
     },

@@ -105,12 +105,12 @@ ok $((SECONDS - t))
 t=$SECONDS
 step "/settings opens the settings page"
 type_prompt "/settings"
-wait_for "Appearance" 20
+wait_for "type to search" 20
 wait_for "Sidebar" 10
 tmux send-keys -t "$session" Right
 wait_for "Theme" 10
 tmux send-keys -t "$session" Escape
-wait_gone "Appearance" 10
+wait_gone "type to search" 10
 ok $((SECONDS - t))
 
 t=$SECONDS
@@ -118,15 +118,24 @@ step "<leader>, opens settings"
 tmux send-keys -t "$session" C-x
 sleep 0.2
 tmux send-keys -t "$session" ,
-wait_for "Appearance" 10
+wait_for "type to search" 10
 tmux send-keys -t "$session" Escape
-wait_gone "Appearance" 10
+wait_gone "type to search" 10
 ok $((SECONDS - t))
 
 t=$SECONDS
 step "prompt streams a reply"
 type_prompt "hello"
 wait_for "smoke-ok: hello" 60
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "prompt suggestion is shown and tab accepts it"
+wait_for "run the tests" 30
+tmux send-keys -t "$session" Tab
+sleep 0.3
+tmux send-keys -t "$session" Enter
+wait_for "smoke-ok: run the tests" 60
 ok $((SECONDS - t))
 
 t=$SECONDS
@@ -336,17 +345,17 @@ t=$SECONDS
 step "agent roster shows a running child and opens it from the keyboard"
 type_prompt "delegate long to a subagent"
 wait_for "long background job" 30
-wait_for "you are here" 10
+wait_for "general.*responding" 10
 tmux send-keys -t "$session" C-x
 sleep 0.2
 tmux send-keys -t "$session" o
 wait_for "esc back" 10
 tmux send-keys -t "$session" Enter
 wait_for "Child session · esc parent" 15
-screen | grep -q "parent session" || { echo "FAIL: child roster has no parent row" >&2; screen >&2; exit 1; }
+screen | grep -q "general.*responding" || { echo "FAIL: child roster lost the running row" >&2; screen >&2; exit 1; }
 tmux send-keys -t "$session" Escape
 wait_gone "Child session · esc parent" 15
-screen | grep -q "you are here" || { echo "FAIL: roster lost after returning" >&2; screen >&2; exit 1; }
+screen | grep -q "general.*responding" || { echo "FAIL: roster lost after returning" >&2; screen >&2; exit 1; }
 ok $((SECONDS - t))
 
 t=$SECONDS

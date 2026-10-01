@@ -54,11 +54,16 @@ export interface SessionTitle extends SessionRequest {
   result?: string
 }
 
+export interface SessionSuggestion extends SessionRequest {
+  /** Set to use this suggestion and skip the model request. */
+  result?: string
+}
+
 /**
  * Why a Session request is being made. Auxiliary requests share the Session's
  * hook identity but need to be told apart from the agent loop.
  */
-export type SessionRequestKind = "primary" | "compaction" | "title" | "generate"
+export type SessionRequestKind = "primary" | "compaction" | "title" | "suggestion" | "generate"
 
 export interface SessionModelRequest {
   readonly sessionID: Session.ID
@@ -141,6 +146,7 @@ export interface SessionHooks {
   readonly compaction: SessionCompaction
   readonly generate: SessionGenerate
   readonly title: SessionTitle
+  readonly suggestion: SessionSuggestion
   readonly "model.request": SessionModelRequest
   readonly "http.request": SessionHttpRequest
   readonly "http.response": SessionHttpResponse

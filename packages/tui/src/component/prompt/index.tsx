@@ -72,6 +72,7 @@ import { promptStatus, type PromptStatusTone } from "./status"
 import { PromptHints } from "./hints"
 import { turnTokensPerSecond } from "../../routes/session/rows"
 import { contextUsage } from "../../util/session"
+import { useTuiStartup } from "../../context/runtime"
 
 export type PromptProps = {
   sessionID?: string
@@ -166,6 +167,8 @@ export function Prompt(props: PromptProps) {
   const local = useLocal()
   const paths = useTuiPaths()
   const terminalEnvironment = useTuiTerminalEnvironment()
+  const startup = useTuiStartup()
+  let startupPromptID = startup.reload?.promptConsumed() ? undefined : startup.reload?.promptID
   const clipboard = useClipboard()
   const client = useClient()
   const editor = useEditorContext()
@@ -345,13 +348,19 @@ export function Prompt(props: PromptProps) {
   })
   let disposed = false
   let pasteQueue = Promise.resolve()
+  const [suggestion, setSuggestion] = createSignal<string>()
+
+  event.on("session.prompt.suggestion", (evt) => {
+    if (evt.data.sessionID !== props.sessionID) return
+    // A suggestion that arrives after the next turn started is already stale.
+    if (status() === "running") return
+    setSuggestion(evt.data.suggestion)
+  })
 
   const knownSlash = createMemo(() =>
     slashNames(keymapCommands(), data.location.command.list(currentLocation.ref) ?? []),
   )
-  const slashMark = createMemo(() =>
-    store.mode === "shell" ? undefined : slashToken(store.prompt.text, knownSlash()),
-  )
+  const slashMark = createMemo(() => (store.mode === "shell" ? undefined : slashToken(store.prompt.text, knownSlash())))
   createEffect(() => {
     const target = inputTarget()
     const token = slashMark()
@@ -405,6 +414,7 @@ export function Prompt(props: PromptProps) {
       () => props.sessionID,
       () => {
         setStore("placeholder", randomIndex(list().length))
+        setSuggestion(undefined)
       },
       { defer: true },
     ),
@@ -493,13 +503,31 @@ export function Prompt(props: PromptProps) {
         run: () => openImagePreview(0),
       },
       {
+        title: "Accept suggested prompt",
+        name: "prompt.suggestion.accept",
+        category: "Prompt",
+        palette: undefined,
+        enabled: () => !!suggestion() && store.mode === "normal" && status() !== "running" && !auto()?.visible,
+        run: (_input: string | undefined, event?: KeyEvent) => {
+          const text = suggestion()
+          if (!text) return
+          event?.preventDefault()
+          event?.stopPropagation()
+          input.setText(text)
+          setStore("prompt", { ...emptyPrompt(), text })
+          input.gotoBufferEnd()
+          setSuggestion(undefined)
+          dialog.clear()
+        },
+      },
+      {
         title: "Interrupt session",
         name: "session.interrupt",
         category: "Session",
         palette: undefined,
         enabled: status() === "running",
         run: () => {
-           if (!props.sessionID) return
+          if (!props.sessionID) return
           // One press interrupts; repeated presses resend the idempotent request.
           setStore("interrupt", store.interrupt + 1)
           client.api.session
@@ -632,6 +660,7 @@ export function Prompt(props: PromptProps) {
     enabled: !disabled(),
     bindings: [
       "prompt.submit",
+      "prompt.suggestion.accept",
       "prompt.editor",
       "prompt.editor_context.clear",
       "prompt.images.view",
@@ -690,6 +719,7 @@ export function Prompt(props: PromptProps) {
     setStore("prompt", emptyPrompt())
     setStore("extmarkToPart", new Map())
     input.clear()
+    setSuggestion(undefined)
   }
 
   // Captured once: the session route is keyed by sessionID, so this Prompt
@@ -936,7 +966,7 @@ export function Prompt(props: PromptProps) {
   Keymap.createLayer(() => {
     return {
       target: inputTarget,
-       enabled: inputTarget() !== undefined && !disabled() && store.prompt.text !== "" && status() !== "running",
+      enabled: inputTarget() !== undefined && !disabled() && store.prompt.text !== "" && status() !== "running",
       bindings: ["prompt.clear"],
     }
   })
@@ -979,7 +1009,7 @@ export function Prompt(props: PromptProps) {
           bind: "ctrl+c",
           title: "Exit shell mode",
           group: "Prompt",
-           enabled: () => store.prompt.text === "" && status() !== "running",
+          enabled: () => store.prompt.text === "" && status() !== "running",
           run: () => setStore("mode", "normal"),
         },
       ],
@@ -1105,23 +1135,50 @@ export function Prompt(props: PromptProps) {
     const trimmed = store.prompt.text.trim()
     const help = store.mode === "normal" ? /^\?\/([^\s]+)\s*$/.exec(trimmed) : null
     if (help) {
+      const startupID = startupPromptID
+      startupPromptID = undefined
       const name = help[1]!
       const command = keymapCommands().find((item) => item.slash?.name === name || item.slash?.aliases?.includes(name))
       const configured = (data.location.command.list(currentLocation.ref) ?? []).find((item) => item.name === name)
       clearPrompt()
       if (command) {
-        dialog.replace(() => <DialogCommandHelp name={command.slash!.name} title={command.title ?? name} description={command.description} aliases={command.slash?.aliases} arguments={command.slash?.arguments} shortcut={command.id ? shortcuts.get(command.id) : undefined} />)
+        dialog.replace(() => (
+          <DialogCommandHelp
+            name={command.slash!.name}
+            title={command.title ?? name}
+            description={command.description}
+            aliases={command.slash?.aliases}
+            arguments={command.slash?.arguments}
+            shortcut={command.id ? shortcuts.get(command.id) : undefined}
+          />
+        ))
+        if (startupID) startup.reload?.completePrompt()
         return true
       }
       if (configured) {
-        dialog.replace(() => <DialogCommandHelp name={name} title={configured.description ?? name} description={configured.description} arguments />)
+        dialog.replace(() => (
+          <DialogCommandHelp
+            name={name}
+            title={configured.description ?? name}
+            description={configured.description}
+            arguments
+          />
+        ))
+        if (startupID) startup.reload?.completePrompt()
         return true
       }
       toast.show({ message: `Unknown command: /${name}`, variant: "warning" })
+      if (startupID) startup.reload?.completePrompt()
       return true
     }
-    if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue"))
-      return delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
+    if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue")) {
+      const handled = delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
+      if (handled && startupPromptID) {
+        startupPromptID = undefined
+        startup.reload?.completePrompt()
+      }
+      return handled
+    }
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
     const inputText = expandTrackedPastedText(
       store.prompt.text,
@@ -1139,12 +1196,17 @@ export function Prompt(props: PromptProps) {
       return false
     }
     if (exitWord) {
+      startupPromptID = undefined
+      startup.reload?.completePrompt()
       void exit()
       return true
     }
     if (slash) {
+      const startupID = startupPromptID
+      startupPromptID = undefined
       clearPrompt()
       await slash.command.run(slash.input)
+      if (startupID) startup.reload?.completePrompt()
       return true
     }
     const slashHead = parseSlashHead(inputText, /\s/)
@@ -1173,6 +1235,8 @@ export function Prompt(props: PromptProps) {
       })
       return false
     }
+    const startupID = startupPromptID
+    startupPromptID = undefined
 
     // Snapshot the composer and clear it synchronously, before the first await.
     // Everything below reads the snapshot: text typed while a request is in
@@ -1299,6 +1363,7 @@ export function Prompt(props: PromptProps) {
         await commitSelection()
         await props.onEmptySubmit?.()
       })
+      if (startupID) startup.reload?.completePrompt()
       return true
     }
     history.append(entry)
@@ -1308,7 +1373,11 @@ export function Prompt(props: PromptProps) {
     if (currentMode === "shell") {
       move.startSubmit()
       const send = () => client.api.session.shell({ sessionID: target, command: inputText })
-      void (newSession ? newSession.gate.then(send).catch(newSession.recover) : send())
+      void (newSession ? newSession.gate.then(send) : send())
+        .then(() => {
+          if (startupID) startup.reload?.completePrompt()
+        })
+        .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to run shell command", error)))
       setStore("mode", "normal")
     } else if (slashHead && isCommand) {
       const send = async () => {
@@ -1325,9 +1394,11 @@ export function Prompt(props: PromptProps) {
           delivery,
         })
       }
-      void (newSession ? newSession.gate.then(send) : send()).catch((error) =>
-        newSession ? newSession.recover(error) : fail("Failed to run command", error),
-      )
+      void (newSession ? newSession.gate.then(send) : send())
+        .then(() => {
+          if (startupID) startup.reload?.completePrompt()
+        })
+        .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to run command", error)))
     } else {
       move.startSubmit()
       if (!(await attempt("Failed to prepare session", prepareAgent))) return true
@@ -1358,6 +1429,7 @@ export function Prompt(props: PromptProps) {
       // the composer unless the user has started typing something new.
       data.session
         .prompt({
+          id: startupID,
           sessionID: target,
           text: inputText,
           files: entry.files,
@@ -1369,6 +1441,9 @@ export function Prompt(props: PromptProps) {
           // compaction setup. Cached state may still precede their SSE echoes;
           // the server makes an unchanged selection a no-op.
           prepare: commitModel,
+        })
+        .then(() => {
+          if (startupID) startup.reload?.completePrompt()
         })
         .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to send prompt", error)))
       if (pendingEditorSelection) editor.markSelectionSent()
@@ -1586,6 +1661,9 @@ export function Prompt(props: PromptProps) {
   createEffect(() => {
     if (status() !== "running") setStore("interrupt", 0)
   })
+  createEffect(() => {
+    if (status() === "running") setSuggestion(undefined)
+  })
   createEffect(() => promptRef.setInterrupting(store.interrupt > 0))
   onCleanup(() => promptRef.setInterrupting(false))
   const borderHighlight = createMemo(() => tint(theme.border.base, highlight(), agentMetaAlpha()))
@@ -1602,6 +1680,8 @@ export function Prompt(props: PromptProps) {
         if (!shell().length) return undefined
         return `Run a command… "${shell()[store.placeholder % shell().length]}"`
       }
+      const suggested = suggestion()
+      if (suggested && store.prompt.text === "" && status() !== "running") return suggested
       if (!list().length) return undefined
       return list()[store.placeholder % list().length]
     })()
@@ -1825,6 +1905,7 @@ export function Prompt(props: PromptProps) {
               onContentChange={() => {
                 const value = input.plainText
                 setStore("prompt", "text", value)
+                if (value !== "") setSuggestion(undefined)
                 auto()?.onInput(value)
                 syncExtmarksWithPromptParts()
                 setCursorVersion((value) => value + 1)

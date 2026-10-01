@@ -124,7 +124,7 @@ export const layer = Layer.effect(
             Effect.orElseSucceed(() => firstUser.text),
           )
         : firstUser.text
-      const selection = yield* context.selectTitle(session)
+      const selection = yield* context.selectAuxiliary(session)
       if (!selection) return
       const title =
         (yield* attempt({ session, agent: selection.agent, text, model: selection.selected })) ??

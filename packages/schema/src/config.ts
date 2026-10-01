@@ -68,6 +68,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   snapshots: Schema.Boolean.pipe(optional).annotate({
     description: "Enable snapshots used for undo and revert behavior",
   }),
+  prompt_suggestion: Schema.Boolean.pipe(optional).annotate({
+    description: "Suggest the user's next prompt after each turn (default: true)",
+  }),
   watcher: ConfigWatcher.Info.pipe(optional).annotate({
     description: "Filesystem watcher configuration",
   }),

@@ -305,6 +305,8 @@ import type {
   WorkflowRetryOutput,
   WorkflowCancelInput,
   WorkflowCancelOutput,
+  WorkflowSaveInput,
+  WorkflowSaveOutput,
   TeamGetInput,
   TeamGetOutput,
 } from "../api/api.js"
@@ -1731,7 +1733,7 @@ const EndpointWorkflowStart = (raw: RawClient["server.workflow"]) => (input: Wor
   preserveEffect<WorkflowStartOutput>()(
     raw["workflow.start"]({
       params: { sessionID: input["sessionID"] },
-      payload: { workflow: input["workflow"], input: input["input"] },
+      payload: { workflow: input["workflow"], input: input["input"], script: input["script"], path: input["path"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -1768,6 +1770,14 @@ const EndpointWorkflowCancel = (raw: RawClient["server.workflow"]) => (input: Wo
     raw["workflow.cancel"]({ params: { runID: input["runID"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointWorkflowSave = (raw: RawClient["server.workflow"]) => (input: WorkflowSaveInput) =>
+  preserveEffect<WorkflowSaveOutput>()(
+    raw["workflow.save"]({
+      params: { runID: input["runID"] },
+      payload: { name: input["name"], scope: input["scope"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const adaptGroupWorkflow = (raw: RawClient["server.workflow"]) => ({
   definition: { list: EndpointWorkflowDefinitionList(raw) },
   list: EndpointWorkflowList(raw),
@@ -1778,6 +1788,7 @@ const adaptGroupWorkflow = (raw: RawClient["server.workflow"]) => ({
   resume: EndpointWorkflowResume(raw),
   retry: EndpointWorkflowRetry(raw),
   cancel: EndpointWorkflowCancel(raw),
+  save: EndpointWorkflowSave(raw),
 })
 
 const EndpointTeamGet = (raw: RawClient["server.team"]) => (input: TeamGetInput) =>

@@ -15,6 +15,7 @@ export function run(row: RunRow): Workflow.Run {
     sessionID: row.session_id,
     workflow: row.workflow,
     source: row.source,
+    ...(row.path ? { path: row.path } : {}),
     ...(row.input !== null ? { input: row.input } : {}),
     status: row.status,
     ...(row.current_step ? { currentStep: row.current_step } : {}),
@@ -52,6 +53,11 @@ export function step(row: StepRow): Workflow.Step {
 }
 
 /**
+ * Reason a restart sweep writes on the runs it pauses, so boot recovery can tell them from runs a user paused.
+ */
+export const RESTART_REASON = "The server restarted while the workflow ran"
+
+/**
  * Stops every run the previous process left in flight: runs pause with a reason and in-flight steps become
  * interrupted, so resuming replays completed steps and runs the interrupted ones again.
  */
@@ -76,10 +82,19 @@ export const interruptAll = (db: Database.Interface["db"]) =>
       .run()
     yield* db
       .update(WorkflowRunTable)
-      .set({ status: "paused", reason: "The server restarted while the workflow ran", time_updated: now })
+      .set({ status: "paused", reason: RESTART_REASON, time_updated: now })
       .where(inArray(WorkflowRunTable.status, ["queued", "running", "waiting"]))
       .run()
   }).pipe(Effect.orDie)
+
+/** Runs a restart sweep paused, so boot recovery continues them instead of losing the work. */
+export const pausedByRestart = (db: Database.Interface["db"]) =>
+  db
+    .select({ id: WorkflowRunTable.id })
+    .from(WorkflowRunTable)
+    .where(and(eq(WorkflowRunTable.status, "paused"), eq(WorkflowRunTable.reason, RESTART_REASON)))
+    .all()
+    .pipe(Effect.orDie)
 
 export const byID = (db: Database.Interface["db"], id: Workflow.RunID) =>
   db.select().from(WorkflowRunTable).where(eq(WorkflowRunTable.id, id)).get().pipe(Effect.orDie)

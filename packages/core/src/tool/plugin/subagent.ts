@@ -3,7 +3,7 @@ export * as SubagentTool from "./subagent.js"
 import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
 import type { SessionHooks } from "@supercode/plugin/effect/session"
-import { Effect, Predicate, Schema } from "effect"
+import { DateTime, Effect, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
@@ -52,6 +52,11 @@ export const Output = Schema.Struct({
   output: Schema.String,
 })
 export const cancelName = "subagent_cancel"
+export const resumeName = "session_resume"
+
+export const ResumeInput = Schema.Struct({
+  sessionID: SessionSchema.ID.annotate({ description: "The ID of an interrupted or failed child of this session." }),
+})
 
 export const CancelInput = Schema.Struct({
   sessionID: SessionSchema.ID.annotate({ description: "The sessionID of a subagent this session started." }),
@@ -64,7 +69,7 @@ export const CancelOutput = Schema.Struct({
 
 export const cancelDescription = [
   "Cancels a subagent this session started, typically one running in the background, when its work is no longer needed.",
-  "The subagent is interrupted and its task ends as cancelled. Its session keeps the partial work; pass its sessionID to the subagent tool to continue it later.",
+  "The subagent is interrupted and its task ends as cancelled. Its session keeps the partial work; use session_resume with its sessionID to resume it, or pass its sessionID to the subagent tool with new instructions.",
 ].join("\n")
 
 export const description = [
@@ -167,6 +172,63 @@ export const Plugin = {
                 metadata: output,
               })),
             ),
+        }),
+      )
+      .pipe(Effect.orDie)
+
+    yield* ctx.tool
+      .transform((editor) =>
+        editor.add({
+          name: resumeName,
+          options: { codemode: false, permission: name },
+          description:
+            "Explicitly resume an interrupted or failed child session by ID, keeping its transcript, agent and model. Runs in the background and opens an inspection tab in the requesting TUI. Only children of this session are eligible; running, archived and completed sessions cannot be resumed. You will be notified when it finishes.",
+          input: ResumeInput,
+          output: Output,
+          execute: (input, context) =>
+            Effect.gen(function* () {
+              const child = yield* sessions.get(input.sessionID).pipe(
+                Effect.mapError(
+                  (error) => new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
+                ),
+              )
+              if (child.parentID !== context.sessionID)
+                return yield* new ToolFailure({ message: `Session ${child.id} is not a child of the current session` })
+              if (child.time.archived !== undefined)
+                return yield* new ToolFailure({ message: `Session ${child.id} is archived` })
+              if ((yield* sessions.active).has(child.id))
+                return yield* new ToolFailure({ message: `Session ${child.id} is active` })
+              if (child.outcome === "succeeded")
+                return yield* new ToolFailure({ message: `Session ${child.id} already succeeded` })
+              if (child.agent === undefined)
+                return yield* new ToolFailure({ message: `Session ${child.id} has no agent` })
+              if (child.outcome !== "interrupted" && child.outcome !== "failed")
+                return yield* new ToolFailure({ message: `Session ${child.id} has no resumable outcome` })
+              const launched = yield* runner.launch({
+                parentID: context.sessionID,
+                sessionID: child.id,
+                title: child.title ?? "Resumed subagent",
+                agent: child.agent,
+                anyAgent: true,
+                onlyIfIdle: {
+                  outcome: child.outcome, idle: child.time.idle && DateTime.toEpochMillis(child.time.idle),
+                  agent: child.agent, model: child.model,
+                },
+                prompt:
+                  "Your parent session explicitly resumed your work. Continue from where you left off without repeating completed work.",
+                background: true,
+                source: { agent: context.agent, messageID: context.messageID, id: context.id },
+              })
+              const result = yield* runner.background(launched)
+              const output = backgroundResult(result.sessionID, result.task.id)
+              return {
+                output,
+                content: output.output,
+                metadata: {
+                  "supercode.session_resume": { sessionID: child.id, requesterID: context.sessionID, taskID: result.task.id },
+                },
+              }
+            }),
         }),
       )
       .pipe(Effect.orDie)

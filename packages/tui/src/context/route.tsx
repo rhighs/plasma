@@ -37,7 +37,7 @@ export const { use: useRoute, provider: RouteProvider } = createSimpleContext({
   init: (props: { initialRoute?: Route }) => {
     const startup = useTuiStartup()
     const [store, setStore] = createStore<Route>(
-      props.initialRoute ?? initialRoute(startup.initialRoute) ?? { type: "home" },
+      props.initialRoute ?? decodeInitialRoute(startup.initialRoute) ?? { type: "home" },
     )
 
     return {
@@ -51,9 +51,13 @@ export const { use: useRoute, provider: RouteProvider } = createSimpleContext({
   },
 })
 
-function initialRoute(value: unknown): Route | undefined {
+export function decodeInitialRoute(value: unknown): Route | undefined {
   if (!value || typeof value !== "object" || !("type" in value)) return
-  if (value.type === "home") return { type: "home" }
+  if (value.type === "home") {
+    if (!("location" in value)) return { type: "home" }
+    const location = locationRef(value.location)
+    return location ? { type: "home", location } : { type: "home" }
+  }
   if (value.type === "session" && "sessionID" in value && typeof value.sessionID === "string") {
     return { type: "session", sessionID: value.sessionID }
   }
@@ -71,6 +75,13 @@ function initialRoute(value: unknown): Route | undefined {
     if (data) return { type: "plugin", id: value.id, name: value.name, data }
     return { type: "plugin", id: value.id, name: value.name }
   }
+}
+
+function locationRef(value: unknown): LocationRef | undefined {
+  if (!value || typeof value !== "object" || !("directory" in value) || typeof value.directory !== "string") return
+  if (!("workspaceID" in value) || value.workspaceID === undefined) return { directory: value.directory }
+  if (typeof value.workspaceID !== "string") return
+  return { directory: value.directory, workspaceID: value.workspaceID }
 }
 
 export function useRouteData<T extends Route["type"]>(type: T) {

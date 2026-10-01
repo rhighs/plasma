@@ -22,9 +22,14 @@ export function PromptFooter(props: {
     return SessionGoal.fromMetadata(session.metadata)
   })
   const now = useNow(() => info()?.status === "active")
+  const ultracode = createMemo(() => {
+    if (!props.sessionID || !props.showDetails) return false
+    const session = props.context.data.session.get(props.sessionID)
+    return session?.parentID ? false : session?.metadata?.ultracode === true
+  })
   const goal = createMemo(() => {
     const value = info()
-    if (!value) return
+    if (!value || value.status === "completed") return
     const active = value.status === "active"
     const run = goalRun(props.context.data.session.message.list(props.sessionID!))
     // Active goals read like Claude Code's indicator: a marker, the condition, and how long it has been running.
@@ -42,6 +47,11 @@ export function PromptFooter(props: {
   return (
     <Switch>
       <Match when={props.mode === "normal"}>
+        <Show when={ultracode()}>
+          <text fg={theme().text.action.secondary.base} wrapMode="none" flexShrink={0}>
+            ultracode
+          </text>
+        </Show>
         <Show when={goal()}>
           {(val) => (
             <text fg={theme().text.muted} wrapMode="none" flexShrink={0}>

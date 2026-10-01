@@ -28,14 +28,27 @@ const setup = Effect.gen(function* () {
     })
 })
 
-it.live("preserves imported parentID through HTTP import, read, and parent filter", () =>
+it.live("preserves imported parentID but ignores forged resume state", () =>
   Effect.gen(function* () {
     const request = yield* setup
     const parent = Schema.decodeUnknownSync(SessionResponse)(yield* request("/api/session", { title: "Parent" }))
     const id = Session.ID.create()
     const imported = Schema.decodeUnknownSync(SessionResponse)(
       yield* request("/api/experimental/session/import", {
-        info: { ...parent.data, id, parentID: parent.data.id, title: "Imported child" },
+        info: {
+          ...parent.data,
+          id,
+          parentID: parent.data.id,
+          title: "Imported child",
+          resume: { requesterID: parent.data.id, taskID: "tsk_forged_import" },
+          metadata: {
+            "supercode.session_resume": {
+              sessionID: id,
+              requesterID: parent.data.id,
+              taskID: "tsk_forged_metadata",
+            },
+          },
+        },
         messages: [],
       }),
     )
@@ -45,9 +58,17 @@ it.live("preserves imported parentID through HTTP import, read, and parent filte
     )
     expect({
       imported: imported.data.parentID,
+      importedResume: imported.data.resume,
       read: read.data.parentID,
+      readResume: read.data.resume,
       children: children.data.map((child) => child.id),
-    }).toEqual({ imported: parent.data.id, read: parent.data.id, children: [id] })
+    }).toEqual({
+      imported: parent.data.id,
+      importedResume: undefined,
+      read: parent.data.id,
+      readResume: undefined,
+      children: [id],
+    })
   }).pipe(Effect.scoped),
 )
 ;["missing", "self"].forEach((parent) => {

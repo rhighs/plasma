@@ -3,6 +3,7 @@ export * as ServerFetch from "./fetch"
 import { Context, Effect, Layer } from "effect"
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/unstable/http"
 import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { Workflow } from "@supercode/core/workflow"
 import type { LayerNode } from "@supercode/util/effect/layer-node"
 import { isAllowedCorsOrigin } from "./cors"
 import { createRoutes } from "./routes"
@@ -40,9 +41,11 @@ export const make = Effect.fn("ServerFetch.make")(function* (options: ServerOpti
   const context = yield* Layer.build(
     createRoutes(options, () => [], boot.overrides ?? []).pipe(Layer.provide(HttpServer.layerServices)),
   )
-  // Forked so the returned handler is never delayed; resumed drains are already
-  // logged and durably recorded by the execution layer.
-  yield* Effect.forkDetach(Context.get(context, SessionRestart.Service).resumeSuspendedSessions)
+  // Finish reconstructing durable ownership before requests can mutate recovered work.
+  // Session drains continue asynchronously after their Job records have been installed.
+  yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions.pipe(
+    Effect.andThen(Context.get(context, Workflow.Service).resumeRestarted),
+  )
   return Context.get(context, HttpRouter.HttpRouter)
     .asHttpEffect()
     .pipe(

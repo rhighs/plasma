@@ -1,12 +1,15 @@
 export * as SessionRestart from "./restart.js"
 
-import { Context, Effect, Layer } from "effect"
+import { Cause, Context, Effect, Layer } from "effect"
+import { and, eq, isNotNull } from "drizzle-orm"
+import { SessionTable } from "../sql.js"
 import { makeGlobalNode } from "@supercode/util/effect/app-node"
 import { Bus } from "../../bus.js"
 import { Job } from "../../job.js"
 import { Session } from "../../session.js"
 import { SessionEvent } from "../event.js"
 import { SessionExecution } from "../execution.js"
+import type { Reservation } from "../run-coordinator.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
 import { ShellResult } from "../../shell/result.js"
@@ -40,6 +43,8 @@ export interface Options {
 }
 
 const DEFAULT_MAX_ATTEMPTS = 10
+
+class ResumeClaimLost extends Error {}
 
 export interface Interface {
   /**
@@ -85,28 +90,57 @@ export const layer = (options?: Options) =>
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
 
-      const prepareResume = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-        // Durable before the resume runs, so a crash inside the resumed turn is
-        // counted by the next sweep and the budget cannot be dodged.
-        const attempts = yield* store.countResume(sessionID)
-        if (attempts === undefined) return false
+      const prepareResume = Effect.fnUntraced(function* (
+        sessionID: SessionSchema.ID,
+        owned: Effect.Effect<boolean> = Effect.succeed(true),
+      ) {
+        const current = yield* db.select({
+          claimed: SessionTable.time_suspended,
+          attempts: SessionTable.resume_attempts,
+        }).from(SessionTable).where(eq(SessionTable.id, sessionID)).get().pipe(Effect.orDie)
+        if (!current || current.claimed === null) return false
+        const claim = current.claimed
+        const attempts = current.attempts + 1
+        const commit = (exhausted: boolean) => () =>
+          Effect.gen(function* () {
+            if (!(yield* owned)) return yield* Effect.die(new ResumeClaimLost())
+            const row = yield* db.update(SessionTable).set(exhausted ? {
+              time_suspended: null,
+              resume_attempts: 0,
+            } : {
+              resume_attempts: attempts,
+            }).where(and(
+              eq(SessionTable.id, sessionID),
+              eq(SessionTable.time_suspended, claim),
+              eq(SessionTable.resume_attempts, current.attempts),
+            )).returning({ id: SessionTable.id }).get().pipe(Effect.orDie)
+            if (!row) return yield* Effect.die(new ResumeClaimLost())
+          })
+        const publish = <A>(effect: Effect.Effect<A>) =>
+          effect.pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Cause.squash(cause) instanceof ResumeClaimLost ? Effect.succeed(false) : Effect.failCause(cause),
+            ),
+          )
         if (attempts > maxAttempts) {
-          // Terminalize instead: the release hook clears the claim and resets the
-          // counter atomically with the terminal event.
-          yield* bus.publish(
+          yield* publish(bus.publish(
             SessionEvent.Execution.Failed,
             { sessionID, error: RESUME_EXHAUSTED },
-            { commit: () => store.release(sessionID) },
-          )
+            { commit: commit(true) },
+          ))
           return false
         }
-        yield* bus.publish(SessionEvent.Synthetic, {
-          sessionID,
-          text: CONTINUE_AFTER_SERVER_RESTART,
-          description: "Continuing after restart",
-          metadata: { notice: "restart" },
-        })
-        return true
+        return yield* publish(bus.publish(
+          SessionEvent.Synthetic,
+          {
+            sessionID,
+            text: CONTINUE_AFTER_SERVER_RESTART,
+            description: "Continuing after restart",
+            metadata: { notice: "restart" },
+          },
+          { commit: commit(false) },
+        ))
       })
 
       const recoverShell = Effect.fnUntraced(function* (
@@ -149,35 +183,75 @@ export const layer = (options?: Options) =>
       const recoverSubagent = Effect.fnUntraced(function* (
         background: Job.Background,
         recovery: Extract<Job.Recovery, { kind: "subagent" }>,
-        suspended: ReadonlySet<SessionSchema.ID>,
+        reservations: ReadonlyMap<SessionSchema.ID, Reservation>,
       ) {
         const child = yield* store.get(recovery.childSessionID)
-        if (!child || child.parentID !== recovery.parentSessionID || !(yield* store.get(recovery.parentSessionID))) {
-          yield* jobs.completeBackground(background.notificationID)
-          return
-        }
+        const parent = yield* store.get(recovery.parentSessionID)
+        if (!child || child.parentID !== recovery.parentSessionID || !parent)
+          return {
+            parentID: parent?.id,
+            deliver: Effect.gen(function* () {
+              if (recovery.taskID) yield* tasks.fail(Task.ID.make(recovery.taskID), { error: "Subagent session or parent no longer exists" }).pipe(Effect.ignore)
+              yield* jobs.completeBackground(background.notificationID)
+            }),
+          }
 
-        const notify = Effect.fnUntraced(function* (result: Pick<Job.Background, "status" | "output" | "error">) {
+        const notify = Effect.fnUntraced(function* (
+          result: Pick<Job.Background, "status" | "output" | "error">,
+          resume: false | Effect.Effect<boolean> | undefined,
+        ) {
           yield* SubagentCompletion.deliver(sessions, jobs, tasks, {
             ...result,
             recovery,
             notificationID: background.notificationID,
-            resume: suspended.has(recovery.parentSessionID) ? false : undefined,
+            resume,
           }).pipe(Effect.orDie)
         })
+        const notification = (
+          result: Pick<Job.Background, "status" | "output" | "error">,
+          resume: false | Effect.Effect<boolean> | undefined = reservations.has(recovery.parentSessionID)
+            ? false
+            : undefined,
+        ) =>
+          ({
+            parentID: recovery.parentSessionID,
+            deliver: notify(result, resume),
+          })
 
         if (background.status !== "running") {
-          yield* notify(background)
-          return
+          return notification(background)
+        }
+        if (recovery.resume) {
+          const intent = child.resume
+          if (intent?.taskID !== recovery.taskID || intent?.requesterID !== recovery.parentSessionID)
+            return notification({ status: "error", error: "Resume admission did not complete before restart" })
+        }
+        if (recovery.resume) {
+          const claim = yield* db.select({ claimed: SessionTable.time_suspended }).from(SessionTable)
+            .where(eq(SessionTable.id, child.id)).get().pipe(Effect.orDie)
+          // A terminal projection releases the claim even when its idle timestamp shares the
+          // admission millisecond. Shutdown advances idle but deliberately retains the claim.
+          if (claim?.claimed === null) {
+            const messages = yield* store.context(child.id).pipe(Effect.orDie)
+            const assistant = messages.findLast((message) => message.type === "assistant")
+            return notification(child.outcome === "succeeded"
+              ? { status: "completed", output: SubagentCompletion.text(assistant) }
+              : child.outcome === "failed"
+                ? { status: "error", error: assistant?.type === "assistant" ? assistant.error?.message ?? "Subagent failed" : "Subagent failed" }
+                : { status: "cancelled" })
+          }
         }
         if (yield* execution.isActive(recovery.childSessionID)) return
-        if (!(yield* prepareResume(recovery.childSessionID))) {
-          yield* notify({ status: "error", error: RESUME_EXHAUSTED.message })
-          return
+        if (!(yield* prepareResume(
+          recovery.childSessionID,
+          execution.isActive(recovery.childSessionID).pipe(Effect.map((active) => !active)),
+        ))) {
+          return notification({ status: "error", error: RESUME_EXHAUSTED.message })
         }
 
         yield* jobs.start({
           id: background.id,
+          generation: recovery.taskID ?? background.notificationID,
           type: "subagent",
           title: recovery.description,
           notificationID: background.notificationID,
@@ -199,7 +273,10 @@ export const layer = (options?: Options) =>
         })
         yield* jobs.background(background.id)
         yield* jobs.wait({ id: background.id }).pipe(
-          Effect.flatMap((result) => (result.info ? notify(result.info) : Effect.void)),
+          Effect.flatMap((result) => {
+            if (!result.info) return Effect.void
+            return notification(result.info, reservations.get(recovery.parentSessionID)?.wake).deliver
+          }),
           Effect.forkIn(scope),
         )
       })
@@ -213,43 +290,78 @@ export const layer = (options?: Options) =>
               ? [background.recovery.childSessionID]
               : [],
           )
-          // Early notices wait for recovery's accounting, including Sessions that exhaust their budget.
-          const suspended = new Set(
-            [...(yield* store.listSuspended()), ...children].filter((sessionID) => !active.has(sessionID)),
-          )
           yield* store.releaseChildClaims(children)
+          const reservations = new Map(
+            (yield* Effect.forEach(
+              (yield* store.listSuspended()).filter((sessionID) => !active.has(sessionID)),
+              Effect.fnUntraced(function* (sessionID) {
+                const reservation = yield* execution.reserveRecovery(sessionID)
+                return reservation ? [[sessionID, reservation] as const] : []
+              }),
+            )).flat(),
+          )
           yield* WorkflowStore.interruptAll(db)
-          const recoverable = new Set(children)
-          // Tasks whose run died with the previous process; resumable background children keep running.
+          const recoverable = pending.flatMap((background) =>
+            background.recovery.kind === "subagent" ? [background.recovery] : [],
+          )
+          // Pending terminal notices still own settlement of their exact task generation.
+          // Only old markers without task identity retain session-wide compatibility.
           yield* tasks.recover(
-            (task) => task.sessionID === undefined || !recoverable.has(task.sessionID),
+            (task) => !recoverable.some((recovery) =>
+              recovery.taskID === undefined
+                ? recovery.childSessionID === task.sessionID
+                : recovery.taskID === task.id,
+            ),
             "Interrupted by a server restart",
           )
-          yield* Effect.forEach(
+          const notifications = yield* Effect.forEach(
             // Admit shell outcomes before a recovered child can start its first model request.
             pending.toSorted((a, b) => Number(a.recovery.kind === "subagent") - Number(b.recovery.kind === "subagent")),
             Effect.fnUntraced(function* (background) {
               if ((yield* jobs.get(background.id))?.status === "running") return
               const recovery = background.recovery
-              yield* recovery.kind === "shell"
-                ? recoverShell(background, recovery)
-                : recoverSubagent(background, recovery, suspended)
+              if (recovery.kind === "subagent") return yield* recoverSubagent(background, recovery, reservations)
+              yield* recoverShell(background, recovery)
             }),
-            { discard: true },
           )
-
-          // Background completion can wake a parent, so inspect local ownership only after recovery.
-          const resumed = yield* execution.active
-          yield* Effect.forEach(
-            (yield* store.listSuspended()).filter((sessionID) => !resumed.has(sessionID)),
-            (sessionID) =>
-              execution
-                .resume(sessionID)
-                .pipe(Effect.ignore, Effect.forkIn(scope), Effect.when(prepareResume(sessionID))),
-            { concurrency: "unbounded", discard: true },
+          const terminal = notifications.filter(
+            (notification): notification is NonNullable<typeof notification> => notification !== undefined,
           )
-          // Async observers consult this set at delivery; later completions wake parents normally.
-          suspended.clear()
+          const recoveries = [...reservations].map(([sessionID, reservation]) =>
+            Effect.gen(function* () {
+              yield* Effect.forEach(
+                terminal.filter((notification) => notification.parentID === sessionID),
+                (notification) => notification.deliver,
+                { discard: true },
+              )
+              if (!(yield* reservation.active)) return
+              if (!(yield* prepareResume(sessionID, reservation.active))) {
+                yield* reservation.abandon
+                return
+              }
+              yield* reservation.start
+            }).pipe(
+              // Keep the parent's process-local reservation and durable claim when a required
+              // completion cannot be admitted. A later explicit stop can release it safely.
+              Effect.catchCause((cause) =>
+                Effect.logError("Failed to prepare recovered Session", { cause, sessionID }),
+              ),
+            ),
+          )
+          const unowned = terminal
+            .filter((notification) => !notification.parentID || !reservations.has(notification.parentID))
+            .map((notification) =>
+              notification.deliver.pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logError("Failed to deliver recovered subagent completion", { cause }),
+                ),
+              ),
+            )
+          if (recoveries.length + unowned.length > 0)
+            yield* Effect.forEach([...recoveries, ...unowned], (recovery) => recovery, {
+              concurrency: 8,
+              discard: true,
+            }).pipe(Effect.forkIn(scope), Effect.asVoid)
         }),
       })
     }),

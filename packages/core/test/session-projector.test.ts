@@ -31,6 +31,7 @@ import {
 } from "@supercode/core/session/sql"
 import { testEffect } from "./lib/effect"
 import { Snapshot } from "@supercode/core/snapshot"
+import { Task } from "@supercode/core/task"
 
 const it = testEffect(
   AppNodeBuilder.build(
@@ -85,6 +86,22 @@ const seedSession = (overrides?: Partial<typeof SessionTable.$inferInsert>) =>
   })
 
 describe("SessionProjector", () => {
+  it.effect("projects the latest typed resume request into session info", () =>
+    Effect.gen(function* () {
+      const requesterID = Session.ID.make("ses_resume_requester")
+      const taskID = Task.ID.make("tsk_resume_projection")
+      const db = yield* seedSession({ parent_id: requesterID })
+      const bus = yield* Bus.Service
+
+      yield* bus.publish(SessionEvent.ResumeRequested, { sessionID, requesterID, taskID })
+
+      const stored = yield* db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get()
+      if (!stored) return yield* Effect.die("Session row missing")
+      expect(stored).toMatchObject({ resume_requester_id: requesterID, resume_task_id: taskID })
+      expect(fromRow(stored).resume).toEqual({ requesterID, taskID })
+    }),
+  )
+
   it.effect("does not settle a pending manual compaction on an auto failure", () =>
     Effect.gen(function* () {
       const db = yield* seedSession()

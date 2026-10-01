@@ -627,6 +627,18 @@ const layer = Layer.effectDiscard(
         .run()
         .pipe(Effect.orDie),
     )
+    yield* bus.project(SessionEvent.ResumeRequested, (event) =>
+      db
+        .update(SessionTable)
+        .set({
+          resume_requester_id: event.data.requesterID,
+          resume_task_id: event.data.taskID,
+          time_updated: event.created,
+        })
+        .where(eq(SessionTable.id, event.data.sessionID))
+        .run()
+        .pipe(Effect.orDie),
+    )
     yield* bus.project(SessionEvent.Permissions, (event) =>
       db
         .update(SessionTable)

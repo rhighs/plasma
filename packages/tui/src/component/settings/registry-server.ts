@@ -146,6 +146,18 @@ export const entries = [
     keywords: ["claude", "mcp", "servers", "compat", "import"],
   }),
   serverSetting({
+    tab: "agent",
+    group: "Prompt",
+    label: "Prompt suggestions",
+    description:
+      "After each turn, suggest your next prompt as dimmed text in the empty prompt input. Tab accepts it into the input.",
+    kind: "toggle",
+    path: ["prompt_suggestion"],
+    merge: "leaf",
+    default: true,
+    keywords: ["suggest", "suggestion", "prompt", "tab", "ghost", "placeholder"],
+  }),
+  serverSetting({
     tab: "workflows",
     group: "Verification",
     label: "Verify commands",

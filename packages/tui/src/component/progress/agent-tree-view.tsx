@@ -12,15 +12,13 @@ export function AgentTreeView(props: {
   theme: ResolvedTheme
   rows: AgentTreeRow[]
   pulse: string
-  idle?: number
   onOpen?: (sessionID: string) => void
 }) {
   const t = () => props.theme
-  const nameWidth = () =>
-    Math.max(0, ...props.rows.map((row) => stringWidth((row.root ? " " : row.prefix) + row.name)))
-  const marker = (row: AgentTreeRow) => (row.cursor ? "▸" : row.here ? "▍" : " ")
+  const nameWidth = () => Math.max(0, ...props.rows.map((row) => stringWidth(row.prefix + row.name)))
+  const marker = (row: AgentTreeRow) => (row.cursor ? "▸" : " ")
   return (
-    <Show when={props.rows.length > 0 || (props.idle ?? 0) > 0}>
+    <Show when={props.rows.length > 0}>
       <box flexDirection="column" flexShrink={0}>
         <Index each={props.rows}>
           {(item) => {
@@ -39,38 +37,20 @@ export function AgentTreeView(props: {
               >
                 <text wrapMode="none" flexShrink={0}>
                   <span> </span>
-                  <span
-                    style={{
-                      fg: row().cursor
-                        ? t().text.action.primary.focused
-                        : row().here
-                          ? t().text.identity
-                          : t().text.muted,
-                    }}
-                  >
+                  <span style={{ fg: row().cursor ? t().text.action.primary.focused : t().text.muted }}>
                     {marker(row())}
                   </span>
-                  <span style={{ fg: t().text.muted }}>{row().root ? (row().name ? " " : "") : row().prefix}</span>
-                  <Show when={!row().root}>
-                    <span style={{ fg: tone(t(), row().mark === "done" ? "pending" : row().mark) }}>
-                      {row().mark === "active" ? props.pulse : GLYPH[row().mark]}{" "}
-                    </span>
-                  </Show>
+                  <span style={{ fg: t().text.muted }}>{row().prefix}</span>
+                  <span style={{ fg: tone(t(), row().mark === "done" ? "pending" : row().mark) }}>
+                    {row().mark === "active" ? props.pulse : GLYPH[row().mark]}{" "}
+                  </span>
                   <span
                     style={{
-                      fg: row().cursor
-                        ? t().text.action.primary.focused
-                        : row().here
-                          ? t().text.base
-                          : finished()
-                            ? t().text.muted
-                            : t().text.base,
+                      fg: row().cursor ? t().text.action.primary.focused : finished() ? t().text.muted : t().text.base,
                     }}
                   >
                     {row().name}
-                    {" ".repeat(
-                      Math.max(0, nameWidth() - stringWidth((row().root ? " " : row().prefix) + row().name)),
-                    )}
+                    {" ".repeat(Math.max(0, nameWidth() - stringWidth(row().prefix + row().name)))}
                   </span>
                 </text>
                 <text wrapMode="none" truncate flexGrow={1} flexShrink={1} minWidth={0} fg={t().text.muted}>
@@ -85,12 +65,6 @@ export function AgentTreeView(props: {
             )
           }}
         </Index>
-        <Show when={(props.idle ?? 0) > 0}>
-          <text height={1} wrapMode="none" fg={t().text.muted}>
-            {"  "}
-            {GLYPH.pending} {props.idle} idle
-          </text>
-        </Show>
       </box>
     </Show>
   )

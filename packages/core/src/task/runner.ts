@@ -6,7 +6,7 @@ import type { Task as TaskSchema } from "@supercode/schema/task"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { AppProcess } from "@supercode/util/process"
 import { AbsolutePath } from "@supercode/schema/schema"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Cause, Context, DateTime, Effect, Exit, Layer, Schema } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { Agent } from "../agent.js"
 import { Bus } from "../bus.js"
@@ -25,6 +25,7 @@ import { Worktree } from "../worktree.js"
 import { WorktreeStrategies } from "../worktree/strategies.js"
 
 type Recovery = Extract<Job.Recovery, { kind: "subagent" }>
+// Local execution owns local launch claims; admission still serializes with every normal prompt.
 
 export interface LaunchInput {
   readonly parentID: SessionSchema.ID
@@ -36,9 +37,11 @@ export interface LaunchInput {
   /** Lets a primary agent run as the child, for commands that name one. */
   readonly anyAgent?: boolean
   /** Prompt fields beyond the text, such as attachments. */
-  readonly extra?: Omit<Parameters<Session.Interface["prompt"]>[0], "sessionID" | "text" | "resume">
+  readonly extra?: Omit<Parameters<Session.Interface["prompt"]>[0], "sessionID" | "text" | "resume" | "onlyIfIdle">
   /** Continues this child Session instead of starting a new one. */
   readonly sessionID?: SessionSchema.ID
+  /** Reserve an idle interrupted child before creating its next task generation. */
+  readonly onlyIfIdle?: Omit<NonNullable<Parameters<Session.Interface["prompt"]>[0]["onlyIfIdle"]>, "taskID">
   /** Runs this task row again instead of creating one. */
   readonly taskID?: Task.ID
   readonly background?: boolean
@@ -243,6 +246,17 @@ const layer = Layer.effect(
       const existing = input.sessionID === undefined ? undefined : yield* session(input.sessionID, "Subagent session")
       if (existing !== undefined && existing.parentID !== input.parentID)
         return yield* new ToolFailure({ message: `Session ${existing.id} is not a child of the current session` })
+      if (input.onlyIfIdle) {
+        if (!existing) return yield* new ToolFailure({ message: "Resume requires an existing child session" })
+        const current = yield* session(existing.id, "Subagent session")
+        if (
+          (yield* sessions.active).has(existing.id) ||
+          (yield* jobs.get(existing.id))?.status === "running" ||
+          (yield* sessions.inbox(existing.id).pipe(Effect.mapError((error) => new ToolFailure({ message: `Subagent session not found: ${existing.id}`, error })))).length > 0 ||
+          current.outcome !== input.onlyIfIdle.outcome ||
+          (current.time.idle && DateTime.toEpochMillis(current.time.idle)) !== input.onlyIfIdle.idle
+        ) return yield* new ToolFailure({ message: `Session ${existing.id} is active, has pending work, or changed before resume` })
+      }
       const override =
         input.model === undefined
           ? undefined
@@ -251,7 +265,7 @@ const layer = Layer.effect(
             : input.model
       // Continuing with a different agent switches the child, mirroring create semantics
       // where an explicit model wins over the agent's configured model, which wins over the inherited one.
-      if (existing !== undefined) {
+      if (existing !== undefined && !input.onlyIfIdle) {
         const switched = existing.agent !== agent.id
         const model = override ?? (switched ? agent.model : undefined)
         yield* Effect.all([
@@ -265,14 +279,15 @@ const layer = Layer.effect(
       }
 
       const reopened = input.taskID === undefined ? undefined : yield* tasks.get(input.taskID).pipe(Effect.option)
-      const created =
+      const created = yield* Effect.acquireRelease(
         reopened?._tag === "Some"
-          ? reopened.value
-          : yield* tasks
+          ? Effect.succeed(reopened.value)
+          : tasks
               .create({
                 title: input.title,
                 ...(input.description ? { description: input.description } : {}),
                 parentID: input.parentID,
+                ...(input.onlyIfIdle && existing ? { sessionID: existing.id, running: true, deferStarted: true } : {}),
                 agent: agent.id,
                 ...(input.model ? { model: typeof input.model === "string" ? input.model : `${input.model.providerID}/${input.model.id}` } : {}),
                 background: input.background === true,
@@ -281,11 +296,25 @@ const layer = Layer.effect(
                 ...(input.teamID ? { teamID: input.teamID } : {}),
                 ...(input.owner ? { owner: input.owner } : {}),
               })
-              .pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error })))
+              .pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error }))),
+        (task, exit) => Effect.gen(function* () {
+          if (Exit.isSuccess(exit)) return
+          const current = yield* tasks.get(task.id).pipe(Effect.option)
+          if (current._tag === "Some" && current.value.sessionID)
+            yield* (input.sessionID ? subagents.cancelOwned(current.value.sessionID, task.id) : subagents.cancel(current.value.sessionID, task.id))
+          yield* tasks.fail(task.id, {
+            status: Cause.hasInterrupts(exit.cause) ? "cancelled" : "failed",
+            error: Cause.hasInterrupts(exit.cause) ? "Task launch interrupted" : "Task launch failed",
+          }).pipe(Effect.ignore)
+        }),
+      )
       const worktree =
         existing === undefined && input.isolation === "worktree" && created.worktree === undefined
           ? yield* isolate(parent, created.id)
           : undefined
+      if (input.onlyIfIdle) yield* tasks.notifyStarted(created.id).pipe(
+        Effect.mapError((error) => new ToolFailure({ message: "Resume task disappeared before start", error })),
+      )
       const model = override ?? agent.model ?? parent.model
       const child =
         existing ??
@@ -301,7 +330,7 @@ const layer = Layer.effect(
             Effect.mapError((error) => new ToolFailure({ message: `Parent session not found: ${input.parentID}`, error })),
           ))
       if (worktree) yield* tasks.patch(created.id, { worktree }).pipe(Effect.orDie)
-      const task = yield* (reopened?._tag === "Some"
+      const task = yield* (input.onlyIfIdle ? Effect.succeed(created) : reopened?._tag === "Some"
         ? tasks.reopen(created.id, { sessionID: child.id })
         : tasks.start(created.id, { sessionID: child.id })
       ).pipe(Effect.mapError((error) => new ToolFailure({ message: `Task could not start: ${error.message ?? error._tag}`, error })))
@@ -310,6 +339,8 @@ const layer = Layer.effect(
         kind: "subagent",
         parentSessionID: input.parentID,
         childSessionID: child.id,
+        taskID: task.id,
+        ...(input.onlyIfIdle ? { resume: true, idle: input.onlyIfIdle.idle } : {}),
         agent: agent.name,
         description: input.title,
         ...(input.timeout ? { timeout: input.timeout } : {}),
@@ -320,30 +351,33 @@ const layer = Layer.effect(
         .start(
           recovery,
           sessions
-            .prompt({
-              ...input.extra,
-              sessionID: child.id,
-              text:
-                existing === undefined
-                  ? [
-                      "You are a subagent spawned by another session.",
-                      ...(worktree ? [`You work in an isolated git worktree at ${worktree.directory}.`] : []),
-                      input.prompt,
-                    ].join("\n")
-                  : input.prompt,
-              ...(input.background && existing === undefined ? { resume: false } : {}),
-            })
-            .pipe(
-              Effect.mapError((error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error })),
-            ),
+                .prompt({
+                  ...input.extra,
+                  sessionID: child.id,
+                  text:
+                    existing === undefined
+                      ? [
+                          "You are a subagent spawned by another session.",
+                          ...(worktree ? [`You work in an isolated git worktree at ${worktree.directory}.`] : []),
+                          input.prompt,
+                        ].join("\n")
+                      : input.prompt,
+                  ...(input.background && existing === undefined ? { resume: false } : {}),
+                  ...(input.onlyIfIdle ? { onlyIfIdle: { ...input.onlyIfIdle, taskID: task.id } } : {}),
+                })
+                .pipe(
+                  Effect.mapError((error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error })),
+                ),
+          input.onlyIfIdle !== undefined,
         )
         .pipe(
+          Effect.catchTag("SubagentJob.StartConflict", () => new ToolFailure({ message: `Session ${child.id} is active` })),
           Effect.tapError((error) =>
             tasks.fail(task.id, { error: error.message }).pipe(Effect.ignore),
           ),
         )
       return { task, sessionID: child.id, recovery, existing: existing !== undefined }
-    })
+    }, Effect.scoped, (effect, input) => input.sessionID ? subagents.owned(input.sessionID, effect) : effect)
 
     const finish = Effect.fnUntraced(function* (launched: Launched, info: Job.Info | undefined) {
       const settled = info === undefined ? "failed" : status(info.status)
@@ -376,7 +410,7 @@ const layer = Layer.effect(
     })
 
     const stop = (launched: Launched) =>
-      Effect.all([sessions.interrupt(launched.sessionID), jobs.cancel(launched.sessionID)], { discard: true }).pipe(
+      subagents.cancel(launched.sessionID, launched.task.id).pipe(
         Effect.andThen(tasks.fail(launched.task.id, { error: "Cancelled", status: "cancelled" }).pipe(Effect.ignore)),
       )
 
@@ -389,7 +423,7 @@ const layer = Layer.effect(
     const block: Interface["block"] = Effect.fn("TaskRunner.block")(function* (launched, sessionID) {
       const result = yield* jobs.block({ id: launched.sessionID, sessionID }).pipe(Effect.onInterrupt(() => stop(launched)))
       if (result?.type === "backgrounded") {
-        yield* subagents.notify(launched.recovery, result.info.started_at)
+        yield* subagents.notify(launched.recovery, result.info.generation ?? result.info.notificationID ?? launched.task.id)
         return yield* running(launched)
       }
       return yield* finish(launched, result?.info)
@@ -405,11 +439,7 @@ const layer = Layer.effect(
       return yield* running(launched)
     })
 
-    const cancel: Interface["cancel"] = Effect.fn("TaskRunner.cancel")(function* (sessionID) {
-      const state = yield* subagents.cancel(sessionID)
-      yield* tasks.settle(sessionID, { status: "cancelled", error: "Cancelled" })
-      return state
-    })
+    const cancel: Interface["cancel"] = subagents.cancel
 
     const writes: Interface["writes"] = Effect.fn("TaskRunner.writes")(function* (id) {
       const agent = yield* agents.resolve(id)

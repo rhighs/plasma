@@ -1,0 +1,132 @@
+{
+  "_contract": 2,
+  "Basic Information": {
+    "item_name": "Memory footprint and lifecycle controls",
+    "category": "Local memory"
+  },
+  "Current State and Evidence": {
+    "question": "Where does the current Supercode checkout retain memory across server, TUI, plugins, terminals, and durable storage, and which reductions have the highest likely leverage? This inspection identifies code-visible bounds and risks; it does not diagnose a leak without workload-specific heap evidence.",
+    "current_evidence": "The documented combined TUI/server baseline is approximately 390–510 MiB RSS at home and 443 MiB after one reply; a 2,000-message × 50 KiB history case measures 432 MiB RSS on the documented machine. The client transcript is normally bounded to 200 messages and trims after 400, normal tool output is limited to 2,000 lines/50 KiB, standard PTY scrollback is nominally 2 MiB with at most 25 exited terminals per Location, and MCP stdio has a 64-message outgoing queue plus a 16 MiB incoming-frame bound. The server also has a 32-session decoded-history LRU, SQLite cache/WAL limits, client SSE parsing limits, session compaction, and idle Location eviction. These are useful controls, but many apply to individual entities or UI windows rather than cumulative encoded bytes in live queues and cached payloads.",
+    "constraints_and_failure_modes": "The highest-risk visible gap is live payload retention. Server SSE queues retain up to 4,096 complete encoded events without a cumulative byte budget; a slow consumer can retain large text, tool metadata, compaction payloads, or attachment-bearing events, while the client's 16 MiB SSE skip happens only after server serialization/transfer. A 20 MiB attachment source limit has no aggregate prompt/count limit; base64 expands it and creates transient decoded/base64/normalization/JSON copies, then raw base64 is durable and published through messages/events. The 32-session history LRU has no byte cap per retained session. Standard and persistent PTY outbound queues and TUI pending output/input arrays are unbounded. Transcript holds and search can intentionally retain/index more history; Location graphs retain plugin/catalog/MCP state until a 60-minute inactivity sweep. RSS alone is not proof of a leak because Bun/JSC, SQLite, code pages, and native resources may remain mapped after JS becomes collectible."
+  },
+  "Strategic Assessment": {
+    "high_leverage_opportunities": "Apply byte-aware backpressure before redesigning durable history: cap individual and cumulative SSE events, terminal/WebSocket outboxes, and pending TUI terminal buffers; disconnect/reconnect or resync slow consumers; reject oversized data URLs before decode; set aggregate raw/wire attachment budgets per prompt; and add a byte budget to decoded-history cache entries. Preserve durable records and UX wherever possible by evicting cached projections or reconnecting from cursor/snapshot rather than deleting history. Later, add bounded search-index retention, provider-discovery TTLs, and visible/hidden panel lifecycle budgets after measuring multi-workspace and tab-heavy use.",
+    "performance_and_memory_implications": "The first reductions improve both RAM and interaction latency because unbounded queues make a slow consumer force allocation, serialization, and update work on the fast path. Byte budgets and latest-state/resync behavior protect tail latency without changing successful normal cases. Plugin architecture should expose a shared resource governor: bound queues, cache bytes, worker/store lifetime, diagnostics, hidden panes, listeners, timers, and reload-surviving state per plugin/location. Separate process RSS by TUI, server, persistent PTY daemon, MCP children, and plugin sidecars so the extension platform does not hide retention in an aggregate number.",
+    "measurement_and_acceptance_signals": "Record per-PID RSS and heap before workload, after workload, and after idle; use the existing SIGUSR1 heap snapshot and SIGPROF CPU profile paths. Add stress tests for a stalled SSE subscriber receiving a multi-MiB event, one/eight maximum-size attachments, eviction after 32 large histories, a high-output PTY with a non-reading consumer, and many inactive Locations with MCP/plugin activation. Track queue bytes/high-water marks, dropped/resynced events, cache bytes/evictions, attachment expansion, worker/panel lifecycle counts, and recovery behavior—not RSS alone.",
+    "recommended_direction": "Make byte-aware server SSE and PTY outboxes the first memory implementation. It closes the largest currently visible unbounded live-heap path without changing durable session semantics. Follow with aggregate attachment/prompt budgets and a byte-limited decoded-history cache. Treat plugin memory budgets, hibernation, cleanup contracts, and sidecar restart/quarantine as part of the same resource-governor API; defer aggressive retention shortening until benchmarked workloads prove it does not harm active/waiting sessions or user workflows."
+  },
+  "Sources": {
+    "sources_summary": "Primary local sources: `docs/benchmarks.md`, `docs/issues.md`, `packages/server/src/event-feed.ts`, `packages/client/src/solid/connection.ts`, `packages/core/src/session/*`, `packages/core/src/tool-output.ts`, `packages/core/src/pty.ts`, `packages/server/src/handlers/persistent-pty.ts`, `packages/tui/src/component/terminal-pane.tsx`, `packages/core/src/mcp/*`, `packages/core/src/database/database.ts`, `packages/cli/src/heap.ts`, and `packages/cli/src/cpu-profile.ts`."
+  },
+  "_claims": {
+    "basic_information.item_name": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md"
+      ],
+      "confidence": "low",
+      "reason": "docs/benchmarks.md reports TUI and history benchmarks but never names the research item “Memory footprint and lifecycle controls.”",
+      "verdict": "unsupported"
+    },
+    "basic_information.category": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/issues.md"
+      ],
+      "confidence": "low",
+      "reason": "docs/issues.md covers session-memory issues but does not assert the classification “Local memory.”",
+      "verdict": "unsupported"
+    },
+    "current_state_and_evidence.question": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/supercode/docs/issues.md"
+      ],
+      "confidence": "low",
+      "reason": "docs/benchmarks.md establishes limited measurements and docs/issues.md records selected risks, but neither defines the all-surface scope or proves the stated no-leak-diagnosis boundary.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.current_evidence": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/supercode/packages/client/src/solid/data.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/tool-output.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/pty.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/mcp/stdio.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/database/database.ts"
+      ],
+      "confidence": "low",
+      "reason": "docs/benchmarks.md and the cited code directly support several numeric bounds, but the supplied sources do not support the 32-session cache, compaction, idle-location, and cumulative-byte synthesis as one result.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.constraints_and_failure_modes": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/server/src/event-feed.ts",
+        "file:///Users/rhighs/repos/supercode/packages/client/src/solid/connection.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/session/attachment.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/session/history.ts",
+        "file:///Users/rhighs/repos/supercode/packages/server/src/handlers/persistent-pty.ts",
+        "file:///Users/rhighs/repos/supercode/packages/tui/src/component/terminal-pane.tsx",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/location-activity.ts",
+        "file:///Users/rhighs/repos/supercode/docs/issues.md"
+      ],
+      "confidence": "low",
+      "reason": "event-feed.ts shows a 4,096-entry encoded-event queue and history.ts a 32-session cache, but the cited attachment.ts is unavailable and no cited measurement proves the highest-risk ranking or full copy/retention chain.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.high_leverage_opportunities": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/server/src/event-feed.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/persistent-pty/daemon.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/session/history.ts"
+      ],
+      "confidence": "low",
+      "reason": "event-feed.ts and history.ts expose element-count limits, but no cited experiment establishes the proposed priority or the attachment, search, discovery, and panel policies.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.performance_and_memory_implications": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/server/src/event-feed.ts",
+        "file:///Users/rhighs/repos/supercode/packages/tui/src/component/terminal-pane.tsx",
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md"
+      ],
+      "confidence": "low",
+      "reason": "event-feed.ts serializes events before queueing and terminal-pane.tsx has unbounded local arrays, but no cited stall test or plugin measurement substantiates the tail-latency gains or resource-governor design.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.measurement_and_acceptance_signals": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/cli/src/heap.ts",
+        "file:///Users/rhighs/repos/supercode/packages/cli/src/cpu-profile.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/script/bench-session-history.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/script/bench-storage-growth.ts"
+      ],
+      "confidence": "low",
+      "reason": "heap.ts and cpu-profile.ts directly implement SIGUSR1 heap snapshots and SIGPROF profiles, but the cited scripts do not specify the proposed stalled-consumer, attachment, PTY, and Location stress suite.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.recommended_direction": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/server/src/event-feed.ts",
+        "file:///Users/rhighs/repos/supercode/packages/server/src/handlers/persistent-pty.ts",
+        "file:///Users/rhighs/repos/supercode/docs/issues.md"
+      ],
+      "confidence": "low",
+      "reason": "event-feed.ts and handlers/persistent-pty.ts show live queues and docs/issues.md flags server payload bounds, but no cited measurement establishes the largest path, sequencing, or preservation of durable semantics.",
+      "verdict": "partial"
+    },
+    "sources.sources_summary": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/supercode/docs/issues.md",
+        "file:///Users/rhighs/repos/supercode/packages/server/src/event-feed.ts"
+      ],
+      "confidence": "low",
+      "reason": "The three cited local primary sources confirm only part of the inventory; they do not enumerate the claimed session, tool-output, PTY, MCP, database, heap, and CPU source set.",
+      "verdict": "partial"
+    }
+  },
+  "uncertain": [],
+  "_critique": {
+    "status": "graded",
+    "method": "agent"
+  }
+}

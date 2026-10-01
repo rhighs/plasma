@@ -1925,7 +1925,7 @@ function TurnTokenUsage(props: {
   })
   return (
     <Show when={Boolean(config.data.debug?.turn_tokens) && steps().length > 0}>
-      <box paddingLeft={3} flexDirection="column">
+      <box paddingLeft={3} paddingRight={3} flexDirection="column">
         <box
           flexDirection="row"
           onMouseOver={() => setHover(true)}
@@ -2049,7 +2049,7 @@ function BackgroundToolHint(props: { messages: SessionMessageInfo[] }) {
   return (
     <Show when={visible() && shortcut()}>
       {(value) => (
-        <box marginTop={1} paddingLeft={3} flexShrink={0}>
+        <box marginTop={1} paddingLeft={3} paddingRight={3} flexShrink={0}>
           <text fg={theme.text.muted}>
             Press <span style={{ fg: theme.text.base }}>{value()}</span> to move running work to the background
           </text>
@@ -2156,12 +2156,12 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
   return (
     <>
       <Show when={props.message.error && !interrupted() && !props.message.retry}>
-        <box paddingLeft={3}>
+        <box paddingLeft={3} paddingRight={3}>
           <text fg={theme.text.feedback.error.base}>Error: {errorMessage(props.message.error)}</text>
         </box>
       </Show>
       <AssistantRetry retry={props.message.retry} />
-      <box paddingLeft={3} marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
+      <box paddingLeft={3} paddingRight={3} marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
         <text fg={theme.text.muted}>
           <Show when={agent()}>
             <span style={{ fg: props.message.error ? theme.text.muted : theme.text.base }}>
@@ -2192,7 +2192,7 @@ function SessionSwitchMessageV2(props: { message: SessionMessageInfo }) {
   const theme = useTheme()
   if (props.message.type === "location-switched")
     return (
-      <box paddingLeft={3}>
+      <box paddingLeft={3} paddingRight={3}>
         <text>
           <span style={{ fg: theme.text.muted }}>↳ Moved to </span>
           <span style={{ fg: theme.text.feedback.info.base }}>{props.message.location.directory}</span>
@@ -2211,7 +2211,7 @@ function SessionSwitchMessageV2(props: { message: SessionMessageInfo }) {
     return ""
   }
   return (
-    <box paddingLeft={3}>
+    <box paddingLeft={3} paddingRight={3}>
       <text fg={theme.text.muted}>{text()}</text>
     </box>
   )
@@ -2377,7 +2377,7 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
         <box border={["top"]} borderColor={color()} flexGrow={1} />
       </box>
       <Show when={content()}>
-        <box paddingTop={1} paddingLeft={3}>
+        <box paddingTop={1} paddingLeft={3} paddingRight={3}>
           <markdown
             syntaxStyle={syntax()}
             renderNode={plugins.markdown()}
@@ -2666,7 +2666,7 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
   return (
     <Show when={props.retry}>
       {(retry) => (
-        <box paddingLeft={3}>
+        <box paddingLeft={3} paddingRight={3}>
           <text fg={theme.text.feedback.warning.base}>
             ⚠{" "}
             {seconds() >= 60
@@ -2968,7 +2968,8 @@ function InlineTool(props: {
     if (permission()) return theme.text.feedback.warning.base
     if (failed()) return theme.text.feedback.error.base
     if (hover() && props.onClick) return theme.text.base
-    return theme.text.muted
+    // Tool calls read as agent activity, not as reasoning or plain text.
+    return theme.text.activity
   })
 
   return (
@@ -3055,7 +3056,7 @@ function BlockTool(props: BlockToolProps) {
               <Show
                 when={props.spinner}
                 fallback={
-                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
+                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.activity)}>
                     {title()}
                   </text>
                 }
@@ -3075,7 +3076,7 @@ function BlockTool(props: BlockToolProps) {
               fallback={
                 <text
                   flexShrink={0}
-                  fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
+                  fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.activity)}
                 >
                   {path().label}
                 </text>
@@ -3088,7 +3089,7 @@ function BlockTool(props: BlockToolProps) {
             <FilePath
               value={path().value}
               maxWidth={Math.max(2, ctx.width - 4 - stringWidth(path().label) - (props.spinner ? 2 : 0))}
-              fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
+              fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.activity)}
             />
           </box>
         )}
@@ -3366,7 +3367,7 @@ function Read(props: ToolProps) {
       </InlineTool>
       <For each={loaded()}>
         {(filepath) => (
-          <box paddingLeft={3}>
+          <box paddingLeft={3} paddingRight={3}>
             <text paddingLeft={3} fg={theme.text.muted}>
               ↳ Loaded {pathFormatter.format(filepath)}
             </text>
@@ -3487,16 +3488,17 @@ export function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
   const [hover, setHover] = createSignal(false)
   const input = createMemo(() => Object.entries(props.call().input ?? {}))
   const expandable = createMemo(() => input().length > 0)
-  const expandedColor = createMemo(() => theme.decrease(theme.text.muted))
+  const expandedColor = createMemo(() => theme.decrease(theme.text.activity))
   const color = createMemo(() => {
     if (props.call().status === "error") return theme.text.feedback.error.base
     if (hover()) return theme.text.base
-    return expanded() ? expandedColor() : theme.text.muted
+    return expanded() ? expandedColor() : theme.text.activity
   })
 
   return (
     <box
       paddingLeft={3}
+      paddingRight={3}
       onMouseOver={() => expandable() && setHover(true)}
       onMouseOut={() => setHover(false)}
       onMouseUp={() => {
@@ -3561,7 +3563,7 @@ function Execute(props: ToolProps) {
       </InlineTool>
       <Index each={calls()}>{(call) => <ExecuteCallView call={call} />}</Index>
       <Show when={showOutput()}>
-        <box paddingLeft={3}>
+        <box paddingLeft={3} paddingRight={3}>
           <For each={outputPreview().split("\n")}>
             {(line, index) => (
               <text paddingLeft={3} fg={theme.text.feedback.error.base}>

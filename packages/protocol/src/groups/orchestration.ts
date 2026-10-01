@@ -165,10 +165,21 @@ export const WorkflowGroup = HttpApiGroup.make("server.workflow")
   .add(
     HttpApiEndpoint.post("workflow.start", "/api/session/:sessionID/workflow", {
       params: { sessionID: Session.ID },
-      payload: Schema.Struct({ workflow: Schema.String, input: Schema.optional(Schema.String) }),
+      payload: Schema.Struct({
+        workflow: Schema.String,
+        input: Schema.optional(Schema.String),
+        script: Schema.optional(Schema.String),
+        path: Schema.optional(Schema.String),
+      }),
       success: Workflow.Run,
       error: [SessionNotFoundError, InvalidRequestError],
-    }).annotateMerge(docs("workflow.start", "Start workflow", "Start a workflow run owned by a session.")),
+    }).annotateMerge(
+      docs(
+        "workflow.start",
+        "Start workflow",
+        "Start a workflow run owned by a session, by name or from a dynamic script or script path.",
+      ),
+    ),
   )
   .add(
     HttpApiEndpoint.post("workflow.interrupt", "/api/session/:sessionID/workflow/interrupt", {
@@ -212,6 +223,23 @@ export const WorkflowGroup = HttpApiGroup.make("server.workflow")
       success: Workflow.Run,
       error: RunErrors,
     }).annotateMerge(docs("workflow.cancel", "Cancel workflow", "Cancel a run for good.")),
+  )
+  .add(
+    HttpApiEndpoint.post("workflow.save", "/api/workflow/:runID/save", {
+      params: RunParams,
+      payload: Schema.Struct({
+        name: Schema.optional(Schema.String),
+        scope: Schema.optional(Schema.Literals(["project", "global"])),
+      }),
+      success: Workflow.Definition,
+      error: RunErrors,
+    }).annotateMerge(
+      docs(
+        "workflow.save",
+        "Save workflow",
+        "Copy a run's script into the project or global workflows directory so it can be run by name.",
+      ),
+    ),
   )
   .annotateMerge(OpenApi.annotations({ title: "workflow", description: "Code-first workflow runs." }))
 

@@ -183,6 +183,26 @@ describe("Workflow", () => {
     30_000,
   )
 
+  it.live("leaves runs a user paused untouched", () =>
+    Effect.gen(function* () {
+      const { dir, session } = yield* setup(SLOW)
+      const workflows = yield* Workflow.Service
+      const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+      yield* workflows.get(run.id).pipe(
+        Effect.repeat({
+          until: (detail) => detail.steps.some((step) => step.id === "slow" && step.state === "running"),
+          schedule: Schedule.spaced("20 millis"),
+        }),
+        Effect.timeout("10 seconds"),
+      )
+      yield* workflows.pause(run.id)
+      yield* workflows.resumeRestarted
+      expect((yield* workflows.get(run.id)).run.status).toBe("paused")
+      yield* workflows.cancel(run.id)
+    }),
+    30_000,
+  )
+
   it.live("a restart sweep pauses running runs and interrupts their steps", () =>
     Effect.gen(function* () {
       const { session } = yield* setup(SLOW)

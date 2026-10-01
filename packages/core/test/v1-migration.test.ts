@@ -48,6 +48,8 @@ const session = (
   summary_files: null,
   summary_diffs: null,
   metadata: null,
+  resume_requester_id: null,
+  resume_task_id: null,
   cost: 99,
   tokens_input: 99,
   tokens_output: 99,

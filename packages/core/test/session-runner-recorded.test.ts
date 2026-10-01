@@ -124,6 +124,7 @@ const execution = (llmClient: Layer.Layer<LLMClientService>) =>
         active: coordinator.active,
         isActive: coordinator.isActive,
         resume: coordinator.run,
+        reserveRecovery: coordinator.reserve,
         wake: coordinator.wake,
         interrupt: (sessionID) => coordinator.interrupt(sessionID),
         awaitIdle: coordinator.awaitIdle,

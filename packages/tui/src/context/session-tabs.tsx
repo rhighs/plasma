@@ -32,6 +32,8 @@ import {
 
 type TabsState = {
   tabs: SessionTab[]
+  /** Latest applied generation per child, retained when its inspection tab is closed. */
+  resumeHandled?: Record<string, string>
   // Kept empty for rollback compatibility with clients that still read this field.
   unread: Record<string, unknown>
 }
@@ -114,7 +116,14 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
       )
     }
 
-    const root = (sessionID: string) => data.session.root(sessionID)
+    const root = (sessionID: string): string => {
+      let current: string | undefined = sessionID
+      while (current) {
+        if (state().tabs.some((tab) => tab.sessionID === current && tab.requesterID !== undefined)) return current
+        current = data.session.get(current)?.parentID
+      }
+      return data.session.root(sessionID)
+    }
     const title = (sessionID: string, persisted?: string, fallback?: string) => {
       const session = data.session.get(sessionID)
       return session?.title ?? persisted ?? fallback ?? (session ? withTimestampedFallback(session) : undefined)
@@ -125,13 +134,14 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
     }
     const family = (sessionID: string) => {
       const session = root(sessionID)
-      const members = data.session.family(session)
+      const members = data.session.family(session).filter((id) => root(id) === session)
       return members.length > 0 ? members : [session]
     }
     const normalize = (value: TabsState) => ({
+      ...value,
       tabs: value.tabs.reduce<SessionTab[]>((tabs, tab) => {
-        const sessionID = root(tab.sessionID)
-        return openSessionTab(tabs, { sessionID, title: title(sessionID, tab.title) })
+        const sessionID = tab.requesterID === undefined ? data.session.root(tab.sessionID) : tab.sessionID
+        return openSessionTab(tabs, { ...tab, sessionID, title: title(sessionID, tab.title) })
       }, []),
       unread: {},
     })
@@ -266,7 +276,22 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
       const sessionIDs = signature.split("\n")
       let stale = false
       void (async () => {
-        await Promise.allSettled(sessionIDs.map((sessionID) => data.session.sync(sessionID, { children: true })))
+        await Promise.allSettled(
+          sessionIDs.map(async (rootID) => {
+            const pending = [rootID]
+            const seen = new Set<string>()
+            while (pending.length > 0 && !stale) {
+              const sessionID = pending.shift()
+              if (!sessionID || seen.has(sessionID)) continue
+              seen.add(sessionID)
+              await data.session.sync(sessionID, { children: true })
+              data.session
+                .family(sessionID)
+                .filter((id) => data.session.get(id)?.parentID === sessionID)
+                .forEach((id) => pending.push(id))
+            }
+          }),
+        )
         if (stale) return
         const locations = new Map(
           sessionIDs
@@ -297,6 +322,39 @@ export const { use: useSessionTabs, provider: SessionTabsProvider } = createSimp
       onCleanup(() => {
         stale = true
         clearTimeout(timer)
+      })
+    })
+
+    const resumeObserved = new Map<string, string>()
+    function applyResume(sessionID: string, resume: { requesterID: string; taskID: string }) {
+      const key = resume.taskID
+      // Task IDs are ascending; an older cache snapshot must not reopen a handled generation.
+      if ((state().resumeHandled?.[sessionID] ?? "") >= key) return
+      if ((resumeObserved.get(sessionID) ?? "") >= key) return
+      resumeObserved.set(sessionID, key)
+      cancelledTabs.delete(sessionID)
+      update((draft) => {
+        if ((draft.resumeHandled?.[sessionID] ?? "") >= key) return
+        draft.resumeHandled = { ...draft.resumeHandled, [sessionID]: key }
+        if (cancelledTabs.has(sessionID)) return
+        draft.tabs = openSessionTab(draft.tabs, {
+          sessionID,
+          requesterID: resume.requesterID,
+          title: title(sessionID),
+        })
+      })
+    }
+
+    // The typed child projection commits with resume admission and its execution claim, before tool success.
+    // Recursive family hydration recovers the latest request after a missed event without scanning transcripts.
+    createEffect(() => {
+      if (!enabled()) return
+      const candidates = new Set(state().tabs.flatMap((tab) => family(tab.sessionID)))
+      if (route.data.type === "session") candidates.add(route.data.sessionID)
+      candidates.forEach((sessionID) => {
+        const child = data.session.get(sessionID)
+        if (!child?.resume || child.id !== sessionID || child.resume.requesterID !== child.parentID) return
+        applyResume(sessionID, child.resume)
       })
     })
 

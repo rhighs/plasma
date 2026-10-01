@@ -495,9 +495,9 @@ function applyHeaders(
 }
 
 // Mirrors the Copilot client's X-Interaction-Type vocabulary: the agent loop is the default,
-// nested sessions are subagents, and title/compaction are the two utility overrides.
+// nested sessions are subagents, and title/suggestion/compaction are the utility overrides.
 export function interactionType(kind: SessionRequestKind, child: boolean) {
-  if (kind === "title") return "conversation-background"
+  if (kind === "title" || kind === "suggestion") return "conversation-background"
   if (kind === "compaction") return "conversation-compaction"
   if (child) return "conversation-subagent"
   return "conversation-agent"

@@ -14,6 +14,7 @@ import { Permission } from "./permission.js"
 import { TokenUsage } from "./token-usage.js"
 import { Revert } from "./session-revert.js"
 import { SessionFork } from "./session-fork.js"
+import { Task } from "./task.js"
 
 export const ID = SessionID
 export type ID = SessionID
@@ -26,6 +27,12 @@ export const Event = SessionEvent
 export { Revert }
 export const ForkBoundary = SessionFork.Boundary
 export type ForkBoundary = SessionFork.Boundary
+
+export interface Resume extends Schema.Schema.Type<typeof Resume> {}
+export const Resume = Schema.Struct({
+  requesterID: ID,
+  taskID: Task.ID,
+}).annotate({ identifier: "Session.Resume" })
 
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
@@ -53,6 +60,7 @@ export const Info = Schema.Struct({
   location: Location.Ref,
   subpath: RelativePath.pipe(optional),
   metadata: Metadata.pipe(optional),
+  resume: Resume.pipe(optional),
   /** Evaluated after the agent's rules; the last matching rule wins. */
   permissions: Permission.Ruleset.pipe(optional),
   revert: Revert.pipe(optional),

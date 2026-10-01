@@ -765,6 +765,26 @@ export function createData(config: CreateDataInput) {
         if (store.session.info[event.data.sessionID])
           setStore("session", "info", event.data.sessionID, "metadata", reconcile(event.data.metadata))
         return
+      case "session.resume.requested": {
+        const resume = {
+          requesterID: event.data.requesterID,
+          taskID: event.data.taskID,
+        }
+        if (store.session.info[event.data.sessionID])
+          setStore("session", "info", event.data.sessionID, "resume", resume)
+        // The event can overtake the recursive parent-family read that discovers this child.
+        // Join both reads, then make the committed live projection authoritative.
+        refresh(() => {
+          const family = sync.pending(`session.family:${event.data.requesterID}`)
+            ? result.session.sync(event.data.requesterID, { children: true })
+            : Promise.resolve()
+          return Promise.all([result.session.sync(event.data.sessionID), family]).then(() => {
+            if (store.session.info[event.data.sessionID])
+              setStore("session", "info", event.data.sessionID, "resume", resume)
+          })
+        })
+        return
+      }
       case "session.moved": {
         const current = store.session.info[event.data.sessionID]
         if (current) {

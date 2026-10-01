@@ -1203,7 +1203,92 @@
                 "type": "object",
                 "properties": {
                   "info": {
-                    "$ref": "#/components/schemas/Session.Info"
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^(?:sc_|ses)"
+                      },
+                      "parentID": {
+                        "type": "string",
+                        "pattern": "^(?:sc_|ses)"
+                      },
+                      "fork": {
+                        "type": "object",
+                        "properties": {
+                          "sessionID": {
+                            "type": "string",
+                            "pattern": "^(?:sc_|ses)"
+                          },
+                          "boundary": {
+                            "$ref": "#/components/schemas/Session.ForkBoundary"
+                          }
+                        },
+                        "required": ["sessionID", "boundary"],
+                        "additionalProperties": false
+                      },
+                      "projectID": {
+                        "type": "string"
+                      },
+                      "agent": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "$ref": "#/components/schemas/Model.Ref"
+                      },
+                      "cost": {
+                        "$ref": "#/components/schemas/Money.USD"
+                      },
+                      "tokens": {
+                        "$ref": "#/components/schemas/TokenUsage.Info"
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": ["succeeded", "failed", "interrupted"]
+                      },
+                      "time": {
+                        "type": "object",
+                        "properties": {
+                          "created": {
+                            "type": "number"
+                          },
+                          "updated": {
+                            "type": "number"
+                          },
+                          "idle": {
+                            "type": "number"
+                          },
+                          "viewed": {
+                            "type": "number"
+                          },
+                          "archived": {
+                            "type": "number"
+                          }
+                        },
+                        "required": ["created", "updated"],
+                        "additionalProperties": false
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "subpath": {
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "$ref": "#/components/schemas/Session.Metadata"
+                      },
+                      "permissions": {
+                        "$ref": "#/components/schemas/Permission.Ruleset"
+                      },
+                      "revert": {
+                        "$ref": "#/components/schemas/Session.Revert"
+                      },
+                      "location": {
+                        "$ref": "#/components/schemas/Location.PublicRef"
+                      }
+                    },
+                    "required": ["id", "projectID", "cost", "tokens", "time", "location"],
+                    "additionalProperties": false
                   },
                   "messages": {
                     "type": "array",
@@ -14000,7 +14085,7 @@
             }
           }
         },
-        "description": "Start a workflow run owned by a session.",
+        "description": "Start a workflow run owned by a session, by name or from a dynamic script or script path.",
         "summary": "Start workflow",
         "requestBody": {
           "content": {
@@ -14012,6 +14097,26 @@
                     "type": "string"
                   },
                   "input": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "script": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "path": {
                     "anyOf": [
                       {
                         "type": "string"
@@ -14469,6 +14574,119 @@
         },
         "description": "Cancel a run for good.",
         "summary": "Cancel workflow"
+      }
+    },
+    "/api/workflow/{runID}/save": {
+      "post": {
+        "tags": ["workflow"],
+        "operationId": "workflow.save",
+        "parameters": [
+          {
+            "name": "runID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^wfr_"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Workflow.Definition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow.Definition"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "WorkflowRunNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRunNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Copy a run's script into the project or global workflows directory so it can be run by name.",
+        "summary": "Save workflow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": ["project", "global"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/api/session/{sessionID}/team": {
@@ -15308,6 +15526,9 @@
             }
           },
           "snapshots": {
+            "type": "boolean"
+          },
+          "prompt_suggestion": {
             "type": "boolean"
           },
           "watcher": {
@@ -16862,6 +17083,10 @@
           "max_tasks": {
             "type": "integer",
             "exclusiveMinimum": 0
+          },
+          "size": {
+            "type": "string",
+            "enum": ["small", "medium", "large", "unrestricted"]
           }
         },
         "additionalProperties": false
@@ -20857,6 +21082,9 @@
           "metadata": {
             "$ref": "#/components/schemas/Session.Metadata"
           },
+          "resume": {
+            "$ref": "#/components/schemas/Session.Resume"
+          },
           "permissions": {
             "$ref": "#/components/schemas/Permission.Ruleset"
           },
@@ -21824,6 +22052,21 @@
           }
         },
         "required": ["providerID", "provider", "modelID", "route", "protocol", "endpoint"],
+        "additionalProperties": false
+      },
+      "Session.Resume": {
+        "type": "object",
+        "properties": {
+          "requesterID": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          },
+          "taskID": {
+            "type": "string",
+            "pattern": "^tsk_"
+          }
+        },
+        "required": ["requesterID", "taskID"],
         "additionalProperties": false
       },
       "Session.Revert": {
@@ -22937,7 +23180,7 @@
           },
           "source": {
             "type": "string",
-            "enum": ["builtin", "project", "global"]
+            "enum": ["builtin", "project", "global", "dynamic"]
           },
           "path": {
             "type": "string"
@@ -22978,7 +23221,10 @@
           },
           "source": {
             "type": "string",
-            "enum": ["builtin", "project", "global"]
+            "enum": ["builtin", "project", "global", "dynamic"]
+          },
+          "path": {
+            "type": "string"
           },
           "input": {
             "type": "string"

@@ -10,7 +10,7 @@ Open the settings page with `/settings`, `<leader>,` (Ctrl+X then `,`) or the co
 | Appearance | theme, motion, tabs and diffs | `~/.config/supercode/cli.json` |
 | Models | default model and model tiers | global `supercode.json` |
 | Providers | built-in and custom OpenAI-compatible providers | global `supercode.json` plus the credential store |
-| Agent | goal auto-continue and auto-complete, compaction, subagent limits, Claude Code compatibility | global `supercode.json` |
+| Agent | goal auto-continue and auto-complete, compaction, prompt suggestions, subagent limits, Claude Code compatibility | global `supercode.json` |
 | Workflows | verify commands, parallelism and task limits | global `supercode.json` |
 | Hooks | shell hooks | global `supercode.json` |
 | MCP | MCP servers | global `supercode.json` |
@@ -39,5 +39,6 @@ The theme row on the Appearance tab opens a picker with live preview. `darkened`
 ## Defaults worth knowing
 
 - A session goal keeps the session working toward it: after each run a bounded continue prompt starts the next turn (`goal.auto_continue`, on by default; set it to `false` to drive the work yourself). Set one with `/goal <condition>`.
+- After each turn a fast model suggests your next prompt as dimmed text in the empty input; `tab` accepts it (`prompt_suggestion`, on by default; turn it off on the Agent tab).
 - The right sidebar is hidden by default (`"session": { "sidebar": "hide" }`). Toggle it with `<leader>b` or set Sidebar to `auto` to show it whenever the window is wide enough.
 - Supercode is always autonomous, so there is no permission prompt setting. An old `session.permissions` key in `cli.json` is ignored.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect"
-import { LanguageModel } from "@supercode/ai"
+import { Deferred, Effect, Exit, Fiber, Layer, Schedule, Schema, Scope, Stream } from "effect"
+import { AIError, AuthenticationError, LanguageModel } from "@supercode/ai"
 import { OpenAIChat } from "@supercode/ai/protocols"
 import { TestLLM } from "@supercode/ai/testing"
 import path from "path"
@@ -11,6 +11,8 @@ import { LayerNode } from "@supercode/util/effect/layer-node"
 import { Global } from "@supercode/util/global"
 import { makeGlobalNode, makeLocationNode } from "@supercode/util/effect/app-node"
 import { Database } from "@supercode/core/database/database"
+import { SessionTable } from "@supercode/core/session/sql"
+import { eq } from "drizzle-orm"
 import { Bus } from "@supercode/core/bus"
 import { Config } from "@supercode/core/config"
 import { Location } from "@supercode/core/location"
@@ -34,11 +36,13 @@ import { PluginHooks } from "@supercode/core/plugin/hooks"
 import { PluginSupervisor } from "@supercode/core/plugin/supervisor"
 import { Permission } from "@supercode/core/permission"
 import { SubagentJob } from "@supercode/core/session/subagent-job"
+import { SubagentCompletion } from "@supercode/core/session/subagent-completion"
 import { SubagentTool } from "@supercode/core/tool/plugin/subagent"
 import { Tool } from "@supercode/core/tool"
 import { tmpdir } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { TaskRunner } from "@supercode/core/task/runner"
+import { Task } from "@supercode/core/task"
 import { offlineModels } from "./fixture/models"
 import { testEffect } from "./lib/effect"
 import { askFor } from "./lib/permission"
@@ -115,6 +119,7 @@ const executionNode = makeGlobalNode({
         active: Effect.succeed(new Set()),
         isActive: () => Effect.succeed(false),
         resume: complete,
+        reserveRecovery: () => Effect.succeed(undefined),
         wake: () => Effect.void,
         interrupt: () => Effect.succeed(false),
         awaitIdle: (sessionID) => complete(sessionID).pipe(Effect.exit, Effect.asVoid),
@@ -138,6 +143,7 @@ const successorExecutionNode = makeGlobalNode({
         isActive: (sessionID) => Effect.sync(() => active.has(sessionID)),
         resume: (sessionID) =>
           publishTurn(bus, sessionID, "stale reply").pipe(Effect.andThen(Effect.sync(() => active.add(sessionID)))),
+        reserveRecovery: () => Effect.succeed(undefined),
         wake: () => Effect.void,
         interrupt: () => Effect.succeed(false),
         awaitIdle: (sessionID) => (active.delete(sessionID) ? publishTurn(bus, sessionID, childText) : Effect.void),
@@ -177,6 +183,8 @@ const nodes = LayerNode.group([
   Database.node,
   Bus.node,
   Job.node,
+  Task.node,
+  SessionStore.node,
   Session.node,
   SessionExecution.node,
   LocationServiceMap.node,
@@ -199,10 +207,8 @@ const followIt = testEffect(
   ]),
 )
 const completionLLM = TestLLM.testLayer({ fallback: TestLLM.text(childText, "completion") })
-const completionIt = testEffect(
-  Layer.merge(
-    completionLLM,
-    AppNodeBuilder.build(LayerNode.group([nodes, SessionRestart.node, KV.node]), [
+const restartIt = testEffect(AppNodeBuilder.build(LayerNode.group([Database.node, KV.node, Global.node]), [Global.node.replace(tempGlobalLayer)]))
+const completionReplacements = [
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       PluginSupervisor.node.replace(subagentPluginSupervisor),
@@ -222,8 +228,9 @@ const completionIt = testEffect(
             ),
         }),
       ),
-    ]),
-  ),
+    ] satisfies LayerNode.Replacements
+const completionIt = testEffect(
+  Layer.merge(completionLLM, AppNodeBuilder.build(LayerNode.group([nodes, SessionRestart.node, KV.node]), completionReplacements)),
 )
 
 // Replies to the child request whose transcript contains `marker`; other turns, including the parent's
@@ -284,6 +291,659 @@ const withSubagent = (location: Location.Ref) =>
   })
 
 describe("SubagentTool", () => {
+  for (const hookFailure of [false, true]) {
+    completionIt.live(hookFailure ? "reports TaskCompleted hook rejection as a failed resume notice" : "successfully resumes a genuinely failed child preserving its transcript and model", () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()))
+        if (hookFailure) yield* Effect.promise(() => Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({
+          hooks: { TaskCompleted: [{ command: "cat >/dev/null; exit 2" }] },
+        })))
+        const sessions = yield* Session.Service
+        const jobs = yield* Job.Service
+        const tasks = yield* Task.Service
+        const bus = yield* Bus.Service
+        const llm = yield* TestLLM.Test
+        const parent = yield* sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }), model: parentModel })
+        const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer"), model: childModel })
+        yield* withSubagent(parent.location)
+        if (hookFailure) yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+        if (!hookFailure) {
+          yield* llm.push(TestLLM.failAfter(new AIError({ reason: new AuthenticationError({ message: "Test authentication failure" }) })))
+          yield* sessions.prompt({ sessionID: child.id, text: "Keep the failed original task" })
+          yield* sessions.wait(child.id)
+          yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0, schedule: Schedule.spaced("5 millis") }))
+          yield* sessions.wait(parent.id)
+          expect((yield* sessions.get(child.id)).outcome).toBe("failed")
+        }
+        const before = yield* sessions.context(child.id)
+        const locations = yield* LocationServiceMap.Service
+        const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+        const notices = yield* parentNotices(parent.id, 1)
+        const result = yield* executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+          call: { type: "tool-call", id: "resume-failed", name: SubagentTool.resumeName, input: { sessionID: child.id } },
+        })
+        expect(result.status).toBe("completed")
+        expect(yield* Fiber.join(notices)).toMatchObject([{ payload: { metadata: {
+          childID: child.id, taskID: result.output?.taskID, state: hookFailure ? "error" : "completed",
+        } } }])
+        expect((yield* tasks.list({ sessionID: child.id })).map((task) => task.status)).toEqual([hookFailure ? "failed" : "completed"])
+        expect((yield* sessions.get(child.id)).model).toMatchObject(childModel)
+        expect((yield* sessions.context(child.id)).slice(0, before.length)).toEqual(before)
+      }),
+    )
+  }
+
+  completionIt.live("does not cancel a completed resume while its task completion hook is still running", () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()))
+      yield* Effect.promise(() => Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({
+        hooks: { TaskCompleted: [{ command: "cat >/dev/null; touch completion-started; while [ ! -e completion-proceed ]; do sleep 0.01; done" }] },
+      })))
+      const sessions = yield* Session.Service
+      const jobs = yield* Job.Service
+      const tasks = yield* Task.Service
+      const bus = yield* Bus.Service
+      const parent = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+        model: parentModel,
+      })
+      const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer"), model: childModel })
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+      yield* withSubagent(parent.location)
+      const locations = yield* LocationServiceMap.Service
+      const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+      const notices = yield* parentNotices(parent.id, 1)
+      const resumed = yield* executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+        call: { type: "tool-call", id: "resume-completion-race", name: SubagentTool.resumeName, input: { sessionID: child.id } },
+      })
+      const taskID = Task.ID.make(resumed.output?.taskID)
+      yield* Effect.promise(() => Bun.file(path.join(dir.path, "completion-started")).exists()).pipe(
+        Effect.repeat({ until: Boolean, schedule: Schedule.spaced("5 millis") }),
+        Effect.timeout("3 seconds"),
+      )
+      expect(yield* jobs.get(child.id)).toMatchObject({ status: "completed", recovery: { taskID } })
+      expect((yield* tasks.get(taskID)).status).toBe("running")
+      expect(yield* executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+        call: { type: "tool-call", id: "cancel-completion-race", name: SubagentTool.cancelName, input: { sessionID: child.id } },
+      })).toMatchObject({ status: "completed", output: { sessionID: child.id, state: "completed" } })
+      expect((yield* tasks.get(taskID)).status).toBe("running")
+      yield* Effect.promise(() => Bun.write(path.join(dir.path, "completion-proceed"), ""))
+      expect(yield* Fiber.join(notices)).toMatchObject([{ payload: { metadata: {
+        childID: child.id, taskID, state: "completed",
+      } } }])
+      expect((yield* tasks.get(taskID)).status).toBe("completed")
+    }),
+  )
+
+  completionIt.live("starts a resumed child's time limit after prompt admission", () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()))
+      const sessions = yield* Session.Service
+      const jobs = yield* Job.Service
+      const tasks = yield* Task.Service
+      const bus = yield* Bus.Service
+      const parent = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+        model: parentModel,
+      })
+      const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer"), model: childModel })
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+      yield* withSubagent(parent.location)
+      const locations = yield* LocationServiceMap.Service
+      const location = locations.get(parent.location)
+      yield* Agent.Service.use((agents) =>
+        agents.transform((editor) =>
+          editor.update(Agent.ID.make("reviewer"), (agent) => {
+            agent.timeout = 30
+          }),
+        ),
+      ).pipe(Effect.provide(location))
+      const entered = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+      const hooks = yield* PluginHooks.Service.pipe(Effect.provide(location))
+      yield* hooks.register("session", "prompt", (event) =>
+        event.sessionID !== child.id
+          ? Effect.void
+          : Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+      )
+      const registry = yield* Tool.Service.pipe(Effect.provide(location))
+      const notices = yield* parentNotices(parent.id, 1)
+      const resuming = yield* executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+        call: { type: "tool-call", id: "resume-after-admission", name: SubagentTool.resumeName, input: { sessionID: child.id } },
+      }).pipe(Effect.forkScoped)
+      yield* Deferred.await(entered)
+      yield* Effect.sleep("75 millis")
+      expect(yield* jobs.get(child.id)).toMatchObject({ status: "running", recovery: { timeout: 30 } })
+      expect((yield* sessions.get(child.id)).resume).toBeUndefined()
+      yield* Deferred.succeed(proceed, undefined)
+      const resumed = yield* Fiber.join(resuming)
+      const taskID = Task.ID.make(resumed.output?.taskID)
+      expect(yield* Fiber.join(notices)).toMatchObject([{ payload: { metadata: {
+        childID: child.id, taskID, state: "completed",
+      } } }])
+      expect((yield* tasks.get(taskID)).status).toBe("completed")
+    }),
+  )
+
+  for (const phase of ["permission", "TaskStarted"] as const) {
+    completionIt.live(`cancel waits for an in-flight resume at ${phase} and cancels its exact generation`, () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()))
+        if (phase === "TaskStarted") yield* Effect.promise(() => Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({
+          hooks: { TaskStarted: [{ command: "cat >/dev/null; touch started; while [ ! -e proceed ]; do sleep 0.01; done" }] },
+        })))
+        const sessions = yield* Session.Service
+        const tasks = yield* Task.Service
+        const jobs = yield* Job.Service
+        const bus = yield* Bus.Service
+        const llm = yield* TestLLM.Test
+        const parent = yield* sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }), model: parentModel })
+        const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer"), model: childModel })
+        yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+        yield* withSubagent(parent.location)
+        const locations = yield* LocationServiceMap.Service
+        const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+        const hooks = yield* PluginHooks.Service.pipe(Effect.provide(locations.get(parent.location)))
+        const waiting = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        if (phase === "permission") yield* hooks.register("permission", "evaluate", (event) => event.action === "subagent"
+          ? Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))) : Effect.void)
+        const call = (name: string) => executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+          call: { type: "tool-call", id: name, name, input: { sessionID: child.id } },
+        })
+        yield* llm.push(TestLLM.hangAfter())
+        const resume = yield* call(SubagentTool.resumeName).pipe(Effect.forkScoped)
+        if (phase === "permission") yield* Deferred.await(waiting)
+        if (phase === "TaskStarted") yield* Effect.promise(() => Bun.file(path.join(dir.path, "started")).exists()).pipe(
+          Effect.repeat({ until: Boolean, schedule: Schedule.spaced("5 millis") }), Effect.timeout("3 seconds"),
+        )
+        const cancelled = yield* Deferred.make<void>()
+        const cancel = yield* call(SubagentTool.cancelName).pipe(Effect.tap(() => Deferred.succeed(cancelled, undefined)), Effect.forkScoped)
+        yield* Effect.yieldNow
+        expect(yield* Deferred.isDone(cancelled)).toBe(false)
+        yield* Deferred.succeed(release, undefined)
+        if (phase === "TaskStarted") yield* Effect.promise(() => Bun.write(path.join(dir.path, "proceed"), ""))
+        expect(yield* Fiber.join(resume)).toMatchObject({ status: "completed" })
+        expect(yield* Fiber.join(cancel)).toMatchObject({ status: "completed" })
+        expect(yield* tasks.list({ sessionID: child.id })).toMatchObject([{ status: "cancelled" }])
+        expect(yield* jobs.get(child.id)).toMatchObject({ status: "cancelled" })
+        expect((yield* sessions.active).has(child.id)).toBe(false)
+      }),
+    )
+  }
+
+  for (const mutation of ["agent", "model", "variant", "archive", "outcome", "idle"] as const) {
+    completionIt.live(`rejects a stale resume after ${mutation} changes during permission`, () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.acquireRelease(Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()))
+        const sessions = yield* Session.Service
+        const tasks = yield* Task.Service
+        const jobs = yield* Job.Service
+        const bus = yield* Bus.Service
+        const database = yield* Database.Service
+        const llm = yield* TestLLM.Test
+        const parent = yield* sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }), model: parentModel })
+        const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer"), model: childModel })
+        yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+        yield* withSubagent(parent.location)
+        const locations = yield* LocationServiceMap.Service
+        const location = locations.get(parent.location)
+        const registry = yield* Tool.Service.pipe(Effect.provide(location))
+        const hooks = yield* PluginHooks.Service.pipe(Effect.provide(location))
+        const waiting = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        yield* hooks.register("permission", "evaluate", (event) => event.action === "subagent"
+          ? Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))) : Effect.void)
+        const pending = yield* executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+          call: { type: "tool-call", id: "stale-resume", name: SubagentTool.resumeName, input: { sessionID: child.id } },
+        }).pipe(Effect.forkScoped)
+        yield* Deferred.await(waiting)
+        if (mutation === "agent") yield* sessions.switchAgent({ sessionID: child.id, agent: Agent.ID.make("explore") })
+        if (mutation === "model") yield* sessions.switchModel({ sessionID: child.id, model: parentModel })
+        if (mutation === "variant") yield* sessions.switchModel({ sessionID: child.id, model: { ...childModel, variant: Model.VariantID.make("changed") } })
+        if (mutation === "archive") yield* database.db.update(SessionTable).set({ time_archived: Date.now() }).where(eq(SessionTable.id, child.id)).run().pipe(Effect.orDie)
+        if (mutation === "outcome") yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: child.id })
+        if (mutation === "idle") yield* database.db.update(SessionTable).set({ time_idle: Date.now() + 1000 }).where(eq(SessionTable.id, child.id)).run().pipe(Effect.orDie)
+        const before = yield* sessions.get(child.id)
+        yield* Deferred.succeed(release, undefined)
+        expect(yield* Fiber.join(pending)).toMatchObject({ status: "error" })
+        expect(yield* sessions.get(child.id)).toEqual(before)
+        expect((yield* tasks.list({ sessionID: child.id })).map((task) => task.status)).toEqual(
+          mutation === "outcome" || mutation === "idle" ? [] : ["failed"],
+        )
+        expect(yield* jobs.pendingBackground).toEqual([])
+        expect((yield* jobs.get(child.id))?.status).not.toBe("running")
+        expect(yield* sessions.inbox(child.id)).toEqual([])
+        expect((yield* sessions.active).has(child.id)).toBe(false)
+        expect(yield* llm.requests()).toEqual([])
+        expect(yield* database.db.select({ claim: SessionTable.time_suspended }).from(SessionTable).where(eq(SessionTable.id, child.id)).get().pipe(Effect.orDie)).toEqual({ claim: null })
+      }),
+    )
+  }
+
+  restartIt.live("recovers a real hanging session_resume launch across runtime replacement exactly once", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const kv = yield* KV.Service
+      const global = yield* Global.Service
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      const process = () => Layer.merge(completionLLM, AppNodeBuilder.build(
+        LayerNode.group([nodes, SessionRestart.node, KV.node]), [
+          ...completionReplacements.slice(1),
+          Global.node.replace(Layer.succeed(Global.Service, global)),
+          Database.node.replace(Layer.succeed(Database.Service, database)),
+          KV.node.replace(Layer.succeed(KV.Service, kv)),
+        ],
+      )).pipe(Layer.fresh)
+      const firstScope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(firstScope, Exit.void))
+      const first = yield* Layer.buildWithScope(process(), firstScope)
+      const launched = yield* Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const jobs = yield* Job.Service
+        const llm = yield* TestLLM.Test
+        const parent = yield* sessions.create({
+          location: Location.Ref.make({ directory: AbsolutePath.make(directory.path) }), model: parentModel,
+        })
+        yield* withSubagent(parent.location)
+        const locations = yield* LocationServiceMap.Service
+        const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+        const call = (name: string, input: Record<string, unknown>) => executeTool(registry, {
+          sessionID: parent.id, ...toolIdentity, call: { type: "tool-call", id: `restart-${name}`, name, input },
+        })
+        yield* llm.push(TestLLM.hangAfter())
+        const initial = yield* call(SubagentTool.name, {
+          agent: "reviewer", description: "Restarted review", prompt: "Preserve real resume history", background: true,
+        })
+        const childID = outputSessionID(initial.metadata)
+        yield* llm.wait(1)
+        yield* call(SubagentTool.cancelName, { sessionID: childID })
+        yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0, schedule: Schedule.spaced("5 millis") }))
+        yield* sessions.wait(parent.id)
+        const requests = (yield* llm.requests()).length
+        yield* llm.push(TestLLM.hangAfter())
+        const result = yield* call(SubagentTool.resumeName, { sessionID: childID })
+        expect(result.status).toBe("completed")
+        yield* llm.wait(requests + 1)
+        const marker = (yield* jobs.pendingBackground).find((job) => job.id === childID)
+        expect(marker).toMatchObject({ status: "running", recovery: { taskID: result.output?.taskID, resume: true } })
+        if (!marker) return yield* Effect.die("Missing resume marker")
+        expect((yield* sessions.get(childID)).resume).toEqual({
+          taskID: result.output?.taskID, requesterID: parent.id,
+        })
+        expect(yield* database.db.select({ claim: SessionTable.time_suspended }).from(SessionTable)
+          .where(eq(SessionTable.id, childID)).get().pipe(Effect.orDie)).toEqual({ claim: expect.any(Number) })
+        return { parentID: parent.id, childID, marker }
+      }).pipe(Effect.provide(first))
+      yield* Scope.close(firstScope, Exit.void)
+      const secondScope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(secondScope, Exit.void))
+      const second = yield* Layer.buildWithScope(process(), secondScope)
+      yield* Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const jobs = yield* Job.Service
+        const tasks = yield* Task.Service
+        const restart = yield* SessionRestart.Service
+        yield* withSubagent((yield* sessions.get(launched.parentID)).location)
+        const notices = yield* parentNotices(launched.parentID, 1)
+        yield* restart.resumeSuspendedSessions
+        expect(yield* Fiber.join(notices)).toMatchObject([{ payload: { metadata: {
+          childID: launched.childID, taskID: launched.marker.recovery.kind === "subagent" ? launched.marker.recovery.taskID : undefined,
+          state: "completed",
+        } } }])
+        yield* sessions.wait(launched.parentID)
+        yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0, schedule: Schedule.spaced("5 millis") }))
+        const taskID = launched.marker.recovery.kind === "subagent" ? launched.marker.recovery.taskID : undefined
+        if (!taskID) return yield* Effect.die("Missing resumed task identity")
+        expect((yield* tasks.get(Task.ID.make(taskID))).status).toBe("completed")
+        expect((yield* sessions.get(launched.childID)).outcome).toBe("succeeded")
+        yield* restart.resumeSuspendedSessions
+        yield* sessions.wait(launched.parentID)
+        expect((yield* sessions.context(launched.parentID)).filter((message) => message.id === launched.marker.notificationID)).toHaveLength(1)
+        expect(yield* jobs.pendingBackground).toEqual([])
+      }).pipe(Effect.provide(second))
+    }).pipe(Effect.timeout("10 seconds")),
+  )
+
+  completionIt.live("interrupting a slow TaskStarted hook leaves no task, prompt or job running", () =>
+    Effect.acquireRelease(Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]())).pipe(
+      Effect.flatMap((dir) => Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({
+          hooks: { TaskStarted: [{ command: "cat >/dev/null; touch started; while [ ! -e proceed ]; do sleep 0.01; done" }] },
+        })))
+        const sessions = yield* Session.Service
+        const tasks = yield* Task.Service
+        const jobs = yield* Job.Service
+        const bus = yield* Bus.Service
+        const parent = yield* sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }), model: parentModel })
+        const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer"), model: childModel })
+        yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+        yield* withSubagent(parent.location)
+        const locations = yield* LocationServiceMap.Service
+        const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+        const resume = executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+          call: { type: "tool-call", id: "slow-resume", name: SubagentTool.resumeName, input: { sessionID: child.id } },
+        })
+        const launching = yield* resume.pipe(Effect.forkScoped)
+        yield* Effect.promise(() => Bun.file(path.join(dir.path, "started")).exists()).pipe(
+          Effect.repeat({ until: Boolean, schedule: Schedule.spaced("5 millis") }), Effect.timeout("3 seconds"),
+        )
+        expect(yield* tasks.list({ sessionID: child.id })).toMatchObject([{ status: "running", sessionID: child.id }])
+        expect(yield* jobs.get(child.id)).toBeUndefined()
+        yield* Fiber.interrupt(launching)
+        expect(yield* tasks.list({ sessionID: child.id })).toMatchObject([{ status: "cancelled" }])
+        expect(yield* jobs.get(child.id)).toBeUndefined()
+        expect(yield* sessions.inbox(child.id)).toEqual([])
+        expect((yield* sessions.get(child.id)).resume).toBeUndefined()
+        const overtaken = yield* resume.pipe(Effect.forkScoped)
+        yield* tasks.list({ sessionID: child.id }).pipe(
+          Effect.repeat({ until: (rows) => rows.some((task) => task.status === "running"), schedule: Schedule.spaced("5 millis") }),
+          Effect.timeout("3 seconds"),
+        )
+        const llm = yield* TestLLM.Test
+        yield* llm.push(TestLLM.hangAfter())
+        yield* sessions.prompt({ sessionID: child.id, text: "Direct work overtakes the slow hook" })
+        yield* llm.wait(1)
+        yield* Effect.promise(() => Bun.write(path.join(dir.path, "proceed"), ""))
+        expect(yield* Fiber.join(overtaken)).toMatchObject({ status: "error" })
+        expect((yield* sessions.active).has(child.id)).toBe(true)
+        expect(yield* jobs.get(child.id)).toMatchObject({ status: "running", recovery: { taskID: null } })
+        expect((yield* tasks.list({ sessionID: child.id })).map((task) => task.status).toSorted()).toEqual(["cancelled", "failed"])
+        yield* executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+          call: { type: "tool-call", id: "cancel-direct", name: SubagentTool.cancelName, input: { sessionID: child.id } },
+        })
+        expect(yield* resume).toMatchObject({ status: "completed" })
+      })),
+    ),
+  )
+
+  for (const continuation of [false, true]) {
+  completionIt.live(`serializes ${continuation ? "ordinary continuation against resume" : "concurrent resumes"} and rejects a resume overtaken by direct prompt admission`, () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(Effect.flatMap((dir) => Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const tasks = yield* Task.Service
+      const bus = yield* Bus.Service
+      const llm = yield* TestLLM.Test
+      const parent = yield* sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }), model: parentModel })
+      const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer"), model: childModel })
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+      yield* withSubagent(parent.location)
+      const locations = yield* LocationServiceMap.Service
+      const location = locations.get(parent.location)
+      const registry = yield* Tool.Service.pipe(Effect.provide(location))
+      const hooks = yield* PluginHooks.Service.pipe(Effect.provide(location))
+      const ready = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let arrivals = 0
+      const gate = yield* hooks.register("permission", "evaluate", (event) => Effect.gen(function* () {
+        if (event.action !== "subagent") return
+        arrivals++
+        if (arrivals === 1) yield* Deferred.succeed(ready, undefined)
+        yield* Deferred.await(release)
+      }))
+      const resume = (id: string) => executeTool(registry, {
+        sessionID: parent.id, ...toolIdentity,
+        call: { type: "tool-call", id, name: SubagentTool.resumeName, input: { sessionID: child.id } },
+      })
+      yield* llm.push(TestLLM.hangAfter())
+      const first = continuation ? executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+        call: { type: "tool-call", id: "continue-a", name: SubagentTool.name,
+          input: { sessionID: child.id, agent: "reviewer", description: "Ordinary continuation", prompt: "Continue ordinary work", background: true } },
+      }) : resume("resume-a")
+      const concurrent = yield* Effect.all([first, resume("resume-b")], { concurrency: "unbounded" }).pipe(Effect.forkScoped)
+      yield* Deferred.await(ready)
+      yield* Deferred.succeed(release, undefined)
+      const results = yield* Fiber.join(concurrent)
+      expect(results.filter((result) => result.status === "completed")).toHaveLength(1)
+      expect(results.filter((result) => result.status === "error")).toHaveLength(1)
+      expect(yield* tasks.list({ sessionID: child.id })).toHaveLength(1)
+      yield* llm.wait(1)
+      expect((yield* sessions.context(child.id)).filter((message) => message.type === "user")).toHaveLength(1)
+      yield* gate.dispose
+      yield* executeTool(registry, { sessionID: parent.id, ...toolIdentity,
+        call: { type: "tool-call", id: "cancel", name: SubagentTool.cancelName, input: { sessionID: child.id } },
+      })
+      const waiting = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+      yield* hooks.register("permission", "evaluate", (event) => event.action !== "subagent" ? Effect.void :
+        Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(proceed))))
+      const overtaken = yield* resume("resume-overtaken").pipe(Effect.forkScoped)
+      yield* Deferred.await(waiting)
+      yield* sessions.prompt({ sessionID: child.id, text: "Direct work wins", resume: false })
+      yield* Deferred.succeed(proceed, undefined)
+      expect(yield* Fiber.join(overtaken)).toMatchObject({ status: "error" })
+      expect(yield* tasks.list({ sessionID: child.id })).toHaveLength(1)
+      expect(yield* sessions.inbox(child.id)).toMatchObject([{ payload: { text: "Direct work wins" } }])
+    }))),
+  )
+
+  }
+
+  completionIt.live("immediately resumes after cancel without letting the old completion cancel the new task", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(Effect.flatMap((dir) => Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const tasks = yield* Task.Service
+      const jobs = yield* Job.Service
+      const llm = yield* TestLLM.Test
+      const parent = yield* sessions.create({ location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }), model: parentModel })
+      yield* withSubagent(parent.location)
+      const locations = yield* LocationServiceMap.Service
+      const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+      const call = (name: string, input: Record<string, unknown>) => executeTool(registry, {
+        sessionID: parent.id, ...toolIdentity, call: { type: "tool-call", id: name, name, input },
+      })
+      yield* llm.serve((request) => JSON.stringify(request.messages).includes("Original child task") ? TestLLM.hangAfter() : TestLLM.text("parent", "parent"))
+      const launched = yield* call(SubagentTool.name, { agent: "reviewer", description: "Immediate resume", prompt: "Original child task", background: true })
+      const childID = outputSessionID(launched.metadata)
+      yield* llm.wait(1)
+      const old = (yield* jobs.pendingBackground).find((job) => job.id === childID)
+      if (old?.recovery?.kind !== "subagent") return yield* Effect.die("Expected subagent recovery")
+      yield* call(SubagentTool.cancelName, { sessionID: childID })
+      // No wait for the parent's notice or old background marker before the resume.
+      const resumed = yield* call(SubagentTool.resumeName, { sessionID: childID })
+      expect(resumed).toMatchObject({ status: "completed" })
+      const taskID = Task.ID.make(resumed.output?.taskID)
+      expect((yield* tasks.get(taskID)).status).toBe("running")
+      // Deliver the previous generation late, as can happen after cancellation or recovery.
+      yield* SubagentCompletion.deliver(sessions, jobs, tasks, { ...old, status: "cancelled", recovery: old.recovery, resume: false })
+      expect((yield* tasks.get(taskID)).status).toBe("running")
+      yield* SubagentCompletion.deliver(sessions, jobs, tasks, {
+        status: "cancelled", recovery: { ...old.recovery, taskID: null }, resume: false,
+      })
+      expect((yield* tasks.get(taskID)).status).toBe("running")
+      expect((yield* tasks.list({ sessionID: childID })).find((task) => task.id !== taskID)?.status).toBe("cancelled")
+      yield* call(SubagentTool.cancelName, { sessionID: childID })
+      expect((yield* tasks.get(taskID)).status).toBe("cancelled")
+      expect(yield* jobs.get(childID)).toMatchObject({ status: "cancelled", recovery: { taskID } })
+      const requests = (yield* llm.requests()).filter((request) => JSON.stringify(request.messages).includes("Original child task")).length
+      const restart = yield* SessionRestart.Service
+      yield* restart.resumeSuspendedSessions
+      expect((yield* llm.requests()).filter((request) => JSON.stringify(request.messages).includes("Original child task"))).toHaveLength(requests)
+      expect((yield* tasks.get(taskID)).status).toBe("cancelled")
+    }))),
+  )
+
+  completionIt.live("explicitly resumes a cancelled child without boot recovery reviving it", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const llm = yield* TestLLM.Test
+          const jobs = yield* Job.Service
+          const tasks = yield* Task.Service
+          const store = yield* SessionStore.Service
+          const restart = yield* SessionRestart.Service
+          const parent = yield* sessions.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+            model: parentModel,
+          })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const call = (name: string, input: Record<string, unknown>) =>
+            executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: { type: "tool-call", id: `call-${name}`, name, input },
+            })
+          yield* llm.push(TestLLM.hangAfter())
+          const launched = yield* call(SubagentTool.name, {
+            agent: "reviewer",
+            description: "Resumable review",
+            prompt: "Preserve this original task",
+            background: true,
+          })
+          const childID = outputSessionID(launched.metadata)
+          yield* llm.wait(1)
+          expect(yield* call(SubagentTool.resumeName, { sessionID: childID })).toMatchObject({ status: "error" })
+          const cancelled = yield* parentNotices(parent.id, 1)
+          yield* call(SubagentTool.cancelName, { sessionID: childID })
+          yield* sessions.wait(childID)
+          yield* Fiber.join(cancelled)
+          yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0 }))
+          yield* sessions.wait(parent.id)
+          const before = yield* sessions.context(childID)
+          expect(
+            before.some((message) => message.type === "user" && message.text.includes("Preserve this original task")),
+          ).toBe(true)
+          expect((yield* sessions.get(childID)).outcome).toBe("interrupted")
+          expect(yield* store.listSuspended()).not.toContain(childID)
+          const requests = (yield* llm.requests()).length
+          yield* restart.resumeSuspendedSessions
+          expect((yield* llm.requests()).length).toBe(requests)
+          expect((yield* jobs.get(childID))?.status).toBe("cancelled")
+          expect((yield* sessions.get(childID)).outcome).toBe("interrupted")
+
+          const agents = yield* Agent.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const denied = yield* agents.transform((editor) =>
+            editor.update(toolIdentity.agent, (agent) => {
+              agent.permissions.push({ action: "subagent", resource: "reviewer", effect: "deny" })
+            }),
+          )
+          expect(yield* call(SubagentTool.resumeName, { sessionID: childID })).toMatchObject({ status: "error" })
+          expect((yield* sessions.get(childID)).outcome).toBe("interrupted")
+          expect(yield* tasks.list({ sessionID: childID })).toHaveLength(1)
+          yield* denied.dispose
+
+          const completed = yield* parentNotices(parent.id, 1)
+          const resumed = yield* call(SubagentTool.resumeName, { sessionID: childID })
+          expect(resumed).toMatchObject({
+            status: "completed",
+            output: { sessionID: childID, status: "running" },
+            metadata: { "supercode.session_resume": { sessionID: childID, requesterID: parent.id } },
+          })
+          expect(yield* Fiber.join(completed)).toMatchObject([
+            { payload: { metadata: { childID, state: "completed" } } },
+          ])
+          const after = yield* sessions.get(childID)
+          expect(after).toMatchObject({ parentID: parent.id, agent: "reviewer", model: childModel, outcome: "succeeded" })
+          expect(after.resume).toEqual({
+            requesterID: parent.id, taskID: resumed.output?.taskID,
+          })
+          expect((yield* sessions.context(childID)).slice(0, before.length)).toEqual(before)
+          expect(
+            (yield* tasks.list({ sessionID: childID })).find((task) => task.id === resumed.output?.taskID),
+          ).toMatchObject({ parentID: parent.id, status: "completed" })
+          expect(
+            (yield* llm.requests()).some((request) => {
+              const text = JSON.stringify(request.messages)
+              return text.includes("Preserve this original task") && text.includes("explicitly resumed your work")
+            }),
+          ).toBe(true)
+          expect(yield* call(SubagentTool.resumeName, { sessionID: childID })).toMatchObject({ status: "error" })
+        }),
+      ),
+    ),
+  )
+
+  it.live("rejects resume outside the caller's children and before a child has interrupted work", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => Bun.write(path.join(dir.path, "supercode.json"), JSON.stringify({
+            hooks: { TaskCreated: [{ command: "cat >/dev/null; exit 2" }] },
+          })))
+          const sessions = yield* Session.Service
+          const tasks = yield* Task.Service
+          const parent = yield* sessions.create({
+            location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+          })
+          const other = yield* sessions.create({ location: parent.location })
+          const unrelated = yield* sessions.create({ parentID: other.id, agent: Agent.ID.make("reviewer") })
+          const bus = yield* Bus.Service
+          yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: unrelated.id, reason: "user" })
+          const before = yield* sessions.get(unrelated.id)
+          const history = yield* sessions.context(unrelated.id)
+          const child = yield* sessions.create({ parentID: parent.id, agent: Agent.ID.make("reviewer") })
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+          const rejected = yield* executeTool(registry, {
+            sessionID: parent.id, ...toolIdentity,
+            call: { type: "tool-call", id: "unrelated-resume", name: SubagentTool.resumeName, input: { sessionID: unrelated.id } },
+          })
+          expect(rejected).toMatchObject({
+            status: "error", error: { message: `Session ${unrelated.id} is not a child of the current session` },
+          })
+          expect(yield* sessions.get(unrelated.id)).toEqual(before)
+          expect(yield* tasks.list({ sessionID: unrelated.id })).toEqual([])
+          const jobs = yield* Job.Service
+          expect(yield* jobs.get(unrelated.id)).toBeUndefined()
+          expect(yield* jobs.pendingBackground).toEqual([])
+          expect(yield* sessions.inbox(unrelated.id)).toEqual([])
+          expect(yield* sessions.context(unrelated.id)).toEqual(history)
+          expect((yield* sessions.active).has(unrelated.id)).toBe(false)
+          const database = yield* Database.Service
+          expect(yield* database.db.select({ claim: SessionTable.time_suspended }).from(SessionTable)
+            .where(eq(SessionTable.id, unrelated.id)).get().pipe(Effect.orDie)).toEqual({ claim: null })
+          yield* Effect.forEach([parent.id, other.id, child.id, Session.ID.create()], (sessionID) =>
+            executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: { type: "tool-call", id: `resume-${sessionID}`, name: SubagentTool.resumeName, input: { sessionID } },
+            }).pipe(Effect.tap((result) => Effect.sync(() => expect(result).toMatchObject({ status: "error" })))),
+          )
+          expect(yield* tasks.list({ parentID: parent.id })).toEqual([])
+          expect(yield* sessions.context(child.id)).toEqual([])
+          yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID: child.id, reason: "user" })
+          yield* database.db.update(SessionTable).set({ time_archived: Date.now() }).where(eq(SessionTable.id, child.id)).run().pipe(Effect.orDie)
+          const archived = yield* sessions.get(child.id)
+          expect(yield* executeTool(registry, {
+            sessionID: parent.id, ...toolIdentity,
+            call: { type: "tool-call", id: "archived-resume", name: SubagentTool.resumeName, input: { sessionID: child.id } },
+          })).toMatchObject({ status: "error", error: { message: `Session ${child.id} is archived` } })
+          expect(yield* sessions.get(child.id)).toEqual(archived)
+          expect(yield* tasks.list({ sessionID: child.id })).toEqual([])
+          expect(yield* jobs.get(child.id)).toBeUndefined()
+          expect(yield* sessions.inbox(child.id)).toEqual([])
+          expect((yield* sessions.active).has(child.id)).toBe(false)
+          expect(yield* database.db.select({ claim: SessionTable.time_suspended }).from(SessionTable).where(eq(SessionTable.id, child.id)).get().pipe(Effect.orDie)).toEqual({ claim: null })
+          yield* database.db.update(SessionTable).set({ time_archived: null }).where(eq(SessionTable.id, child.id)).run().pipe(Effect.orDie)
+          expect(yield* executeTool(registry, {
+            sessionID: parent.id, ...toolIdentity,
+            call: { type: "tool-call", id: "blocked-resume", name: SubagentTool.resumeName, input: { sessionID: child.id } },
+          })).toMatchObject({ status: "error", error: { message: expect.stringContaining("Blocked by TaskCreated") } })
+          expect(yield* tasks.list({ sessionID: child.id })).toEqual([])
+          expect(yield* sessions.inbox(child.id)).toEqual([])
+        }),
+      ),
+    ),
+  )
+
   completionIt.live("admits one durable completion across live delivery and restart replay", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
@@ -353,6 +1013,10 @@ describe("SubagentTool", () => {
           yield* kv.set(`job.background/${marker.notificationID}`, marker)
           const restart = yield* SessionRestart.Service
           yield* restart.resumeSuspendedSessions
+          yield* jobs.pendingBackground.pipe(
+            Effect.repeat({ until: (pending) => pending.length === 0 }),
+            Effect.timeout("3 seconds"),
+          )
           yield* sessions.wait(parent.id)
           expect(notifications).toEqual([marker.notificationID])
           expect((yield* sessions.context(parent.id)).filter((message) => message.type === "synthetic")).toEqual(
@@ -911,9 +1575,11 @@ describe("SubagentTool", () => {
           const general = yield* names("general")
           expect(general).not.toContain(SubagentTool.name)
           expect(general).not.toContain(SubagentTool.cancelName)
+          expect(general).not.toContain(SubagentTool.resumeName)
           const build = yield* names("build")
           expect(build).toContain(SubagentTool.name)
           expect(build).toContain(SubagentTool.cancelName)
+          expect(build).toContain(SubagentTool.resumeName)
         }),
       ),
     ),

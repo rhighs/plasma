@@ -51,6 +51,7 @@ const executionLayer = Layer.effect(
       active: coordinator.active,
       isActive: coordinator.isActive,
       resume: coordinator.run,
+      reserveRecovery: coordinator.reserve,
       interrupt: (sessionID) => coordinator.interrupt(sessionID),
       awaitIdle: coordinator.awaitIdle,
       wake: (sessionID) =>

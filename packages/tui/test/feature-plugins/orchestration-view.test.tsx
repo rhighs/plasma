@@ -205,7 +205,7 @@ test("inline progress shows the pipeline and only running child sessions at 44/8
       await app.renderOnce()
       const frame = app.captureCharFrame()
       console.log(`--- progress @${width}\n${frame}`)
-      expect(frame).toContain("Agents")
+      expect(frame).toContain("agents")
       expect(frame).toContain("◆ explore: Explore")
       expect(frame).not.toContain("ses_wait")
       expect(frame).not.toContain("ses_done")
@@ -266,7 +266,7 @@ test("focused running agent selection survives other children disappearing, then
     setFamily(["ses_v", "ses_done"])
     await app.renderOnce()
     expect(focused()).toBe(false)
-    expect(app.captureCharFrame()).not.toContain("Agents")
+    expect(app.captureCharFrame()).not.toContain("agents")
   } finally {
     app.renderer.destroy()
   }
@@ -309,7 +309,7 @@ test("agent row uses its rendered pane width and scrolls selection into view", a
   }
 })
 
-test("the tree roster marks the session on screen, nests children and opens rows from the keyboard", async () => {
+test("the tree roster lists agents, nests children and opens rows from the keyboard", async () => {
   Date.now = () => NOW
   setRuns("ses_v", [])
   const { ctx, press, nav } = context()
@@ -336,12 +336,19 @@ test("the tree roster marks the session on screen, nests children and opens rows
     await app.renderOnce()
     const frame = app.captureCharFrame()
     console.log(`--- tree at root\n${frame}`)
-    expect(frame).toContain("auth refactor")
-    expect(frame).toContain("you are here")
+    // The session is not a row: the roster is a list of its agents, nested under each other.
+    expect(frame).not.toContain("auth refactor")
+    expect(frame).not.toContain("you are here")
+    expect(frame).not.toContain("▍")
+    expect(frame).not.toContain("agents")
     expect(frame).toContain("build")
-    expect(frame).toContain("└ ◆ explore")
+    expect(frame).toContain("└── ◆ explore")
     expect(frame).toContain("refactor jwt middleware")
     expect(frame).not.toContain("◆ explore: Explore")
+    press("up")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toMatch(/▸.*◆ build/)
+    expect(app.captureCharFrame()).not.toContain("▍")
   } finally {
     app.renderer.destroy()
   }
@@ -354,14 +361,14 @@ test("the tree roster marks the session on screen, nests children and opens rows
     await child.renderOnce()
     const frame = child.captureCharFrame()
     console.log(`--- tree inside a child\n${frame}`)
-    // The roster survives inside a child session and says where you are.
-    expect(frame).toContain("parent session")
-    expect(frame).toMatch(/▍.*explore/)
+    // The roster survives inside a child session without repeating where you are.
+    expect(frame).not.toContain("you are here")
+    expect(frame).not.toContain("▍")
+    expect(frame).toContain("└── ◆ explore")
     expect(frame).toContain("↑↓ move · ⏎ open · ← parent session · esc back")
     child.renderOnce()
     press("down")
     await child.renderOnce()
-    press("down")
     press("return")
     expect(nav).toEqual([{ type: "session", sessionID: "ses_probe" }])
     press("left")
@@ -407,7 +414,7 @@ test("the palette style keeps the roster out of the way", async () => {
     await app.renderOnce()
     const frame = app.captureCharFrame()
     console.log(`--- palette\n${frame}`)
-    expect(frame).not.toContain("Agents")
+    expect(frame).not.toContain("agents")
     expect(frame).not.toContain("↑↓ move")
     expect(frame).toContain("ultra · ✓ plan ─▶ ◆ explore ×4")
   } finally {

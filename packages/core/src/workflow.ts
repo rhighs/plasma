@@ -1,6 +1,8 @@
 export * as Workflow from "./workflow.js"
 
 import { AsyncLocalStorage } from "node:async_hooks"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import path from "node:path"
 import { fromMetadata } from "@supercode/schema/session-goal"
 import { Workflow } from "@supercode/schema/workflow"
 import { makeGlobalNode, Node } from "@supercode/util/effect/app-node"
@@ -54,6 +56,7 @@ export const DEFAULT_MAX_TASKS = 40
 const SHELL_TIMEOUT = 10 * 60 * 1000
 const OUTPUT_TAIL = 4000
 const STOP_WAIT = Duration.seconds(10)
+const SCHEMA_RETRIES = 2
 
 /** Thrown into a script when its run is paused or cancelled; scripts should let it propagate. */
 export class Stopped extends Error {
@@ -75,6 +78,17 @@ export interface StartInput {
   readonly sessionID: SessionSchema.ID
   readonly workflow: string
   readonly input?: string
+  /** Module source for a dynamic workflow; written to a run-scoped file before the run starts. */
+  readonly script?: string
+  /** An existing script file to run as a dynamic workflow. */
+  readonly path?: string
+}
+
+export interface SaveInput {
+  readonly runID: RunID
+  /** Defaults to the run's workflow name. */
+  readonly name?: string
+  readonly scope: "project" | "global"
 }
 
 export interface ListInput {
@@ -97,6 +111,10 @@ export interface Interface {
   readonly cancel: (id: RunID) => Effect.Effect<Run, NotFoundError>
   /** Pauses every running run a Session owns, as when the user presses Esc. */
   readonly interrupt: (sessionID: SessionSchema.ID) => Effect.Effect<Run[]>
+  /** Continues the runs a server restart paused, so a workflow survives a refresh. */
+  readonly resumeRestarted: Effect.Effect<void>
+  /** Copies a run's script into the project or global workflows directory so it can be run by name. */
+  readonly save: (input: SaveInput) => Effect.Effect<Definition, NotFoundError | StartError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Workflow") {}
@@ -129,6 +147,75 @@ export function parseJson(text: string): unknown {
 }
 
 const JSON_REPLY = "Reply with only the JSON value requested, with no prose before or after it."
+
+const kind = (value: unknown) => (value === null ? "null" : Array.isArray(value) ? "array" : typeof value)
+
+/**
+ * Validates a value against the JSON Schema subset workflow authors use. Returns the first problem found, or
+ * undefined. Unknown keywords are ignored; this validates enough for structured agent output, not every draft.
+ */
+export function validateJson(schema: unknown, value: unknown, at = "value"): string | undefined {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return undefined
+  const rules = schema as Record<string, unknown>
+  if (typeof rules.type === "string") {
+    const actual = kind(value)
+    const ok =
+      rules.type === "integer" ? Number.isInteger(value) : rules.type === "number" ? actual === "number" : actual === rules.type
+    if (!ok) return `${at} must be a ${rules.type}`
+  }
+  if (Array.isArray(rules.enum) && !rules.enum.some((item) => JSON.stringify(item) === JSON.stringify(value)))
+    return `${at} must be one of ${JSON.stringify(rules.enum)}`
+  if ("const" in rules && JSON.stringify(rules.const) !== JSON.stringify(value))
+    return `${at} must be ${JSON.stringify(rules.const)}`
+  if (typeof value === "string") {
+    if (typeof rules.minLength === "number" && value.length < rules.minLength)
+      return `${at} must be at least ${rules.minLength} characters`
+    if (typeof rules.maxLength === "number" && value.length > rules.maxLength)
+      return `${at} must be at most ${rules.maxLength} characters`
+    if (typeof rules.pattern === "string" && !new RegExp(rules.pattern).test(value)) return `${at} must match ${rules.pattern}`
+  }
+  if (typeof value === "number") {
+    if (typeof rules.minimum === "number" && value < rules.minimum) return `${at} must be >= ${rules.minimum}`
+    if (typeof rules.maximum === "number" && value > rules.maximum) return `${at} must be <= ${rules.maximum}`
+  }
+  if (Array.isArray(value) && rules.items) {
+    for (const [index, item] of value.entries()) {
+      const problem = validateJson(rules.items, item, `${at}[${index}]`)
+      if (problem) return problem
+    }
+  }
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const object = value as Record<string, unknown>
+    if (Array.isArray(rules.required))
+      for (const key of rules.required)
+        if (typeof key === "string" && !(key in object)) return `${at}.${key} is required`
+    const properties = rules.properties && typeof rules.properties === "object" ? rules.properties : {}
+    for (const [key, sub] of Object.entries(properties)) {
+      if (!(key in object)) continue
+      const problem = validateJson(sub, object[key], `${at}.${key}`)
+      if (problem) return problem
+    }
+  }
+  if (Array.isArray(rules.anyOf) && !rules.anyOf.some((option) => validateJson(option, value, at) === undefined))
+    return `${at} must match one of the allowed shapes`
+  if (Array.isArray(rules.oneOf) && rules.oneOf.filter((option) => validateJson(option, value, at) === undefined).length !== 1)
+    return `${at} must match exactly one allowed shape`
+  return undefined
+}
+
+/** What a task with a schema asks the model to produce. */
+const schemaPrompt = (schema: Api.JsonSchema) =>
+  `Reply with only a JSON value matching this JSON Schema:\n${JSON.stringify(schema)}`
+
+/** A correction turn for a reply that did not match the schema. */
+const correctionPrompt = (schema: Api.JsonSchema, problem: string, parsed: unknown) =>
+  [
+    "Your previous reply did not match the required JSON Schema.",
+    `Problem: ${problem}`,
+    `Schema: ${JSON.stringify(schema)}`,
+    ...(parsed === undefined ? ["Your reply was not JSON."] : [`Your reply was: ${JSON.stringify(parsed).slice(0, 2000)}`]),
+    "Reply with only a corrected JSON value.",
+  ].join("\n")
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
@@ -404,54 +491,86 @@ const layer = Layer.effect(
                     prior?._tag === "Some" && prior.value.sessionID && previous?.state !== "completed"
                       ? prior.value
                       : undefined
-                  const prompt = resumable
+                  const first = resumable
                     ? [
                         previous?.state === "failed"
                           ? `Your previous attempt failed: ${previous.error ?? "unknown error"}. Continue and finish the task.`
                           : "You were interrupted. Continue the task where you stopped and finish it.",
-                        ...(options.json ? [JSON_REPLY] : []),
+                        ...(options.schema ? [schemaPrompt(options.schema)] : options.json ? [JSON_REPLY] : []),
                       ].join("\n")
-                    : options.json
-                      ? `${options.prompt}\n\n${JSON_REPLY}`
-                      : options.prompt
+                    : options.schema
+                      ? `${options.prompt}\n\n${schemaPrompt(options.schema)}`
+                      : options.json
+                        ? `${options.prompt}\n\n${JSON_REPLY}`
+                        : options.prompt
                   if (writes) writing++
                   return yield* Effect.gen(function* () {
-                  const launched = yield* runner
-                    .launch({
-                      parentID: run.sessionID,
-                      title: options.title,
-                      prompt,
-                      agent,
-                      ...(model ? { model } : {}),
-                      ...(resumable
-                        ? { taskID: resumable.id, sessionID: resumable.sessionID }
-                        : continued
-                          ? { sessionID: continued as SessionSchema.ID }
-                          : {}),
-                      workflow: { runID: run.id, stepID: id },
-                      ...(isolation ? { isolation } : {}),
-                      ...(options.timeout ? { timeout: options.timeout } : {}),
+                    const once = Effect.fnUntraced(function* (
+                      prompt: string,
+                      follow?: { readonly taskID: string; readonly sessionID: string },
+                    ) {
+                      const launched = yield* runner.launch({
+                        parentID: run.sessionID,
+                        title: options.title,
+                        prompt,
+                        agent,
+                        ...(model ? { model } : {}),
+                        ...(follow
+                          ? { sessionID: follow.sessionID as SessionSchema.ID }
+                          : resumable
+                            ? { taskID: resumable.id, sessionID: resumable.sessionID }
+                            : continued
+                              ? { sessionID: continued as SessionSchema.ID }
+                              : {}),
+                        workflow: { runID: run.id, stepID: id },
+                        ...(isolation && !follow ? { isolation } : {}),
+                        ...(options.timeout ? { timeout: options.timeout } : {}),
+                      })
+                      yield* writeStep(runID, id, { task_id: launched.task.id })
+                      const result = yield* runner.wait(launched)
+                      if (result.status === "running")
+                        return yield* Effect.fail(new Error("The task moved to the background unexpectedly"))
+                      // The user stopped the child (Esc in its session): pause the run instead of failing it.
+                      if (result.status === "cancelled" && !signal.aborted) {
+                        yield* pauseRun(runID, `Task "${options.title}" was interrupted`)
+                        return yield* Effect.interrupt
+                      }
+                      return {
+                        id: result.task.id,
+                        sessionID: result.sessionID,
+                        status: result.status,
+                        text: result.output,
+                        ...(options.json && result.status === "completed" ? { data: parseJson(result.output) } : {}),
+                        ...(result.status === "completed" ? {} : { error: result.output }),
+                      } satisfies Api.TaskResult
                     })
-                  yield* writeStep(runID, id, { task_id: launched.task.id })
-                  const result = yield* runner.wait(launched)
-                  if (result.status === "running")
-                    return yield* Effect.fail(new Error("The task moved to the background unexpectedly"))
-                  // The user stopped the child (Esc in its session): pause the run instead of failing it.
-                  if (result.status === "cancelled" && !signal.aborted) {
-                    yield* pauseRun(runID, `Task "${options.title}" was interrupted`)
-                    return yield* Effect.interrupt
-                  }
-                  const value: Api.TaskResult = {
-                    id: result.task.id,
-                    sessionID: result.sessionID,
-                    status: result.status,
-                    text: result.output,
-                    ...(options.json && result.status === "completed" ? { data: parseJson(result.output) } : {}),
-                    ...(result.status === "completed" ? {} : { error: result.output }),
-                  }
-                  if (result.status !== "completed" && !options.optional)
-                    return yield* Effect.fail(new Error(`Task "${options.title}" ${result.status}: ${result.output}`))
-                  return value
+                    let value = yield* once(first)
+                    if (options.schema && value.status === "completed") {
+                      let parsed = parseJson(value.text)
+                      let problem = validateJson(options.schema, parsed)
+                      for (let retry = 0; retry < SCHEMA_RETRIES && problem; retry++) {
+                        value = yield* once(correctionPrompt(options.schema, problem, parsed), {
+                          taskID: value.id,
+                          sessionID: value.sessionID,
+                        })
+                        parsed = parseJson(value.text)
+                        problem =
+                          value.status === "completed"
+                            ? validateJson(options.schema, parsed)
+                            : (value.error ?? `the task ${value.status}`)
+                      }
+                      if (problem) {
+                        if (!options.optional)
+                          return yield* Effect.fail(
+                            new Error(`Task "${options.title}" did not match its schema: ${problem}`),
+                          )
+                        return { ...value, status: "failed" as const, error: `Schema mismatch: ${problem}` }
+                      }
+                      return { ...value, data: parsed }
+                    }
+                    if (value.status !== "completed" && !options.optional)
+                      return yield* Effect.fail(new Error(`Task "${options.title}" ${value.status}: ${value.text}`))
+                    return value
                   }).pipe(Effect.ensuring(Effect.sync(() => void (writes && writing--))))
                 }),
               ),
@@ -480,6 +599,36 @@ const layer = Layer.effect(
           const failed = results.find((result) => result.status === "rejected")
           if (failed) throw failed.reason
           return results.map((result) => (result as PromiseFulfilledResult<T>).value)
+        },
+
+        pipeline: async <T, R>(items: readonly T[], ...stages: ReadonlyArray<Api.PipelineStage>) => {
+          guard()
+          if (stages.length === 0) return items.map((item) => item as unknown as R)
+          const base = key("pipeline")
+          const results: R[] = new Array(items.length)
+          let next = 0
+          const worker = async () => {
+            while (next < items.length) {
+              const index = next++
+              const item = items[index]
+              let value: unknown = item
+              for (const [stage, fn] of stages.entries()) {
+                const current = value
+                value = await scope.run({ prefix: `${base}.${index}/` }, () =>
+                  step({
+                    id: `${base}.${index}.${stage}`,
+                    kind: "step",
+                    title: `${base} stage ${stage + 1}`,
+                    input: { stage, item },
+                    exec: () => Effect.promise(() => Promise.resolve().then(() => fn(current, item, index))),
+                  }),
+                )
+              }
+              results[index] = value as R
+            }
+          }
+          await Promise.all(Array.from({ length: Math.min(cfg.maxParallel, items.length) }, worker))
+          return results
         },
 
         shell: (command, options) =>
@@ -711,17 +860,23 @@ const layer = Layer.effect(
       })
     })
 
+    const load = (definition: Workflow.Definition) =>
+      Effect.tryPromise({
+        try: () => WorkflowLoader.load(definition),
+        catch: (cause) => new StartError({ message: `Could not load workflow "${definition.name}": ${message(cause)}` }),
+      })
+
     const resolve = Effect.fnUntraced(function* (session: SessionSchema.Info, name: string) {
       const found = WorkflowLoader.list(roots(session)).find((item) => item.name === name)
       if (!found) return yield* new StartError({ message: `Unknown workflow: ${name}` })
-      return yield* Effect.tryPromise({
-        try: () => WorkflowLoader.load(found),
-        catch: (cause) => new StartError({ message: `Could not load workflow "${name}": ${message(cause)}` }),
-      })
+      return yield* load(found)
     })
 
     // Starts a driver for a run whose row is already `running`. The run stays owned by this process until it settles.
     const launch = Effect.fnUntraced(function* (run: Run) {
+      // A run that stored its script path (dynamic, project or global) loads from that file, so an edited or
+      // generated script survives restarts and resumes.
+      if (run.path) return yield* spawn(run, yield* load({ name: run.workflow, source: run.source, path: run.path }))
       const session = yield* sessions.get(run.sessionID).pipe(Effect.mapError(() => new StartError({ message: "The run's session no longer exists" })))
       yield* spawn(run, yield* resolve(session, run.workflow))
     })
@@ -761,17 +916,32 @@ const layer = Layer.effect(
         return yield* new StartError({
           message: `Workflow ${holder.workflow} is ${holder.status} in this session (${holder.id}); ${holder.status === "paused" ? "/workflow resume" : "/workflow pause"} or /workflow cancel it first.`,
         })
-      const definition = yield* resolve(session, input.workflow)
+      const source = input.script?.trim()
+      const file = source ? undefined : input.path
+      if (file && !existsSync(file)) return yield* new StartError({ message: `Workflow script not found: ${file}` })
+      const id = Workflow.RunID.create()
+      // A dynamic script is written before the run row exists, so a resume or a restart can load it again.
+      const definition = source
+        ? yield* Effect.gen(function* () {
+            const written = path.join(global.data, "workflows", `${id}.ts`)
+            yield* Effect.sync(() => {
+              mkdirSync(path.dirname(written), { recursive: true })
+              writeFileSync(written, source)
+            })
+            return yield* load({ name: "dynamic", source: "dynamic", path: written })
+          })
+        : file
+          ? yield* load({ name: path.basename(file, path.extname(file)), source: "dynamic", path: file })
+          : yield* resolve(session, input.workflow)
       const goal = fromMetadata(session.metadata)
       if (definition.inputRequired && !input.input?.trim() && (!goal || goal.status === "completed"))
         return yield* new StartError({ message: definition.inputRequired })
       const gate = yield* hooks.forSession(input.sessionID, {
         event: "WorkflowStart",
-        match: input.workflow,
-        payload: { workflow: input.workflow, input: input.input ?? "" },
+        match: definition.name,
+        payload: { workflow: definition.name, input: input.input ?? "" },
       })
       if (gate.blocked) return yield* new StartError({ message: gate.reason ?? "Blocked by a WorkflowStart hook" })
-      const id = Workflow.RunID.create()
       const now = Date.now()
       yield* db
         .insert(WorkflowRunTable)
@@ -789,9 +959,42 @@ const layer = Layer.effect(
         .run()
         .pipe(Effect.orDie)
       const run = yield* readRun(id).pipe(Effect.orDie)
+      // Phases declared in `meta` exist before the run reaches them, so the UI shows the whole plan up front.
+      for (const [index, item] of (definition.phases ?? []).entries())
+        yield* writeStep(id, `phase#${index + 1}`, {
+          kind: "phase",
+          title: item.title,
+          state: "pending",
+          input: { title: item.title },
+        })
       yield* bus.publish(Workflow.Event.RunUpdated, { run })
       yield* spawn(run, definition)
       return run
+    })
+
+    const save: Interface["save"] = Effect.fn("Workflow.save")(function* (input) {
+      const run = yield* readRun(input.runID)
+      if (!run.path) return yield* new StartError({ message: `Run ${run.id} has no script file to save.` })
+      const session = yield* sessions
+        .get(run.sessionID)
+        .pipe(Effect.mapError(() => new NotFoundError({ id: run.id })))
+      const name = (input.name?.trim() || run.workflow).trim()
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name))
+        return yield* new StartError({ message: `Invalid workflow name: ${name}` })
+      const directory =
+        input.scope === "global"
+          ? path.join(global.config, "workflows")
+          : path.join(WorkflowLoader.roots(session, global.config).project[0]!, ".supercode", "workflows")
+      const target = path.join(directory, `${name}.ts`)
+      const source = yield* Effect.tryPromise({
+        try: () => Bun.file(run.path!).text(),
+        catch: (cause) => new StartError({ message: `Could not read ${run.path}: ${message(cause)}` }),
+      })
+      yield* Effect.sync(() => {
+        mkdirSync(directory, { recursive: true })
+        writeFileSync(target, source)
+      })
+      return { name, source: input.scope === "global" ? "global" : "project", path: target }
     })
 
     const get: Interface["get"] = Effect.fn("Workflow.get")(function* (id) {
@@ -892,6 +1095,19 @@ const layer = Layer.effect(
       return yield* Effect.forEach(running, (run) => pause(run.id, "Interrupted by the user").pipe(Effect.orDie))
     })
 
+    // A restart pauses every in-flight run; continuing them here is what makes a workflow survive a refresh.
+    const resumeRestarted: Interface["resumeRestarted"] = Effect.gen(function* () {
+      const rows = yield* WorkflowStore.pausedByRestart(db)
+      yield* Effect.forEach(
+        rows,
+        (row) =>
+          continueRun(row.id, ["paused"]).pipe(
+            Effect.catch((cause) => Effect.logWarning("failed to resume a workflow paused by a restart", { run: row.id, cause })),
+          ),
+        { discard: true },
+      )
+    })
+
     return Service.of({
       definitions,
       start,
@@ -902,6 +1118,8 @@ const layer = Layer.effect(
       retry: (id) => continueRun(id, ["failed"]),
       cancel,
       interrupt,
+      resumeRestarted,
+      save,
     })
   }),
 )

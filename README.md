@@ -7,7 +7,7 @@
 > **TL;DR: what does supercode do?**
 > You run `supercode` in a project. A terminal UI connects to a local background server, and the server runs the agent: it reads and edits files, runs shell commands, starts subagents and workflows, and never stops to ask for permission. Deny rules you write still block. Sessions, workflow runs and tasks are stored in a local SQLite database, so they survive Esc, restarts and crashes. You configure it with one JSON file, a settings page, or plain files in `.supercode/`, so a coding agent can set it up as easily as you can.
 
-Bun monorepo · TypeScript · macOS and Linux · `github.com/rhighs-lab/supercode`
+Made by Superaligned · Bun monorepo · TypeScript · macOS and Linux · `github.com/superaligned-to/supercode`
 
 ---
 
@@ -88,7 +88,7 @@ This walks you through installing supercode from the repository, connecting a mo
 Clone the repository and run the installer:
 
 ```sh
-git clone https://github.com/rhighs-lab/supercode
+git clone https://github.com/superaligned-to/supercode
 cd supercode
 ./install.sh
 ```
@@ -815,7 +815,7 @@ Pick one with `/themes`, or Settings › Appearance › Theme: moving through th
 
 ### The interface
 
-**Prompt.** A bare line between two rules, led by a `◆` caret. It grows up to a third of the terminal. Placeholders rotate through examples (`/workflow ultra …`, `/goal set …`, `@ to reference a file`).
+**Prompt.** A bare line between two rules, led by a `◆` caret. It grows up to a third of the terminal. Placeholders rotate through examples (`/workflow ultra …`, `/goal set …`, `@ to reference a file`). After each turn a fast model suggests your next prompt as dimmed text in the empty input; `tab` accepts it, and typing, submitting or starting a turn dismisses it. Turn it off with Prompt suggestions in Settings › Agent.
 
 | Prefix | What it does |
 |---|---|

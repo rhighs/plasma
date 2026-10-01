@@ -204,7 +204,13 @@ export const WorkflowHandler = HttpApiBuilder.group(Api, "server.workflow", (han
       )
       .handle("workflow.start", (ctx) =>
         workflows
-          .start({ sessionID: ctx.params.sessionID, workflow: ctx.payload.workflow, input: ctx.payload.input })
+          .start({
+            sessionID: ctx.params.sessionID,
+            workflow: ctx.payload.workflow,
+            input: ctx.payload.input,
+            script: ctx.payload.script,
+            path: ctx.payload.path,
+          })
           .pipe(
             Effect.catchTag("Session.NotFoundError", (error) => Effect.fail(missingSession(error))),
             Effect.catchTag("Workflow.StartError", (error) =>
@@ -220,6 +226,15 @@ export const WorkflowHandler = HttpApiBuilder.group(Api, "server.workflow", (han
       .handle("workflow.resume", (ctx) => runErrors(workflows.resume(ctx.params.runID)))
       .handle("workflow.retry", (ctx) => runErrors(workflows.retry(ctx.params.runID)))
       .handle("workflow.cancel", (ctx) => runErrors(workflows.cancel(ctx.params.runID)))
+      .handle("workflow.save", (ctx) =>
+        runErrors(
+          workflows.save({
+            runID: ctx.params.runID,
+            ...(ctx.payload.name ? { name: ctx.payload.name } : {}),
+            scope: ctx.payload.scope ?? "project",
+          }),
+        ),
+      )
   }),
 )
 

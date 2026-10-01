@@ -114,7 +114,7 @@ describe("pipeline stages", () => {
 })
 
 describe("agent tree", () => {
-  test("nests child agents, collapses idle ones and drops finished rows after the fade", () => {
+  test("nests child agents, hides queued ones and drops finished rows after the fade", () => {
     const now = 100_000
     const tasks = [
       task("planner", "running", { agent: "planner", sessionID: "ses_p", title: "drafting plan", time: { created: 0, updated: 0, started: 28_000 } }),
@@ -124,20 +124,20 @@ describe("agent tree", () => {
       ...["w1", "w2", "w3", "w4"].map((id) => task(id, "pending")),
     ]
     const tree = agentTree(tasks, now, (t) => (t.id === "r1" ? { activity: "reading src/db.ts", tokens: 2_100 } : {}))
-    expect(tree.idle).toBe(4)
     expect(tree.rows.map((r) => `${r.prefix}${r.name}:${r.activity}:${r.mark}`)).toEqual([
       "planner:drafting plan:active",
-      "├ reader:reading src/db.ts:active",
-      "└ reader:r2:done",
+      "├── reader:reading src/db.ts:active",
+      "└── reader:r2:done",
     ])
     expect(tree.rows[0]!.elapsed).toBe(72_000)
     expect(tree.rows[1]!.tokens).toBe(2_100)
   })
 
-  test("keeps up to three idle agents visible", () => {
-    const tree = agentTree([task("a", "pending"), task("b", "blocked"), task("c", "running")], 0)
-    expect(tree.idle).toBe(0)
-    expect(tree.rows.map((r) => r.mark)).toEqual(["pending", "pending", "active"])
+  test("leaves no roster behind once nothing runs", () => {
+    // Queued work never holds the roster open; a waiting task is running, held on a person.
+    expect(agentTree([task("a", "pending"), task("b", "blocked"), task("c", "ready")], 0).rows).toEqual([])
+    expect(agentTree([task("done", "completed", { time: { created: 0, updated: 0, completed: 0 } })], FADE_MS).rows).toEqual([])
+    expect(agentTree([task("w", "waiting")], 0).rows.map((r) => r.mark)).toEqual(["active"])
   })
 
   test("keeps running children visible when their task row has not arrived yet", () => {
@@ -156,7 +156,7 @@ describe("agent tree", () => {
     ])
   })
 
-  test("resolves the root row, the cursor and the session on screen", () => {
+  test("resolves the cursor and the session on screen", () => {
     const tree = agentTree(
       [
         task("planner", "running", { agent: "planner", sessionID: "ses_p" }),
@@ -164,19 +164,12 @@ describe("agent tree", () => {
       ],
       0,
     )
-    const rows = treeRows(tree, { sessionID: "ses_r", selected: 2, root: { name: "auth refactor", sessionID: "ses_v" } })
-    expect(rows.map((r) => `${r.name}:${r.root ? "root" : "task"}:${r.cursor ? "cursor" : "-"}:${r.here ? "here" : "-"}`)).toEqual([
-      "auth refactor:root:-:-",
-      "planner:task:-:-",
-      "reader:task:cursor:here",
+    const rows = treeRows(tree, { sessionID: "ses_p", selected: 1 })
+    expect(rows.map((r) => `${r.name}:${r.cursor ? "cursor" : "-"}:${r.here ? "here" : "-"}`)).toEqual([
+      "planner:-:here",
+      "reader:cursor:-",
     ])
-    // Without a root the tree stands alone and the cursor indexes tree rows directly.
-    const bare = treeRows(tree, { sessionID: "ses_p", selected: 0 })
-    expect(bare.map((r) => `${r.name}:${r.cursor ? "cursor" : "-"}:${r.here ? "here" : "-"}`)).toEqual([
-      "planner:cursor:here",
-      "reader:-:-",
-    ])
-    // Inside a child, the first row walks back to the session that started it.
+    // Inside a child, the row for the session on screen walks back to the session that started it.
     expect(treeRows(tree, { sessionID: "ses_r" }).find((r) => r.here)?.parentID).toBe("ses_p")
   })
 })

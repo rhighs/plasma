@@ -103,6 +103,7 @@ const setup = Effect.fnUntraced(function* (options?: {
       Effect.sync(() => {
         resumes.push(id)
       }),
+    reserveRecovery: () => Effect.succeed(undefined),
     awaitIdle: () => Effect.void,
     interrupt: () => Effect.succeed(false),
     wake: (id) =>
@@ -634,6 +635,7 @@ describe("Session-owned handles", () => {
               if (resumes.length === 2) yield* Deferred.succeed(joining, undefined)
               yield* coordinator.run(id)
             }),
+          reserveRecovery: coordinator.reserve,
           wake: coordinator.wake,
           awaitIdle: coordinator.awaitIdle,
           interrupt: (id, options) =>

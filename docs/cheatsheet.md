@@ -64,6 +64,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | Key | Action | Keybind id |
 |---|---|---|
 | `enter` | Submit | `input.submit` |
+| `tab` | Accept the suggested next prompt into the empty input | `prompt.suggestion.accept` |
 | `ctrl+x enter` | Queue the prompt | `prompt.queue` |
 | `shift+enter, ctrl+enter, alt+enter, ctrl+j` | Insert a newline (`shift+enter` and `ctrl+enter` only where the terminal reports them) | `input.newline` |
 | `ctrl+c` | Clear the input when idle; interrupt instead while running | `prompt.clear` |

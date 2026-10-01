@@ -1009,7 +1009,8 @@ export function DiffViewerContent(props: {
                                       <PatchDiff
                                         ref={(component) => {
                                           patchDiffByFileIndex.set(entry.fileIndex, component)
-                                          }}
+                                          onCleanup(() => patchDiffByFileIndex.delete(entry.fileIndex))
+                                        }}
                                         diff={patch()}
                                         scroll={() => scroll}
                                         hunkFg={theme.diff.text.hunkHeader}

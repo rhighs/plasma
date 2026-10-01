@@ -44,6 +44,8 @@ export interface CreateInput {
   readonly teamID?: string
   /** Starts the task as running, for work the runtime begins right away. */
   readonly running?: boolean
+  /** Runtime launch installs its cleanup before running the interruptible start hook. */
+  readonly deferStarted?: boolean
 }
 
 export interface ListInput {
@@ -59,6 +61,7 @@ export interface ListInput {
 }
 
 export interface Interface {
+  readonly notifyStarted: (id: ID) => Effect.Effect<void, NotFoundError>
   readonly create: (input: CreateInput) => Effect.Effect<Info, TransitionError>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input: ListInput) => Effect.Effect<Info[]>
@@ -80,10 +83,15 @@ export interface Interface {
   ) => Effect.Effect<Info, NotFoundError>
   /** Runs a finished or interrupted task again, keeping its Session so the work continues where it stopped. */
   readonly reopen: (id: ID, input?: { readonly sessionID?: SessionSchema.ID }) => Effect.Effect<Info, NotFoundError>
-  /** Settles the newest unfinished task that runs in the Session. Undefined when none does. */
+  /** Settles an exact task generation, or the newest unfinished task for legacy callers. Undefined when none does. */
   readonly settle: (
     sessionID: SessionSchema.ID,
-    input: { readonly status: "completed" | "error" | "cancelled" | "timed_out"; readonly output?: string; readonly error?: string },
+    input: {
+      readonly status: "completed" | "error" | "cancelled" | "timed_out"
+      readonly output?: string
+      readonly error?: string
+      readonly taskID?: ID
+    },
   ) => Effect.Effect<Info | undefined>
   /** Resolves once the task is finished, or with its current state when the timeout passes first. */
   readonly wait: (id: ID, timeout?: Duration.Input) => Effect.Effect<Info, NotFoundError>
@@ -223,7 +231,7 @@ const layer = Layer.effect(
         .pipe(Effect.orDie)
       const task = yield* read(id).pipe(Effect.orDie)
       yield* bus.publish(Task.Event.Updated, { task })
-      if (task.status === "running") yield* started(task)
+      if (task.status === "running" && !input.deferStarted) yield* started(task)
       return task
     })
 
@@ -348,6 +356,7 @@ const layer = Layer.effect(
         .where(
           and(
             eq(TaskTable.session_id, sessionID),
+            input.taskID === undefined ? undefined : eq(TaskTable.id, input.taskID),
             inArray(TaskTable.status, ["pending", "blocked", "ready", "running", "waiting"]),
           ),
         )
@@ -450,6 +459,7 @@ const layer = Layer.effect(
       settle,
       wait,
       recover,
+      notifyStarted: (id) => read(id).pipe(Effect.flatMap(started)),
     })
   }),
 )

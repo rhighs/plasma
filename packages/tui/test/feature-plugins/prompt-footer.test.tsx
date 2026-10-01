@@ -107,6 +107,11 @@ test("prompt footer shows the session goal and its status", async () => {
     setParentID("parent")
     await app.renderOnce()
     expect(app.captureCharFrame().trim()).toBe("")
+
+    setParentID(undefined)
+    setMetadata({ goal: { text: "Ship the parser", status: "completed" } })
+    await app.renderOnce()
+    expect(app.captureCharFrame().trim()).toBe("")
   } finally {
     app.renderer.destroy()
   }

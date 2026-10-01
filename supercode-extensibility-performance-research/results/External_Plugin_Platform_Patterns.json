@@ -1,0 +1,136 @@
+{
+  "_contract": 2,
+  "Basic Information": {
+    "item_name": "External plugin-platform patterns",
+    "category": "External research"
+  },
+  "Current State and Evidence": {
+    "question": "Which mature plugin-platform patterns can maximize breadth of extension while preserving a responsive terminal UI and bounded memory? This item establishes documented architectural patterns, not universal performance numbers or a proof that every pattern fits Supercode unchanged.",
+    "current_evidence": "The strongest shared pattern is a thin host that owns input, layout, rendering, themes, command arbitration, and extension lifetime. Plugins declare metadata first and activate lazily; they contribute typed slots, commands, data providers, and async messages rather than mutate a global UI tree or terminal directly. VS Code documents activation events and an extension-host boundary; Neovim uses manifests and remote-plugin coprocesses; Zellij uses WASI panes, event subscriptions, render-on-change, workers, and permissions; OpenTUI documents renderer-scoped typed slots, demand-driven frames, and a trusted-only runtime-plugin boundary; Wasmtime documents capability-scoped WASI, store limits, fuel, and interruption controls.",
+    "constraints_and_failure_modes": "A process or worker boundary improves resilience but is not automatically a security sandbox. Synchronous RPC, plugin work in key/input or render hooks, global key interception, direct terminal writes, eager activation, unbounded event queues, immortal hidden panes, and undisposed subscriptions can harm responsiveness or leak memory. WASM limits must be explicitly configured, do not bound host-call/process resources by themselves, and instances remain retained until their store is dropped. A plugin API that allows arbitrary global UI mutation or unreviewable broad file/network access makes compatibility, latency, and security hard to govern."
+  },
+  "Strategic Assessment": {
+    "high_leverage_opportunities": "Adopt manifest-first lazy activation; a host-owned semantic slot graph; pull-style providers for visible/expanded data; centralized contextual commands and keybindings; semantic theme tokens; explicit registration disposal; and trust/capability tiers. The product can support broad surface area by exposing composable contributions—panes, routes, status items, commands, workflows, tools, providers, data sources, and theme roles—without making each plugin a second app shell.",
+    "performance_and_memory_implications": "Keep the input-to-frame path host-owned and non-blocking. Coalesce invalidations, render only on state change, virtualize large lists, use bounded messages with cancellation/latest-result-wins semantics, and mount plugin UI only while visible. Treat worker/store lifetime, listener/timer cleanup, diagnostic history, caches, hidden-pane state, and event queues as explicit per-plugin budgets. Trusted in-process plugins offer the lowest overhead; third-party or agent-generated extensions should cross an asynchronous subprocess or per-plugin WASM boundary so a failure can be restarted or quarantined.",
+    "measurement_and_acceptance_signals": "Before claiming success, measure cold-start activation work; p50/p95 input-to-paint, streamed-update-to-paint, pane-switch, command-palette, and plugin-activation latency; rendered-node/list sizes; per-plugin message-queue depth; plugin CPU/timeouts; RSS and heap at idle, active, hidden-pane, reload, and long-session checkpoints; and teardown/restart recovery. Keep benchmark cases representative and pin platform, terminal, repository, plugin set, and workload.",
+    "recommended_direction": "Build a capability ladder. Make declarative/config-only customization, semantic themes, commands/keybindings, slots, panels, and provider metadata stable first. Put plugin logic behind asynchronous, bounded messages. Permit a trusted in-process UI path for built-ins and curated plugins; keep raw custom TUI access explicitly experimental. For untrusted community or agent-generated plugins, use a supervised subprocess first or per-plugin WASM store later, with capability grants, memory/CPU/message budgets, and a restart/quarantine policy. Defer arbitrary root-tree mutation, global input interception, and unrestricted in-process imports from the stable public contract."
+  },
+  "Sources": {
+    "sources_summary": "Official documentation: VS Code extension host and activation events; Neovim remote plugins; Zellij plugins, lifecycle, workers, UI, and permissions; OpenTUI slots, runtime-plugin trust boundary, renderer, keymap, lifecycle, and colors; Solid fine-grained reactivity; Wasmtime/WASI store limits, interruption, and capability APIs; Tauri capability manifests. These are design-pattern sources, not a cross-project latency benchmark."
+  },
+  "_claims": {
+    "basic_information.item_name": {
+      "sources": [
+        "https://code.visualstudio.com/api/advanced-topics/extension-host"
+      ],
+      "confidence": "low",
+      "reason": "The cited VS Code Extension Host documentation describes where extensions run, but does not identify or substantiate the research-item label \"External plugin-platform patterns.\"",
+      "verdict": "unsupported"
+    },
+    "basic_information.category": {
+      "sources": [
+        "https://opentui.com/docs/plugins/slots",
+        "https://zellij.dev/documentation/plugins.html"
+      ],
+      "confidence": "low",
+      "reason": "The cited OpenTUI Slots and Zellij Plugins documentation describes technical plugin APIs, not the asserted classification \"External research.\"",
+      "verdict": "unsupported"
+    },
+    "current_state_and_evidence.question": {
+      "sources": [
+        "https://code.visualstudio.com/api/advanced-topics/extension-host",
+        "https://docs.wasmtime.dev/security.html"
+      ],
+      "confidence": "low",
+      "reason": "The VS Code and Wasmtime pages document individual mechanisms, but neither defines this research item's scope or proves the stated non-universality and Supercode-fit limitation.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.current_evidence": {
+      "sources": [
+        "https://code.visualstudio.com/api/advanced-topics/extension-host",
+        "https://code.visualstudio.com/api/references/activation-events",
+        "https://neovim.io/doc/user/remote_plugin.html",
+        "https://zellij.dev/documentation/plugins.html",
+        "https://opentui.com/docs/plugins/slots",
+        "https://opentui.com/docs/extend/runtime-plugins",
+        "https://docs.wasmtime.dev/api/wasmtime/struct.StoreLimitsBuilder.html"
+      ],
+      "confidence": "low",
+      "reason": "VS Code and Neovim directly document lazy activation and manifest-backed remote coprocesses, but the cited Zellij, OpenTUI, and Wasmtime pages do not cover the bundled render-on-change, demand-driven, fuel/interruption, and capability claims; the \"strongest shared pattern\" is synthesis.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.constraints_and_failure_modes": {
+      "sources": [
+        "https://neovim.io/doc/user/api.html#api-fast",
+        "https://zellij.dev/documentation/plugin-api-workers.html",
+        "https://opentui.com/docs/extend/runtime-plugins",
+        "https://opentui.com/docs/core-concepts/lifecycle",
+        "https://docs.wasmtime.dev/api/wasmtime/struct.Store.html",
+        "https://docs.wasmtime.dev/api/wasmtime/struct.Config.html#method.epoch_interruption"
+      ],
+      "confidence": "low",
+      "reason": "Neovim documents synchronous RPC blocking, OpenTUI documents trusted in-process loading and cleanup, and Wasmtime says instances live until Store drop; no cited source substantiates the full unbounded-queue/hidden-pane causal list or the API-governance conclusion.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.high_leverage_opportunities": {
+      "sources": [
+        "https://code.visualstudio.com/api/extension-guides/tree-view",
+        "https://opentui.com/docs/plugins/slots",
+        "https://opentui.com/docs/keymap/overview",
+        "https://code.visualstudio.com/api/extension-capabilities/theming"
+      ],
+      "confidence": "low",
+      "reason": "Tree View, OpenTUI Slots/Keymap, and VS Code Theming document individual providers, slots, commands, disposal, and token mappings, but they do not validate the proposed capability set, priority order, or claim that it avoids a second app shell.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.performance_and_memory_implications": {
+      "sources": [
+        "https://opentui.com/docs/core-concepts/renderer",
+        "https://zellij.dev/documentation/plugin-lifecycle.html",
+        "https://docs.solidjs.com/concepts/intro-to-reactivity",
+        "https://opentui.com/docs/core-concepts/lifecycle",
+        "https://code.visualstudio.com/api/extension-guides/webview"
+      ],
+      "confidence": "low",
+      "reason": "OpenTUI documents demand-driven rendering and disposer cleanup, but the cited sources provide no benchmark or direct support for virtualized lists, bounded/latest-result queues, an in-process-overhead ranking, or the subprocess/WASM policy.",
+      "verdict": "partial"
+    },
+    "strategic_assessment.measurement_and_acceptance_signals": {
+      "sources": [
+        "https://opentui.com/docs/core-concepts/renderer",
+        "https://docs.wasmtime.dev/api/wasmtime/struct.StoreLimitsBuilder.html"
+      ],
+      "confidence": "low",
+      "reason": "The renderer exposes scheduling and memory-snapshot diagnostics and StoreLimitsBuilder defines resource ceilings, but neither cited page specifies the asserted latency/RSS benchmark suite or acceptance protocol.",
+      "verdict": "unsupported"
+    },
+    "strategic_assessment.recommended_direction": {
+      "sources": [
+        "https://opentui.com/docs/extend/runtime-plugins",
+        "https://zellij.dev/documentation/plugin-api-permissions.html",
+        "https://docs.wasmtime.dev/api/wasmtime/struct.StoreLimitsBuilder.html",
+        "https://v2.tauri.app/security/capabilities/"
+      ],
+      "confidence": "low",
+      "reason": "OpenTUI says to load only trusted in-process code and use a separate process outside the trust policy, while Zellij, Tauri, and Wasmtime document permission/resource mechanisms; none validates this exact capability ladder, sequencing, or restart/quarantine design.",
+      "verdict": "partial"
+    },
+    "sources.sources_summary": {
+      "sources": [
+        "https://code.visualstudio.com/api/advanced-topics/extension-host",
+        "https://neovim.io/doc/user/remote_plugin.html",
+        "https://zellij.dev/documentation/plugins.html",
+        "https://opentui.com/docs/plugins/slots",
+        "https://docs.wasmtime.dev/security.html"
+      ],
+      "confidence": "low",
+      "reason": "The cited VS Code, Neovim, Zellij, OpenTUI, and Wasmtime pages are official technical documentation, but this entry does not cite the listed Solid, Tauri, lifecycle/keymap/colors, or Wasmtime interruption/limit pages, leaving the full source inventory unsupported.",
+      "verdict": "partial"
+    }
+  },
+  "uncertain": [],
+  "_critique": {
+    "status": "graded",
+    "method": "agent"
+  }
+}

@@ -14,6 +14,7 @@ export async function createAppFixture(
     state?: string
     config?: Config.Info
     args?: TuiInput["args"]
+    reload?: TuiInput["reload"]
     fetch?: FetchHandler
   } = {},
 ) {
@@ -39,6 +40,7 @@ export async function createAppFixture(
       packages: { prepare: async () => ({ directory: "" }) },
       terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: ready.resolve }),
       args: input.args ?? {},
+      reload: input.reload,
       log: () => {},
     }).pipe(
       Effect.provide(input.state ? Global.layerWith({ state: input.state }) : AppNodeBuilder.build(Global.node)),

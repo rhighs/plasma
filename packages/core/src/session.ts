@@ -214,7 +214,10 @@ export interface Interface {
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | SessionRunner.RunError>
-  readonly interrupt: (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) => Effect.Effect<boolean>
+  readonly interrupt: (
+    sessionID: SessionSchema.ID,
+    options?: { readonly resume?: boolean; readonly awaitSettlement?: boolean },
+  ) => Effect.Effect<boolean>
   /** Retries now a Step waiting out retry backoff in this process. False when none is waiting. */
   readonly retry: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
   readonly synthetic: (

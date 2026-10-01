@@ -491,6 +491,7 @@ const layer = Layer.unwrap(
           active: coordinator.active,
           isActive: coordinator.isActive,
           resume: coordinator.run,
+          reserveRecovery: coordinator.reserve,
           wake: coordinator.wake,
           interrupt: (sessionID) => coordinator.interrupt(sessionID),
           awaitIdle: coordinator.awaitIdle,

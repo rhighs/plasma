@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { Workflow } from "@supercode/schema/workflow"
-import type { Loaded, Script } from "./api.js"
+import type { Loaded, Phase, Script } from "./api.js"
 import { Ultra } from "./ultra.js"
 
 const EXTENSIONS = /\.(ts|js|mjs)$/
@@ -63,6 +63,26 @@ export function reason(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+/** `meta` may declare the workflow's name, description and phases; entries may be strings or `{ title, detail }`. */
+function metadata(value: unknown): { name?: string; description?: string; phases?: readonly Phase[] } {
+  if (!value || typeof value !== "object") return {}
+  const meta = value as { name?: unknown; description?: unknown; phases?: unknown }
+  const phases = Array.isArray(meta.phases)
+    ? meta.phases.flatMap((item): Phase[] => {
+        if (typeof item === "string" && item.trim()) return [{ title: item.trim() }]
+        if (!item || typeof item !== "object") return []
+        const phase = item as { title?: unknown; detail?: unknown }
+        if (typeof phase.title !== "string" || !phase.title.trim()) return []
+        return [{ title: phase.title.trim(), ...(typeof phase.detail === "string" ? { detail: phase.detail } : {}) }]
+      })
+    : undefined
+  return {
+    ...(typeof meta.name === "string" && meta.name.trim() ? { name: meta.name.trim() } : {}),
+    ...(typeof meta.description === "string" && meta.description.trim() ? { description: meta.description.trim() } : {}),
+    ...(phases?.length ? { phases } : {}),
+  }
+}
+
 export async function load(definition: Workflow.Definition): Promise<Loaded> {
   const found = builtin.find((item) => item.name === definition.name)
   if (!definition.path) {
@@ -77,6 +97,7 @@ export async function load(definition: Workflow.Definition): Promise<Loaded> {
   })) as {
     default?: unknown
     description?: unknown
+    meta?: unknown
   }
   const value = module.default ?? defined
   const script: Script | undefined =
@@ -89,5 +110,13 @@ export async function load(definition: Workflow.Definition): Promise<Loaded> {
     throw new Error(
       `Workflow ${definition.path} must export a default function or { description, run }, or workflow(name, fn).`,
     )
-  return { ...script, name: definition.name, source: definition.source, path: definition.path }
+  const meta = metadata(module.meta)
+  return {
+    ...script,
+    name: meta.name ?? definition.name,
+    ...(meta.description ?? script.description ? { description: meta.description ?? script.description } : {}),
+    ...(meta.phases ? { phases: meta.phases } : {}),
+    source: definition.source,
+    path: definition.path,
+  }
 }
