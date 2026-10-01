@@ -1673,6 +1673,14 @@ export type ConfigUpdateInput = {
       }
     } | null
   }
+  readonly agents?: {
+    readonly [x: string]: {
+      readonly model?:
+        | string
+        | { readonly providerID: Provider.ID; readonly model: Model.ID; readonly variant?: Model.VariantID }
+        | null
+    } | null
+  }
 }
 export type ConfigUpdateOutput = void
 export type ConfigUpdateOperation<E = never> = (input?: ConfigUpdateInput) => Effect.Effect<ConfigUpdateOutput, E>

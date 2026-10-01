@@ -1606,6 +1606,7 @@ const EndpointConfigUpdate = (raw: RawClient["server.config"]) => (input?: Confi
         hooks: input?.["hooks"],
         mcp: input?.["mcp"],
         providers: input?.["providers"],
+        agents: input?.["agents"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )

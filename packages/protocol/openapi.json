@@ -16878,10 +16878,60 @@
                 }
               ]
             }
+          },
+          "agents": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "anyOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "providerID": {
+                                  "type": "string",
+                                  "pattern": "^[^/#]+$"
+                                },
+                                "model": {
+                                  "type": "string",
+                                  "pattern": "^[^#]+$"
+                                },
+                                "variant": {
+                                  "type": "string",
+                                  "pattern": "^[^#]+$"
+                                }
+                              },
+                              "required": ["providerID", "model"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         },
         "additionalProperties": false,
-        "description": "Global config fields to change. `null` removes a key; each provided record entry replaces that entry. Values are validated with the same pipeline reload uses."
+        "description": "Global config fields to change. `null` removes a key; each provided record entry replaces that entry, while `agents` entries patch only the fields they name. Values are validated with the same pipeline reload uses."
       },
       "Config.Plugin.EntryEncoded": {
         "type": "object",

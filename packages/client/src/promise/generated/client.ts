@@ -2277,6 +2277,7 @@ export function make(options: ClientOptions) {
               hooks: input?.["hooks"],
               mcp: input?.["mcp"],
               providers: input?.["providers"],
+              agents: input?.["agents"],
             },
             successStatus: 204,
             declaredStatuses: [400, 401, 409],
