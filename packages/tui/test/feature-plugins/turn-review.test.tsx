@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import type { Context } from "@supercode/plugin/tui/context"
 import { resolveThemeDocument } from "@supercode/theme/tui"
-import { patchLines, reviewPrompt, TurnReview } from "../../src/feature-plugins/system/turn-review"
+import { diffInput, patchLines, reviewPrompt, TurnReview } from "../../src/feature-plugins/system/turn-review"
 import { builtinTheme } from "../../src/theme"
 import { createAppFixture } from "../fixture/app"
 import { tmpdir } from "../fixture/fixture"
@@ -30,6 +30,22 @@ test("patchLines maps rows to file lines and skips headers", () => {
     "add:3:added line",
     "context:4:line two",
   ])
+})
+
+test("diffInput covers the newest turn or the whole session", () => {
+  const messages = [
+    { id: "msg_first", type: "user" },
+    { id: "msg_mid", type: "user" },
+    { id: "msg_last", type: "user" },
+  ]
+  expect(diffInput({ sessionID: "ses_1", scope: "turn", messages })).toEqual({ sessionID: "ses_1", context: 12 })
+  expect(diffInput({ sessionID: "ses_1", scope: "session", messages })).toEqual({
+    sessionID: "ses_1",
+    from: "msg_first",
+    to: "msg_last",
+    context: 12,
+  })
+  expect(diffInput({ sessionID: "ses_1", scope: "session", messages: [] })).toBeUndefined()
 })
 
 test("reviewPrompt names files, line ranges and removed lines", () => {
@@ -90,7 +106,9 @@ test("ctrl+x d opens the review view for the session's last turn", async () => {
     setup.mockInput.pressKey("d")
     const frame = await setup.waitForFrame((f) => f.includes("Review") && f.includes("new line"), { maxPasses: 300 })
     expect(frame).toContain("src/a.ts")
-    expect(frame).toContain("↑↓ line · v select · c comment · x clear · ←→ file · s send review · esc back")
+    expect(frame).toContain("↑↓ line · v select · c comment")
+    expect(frame).toContain("t last turn / session")
+    expect(frame).toContain("s send review")
   } finally {
     await setup[Symbol.asyncDispose]()
   }
@@ -98,15 +116,29 @@ test("ctrl+x d opens the review view for the session's last turn", async () => {
 
 test("review view moves the cursor, comments on a line and sends the review", async () => {
   const sent: { text: string }[] = []
+  const diffInputs: Record<string, unknown>[] = []
   const layers: (() => { commands?: { bind?: string; run: () => unknown }[] })[] = []
   const ctx = {
     theme,
+    data: {
+      session: {
+        message: {
+          list: () => [
+            { id: "msg_first", type: "user" },
+            { id: "msg_last", type: "user" },
+          ],
+        },
+      },
+    },
     client: {
       session: {
-        diff: async () => [
+        diff: async (input: Record<string, unknown>) => {
+          diffInputs.push(input)
+          return [
           { file: "src/a.ts", patch: PATCH, additions: 2, deletions: 1, status: "modified" },
           { file: "src/b.ts", patch: PATCH, additions: 2, deletions: 1, status: "modified" },
-        ],
+          ]
+        },
         prompt: async (input: { text: string }) => void sent.push(input),
       },
     },
@@ -143,6 +175,12 @@ test("review view moves the cursor, comments on a line and sends the review", as
 
     press("l") // next file
     await app.waitForFrame((f) => f.includes("src/b.ts"), { maxPasses: 200 })
+
+    press("t") // whole session
+    await app.waitForFrame((f) => f.includes("whole session"), { maxPasses: 200 })
+    expect(diffInputs.at(-1)).toMatchObject({ sessionID: "ses_1", from: "msg_first", to: "msg_last" })
+    press("t") // back to the last turn
+    await app.waitForFrame((f) => f.includes("last turn"), { maxPasses: 200 })
 
     press("s")
     await app.waitForFrame(() => sent.length > 0, { maxPasses: 200 })

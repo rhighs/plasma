@@ -34,7 +34,23 @@ type ReviewFile = {
   readonly status: string
 }
 
+type ReviewScope = "turn" | "session"
+
 const CONTEXT_LINES = 12
+
+/** Both modalities: the newest turn alone, or every turn the session ran. */
+export function diffInput(input: {
+  sessionID: string
+  scope: ReviewScope
+  messages: readonly { id: string; type: string }[]
+}) {
+  if (input.scope === "turn") return { sessionID: input.sessionID, context: CONTEXT_LINES }
+  const users = input.messages.filter((message) => message.type === "user")
+  const first = users[0]
+  const last = users[users.length - 1]
+  if (!first || !last) return undefined
+  return { sessionID: input.sessionID, from: first.id, to: last.id, context: CONTEXT_LINES }
+}
 
 /** One row per patch line so the review cursor and the scroll position share an index. */
 export function patchLines(patch: string): ReviewLine[] {
@@ -107,11 +123,24 @@ function statusLabel(status: string) {
 export function TurnReview(props: { context: Plugin.Context; sessionID: string; onBack: () => void }) {
   const theme = () => props.context.theme
   const dimensions = useTerminalDimensions()
+  const [scope, setScope] = createSignal<ReviewScope>("turn")
+  const [failure, setFailure] = createSignal<string>()
   const [files] = createResource(
-    () => props.sessionID,
-    async (sessionID) => {
-      const result = await props.context.client.session.diff({ sessionID, context: CONTEXT_LINES })
-      return (result ?? []) as ReviewFile[]
+    () => ({ sessionID: props.sessionID, scope: scope() }),
+    async (input) => {
+      setFailure(undefined)
+      const messages = props.context.data.session.message
+        .list(input.sessionID)
+        .map((message) => ({ id: message.id, type: message.type }))
+      const request = diffInput({ sessionID: input.sessionID, scope: input.scope, messages })
+      if (!request) return []
+      try {
+        const result = await props.context.client.session.diff(request)
+        return (result ?? []) as ReviewFile[]
+      } catch (error) {
+        setFailure(error instanceof Error ? error.message : String(error))
+        return []
+      }
     },
   )
   const [fileIndex, setFileIndex] = createSignal(0)
@@ -158,6 +187,14 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
   }
   const toggleSelection = () => setAnchor((value) => (value === undefined ? at() : undefined))
   const clearSelection = () => setAnchor(undefined)
+
+  const toggleScope = () => {
+    setScope((value) => (value === "turn" ? "session" : "turn"))
+    setFileIndex(0)
+    setCursor(0)
+    setAnchor(undefined)
+    requestAnimationFrame(() => scroll?.scrollTo(0))
+  }
 
   const setFile = (next: number) => {
     const count = files()?.length ?? 0
@@ -237,6 +274,7 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
       { bind: "shift+up,K", title: "Extend selection up", group: "Review", run: () => extend(-1) },
       { bind: "shift+down,J", title: "Extend selection down", group: "Review", run: () => extend(1) },
       { bind: "v", title: "Start or clear selection", group: "Review", run: toggleSelection },
+      { bind: "t", title: "Switch between the last turn and the whole session", group: "Review", run: toggleScope },
       { bind: "c", title: "Comment on the selection", group: "Review", run: () => void comment() },
       { bind: "x", title: "Delete the comment here", group: "Review", run: removeComment },
       { bind: "left,h,page.up", title: "Previous file", group: "Review", run: () => setFile(fileIndex() - 1) },
@@ -262,7 +300,8 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
           Review
         </text>
         <text fg={theme().text.muted} wrapMode="none" truncate>
-          last turn · {files()?.length ?? 0} file{(files()?.length ?? 0) === 1 ? "" : "s"} changed
+          {scope() === "turn" ? "last turn" : "whole session"} · {files()?.length ?? 0} file
+          {(files()?.length ?? 0) === 1 ? "" : "s"} changed
         </text>
         <Show when={comments().length > 0}>
           <text fg={theme().text.attention} wrapMode="none">
@@ -298,9 +337,18 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
           </box>
         )}
       </Show>
-      <Show when={files() !== undefined && (files()?.length ?? 0) === 0}>
+      <Show when={failure()}>
+        {(value) => (
+          <text fg={theme().text.feedback.error.base} wrapMode="none" truncate flexShrink={0}>
+            {value()}
+          </text>
+        )}
+      </Show>
+      <Show when={files() !== undefined && (files()?.length ?? 0) === 0 && !failure()}>
         <box paddingTop={1}>
-          <text fg={theme().text.muted}>This turn changed no files.</text>
+          <text fg={theme().text.muted}>
+            {scope() === "turn" ? "This turn changed no files." : "This session changed no files."}
+          </text>
         </box>
       </Show>
       <scrollbox
@@ -362,7 +410,7 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
         )}
       </Show>
       <text fg={theme().text.muted} wrapMode="none" truncate flexShrink={0}>
-        ↑↓ line · v select · c comment · x clear · ←→ file · s send review · esc back
+        ↑↓ line · v select · c comment · x clear · ←→ file · t last turn / session · s send review · esc back
       </text>
     </box>
   )
