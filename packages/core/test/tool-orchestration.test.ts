@@ -115,6 +115,46 @@ describe("orchestration tools", () => {
     }),
   )
 
+  it.live("message posts to a channel and the channel tool lists, reads and manages it", () =>
+    Effect.gen(function* () {
+      yield* registerToolPlugin(OrchestrationTools.Plugin)
+      const { sessions, session, run } = yield* setup
+      const child = yield* sessions.create({ parentID: session.id, title: "child" })
+
+      const posted = yield* run(child.id, "message", { action: "send", to: "#tree", text: "parser <done>" })
+      expect(posted.status).toBe("completed")
+      expect(text(posted)).toContain("to #tree")
+
+      expect(text(yield* run(session.id, "channel", { action: "list" }))).toContain("#tree [tree] unread 1, mentions 0")
+      const read = text(yield* run(session.id, "channel", { action: "read", name: "#tree" }))
+      expect(read).toContain('<post channel="#tree"')
+      expect(read).toContain("parser &lt;done&gt;")
+      expect(text(yield* run(session.id, "channel", { action: "read", name: "tree" }))).toBe("No new posts in #tree.")
+
+      const created = yield* run(session.id, "channel", {
+        action: "create",
+        name: "#parser",
+        topic: "parser rewrite",
+        members: [child.id],
+      })
+      expect(text(created)).toBe("Created #parser.")
+      expect((yield* run(session.id, "channel", { action: "topic", name: "parser", topic: "parser v2" })).status).toBe(
+        "completed",
+      )
+      expect((yield* run(child.id, "channel", { action: "notify", name: "#parser", notify: "none" })).status).toBe(
+        "completed",
+      )
+      expect(text(yield* run(child.id, "channel", { action: "list" }))).toContain("#parser [static] unread 0, mentions 0 — parser v2")
+
+      const missing = yield* run(session.id, "channel", { action: "read", name: "#nope" })
+      expect(missing).toMatchObject({ status: "error", error: { message: "Channel not found: #nope" } })
+      const big = yield* run(session.id, "message", { action: "send", to: "#parser", text: "x".repeat(4001) })
+      expect(big).toMatchObject({ status: "error", error: { message: expect.stringContaining("4000") } })
+      const badReply = yield* run(session.id, "message", { action: "send", to: "#parser", text: "hi", reply_to: "msg_1" })
+      expect(badReply).toMatchObject({ status: "error", error: { message: "Not a channel post ID: msg_1" } })
+    }),
+  )
+
   it.live("tasklist cancels a task", () =>
     Effect.gen(function* () {
       yield* registerToolPlugin(OrchestrationTools.Plugin)

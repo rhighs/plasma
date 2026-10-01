@@ -1,9 +1,11 @@
 export * as SessionOrchestration from "./orchestration.js"
 
+import { Channel } from "@supercode/schema/channel"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { Global } from "@supercode/util/global"
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm"
 import { Context, Effect, Layer, Schema } from "effect"
+import { ChannelQuery } from "../channel/query.js"
 import { Database } from "../database/database.js"
 import { Instructions } from "../instructions/index.js"
 import { MailboxTable } from "../mailbox/sql.js"
@@ -105,6 +107,16 @@ const renderState = (state: State) =>
     ...(state.unread ? [`Unread messages: ${state.unread}. Read them with the message tool.`] : []),
   ].join("\n")
 
+const renderChannels = (digest: ReadonlyArray<Channel.Digest>) =>
+  [
+    "# Channels",
+    ...digest.map(
+      (item) =>
+        `#${item.name} ${item.unread} unread${item.mentions ? ` · ${item.mentions} mention${item.mentions === 1 ? "" : "s"}` : ""} (last: ${item.lastSender})`,
+    ),
+    "Read with the channel tool.",
+  ].join("\n")
+
 export interface Interface {
   readonly load: (sessionID: SessionSchema.ID) => Effect.Effect<Instructions.List>
 }
@@ -119,6 +131,7 @@ const layer = Layer.effect(
     const store = yield* SessionStore.Service
     const tasks = yield* Task.Service
     const teams = yield* Team.Service
+    const channels = ChannelQuery.make(db, teams)
 
     const root = Effect.fnUntraced(function* (session: SessionSchema.Info) {
       let cur = session
@@ -202,6 +215,9 @@ const layer = Layer.effect(
         return value
       })
 
+    const digest = (sessionID: SessionSchema.ID) =>
+      Effect.map(channels.digest(sessionID), (list) => (list.length ? list : Instructions.removed))
+
     return Service.of({
       load: (sessionID) =>
         Effect.succeed(
@@ -224,6 +240,16 @@ const layer = Layer.effect(
                 initial: renderState,
                 changed: (_prev, cur) => renderState(cur),
                 removed: () => "No workflow runs, open tasks, team or unread messages remain.",
+              },
+            }),
+            Instructions.make<ReadonlyArray<Channel.Digest>>({
+              key: Instructions.Key.make("core/channels"),
+              codec: Schema.toCodecJson(Schema.Array(Channel.Digest)),
+              read: digest(sessionID),
+              render: {
+                initial: renderChannels,
+                changed: (_prev, cur) => renderChannels(cur),
+                removed: () => "No unread channel posts.",
               },
             }),
           ]),

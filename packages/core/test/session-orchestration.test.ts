@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { Effect } from "effect"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { Bus } from "@supercode/core/bus"
+import { Channel } from "@supercode/core/channel"
 import { Database } from "@supercode/core/database/database"
 import { Location } from "@supercode/core/location"
 import { LocationServiceMap } from "@supercode/core/location-service-map"
@@ -28,6 +29,7 @@ const it = testEffect(
       LocationServiceMap.node,
       Task.node,
       Mailbox.node,
+      Channel.node,
       SessionOrchestration.node,
     ]),
     [Global.node.replace(tempGlobalLayer), offlineModels],
@@ -61,6 +63,32 @@ describe("SessionOrchestration", () => {
       const nested = yield* readInitial(yield* (yield* SessionOrchestration.Service).load(child.id))
       expect(nested.text).not.toContain("<available_workflows>")
       expect(nested.text).toContain("Write the parser")
+    }),
+  )
+
+  it.live("renders a compact channel digest separate from the orchestration state", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const sessions = yield* Session.Service
+      const root = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+      })
+      const child = yield* sessions.create({ parentID: root.id })
+      const sources = yield* (yield* SessionOrchestration.Service).load(child.id)
+      const initial = yield* readInitial(sources)
+      expect(initial.text).not.toContain("# Channels")
+
+      const channels = yield* Channel.Service
+      const tree = yield* channels.resolve({ sessionID: root.id }, "#tree")
+      yield* channels.post({ sessionID: root.id, channelID: tree.id, text: "secret plan details" })
+      const unread = yield* readUpdate(sources, initial)
+      expect(unread.text).toContain("# Channels")
+      expect(unread.text).toContain(`#tree 1 unread (last: ${root.id})`)
+      expect(unread.text).not.toContain("secret plan details")
+      expect(unread.text).not.toContain("# Orchestration state")
+
+      yield* channels.read({ sessionID: child.id, channelID: tree.id })
+      expect((yield* readUpdate(sources, unread)).text).toContain("No unread channel posts.")
     }),
   )
 

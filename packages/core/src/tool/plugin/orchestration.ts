@@ -4,6 +4,7 @@ import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
 import { COMPLETE, criteria, fromMetadata, key, type Info as GoalInfo } from "@supercode/schema/session-goal"
 import { Effect, Schema } from "effect"
+import { Channel } from "../../channel.js"
 import { Mailbox } from "../../mailbox.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
@@ -15,14 +16,34 @@ import { Team } from "../../team.js"
 const MessageInput = Schema.Struct({
   action: Schema.Literals(["send", "read"]),
   to: Schema.optionalKey(Schema.String).annotate({
-    description: 'send: a sessionID, a teammate name, "lead" for your team lead, or "parent" for the session that started you.',
+    description:
+      'send: a sessionID, a teammate name, "lead" for your team lead, "parent" for the session that started you, or "#channel" to post to a channel.',
   }),
   text: Schema.optionalKey(Schema.String).annotate({ description: "send: the message." }),
   kind: Schema.optionalKey(Schema.Literals(["message", "request", "result"])).annotate({
     description: 'send: "request" when you expect an answer, "result" when you answer one.',
   }),
-  reply_to: Schema.optionalKey(Schema.String).annotate({ description: "send: the message ID a result answers." }),
+  reply_to: Schema.optionalKey(Schema.String).annotate({
+    description: "send: the message ID a result answers, or the post ID a channel post replies to.",
+  }),
   all: Schema.optionalKey(Schema.Boolean).annotate({ description: "read: include messages already read." }),
+})
+
+const ChannelInput = Schema.Struct({
+  action: Schema.Literals(["list", "create", "join", "leave", "read", "topic", "notify"]),
+  name: Schema.optionalKey(Schema.String).annotate({
+    description: 'Every action but list: the channel, like "#team", "#tree" or a channel you created.',
+  }),
+  topic: Schema.optionalKey(Schema.String).annotate({ description: "create/topic: one line on what the channel is for." }),
+  members: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "create: teammate names or sessionIDs to add besides you.",
+  }),
+  since: Schema.optionalKey(Schema.Number).annotate({ description: "read: posts after this seq; defaults to your unread." }),
+  last: Schema.optionalKey(Schema.Number).annotate({ description: "read: only the last N posts." }),
+  thread: Schema.optionalKey(Schema.String).annotate({ description: "read: a post ID; returns that post and its replies." }),
+  notify: Schema.optionalKey(Schema.Literals(["all", "mentions", "none"])).annotate({
+    description: "notify: which posts reach you directly. mentions (default) is mentions and replies to you.",
+  }),
 })
 
 const TaskListInput = Schema.Struct({
@@ -89,6 +110,7 @@ export const Plugin = {
   effect: Effect.fn("OrchestrationTools.Plugin")(function* (ctx: Context) {
     const sessions = yield* Session.Service
     const mailbox = yield* Mailbox.Service
+    const channels = yield* Channel.Service
     const tasks = yield* Task.Service
     const teams = yield* Team.Service
     const runner = yield* TaskRunner.Service
@@ -127,8 +149,16 @@ export const Plugin = {
       return to
     })
 
-    const failure = (error: unknown) =>
-      new ToolFailure({ message: error instanceof Error ? error.message : String(error), error })
+    const failure = (error: unknown) => {
+      if (error instanceof Channel.NotFoundError) return new ToolFailure({ message: `Channel not found: ${error.channel}` })
+      if (error instanceof Channel.RejectedError) return new ToolFailure({ message: error.message })
+      return new ToolFailure({ message: error instanceof Error ? error.message : String(error), error })
+    }
+
+    const postID = (raw: string) =>
+      Schema.is(Channel.PostID)(raw)
+        ? Effect.succeed(raw)
+        : Effect.fail(new ToolFailure({ message: `Not a channel post ID: ${raw}` }))
 
     yield* ctx.tool
       .transform((editor) => {
@@ -136,7 +166,7 @@ export const Plugin = {
           name: "message",
           options: { codemode: false },
           description: [
-            "Durable messages between sessions: a teammate, your team lead, your parent, or any session by ID.",
+            'Durable messages between sessions in your session tree: a teammate, your team lead, your parent, or any session by ID. A "#channel" recipient posts to that channel instead (see the channel tool).',
             "send: the server stores the message and delivers it to the recipient's next turn; it survives restarts.",
             "read: lists messages sent to you and marks them read.",
             "Messages coordinate work. Do not wait on them: continue your own work after sending.",
@@ -156,6 +186,21 @@ export const Plugin = {
                 }
               }
               if (!input.to || !input.text) return yield* new ToolFailure({ message: "send needs to and text" })
+              if (input.to.startsWith("#")) {
+                const scope = { sessionID: context.sessionID }
+                const channel = yield* channels.resolve(scope, input.to)
+                const replyTo = input.reply_to ? yield* postID(input.reply_to) : undefined
+                const sent = yield* channels.post({
+                  ...scope,
+                  channelID: channel.id,
+                  text: input.text,
+                  ...(replyTo ? { replyTo } : {}),
+                })
+                return {
+                  output: { count: 1 },
+                  content: `Posted ${sent.post.id} to #${channel.name}${sent.pushed.length ? `; delivered directly to ${sent.pushed.length}` : ""}.`,
+                }
+              }
               const to = yield* resolve(context.sessionID, input.to)
               const sent = yield* mailbox.send({
                 from: context.sessionID,
@@ -165,6 +210,83 @@ export const Plugin = {
                 ...(input.reply_to ? { replyTo: Mailbox.ID.make(input.reply_to) } : {}),
               })
               return { output: { count: 1 }, content: `Message ${sent.id} sent to ${to}.` }
+            }).pipe(Effect.mapError((error) => (error instanceof ToolFailure ? error : failure(error)))),
+        })
+
+        editor.add({
+          name: "channel",
+          options: { codemode: false, permission: "channel" },
+          description: [
+            "Channels are shared, durable logs where the sessions of your session tree talk: #team for your team, #tree for every session under your root session, and channels you create for a workstream. The user reads every channel.",
+            'Post with the message tool and a "#channel" recipient. A plain post wakes nobody: members see an unread count and read when they choose. "@name" (a teammate, "lead", "parent" or a sessionID) and replies reach that session directly and wake it.',
+            "list shows channels with unread counts; read returns your unread posts (or since, last, thread) and marks them read; create, join, leave, topic and notify manage channels.",
+            "Do not post acknowledgements or thanks; post only new information, decisions or questions.",
+          ].join("\n"),
+          input: ChannelInput,
+          output: Schema.Struct({ count: Schema.Number }),
+          execute: (input, context) =>
+            Effect.gen(function* () {
+              const scope = { sessionID: context.sessionID }
+              if (input.action === "list") {
+                const list = yield* channels.list(scope)
+                return {
+                  output: { count: list.length },
+                  content: list
+                    .map(
+                      (item) =>
+                        `#${item.channel.name} [${item.channel.rule}] unread ${item.unread}, mentions ${item.mentions}${item.channel.topic ? ` — ${item.channel.topic}` : ""}`,
+                    )
+                    .join("\n"),
+                }
+              }
+              if (!input.name) return yield* new ToolFailure({ message: `${input.action} needs the channel name` })
+              if (input.action === "create") {
+                const members = yield* Effect.forEach(input.members ?? [], (to) => resolve(context.sessionID, to))
+                yield* permission
+                  .assert({
+                    action: "channel",
+                    resources: [Channel.normalize(input.name), ...members],
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    source: { type: "tool", messageID: context.messageID, id: context.id },
+                  })
+                  .pipe(Effect.mapError((error) => new ToolFailure({ message: "Channel creation denied", error })))
+                const created = yield* channels.create({
+                  ...scope,
+                  name: input.name,
+                  ...(input.topic ? { topic: input.topic } : {}),
+                  members,
+                })
+                return { output: { count: 1 }, content: `Created #${created.name}.` }
+              }
+              const channel = yield* channels.resolve(scope, input.name)
+              if (input.action === "read") {
+                const thread = input.thread ? yield* postID(input.thread) : undefined
+                const posts = yield* channels.read({
+                  ...scope,
+                  channelID: channel.id,
+                  ...(input.since !== undefined ? { since: input.since } : {}),
+                  ...(input.last !== undefined ? { last: input.last } : {}),
+                  ...(thread ? { thread } : {}),
+                })
+                return {
+                  output: { count: posts.length },
+                  content: posts.length
+                    ? posts.map((post) => Channel.envelope(channel, post)).join("\n\n")
+                    : `No new posts in #${channel.name}.`,
+                }
+              }
+              if (input.action === "join") yield* channels.join(context.sessionID, channel.id)
+              if (input.action === "leave") yield* channels.leave(context.sessionID, channel.id)
+              if (input.action === "topic") {
+                if (!input.topic) return yield* new ToolFailure({ message: "topic needs topic" })
+                yield* channels.setTopic(scope, channel.id, input.topic)
+              }
+              if (input.action === "notify") {
+                if (!input.notify) return yield* new ToolFailure({ message: "notify needs notify" })
+                yield* channels.setNotify(context.sessionID, channel.id, input.notify)
+              }
+              return { output: { count: 1 }, content: `#${channel.name}: ${input.action} done.` }
             }).pipe(Effect.mapError((error) => (error instanceof ToolFailure ? error : failure(error)))),
         })
 

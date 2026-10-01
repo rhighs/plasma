@@ -1,0 +1,165 @@
+export * as ChannelQuery from "./query.js"
+
+import type { Channel } from "@supercode/schema/channel"
+import { and, asc, desc, eq, gt, inArray, like } from "drizzle-orm"
+import { Effect } from "effect"
+import type { Database } from "../database/database.js"
+import type { SessionSchema } from "../session/schema.js"
+import { SessionTable } from "../session/sql.js"
+import type { Team } from "../team.js"
+import { ChannelMemberTable, ChannelPostTable, ChannelTable } from "./sql.js"
+
+export type Row = typeof ChannelTable.$inferSelect
+export type MemberRow = typeof ChannelMemberTable.$inferSelect
+
+/** The Session whose tree is addressed; `user` acts as the human in that tree instead of as the Session. */
+export interface Scope {
+  readonly sessionID: SessionSchema.ID
+  readonly user?: boolean
+}
+
+export const fromRow = (row: Row): Channel.Info => ({
+  id: row.id,
+  rootID: row.root_session_id,
+  name: row.name,
+  ...(row.topic !== null ? { topic: row.topic } : {}),
+  rule: row.rule,
+  ...(row.rule_ref !== null ? { ruleRef: row.rule_ref } : {}),
+  createdBy: row.created_by,
+  seq: row.seq,
+  time: { created: row.time_created, ...(row.time_archived !== null ? { archived: row.time_archived } : {}) },
+})
+
+// Read-only channel queries with no Session service dependency, so session instructions can use them without an import cycle.
+export function make(db: Database.Interface["db"], teams: Team.Interface) {
+  const root = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+    let cur = sessionID
+    while (true) {
+      const found = yield* db
+        .select({ parent: SessionTable.parent_id })
+        .from(SessionTable)
+        .where(eq(SessionTable.id, cur))
+        .get()
+        .pipe(Effect.orDie)
+      if (!found) return yield* Effect.die(new Error(`Session not found: ${cur}`))
+      if (!found.parent) return cur
+      cur = found.parent
+    }
+  })
+
+  const tree = Effect.fnUntraced(function* (rootID: SessionSchema.ID) {
+    const ids = [rootID]
+    let frontier = [rootID]
+    while (frontier.length) {
+      const rows = yield* db
+        .select({ id: SessionTable.id })
+        .from(SessionTable)
+        .where(inArray(SessionTable.parent_id, frontier))
+        .all()
+        .pipe(Effect.orDie)
+      frontier = rows.map((row) => row.id).filter((id) => !ids.includes(id))
+      ids.push(...frontier)
+    }
+    return ids
+  })
+
+  const member = (channelID: Channel.ID, sessionID: SessionSchema.ID) =>
+    db
+      .select()
+      .from(ChannelMemberTable)
+      .where(and(eq(ChannelMemberTable.channel_id, channelID), eq(ChannelMemberTable.session_id, sessionID)))
+      .get()
+      .pipe(Effect.orDie)
+
+  const teamOf = Effect.fnUntraced(function* (id: string | null) {
+    return (yield* teams.list()).find((team) => team.id === id)
+  })
+
+  const ruleMembers = Effect.fnUntraced(function* (channel: Row) {
+    if (channel.rule === "tree") return yield* tree(channel.root_session_id)
+    if (channel.rule === "team") {
+      const team = yield* teamOf(channel.rule_ref)
+      return team ? [team.leadSessionID, ...team.members.map((item) => item.sessionID)] : []
+    }
+    const rows = yield* db
+      .select()
+      .from(ChannelMemberTable)
+      .where(eq(ChannelMemberTable.channel_id, channel.id))
+      .all()
+      .pipe(Effect.orDie)
+    return rows.filter((item) => item.time_left === null).map((item) => item.session_id)
+  })
+
+  // Dynamic rules count a Session in until it leaves; static channels count only active member rows.
+  const follows = Effect.fnUntraced(function* (channel: Row, sessionID: SessionSchema.ID, own?: MemberRow) {
+    if (own) return own.time_left === null
+    if (channel.rule === "static") return false
+    return (yield* ruleMembers(channel)).includes(sessionID)
+  })
+
+  const inRoot = (rootID: SessionSchema.ID) =>
+    db
+      .select()
+      .from(ChannelTable)
+      .where(eq(ChannelTable.root_session_id, rootID))
+      .orderBy(asc(ChannelTable.time_created))
+      .all()
+      .pipe(Effect.orDie)
+
+  const summary = Effect.fnUntraced(function* (scope: Scope, channel: Row) {
+    if (scope.user)
+      return {
+        channel: fromRow(channel),
+        member: true,
+        notify: "all" as const,
+        unread: channel.seq - channel.user_cursor,
+        mentions: 0,
+      }
+    const own = yield* member(channel.id, scope.sessionID)
+    const followed = yield* follows(channel, scope.sessionID, own)
+    const cursor = own?.cursor ?? 0
+    const mentions = followed
+      ? (yield* db
+          .select({ id: ChannelPostTable.id })
+          .from(ChannelPostTable)
+          .where(
+            and(
+              eq(ChannelPostTable.channel_id, channel.id),
+              gt(ChannelPostTable.seq, cursor),
+              like(ChannelPostTable.mentions, `%"${scope.sessionID}"%`),
+            ),
+          )
+          .all()
+          .pipe(Effect.orDie)).length
+      : 0
+    return {
+      channel: fromRow(channel),
+      member: followed,
+      notify: own?.notify ?? "mentions",
+      unread: followed ? channel.seq - cursor : 0,
+      mentions,
+    }
+  })
+
+  const digest = Effect.fn("Channel.digest")(function* (sessionID: SessionSchema.ID) {
+    const rootID = yield* root(sessionID)
+    const entries = yield* Effect.forEach(yield* inRoot(rootID), (channel) =>
+      Effect.gen(function* () {
+        const info = yield* summary({ sessionID }, channel)
+        if (!info.member || info.unread <= 0) return []
+        const last = yield* db
+          .select({ sender: ChannelPostTable.sender })
+          .from(ChannelPostTable)
+          .where(eq(ChannelPostTable.channel_id, channel.id))
+          .orderBy(desc(ChannelPostTable.seq))
+          .limit(1)
+          .get()
+          .pipe(Effect.orDie)
+        return [{ id: channel.id, name: channel.name, unread: info.unread, mentions: info.mentions, lastSender: last?.sender ?? "" }]
+      }),
+    )
+    return entries.flat()
+  })
+
+  return { root, tree, member, teamOf, ruleMembers, follows, inRoot, summary, digest }
+}
