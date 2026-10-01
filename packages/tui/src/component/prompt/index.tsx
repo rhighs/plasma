@@ -25,6 +25,7 @@ import { editorSelectionKey, useEditorContext, type EditorSelection } from "../.
 import { normalizePromptContent, openEditor } from "../../editor"
 import { useExit } from "../../context/exit"
 import { promptOffsetWidth } from "../../prompt/display"
+import { stripUltracode, ultracodeGlow, ultracodeSpans, ULTRACODE_GLOW_INTERVAL } from "../../prompt/ultracode"
 import { expandPromptInputPastedText, realignPromptInputMentions } from "../../prompt/mention"
 import { parseSlashHead } from "../../prompt/parse"
 import { stringWidth } from "../../util/string-width"
@@ -304,6 +305,7 @@ export function Prompt(props: PromptProps) {
   const unknownCommandStyleId = syntax().getStyleId("extmark.command.unknown")!
   let promptPartTypeId = 0
   let slashTypeId = 0
+  let ultracodeTypeId = 0
   const event = useEvent()
 
   event.on("tui.prompt.append", (evt, { directory }) => {
@@ -341,6 +343,13 @@ export function Prompt(props: PromptProps) {
   let disposed = false
   let pasteQueue = Promise.resolve()
   const [suggestion, setSuggestion] = createSignal<string>()
+  const [ultracodeIgnored, setUltracodeIgnored] = createSignal(false)
+  const [glowTick, setGlowTick] = createSignal(0)
+  // The keyword only counts in a normal prompt; shell mode and slash commands never orchestrate.
+  const keywordSpans = createMemo(() => (store.mode === "normal" ? ultracodeSpans(store.prompt.text) : []))
+  const keywordActive = createMemo(() => keywordSpans().length > 0)
+  const keywordGlow = createMemo(() => (ultracodeIgnored() ? [] : ultracodeGlow(keywordSpans(), glowTick())))
+  const ignoreShortcut = createMemo(() => shortcuts.get("prompt.ultracode.ignore"))
 
   event.on("session.prompt.suggestion", (evt) => {
     if (evt.data.sessionID !== props.sessionID) return
@@ -369,6 +378,29 @@ export function Prompt(props: PromptProps) {
       styleId: token.known ? commandStyleId : unknownCommandStyleId,
       typeId: slashTypeId,
     })
+  })
+
+  // The keyword glows: a rainbow per character with a shimmer that sweeps across
+  // the word and repeats, the way Claude Code renders it. The sweep only ticks
+  // while a keyword is on screen, and animation settings can turn it off.
+  createEffect(() => {
+    if (!keywordActive() || ultracodeIgnored() || !animationsEnabled()) return
+    const timer = setInterval(() => setGlowTick((tick) => tick + 1), ULTRACODE_GLOW_INTERVAL)
+    onCleanup(() => clearInterval(timer))
+  })
+  createEffect(() => {
+    const target = inputTarget()
+    if (!target || target.isDestroyed) return
+    const marks = keywordGlow()
+    for (const mark of target.extmarks.getAllForTypeId(ultracodeTypeId)) target.extmarks.delete(mark.id)
+    if (marks.length === 0) return
+    const styles = syntax()
+    for (const mark of marks) {
+      const name = mark.shimmer ? `extmark.ultracode.shimmer.${mark.color}` : `extmark.ultracode.${mark.color}`
+      const styleId = styles.getStyleId(name)
+      if (styleId === undefined || styleId === null) continue
+      target.extmarks.create({ start: mark.start, end: mark.end, styleId, typeId: ultracodeTypeId })
+    }
   })
 
   function enqueuePaste(run: (changed: () => boolean) => Promise<void>) {
@@ -496,6 +528,14 @@ export function Prompt(props: PromptProps) {
         category: "Prompt",
         enabled: imageAttachments().length > 0,
         run: () => openImagePreview(0),
+      },
+      {
+        title: "Ignore the ultracode keyword for this prompt",
+        name: "prompt.ultracode.ignore",
+        category: "Prompt",
+        palette: undefined,
+        enabled: () => keywordActive(),
+        run: () => setUltracodeIgnored((ignored) => !ignored),
       },
       {
         title: "Accept suggested prompt",
@@ -656,6 +696,7 @@ export function Prompt(props: PromptProps) {
     bindings: [
       "prompt.submit",
       "prompt.suggestion.accept",
+      "prompt.ultracode.ignore",
       "prompt.editor",
       "prompt.editor_context.clear",
       "prompt.images.view",
@@ -1175,7 +1216,7 @@ export function Prompt(props: PromptProps) {
       return handled
     }
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
-    const inputText = expandTrackedPastedText(
+    const expanded = expandTrackedPastedText(
       store.prompt.text,
       input.extmarks.getAllForTypeId(promptPartTypeId).flatMap((extmark) => {
         const ref = store.extmarkToPart.get(extmark.id)
@@ -1185,6 +1226,10 @@ export function Prompt(props: PromptProps) {
         return [{ start: extmark.start, end: extmark.end, text: part.text }]
       }),
     )
+    // An ignored keyword is sent as plain text: strip it from this turn only.
+    const ignoredKeyword = ultracodeIgnored() && ultracodeSpans(store.prompt.text).length > 0
+    if (ignoredKeyword) setUltracodeIgnored(false)
+    const inputText = ignoredKeyword ? stripUltracode(expanded) : expanded
     const slash = argumentSlash(inputText, keymapCommands())
     if (delivery === "queue" && (store.mode === "shell" || exitWord || slash)) {
       toast.show({ message: "This prompt cannot be queued", variant: "warning" })
@@ -1894,6 +1939,7 @@ export function Prompt(props: PromptProps) {
                 const value = input.plainText
                 setStore("prompt", "text", value)
                 if (value !== "") setSuggestion(undefined)
+                if (ultracodeIgnored() && ultracodeSpans(value).length === 0) setUltracodeIgnored(false)
                 auto()?.onInput(value)
                 syncExtmarksWithPromptParts()
                 setCursorVersion((value) => value + 1)
@@ -1938,6 +1984,7 @@ export function Prompt(props: PromptProps) {
               ref={(r: TextareaRenderable) => {
                 input = r
                 if (slashTypeId === 0) slashTypeId = r.extmarks.registerType("slash-command")
+                if (ultracodeTypeId === 0) ultracodeTypeId = r.extmarks.registerType("ultracode")
                 Object.assign(r, {
                   getClipboardText: (text: string) => expandPastedTextPlaceholders(text, store.prompt.pasted),
                 })
@@ -1984,6 +2031,19 @@ export function Prompt(props: PromptProps) {
               >
                 <span style={{ fg: running() ? theme.decrease(theme.text.activity) : theme.text.activity }}>→ </span>
                 {suggestion()}
+              </text>
+            </Show>
+            <Show when={keywordActive()}>
+              <text wrapMode="none" truncate flexShrink={0} fg={theme.text.muted}>
+                <span style={{ fg: theme.text.activity }}>◆ </span>
+                {ultracodeIgnored()
+                  ? "ultracode keyword ignored for this prompt"
+                  : "dynamic workflow requested for this turn"}
+                <Show when={ignoreShortcut()}>
+                  <span style={{ fg: theme.text.muted }}>
+                    {` · ${ignoreShortcut()} to ${ultracodeIgnored() ? "undo" : "ignore"}`}
+                  </span>
+                </Show>
               </text>
             </Show>
             <Show when={agentLabel() || hasRightContent()}>

@@ -95,7 +95,7 @@ import { PluginRoute, Slot } from "./plugin/render"
 import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
-import { DialogVariant } from "./component/dialog-variant"
+import { DialogEffort } from "./component/dialog-effort"
 import { applyKittyKeyboard, destroyRenderer, kittyKeyboardOptions } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -1061,14 +1061,7 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
               .catch(toast.error)
             return
           }
-          if (local.model.variant.list().length === 0) {
-            return toast.show({
-              title: "No variants available",
-              message: "The current model does not support any variants.",
-              variant: "info",
-            })
-          }
-          dialog.replace(() => <DialogVariant />)
+          dialog.replace(() => <DialogEffort />)
         },
       },
       {
