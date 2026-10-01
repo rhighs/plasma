@@ -194,4 +194,17 @@ export const entries = [
     min: 1,
     keywords: ["tasks", "limit", "retries"],
   }),
+  serverSetting({
+    tab: "workflows",
+    group: "Limits",
+    label: "Agent size guideline",
+    description:
+      "How many agents an authored dynamic workflow should aim for: small under 5, medium under 15, large under 50, unrestricted no advice. Advice to the authoring model, not a cap.",
+    kind: "choice",
+    path: ["workflow", "size"],
+    merge: "leaf",
+    default: "medium",
+    values: ["small", "medium", "large", "unrestricted"],
+    keywords: ["ultracode", "dynamic", "agents", "size", "guideline"],
+  }),
 ]

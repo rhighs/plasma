@@ -8,6 +8,7 @@ import { PromptFooter } from "../../src/feature-plugins/prompt/footer"
 
 const base = RGBA.fromInts(200, 200, 200)
 const muted = RGBA.fromInts(100, 100, 100)
+const secondary = RGBA.fromInts(120, 160, 200)
 
 function makeContext(input: {
   running?: string[]
@@ -18,7 +19,7 @@ function makeContext(input: {
 }) {
   return {
     location: { directory: "/workspace" },
-    theme: { text: { base, muted } },
+    theme: { text: { base, muted, action: { secondary: { base: secondary } } } },
     keymap: {
       shortcuts: (id: string) =>
         id === "command.palette.show" ? ["ctrl+p"] : id === "agents.focus" ? ["ctrl+j"] : [],
@@ -130,6 +131,25 @@ test("prompt footer truncates a long goal at 80 columns", async () => {
     const frame = app.captureCharFrame()
     expect(frame.trim()).toMatch(/^goal: Refactor.*… \(paused\)$/)
     expect(frame).not.toContain("everywhere")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("prompt footer shows the ultracode badge", async () => {
+  const [metadata, setMetadata] = createSignal<Record<string, unknown>>({ ultracode: true })
+  const app = await testRender(
+    () => <PromptFooter context={makeContext({ metadata })} sessionID="session" mode="normal" showDetails={true} />,
+    { width: 80, height: 1 },
+  )
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("ultracode")
+    const spans = app.captureSpans().lines.flatMap((line) => line.spans)
+    expect(spans.find((span) => span.text.includes("ultracode"))?.fg.toInts()).toEqual(secondary.toInts())
+    setMetadata({})
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain("ultracode")
   } finally {
     app.renderer.destroy()
   }

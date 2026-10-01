@@ -100,6 +100,100 @@ describe("Workflow", () => {
     expect(Workflow.parseJson("no json")).toBeUndefined()
   })
 
+  test("validates the JSON Schema subset workflow authors use", () => {
+    const schema = {
+      type: "object",
+      required: ["a"],
+      properties: { a: { type: "integer", minimum: 1 }, b: { enum: ["x", "y"] } },
+    }
+    expect(Workflow.validateJson(schema, { a: 1 })).toBeUndefined()
+    expect(Workflow.validateJson(schema, { a: 0 })).toContain(">= 1")
+    expect(Workflow.validateJson(schema, {})).toContain("required")
+    expect(Workflow.validateJson(schema, { a: 1, b: "z" })).toContain("one of")
+    expect(Workflow.validateJson({ type: "array", items: { type: "string" } }, ["a", 2])).toContain("[1]")
+    expect(Workflow.validateJson({ anyOf: [{ type: "string" }, { type: "number" }] }, true)).toBeDefined()
+    expect(Workflow.validateJson({ oneOf: [{ type: "number" }, { type: "integer" }] }, 2)).toContain("exactly one")
+    expect(Workflow.validateJson({ type: "object", properties: { a: { type: "boolean" } } }, { a: "yes" })).toContain(
+      "boolean",
+    )
+  })
+
+  it.live("runs a dynamic script, keeps it on disk, and pre-creates its declared phases", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(SCRIPT)
+      const workflows = yield* Workflow.Service
+      const script = `
+export const meta = {
+  name: "dynamic-check",
+  description: "dynamic test",
+  phases: [{ title: "Map" }, { title: "Verify" }],
+}
+export default async (ctx) => {
+  ctx.phase("Map")
+  const values = await ctx.pipeline([1, 2, 3],
+    (value, item) => ctx.step("double." + item, async () => value * 2),
+    (value, item) => ctx.step("plus." + item, async () => value + item),
+  )
+  ctx.phase("Verify")
+  return { values }
+}
+`
+      const run = yield* workflows.start({ sessionID: session.id, workflow: "dynamic", script })
+      const done = yield* settle(workflows, run.id, ["failed", "completed"])
+      expect(done.error).toBeUndefined()
+      expect(done.status).toBe("completed")
+      expect(done.result).toEqual({ values: [3, 6, 9] })
+      expect(done.workflow).toBe("dynamic-check")
+      expect(done.source).toBe("dynamic")
+      expect(done.path).toBeDefined()
+      expect(readFileSync(done.path!, "utf8")).toContain("dynamic-check")
+
+      const detail = yield* workflows.get(run.id)
+      const phases = detail.steps.filter((step) => step.kind === "phase")
+      expect(phases.map((step) => [step.title, step.state])).toEqual([
+        ["Map", "completed"],
+        ["Verify", "completed"],
+      ])
+      // Pipeline stages are persisted steps, so a resume can replay them.
+      expect(detail.steps.filter((step) => step.id.startsWith("pipeline#1."))).toHaveLength(6)
+    }),
+  )
+
+  it.live("rejects a dynamic script that does not load without recording a run", () =>
+    Effect.gen(function* () {
+      const { session } = yield* setup(SCRIPT)
+      const workflows = yield* Workflow.Service
+      const err = yield* workflows
+        .start({ sessionID: session.id, workflow: "dynamic", script: "export default async () => {\n  const x = ;\n}" })
+        .pipe(Effect.flip)
+      expect(err._tag).toBe("Workflow.StartError")
+      expect(err.message).toMatch(/2:\d+/)
+      expect(yield* workflows.list({ sessionID: session.id })).toEqual([])
+    }),
+  )
+
+  it.live("saves a dynamic run as a named project workflow", () =>
+    Effect.gen(function* () {
+      const { dir, session } = yield* setup(SCRIPT)
+      const workflows = yield* Workflow.Service
+      const run = yield* workflows.start({
+        sessionID: session.id,
+        workflow: "dynamic",
+        script: `export const meta = { name: "keeper" }\nexport default async () => "kept"`,
+      })
+      yield* settle(workflows, run.id, ["failed", "completed"])
+      const saved = yield* workflows.save({ runID: run.id, scope: "project" })
+      expect(saved).toMatchObject({ name: "keeper", source: "project" })
+      expect(saved.path).toBe(path.join(dir, ".supercode", "workflows", "keeper.ts"))
+      expect(readFileSync(saved.path!, "utf8")).toContain("kept")
+
+      const definitions = yield* workflows.definitions(session.id)
+      expect(definitions.some((item) => item.name === "keeper" && item.source === "project")).toBe(true)
+      const again = yield* workflows.start({ sessionID: session.id, workflow: "keeper" })
+      expect((yield* settle(workflows, again.id, ["failed", "completed"])).result).toBe("kept")
+    }),
+  )
+
   it.live("lists built-in and project workflows", () =>
     Effect.gen(function* () {
       const { session } = yield* setup(SCRIPT)

@@ -64,7 +64,7 @@ supercode is built around those problems:
 |---|---|
 | **Always autonomous** | The agent never waits on a permission prompt. Every rule that would ask runs as allow; `deny` rules still block. |
 | **Durable sessions** | Prompts, messages, tasks and workflow steps are rows in SQLite. Esc stops work cleanly, and a server restart resumes it. |
-| **Code-first workflows** | Multi-step work is a small TypeScript file. The built-in **Ultra** plans, explores in parallel, implements, verifies with up to 3 repairs, reviews and checks acceptance. |
+| **Code-first workflows** | Multi-step work is a small TypeScript file. The built-in **Ultra** plans, explores in parallel, implements, verifies with up to 3 repairs, reviews and checks acceptance. Say `ultracode` and the agent writes a workflow for the task itself, runs it in the background, and can save it as a reusable command. |
 | **Goals with acceptance criteria** | `/goal set` keeps a goal in the instructions; workflows record evidence against each criterion. The agent can complete it once all criteria are met. |
 | **Visible subagents** | Every subagent, workflow task and teammate is a task you can open, with a live agent tree above the prompt. |
 | **Local and private** | One local server per channel. No account, no telemetry, no update checks. Only the providers you configure are contacted. |
@@ -138,6 +138,8 @@ For a bigger task, let the built-in Ultra workflow drive:
 ```
 
 Ultra plans with a read-only planner, explores in parallel, implements, runs your verify commands, repairs up to 3 times, and reviews. Watch it in the agent tree above the prompt, or open the pipeline graph with `ctrl+x p`.
+
+For a task that needs many agents, include `ultracode` in the prompt (or run `/ultracode` for the whole session) and the agent writes a workflow for it, starts it in the background, and reports back with one result. `/workflows` lists the runs; press `s` on a run to save its script as a reusable command.
 
 <details>
 <summary>Next steps: verify commands, a goal, and a project config</summary>

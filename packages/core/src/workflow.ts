@@ -354,6 +354,14 @@ const layer = Layer.effect(
       }
       let tasksStarted = 0
       let writing = 0
+      // Phases declared in `meta` were pre-created as pending steps; a matching ctx.phase() consumes its step
+      // instead of appending a new one, so the UI shows one row per declared phase.
+      const declared = new Map<string, string[]>()
+      for (const [index, item] of (definition.phases ?? []).entries()) {
+        const ids = declared.get(item.title) ?? []
+        ids.push(`phase#${index + 1}`)
+        declared.set(item.title, ids)
+      }
 
       const guard = () => {
         if (signal.aborted) throw new Stopped("The workflow was stopped")
@@ -798,7 +806,7 @@ const layer = Layer.effect(
 
         phase: (title) => {
           void step({
-            id: key("phase"),
+            id: declared.get(title)?.shift() ?? key(declared.size > 0 ? "extra-phase" : "phase"),
             kind: "phase",
             title,
             input: { title },
