@@ -174,6 +174,10 @@ test("preserves current navigation defaults", () => {
   expect(config.keybinds.get("prompt.images.view")).toMatchObject([{ key: "<leader>i" }])
 })
 
+test("binds the MCP servers dialog to the leader", () => {
+  expect(resolve({}, { terminalSuspend: true }).keybinds.get("mcp.list")).toMatchObject([{ key: "<leader>shift+m" }])
+})
+
 test("preserves migrated v1 keybind defaults", () => {
   const pairs = [
     ["prompt.paste", "input_paste"],

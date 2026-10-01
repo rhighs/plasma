@@ -36,6 +36,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `shift+f2` | Previous recently used model | `model.cycle_recent_reverse` |
 | `ctrl+t` | Cycle model variants (reasoning effort) | `variant.cycle` |
 | `ctrl+x a` | Agent picker | `agent.list` |
+| `ctrl+x shift+m` | MCP servers | `mcp.list` |
 | `ctrl+x e` | Open the prompt in your external editor (`$EDITOR`) | `prompt.editor` |
 | `ctrl+x b` | Toggle the sidebar | `session.sidebar.toggle` |
 | `ctrl+x t` | Toggle the terminal pane | `terminal.toggle` |
@@ -316,7 +317,6 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/goal` | | Show or change the session goal (session). See below. | `<condition>`, `set`, `status`, `accept`, `pause`, `resume`, `done`, `clear` |
 | `/help` | | Help sheet | |
 | `/init` | | Guided `AGENTS.md` setup (server command) | extra instructions (optional) |
-| `/mcps` | | MCP servers | |
 | `/models` | | Model picker | |
 | `/new` | | New session | |
 | `/open` | `/projects`, `/project` | Open a recent session or project | |

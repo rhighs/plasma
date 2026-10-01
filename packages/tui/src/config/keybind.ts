@@ -168,7 +168,7 @@ export const Definitions = {
   "model.cycle_recent_reverse": keybind("shift+f2", "Previous recently used model"),
   "model.cycle_favorite": keybind("none", "Next favorite model"),
   "model.cycle_favorite_reverse": keybind("none", "Previous favorite model"),
-  "mcp.list": keybind("none", "List MCP servers"),
+  "mcp.list": keybind("<leader>shift+m", "List MCP servers"),
   "provider.connect": keybind("none", "Connect integration"),
   "agent.list": keybind("<leader>a", "List agents"),
   "agent.cycle": keybind("none", "Next agent"),

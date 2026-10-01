@@ -486,6 +486,7 @@ function App() {
   const sessionTabs = useSessionTabs()
   const panels = usePanel()
   const keymap = Keymap.use()
+  const shortcuts = Keymap.useShortcuts()
   const event = useEvent()
   const client = useClient()
   const toast = useToast()
@@ -544,13 +545,15 @@ function App() {
           message: `Connect "${server.name}" to use its tools.`,
           action: { label: "Open MCP servers", run: () => keymap.dispatch("mcp.list") },
         })
-      else
+      else {
+        const shortcut = shortcuts.get("mcp.list")
         toast.show({
           variant: "error",
           title: `MCP server failed: ${server.name}`,
-          message: "Run /mcps to view details.",
+          message: shortcut ? `Press ${shortcut} to view details.` : "Open MCP servers to view details.",
           action: { label: "Open MCP servers", run: () => keymap.dispatch("mcp.list") },
         })
+      }
     }
   })
 
@@ -914,7 +917,6 @@ function App() {
         name: "mcp.list",
         title: "MCP servers",
         category: "Agent",
-        slash: { name: "mcps" },
         run: () => {
           dialog.replace(() => <DialogMcp />)
         },

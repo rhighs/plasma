@@ -41,7 +41,7 @@ function Mcp(props: { context: Plugin.Context }) {
           </Switch>
         </text>
         <Show when={visibility().mcpCommand}>
-          <text fg={props.context.theme.text.muted}>/mcps</text>
+          <text fg={props.context.theme.text.muted}>{props.context.keymap.shortcuts("mcp.list")[0]}</text>
         </Show>
       </box>
     </Show>

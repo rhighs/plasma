@@ -773,7 +773,7 @@ supercode mcp list
 
 - Servers from the global config run once per server process and are shared by every project; project servers run per project.
 - stdio servers run in their own process group and retry a timed-out cold start.
-- `/mcps` lists servers with their status; `space` enables or disables one and `ctrl+r` restarts it. A failed server shows on the home screen as `⊙ N MCP failed /mcps`.
+- `ctrl+x shift+m` lists servers with their status; `space` enables or disables one and `ctrl+r` restarts it. A failed server shows on the home screen as `⊙ N MCP failed ctrl+x shift+m`.
 - With `compat.claude.mcp`, servers from `~/.claude.json` and approved `.mcp.json` entries load too, read-only, marked `from Claude`.
 
 ### Lifecycle hooks
@@ -866,26 +866,48 @@ On narrow terminals the segments drop in this order: speed, cache rate, diff, co
 
 The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. The full list of every default key and slash command, with keybind IDs for rebinding, is in [`docs/cheatsheet.md`](docs/cheatsheet.md).
 
+### Leader key (`ctrl+x`)
+
+| Keys | What it does |
+|---|---|
+| `ctrl+x ,` | Settings page |
+| `ctrl+x s` | Status |
+| `ctrl+x m` | Model picker |
+| `ctrl+x a` | Agent picker |
+| `ctrl+x shift+m` | MCP servers |
+| `ctrl+x e` | Open the prompt in your external editor (`$EDITOR`) |
+| `ctrl+x b` | Toggle the sidebar |
+| `ctrl+x t` | Toggle the terminal pane |
+| `ctrl+x ↓` / `ctrl+x ↑` | Select / close the terminal pane |
+| `ctrl+x ←` / `ctrl+x →` | Focus the session pane / right pane |
+| `ctrl+x i` | View image attachments |
+| `ctrl+x q` | Queued prompts (exits when nothing is queued) |
+| `ctrl+x shift+r` | Retry now, skipping a backoff |
+| `ctrl+x n` / `ctrl+x l` | New session / session list |
+| `ctrl+x w` | Close the current tab |
+| `ctrl+x c` | Compact the session |
+| `ctrl+x u` / `ctrl+x r` | Undo / redo the last prompt |
+| `ctrl+x y` | Copy the last assistant message |
+| `ctrl+x x` | Export the transcript |
+| `ctrl+x f`, then `f3` / `shift+f3` | Search the transcript, step through matches |
+| `ctrl+x g` | Timeline: jump to any prompt |
+| `ctrl+x o` / `ctrl+x p` | Focus the agent tree / open the workflow graph |
+| `ctrl+x 1`…`9` | Jump to a session tab (quick switch) |
+| `ctrl+x [` / `ctrl+x ]` | Previous / next user message |
+| `ctrl+x enter` | Queue the prompt instead of steering |
+
+### Keys and commands
+
 | Key or command | What it does |
 |---|---|
 | `enter` | Send the prompt (steers a running agent) |
-| `ctrl+x enter` | Queue the prompt instead of steering |
 | `shift+enter`, `alt+enter`, `ctrl+j` | Newline |
 | `escape` | Interrupt generation, tools, subagents, retry waits; pauses a running workflow |
 | `ctrl+p` | Command palette |
 | `f1` | Help |
-| `ctrl+x ,` | Settings page |
-| `ctrl+x m` / `f2` | Model picker / next recent model |
+| `f2` / `shift+f2` | Next / previous recently used model |
 | `ctrl+t` | Cycle model variant |
-| `ctrl+x n` / `ctrl+x l` | New session / session list |
-| `ctrl+x f`, then `f3` / `shift+f3` | Search the transcript, step through matches |
-| `ctrl+x g` | Timeline: jump to any prompt |
-| `ctrl+x u` / `ctrl+x r` | Undo / redo the last prompt |
-| `ctrl+x c` | Compact the session |
-| `ctrl+x shift+r` | Retry now, skipping a backoff |
-| `ctrl+x b` | Toggle the sidebar |
-| `ctrl+x o` / `ctrl+x p` | Focus the agent tree / open the workflow graph |
-| `ctrl+tab`, `ctrl+x 1`…`9` | Next tab / jump to a tab |
+| `ctrl+tab` / `ctrl+shift+tab` | Next / previous session tab |
 | `!` in an empty prompt | Shell mode |
 | `@file`, `@file#10-20`, `@agent`, `@skill` | Attach a file (or lines), hand off to a subagent, load a skill |
 | `/workflow ultra <task>` | Run Ultra; `/workflow pause·resume·retry·cancel·status` |
@@ -896,7 +918,7 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `/connect` · `/models` · `/themes` | Providers, models, themes |
 | `/init` · `/review [commit\|branch\|pr]` | Guided `AGENTS.md` setup · review changes |
 | `ctrl+c` | Interrupt the running agent; clear the idle prompt |
-| `ctrl+d`, `ctrl+x q`, `/exit` | Exit |
+| `ctrl+d` or `/exit` | Exit |
 
 ---
 
@@ -1086,7 +1108,7 @@ It stops after 3 repairs. Check `workflow.verify` (Settings › Workflows) and r
 The catalog is a bundled snapshot. Set `SUPERCODE_MODELS_FETCH=1` to refresh it from models.dev, or add the model under `providers.<id>.models`.
 
 **An MCP server shows as failed.**
-`/mcps` shows the error; `ctrl+r` restarts it. `supercode mcp list` shows status from the shell.
+`ctrl+x shift+m` shows the error; `ctrl+r` restarts it. `supercode mcp list` shows status from the shell.
 
 **The database is large.**
 `supercode session prune --older-than 30` deletes old sessions; then stop the service and run `supercode db vacuum`. Undo snapshots are pruned after 14 days on their own.
