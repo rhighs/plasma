@@ -4,9 +4,7 @@ import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/s
 import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { useTheme, useThemes } from "../../context/theme"
 import type { PermissionReply, PermissionRequest } from "@supercode/client"
-import { SplitBorder } from "../../ui/border"
 import { useData } from "../../context/data"
-import { useClient } from "../../context/client"
 import { filetype } from "../../util/filetype"
 import { permissionAlwaysLines, permissionOptionLabel, permissionPresentation } from "../../util/permission"
 import { getScrollAcceleration } from "../../util/scroll"
@@ -17,6 +15,7 @@ import { usePathFormatter } from "../../context/path-format"
 import { SimulationSemantics } from "../../simulation/semantics"
 import { PatchDiff } from "../../component/patch-diff"
 import { useToast } from "../../ui/toast"
+import { sheetGutter } from "../../ui/layout"
 
 type PermissionStage = "permission" | "reject"
 
@@ -109,7 +108,6 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
 
 export function PermissionPrompt(props: { request: PermissionRequest; directory?: string }) {
   const data = useData()
-  const client = useClient()
   const toast = useToast()
   const [store, setStore] = createStore({
     stage: "permission" as PermissionStage,
@@ -139,11 +137,13 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
 
   // Escape rejects this request; Ctrl+C is the separate session interruption shortcut.
   function stop() {
-    void data.session.permission.reply({
+    void data.session.permission
+      .reply({
         sessionID: props.request.sessionID,
         requestID: props.request.id,
         decision: "reject",
-      }).catch((error: unknown) => toast.error(error))
+      })
+      .catch((error: unknown) => toast.error(error))
   }
 
   return (
@@ -177,15 +177,15 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               <EditBody file={current.file} diff={current.diff} patch={current.patch} />
             ) : props.request.action === "external_directory" ? (
               <Show when={current.lines.length > 0}>
-                <box paddingLeft={1} gap={1}>
-                  <text fg={theme.text.muted}>Patterns</text>
+                <box gap={1}>
+                  <text fg={theme.text.muted}>patterns</text>
                   <box>
                     <For each={current.lines}>{(line) => <text fg={theme.text.base}>{line}</text>}</For>
                   </box>
                 </box>
               </Show>
             ) : (
-              <box paddingLeft={1}>
+              <box>
                 <For each={current.lines}>
                   {(line) => (
                     <text
@@ -206,12 +206,8 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
 
           const header = () => (
             <box flexDirection="column" gap={0}>
-              <box flexDirection="row" gap={1} flexShrink={0}>
-                <text fg={theme.text.feedback.warning.base}>{"△"}</text>
-                <text fg={theme.text.base}>Permission required</text>
-              </box>
               <Show when={props.request.action !== "shell" && current.title}>
-                <box flexDirection="row" gap={1} paddingLeft={2} flexShrink={0}>
+                <box flexDirection="row" gap={1} flexShrink={0}>
                   <text fg={theme.text.muted} flexShrink={0}>
                     {current.icon}
                   </text>
@@ -229,7 +225,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               header={header()}
               body={(option) => (
                 <Show when={option === "always"} fallback={presentationBody()}>
-                  <box paddingLeft={1} gap={1}>
+                  <box gap={1}>
                     <For each={permissionAlwaysLines(props.request)}>
                       {(line, index) => <text fg={index() === 0 ? theme.text.muted : theme.text.base}>{line}</text>}
                     </For>
@@ -287,7 +283,7 @@ function RejectPrompt(props: {
   const theme = useTheme()
   const config = useConfig().data
   const dimensions = useTerminalDimensions()
-  const narrow = createMemo(() => dimensions().width < 80)
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   Keymap.createLayer(() => ({
     mode: "base",
     commands: [
@@ -321,32 +317,16 @@ function RejectPrompt(props: {
         role: "dialog",
         label: `Reject permission: ${props.action}`,
       }))}
-      backgroundColor={theme.background.raised.base}
-      border={["left"]}
-      borderColor={theme.text.feedback.error.base}
-      customBorderChars={SplitBorder.customBorderChars}
+      backgroundColor={theme.background.base}
     >
-      <box gap={1} paddingLeft={1} paddingRight={3} paddingTop={1} paddingBottom={1}>
-        <box flexDirection="row" gap={1} paddingLeft={1}>
-          <text fg={theme.text.feedback.error.base}>{"△"}</text>
-          <text fg={theme.text.base}>Reject permission</text>
-        </box>
-        <box paddingLeft={1}>
-          <text fg={theme.text.muted}>Tell Supercode what to do differently</text>
-        </box>
+      <box paddingLeft={gutter()} paddingRight={gutter()}>
+        <text fg={theme.text.muted}>reject permission</text>
       </box>
-      <box
-        flexDirection={narrow() ? "column" : "row"}
-        flexShrink={0}
-        paddingTop={1}
-        paddingLeft={2}
-        paddingRight={3}
-        paddingBottom={1}
-        backgroundColor={theme.decrease(theme.background.raised.base)}
-        justifyContent={narrow() ? "flex-start" : "space-between"}
-        alignItems={narrow() ? "flex-start" : "center"}
-        gap={1}
-      >
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+        {"─".repeat(dimensions().width)}
+      </text>
+      <box paddingLeft={gutter()} paddingRight={gutter()} gap={1}>
+        <text fg={theme.text.muted}>tell Supercode what to do differently</text>
         <textarea
           id="session.permission.reject.message"
           ref={(val: TextareaRenderable) => {
@@ -366,6 +346,11 @@ function RejectPrompt(props: {
           cursorColor={theme.text.base}
           cursorStyle={config.cursor}
         />
+      </box>
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+        {"─".repeat(dimensions().width)}
+      </text>
+      <box paddingLeft={gutter()} paddingRight={gutter()} paddingBottom={1} flexShrink={0}>
         <box
           id="session.permission.reject.actions"
           ref={SimulationSemantics.bind(() => ({
@@ -388,7 +373,7 @@ function RejectPrompt(props: {
             onMouseUp={() => props.onConfirm(input.plainText)}
           >
             <text fg={theme.text.base}>
-              enter <span style={{ fg: theme.text.muted }}>confirm</span>
+              enter <span style={{ fg: theme.text.muted }}>reject</span>
             </text>
           </box>
           <box
@@ -402,7 +387,7 @@ function RejectPrompt(props: {
             onMouseUp={props.onCancel}
           >
             <text fg={theme.text.base}>
-              esc <span style={{ fg: theme.text.muted }}>cancel</span>
+              esc <span style={{ fg: theme.text.muted }}>back</span>
             </text>
           </box>
         </box>
@@ -432,7 +417,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
     selected: keys[0],
     expanded: false,
   })
-  const narrow = createMemo(() => dimensions().width < 80)
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const shortcuts = Keymap.useShortcuts()
   const id = () => props.id ?? "session.permission"
   const group = () => props.group ?? "Permission"
@@ -472,7 +457,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
       ...(keys.length > 1
         ? [
             {
-              bind: "left,h",
+              bind: "left,h,up,k",
               title: "Previous option",
               group: group(),
               run: () => {
@@ -481,7 +466,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
               },
             },
             {
-              bind: "right,l",
+              bind: "right,l,down,j",
               title: "Next option",
               group: group(),
               run: () => {
@@ -514,10 +499,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
         label: props.semanticLabel ?? props.title,
         expanded: store.expanded,
       }))}
-      backgroundColor={theme.background.raised.base}
-      border={["left"]}
-      borderColor={theme.background.action.primary.focused}
-      customBorderChars={SplitBorder.customBorderChars}
+      backgroundColor={theme.background.base}
       {...(store.expanded
         ? { top: dimensions().height * -1 + 1, bottom: 1, left: 2, right: 2, position: "absolute" }
         : {
@@ -529,34 +511,22 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
             position: "relative",
           })}
     >
-      <box gap={1} paddingLeft={1} paddingRight={3} paddingTop={1} paddingBottom={1} flexGrow={1}>
-        <Show
-          when={props.header}
-          fallback={
-            <box flexDirection="row" gap={1} paddingLeft={1} flexShrink={0}>
-              <text fg={theme.text.feedback.warning.base}>{"△"}</text>
-              <text fg={theme.text.base}>{props.title}</text>
-            </box>
-          }
-        >
-          <box paddingLeft={1} flexShrink={0}>
-            {props.header}
-          </box>
-        </Show>
-        {typeof props.body === "function" ? props.body(store.selected) : props.body}
+      <box paddingLeft={gutter()} paddingRight={gutter()} flexShrink={0}>
+        <text fg={theme.text.muted} wrapMode="none" truncate>
+          {props.title.toLowerCase()}
+        </text>
       </box>
-      <box
-        flexDirection={narrow() ? "column" : "row"}
-        flexShrink={0}
-        gap={1}
-        paddingTop={1}
-        paddingLeft={2}
-        paddingRight={3}
-        paddingBottom={1}
-        backgroundColor={theme.decrease(theme.background.raised.base)}
-        justifyContent={narrow() ? "flex-start" : "space-between"}
-        alignItems={narrow() ? "flex-start" : "center"}
-      >
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+        {"─".repeat(dimensions().width)}
+      </text>
+      <box gap={1} paddingLeft={gutter()} paddingRight={gutter()} flexGrow={1} minHeight={0}>
+        <Show when={props.header}>
+          <box flexShrink={0}>{props.header}</box>
+        </Show>
+        <box flexGrow={1} minHeight={0}>
+          {typeof props.body === "function" ? props.body(store.selected) : props.body}
+        </box>
+        <text fg={theme.text.muted}>{(props.choicesLabel ?? "actions").toLowerCase()}</text>
         <box
           id={`${id()}.actions`}
           ref={SimulationSemantics.bind(() => ({
@@ -564,8 +534,7 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
             role: "listbox",
             label: props.choicesLabel ?? "Permission choices",
           }))}
-          flexDirection="row"
-          gap={1}
+          flexDirection="column"
           flexShrink={0}
         >
           <For each={keys}>
@@ -580,13 +549,10 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
                   selected: option === store.selected,
                   disabled: false,
                 }))}
+                width="100%"
                 paddingLeft={1}
                 paddingRight={1}
-                backgroundColor={
-                  option === store.selected
-                    ? theme.background.action.primary.focused
-                    : theme.background.action.primary.base
-                }
+                backgroundColor={option === store.selected ? theme.background.action.primary.focused : undefined}
                 onMouseMove={() => setStore("selected", option)}
                 onMouseUp={() => {
                   setStore("selected", option)
@@ -602,7 +568,12 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
             )}
           </For>
         </box>
-        <box flexDirection="row" gap={2} flexShrink={0}>
+      </box>
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+        {"─".repeat(dimensions().width)}
+      </text>
+      <box paddingLeft={gutter()} paddingRight={gutter()} paddingBottom={1} flexShrink={0}>
+        <box flexDirection="row" flexWrap="wrap" gap={2} flexShrink={0}>
           <Show when={props.fullscreen}>
             <text fg={theme.text.base}>
               {shortcuts.get("permission.prompt.fullscreen")} <span style={{ fg: theme.text.muted }}>{hint()}</span>
@@ -610,12 +581,17 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
           </Show>
           <Show when={keys.length > 1}>
             <text fg={theme.text.base}>
-              {"⇆"} <span style={{ fg: theme.text.muted }}>select</span>
+              ↑/↓ <span style={{ fg: theme.text.muted }}>choose</span>
             </text>
           </Show>
           <text fg={theme.text.base}>
-            enter <span style={{ fg: theme.text.muted }}>confirm</span>
+            enter <span style={{ fg: theme.text.muted }}>{props.options[store.selected].toLowerCase()}</span>
           </text>
+          <Show when={props.onEscape}>
+            <text fg={theme.text.base}>
+              esc <span style={{ fg: theme.text.muted }}>reject</span>
+            </text>
+          </Show>
         </box>
       </box>
     </box>

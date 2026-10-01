@@ -1,8 +1,7 @@
-import { TextAttributes } from "@opentui/core"
 import { createMemo, createSignal, For } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useDialog } from "../ui/dialog"
+import { DialogFrame, DialogHints, useDialog } from "../ui/dialog"
 import { useRoute } from "../context/route"
 import { useLocal } from "../context/local"
 import { unconfirmedCopy, useClipboard } from "../context/clipboard"
@@ -11,7 +10,7 @@ import { describeOS, describeTerminal } from "../util/system"
 import { useTuiApp } from "../context/runtime"
 
 export function DialogDebug() {
-  const theme = useTheme()
+  const theme = useTheme().surface("dialog")
   const dialog = useDialog()
   const route = useRoute()
   const local = useLocal()
@@ -54,15 +53,23 @@ export function DialogDebug() {
   }))
 
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-          Debug
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
+    <DialogFrame
+      title="debug"
+      gap={1}
+      footer={
+        <box flexDirection="row" justifyContent="space-between" flexWrap="wrap">
+          <box onMouseUp={copy}>
+            <DialogHints
+              hints={[
+                ["enter", copied() ? "copied" : "copy"],
+                ["esc", "close"],
+              ]}
+            />
+          </box>
+          <text fg={theme.text.muted}>include with a bug report</text>
+        </box>
+      }
+    >
       {/* No click-to-copy here: releasing a mouse selection must trigger the
           global copy-on-select so users can copy a single value, e.g. the session id. */}
       <box>
@@ -70,7 +77,7 @@ export function DialogDebug() {
           {(entry) => (
             <box flexDirection="row" gap={1}>
               <text flexShrink={0} fg={theme.text.muted}>
-                {entry.label.padEnd(10)}
+                {entry.label.toLowerCase().padEnd(10)}
               </text>
               <text fg={theme.text.base} wrapMode="word">
                 {entry.value}
@@ -79,15 +86,6 @@ export function DialogDebug() {
           )}
         </For>
       </box>
-      <box flexDirection="row" justifyContent="space-between">
-        <text fg={theme.text.muted}>Share this when reporting an issue.</text>
-        <text onMouseUp={copy}>
-          <span style={{ fg: copied() ? theme.text.feedback.success.base : theme.text.base }}>
-            <b>{copied() ? "✓ copied" : "copy"}</b>{" "}
-          </span>
-          <span style={{ fg: theme.text.muted }}>enter</span>
-        </text>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }

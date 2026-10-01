@@ -73,7 +73,7 @@ async function render(width: number) {
     title: "Progress",
     projectID: "proj_test",
     location: { directory },
-    cost: 0,
+    cost: 1.23,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 0, updated: 0 },
   }
@@ -105,8 +105,8 @@ async function render(width: number) {
     expect(frame).toContain("• Edited src/x.ts (+6 -1)")
     expect(frame).toContain("• Ran bun test · exit 0")
     expect(frame).toContain("× Ran bun run lint · exit 1")
-    expect(frame).toContain("◆ editing src/auth.ts")
-    expect(frame).toContain("◆ editing src/auth.ts · ↓3.1k · ctrl+c interrupt")
+    expect(frame).toContain("◆ Working · editing src/auth.ts")
+    expect(frame).toContain("◆ Working · editing src/auth.ts · ↓3.1k · $1.23 · ctrl+c interrupt")
     expect(frame).toContain("Plan · fixture/fixture")
     expect(frame).not.toContain("Build ·")
     expect(frame).not.toContain("--- a/")

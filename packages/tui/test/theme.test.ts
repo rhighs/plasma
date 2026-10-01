@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { resolveThemeDocument } from "@supercode/theme/tui"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { allThemes, builtinTheme, hasTheme, parseTheme, resolveTheme, setCustomThemes, themeName } from "../src/theme"
@@ -16,6 +17,18 @@ test("registers the darkened pair as native V2 themes", () => {
   expect(allThemes()["darkened"]).toBe(builtinTheme("darkened"))
   expect(allThemes()["brightened"]).toBe(builtinTheme("brightened"))
   expect(parseTheme(builtinTheme("darkened")).base).toBeDefined()
+})
+
+test.each([
+  ["darkened", "dark"],
+  ["brightened", "light"],
+] as const)("resolves semantic visual roles in the %s default", (name, mode) => {
+  const theme = resolveThemeDocument(builtinTheme(name), mode)
+
+  expect(theme.text.identity).toBe(theme.hue.accent[200])
+  expect(theme.text.activity).toBe(theme.hue.interactive[200])
+  expect(theme.text.attention).toBe(theme.text.identity)
+  expect(theme.surface("dialog").text.identity).toBe(theme.text.identity)
 })
 
 test("maps the removed supercode theme names to darkened and brightened", () => {
@@ -52,9 +65,7 @@ test("decodes native V2 themes lazily once", () => {
 })
 
 test("rejects invalid V2 themes when parsing", () => {
-  expect(() => parseTheme({ light: { categorical: [] } }, "invalid-v2")).toThrow(
-    "Invalid theme: invalid-v2",
-  )
+  expect(() => parseTheme({ light: { categorical: [] } }, "invalid-v2")).toThrow("Invalid theme: invalid-v2")
 })
 
 test("rejects invalid V1 themes when parsing", () => {

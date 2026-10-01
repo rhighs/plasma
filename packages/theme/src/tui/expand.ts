@@ -11,14 +11,14 @@ export function expandTheme<Definition extends ModeDefinition>(definition: Defin
   return {
     ...definition,
     ...expandTokens(definition),
-    ...(definition["@dialog"] ? { "@dialog": expandTokens(definition["@dialog"]) } : {}),
+    ...(definition["@dialog"] ? { "@dialog": expandTokens(definition["@dialog"], false) } : {}),
   }
 }
 
-export function expandTokens(definition: ThemeTokensDefinition): ThemeTokensDefinition {
+export function expandTokens(definition: ThemeTokensDefinition, semanticFallbacks = true): ThemeTokensDefinition {
   return {
     ...definition,
-    text: expandText(definition.text),
+    text: expandText(definition.text, semanticFallbacks),
     background: expandBackground(definition.background),
   }
 }
@@ -36,11 +36,16 @@ export function mergeTheme(...values: unknown[]): Record<string, unknown> {
   }, {})
 }
 
-function expandText(definition: TextDefinition | undefined): TextDefinition | undefined {
+function expandText(definition: TextDefinition | undefined, semanticFallbacks: boolean): TextDefinition | undefined {
   if (!definition) return
+  const identity = definition.identity ?? (semanticFallbacks && definition.base ? "$hue.accent.200" : undefined)
+  const activity = definition.activity ?? (semanticFallbacks && definition.base ? "$hue.interactive.200" : undefined)
   return {
     ...definition,
     muted: definition.muted ?? (definition.base ? "$text.base" : undefined),
+    identity,
+    activity,
+    attention: definition.attention ?? (semanticFallbacks && identity ? "$text.identity" : undefined),
     action: expandActions(definition.action, "text.action"),
     formfield: expandFormfield(definition.formfield, "text.formfield"),
     feedback: definition.feedback

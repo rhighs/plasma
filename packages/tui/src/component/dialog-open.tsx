@@ -22,13 +22,12 @@ import { stringWidth } from "../util/string-width"
 import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { Spinner } from "./spinner"
 import { projectName } from "../util/project"
+import { sheetGutter } from "../ui/layout"
 
 const RECENT_LIMIT = 8
 export const DialogOpenKey = Symbol("DialogOpen")
 
-type OpenTarget =
-  | { type: "session"; sessionID: string }
-  | { type: "project"; directory: string; projectID?: string }
+type OpenTarget = { type: "session"; sessionID: string } | { type: "project"; directory: string; projectID?: string }
 
 type OpenView = { type: "projects" } | { type: "worktrees"; projectID: string }
 
@@ -45,6 +44,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
   const theme = useTheme().surface("dialog")
   const paths = useTuiPaths()
   const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const shortcuts = Keymap.useShortcuts()
   const [filter, setFilter] = createSignal("")
   const [selectionMoved, setSelectionMoved] = createSignal(false)
@@ -210,10 +210,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
             : path.basename(item.directory)
         const footer = abbreviateHome(item.directory, paths.home)
         const git = item.project?.vcs === "git"
-        const width =
-          dialogSelectContentWidth(dimensions().width - 2) -
-          stringWidth(title) -
-          (git ? 2 : 0)
+        const width = dialogSelectContentWidth(dimensions().width - 2) - stringWidth(title) - (git ? 2 : 0)
         return {
           title,
           footer: `${item.directory === current.directory || item.directory === location.current?.project.canonical ? "current · " : ""}${truncateFilePath(footer, width)}${git ? " →" : ""}`,
@@ -242,7 +239,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
     ]
     const width = Math.max(
       0,
-       dialogSelectContentWidth(dimensions().width - 2) -
+      dialogSelectContentWidth(dimensions().width - 2) -
         Math.max(
           ...directories.map((directory) =>
             stringWidth(
@@ -270,7 +267,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
         const footer = truncateFilePath(abbreviateHome(directory, paths.home), width)
         return {
           title,
-           footer: `${directory === current.directory ? "current · " : ""}${footer}`,
+          footer: `${directory === current.directory ? "current · " : ""}${footer}`,
           value: { type: "project", directory } as OpenTarget,
         }
       })
@@ -307,7 +304,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
             onFilter={setFilter}
             emptyView={
               <Show when={!recent.loading && !projects.loading}>
-                <box paddingLeft={4} paddingRight={4}>
+                <box paddingLeft={gutter()} paddingRight={gutter()}>
                   <text fg={theme.text.muted}>No recent sessions or projects</text>
                 </box>
               </Show>
@@ -373,7 +370,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
             ]}
             footerHints={[...(projectID() ? [{ title: "new worktree", label: "ctrl+n" }] : [])]}
             noMatchView={
-              <box paddingLeft={4} paddingRight={4}>
+              <box paddingLeft={gutter()} paddingRight={gutter()}>
                 <text fg={theme.text.muted}>
                   {projectID()
                     ? worktrees.loading

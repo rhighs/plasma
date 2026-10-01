@@ -1,4 +1,4 @@
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
+import { type ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
 import { useConfig } from "../config"
@@ -9,7 +9,7 @@ import { useRoute } from "../context/route"
 import { getScrollAcceleration } from "../util/scroll"
 import { useTheme } from "../context/theme"
 import { emptyPrompt } from "../prompt/history"
-import { useDialog } from "../ui/dialog"
+import { DialogFrame, DialogHints, useDialog } from "../ui/dialog"
 import { FilePath } from "../ui/file-path"
 import { useToast } from "../ui/toast"
 import { errorDetails } from "../util/error-details"
@@ -71,33 +71,32 @@ export function DialogErrorDetails(props: {
   })
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
-      <box>
-        <box flexDirection="row" gap={2}>
-          <text
-            attributes={TextAttributes.BOLD}
-            fg={theme.text.base}
-            flexGrow={1}
-            minWidth={0}
-            wrapMode="none"
-            truncate
-          >
-            {props.title}
+    <DialogFrame
+      title={props.title}
+      gap={1}
+      footer={
+        <box flexDirection="row" gap={2} flexWrap="wrap">
+          <box onMouseUp={investigate}>
+            <DialogHints hints={[["i", "investigate"]]} />
+          </box>
+          <text onMouseUp={copy}>
+            <span style={{ fg: copied() ? theme.text.feedback.success.base : theme.text.base }}>
+              {copied() ? "✓" : "c"}
+            </span>
+            <span style={{ fg: theme.text.muted }}>{copied() ? " copied" : " copy details"}</span>
           </text>
-          <text fg={theme.text.muted} flexShrink={0} onMouseUp={props.onBack}>
-            esc
-          </text>
+          <DialogHints
+            hints={[
+              ["↑↓", "scroll"],
+              ["esc", "back"],
+            ]}
+          />
         </box>
-        <Show when={props.source}>
-          {(source) => (
-            <FilePath
-              value={source()}
-               maxWidth={dimensions().width - 6}
-              fg={theme.text.muted}
-            />
-          )}
-        </Show>
-      </box>
+      }
+    >
+      <Show when={props.source}>
+        {(source) => <FilePath value={source()} maxWidth={dimensions().width - 4} fg={theme.text.muted} />}
+      </Show>
       <box>
         <scrollbox
           ref={(element: ScrollBoxRenderable) => (scroll = element)}
@@ -111,24 +110,9 @@ export function DialogErrorDetails(props: {
           </text>
         </scrollbox>
         <Show when={props.diagnosticRef}>
-          <text fg={theme.text.muted}>Reference: {props.diagnosticRef}</text>
+          <text fg={theme.text.muted}>reference · {props.diagnosticRef}</text>
         </Show>
       </box>
-      <box flexDirection="row" gap={3} flexWrap="wrap">
-        <text onMouseUp={investigate}>
-          <span style={{ fg: theme.text.base }}>
-            <b>i</b>
-          </span>
-          <span style={{ fg: theme.text.muted }}> investigate</span>
-        </text>
-        <text onMouseUp={copy}>
-          <span style={{ fg: copied() ? theme.text.feedback.success.base : theme.text.base }}>
-            <b>{copied() ? "✓ copied" : "c"}</b>
-          </span>
-          <span style={{ fg: theme.text.muted }}>{copied() ? "" : " copy details"}</span>
-        </text>
-        <text fg={theme.text.muted}>↑/↓ scroll</text>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }

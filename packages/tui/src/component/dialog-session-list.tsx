@@ -1,4 +1,5 @@
 import { createMemo, createResource, createSignal, onMount } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
 import path from "path"
 import type { SessionInfo } from "@supercode/client"
 import { Project } from "@supercode/schema/project"
@@ -21,12 +22,15 @@ import { useConfig } from "../config"
 import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { projectName } from "../util/project"
 import { useLocation } from "../context/location"
+import { sheetGutter } from "../ui/layout"
 
 export function DialogSessionList() {
   const dialog = useDialog()
   const route = useRoute()
   const data = useData()
   const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const client = useClient()
   const local = useLocal()
   const sessionTabs = useSessionTabs()
@@ -164,7 +168,16 @@ export function DialogSessionList() {
           : withTimestampedFallback(session),
         value: session.id,
         category,
-        footer: [slot !== undefined ? `slot ${slot}` : undefined, data.session.status(session.id) === "running" || data.session.family(session.id).some((id) => data.session.status(id) === "running") ? "running" : undefined, footer].filter(Boolean).join(" · "),
+        footer: [
+          slot !== undefined ? `slot ${slot}` : undefined,
+          data.session.status(session.id) === "running" ||
+          data.session.family(session.id).some((id) => data.session.status(id) === "running")
+            ? "running"
+            : undefined,
+          footer,
+        ]
+          .filter(Boolean)
+          .join(" · "),
         bg: deleting ? theme.background.action.destructive.focused : undefined,
         fg: deleting ? theme.text.action.destructive.focused : undefined,
       }
@@ -205,14 +218,14 @@ export function DialogSessionList() {
         },
       ]}
       emptyView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={searchState().error ? theme.text.feedback.error.base : theme.text.muted}>
             {searchState().message}
           </text>
         </box>
       }
       noMatchView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={searchState().error ? theme.text.feedback.error.base : theme.text.muted}>
             {searchState().message}
           </text>

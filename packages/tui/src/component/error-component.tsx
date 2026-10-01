@@ -1,4 +1,4 @@
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { createSignal, For, Show } from "solid-js"
 import { getScrollAcceleration } from "../util/scroll"
@@ -56,14 +56,14 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
     {
       key: "c",
       label: () =>
-        ({ idle: "Copy report", copied: "✓ Copied", unconfirmed: "Sent (unconfirmed)", failed: "Copy failed" })[
+        ({ idle: "copy report", copied: "✓ copied", unconfirmed: "sent (unconfirmed)", failed: "copy failed" })[
           copyState()
         ],
       copy: true,
       onUse: copyReport,
     },
-    { key: "r", label: () => "Restart", onUse: props.reset },
-    { key: "q", label: () => "Quit", onUse: () => exit() },
+    { key: "r", label: () => "restart", onUse: props.reset },
+    { key: "q", label: () => "quit", onUse: () => exit() },
   ]
   const [selected, setSelected] = createSignal(0)
   const move = (delta: number) => setSelected((prev) => (prev + delta + actions.length) % actions.length)
@@ -91,7 +91,7 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
       evt.stopPropagation()
       return move(evt.shift ? -1 : 1)
     }
-    // Vertical keys scroll the stack trace; buttons navigate horizontally.
+    // Vertical keys scroll the stack trace; actions navigate horizontally.
     if (evt.name === "up") return scroll?.scrollBy(-1)
     if (evt.name === "down") return scroll?.scrollBy(1)
     if (evt.name === "pageup" && scroll) return scroll.scrollBy(-scroll.height)
@@ -103,9 +103,8 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
     if (evt.name === "r") return props.reset()
   })
 
-  // Responsive thresholds.
-  const contentWidth = () => Math.min(84, Math.max(24, term().width - 4))
-  const showSubtext = () => term().height >= 18
+  const gutter = () => (term().width >= 60 ? 2 : 1)
+  const contentWidth = () => Math.min(84, Math.max(1, term().width - gutter() * 2))
   const showFooter = () => term().height >= 20
 
   return (
@@ -114,35 +113,23 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
       height={term().height}
       backgroundColor={colors.bg}
       flexDirection="column"
-      alignItems="center"
+      paddingLeft={gutter()}
+      paddingRight={gutter()}
     >
       <box width={contentWidth()} flexGrow={1} flexDirection="column" paddingTop={1} paddingBottom={1} gap={1}>
-        {/* Headline */}
-        <box flexDirection="column" alignItems="center" flexShrink={0}>
-          <text attributes={TextAttributes.BOLD} fg={colors.text}>
-            Supercode crashed
+        <text selectable={false} flexShrink={0}>
+          <span style={{ fg: colors.primary }}>◆</span>
+          <span style={{ fg: colors.muted }}> supercode · {app.version}</span>
+        </text>
+
+        <box flexDirection="column" flexShrink={0}>
+          <text fg={colors.error}>fatal error</text>
+          <text fg={colors.text} wrapMode="word">
+            {message}
           </text>
-          <Show when={showSubtext()}>
-            <text fg={colors.muted}>An unexpected error stopped the session.</text>
-          </Show>
         </box>
 
-        {/* Error message panel */}
-        <box
-          flexShrink={0}
-          border
-          borderStyle="rounded"
-          borderColor={colors.error}
-          title=" Error "
-          titleColor={colors.error}
-          paddingLeft={2}
-          paddingRight={2}
-        >
-          <text fg={colors.text}>{message}</text>
-        </box>
-
-        {/* Actions */}
-        <box flexDirection="row" flexWrap="wrap" justifyContent="center" gap={2} rowGap={1} flexShrink={0}>
+        <box flexDirection="row" flexWrap="wrap" rowGap={1} flexShrink={0}>
           <For each={actions}>
             {(action, index) => {
               const isSelected = () => selected() === index()
@@ -155,45 +142,31 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
                       : undefined
                   : undefined
               return (
-                <box flexDirection="column" alignItems="center" flexShrink={0}>
-                  <box
-                    onMouseDown={() => setSelected(index())}
-                    onMouseUp={() => action.onUse()}
-                    backgroundColor={copyColor() ?? (isSelected() ? colors.primary : colors.element)}
-                    minWidth={15}
-                    alignItems="center"
-                    paddingLeft={2}
-                    paddingRight={2}
-                  >
-                    <text
-                      attributes={TextAttributes.BOLD}
-                      fg={copyColor() || isSelected() ? colors.onPrimary : colors.text}
-                    >
-                      {action.label()}
-                    </text>
-                  </box>
-                  <text fg={isSelected() ? colors.primary : colors.muted}>{action.key}</text>
+                <box flexShrink={0} onMouseDown={() => setSelected(index())} onMouseUp={() => action.onUse()}>
+                  <text fg={copyColor() ?? (isSelected() ? colors.primary : colors.muted)}>
+                    <Show when={index() > 0}>
+                      <span style={{ fg: colors.muted }}> · </span>
+                    </Show>
+                    {action.key} {action.label()}
+                  </text>
                 </box>
               )
             }}
           </For>
         </box>
 
-        {/* Stack trace */}
         <box
           flexGrow={1}
           flexBasis={0}
           minHeight={3}
-          border
-          borderStyle="rounded"
+          border={["top"]}
           borderColor={colors.borderSubtle}
-          title=" Stack trace "
-          titleColor={colors.muted}
-          bottomTitle=" ↑↓ scroll "
-          bottomTitleAlignment="right"
-          paddingLeft={1}
-          paddingRight={1}
+          flexDirection="column"
         >
+          <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
+            <text fg={colors.muted}>details</text>
+            <text fg={colors.muted}>↑↓ scroll</text>
+          </box>
           <scrollbox
             ref={(element: ScrollBoxRenderable) => (scroll = element)}
             flexGrow={1}
@@ -203,9 +176,8 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
           </scrollbox>
         </box>
 
-        {/* Footer */}
         <Show when={showFooter()}>
-          <box flexDirection="column" alignItems="center" flexShrink={0}>
+          <box flexDirection="column" flexShrink={0}>
             <text fg={colors.muted}>
               {copyState() === "copied"
                 ? "Report copied — paste it into a new GitHub issue."
@@ -215,7 +187,6 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
                     ? "Clipboard write failed. Try again or report the crash manually."
                     : "Copy the report and open a GitHub issue to help us fix this."}
             </text>
-            <text fg={colors.muted}>Supercode {app.version}</text>
           </box>
         </Show>
       </box>

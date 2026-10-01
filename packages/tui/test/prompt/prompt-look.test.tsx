@@ -83,21 +83,31 @@ function lastLines(frame: string, n: number) {
 }
 
 for (const width of [80, 120]) {
-  test(`prompt is a bare line between rules with one status line at ${width} columns`, async () => {
+  test(`prompt is a bare line between rules with status and commands lines at ${width} columns`, async () => {
     await using state = await tmpdir()
     await using setup = await setupApp(width, state.path)
     await setup.ready
-    const frame = await setup.waitForFrame((f) => f.includes("opus-4 · Demo │") && f.includes("◆ auto"), { maxPasses: 400 })
+    const frame = await setup.waitForFrame(
+      (f) => f.includes("opus-4 · Demo │ ctx") && f.includes("ctrl+p commands"),
+      { maxPasses: 400 },
+    )
     if (process.env.PROMPT_FRAMES) console.log(`--- ${width} idle ---\n${lastLines(frame, 6)}`)
     expect(frame).not.toContain("Build")
-    const line = frame.split("\n").find((item) => item.includes("◆ auto"))!
+    const line = frame.split("\n").find((item) => item.includes("opus-4 · Demo │ ctx"))!
     expect(line).toMatch(/opus-4 · Demo │ ctx (▰{3}▱{7} )?31% 31k\/100k │ .*packages\/tui main/)
-    expect(line.trimEnd().endsWith("◆ auto")).toBe(true)
+    expect(line.trimEnd().endsWith("packages/tui main")).toBe(true)
     const lines = frame.split("\n")
     const idx = lines.indexOf(line)
     expect(lines[idx - 1]).toMatch(/^\s*─{20,}\s*$/)
     expect(lines[idx - 2]).toMatch(/^\s*◆ /)
     expect(lines[idx - 3]).toMatch(/^\s*─{20,}\s*$/)
+    // The commands line sits under the status bar and drops hints that do not fit.
+    const hints = lines[idx + 1]!
+    expect(hints).toContain("ctrl+p commands")
+    expect(hints).toContain("/mcps mcp servers")
+    expect(hints).toContain("ctrl+x m models")
+    expect(hints.includes("f1 help")).toBe(width >= 120)
+    expect(hints.trimEnd().length).toBeLessThanOrEqual(width)
     expect(frame).not.toContain("┃")
     expect(frame).not.toContain("▀")
     expect(line.length).toBeLessThanOrEqual(width)
@@ -112,7 +122,7 @@ test("prompt highlights a known slash command and flags an unknown one", async (
   await using state = await tmpdir()
   await using setup = await setupApp(100, state.path)
   await setup.ready
-  await setup.waitForFrame((f) => f.includes("◆ auto"), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
 
   await setup.mockInput.typeText("/")
   const popup = await setup.waitForFrame((f) => f.includes("/agents") && f.includes("harness"), { maxPasses: 200 })

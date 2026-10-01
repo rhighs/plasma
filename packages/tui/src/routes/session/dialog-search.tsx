@@ -1,10 +1,12 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
 import { useClient } from "../../context/client"
 import { useData } from "../../context/data"
 import { useTheme } from "../../context/theme"
 import { DialogSelect, type DialogSelectOption, type DialogSelectRef } from "../../ui/dialog-select"
 import { useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
+import { sheetGutter } from "../../ui/layout"
 import { Locale } from "../../util/locale"
 import { searchKey, searchSnippet, type SearchHit, type SearchIndex } from "./search"
 
@@ -26,6 +28,8 @@ export function DialogSearch(props: {
   const dialog = useDialog()
   const toast = useToast()
   const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const [query, setQuery] = createSignal("")
   const [hits, setHits] = createSignal<SearchHit[]>([])
   const [indexing, setIndexing] = createSignal(false)
@@ -130,12 +134,12 @@ export function DialogSearch(props: {
         if (hit) props.onMove(hit)
       }}
       emptyView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={theme.text.muted}>Type to search this session</text>
         </box>
       }
       noMatchView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={theme.text.muted}>{indexing() ? "Searching older messages…" : "No matches"}</text>
         </box>
       }

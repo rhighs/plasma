@@ -80,7 +80,7 @@ async function renderSelect(
 
   const app = await testRender(() => <Harness />, { width: 80, height: 20, kittyKeyboard: true })
   app.renderer.start()
-   await app.waitForFrame((frame) => frame.includes("items"))
+  await app.waitForFrame((frame) => frame.includes("items"))
   await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
   return app
 }
@@ -90,7 +90,10 @@ async function mountSelect<T>(
   initial: DialogSelectOption<T>[],
   current?: T,
   focusCurrent?: boolean,
-  select?: Pick<DialogSelectProps<T>, "flat" | "ref" | "onFilter" | "renderFilter" | "onCancel" | "focusTarget">,
+  select?: Pick<
+    DialogSelectProps<T>,
+    "flat" | "ref" | "onFilter" | "renderFilter" | "onCancel" | "focusTarget" | "footerHints"
+  >,
 ) {
   const state = path.join(root, "state")
   await mkdir(state, { recursive: true })
@@ -99,7 +102,7 @@ async function mountSelect<T>(
     { ConfigProvider },
     { ThemeProvider },
     { Keymap },
-     { DialogProvider, DialogSheet, useDialog },
+    { DialogProvider, DialogSheet, useDialog },
     { DialogSelect },
     { ToastProvider },
   ] = await Promise.all([
@@ -146,10 +149,10 @@ async function mountSelect<T>(
           <Keymap.Provider>
             <ThemeProvider source={emptyThemeSource}>
               <ToastProvider>
-                 <DialogProvider>
-                   <Fixture />
-                   <DialogSheet />
-                 </DialogProvider>
+                <DialogProvider>
+                  <Fixture />
+                  <DialogSheet />
+                </DialogProvider>
               </ToastProvider>
             </ThemeProvider>
           </Keymap.Provider>
@@ -160,7 +163,7 @@ async function mountSelect<T>(
 
   const app = await testRender(() => <Harness />, { width: 80, height: 24, kittyKeyboard: true })
   app.renderer.start()
-   await app.waitForFrame((frame) => frame.includes("mutable options"))
+  await app.waitForFrame((frame) => frame.includes("mutable options"))
   if (select?.renderFilter !== false)
     await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
   return { app, moved, replaceOptions, replaceCurrent, selected }
@@ -253,10 +256,10 @@ test("ctrl+c clears a dialog filter before closing the dialog", async () => {
 
     select.app.mockInput.pressKey("c", { ctrl: true })
     await select.app.waitFor(() => select.app.renderer.currentFocusedEditor?.plainText === "")
-     expect(select.app.captureCharFrame()).toContain("mutable options")
+    expect(select.app.captureCharFrame()).toContain("mutable options")
 
     select.app.mockInput.pressKey("c", { ctrl: true })
-     await select.app.waitForFrame((frame) => !frame.includes("mutable options"))
+    await select.app.waitForFrame((frame) => !frame.includes("mutable options"))
   } finally {
     select.app.renderer.destroy()
   }
@@ -276,10 +279,10 @@ test("ctrl+c clears a dialog text selection before closing the dialog", async ()
 
     select.app.mockInput.pressKey("c", { ctrl: true })
     await select.app.waitFor(() => !select.app.renderer.getSelection())
-     expect(select.app.captureCharFrame()).toContain("mutable options")
+    expect(select.app.captureCharFrame()).toContain("mutable options")
 
     select.app.mockInput.pressKey("c", { ctrl: true })
-     await select.app.waitForFrame((frame) => !frame.includes("mutable options"))
+    await select.app.waitForFrame((frame) => !frame.includes("mutable options"))
   } finally {
     select.app.renderer.destroy()
   }
@@ -290,7 +293,7 @@ test("renders the complete truncated footer within the option row", async () => 
   const title = "Project"
   const footer = truncateFilePath(
     "/tmp/supercode/projects/a-very-long-project-directory/distinctive-tail.tsx",
-     dialogSelectContentWidth(80 - 2) - stringWidth(title),
+    dialogSelectContentWidth(80 - 2) - stringWidth(title),
   )
   const select = await mountSelect(tmp.path, [{ title, footer, value: "project" }])
 
@@ -359,6 +362,21 @@ test("separates the inline filter from the empty state with a hairline rule", as
     expect(lines.indexOf("No items available") - lines.findIndex((line) => line.includes("◆"))).toBe(2)
   } finally {
     app.renderer.destroy()
+  }
+})
+
+test("renders custom footer hints key first", async () => {
+  await using tmp = await tmpdir()
+  const select = await mountSelect(tmp.path, [{ title: "Alpha", value: "alpha" }], undefined, undefined, {
+    footerHints: [{ title: "change", label: "←/→" }],
+  })
+
+  try {
+    const frame = select.app.captureCharFrame()
+    expect(frame).toContain("←/→ change")
+    expect(frame).not.toContain("change ←/→")
+  } finally {
+    select.app.renderer.destroy()
   }
 })
 
@@ -591,7 +609,7 @@ test("shows no-match and still closes after a flat filter goes empty", async () 
     expect(select.app.captureCharFrame()).not.toContain("models.dev")
 
     select.app.mockInput.pressEscape()
-     await select.app.waitForFrame((frame) => !frame.includes("mutable options") && !frame.includes("No results found"))
+    await select.app.waitForFrame((frame) => !frame.includes("mutable options") && !frame.includes("No results found"))
   } finally {
     select.app.renderer.destroy()
   }

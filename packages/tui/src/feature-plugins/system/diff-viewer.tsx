@@ -3,32 +3,16 @@ import type { FileDiffInfo, LocationRef } from "@supercode/client"
 import type { Vcs } from "@supercode/schema/vcs"
 import { Plugin } from "@supercode/plugin/tui"
 import type { KeymapCommand, Route } from "@supercode/plugin/tui/context"
-import {
-  MouseButton,
-  TextAttributes,
-  type BoxRenderable,
-  type MouseEvent,
-  type ScrollBoxRenderable,
-} from "@opentui/core"
+import { MouseButton, type BoxRenderable, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import { filetype } from "../../util/filetype"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
-import {
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  For,
-  Match,
-  onCleanup,
-  Show,
-  Switch,
-} from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import { DiffViewerFileTree } from "./diff-viewer-file-tree"
 import { DiffFileMenu } from "./diff-viewer-file-menu"
 import { DiffViewerImage, isDiffImageFile } from "./diff-viewer-image"
 import { DialogSelect } from "../../ui/dialog-select"
-import { EmptyBorder } from "../../ui/border"
 import { FilePath } from "../../ui/file-path"
+import { sheetGutter } from "../../ui/layout"
 import { getScrollAcceleration } from "../../util/scroll"
 import { createDebouncedSignal } from "../../util/signal"
 import { type DiffSource, useConfig } from "../../config"
@@ -270,13 +254,14 @@ function DiffBaseDialog(props: {
   current?: string
   onSelect: (ref: string) => void
 }) {
+  const dimensions = useTerminalDimensions()
   const theme = props.context.theme.surface("dialog")
   const [search, setSearch] = createDebouncedSignal("", 150)
   const [branches] = createResource(search, (search) =>
     props.context.client.vcs.branch.list({ location: props.location, search, limit: 100 }),
   )
   const Empty = () => (
-    <box paddingLeft={4} paddingRight={4}>
+    <box paddingLeft={sheetGutter(dimensions().width)} paddingRight={sheetGutter(dimensions().width)}>
       <text fg={branches.error ? theme.text.feedback.error.base : theme.text.muted}>
         {branches.loading
           ? "Loading branches…"
@@ -848,13 +833,7 @@ export function DiffViewerContent(props: {
               openSwitchDiffDialog()
             }}
           >
-            <text
-              fg={theme.text.action.secondary.base}
-              attributes={TextAttributes.BOLD}
-              selectable={false}
-              flexShrink={0}
-              wrapMode="none"
-            >
+            <text fg={theme.text.action.secondary.base} selectable={false} flexShrink={0} wrapMode="none">
               {DIFF_SOURCES[mode()].label}
             </text>
             <Show when={props.sourceDetail}>
@@ -920,27 +899,7 @@ export function DiffViewerContent(props: {
               </Show>
 
               <box flexGrow={1} minWidth={0} minHeight={0} paddingLeft={2} paddingRight={2}>
-                <box
-                  id="diff-patch-top-edge"
-                  ref={(edge: BoxRenderable) => {
-                    // The fixed edge belongs to the visible card, not the tree selection.
-                    edge.onLifecyclePass = () => {
-                      if (!scroll) return
-                      const entry = visiblePatchFiles().findLast(
-                        (entry) => (patchNodeByFileIndex.get(entry.fileIndex)?.y ?? Infinity) <= scroll!.viewport.y,
-                      )
-                      edge.backgroundColor =
-                        entry && reviewedFileNames().has(entry.file.file)
-                          ? theme.background.raised.high
-                          : theme.diff.background.context
-                    }
-                    renderer.registerLifecyclePass(edge)
-                    onCleanup(() => renderer.unregisterLifecyclePass(edge))
-                  }}
-                  height={1}
-                  flexShrink={0}
-                  backgroundColor={theme.diff.background.context}
-                />
+                <box id="diff-patch-top-gutter" height={1} flexShrink={0} backgroundColor={theme.background.base} />
                 <scrollbox
                   id="diff-patches"
                   ref={(element: ScrollBoxRenderable) => (scroll = element)}
@@ -954,8 +913,6 @@ export function DiffViewerContent(props: {
                   <For each={visiblePatchFiles()}>
                     {(entry, index) => {
                       const reviewed = () => reviewedFileNames().has(entry.file.file)
-                      const background = () =>
-                        reviewed() ? theme.background.raised.high : theme.diff.background.context
                       const image = () => isDiffImageFile(entry.file.file)
                       const countsWidth = () =>
                         (image() ? 6 : String(entry.file.additions).length + String(entry.file.deletions).length + 5) +
@@ -967,12 +924,11 @@ export function DiffViewerContent(props: {
                               height={1}
                               flexShrink={0}
                               border={["top"]}
-                              borderColor={background()}
+                              borderColor={theme.border.base}
                               backgroundColor={theme.background.base}
-                              customBorderChars={{ ...EmptyBorder, horizontal: "▄" }}
                             />
                           </Show>
-                          <box backgroundColor={background()}>
+                          <box>
                             <box
                               id={`diff-file-header-${entry.fileIndex}`}
                               onMouseDown={(event) => openFileMenu(entry.fileIndex, event)}
@@ -996,7 +952,7 @@ export function DiffViewerContent(props: {
                               flexShrink={0}
                               height={FILE_HEADER_HEIGHT}
                               zIndex={1}
-                              backgroundColor={background()}
+                              backgroundColor={theme.background.base}
                               paddingLeft={1}
                               paddingRight={1}
                               paddingBottom={1}
@@ -1021,19 +977,6 @@ export function DiffViewerContent(props: {
                                 <text flexShrink={0} fg={reviewed() ? theme.text.muted : theme.diff.text.removed}>
                                   -{entry.file.deletions}
                                 </text>
-                              </Show>
-                              <Show when={reviewed()}>
-                                <box
-                                  position="absolute"
-                                  left={0}
-                                  bottom={0}
-                                  width="100%"
-                                  height={1}
-                                  border={["bottom"]}
-                                  borderColor={background()}
-                                  backgroundColor={theme.background.base}
-                                  customBorderChars={{ ...EmptyBorder, horizontal: "▀" }}
-                                />
                               </Show>
                             </box>
                             <Show when={!reviewed()}>
@@ -1062,31 +1005,32 @@ export function DiffViewerContent(props: {
                                 </Match>
                                 <Match when={!(mode() === "committed" && image()) && entry.file.patch}>
                                   {(patch) => (
-                                    <PatchDiff
-                                      ref={(component) => {
-                                        patchDiffByFileIndex.set(entry.fileIndex, component)
-                                        onCleanup(() => patchDiffByFileIndex.delete(entry.fileIndex))
-                                      }}
-                                      diff={patch()}
-                                      scroll={() => scroll}
-                                      hunkFg={theme.diff.text.hunkHeader}
-                                      view={entry.file.status === "modified" ? view() : "unified"}
-                                      filetype={filetype(entry.file.file)}
-                                      syntaxStyle={currentSyntax()}
-                                      showLineNumbers={true}
-                                      width="100%"
-                                      wrapMode="char"
-                                      fg={theme.text.base}
-                                      addedBg={theme.diff.background.added}
-                                      removedBg={theme.diff.background.removed}
-                                      contextBg={theme.diff.background.context}
-                                      addedSignColor={theme.diff.highlight.added}
-                                      removedSignColor={theme.diff.highlight.removed}
-                                      lineNumberFg={theme.diff.lineNumber.text}
-                                      lineNumberBg={theme.diff.background.context}
-                                      addedLineNumberBg={theme.diff.lineNumber.background.added}
-                                      removedLineNumberBg={theme.diff.lineNumber.background.removed}
-                                    />
+                                    <box width="100%" backgroundColor={theme.diff.background.context}>
+                                      <PatchDiff
+                                        ref={(component) => {
+                                          patchDiffByFileIndex.set(entry.fileIndex, component)
+                                          }}
+                                        diff={patch()}
+                                        scroll={() => scroll}
+                                        hunkFg={theme.diff.text.hunkHeader}
+                                        view={entry.file.status === "modified" ? view() : "unified"}
+                                        filetype={filetype(entry.file.file)}
+                                        syntaxStyle={currentSyntax()}
+                                        showLineNumbers={true}
+                                        width="100%"
+                                        wrapMode="char"
+                                        fg={theme.text.base}
+                                        addedBg={theme.diff.background.added}
+                                        removedBg={theme.diff.background.removed}
+                                        contextBg={theme.diff.background.context}
+                                        addedSignColor={theme.diff.highlight.added}
+                                        removedSignColor={theme.diff.highlight.removed}
+                                        lineNumberFg={theme.diff.lineNumber.text}
+                                        lineNumberBg={theme.diff.background.context}
+                                        addedLineNumberBg={theme.diff.lineNumber.background.added}
+                                        removedLineNumberBg={theme.diff.lineNumber.background.removed}
+                                      />
+                                    </box>
                                   )}
                                 </Match>
                               </Switch>
@@ -1168,11 +1112,15 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean 
   ]
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1} backgroundColor={props.context.theme.background.base}>
+    <box
+      paddingLeft={2}
+      paddingRight={2}
+      paddingBottom={1}
+      gap={1}
+      backgroundColor={props.context.theme.background.base}
+    >
       <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          Diff shortcuts
-        </text>
+        <text fg={theme.text.base}>Diff shortcuts</text>
         <text fg={theme.text.muted} selectable={false} onMouseUp={() => props.context.ui.dialog.clear()}>
           esc close
         </text>
@@ -1194,9 +1142,7 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean 
           <For each={groups}>
             {(group) => (
               <box flexShrink={0}>
-                <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                  {group.title}
-                </text>
+                <text fg={theme.text.base}>{group.title}</text>
                 <For each={group.rows}>
                   {(row) => (
                     <box flexDirection="row" gap={2}>

@@ -1,4 +1,3 @@
-import { TextAttributes } from "@opentui/core"
 import { createSignal, For, onCleanup } from "solid-js"
 import { Keymap } from "../../context/keymap"
 import { useTheme, useThemes } from "../../context/theme"
@@ -90,9 +89,7 @@ export function ThemeScreen(props: ScreenProps) {
 
   return (
     <box flexGrow={1} minHeight={0}>
-      <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-        {props.setting.label}
-      </text>
+      <text fg={theme.text.muted}>{props.setting.label.toLowerCase()}</text>
       <scrollbox flexGrow={1} minHeight={0} scrollbarOptions={{ visible: false }}>
         <For each={list}>
           {(name, i) => (

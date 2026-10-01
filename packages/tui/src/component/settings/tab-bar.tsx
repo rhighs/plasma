@@ -1,4 +1,3 @@
-import { RGBA, TextAttributes } from "@opentui/core"
 import { For } from "solid-js"
 import { useTheme } from "../../context/theme"
 import type { Tab } from "./registry"
@@ -15,11 +14,9 @@ export function TabBar(props: { tabs: readonly Tab[]; current: number; onSelect:
               flexShrink={0}
               wrapMode="none"
               fg={active() ? theme.text.action.primary.focused : theme.text.muted}
-              bg={active() ? theme.background.action.primary.focused : RGBA.fromInts(0, 0, 0, 0)}
-              attributes={active() ? TextAttributes.BOLD : undefined}
               onMouseUp={() => props.onSelect(idx())}
             >
-              {active() ? `[${tab.title}]` : ` ${tab.title} `}
+              {` ${tab.title.toLowerCase()} `}
             </text>
           )
         }}

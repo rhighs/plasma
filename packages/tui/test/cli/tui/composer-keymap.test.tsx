@@ -25,11 +25,7 @@ const sessions = {
 
 const shells = [shell("sh-a", "bun test"), shell("sh-b", "bun dev"), shell("sh-c", "python3 - <<'PY'\nimport json")]
 
-async function renderComposer(
-  defaultTab: "shell",
-  keybinds: Partial<TuiKeybind.Keybinds>,
-  focusedTextarea = false,
-) {
+async function renderComposer(defaultTab: "shell", keybinds: Partial<TuiKeybind.Keybinds>, focusedTextarea = false) {
   const events = createEventStream()
   const interrupted: string[] = []
   const removed: string[] = []
@@ -171,6 +167,10 @@ test("shell list shows one line per command", async () => {
   const composer = await renderComposer("shell", {})
   try {
     const frame = composer.app.captureCharFrame()
+    expect(frame.split("\n")[0]).toBe("─".repeat(100))
+    expect(frame).toContain("shell")
+    expect(frame).toContain("esc close")
+    expect(frame).toContain("enter output · ctrl+d kill")
     expect(frame).toContain("python3 - <<'PY'")
     expect(frame).not.toContain("import json")
   } finally {
@@ -210,7 +210,7 @@ test("shell output respects a configured binding with a focused textarea", async
     composer.app.mockInput.pressKey("o", { ctrl: true })
     await wait(() => composer.viewed.length > 0)
     await composer.app.renderOnce()
-    expect(composer.app.captureCharFrame()).toContain("Shell output")
+    expect(composer.app.captureCharFrame()).toContain("shell output")
     expect(composer.viewed).toEqual(["sh-a"])
   } finally {
     composer.app.renderer.destroy()

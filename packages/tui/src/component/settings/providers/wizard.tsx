@@ -1,4 +1,4 @@
-import { InputRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable } from "@opentui/core"
 import type { ConfigUpdateInput } from "@supercode/client"
 import { For, Match, Show, Switch, onMount } from "solid-js"
 import { createStore, produce } from "solid-js/store"
@@ -16,12 +16,12 @@ type Probe = { state: "idle" | "running" | "ok" | "failed"; error?: string; ms?:
 
 const STEPS: readonly Step[] = ["schema", "url", "key", "test", "models", "name"]
 const TITLES: Record<Step, string> = {
-  schema: "API schema",
-  url: "Base URL",
-  key: "API key",
-  test: "Connection test",
-  models: "Models",
-  name: "Name",
+  schema: "api schema",
+  url: "base url",
+  key: "api key",
+  test: "connection test",
+  models: "models",
+  name: "name",
 }
 
 export type Saved = { id: string; failed: boolean; keyErr?: string }
@@ -41,7 +41,10 @@ export function Wizard(props: {
   const host = initial && origin(initial.url)
   const [w, setW] = createStore({
     step: "schema" as Step,
-    sel: Math.max(0, SCHEMAS.findIndex((s) => s.pkg === initial?.pkg)),
+    sel: Math.max(
+      0,
+      SCHEMAS.findIndex((s) => s.pkg === initial?.pkg),
+    ),
     text: "",
     err: undefined as string | undefined,
     probe: { state: "idle" } as Probe,
@@ -115,7 +118,8 @@ export function Wizard(props: {
     }
     if (w.step !== "models") return
     const n = w.draft.models.length
-    if (w.sel < n) return setW({ field: { kind: "context", idx: w.sel, auto: false }, text: str(w.draft.models[w.sel].context) })
+    if (w.sel < n)
+      return setW({ field: { kind: "context", idx: w.sel, auto: false }, text: str(w.draft.models[w.sel].context) })
     if (w.sel === n) return setW({ field: { kind: "id", idx: -1, auto: false }, text: "" })
     proceed()
   }
@@ -325,9 +329,9 @@ export function Wizard(props: {
   const prompt = () => {
     const f = w.field
     if (!f) return TITLES[w.step]
-    if (f.kind === "id") return "Model id"
+    if (f.kind === "id") return "model id"
     const id = w.draft.models[f.idx]?.id
-    return f.kind === "context" ? `Context limit for ${id}` : `Output limit for ${id} (optional)`
+    return f.kind === "context" ? `context limit for ${id}` : `output limit for ${id} (optional)`
   }
 
   const input = () => {
@@ -338,16 +342,14 @@ export function Wizard(props: {
 
   return (
     <box flexGrow={1} minHeight={0} flexDirection="column">
-      <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-        {props.id ? `Edit ${props.id}` : "Add custom provider"}
-      </text>
-      <text fg={theme.text.muted}>{`Step ${STEPS.indexOf(w.step) + 1}/${STEPS.length} · ${TITLES[w.step]}`}</text>
+      <text fg={theme.text.muted}>{props.id ? `edit ${props.id}` : "add custom provider"}</text>
+      <text fg={theme.text.muted}>{`step ${STEPS.indexOf(w.step) + 1}/${STEPS.length} · ${TITLES[w.step]}`}</text>
       <box flexShrink={0} paddingTop={1} flexDirection="column">
         <Switch>
           <Match when={input()}>
             {(key) => (
               <box flexDirection="column">
-                <text fg={theme.text.base}>{prompt()}</text>
+                <text fg={theme.text.muted}>{prompt()}</text>
                 <Show when={key()} keyed>
                   <box flexDirection="row">
                     <text fg={theme.text.muted}>{"› "}</text>

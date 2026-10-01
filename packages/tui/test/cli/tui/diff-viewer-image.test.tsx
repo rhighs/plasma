@@ -65,7 +65,7 @@ test("clicking a thumbnail opens the shared image modal and escape returns to th
     await app.waitForFrame((frame) => frame.includes("Click to enlarge"))
     const thumbnail = findImage(app.renderer.root)!
     await app.mockMouse.click(thumbnail.x + Math.floor(thumbnail.width / 2), thumbnail.y + 1)
-    await app.waitForFrame((frame) => frame.includes("Image 1 of 1"))
+    await app.waitForFrame((frame) => frame.includes("image preview") && frame.includes("1/1"))
     const modal = app.renderer.root.findDescendantById("prompt-image-viewer-image")
     expect(modal).toBeInstanceOf(ImageRenderable)
     if (!(modal instanceof ImageRenderable)) throw new Error("Missing image modal")
@@ -75,7 +75,7 @@ test("clicking a thumbnail opens the shared image modal and escape returns to th
     expect(app.captureCharFrame()).toContain("landscape.png")
 
     app.mockInput.pressEscape()
-    await app.waitForFrame((frame) => !frame.includes("Image 1 of 1"))
+    await app.waitForFrame((frame) => !frame.includes("image preview"))
     expect(findImage(app.renderer.root)).toBe(thumbnail)
     expect(app.captureCharFrame()).toContain("Click to enlarge")
   } finally {
@@ -155,10 +155,10 @@ function renderImage(
           <Keymap.Provider>
             <ThemeProvider source={emptyThemeSource}>
               <ToastProvider>
-                 <DialogProvider>
-                   {component()}
-                   <DialogSheet />
-                 </DialogProvider>
+                <DialogProvider>
+                  {component()}
+                  <DialogSheet />
+                </DialogProvider>
               </ToastProvider>
             </ThemeProvider>
           </Keymap.Provider>

@@ -1,11 +1,9 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
-import { useTheme } from "../context/theme"
-import { Spinner } from "./spinner"
+import { SystemStatus } from "./system-status"
 
 export function StartupLoading(props: { ready: () => boolean }) {
-  const theme = useTheme()
   const [show, setShow] = createSignal(false)
-  const text = createMemo(() => (props.ready() ? "Finishing startup…" : "Loading plugins…"))
+  const text = createMemo(() => (props.ready() ? "finishing startup" : "loading plugins"))
   let wait: NodeJS.Timeout | undefined
   let hold: NodeJS.Timeout | undefined
   let stamp = 0
@@ -53,11 +51,7 @@ export function StartupLoading(props: { ready: () => boolean }) {
 
   return (
     <Show when={show()}>
-      <box position="absolute" zIndex={5000} left={0} right={0} bottom={1} justifyContent="center" alignItems="center">
-        <box backgroundColor={theme.background.raised.base} paddingLeft={1} paddingRight={1}>
-          <Spinner color={theme.text.muted}>{text()}</Spinner>
-        </box>
-      </box>
+      <SystemStatus label={text()} slot={1} />
     </Show>
   )
 }

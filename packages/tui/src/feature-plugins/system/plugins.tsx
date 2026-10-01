@@ -194,7 +194,7 @@ export function PluginsDialog(props: {
                 },
               },
             ]}
-            footerHints={[{ title: "ctrl+a", label: `${showInternal() ? "hide" : "show"} internal` }]}
+            footerHints={[{ title: `${showInternal() ? "hide" : "show"} internal`, label: "ctrl+a" }]}
             onMove={(option) => setFocused(option.value)}
             onSelect={(option) => {
               const entry = entries().find((entry) => entry.key === option.value)

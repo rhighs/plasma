@@ -1,16 +1,13 @@
 {
   "$schema": "https://opencode.ai/theme.json",
   "base": {
-    "categorical": [
-      "blue",
-      "purple",
-      "green",
-      "orange",
-      "red"
-    ],
+    "categorical": ["blue", "purple", "green", "orange", "red"],
     "text": {
       "base": "$hue.neutral.200",
       "muted": "$hue.neutral.400",
+      "identity": "$hue.accent.200",
+      "activity": "$hue.interactive.200",
+      "attention": "$hue.accent.200",
       "action": {
         "primary": {
           "base": "$text.base",
@@ -240,13 +237,7 @@
       "interactive": "$hue.blue",
       "neutral": "$hue.gray"
     },
-    "categorical": [
-      "purple",
-      "orange",
-      "green",
-      "blue",
-      "red"
-    ],
+    "categorical": ["purple", "orange", "green", "blue", "red"],
     "text": {
       "action": {
         "primary": {

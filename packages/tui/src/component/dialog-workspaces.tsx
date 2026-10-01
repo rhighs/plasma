@@ -19,6 +19,7 @@ import { DialogWorkspaceFileChanges } from "./dialog-workspace-file-changes"
 import type { WorktreeListOutput } from "@supercode/client"
 import { useRoute } from "../context/route"
 import { DialogWorktreeName } from "./dialog-worktree-name"
+import { sheetGutter } from "../ui/layout"
 
 export type WorkspaceSelection =
   | { type: "directory"; directory: string; subdirectory: boolean }
@@ -40,6 +41,7 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
   const dialog = useDialog()
   const client = useClient()
   const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const theme = useTheme().surface("dialog")
   const sessionData = useData()
   const route = useRoute()
@@ -162,7 +164,7 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
       if (b.location === b.root.directory) return 1
       return a.location.localeCompare(b.location)
     })
-     const titleWidth = Math.max(1, dialogSelectContentWidth(dimensions().width - 2))
+    const titleWidth = Math.max(1, dialogSelectContentWidth(dimensions().width - 2))
 
     return list.map((item) => {
       const title = abbreviateHome(item.location, paths.home)
@@ -340,7 +342,7 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
         options={options()}
         emptyView={
           showError() ? (
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.feedback.error.base} attributes={TextAttributes.BOLD}>
                 Could not load worktrees
               </text>
@@ -348,17 +350,17 @@ export function DialogWorkspaces(props: DialogWorkspacesProps) {
               <text fg={theme.text.muted}>Close and reopen Worktrees to try again.</text>
             </box>
           ) : directories.loading || loadedProject.loading ? (
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.muted}>Loading worktrees…</text>
             </box>
           ) : (
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.muted}>No worktrees available</text>
             </box>
           )
         }
         noMatchView={
-          <box paddingLeft={4} paddingRight={4}>
+          <box paddingLeft={gutter()} paddingRight={gutter()}>
             <text fg={theme.text.muted}>No worktrees found</text>
           </box>
         }

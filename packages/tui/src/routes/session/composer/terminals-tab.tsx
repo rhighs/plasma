@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
-import { TextAttributes } from "@opentui/core"
 import { Keymap } from "../../../context/keymap"
 import { useSessionTerminals } from "../../../context/session-terminals"
 import { useTheme } from "../../../context/theme"
@@ -82,7 +81,7 @@ export function TerminalsTab(props: { sessionID: string; visibleTerminalID?: str
                     ? theme.background.action.primary.focused
                     : current()
                       ? theme.background.action.primary.selected
-                      : theme.background.action.primary.base
+                      : undefined
                 }
                 onMouseMove={() => setSelected(index())}
                 onMouseUp={() => {
@@ -98,7 +97,6 @@ export function TerminalsTab(props: { sessionID: string; visibleTerminalID?: str
                         ? theme.text.action.primary.selected
                         : theme.text.action.primary.base
                   }
-                  attributes={active() ? TextAttributes.BOLD : undefined}
                   wrapMode="none"
                   truncate
                 >

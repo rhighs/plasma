@@ -73,9 +73,9 @@ test("validates and resolves categorical hues in configured order", () => {
   expect(theme.categorical[2]).toBe(theme.hue.interactive)
   expect(theme.surface("dialog").categorical).toBe(theme.categorical)
   expect(() => resolveSource(complete("light", { categorical: [] }), "light")).toThrow("Invalid theme")
-  expect(() =>
-    resolveSource(complete("light", { categorical: ["magenta"] as never }), "light"),
-  ).toThrow("Invalid theme")
+  expect(() => resolveSource(complete("light", { categorical: ["magenta"] as never }), "light")).toThrow(
+    "Invalid theme",
+  )
 })
 
 test("resolves arbitrary hue names across aliases, categorical colors, and token references", () => {
@@ -120,9 +120,7 @@ test("generates syntax with one categorical hue", () => {
 
 test("rejects incomplete themes instead of merging defaults", () => {
   expect(() => resolveSource({ light: { hue: light.hue } }, "light")).toThrow("Invalid theme")
-  expect(() => resolveSource({ light: { ...light, categorical: undefined } }, "light")).toThrow(
-    "Invalid theme",
-  )
+  expect(() => resolveSource({ light: { ...light, categorical: undefined } }, "light")).toThrow("Invalid theme")
 })
 
 test("resolves independent definitions and hue aliases", () => {
@@ -147,6 +145,9 @@ test("resolves independent definitions and hue aliases", () => {
   expect(lightTheme.decrease(lightHues.red[200])).toBe(lightHues.red[100])
   expect(darkTheme.decrease(darkHues.red[200])).toBe(darkHues.red[100])
   expect(lightTheme.text.base).toBeInstanceOf(RGBA)
+  expect(lightTheme.text.identity).toBe(lightTheme.hue.accent[200])
+  expect(lightTheme.text.activity).toBe(lightTheme.hue.interactive[200])
+  expect(lightTheme.text.attention).toBe(lightTheme.hue.accent[200])
   expect(darkTheme.background.base).toBeInstanceOf(RGBA)
   expect(lightTheme.background.raised.base).toBe(lightTheme.hue.neutral[700])
   expect(lightTheme.background.raised.high).toBe(lightTheme.hue.neutral[600])
@@ -161,21 +162,54 @@ test("resolves independent definitions and hue aliases", () => {
   expect(dialog.background.action.primary.base.equals(lightTheme.background.action.primary.base)).toBeTrue()
   expect(dialog.background.action.primary.focused.equals(lightTheme.background.action.primary.focused)).toBeTrue()
   expect(dialog.text.action.primary.base.equals(lightTheme.text.action.primary.base)).toBeTrue()
+  expect(dialog.text.identity).toBe(lightTheme.text.identity)
+  expect(dialog.text.activity).toBe(lightTheme.text.activity)
+  expect(dialog.text.attention).toBe(lightTheme.text.attention)
   expect(dialog.surface("dialog")).toBe(dialog)
   expect(darkTheme.surface("dialog").background.base).toBe(darkTheme.background.raised.base)
 })
 
+test("falls back semantic identity, activity, and attention roles for existing custom themes", () => {
+  ;[light, dark].forEach((definition) => {
+    const text = Object.fromEntries(
+      Object.entries(definition.text).filter(([key]) => !["identity", "activity", "attention"].includes(key)),
+    ) as ThemeDefinition["text"]
+    const theme = resolveTheme({ ...definition, text })
+
+    expect(theme.text.identity).toBe(theme.hue.accent[200])
+    expect(theme.text.activity).toBe(theme.hue.interactive[200])
+    expect(theme.text.attention).toBe(theme.text.identity)
+    expect(theme.surface("dialog").text.identity).toBe(theme.text.identity)
+  })
+})
+
+test("dialog text overrides inherit base semantic roles unless explicitly replaced", () => {
+  const inherited = resolveTheme(
+    override(light, {
+      text: { identity: "#123456", activity: "#234567", attention: "#345678" },
+      "@dialog": { text: { base: "#456789" } },
+    }),
+  ).surface("dialog")
+  const replaced = resolveTheme(
+    override(light, {
+      "@dialog": { text: { identity: "#456789", activity: "#56789a", attention: "#6789ab" } },
+    }),
+  ).surface("dialog")
+
+  expect(inherited.text.identity.toInts()).toEqual([18, 52, 86, 255])
+  expect(inherited.text.activity.toInts()).toEqual([35, 69, 103, 255])
+  expect(inherited.text.attention.toInts()).toEqual([52, 86, 120, 255])
+  expect(replaced.text.identity.toInts()).toEqual([69, 103, 137, 255])
+  expect(replaced.text.activity.toInts()).toEqual([86, 120, 154, 255])
+  expect(replaced.text.attention.toInts()).toEqual([103, 137, 171, 255])
+})
+
 test("resolves base hue aliases and rejects circular hue aliases", () => {
-  const aliased = resolveTheme(
-    {
-      ...light,
-      hue: { ...light.hue, blue: "$hue.red", purple: "$hue.blue" },
-    },
-  )
-  const overridden = resolveSource(
-    complete("light", { hue: { ...light.hue, blue: "$hue.red" } }),
-    "light",
-  )
+  const aliased = resolveTheme({
+    ...light,
+    hue: { ...light.hue, blue: "$hue.red", purple: "$hue.blue" },
+  })
+  const overridden = resolveSource(complete("light", { hue: { ...light.hue, blue: "$hue.red" } }), "light")
   const aliasedHues = allHues(aliased)
   const overriddenHues = allHues(overridden)
 
@@ -189,27 +223,23 @@ test("resolves base hue aliases and rejects circular hue aliases", () => {
   expect(aliased.source(aliasedHues.blue[500])).toEqual({ hue: "blue", step: 500 })
   expect(aliased.source(aliasedHues.purple[500])).toEqual({ hue: "purple", step: 500 })
   expect(() =>
-    resolveTheme(
-      {
-        ...light,
-        hue: { ...light.hue, red: "$hue.blue", blue: "$hue.red" },
-      },
-    ),
+    resolveTheme({
+      ...light,
+      hue: { ...light.hue, red: "$hue.blue", blue: "$hue.red" },
+    }),
   ).toThrow("Circular hue reference: red -> blue -> red")
 })
 
 test("steps by hue source when adjacent colors have equal values", () => {
   if (typeof light.hue.gray !== "object") throw new Error("Expected a concrete gray scale")
-  const theme = resolveTheme(
-    {
-      ...light,
-      hue: {
-        ...light.hue,
-        gray: { ...light.hue.gray, 200: "#eee8d5", 300: "#eee8d5", 400: "#d3d7c6" },
-        neutral: "$hue.gray",
-      },
+  const theme = resolveTheme({
+    ...light,
+    hue: {
+      ...light.hue,
+      gray: { ...light.hue.gray, 200: "#eee8d5", 300: "#eee8d5", 400: "#d3d7c6" },
+      neutral: "$hue.gray",
     },
-  )
+  })
 
   expect(theme.hue.neutral[200]).not.toBe(theme.hue.neutral[300])
   expect(theme.hue.neutral[200].equals(theme.hue.neutral[300])).toBeTrue()
@@ -289,19 +319,17 @@ test("resolves dialog surfaces from direct colors", () => {
 })
 
 test("resolves transparent colors", () => {
-  const theme = resolveSource(complete("light", {
-    background: { ...light.background, formfield: { base: "transparent" } },
-  }))
+  const theme = resolveSource(
+    complete("light", {
+      background: { ...light.background, formfield: { base: "transparent" } },
+    }),
+  )
   expect(theme.background.formfield.base.toInts()).toEqual([0, 0, 0, 0])
 })
 
 test("reports theme decoding failures as native errors", () => {
   expect(() =>
-    resolveSource(
-      complete("light", { text: { ...light.text, base: "opaque" } }) as never,
-      "light",
-      "custom",
-    ),
+    resolveSource(complete("light", { text: { ...light.text, base: "opaque" } }) as never, "light", "custom"),
   ).toThrow('Invalid theme: custom "opaque" is an invalid value')
 })
 
@@ -341,20 +369,16 @@ test("rejects missing and circular references", () => {
 
 test("validates complete hues, resolved groups, and hue-only syntax", () => {
   expect(() =>
-    resolveTheme(
-      {
-        ...light,
-        hue: { ...light.hue, accent: "$hue.missing" },
-      } as unknown as ThemeDefinition,
-    ),
+    resolveTheme({
+      ...light,
+      hue: { ...light.hue, accent: "$hue.missing" },
+    } as unknown as ThemeDefinition),
   ).toThrow("$hue.missing")
   expect(() =>
-    resolveTheme(
-      {
-        ...light,
-        syntax: { ...light.syntax, keyword: "$text.base" },
-      } as unknown as ThemeDefinition,
-    ),
+    resolveTheme({
+      ...light,
+      syntax: { ...light.syntax, keyword: "$text.base" },
+    } as unknown as ThemeDefinition),
   ).toThrow("$text.base")
 })
 

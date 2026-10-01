@@ -481,7 +481,7 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
   const tasks = createMemo(() => visible(all()))
   const color = (status: TaskInfo["status"]) =>
     status === "running"
-      ? theme.hue.interactive[200]
+      ? theme.text.activity
       : status === "failed" || status === "timed_out"
         ? theme.text.feedback.error.base
         : status === "completed"
@@ -491,7 +491,7 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
     status === "failed"
       ? theme.text.feedback.error.base
       : status === "running" || status === "queued"
-        ? theme.hue.interactive[200]
+        ? theme.text.activity
         : theme.text.muted
 
   return (
@@ -500,8 +500,8 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
         <Show when={run()}>
           {(item) => (
             <box>
-              <text fg={theme.text.base} wrapMode="none" truncate>
-                <b>Workflow</b> {item().workflow}{" "}
+              <text fg={theme.text.muted} wrapMode="none" truncate>
+                workflow · <span style={{ fg: theme.text.base }}>{item().workflow}</span>{" "}
                 <span style={{ fg: runColor(item().status) }}>{item().status}</span>
                 <Show when={phase(steps())}>
                   <span style={{ fg: theme.text.muted }}> · {phase(steps())}</span>
@@ -517,8 +517,8 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
           )}
         </Show>
         <Show when={tasks().rows.length > 0}>
-          <text fg={theme.text.base}>
-            <b>Tasks</b>
+          <text fg={theme.text.muted}>
+            tasks
             <Show when={tasks().hidden > 0}>
               <span style={{ fg: theme.text.muted }}> (+{tasks().hidden} earlier, /tasks)</span>
             </Show>

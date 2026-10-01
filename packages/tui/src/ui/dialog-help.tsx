@@ -3,7 +3,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, For, onMount } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { DialogHints, useDialog } from "./dialog"
+import { DialogFrame, DialogHints, useDialog } from "./dialog"
 
 export type HelpSection = { title: string; rows: readonly (readonly [string, string])[] }
 
@@ -42,7 +42,10 @@ export function helpSections(key: (id: string) => string | undefined): HelpSecti
       title: "goals",
       rows: [
         ["/goal <condition>", "keep working until it holds; no argument opens the goal"],
-        ["/goal status · accept · pause · resume · done · clear", "check, add criteria, stop, resume, complete, remove"],
+        [
+          "/goal status · accept · pause · resume · done · clear",
+          "check, add criteria, stop, resume, complete, remove",
+        ],
       ],
     },
     {
@@ -110,9 +113,17 @@ export function DialogHelp() {
   }))
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
-      <text fg={theme.text.muted}>help</text>
-      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+    <DialogFrame
+      title="help"
+      footer={
+        <DialogHints
+          hints={[
+            ["↑↓", "scroll"],
+            ["esc", "close"],
+          ]}
+        />
+      }
+    >
       <text fg={theme.text.muted}>supercode acts on its own · you watch, steer and interrupt</text>
       <scrollbox
         ref={(val: ScrollBoxRenderable) => (scroll = val)}
@@ -123,9 +134,7 @@ export function DialogHelp() {
           <For each={sections()}>
             {(section) => (
               <box>
-                <text fg={theme.text.muted}>
-                  {section.title.toLowerCase()}
-                </text>
+                <text fg={theme.text.muted}>{section.title.toLowerCase()}</text>
                 <For each={section.rows}>
                   {([k, desc]) => (
                     <text wrapMode="none">
@@ -139,28 +148,33 @@ export function DialogHelp() {
           </For>
         </box>
       </scrollbox>
-      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
-      <DialogHints hints={[["↑↓", "scroll"], ["esc", "close"]]} />
-    </box>
+    </DialogFrame>
   )
 }
 
-export function DialogCommandHelp(props: { name: string; title: string; description?: string; shortcut?: string; arguments?: boolean; aliases?: readonly string[] }) {
+export function DialogCommandHelp(props: {
+  name: string
+  title: string
+  description?: string
+  shortcut?: string
+  arguments?: boolean
+  aliases?: readonly string[]
+}) {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
-  const dimensions = useTerminalDimensions()
-  Keymap.createLayer(() => ({ mode: "modal", commands: [{ bind: "return", title: "Close command help", group: "Dialog", run: () => dialog.clear() }] }))
+  Keymap.createLayer(() => ({
+    mode: "modal",
+    commands: [{ bind: "return", title: "Close command help", group: "Dialog", run: () => dialog.clear() }],
+  }))
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
-      <text fg={theme.text.muted}>{`help · /${props.name}`}</text>
-      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+    <DialogFrame title={`help · /${props.name}`} footer={<DialogHints hints={[["esc", "close"]]} />}>
       <text fg={theme.text.base}>{props.title}</text>
-      <text fg={theme.text.muted} wrapMode="word">{props.description ?? props.title}</text>
+      <text fg={theme.text.muted} wrapMode="word">
+        {props.description ?? props.title}
+      </text>
       <text fg={theme.text.muted}>{`/${props.name}${props.arguments ? " <arguments>" : ""}`}</text>
       <For each={props.aliases ?? []}>{(alias) => <text fg={theme.text.muted}>{`alias · /${alias}`}</text>}</For>
       {props.shortcut ? <text fg={theme.text.muted}>{`key · ${props.shortcut}`}</text> : null}
-      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
-      <DialogHints hints={[["esc", "close"]]} />
-    </box>
+    </DialogFrame>
   )
 }

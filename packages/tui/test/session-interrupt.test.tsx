@@ -29,10 +29,13 @@ async function renderSession(sessionID: string, running: string[], blocked?: "fo
   const state = await tmpdir()
   if (families) {
     await mkdir(path.join(state.path, "test", "tui"), { recursive: true })
-    await Bun.write(path.join(state.path, "test", "tui", "tabs.json"), JSON.stringify({
-      global: { tabs: [], unread: {} },
-      cwd: { [process.cwd()]: { tabs: [{ sessionID: parent.id }, { sessionID: other.id }], unread: {} } },
-    }))
+    await Bun.write(
+      path.join(state.path, "test", "tui", "tabs.json"),
+      JSON.stringify({
+        global: { tabs: [], unread: {} },
+        cwd: { [process.cwd()]: { tabs: [{ sessionID: parent.id }, { sessionID: other.id }], unread: {} } },
+      }),
+    )
   }
   const interrupts: { sessionID: string; resume: string | null }[] = []
   const messages: string[] = []
@@ -42,7 +45,8 @@ async function renderSession(sessionID: string, running: string[], blocked?: "fo
     args: { sessionID },
     config: { animations: false, tabs: { mode: families ? "on" : "off" } },
     fetch: (url, request) => {
-      if (url.pathname === "/api/session") return json({ data: [parent, child, ...(families ? [other, otherChild] : [])], cursor: {} })
+      if (url.pathname === "/api/session")
+        return json({ data: [parent, child, ...(families ? [other, otherChild] : [])], cursor: {} })
       if (url.pathname === "/api/session/active")
         return json({ data: Object.fromEntries(running.map((id) => [id, { type: "running" }])) })
       const id = url.pathname.match(/^\/api\/session\/([^/]+)(\/.*)?$/)
@@ -56,7 +60,17 @@ async function renderSession(sessionID: string, running: string[], blocked?: "fo
       if (id[2] === "/inbox") return json({ data: [] })
       if (id[2] === "/form")
         return json({
-          data: blocked === "form" && found.id === sessionID ? [{ id: "frm_interrupt", sessionID: found.id, title: "Which color?", fields: [{ key: "color", type: "string", options: [{ value: "blue", label: "Blue" }] }] }] : [],
+          data:
+            blocked === "form" && found.id === sessionID
+              ? [
+                  {
+                    id: "frm_interrupt",
+                    sessionID: found.id,
+                    title: "Which color?",
+                    fields: [{ key: "color", type: "string", options: [{ value: "blue", label: "Blue" }] }],
+                  },
+                ]
+              : [],
         })
       if (id[2] === "/permission") return json({ data: [] })
       if (id[2] === "/interrupt" && request.method === "POST") {
@@ -88,8 +102,13 @@ async function renderSession(sessionID: string, running: string[], blocked?: "fo
 
 test.each([44, 120])("running child stays above the session prompt at %s columns", async (width) => {
   await using view = await renderSession(parent.id, [child.id], undefined, width)
-  const frame = await view.setup.waitForFrame((text) => text.includes("Agents") && text.includes("Child work") && text.includes("◆ auto"))
-  expect(frame.indexOf("Agents")).toBeLessThan(frame.indexOf("◆ auto"))
+  const frame = await view.setup.waitForFrame(
+    (text) => text.includes("Child work") && /^\s*─{20,}\s*\n\s*◆ /m.test(text),
+  )
+  const lines = frame.split("\n")
+  expect(lines.findIndex((line) => line.includes("Child work"))).toBeLessThan(
+    lines.findLastIndex((line) => /^\s*◆ /.test(line)),
+  )
   expect(frame).not.toContain("Subagents")
   if (process.env.SUPERCODE_AGENT_SCREENSHOTS) {
     await Bun.write(`${process.env.SUPERCODE_AGENT_SCREENSHOTS}/running-child-${width}.txt`, frame)
@@ -99,7 +118,7 @@ test.each([44, 120])("running child stays above the session prompt at %s columns
 test("explicit focus navigates the running child without consuming prompt letters or interrupting", async () => {
   await using view = await renderSession(parent.id, [child.id])
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("Agents") && frame.includes("Child work"))
+  await setup.waitForFrame((frame) => frame.includes("Child work"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
   await setup.waitForFrame((frame) => rosterLine(frame, "Child work").includes("▸"))
@@ -202,7 +221,9 @@ test("Ctrl+C interrupts a running session even while slash completion is visible
 test("Ctrl+C in a running subagent view interrupts that subagent; Escape still navigates back", async () => {
   await using view = await renderSession(child.id, [child.id])
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("Child session · esc parent · ctrl+c interrupt"), { maxPasses: 100 })
+  await setup.waitForFrame((frame) => frame.includes("Child session · esc parent · ctrl+c interrupt"), {
+    maxPasses: 100,
+  })
   await setup.waitFor(() => view.messages.includes(child.id), { maxPasses: 100 })
 
   setup.mockInput.pressKey("c", { ctrl: true })
@@ -248,7 +269,7 @@ test("Ctrl+C interrupts the current running session through a dialog; Escape onl
 test("Ctrl+C interrupts a running session while its form replaces the composer", async () => {
   await using view = await renderSession(parent.id, [parent.id], "form")
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("Which color?"))
+  await setup.waitForFrame((frame) => frame.includes("which color?"))
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitFor(() => view.interrupts.length === 1)
   expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "false" }])

@@ -1,4 +1,3 @@
-import { TextAttributes } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import type { VcsFileStatus } from "@supercode/client"
 import { createMemo, For } from "solid-js"
@@ -6,8 +5,9 @@ import { createStore } from "solid-js/store"
 import { FilePath } from "../ui/file-path"
 import { useTheme } from "../context/theme"
 import { useConfig } from "../config"
-import { useDialog, type DialogContext } from "../ui/dialog"
+import { DialogFrame, DialogHints, useDialog, type DialogContext } from "../ui/dialog"
 import { getScrollAcceleration } from "../util/scroll"
+import { sheetGutter } from "../ui/layout"
 
 const options = ["no", "yes"] as const
 
@@ -39,7 +39,12 @@ export function DialogWorkspaceFileChanges(props: {
   const [store, setStore] = createStore({ active: "yes" as WorkspaceFileChangesChoice })
   const height = createMemo(() => Math.min(props.files.length, 8))
   const fileNameWidth = createMemo(() =>
-    Math.max(2, Math.min(60, dimensions().width - 2) - 6 - Math.max(7, ...props.files.map(changeCountWidth))),
+    Math.max(
+      2,
+      Math.min(60, dimensions().width - sheetGutter(dimensions().width) * 2) -
+        6 -
+        Math.max(7, ...props.files.map(changeCountWidth)),
+    ),
   )
 
   function confirm() {
@@ -70,29 +75,26 @@ export function DialogWorkspaceFileChanges(props: {
   })
 
   return (
-    <box gap={1}>
-      <box flexDirection="row" justifyContent="space-between" paddingLeft={2} paddingRight={2}>
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          {props.title ?? "File Changes Found"}
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
-      <box paddingLeft={2} paddingRight={2}>
-        <text fg={theme.text.muted} wrapMode="word">
-          {props.message ?? "Do you want to move these changes with the session?"}
-        </text>
-      </box>
-      <scrollbox
-        height={height()}
-        backgroundColor={overlayTheme.background.raised.high}
-        scrollbarOptions={{ visible: false }}
-        scrollAcceleration={scrollAcceleration()}
-      >
+    <DialogFrame
+      title={props.title ?? "worktree changes"}
+      gap={1}
+      footer={
+        <DialogHints
+          hints={[
+            ["←→", "choose"],
+            ["enter", "select"],
+            ["esc", "close"],
+          ]}
+        />
+      }
+    >
+      <text fg={theme.text.muted} wrapMode="word">
+        {props.message ?? "move these changes with the session?"}
+      </text>
+      <scrollbox height={height()} scrollbarOptions={{ visible: false }} scrollAcceleration={scrollAcceleration()}>
         <For each={props.files}>
           {(item) => (
-            <box flexDirection="row" justifyContent="space-between" paddingLeft={2} paddingRight={2}>
+            <box flexDirection="row" justifyContent="space-between">
               <box flexDirection="row" minWidth={0} flexShrink={1}>
                 <box width={2} flexShrink={0}>
                   <text fg={overlayTheme.text.muted}>{statusLabel(item.status)}</text>
@@ -112,25 +114,28 @@ export function DialogWorkspaceFileChanges(props: {
           )}
         </For>
       </scrollbox>
-      <box flexDirection="row" justifyContent="flex-end" paddingLeft={2} paddingRight={2} paddingBottom={1}>
+      <box flexDirection="row" gap={1}>
         <For each={options}>
           {(item) => (
             <box
-              paddingLeft={2}
-              paddingRight={2}
+              paddingLeft={1}
+              paddingRight={1}
               backgroundColor={item === store.active ? theme.background.action.primary.focused : undefined}
+              onMouseMove={() => setStore("active", item)}
               onMouseUp={() => {
                 setStore("active", item)
                 props.onSelect(item)
                 dialog.clear()
               }}
             >
-              <text fg={item === store.active ? theme.text.action.primary.focused : theme.text.muted}>{item}</text>
+              <text fg={item === store.active ? theme.text.action.primary.focused : theme.text.muted}>
+                {item === "yes" ? "move changes" : "leave changes"}
+              </text>
             </box>
           )}
         </For>
       </box>
-    </box>
+    </DialogFrame>
   )
 }
 

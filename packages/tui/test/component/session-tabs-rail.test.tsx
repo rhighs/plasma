@@ -71,11 +71,11 @@ test("compact rail renders and controls session tabs", async () => {
         .slice(0, 11)
         .map((line) => line.slice(0, 5)),
     ).toEqual([
-      "▄▄▄▄▄",
+      "──── ",
       "  ⌕  ",
-      "▄▄▄▄▄",
+      "──── ",
       "  F  ",
-      "▀▀▀▀▀",
+      "     ",
       "  S  ",
       "     ",
       "  T  ",
@@ -87,7 +87,7 @@ test("compact rail renders and controls session tabs", async () => {
     expect(app.captureCharFrame()).not.toContain("First session")
     expect(
       app.captureSpans().lines[3].spans.find((span) => span.text.trim() === "F")!.attributes & TextAttributes.BOLD,
-    ).toBe(TextAttributes.BOLD)
+    ).toBe(0)
 
     setStatus({ ...EMPTY_SESSION_TAB_STATUS, busy: true })
     await app.waitForFrame((frame) => frame.split("\n")[5].slice(0, 5).trim() === SPINNER_FRAMES[0])

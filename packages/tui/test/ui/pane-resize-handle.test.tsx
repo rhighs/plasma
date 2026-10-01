@@ -64,7 +64,7 @@ for (const mode of ["dark", "light"] as const) {
       const line = handle.getChildren()[0] as BoxRenderable
       expect(handle).toMatchObject({ x: 19, y: 0, width: 2, height: 5, zIndex: 10 })
       expect(line).toMatchObject({ x: 19, y: 0, width: 1, height: 5 })
-      expect(line.backgroundColor.a).toBe(0)
+      expect(line.backgroundColor.toInts()).toEqual(theme.border.base.toInts())
       expect(handle.backgroundColor.a).toBe(0)
 
       setValue(24)
@@ -78,18 +78,18 @@ for (const mode of ["dark", "light"] as const) {
       await app.renderOnce()
       expect(resize.hovered()).toBe(true)
       expect(resize.resizing()).toBe(false)
-      expect(line.backgroundColor.toInts()).toEqual(theme.background.raised.high.toInts())
+      expect(line.backgroundColor.toInts()).toEqual(theme.background.action.secondary.hovered.toInts())
       expect(handle.backgroundColor.a).toBe(0)
       for (const row of app.captureSpans().lines) {
         const colors = row.spans.flatMap((span) => Array.from({ length: span.width }, () => span.bg.toInts()))
-        expect(colors[23]).toEqual(theme.background.raised.high.toInts())
+        expect(colors[23]).toEqual(theme.background.action.secondary.hovered.toInts())
         expect(colors[24]).not.toEqual(colors[23])
       }
 
       await app.mockMouse.moveTo(5, 2)
       await app.renderOnce()
       expect(resize.hovered()).toBe(false)
-      expect(line.backgroundColor.a).toBe(0)
+      expect(line.backgroundColor.toInts()).toEqual(theme.border.base.toInts())
 
       await app.mockMouse.pressDown(24, 2)
       expect(resize.resizing()).toBe(true)
@@ -107,14 +107,14 @@ for (const mode of ["dark", "light"] as const) {
       expect(handle.x).toBe(39)
       expect(resize.hovered()).toBe(false)
       expect(resize.resizing()).toBe(true)
-      expect(line.backgroundColor.toInts()).toEqual(theme.background.raised.high.toInts())
+      expect(line.backgroundColor.toInts()).toEqual(theme.background.action.secondary.focused.toInts())
       expect(commits).toEqual([])
 
       await app.mockMouse.release(55, 2)
       await app.renderOnce()
       expect(resize.resizing()).toBe(false)
       expect(resize.hovered()).toBe(false)
-      expect(line.backgroundColor.a).toBe(0)
+      expect(line.backgroundColor.toInts()).toEqual(theme.border.base.toInts())
       expect(value()).toBe(40)
       expect(commits).toEqual([40])
 
@@ -125,7 +125,7 @@ for (const mode of ["dark", "light"] as const) {
       expect(line.x).toBe(15)
       expect(resize.resizing()).toBe(false)
       expect(resize.hovered()).toBe(false)
-      expect(line.backgroundColor.a).toBe(0)
+      expect(line.backgroundColor.toInts()).toEqual(theme.border.base.toInts())
       expect(commits).toEqual([40, 16])
     } finally {
       app.renderer.destroy()

@@ -1,4 +1,4 @@
-import { InputRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable } from "@opentui/core"
 import { createSignal, For, onMount, Show } from "solid-js"
 import { useConfig } from "../../config"
 import { Keymap } from "../../context/keymap"
@@ -124,9 +124,7 @@ export function ListEditor(props: ScreenProps) {
 
   return (
     <box flexGrow={1} minHeight={0}>
-      <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-        {props.setting.label}
-      </text>
+      <text fg={theme.text.muted}>{props.setting.label.toLowerCase()}</text>
       <scrollbox flexGrow={1} minHeight={0} scrollbarOptions={{ visible: false }}>
         <For each={items()}>
           {(x, i) => (

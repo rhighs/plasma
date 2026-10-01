@@ -1,4 +1,4 @@
-import { InputRenderable, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { isConfigGlobalInvalidError, type ConfigUpdateInput, type JsonValue } from "@supercode/client"
 import { createMemo, createSignal, For, onMount, Show } from "solid-js"
 import { useConfig } from "../../config"
@@ -106,8 +106,8 @@ export function Menu(props: {
   return (
     <box flexGrow={1} minHeight={0}>
       <Show when={props.title}>
-        <text flexShrink={0} fg={theme.text.base} attributes={TextAttributes.BOLD}>
-          {props.title}
+        <text flexShrink={0} fg={theme.text.muted}>
+          {props.title?.toLowerCase()}
         </text>
       </Show>
       <scrollbox
@@ -120,9 +120,7 @@ export function Menu(props: {
           {(item, i) => (
             <box flexShrink={0}>
               <Show when={item.group && item.group !== items()[i() - 1]?.group}>
-                <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                  {item.group}
-                </text>
+                <text fg={theme.text.muted}>{item.group?.toLowerCase()}</text>
               </Show>
               <Row
                 label={item.label}

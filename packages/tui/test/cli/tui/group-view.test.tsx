@@ -145,6 +145,7 @@ test("retains nested expansion state and registers exact headers and parts", asy
     setExpanded(thinkingID, true)
     await app.waitForFrame((frame) => frame.includes("Reset thought body"))
     expect(app.captureCharFrame()).toContain("Reset thought body")
+    expect(app.captureCharFrame()).not.toContain("│")
   } finally {
     app.renderer.destroy()
   }

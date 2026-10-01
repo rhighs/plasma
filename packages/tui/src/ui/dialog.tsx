@@ -15,6 +15,7 @@ import { Keymap } from "../context/keymap"
 import { ThemeContextProvider, useTheme } from "../context/theme"
 import { InputRenderable, Renderable } from "@opentui/core"
 import { createStore } from "solid-js/store"
+import { sheetGutter } from "./layout"
 
 export type DialogSize = "medium" | "large" | "xlarge"
 
@@ -26,7 +27,7 @@ export function DialogHints(props: { hints: readonly (readonly [string, string])
         {([key, label], idx) => (
           <>
             {idx() > 0 ? " · " : ""}
-            {key} {label}
+            <span style={{ fg: theme.text.base }}>{key}</span> {label}
           </>
         )}
       </For>
@@ -34,16 +35,63 @@ export function DialogHints(props: { hints: readonly (readonly [string, string])
   )
 }
 
+export function DialogFrame(
+  props: ParentProps<{
+    title: string
+    meta?: JSX.Element
+    footer?: JSX.Element
+    gap?: number
+    id?: string
+  }>,
+) {
+  const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
+  const gutter = () => sheetGutter(dimensions().width)
+
+  return (
+    <box id={props.id} flexDirection="column" flexShrink={1} minHeight={0}>
+      <box
+        paddingLeft={gutter()}
+        paddingRight={gutter()}
+        flexDirection="row"
+        justifyContent="space-between"
+        flexShrink={0}
+      >
+        <text fg={theme.text.muted} wrapMode="none" truncate>
+          {props.title.toLowerCase()}
+        </text>
+        <Show when={props.meta}>{props.meta}</Show>
+      </box>
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+        {"─".repeat(dimensions().width)}
+      </text>
+      <box
+        paddingLeft={gutter()}
+        paddingRight={gutter()}
+        gap={props.gap ?? 0}
+        flexDirection="column"
+        flexShrink={1}
+        minHeight={0}
+      >
+        {props.children}
+      </box>
+      <Show when={props.footer !== undefined}>
+        <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+          {"─".repeat(dimensions().width)}
+        </text>
+        <box paddingLeft={gutter()} paddingRight={gutter()} paddingBottom={1} flexShrink={0}>
+          {props.footer}
+        </box>
+      </Show>
+    </box>
+  )
+}
+
 export function Dialog(props: ParentProps) {
   const dimensions = useTerminalDimensions()
   return (
     <ThemeContextProvider context="dialog">
-      <box
-        width="100%"
-        maxHeight={Math.max(4, Math.floor(dimensions().height * 0.6))}
-        overflow="hidden"
-        flexShrink={0}
-      >
+      <box width="100%" maxHeight={Math.max(4, Math.floor(dimensions().height * 0.6))} overflow="hidden" flexShrink={0}>
         {props.children}
       </box>
     </ThemeContextProvider>
@@ -200,7 +248,11 @@ export function DialogProvider(props: ParentProps<{ onInterrupt?: () => boolean;
 /** A single prompt-position host; never render it inside the transcript scrollbox. */
 export function DialogSheet() {
   const dialog = useDialog()
-  return <Show when={dialog.stack.length}><Dialog>{dialog.stack.at(-1)!.element}</Dialog></Show>
+  return (
+    <Show when={dialog.stack.length}>
+      <Dialog>{dialog.stack.at(-1)!.element}</Dialog>
+    </Show>
+  )
 }
 
 export function useDialog() {

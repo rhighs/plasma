@@ -1,11 +1,13 @@
 import { TextAttributes } from "@opentui/core"
 import { DialogSelect, type DialogSelectOption } from "../ui/dialog-select"
 import { createResource, createMemo, createSignal, Match, Switch } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
 import { useDialog } from "../ui/dialog"
 import { useTheme } from "../context/theme"
 import { errorMessage } from "../util/error"
 import { useData } from "../context/data"
 import type { LocationRef } from "@supercode/client"
+import { sheetGutter } from "../ui/layout"
 
 export type DialogSkillProps = {
   location?: LocationRef
@@ -16,6 +18,8 @@ export function DialogSkill(props: DialogSkillProps) {
   const dialog = useDialog()
   const data = useData()
   const theme = useTheme()
+  const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   dialog.setSize("large")
 
   const [loadError, setLoadError] = createSignal<unknown>()
@@ -62,13 +66,13 @@ export function DialogSkill(props: DialogSkillProps) {
       emptyView={
         <Switch
           fallback={
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.muted}>No skills available</text>
             </box>
           }
         >
           <Match when={showError()}>
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.feedback.error.base} attributes={TextAttributes.BOLD}>
                 Could not load skills
               </text>
@@ -77,14 +81,14 @@ export function DialogSkill(props: DialogSkillProps) {
             </box>
           </Match>
           <Match when={skills.loading}>
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.muted}>Loading skills…</text>
             </box>
           </Match>
         </Switch>
       }
       noMatchView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={theme.text.muted}>No skills found</text>
         </box>
       }

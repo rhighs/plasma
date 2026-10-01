@@ -1,12 +1,11 @@
 import { TextareaRenderable } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { DialogHints, useDialog, type DialogSize } from "./dialog"
-import { sheetGutter } from "./layout"
+import { DialogFrame, DialogHints, useDialog, type DialogSize } from "./dialog"
 import { Show, createEffect, createSignal, onMount, type JSX } from "solid-js"
 import { Spinner } from "../component/spinner"
 import { useConfig } from "../config"
-import { useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
 
 export type DialogPromptProps = {
   title: string
@@ -24,7 +23,6 @@ export function DialogPrompt(props: DialogPromptProps) {
   const dialog = useDialog()
   const renderer = useRenderer()
   const theme = useTheme().surface("dialog")
-  const dimensions = useTerminalDimensions()
   const shortcuts = Keymap.useShortcuts()
   const config = useConfig().data
   const [textareaTarget, setTextareaTarget] = createSignal<TextareaRenderable>()
@@ -98,13 +96,24 @@ export function DialogPrompt(props: DialogPromptProps) {
   })
 
   return (
-    <box paddingLeft={sheetGutter(dimensions().width)} paddingRight={sheetGutter(dimensions().width)}>
-       <text fg={theme.text.muted}>{props.title.toLowerCase()}</text>
-       <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
+    <DialogFrame
+      title={props.title}
+      gap={1}
+      footer={
+        <Show when={!props.busy} fallback={<text fg={theme.text.muted}>processing…</text>}>
+          <DialogHints
+            hints={[
+              [shortcuts.get("dialog.prompt.submit") || "enter", "submit"],
+              ["esc", "close"],
+            ]}
+          />
+        </Show>
+      }
+    >
       {props.description?.()}
-      <box flexDirection="row" paddingTop={1}>
-        <text fg={props.busy ? theme.text.muted : theme.hue.accent[200]} flexShrink={0}>
-           {"◆ "}
+      <box flexDirection="row">
+        <text fg={props.busy ? theme.text.muted : theme.text.formfield.selected} flexShrink={0}>
+          {"◆ "}
         </text>
         <textarea
           height={1}
@@ -119,24 +128,13 @@ export function DialogPrompt(props: DialogPromptProps) {
           placeholderColor={theme.text.muted}
           textColor={props.busy ? theme.text.formfield.disabled : theme.text.formfield.base}
           focusedTextColor={props.busy ? theme.text.formfield.disabled : theme.text.formfield.base}
-          cursorColor={props.busy ? theme.background.formfield.disabled : theme.hue.accent[200]}
+          cursorColor={props.busy ? theme.background.formfield.disabled : theme.text.formfield.selected}
           cursorStyle={config.cursor}
         />
       </box>
       <Show when={props.busy}>
         <Spinner color={theme.text.muted}>{props.busyText ?? "Working…"}</Spinner>
       </Show>
-       <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
-       <box>
-        <Show when={!props.busy} fallback={<text fg={theme.text.muted}>processing…</text>}>
-          <DialogHints
-            hints={[
-              [shortcuts.get("dialog.prompt.submit") || "enter", "submit"],
-              ["esc", "close"],
-            ]}
-          />
-        </Show>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }

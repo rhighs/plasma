@@ -1,4 +1,3 @@
-import { RGBA, TextAttributes } from "@opentui/core"
 import { For, Show, type JSX } from "solid-js"
 import { useTheme } from "../../context/theme"
 import { Locale } from "../../util/locale"
@@ -11,27 +10,28 @@ export function Row(props: {
   changed?: boolean
   pending?: boolean
   badge?: string
+  warning?: string
   error?: string
   edit?: JSX.Element
   onMouseUp?: () => void
 }) {
   const theme = useTheme()
-  const fg = () => (props.active ? theme.text.action.primary.focused : theme.text.base)
+  const color = () => (props.active ? theme.text.action.primary.focused : theme.text.base)
   return (
     <box
       flexDirection="row"
       flexShrink={0}
       paddingRight={1}
-      backgroundColor={props.active ? theme.background.action.primary.focused : RGBA.fromInts(0, 0, 0, 0)}
+      backgroundColor={props.active ? theme.background.action.primary.focused : undefined}
       onMouseUp={props.onMouseUp}
     >
-      <text flexShrink={0} wrapMode="none" fg={fg()} attributes={props.active ? TextAttributes.BOLD : undefined}>
+      <text flexShrink={0} wrapMode="none" fg={color()}>
         {"  " + Locale.truncate(props.label, props.width).padEnd(props.width) + "  "}
       </text>
       <Show
         when={props.edit}
         fallback={
-          <text flexShrink={1} wrapMode="none" fg={fg()}>
+          <text flexShrink={1} wrapMode="none" fg={color()}>
             {props.value}
           </text>
         }
@@ -53,8 +53,13 @@ export function Row(props: {
           {"  " + props.error}
         </text>
       </Show>
-      <Show when={!props.error && props.badge}>
+      <Show when={!props.error && props.warning}>
         <text flexShrink={1} wrapMode="none" fg={theme.text.feedback.warning.base}>
+          {"  " + props.warning}
+        </text>
+      </Show>
+      <Show when={!props.error && !props.warning && props.badge}>
+        <text flexShrink={1} wrapMode="none" fg={theme.text.muted}>
           {"  " + props.badge}
         </text>
       </Show>
@@ -66,16 +71,15 @@ export function Rail(props: { groups: readonly string[]; current?: string; onSel
   const theme = useTheme()
   const width = () => Math.max(...props.groups.map((group) => group.length)) + 4
   return (
-    <box flexShrink={0} width={width()} border={["right"]} borderColor={theme.border.base}>
+    <box flexShrink={0} width={width()}>
       <For each={props.groups}>
         {(group) => (
           <text
             wrapMode="none"
-            fg={group === props.current ? theme.text.formfield.selected : theme.text.muted}
-            attributes={group === props.current ? TextAttributes.BOLD : undefined}
+            fg={group === props.current ? theme.text.action.primary.focused : theme.text.muted}
             onMouseUp={() => props.onSelect(group)}
           >
-            {(group === props.current ? "▸ " : "  ") + group}
+            {(group === props.current ? "› " : "  ") + group.toLowerCase()}
           </text>
         )}
       </For>

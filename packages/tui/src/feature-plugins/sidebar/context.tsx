@@ -16,26 +16,25 @@ export function SidebarContext(props: { context: Plugin.Context; sessionID: stri
   const state = createMemo(() =>
     contextUsage(msg(), props.context.data.location.model.list(session()?.location), session()?.revert?.messageID),
   )
+  const summary = createMemo(() => {
+    const value = state()
+    const spent = cost()
+    return [
+      ...(value
+        ? [
+            `${value.tokens.toLocaleString()} tokens`,
+            ...(value.percent === undefined ? [] : [`${value.percent}% used`]),
+          ]
+        : []),
+      ...(spent > 0 ? [`${money.format(spent)} spent`] : []),
+    ].join(" · ")
+  })
 
   return (
     <Show when={state() || cost() > 0}>
       <box>
-        <text fg={theme.text.base}>
-          <b>Context</b>
-        </text>
-        <Show when={state()}>
-          {(value) => (
-            <>
-              <text fg={theme.text.muted}>{value().tokens.toLocaleString()} tokens</text>
-              <Show when={value().percent !== undefined}>
-                <text fg={theme.text.muted}>{value().percent}% used</text>
-              </Show>
-            </>
-          )}
-        </Show>
-        <Show when={cost() > 0}>
-          <text fg={theme.text.muted}>{money.format(cost())} spent</text>
-        </Show>
+        <text fg={theme.text.muted}>context</text>
+        <text fg={theme.text.base}>{summary()}</text>
       </box>
     </Show>
   )

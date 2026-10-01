@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { For } from "solid-js"
 import { testRender, type JSX } from "@opentui/solid"
 import {
+  ExecuteCallView,
   InlineToolRow,
   executeCallSummary,
   genericToolSummary,
@@ -13,6 +14,11 @@ import {
   subagentModelLabel,
   toolDisplay,
 } from "../../../src/routes/session"
+import { ConfigProvider } from "../../../src/config"
+import { ThemeProvider } from "../../../src/context/theme"
+import { emptyThemeSource } from "../../fixture/fixture"
+import { TestTuiContexts } from "../../fixture/tui-environment"
+import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
 let testSetup: Awaited<ReturnType<typeof testRender>> | undefined
 
@@ -109,6 +115,25 @@ function TrailingStatusFixture() {
   )
 }
 
+function ExecuteCallFixture() {
+  const config = createTuiResolvedConfig({ animations: false })
+  return (
+    <TestTuiContexts>
+      <ConfigProvider config={config}>
+        <ThemeProvider source={emptyThemeSource}>
+          <ExecuteCallView
+            call={() => ({
+              tool: "session.prompt",
+              status: "completed",
+              input: { sessionID: "ses_example", notify: true },
+            })}
+          />
+        </ThemeProvider>
+      </ConfigProvider>
+    </TestTuiContexts>
+  )
+}
+
 async function renderFrame(component: () => JSX.Element, options: { width: number; height: number }) {
   testSetup?.renderer.destroy()
   testSetup = await testRender(component, options)
@@ -199,6 +224,15 @@ describe("TUI inline tool wrapping", () => {
     expect(
       executeCallSummary({ tool: "session.prompt", status: "completed", input: { text: "first line\nsecond line" } }),
     ).toBe("session.prompt [text=first line second line]")
+  })
+
+  test("expands execute call details without a left border slab", async () => {
+    await renderFrame(() => <ExecuteCallFixture />, { width: 72, height: 4 })
+    await testSetup!.mockMouse.click(4, 0)
+    await testSetup!.renderOnce()
+    const frame = testSetup!.captureCharFrame()
+    expect(frame).toContain("sessionID: ses_example")
+    expect(frame).not.toContain("│")
   })
 
   test("summarizes generic tool arguments on one line", () => {

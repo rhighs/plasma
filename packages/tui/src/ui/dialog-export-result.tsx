@@ -1,12 +1,10 @@
-import { useTerminalDimensions } from "@opentui/solid"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { DialogHints, useDialog, type DialogContext } from "./dialog"
+import { DialogFrame, DialogHints, useDialog, type DialogContext } from "./dialog"
 
 export function DialogExportResult(props: { path: string; onClose?: () => void }) {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
-  const dimensions = useTerminalDimensions()
 
   const close = () => {
     props.onClose?.()
@@ -26,13 +24,21 @@ export function DialogExportResult(props: { path: string; onClose?: () => void }
   }))
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
-      <text fg={theme.text.muted}>session exported</text>
-      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
-      <text fg={theme.text.base}>{props.path}</text>
-      <text fg={theme.border.base} wrapMode="none">{"─".repeat(dimensions().width)}</text>
-      <DialogHints hints={[["enter", "close"], ["esc", "close"]]} />
-    </box>
+    <DialogFrame
+      title="session exported"
+      footer={
+        <DialogHints
+          hints={[
+            ["enter", "close"],
+            ["esc", "close"],
+          ]}
+        />
+      }
+    >
+      <text fg={theme.text.base} wrapMode="word">
+        {props.path}
+      </text>
+    </DialogFrame>
   )
 }
 

@@ -34,15 +34,12 @@ export function SidebarMcp(props: { context: Plugin.Context; sessionID: string }
           }}
         >
           <Show when={list().length > 2}>
-            <text fg={theme.text.base}>{view.open ? "▼" : "▶"}</text>
+            <text fg={theme.text.action.secondary.base}>{view.open ? "▼" : "▶"}</text>
           </Show>
-          <text fg={theme.text.base}>
-            <b>MCP</b>
+          <text fg={theme.text.muted}>
+            mcp
             <Show when={!view.open}>
-              <span style={{ fg: theme.text.muted }}>
-                {" "}
-                ({on()} active{bad() > 0 ? `, ${bad()} error${bad() > 1 ? "s" : ""}` : ""})
-              </span>
+              {` · ${on()} active${bad() > 0 ? ` · ${bad()} error${bad() > 1 ? "s" : ""}` : ""}`}
             </Show>
           </text>
         </box>
@@ -67,8 +64,15 @@ export function SidebarMcp(props: { context: Plugin.Context; sessionID: string }
                 >
                   •
                 </text>
-                <text fg={theme.text.base} wrapMode="none" truncate flexGrow={1} flexShrink={1} minWidth={0}>
-                  <b>{item.name}</b>
+                <text
+                  fg={theme.text.action.secondary.base}
+                  wrapMode="none"
+                  truncate
+                  flexGrow={1}
+                  flexShrink={1}
+                  minWidth={0}
+                >
+                  {item.name}
                 </text>
                 <text
                   fg={item.status.status === "failed" ? theme.text.feedback.error.base : theme.text.muted}

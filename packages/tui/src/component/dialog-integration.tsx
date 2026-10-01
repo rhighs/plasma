@@ -1,4 +1,3 @@
-import { TextAttributes } from "@opentui/core"
 import type {
   ConnectionInfo,
   IntegrationCommandConnectOutput,
@@ -13,19 +12,21 @@ import type {
 } from "@supercode/client"
 import { openUrl } from "@supercode/util/open"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
 import { copyNotice, useClipboard } from "../context/clipboard"
 import { useData } from "../context/data"
 import { useClient } from "../context/client"
 import { Keymap } from "../context/keymap"
 import { useLocation } from "../context/location"
 import { useTheme } from "../context/theme"
-import { useDialog } from "../ui/dialog"
+import { DialogFrame, DialogHints, useDialog } from "../ui/dialog"
 import { DialogPrompt } from "../ui/dialog-prompt"
 import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
 import { formLabel, formToggleMultiselect, formValidateValue, type FormAnswerField } from "../util/form"
+import { sheetGutter } from "../ui/layout"
 
 const INTEGRATION_PRIORITY: Record<string, number> = {
   "opencode-go": 0,
@@ -80,6 +81,8 @@ export function DialogIntegration(
   const currentLocation = useLocation()
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const location = currentLocation.ref ?? data.location.default()
   const integrations = createMemo(() =>
     integrationOptions(data.location.integration.list(location) ?? []).filter(
@@ -110,7 +113,8 @@ export function DialogIntegration(
         title: integration.name,
         value: integration.id,
         description: methods.length === 0 ? "Environment only" : undefined,
-        footer: `${integration.connections.length > 0 ? "connected · " : ""}${connectionSummary(integration)}` || undefined,
+        footer:
+          `${integration.connections.length > 0 ? "connected · " : ""}${connectionSummary(integration)}` || undefined,
         category,
         disabled: methods.length === 0 && credentials.length === 0,
         onSelect: () => {
@@ -126,12 +130,12 @@ export function DialogIntegration(
       title="Connect an integration"
       options={options()}
       emptyView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={theme.text.muted}>No integrations available</text>
         </box>
       }
       noMatchView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={theme.text.muted}>No integrations found</text>
         </box>
       }
@@ -429,31 +433,14 @@ function CommandPending(props: {
 function CommandView(props: { title: string; output: string; message: string }) {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
-  const overlayTheme = useTheme()
   onMount(() => dialog.setSize("large"))
   return (
-    <box gap={1} paddingBottom={1}>
-      <box flexDirection="row" justifyContent="space-between" paddingLeft={2} paddingRight={2}>
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          {props.title}
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc close
-        </text>
-      </box>
-      <box
-        backgroundColor={overlayTheme.background.raised.high}
-        paddingLeft={2}
-        paddingRight={2}
-        paddingTop={1}
-        paddingBottom={1}
-      >
-        <text fg={overlayTheme.text.base}>{props.output.trim()}</text>
-      </box>
-      <box paddingLeft={2} paddingRight={2}>
-        <text fg={theme.text.muted}>{props.message}</text>
-      </box>
-    </box>
+    <DialogFrame title={props.title} gap={1} footer={<DialogHints hints={[["esc", "close"]]} />}>
+      <text fg={theme.text.base} wrapMode="word">
+        {props.output.trim()}
+      </text>
+      <text fg={theme.text.muted}>{props.message}</text>
+    </DialogFrame>
   )
 }
 
@@ -724,18 +711,21 @@ function OAuthView(props: {
   copy?: boolean
   open?: boolean
 }) {
-  const dialog = useDialog()
   const theme = useTheme().surface("dialog")
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          {props.title}
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
+    <DialogFrame
+      title={props.title}
+      gap={1}
+      footer={
+        <DialogHints
+          hints={[
+            ...(props.open ? ([["o", "open"]] as const) : []),
+            ...(props.copy ? ([["c", "copy"]] as const) : []),
+            ["esc", "close"],
+          ]}
+        />
+      }
+    >
       <Show when={props.url}>
         {(url) => (
           <box gap={1}>
@@ -747,19 +737,7 @@ function OAuthView(props: {
         )}
       </Show>
       <text fg={theme.text.muted}>{props.message}</text>
-      <box flexDirection="row" gap={2}>
-        <Show when={props.open}>
-          <text fg={theme.text.base}>
-            o <span style={{ fg: theme.text.muted }}>open</span>
-          </text>
-        </Show>
-        <Show when={props.copy}>
-          <text fg={theme.text.base}>
-            c <span style={{ fg: theme.text.muted }}>copy</span>
-          </text>
-        </Show>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }
 

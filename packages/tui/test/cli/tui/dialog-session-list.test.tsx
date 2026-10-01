@@ -122,6 +122,8 @@ test("scopes sessions to the active session location", async () => {
   try {
     const frame = await app.waitForFrame((value) => value.includes("Project B session"))
     expect(frame).not.toContain("Project A session")
+    expect(frame).toContain("ctrl+a all projects")
+    expect(frame).not.toContain("all projects ctrl+a")
     expect(requestedProjects.at(-1)).toBe("proj_b")
   } finally {
     app.renderer.destroy()

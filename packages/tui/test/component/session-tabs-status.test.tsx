@@ -149,7 +149,7 @@ for (const orientation of ["horizontal", "vertical"] as const) {
             .captureSpans()
             .lines.flatMap((line) => line.spans)
             .find((span) => span.text.trim() === (attention === "question" ? "?" : "!"))?.fg
-        expect(indicatorColor()?.toInts()).toEqual(theme.hue.accent[200].toInts())
+        expect(indicatorColor()?.toInts()).toEqual(theme.text.attention.toInts())
         const glow = () => {
           const colors = app
             .captureSpans()
@@ -166,7 +166,7 @@ for (const orientation of ["horizontal", "vertical"] as const) {
         expect(full).toBeGreaterThan(0)
         setActive("first")
         await app.renderOnce()
-        expect(indicatorColor()?.toInts()).toEqual(theme.hue.accent[200].toInts())
+        expect(indicatorColor()?.toInts()).toEqual(theme.text.attention.toInts())
         const dim = glow()
         expect(dim).toBeGreaterThan(0)
         expect(dim).toBeLessThan(full)
@@ -182,7 +182,7 @@ for (const orientation of ["horizontal", "vertical"] as const) {
           .lines.flatMap((line) => line.spans)
           .find((span) => span.text.trim() === glyph)?.fg
         expect(color?.toInts()).toEqual(
-          (unread === "error" ? theme.text.feedback.error.base : theme.hue.accent[200]).toInts(),
+          (unread === "error" ? theme.text.feedback.error.base : theme.text.attention).toInts(),
         )
         await app.mockMouse.click(1, orientation === "vertical" ? 1 : 0)
         await app.renderOnce()
@@ -198,10 +198,24 @@ for (const orientation of ["horizontal", "vertical"] as const) {
         draft.tabs.indicators = "numbers"
       })
       await app.waitForFrame((frame) => frame.includes("1 First") && frame.includes("2 Second"))
+      expect(
+        app
+          .captureSpans()
+          .lines.flatMap((line) => line.spans)
+          .find((span) => span.text.trim() === "1")
+          ?.fg.toInts(),
+      ).toEqual(theme.text.formfield.selected.toInts())
       await config.update((draft) => {
         draft.tabs.indicators = "status"
       })
       await app.waitForFrame((frame) => frame.includes(`${SPINNER_FRAMES[0]} First`))
+      expect(
+        app
+          .captureSpans()
+          .lines.flatMap((line) => line.spans)
+          .find((span) => span.text.trim() === SPINNER_FRAMES[0])
+          ?.fg.toInts(),
+      ).toEqual(theme.text.activity.toInts())
 
       setStatus(EMPTY_SESSION_TAB_STATUS)
       setActive("second")

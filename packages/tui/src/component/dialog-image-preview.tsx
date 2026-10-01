@@ -1,9 +1,8 @@
-import { TextAttributes } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, createSignal } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useDialog } from "../ui/dialog"
+import { DialogFrame, DialogHints, useDialog } from "../ui/dialog"
 
 type ImagePreviewItem = Readonly<{
   uri: string
@@ -17,8 +16,8 @@ export function DialogImagePreview(props: { images: readonly ImagePreviewItem[];
   const [index, setIndex] = createSignal(Math.max(0, Math.min(props.images.length - 1, props.initial)))
   const [failed, setFailed] = createSignal(false)
   const current = createMemo(() => props.images[index()])
-  // Leave room in the inline sheet for its heading, footer, two gaps, and bottom padding.
-  const imageHeight = createMemo(() => Math.max(1, Math.floor(dimensions().height * 0.6) - 5))
+  // Reserve the title, two rules, filename, content gap, footer, and bottom padding.
+  const imageHeight = createMemo(() => Math.max(1, Math.floor(dimensions().height * 0.6) - 7))
 
   dialog.setSize("xlarge")
 
@@ -37,15 +36,27 @@ export function DialogImagePreview(props: { images: readonly ImagePreviewItem[];
   }))
 
   return (
-    <box id="prompt-image-viewer" paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          Image {index() + 1} of {props.images.length}
+    <DialogFrame
+      id="prompt-image-viewer"
+      title="image preview"
+      gap={1}
+      meta={
+        <text fg={theme.text.muted}>
+          {index() + 1}/{props.images.length}
         </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
+      }
+      footer={
+        <box flexDirection="row" gap={2}>
+          <box onMouseUp={() => move(-1)}>
+            <DialogHints hints={props.images.length > 1 ? [["←", "previous"]] : []} />
+          </box>
+          <box onMouseUp={() => move(1)}>
+            <DialogHints hints={props.images.length > 1 ? [["→", "next"]] : []} />
+          </box>
+          <DialogHints hints={[["esc", "close"]]} />
+        </box>
+      }
+    >
       <image
         id="prompt-image-viewer-image"
         source={current().uri}
@@ -55,17 +66,9 @@ export function DialogImagePreview(props: { images: readonly ImagePreviewItem[];
         height={imageHeight()}
         onError={() => setFailed(true)}
       />
-      <box flexDirection="row" justifyContent="space-between">
-        <text fg={theme.text.muted} onMouseUp={() => move(-1)}>
-          {props.images.length > 1 ? "← previous" : ""}
-        </text>
-        <text fg={failed() ? theme.text.feedback.error.base : theme.text.muted} wrapMode="none" truncate>
-          {failed() ? "No preview" : (current().mention?.text ?? `Image ${index() + 1}`)}
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => move(1)}>
-          {props.images.length > 1 ? "next →" : ""}
-        </text>
-      </box>
-    </box>
+      <text fg={failed() ? theme.text.feedback.error.base : theme.text.muted} wrapMode="none" truncate>
+        {failed() ? "preview unavailable" : (current().mention?.text ?? `image ${index() + 1}`)}
+      </text>
+    </DialogFrame>
   )
 }

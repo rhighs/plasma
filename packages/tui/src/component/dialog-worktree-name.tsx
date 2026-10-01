@@ -1,10 +1,11 @@
-import { InputRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable, RGBA } from "@opentui/core"
 import { Slug } from "@supercode/core/util/slug"
 import { createSignal, onMount } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useDialog, type DialogContext } from "../ui/dialog"
+import { DialogFrame, DialogHints, useDialog, type DialogContext } from "../ui/dialog"
 import { useConfig } from "../config"
+import { mark } from "../logo"
 
 export function DialogWorktreeName(props: { onConfirm: (name: string) => void }) {
   const dialog = useDialog()
@@ -47,37 +48,40 @@ export function DialogWorktreeName(props: { onConfirm: (name: string) => void })
   })
 
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
-          Name worktree
+    <DialogFrame
+      title="name worktree"
+      footer={
+        <DialogHints
+          hints={[
+            ["enter", "create"],
+            [shortcuts.get("dialog.worktree.generate") ?? "tab", "generate"],
+            ["esc", "close"],
+          ]}
+        />
+      }
+    >
+      <box flexDirection="row" gap={1}>
+        <text fg={theme.text.formfield.selected} flexShrink={0}>
+          {mark}
         </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
+        <input
+          flexGrow={1}
+          backgroundColor={RGBA.fromInts(0, 0, 0, 0)}
+          focusedBackgroundColor={RGBA.fromInts(0, 0, 0, 0)}
+          cursorStyle={config.cursor}
+          ref={(value: InputRenderable) => {
+            input = value
+            setInputTarget(value)
+          }}
+          onSubmit={confirm}
+          placeholder="worktree name"
+          placeholderColor={theme.text.muted}
+          textColor={theme.text.formfield.base}
+          focusedTextColor={theme.text.formfield.base}
+          cursorColor={theme.text.formfield.selected}
+        />
       </box>
-      <input
-        cursorStyle={config.cursor}
-        ref={(value: InputRenderable) => {
-          input = value
-          setInputTarget(value)
-        }}
-        onSubmit={confirm}
-        placeholder="Worktree name"
-        placeholderColor={theme.text.muted}
-        textColor={theme.text.formfield.base}
-        focusedTextColor={theme.text.formfield.base}
-        cursorColor={theme.text.formfield.base}
-      />
-      <box paddingBottom={1} flexDirection="row" gap={2}>
-        <text fg={theme.text.base}>
-          enter <span style={{ fg: theme.text.muted }}>submit</span>
-        </text>
-        <text fg={theme.text.base}>
-          {shortcuts.get("dialog.worktree.generate")} <span style={{ fg: theme.text.muted }}>generate one</span>
-        </text>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }
 

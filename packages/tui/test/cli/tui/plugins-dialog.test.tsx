@@ -151,7 +151,7 @@ test("failed TUI plugins keep enter to enable and use space to show the error", 
 
     fixture.app.mockInput.pressKey(" ")
     await fixture.app.waitForFrame(
-      (frame) => frame.includes("TUI plugin error") && frame.includes("Plugin setup failed"),
+      (frame) => frame.includes("tui plugin error") && frame.includes("Plugin setup failed"),
     )
   } finally {
     fixture.app.renderer.destroy()

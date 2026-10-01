@@ -42,19 +42,13 @@ export function PromptFooter(props: {
   return (
     <Switch>
       <Match when={props.mode === "normal"}>
-        <box flexDirection="row" flexShrink={0}>
-          <Show when={goal()}>
-            {(val) => (
-              <text fg={theme().text.muted} wrapMode="none">
-                {val()}
-                <span style={{ fg: theme().border.base }}>{" │ "}</span>
-              </text>
-            )}
-          </Show>
-          <text fg={theme().hue.accent[500]} wrapMode="none">
-            ◆ auto
-          </text>
-        </box>
+        <Show when={goal()}>
+          {(val) => (
+            <text fg={theme().text.muted} wrapMode="none" flexShrink={0}>
+              {val()}
+            </text>
+          )}
+        </Show>
       </Match>
       <Match when={props.mode === "shell"}>
         <text fg={theme().text.base} flexShrink={0}>

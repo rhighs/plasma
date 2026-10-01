@@ -126,7 +126,7 @@ async function mountForm(
 
   const app = await testRender(() => <Harness />, { width, height, kittyKeyboard: true })
   app.renderer.start()
-  await app.waitForFrame((frame) => frame.includes("Authorization required"))
+  await app.waitForFrame((frame) => frame.includes("authorization required"))
   return { app, cancellations, copied, replies }
 }
 
@@ -254,6 +254,23 @@ test("includes external acknowledgements in progress", async () => {
   }
 })
 
+test.each([
+  [80, "  "],
+  [40, " "],
+] as const)("uses sheet framing and responsive gutters at %d columns", async (width, indent) => {
+  await using tmp = await tmpdir()
+  const prompt = await mountForm(tmp.path, width)
+  try {
+    const frame = prompt.app.captureCharFrame()
+    const lines = frame.split("\n")
+    expect(lines.find((line) => line.includes("authorization required"))?.startsWith(indent)).toBe(true)
+    expect(lines.filter((line) => line.trim() === "─".repeat(width))).toHaveLength(2)
+    expect(frame).not.toContain("┃")
+  } finally {
+    prompt.app.renderer.destroy()
+  }
+})
+
 test("shows a compact confirmation summary", async () => {
   await using tmp = await tmpdir()
   const prompt = await mountForm(tmp.path, 80, [
@@ -269,8 +286,8 @@ test("shows a compact confirmation summary", async () => {
     await prompt.app.waitForFrame((frame) => frame.includes("enter submit"))
 
     const frame = prompt.app.captureCharFrame()
-    expect(frame).not.toContain("Review")
-    expect(frame).not.toContain("Submit answers")
+    expect(frame).not.toContain("review")
+    expect(frame).not.toContain("submit answers")
 
     prompt.app.mockInput.pressEnter()
     await prompt.app.waitFor(() => prompt.replies.length === 1)
@@ -309,13 +326,13 @@ test("confirmation fits wrapped answers before offering scroll", async () => {
     40,
   )
   try {
-    expect(prompt.app.captureCharFrame()).toContain("Include  Priority  Submit")
+    expect(prompt.app.captureCharFrame()).toContain("Include ✓  Priority ✓  submit")
     prompt.app.mockInput.pressArrow("right")
     prompt.app.mockInput.pressArrow("right")
     await prompt.app.waitForFrame((frame) => frame.includes("Priority: Now") && frame.includes("enter submit"))
 
     const frame = prompt.app.captureCharFrame()
-    expect(frame).not.toContain("↑↓ scroll")
+    expect(frame).not.toContain("↑/↓ scroll")
     const lines = frame.split("\n")
     expect(lines.findIndex((line) => line.includes("enter submit"))).toBeLessThan(20)
   } finally {
@@ -499,7 +516,7 @@ test("enter on an empty custom multiselect option clearly enters editing", async
     await prompt.app.waitFor(() => prompt.app.renderer.currentFocusedEditor !== null)
     await prompt.app.waitForFrame((frame) => frame.includes("[✓] Type your own answer") && frame.includes("enter done"))
     expect(prompt.app.captureCharFrame()).toContain("esc close")
-    expect(prompt.app.captureCharFrame()).not.toContain("↑↓ select")
+    expect(prompt.app.captureCharFrame()).not.toContain("↑/↓ choose")
 
     prompt.app.mockInput.pressEscape()
     await prompt.app.waitFor(() => prompt.app.renderer.currentFocusedEditor === null)

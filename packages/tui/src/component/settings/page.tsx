@@ -1,4 +1,4 @@
-import { InputRenderable, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
+import { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { isConfigGlobalInvalidError, type JsonValue } from "@supercode/client"
 import fuzzysort from "fuzzysort"
 import { isDeepEqual } from "remeda"
@@ -424,17 +424,10 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
   }
 
   return (
-    <box
-      flexGrow={1}
-      minHeight={0}
-      border
-      borderStyle="rounded"
-      borderColor={theme.border.base}
-      title=" Settings "
-      titleColor={theme.text.base}
-      backgroundColor={theme.background.base}
-      flexDirection="column"
-    >
+    <box flexGrow={1} minHeight={0} backgroundColor={theme.background.base} flexDirection="column">
+      <box flexShrink={0} border={["bottom"]} borderColor={theme.border.base}>
+        <text fg={theme.text.muted}>settings</text>
+      </box>
       <TabBar
         tabs={tabs()}
         current={store.tab}
@@ -444,8 +437,8 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
         }}
       />
       <box flexDirection="row" flexShrink={0} border={["bottom"]} borderColor={theme.border.base}>
-        <text flexShrink={0} fg={theme.text.muted}>
-          {"› "}
+        <text flexShrink={0} fg={theme.text.formfield.selected}>
+          {"◆ "}
         </text>
         <input
           flexGrow={1}
@@ -496,9 +489,7 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
                 <For each={grouped()}>
                   {(g) => (
                     <box flexShrink={0}>
-                      <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                        {g.tab.title}
-                      </text>
+                      <text fg={theme.text.muted}>{g.tab.title.toLowerCase()}</text>
                       <For each={g.hits}>
                         {(h) => {
                           const s = "kind" in h ? (h as Setting) : undefined
@@ -522,9 +513,7 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
           <Show when={!store.query && sub()}>
             {(s) => (
               <box flexGrow={1} minHeight={0}>
-                <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                  {s().label}
-                </text>
+                <text fg={theme.text.muted}>{s().label.toLowerCase()}</text>
                 <scrollbox flexGrow={1} minHeight={0} scrollbarOptions={{ visible: false }}>
                   <For each={values(s(), ctx) ?? []}>
                     {(v, i) => (

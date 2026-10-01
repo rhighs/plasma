@@ -1,4 +1,3 @@
-import { TextAttributes } from "@opentui/core"
 import type { ConfigUpdateInput, IntegrationInfo } from "@supercode/client"
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -101,7 +100,11 @@ export function ProvidersTab(props: TabProps) {
       () => props.focus,
       (focus) => {
         const type = focus === "providers.add" ? "add" : focus === "providers.connect" ? "connect" : undefined
-        if (type) setSt("sel", items().findIndex((i) => i.type === type))
+        if (type)
+          setSt(
+            "sel",
+            items().findIndex((i) => i.type === type),
+          )
       },
     ),
   )
@@ -114,11 +117,11 @@ export function ProvidersTab(props: TabProps) {
   }
 
   function status(id: string, raw: Json) {
-    if (failed[id]) return "last test failed"
-    if (disabled(raw)) return "disabled"
+    if (failed[id]) return { warning: "last test failed" }
+    if (disabled(raw)) return { badge: "disabled" }
     const info = integrations().find((i) => i.id === id)
-    if (info?.connections.length || isRef(rec(raw.settings)?.apiKey)) return
-    return "key not saved"
+    if (info?.connections.length || isRef(rec(raw.settings)?.apiKey)) return {}
+    return { warning: "key not saved" }
   }
 
   function move(dir: number) {
@@ -205,11 +208,7 @@ export function ProvidersTab(props: TabProps) {
     ],
   }))
 
-  const Heading = (p: { title: string }) => (
-    <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-      {p.title}
-    </text>
-  )
+  const Heading = (p: { title: string }) => <text fg={theme.text.muted}>{p.title.toLowerCase()}</text>
 
   return (
     <Show
@@ -242,7 +241,8 @@ export function ProvidersTab(props: TabProps) {
                                 `${models()} ${models() === 1 ? "model" : "models"}`,
                               ].join(" · ")
                         }
-                        badge={status(item.id, item.raw)}
+                        badge={status(item.id, item.raw).badge}
+                        warning={status(item.id, item.raw).warning}
                         onMouseUp={() => setSt("sel", i())}
                       />
                     </box>

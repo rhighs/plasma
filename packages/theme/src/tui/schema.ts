@@ -42,10 +42,7 @@ const HueColorValue = Schema.Union([
 ])
 
 const HueScaleDefinition = Schema.Record(HueStep, HexColor)
-const HueValueDefinition = Schema.Union([
-  Schema.String.check(Schema.isPattern(/^\$hue\..+$/)),
-  HueScaleDefinition,
-])
+const HueValueDefinition = Schema.Union([Schema.String.check(Schema.isPattern(/^\$hue\..+$/)), HueScaleDefinition])
 type HueValueDefinition = Schema.Schema.Type<typeof HueValueDefinition>
 const HueRecord = Schema.Record(HueName, HueValueDefinition)
 const HueDefinition = HueRecord.check(
@@ -56,8 +53,7 @@ const HueDefinition = HueRecord.check(
     return missing.length ? `Missing required semantic hues: ${missing.join(", ")}` : undefined
   }),
 )
-export type HueDefinition = Schema.Schema.Type<typeof HueDefinition> &
-  Readonly<Record<SemanticHue, HueValueDefinition>>
+export type HueDefinition = Schema.Schema.Type<typeof HueDefinition> & Readonly<Record<SemanticHue, HueValueDefinition>>
 
 const StatefulColorDefinition = Schema.Struct({
   base: Schema.optional(ColorValue),
@@ -89,6 +85,9 @@ const BackgroundFeedbackDefinition = Schema.Struct({
 const TextDefinition = Schema.Struct({
   base: Schema.optional(ColorValue),
   muted: Schema.optional(ColorValue),
+  identity: Schema.optional(ColorValue),
+  activity: Schema.optional(ColorValue),
+  attention: Schema.optional(ColorValue),
   action: Schema.optional(ActionColorDefinition),
   formfield: Schema.optional(StatefulColorDefinition),
   feedback: Schema.optional(
@@ -222,6 +221,9 @@ const CompleteThemeTokensDefinition = Schema.Struct({
   text: Schema.Struct({
     base: ColorValue,
     muted: ColorValue,
+    identity: Schema.optional(ColorValue),
+    activity: Schema.optional(ColorValue),
+    attention: Schema.optional(ColorValue),
     action: CompleteActionColorDefinition,
     formfield: CompleteStatefulColorDefinition,
     feedback: Schema.Struct({

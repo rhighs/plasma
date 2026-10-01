@@ -25,50 +25,29 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
 
   return (
     <Show when={showOnboarding()}>
-      <box
-        id="sidebar.footer.getting-started"
-        backgroundColor={props.context.theme.background.raised.high}
-        paddingTop={1}
-        paddingBottom={1}
-        paddingLeft={2}
-        paddingRight={2}
-        flexDirection="row"
-        gap={1}
-      >
-        <text flexShrink={0} fg={props.context.theme.text.base}>
-          ⬖
-        </text>
-        <box flexGrow={1} gap={1}>
-          <box flexDirection="row" justifyContent="space-between">
-            <text fg={props.context.theme.text.base}>
-              <b>Getting started</b>
-            </text>
-            <text
-              id="sidebar.footer.getting-started.dismiss"
-              fg={props.context.theme.text.muted}
-              onMouseUp={() => {
-                void updateOnboarding((draft) => {
-                  draft.dismissed = true
-                }).catch((error) => console.error("Failed to dismiss sidebar onboarding", error))
-              }}
-            >
-              ✕
-            </text>
-          </box>
-          <text fg={props.context.theme.text.muted}>Connect a provider or configure a local model server to start.</text>
-          <text fg={props.context.theme.text.muted}>
-            Supports 75+ providers, including Claude, GPT, Gemini and OpenAI-compatible endpoints.
-          </text>
-          <box
-            id="sidebar.footer.getting-started.connect"
-            flexDirection="row"
-            gap={1}
-            justifyContent="space-between"
-            onMouseUp={() => props.context.keymap.dispatch("provider.connect")}
+      <box id="sidebar.footer.getting-started" gap={0}>
+        <box flexDirection="row" justifyContent="space-between">
+          <text fg={props.context.theme.text.muted}>setup</text>
+          <text
+            id="sidebar.footer.getting-started.dismiss"
+            fg={props.context.theme.text.action.secondary.base}
+            onMouseUp={() => {
+              void updateOnboarding((draft) => {
+                draft.dismissed = true
+              }).catch((error) => console.error("Failed to dismiss sidebar onboarding", error))
+            }}
           >
-            <text fg={props.context.theme.text.base}>Connect provider</text>
-            <text fg={props.context.theme.text.muted}>/connect</text>
-          </box>
+            ×
+          </text>
+        </box>
+        <text fg={props.context.theme.text.muted}>no provider connected</text>
+        <box
+          id="sidebar.footer.getting-started.connect"
+          flexDirection="row"
+          onMouseUp={() => props.context.keymap.dispatch("provider.connect")}
+        >
+          <text fg={props.context.theme.text.action.primary.base}>/connect</text>
+          <text fg={props.context.theme.text.muted}> connect provider</text>
         </box>
       </box>
     </Show>
@@ -105,7 +84,11 @@ function SidebarFooter(props: { context: Plugin.Context; sessionID: string }) {
             <FilePath
               value={value()}
               maxWidth={38}
-              fg={actions.hovered() ? props.context.theme.text.base : props.context.theme.text.muted}
+              fg={
+                actions.hovered()
+                  ? props.context.theme.text.action.secondary.hovered
+                  : props.context.theme.text.action.secondary.base
+              }
             />
           </box>
         )}

@@ -10,7 +10,7 @@ export const WIDE = 90
 const ARROW = " ──▶ "
 const GAP = " ".repeat(stringWidth(ARROW))
 
-export const accent = (theme: ResolvedTheme): RGBA => theme.hue.interactive[200]
+export const accent = (theme: ResolvedTheme): RGBA => theme.text.activity
 
 export function tone(theme: ResolvedTheme, mark: Mark): RGBA {
   if (mark === "active") return accent(theme)
@@ -62,7 +62,9 @@ export function PipelineLine(props: {
               <span style={{ fg: stage.mark === "active" || stage.mark === "failed" ? t().text.base : t().text.muted }}>
                 {title(stage)}
               </span>
-              <Show when={(stage.mark === "active" || stage.paused || stage.mark === "failed") && rest(stage, props.now)}>
+              <Show
+                when={(stage.mark === "active" || stage.paused || stage.mark === "failed") && rest(stage, props.now)}
+              >
                 <span style={{ fg: t().text.muted }}> {rest(stage, props.now)}</span>
               </Show>
             </>
@@ -161,12 +163,11 @@ export function PipelineGraph(props: {
                 <Show when={idx() > 0}>
                   <span>{GAP}</span>
                 </Show>
-                <span style={{ fg: tone(t(), stage.paused ? "pending" : stage.mark) }}>{glyph(stage, props.pulse)}</span>
+                <span style={{ fg: tone(t(), stage.paused ? "pending" : stage.mark) }}>
+                  {glyph(stage, props.pulse)}
+                </span>
                 <span style={{ fg: t().text.muted }}>
-                  {pad(
-                    rest(stage, props.now) ? ` ${rest(stage, props.now)}` : "",
-                    (cells()[idx()] ?? 1) - 1,
-                  )}
+                  {pad(rest(stage, props.now) ? ` ${rest(stage, props.now)}` : "", (cells()[idx()] ?? 1) - 1)}
                 </span>
               </>
             )}
@@ -180,7 +181,15 @@ export function PipelineGraph(props: {
 export function stageSummary(stage: Stage, now: number): string {
   const parts = [
     title(stage),
-    stage.paused ? "paused" : stage.mark === "active" ? "running" : stage.mark === "failed" ? "failed" : stage.mark === "done" ? "done" : "pending",
+    stage.paused
+      ? "paused"
+      : stage.mark === "active"
+        ? "running"
+        : stage.mark === "failed"
+          ? "failed"
+          : stage.mark === "done"
+            ? "done"
+            : "pending",
     stage.total > 1 ? `${stage.done}/${stage.total}` : "",
     stage.start === undefined ? "" : clock((stage.end ?? now) - stage.start),
   ]

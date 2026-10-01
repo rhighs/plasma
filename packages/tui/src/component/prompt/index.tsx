@@ -69,6 +69,7 @@ import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { slashNames, slashToken } from "./slash"
 import { promptStatus, type PromptStatusTone } from "./status"
+import { PromptHints } from "./hints"
 import { turnTokensPerSecond } from "../../routes/session/rows"
 import { contextUsage } from "../../util/session"
 
@@ -325,7 +326,7 @@ export function Prompt(props: PromptProps) {
 
   createEffect(() => {
     if (!input || input.isDestroyed) return
-    input.cursorColor = disabled() ? theme.background.raised.base : theme.text.base
+    input.cursorColor = disabled() ? theme.text.formfield.disabled : theme.text.base
     if (config.cursor) input.cursorStyle = config.cursor
   })
 
@@ -1552,7 +1553,7 @@ export function Prompt(props: PromptProps) {
       return {
         agentLabel: agent ? Locale.titlecase(agent.id) : undefined,
         agentName: agent && agent.id !== fallback?.id ? Locale.titlecase(agent.id) : undefined,
-        agentColor: agent ? theme.hue.accent[500] : undefined,
+        agentColor: agent ? theme.text.identity : undefined,
         modelLabel: local.model.parsed().model,
         providerLabel: local.model.parsed().provider,
         variant: local.model.variant.current(),
@@ -1710,8 +1711,8 @@ export function Prompt(props: PromptProps) {
   const tone = (val: PromptStatusTone) => {
     if (val === "muted") return theme.text.muted
     if (val === "sep") return theme.border.base
-    if (val === "accent") return theme.hue.accent[500]
-    if (val === "accent2") return theme.hue.interactive[200]
+    if (val === "activity") return theme.text.activity
+    if (val === "identity") return theme.text.identity
     if (val === "success") return theme.text.feedback.success.base
     if (val === "error") return theme.text.feedback.error.base
     return theme.text.base
@@ -1726,7 +1727,7 @@ export function Prompt(props: PromptProps) {
   const caret = createMemo(() => {
     if (muted() || running()) return theme.text.muted
     if (store.mode === "shell") return theme.text.action.primary.selected
-    return theme.hue.accent[500]
+    return theme.text.identity
   })
 
   return (
@@ -1879,7 +1880,7 @@ export function Prompt(props: PromptProps) {
                 setTimeout(() => {
                   // setTimeout is a workaround and needs to be addressed properly
                   if (!input || input.isDestroyed) return
-                  input.cursorColor = disabled() ? theme.background.raised.base : theme.text.base
+                  input.cursorColor = disabled() ? theme.text.formfield.disabled : theme.text.base
                   if (config.cursor) input.cursorStyle = config.cursor
                 }, 0)
               }}
@@ -1898,7 +1899,7 @@ export function Prompt(props: PromptProps) {
                 r.stopPropagation()
               }}
               focusedBackgroundColor="transparent"
-              cursorColor={disabled() ? theme.background.raised.base : theme.text.base}
+              cursorColor={disabled() ? theme.text.formfield.disabled : theme.text.base}
               syntaxStyle={syntax()}
             />
             <Show when={agentLabel() || hasRightContent()}>
@@ -1938,7 +1939,7 @@ export function Prompt(props: PromptProps) {
                   <Match when={move.progress()}>
                     {(progress) => (
                       <box height={1} minHeight={0} flexShrink={1}>
-                        <Spinner color={theme.hue.accent[500]}>
+                        <Spinner color={theme.text.activity}>
                           {progress()}
                           <span style={{ fg: theme.text.muted }}>{".".repeat(move.creatingDots())}</span>
                         </Spinner>
@@ -1947,7 +1948,7 @@ export function Prompt(props: PromptProps) {
                   </Match>
                   <Match when={move.pendingNew()}>
                     <box height={1} minHeight={0} flexShrink={1}>
-                      <text fg={theme.hue.accent[500]} wrapMode="none" truncate>
+                      <text fg={theme.text.activity} wrapMode="none" truncate>
                         (new worktree)
                       </text>
                     </box>
@@ -2009,7 +2010,7 @@ export function Prompt(props: PromptProps) {
                     wrapMode="none"
                     truncate
                     flexShrink={1}
-                    fg={editorContextLabelState() === "pending" ? theme.hue.accent[500] : theme.text.muted}
+                    fg={editorContextLabelState() === "pending" ? theme.text.activity : theme.text.muted}
                   >
                     {file()}
                   </text>
@@ -2018,6 +2019,9 @@ export function Prompt(props: PromptProps) {
             </Slot>
           </Slot>
         </box>
+        <Show when={props.sessionID && store.mode === "normal"}>
+          <PromptHints />
+        </Show>
       </box>
       <Autocomplete
         sessionID={props.sessionID}

@@ -10,7 +10,7 @@ for (const [width, height] of [
   test(`home shows only a bottom prompt with no logo at ${width}x${height}`, async () => {
     await using state = await tmpdir()
     await using setup = await createAppFixture({ width, height, state: state.path })
-    const frame = await setup.waitForFrame((f) => f.includes("◆ auto"))
+    const frame = await setup.waitForFrame((f) => /^\s*◆ /m.test(f))
     console.log(`home ${width}x${height}\n${frame}`)
     const lines = frame.split("\n")
     const prompt = lines.findIndex((line) => line.trimStart().startsWith("◆ "))

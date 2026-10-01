@@ -117,7 +117,7 @@ test("shows the failure that made an MCP server restart", async () => {
     fixture.app.mockInput.pressArrow("down")
     await fixture.app.waitForFrame((frame) => frame.includes("enter to view error"))
     fixture.app.mockInput.pressEnter()
-    await fixture.app.waitForFrame((frame) => frame.includes("MCP server: docs"))
+    await fixture.app.waitForFrame((frame) => frame.includes("mcp server: docs"))
 
     expect(fixture.app.captureCharFrame()).toContain("Request timed out")
   } finally {

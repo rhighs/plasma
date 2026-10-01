@@ -13,9 +13,7 @@ import { openUrl } from "@supercode/util/open"
 import { useTheme } from "../../context/theme"
 import type { FormAnswer, FormField, FormValue } from "@supercode/client"
 import { useData, type FormWithLocation } from "../../context/data"
-import { useClient } from "../../context/client"
 import { copyNotice, useClipboard } from "../../context/clipboard"
-import { SplitBorder } from "../../ui/border"
 import { useToast } from "../../ui/toast"
 import { Keymap } from "../../context/keymap"
 import { useInteractivity } from "../../context/interactivity"
@@ -35,6 +33,7 @@ import {
   isFormAnswerField,
 } from "../../util/form"
 import type { FormAnswerField } from "../../util/form"
+import { sheetGutter } from "../../ui/layout"
 
 export const FORM_MODE = "form"
 
@@ -59,7 +58,6 @@ const drafts = new Map<string, FormDraft>()
 
 export function FormPrompt(props: { form: FormWithLocation }) {
   const data = useData()
-  const client = useClient()
   const theme = useTheme()
   const renderer = useRenderer()
   const dimensions = useTerminalDimensions()
@@ -119,9 +117,10 @@ export function FormPrompt(props: { form: FormWithLocation }) {
   })
   const tabs = createMemo(() => (single() ? 1 : fields().length + 1))
   const tabbed = createMemo(() => {
-    const width = fields().reduce((sum, item) => sum + truncate(formLabel(item), 24).length + 3, "Submit".length + 3)
+    const width = fields().reduce((sum, item) => sum + truncate(formLabel(item), 24).length + 4, "submit".length + 2)
     return width <= dimensions().width - 8
   })
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const completed = (item: FormField) => {
     const value = store.answers[item.key]
     if (value === undefined) return false
@@ -468,7 +467,9 @@ export function FormPrompt(props: { form: FormWithLocation }) {
 
   // Escape dismisses the form without sending a separate session interruption.
   function cancel() {
-    void data.session.form.cancel({ sessionID: props.form.sessionID, formID: props.form.id }, props.form.location).catch(toast.error)
+    void data.session.form
+      .cancel({ sessionID: props.form.sessionID, formID: props.form.id }, props.form.location)
+      .catch(toast.error)
   }
 
   function showError(error: unknown) {
@@ -766,25 +767,25 @@ export function FormPrompt(props: { form: FormWithLocation }) {
   })
 
   return (
-    <box
-      backgroundColor={theme.background.raised.base}
-      border={["left"]}
-      borderColor={theme.background.action.primary.focused}
-      customBorderChars={SplitBorder.customBorderChars}
-    >
-      <box gap={1} paddingLeft={1} paddingRight={3} paddingTop={1} paddingBottom={1}>
-        <box paddingLeft={1}>
-          <text fg={theme.text.muted}>{props.form.title}</text>
-        </box>
+    <box backgroundColor={theme.background.base}>
+      <box paddingLeft={gutter()} paddingRight={gutter()} flexShrink={0}>
+        <text fg={theme.text.muted} wrapMode="none" truncate>
+          {props.form.title.toLowerCase()}
+        </text>
+      </box>
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+        {"─".repeat(dimensions().width)}
+      </text>
+      <box gap={1} paddingLeft={gutter()} paddingRight={gutter()} flexGrow={1} minHeight={0}>
         <Show when={message()}>
-          <box paddingLeft={1}>
+          <box>
             <text fg={theme.text.base}>{message()}</text>
           </box>
         </Show>
         <Show when={!single() && !tabbed()}>
-          <box flexDirection="row" gap={3} paddingLeft={1}>
+          <box flexDirection="row" gap={1}>
             <text fg={theme.text.muted}>
-              {confirm() ? "Review" : `Field ${Math.min(store.tab, fields().length - 1) + 1} of ${fields().length}`}
+              {confirm() ? "review" : `field ${Math.min(store.tab, fields().length - 1) + 1} of ${fields().length}`}
             </text>
             <Show when={fields().length > 0}>
               <text fg={theme.text.muted}>
@@ -794,26 +795,17 @@ export function FormPrompt(props: { form: FormWithLocation }) {
           </box>
         </Show>
         <Show when={!single() && tabbed()}>
-          <box flexDirection="row" paddingLeft={1}>
+          <box flexDirection="row">
             <For each={fields()}>
               {(item, index) => {
                 const isTab = () => index() === store.tab
                 const color = () =>
-                  isTab()
-                    ? theme.text.base
-                    : tabHover() === index()
-                      ? theme.text.formfield.focused
-                      : theme.text.muted
+                  isTab() ? theme.text.base : tabHover() === index() ? theme.text.formfield.focused : theme.text.muted
                 return (
                   <box
-                    paddingRight={2}
-                    backgroundColor={
-                      isTab()
-                        ? theme.background.formfield.selected
-                        : tabHover() === index()
-                          ? theme.background.formfield.focused
-                          : theme.background.raised.base
-                    }
+                    paddingLeft={1}
+                    paddingRight={1}
+                    backgroundColor={isTab() || tabHover() === index() ? theme.background.formfield.focused : undefined}
                     onMouseOver={() => setTabHover(index())}
                     onMouseOut={() => setTabHover(null)}
                     onMouseUp={() => {
@@ -823,19 +815,16 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                   >
                     <text fg={color()} attributes={isTab() ? TextAttributes.BOLD : undefined}>
                       {truncate(formLabel(item), 24)}
+                      <Show when={completed(item)}> ✓</Show>
                     </text>
                   </box>
                 )
               }}
             </For>
             <box
-              backgroundColor={
-                confirm()
-                  ? theme.background.formfield.selected
-                  : tabHover() === "confirm"
-                    ? theme.background.formfield.focused
-                    : theme.background.raised.base
-              }
+              paddingLeft={1}
+              paddingRight={1}
+              backgroundColor={confirm() || tabHover() === "confirm" ? theme.background.formfield.focused : undefined}
               onMouseOver={() => setTabHover("confirm")}
               onMouseOut={() => setTabHover(null)}
               onMouseUp={() => {
@@ -853,7 +842,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                 }
                 attributes={confirm() ? TextAttributes.BOLD : undefined}
               >
-                Submit
+                submit
               </text>
             </box>
           </box>
@@ -861,7 +850,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
 
         <Show when={!confirm() && externalField()}>
           {(external) => (
-            <box paddingLeft={1} gap={1}>
+            <box gap={1}>
               <Show when={external().title}>
                 <text fg={theme.text.base}>{external().title}</text>
               </Show>
@@ -877,9 +866,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
               >
                 {external().url}
               </text>
-              <text
-                fg={store.answers[external().key] === true ? theme.text.feedback.success.base : theme.text.muted}
-              >
+              <text fg={store.answers[external().key] === true ? theme.text.feedback.success.base : theme.text.muted}>
                 {store.answers[external().key] === true
                   ? "✓ Acknowledged"
                   : store.externalReady[external().key]
@@ -891,12 +878,12 @@ export function FormPrompt(props: { form: FormWithLocation }) {
         </Show>
 
         <Show when={!confirm() && answerField()}>
-          <box paddingLeft={1} gap={1}>
+          <box gap={1}>
             <box>
               <text fg={theme.text.base}>{answerField()!.description ?? formLabel(answerField()!)}</text>
             </box>
             <Show when={textual() ? answerField()!.key : undefined} keyed>
-              <box paddingLeft={1}>
+              <box>
                 <textarea
                   cursorStyle={config.cursor}
                   ref={(val: TextareaRenderable) => {
@@ -933,6 +920,8 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                     }
                     return (
                       <box
+                        width="100%"
+                        backgroundColor={active() ? theme.background.formfield.focused : undefined}
                         onMouseMove={() => setStore("selected", i())}
                         onMouseDown={() => setStore("selected", i())}
                         onMouseUp={() => {
@@ -940,19 +929,11 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                           selectOption()
                         }}
                       >
-                        <box flexDirection="row">
-                          <box
-                            backgroundColor={active() ? theme.background.formfield.focused : theme.background.raised.base}
-                            paddingRight={1}
-                          >
-                            <text
-                              fg={active() ? theme.text.formfield.focused : theme.text.muted}
-                            >{`${i() + 1}.`}</text>
+                        <box flexDirection="row" paddingLeft={1} paddingRight={1}>
+                          <box paddingRight={1}>
+                            <text fg={active() ? theme.text.formfield.focused : theme.text.muted}>{`${i() + 1}.`}</text>
                           </box>
-                          <box
-                            backgroundColor={active() ? theme.background.formfield.focused : theme.background.raised.base}
-                            flexDirection="row"
-                          >
+                          <box flexDirection="row">
                             <Show when={multi()}>
                               <text
                                 width={4}
@@ -977,7 +958,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                           </Show>
                         </box>
                         <Show when={row.description}>
-                          <box paddingLeft={multi() ? 7 : 3}>
+                          <box paddingLeft={multi() ? 8 : 4} paddingRight={1}>
                             <text fg={theme.text.muted}>{row.description}</text>
                           </box>
                         </Show>
@@ -987,6 +968,8 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                 </For>
                 <Show when={custom()}>
                   <box
+                    width="100%"
+                    backgroundColor={other() ? theme.background.formfield.focused : undefined}
                     onMouseMove={() => setStore("selected", rows().length)}
                     onMouseDown={() => setStore("selected", rows().length)}
                     onMouseUp={() => {
@@ -994,20 +977,13 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                       selectOption()
                     }}
                   >
-                    <box flexDirection="row">
-                      <box
-                        backgroundColor={other() ? theme.background.formfield.focused : theme.background.raised.base}
-                        paddingRight={1}
-                      >
+                    <box flexDirection="row" paddingLeft={1} paddingRight={1}>
+                      <box paddingRight={1}>
                         <text fg={other() ? theme.text.formfield.focused : theme.text.muted}>
                           {`${rows().length + 1}.`}
                         </text>
                       </box>
-                      <box
-                        flexDirection="row"
-                        flexGrow={1}
-                        backgroundColor={other() ? theme.background.formfield.focused : theme.background.raised.base}
-                      >
+                      <box flexDirection="row" flexGrow={1}>
                         <Show when={multi()}>
                           <text
                             width={4}
@@ -1090,14 +1066,12 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                   if (item.type === "external") {
                     const acknowledged = () => store.answers[item.key] === true
                     return (
-                      <box paddingLeft={1}>
+                      <box>
                         <text>
                           <span style={{ fg: theme.text.muted }}>{truncate(formLabel(item), 40)}:</span>{" "}
                           <span
                             style={{
-                              fg: acknowledged()
-                                ? theme.text.feedback.success.base
-                                : theme.text.feedback.error.base,
+                              fg: acknowledged() ? theme.text.feedback.success.base : theme.text.feedback.error.base,
                             }}
                           >
                             {acknowledged() ? "Acknowledged" : "(acknowledgement required)"}
@@ -1111,7 +1085,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
                   const missing = () => !answered() && item.required === true
                   const invalid = () => formValidateValue(item, store.answers[item.key])
                   return (
-                    <box paddingLeft={1}>
+                    <box>
                       <text>
                         <span style={{ fg: theme.text.muted }}>{truncate(formLabel(item), 40)}:</span>{" "}
                         <span
@@ -1135,29 +1109,32 @@ export function FormPrompt(props: { form: FormWithLocation }) {
           </scrollbox>
         </Show>
       </box>
+      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>
+        {"─".repeat(dimensions().width)}
+      </text>
       <box
         flexDirection="row"
         flexShrink={0}
         gap={1}
-        paddingLeft={2}
-        paddingRight={3}
+        paddingLeft={gutter()}
+        paddingRight={gutter()}
         paddingBottom={1}
         justifyContent="space-between"
       >
         <box flexDirection="row" gap={2}>
           <Show when={!single()}>
             <text fg={theme.text.base}>
-              {"⇆"} <span style={{ fg: theme.text.muted }}>tab</span>
+              tab <span style={{ fg: theme.text.muted }}>next</span>
             </text>
           </Show>
           <Show when={!confirm() && !textual() && !externalField() && !store.editing}>
             <text fg={theme.text.base}>
-              {"↑↓"} <span style={{ fg: theme.text.muted }}>select</span>
+              ↑/↓ <span style={{ fg: theme.text.muted }}>choose</span>
             </text>
           </Show>
           <Show when={confirm() && reviewContentHeight() > reviewMaxHeight()}>
             <text fg={theme.text.base}>
-              {"↑↓"} <span style={{ fg: theme.text.muted }}>scroll</span>
+              ↑/↓ <span style={{ fg: theme.text.muted }}>scroll</span>
             </text>
           </Show>
           <text

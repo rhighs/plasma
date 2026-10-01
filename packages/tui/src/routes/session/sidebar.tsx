@@ -8,7 +8,10 @@ import { TextAttributes } from "@opentui/core"
 import "../../component/title-shimmer"
 
 import { getScrollAcceleration } from "../../util/scroll"
-import { SESSION_SIDEBAR_WIDTH } from "../../ui/layout"
+import { EmptyBorder } from "../../ui/border"
+import { SESSION_SIDEBAR_WIDTH, sheetGutter } from "../../ui/layout"
+
+const SIDEBAR_GUTTER = sheetGutter(SESSION_SIDEBAR_WIDTH)
 
 export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
   const data = useData()
@@ -20,16 +23,19 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
   return (
     <Show when={session()}>
       <box
-        backgroundColor={theme.background.raised.base}
+        border={["left"]}
+        customBorderChars={{ ...EmptyBorder, vertical: "│" }}
+        borderColor={theme.border.base}
+        backgroundColor={theme.background.base}
         width={SESSION_SIDEBAR_WIDTH}
         height="100%"
         paddingTop={1}
         paddingBottom={1}
-        paddingLeft={2}
-        paddingRight={2}
+        paddingLeft={SIDEBAR_GUTTER}
+        paddingRight={SIDEBAR_GUTTER}
         position={props.overlay ? "absolute" : "relative"}
       >
-        <box flexShrink={0} paddingRight={2} paddingBottom={1}>
+        <box flexShrink={0} paddingRight={SIDEBAR_GUTTER} paddingBottom={1}>
           <title_shimmer
             fg={theme.text.base}
             rename={{
@@ -37,11 +43,11 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
               title: withTimestampedFallback(session()),
             }}
             enabled={config.animations ?? true}
-            backdrop={theme.background.raised.base}
+            backdrop={theme.background.base}
             attributes={
               data.session.title.pending(props.sessionID) && config.animations === false
                 ? TextAttributes.DIM
-                : TextAttributes.BOLD
+                : undefined
             }
           >
             {withTimestampedFallback(session())}
@@ -61,12 +67,12 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
             width: 1,
             height: "100%",
             trackOptions: {
-              backgroundColor: theme.background.raised.base,
+              backgroundColor: theme.background.base,
               foregroundColor: theme.scrollbar.base,
             },
           }}
         >
-          <box flexShrink={0} gap={1} paddingRight={1}>
+          <box flexShrink={0} gap={1} paddingRight={SIDEBAR_GUTTER}>
             <Slot path="sidebar.content" input={{ sessionID: props.sessionID }} />
           </box>
         </scrollbox>

@@ -21,9 +21,17 @@ describe("promptStatus", () => {
   test("shows the provider next to the model", () => {
     expect(promptStatus({ width: 80, model: "Opus 4.1", variant: "high", provider: "Anthropic" }).slice(0, 3)).toEqual([
       { text: "Opus 4.1", tone: "base" },
-      { text: " high", tone: "accent2" },
+      { text: " high", tone: "identity" },
       { text: " · Anthropic", tone: "muted" },
     ])
+  })
+
+  test("uses identity for variants, activity for agents, and neutral text for context meters", () => {
+    const spans = promptStatus({ ...base, width: 200 })
+
+    expect(spans.find((span) => span.text === " high")?.tone).toBe("identity")
+    expect(spans.find((span) => span.id === "agents")?.tone).toBe("activity")
+    expect(spans.find((span) => span.text.startsWith("▰"))?.tone).toBe("base")
   })
 
   test("hides a zero side of the diff", () => {

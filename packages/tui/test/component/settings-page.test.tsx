@@ -175,7 +175,7 @@ async function setup(opts: Options = {}) {
 test.each([80, 160])("renders the tab bar, first tab rows and footer hints at %i columns", async (width) => {
   await using app = await setup({ width, tabs: TABS })
   const frame = app.captureCharFrame()
-  for (const title of ["[General]", "Appearance", "Models", "Providers", "Agent", "Workflows", "Hooks", "MCP", "Keys"])
+  for (const title of ["general", "appearance", "models", "providers", "agent", "workflows", "hooks", "mcp", "keys"])
     expect(frame).toContain(title)
   expect(frame).toContain("Verbosity")
   expect(frame).toContain("medium")
@@ -185,22 +185,22 @@ test.each([80, 160])("renders the tab bar, first tab rows and footer hints at %i
 
 test("left and right switch tabs and Tab jumps between rail groups", async () => {
   await using app = await setup({ tabs: TABS })
-  expect(app.line("▸ Session")).toContain("▸ Verbosity")
+  expect(app.line("› session")).toContain("▸ Verbosity")
   app.mockInput.pressTab()
-  await app.until((f) => f.includes("▸ Input") && f.includes("▸ Scroll speed"))
+  await app.until((f) => f.includes("› input") && f.includes("▸ Scroll speed"))
   app.mockInput.pressTab({ shift: true })
-  await app.until((f) => f.includes("▸ Session") && f.includes("▸ Verbosity"))
+  await app.until((f) => f.includes("› session") && f.includes("▸ Verbosity"))
   app.mockInput.pressArrow("right")
-  await app.until((f) => f.includes("[Appearance]") && f.includes("Theme"))
+  await app.until((f) => f.includes("Theme"))
   app.mockInput.pressArrow("left")
-  await app.until((f) => f.includes("[General]"))
+  await app.until((f) => f.includes("Verbosity"))
   app.mockInput.pressArrow("left")
-  await app.until((f) => f.includes("[Keys]"))
+  await app.until((f) => f.includes("app.exit"))
 })
 
 test("changed rows carry a marker until reset to the default", async () => {
   await using app = await setup({ tabs: TABS, focus: "animations" })
-  await app.until((f) => f.includes("[Appearance]"))
+  await app.until((f) => f.includes("Animations"))
   expect(app.line("Animations")).not.toContain("●")
   app.mockInput.pressEnter()
   await app.until(() => app.line("Animations").includes("on") && app.line("Animations").includes("●"))
@@ -224,7 +224,7 @@ test("search groups matches by tab and Enter lands on the row in its tab", async
   await app.mockInput.typeText("tier")
   await app.until((f) => f.includes("Fast tier") && f.includes("Strong tier"))
   const frame = app.captureCharFrame()
-  expect(frame).toContain("Models")
+  expect(frame).toContain("models")
   expect(frame).not.toContain("Verbosity")
   for (const _ of tiers) {
     if (app.line("Standard tier").includes("▸")) break
@@ -233,8 +233,8 @@ test("search groups matches by tab and Enter lands on the row in its tab", async
   }
   expect(app.line("Standard tier")).toContain("▸")
   app.mockInput.pressEnter()
-  await app.until((f) => f.includes("[Models]") && f.includes("▸ Standard tier") && !f.includes("enter jump"))
-  expect(app.captureCharFrame()).toContain("▸ Tiers")
+  await app.until((f) => f.includes("▸ Standard tier") && !f.includes("enter jump"))
+  expect(app.captureCharFrame()).toContain("› tiers")
 })
 
 test("a query with no matches shows the empty-state line", async () => {
@@ -256,7 +256,7 @@ test("AE1: a global model overridden by the project shows the global value and t
   })
   await app.until(() => app.line("Default model").includes("overridden by project → acme/b"))
   expect(app.line("Default model")).toContain("acme/a")
-  expect(app.captureCharFrame()).toContain("[Models]")
+  expect(app.captureCharFrame()).toContain("Default model")
 })
 
 test("a server write sends a patch and shows the new global value", async () => {
@@ -296,7 +296,7 @@ test("typing inside an inline edit changes the field and clearing it unsets", as
   await app.mockInput.typeText("neo")
   await app.until(() => app.line("Nickname").includes("neo"))
   expect(app.captureCharFrame()).not.toContain("enter jump")
-  expect(app.line("›")).toContain("type to search")
+  expect(app.line("◆")).toContain("type to search")
   app.mockInput.pressEnter()
   await app.until(() => app.line("Nickname").includes("neo") && app.line("Nickname").includes("●"))
   expect(app.cli.writes.at(-1)).toEqual({ nickname: "neo" })
@@ -354,19 +354,17 @@ test("/settings opens the page and a command palette setting deep-links to its r
     config: { animations: false, keybinds: { "supercode.settings": "f9" } },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("◆ auto"))
+  await setup.waitForFrame((frame) => /^\s*◆ /m.test(frame))
   setup.mockInput.pressKey("F9")
-  await setup.waitForFrame((frame) => frame.includes("[General]") && frame.includes("type to search"))
+  await setup.waitForFrame((frame) => frame.includes("Verbosity") && frame.includes("type to search"))
   expect(setup.captureCharFrame()).not.toContain("Search")
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("[General]") && frame.includes("◆ auto"))
+  await setup.waitForFrame((frame) => !frame.includes("type to search") && /^\s*◆ /m.test(frame))
 
   setup.mockInput.pressKey("p", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("commands"))
   await setup.mockInput.typeText("Auto-continue")
   await setup.waitForFrame((frame) => frame.includes("Settings · Agent"))
   setup.mockInput.pressEnter()
-  await setup.waitForFrame(
-    (frame) => frame.includes("[Agent]") && markSelected(setup.captureSpans()).includes("▸ Auto-continue"),
-  )
+  await setup.waitForFrame(() => markSelected(setup.captureSpans()).includes("▸ Auto-continue"))
 })

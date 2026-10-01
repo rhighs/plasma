@@ -50,7 +50,7 @@ import { DialogSessionRename } from "./dialog-session-rename"
 import { Keymap } from "../context/keymap"
 import { registerSupercodeSpinner } from "./register-spinner"
 import { SPINNER_FRAMES } from "./spinner-frames"
-import { SessionTabsRailControls, SessionTabHalfRow } from "./session-tabs-rail"
+import { SessionTabsRailControls } from "./session-tabs-rail"
 import "./title-shimmer"
 
 registerSupercodeSpinner()
@@ -122,7 +122,7 @@ const glowTextColor = (base: RGBA, glow: RGBA, index: number, width: number, lev
   tint(base, glow, 0.12 * unreadGlowIntensity(index, width) * level)
 
 function tabFeedbackColor(status: SessionTabsStatus, theme: ReturnType<typeof useTheme>) {
-  if (status.attention) return theme.hue.accent[200]
+  if (status.attention) return theme.text.attention
   if (status.unread === "error") return theme.text.feedback.error.base
   return undefined
 }
@@ -134,6 +134,7 @@ function TabIndicator(props: {
   width: number
   centered?: boolean
   color: RGBA
+  activityColor: RGBA
   unreadColor: RGBA
   backgroundColor: RGBA
   flashColor: RGBA
@@ -159,6 +160,7 @@ function TabIndicator(props: {
   })
   const fading = () => !props.status.unread && fade.value().opacity > 0
   const color = () => {
+    if (runs() && !props.numbers) return props.activityColor
     if (props.numbers || props.selected) return props.color
     if (unread()) return props.unreadColor
     if (!fading()) return props.color
@@ -194,7 +196,7 @@ function TabIndicator(props: {
           </text>
         }
       >
-        <spinner frames={spinner().frames} interval={spinner().interval} color={props.color} />
+        <spinner frames={spinner().frames} interval={spinner().interval} color={color()} />
       </Show>
     </box>
   )
@@ -369,8 +371,8 @@ export function createTabMarquee(animations: () => boolean) {
 function TabContextMenu(props: { state: TabContextMenuState; tabs: SessionTabsController; onClose: () => void }) {
   const dimensions = useTerminalDimensions()
   const theme = useTheme()
-  const background = () => theme.background.raised.base
-  const actionHovered = () => theme.background.raised.high
+  const background = () => theme.background.base
+  const actionHovered = () => theme.background.action.primary.hovered
   const dialog = useDialog()
   const clipboard = useClipboard()
   const toast = useToast()
@@ -469,7 +471,7 @@ function TabContextMenu(props: { state: TabContextMenuState; tabs: SessionTabsCo
                   run(index())
                 }}
               >
-                <text fg={theme.text.base} selectable={false}>
+                <text fg={theme.text.action.primary.base} selectable={false}>
                   {action.title}
                 </text>
               </box>
@@ -532,18 +534,17 @@ function VerticalSessionTabs(props: {
   const dimensions = useTerminalDimensions()
   const renderer = useRenderer()
   const theme = useTheme()
-  const background = () => theme.background.raised.base
+  const background = () => theme.background.base
   const actionSelected = () => theme.background.action.primary.selected
-  const actionHovered = () => theme.background.raised.high
-  const base = useTheme()
+  const actionHovered = () => theme.background.action.primary.hovered
   const config = useConfig().data
   const animations = () => props.animations ?? config.animations ?? true
   const width = () => props.width ?? SESSION_SIDEBAR_WIDTH
   const compact = createMemo(() => width() < SESSION_TABS_COMPACT_BREAKPOINT)
   const tooltipWidth = () => Math.min(54, dimensions().width - width())
   const stride = () => (compact() ? 2 : 3)
-  const unreadColor = () => theme.hue.accent[200]
-  const activeNumber = () => theme.hue.interactive[200]
+  const unreadColor = () => theme.text.attention
+  const activeNumber = () => theme.text.formfield.selected
   const idleNumber = () => tint(theme.text.formfield.base, background(), 0.55)
   const separatorUpperPulseColor = createMemo(() => tint(background(), theme.text.base, 0.04))
   const separatorLowerPulseColor = createMemo(() => tint(background(), theme.text.base, 0.05))
@@ -582,16 +583,6 @@ function VerticalSessionTabs(props: {
     return moveSessionTab(tabs.tabs(), pending.sessionID, pending.index)
   })
   const items = ordered
-  const highlightColor = createMemo(() =>
-    tint(background(), actionHovered(), actionHovered().a),
-  )
-  const highlighted = (sessionID: string | undefined) =>
-    sessionID !== undefined && (activeID() === sessionID || hovered() === sessionID || dragging() === sessionID)
-  const addHighlighted = () => newTab() || addHovered()
-  const belowHighlighted = createMemo(() => {
-    const tab = items()[Math.floor(scrollTop() / stride())]
-    return tab ? highlighted(tab.sessionID) : addHighlighted()
-  })
   createEffect(() => {
     const active = marquee.active()
     if (active && !items().some((tab) => tab.sessionID === active)) marquee.reset()
@@ -702,8 +693,17 @@ function VerticalSessionTabs(props: {
       onMouseDrag={drag}
       onMouseDragEnd={release}
     >
+      <box
+        position="absolute"
+        top={0}
+        right={0}
+        width={1}
+        height="100%"
+        zIndex={3}
+        backgroundColor={theme.border.base}
+      />
       <Show when={compact()}>
-        <SessionTabsRailControls width={width()} tabs={tabs} belowHighlighted={belowHighlighted()} />
+        <SessionTabsRailControls width={width()} tabs={tabs} />
       </Show>
       <scrollbox
         ref={(element) => {
@@ -836,9 +836,7 @@ function VerticalSessionTabs(props: {
               const separatorUpperColor = createMemo(() =>
                 tint(background(), previousGlowHue(), 0.1 * previousGlowLevel()),
               )
-              const separatorLowerColor = createMemo(() =>
-                tint(background(), glowHue(), 0.12 * glowLevel()),
-              )
+              const separatorLowerColor = createMemo(() => tint(background(), glowHue(), 0.12 * glowLevel()))
               const titleColor = (index: number, separator: boolean) => {
                 const level = titleGlow.value().level
                 const color =
@@ -897,32 +895,6 @@ function VerticalSessionTabs(props: {
                   }}
                 >
                   <Show when={compact()}>
-                    <Show when={highlighted(tab.sessionID)}>
-                      <SessionTabHalfRow
-                        top={-1}
-                        edge="top"
-                        width={width()}
-                        color={pulseBackground()}
-                        background={
-                          highlighted(items()[index() - 1]?.sessionID) ? highlightColor() : background()
-                        }
-                      />
-                      <SessionTabHalfRow
-                        top={1}
-                        edge="bottom"
-                        width={width()}
-                        color={pulseBackground()}
-                        background={
-                          (
-                            index() === items().length - 1
-                              ? addHighlighted()
-                              : highlighted(items()[index() + 1]?.sessionID)
-                          )
-                            ? highlightColor()
-                            : background()
-                        }
-                      />
-                    </Show>
                     <box height={1} flexDirection="row" justifyContent="center">
                       <TabIndicator
                         centered
@@ -938,6 +910,7 @@ function VerticalSessionTabs(props: {
                               ? numberColor()
                               : (tabFeedbackColor(status(), theme) ?? (runs() ? activeNumber() : foreground()))
                         }
+                        activityColor={theme.text.activity}
                         unreadColor={tabFeedbackColor(status(), theme) ?? unreadColor()}
                         backgroundColor={pulseBackground()}
                         flashColor={theme.text.base}
@@ -945,7 +918,6 @@ function VerticalSessionTabs(props: {
                         numbers={props.numbers}
                         spinner={props.spinner}
                         unreadMarker={props.unreadMarker}
-                        attributes={selected() ? TextAttributes.BOLD : undefined}
                       />
                     </box>
                   </Show>
@@ -1025,6 +997,7 @@ function VerticalSessionTabs(props: {
                           label={sessionTabNumberLabel(index())}
                           width={numberWidth()}
                           color={numberColor()}
+                          activityColor={theme.text.activity}
                           unreadColor={tabFeedbackColor(status(), theme) ?? unreadColor()}
                           backgroundColor={pulseBackground()}
                           flashColor={theme.text.base}
@@ -1032,7 +1005,6 @@ function VerticalSessionTabs(props: {
                           numbers={props.numbers}
                           spinner={props.spinner}
                           unreadMarker={props.unreadMarker}
-                          attributes={selected() ? TextAttributes.BOLD : undefined}
                         />
                         <title_shimmer
                           width={titleWidth()}
@@ -1043,13 +1015,7 @@ function VerticalSessionTabs(props: {
                           backdrop={pulseBackground()}
                           wrapMode="none"
                           selectable={false}
-                          attributes={
-                            status().renaming && !animations()
-                              ? TextAttributes.DIM
-                              : selected()
-                                ? TextAttributes.BOLD
-                                : undefined
-                          }
+                          attributes={status().renaming && !animations() ? TextAttributes.DIM : undefined}
                         >
                           <Show
                             when={scrolling() || titleGlow.value().level > 0 || titleFades()}
@@ -1158,27 +1124,10 @@ function VerticalSessionTabs(props: {
               }}
               onMouseDragEnd={() => (addPressed = false)}
             >
-              <Show when={compact() && addHighlighted()}>
-                <SessionTabHalfRow
-                  top={-1}
-                  edge="top"
-                  width={width()}
-                  color={highlightColor()}
-                  background={highlighted(items().at(-1)?.sessionID) ? highlightColor() : background()}
-                />
-                <SessionTabHalfRow
-                  top={1}
-                  edge="bottom"
-                  width={width()}
-                  color={highlightColor()}
-                  background={background()}
-                />
-              </Show>
               <text
                 width={compact() ? 1 : 2}
                 fg={newTab() || addHovered() ? theme.text.base : idleNumber()}
                 selectable={false}
-                attributes={newTab() ? TextAttributes.BOLD : undefined}
               >
                 +
               </text>
@@ -1187,7 +1136,6 @@ function VerticalSessionTabs(props: {
                   fg={newTab() || addHovered() ? theme.text.base : theme.text.muted}
                   wrapMode="none"
                   selectable={false}
-                  attributes={newTab() ? TextAttributes.BOLD : undefined}
                 >
                   {NEW_SESSION_TAB_TITLE}
                 </text>
@@ -1224,15 +1172,21 @@ function VerticalSessionTabs(props: {
             width={tooltipWidth()}
             height={4}
             paddingY={1}
+            backgroundColor={background()}
             zIndex={2000}
           >
-            <SessionTabHalfRow
+            <text
+              position="absolute"
               top={0}
-              edge="top"
+              left={0}
               width={tooltipWidth()}
-              color={background()}
-              background={base.background.base}
-            />
+              height={1}
+              fg={theme.border.base}
+              selectable={false}
+              wrapMode="none"
+            >
+              {"─".repeat(tooltipWidth())}
+            </text>
             <box height={2} paddingX={1} backgroundColor={background()}>
               <text fg={theme.text.base} wrapMode="none" selectable={false}>
                 {Locale.truncateWidth(
@@ -1246,13 +1200,18 @@ function VerticalSessionTabs(props: {
                 {Locale.takeWidth(detail(sessionID()), tooltipWidth() - 2)}
               </text>
             </box>
-            <SessionTabHalfRow
+            <text
+              position="absolute"
               top={3}
-              edge="bottom"
+              left={0}
               width={tooltipWidth()}
-              color={background()}
-              background={base.background.base}
-            />
+              height={1}
+              fg={theme.border.base}
+              selectable={false}
+              wrapMode="none"
+            >
+              {"─".repeat(tooltipWidth())}
+            </text>
           </box>
         )}
       </Show>
@@ -1305,8 +1264,8 @@ function HorizontalSessionTabs(props: {
   onCleanup(clearCloseHold)
   // A captured drag ends with a synthetic up on its drop target; do not turn that into a click.
   let suppressClick = false
-  const unreadColor = () => theme.hue.accent[200]
-  const activeNumber = () => theme.hue.interactive[200]
+  const unreadColor = () => theme.text.attention
+  const activeNumber = () => theme.text.formfield.selected
   const idleNumber = () => tint(theme.text.formfield.base, theme.background.base, 0.55)
   const newTab = () => tabs.newTab?.() ?? false
   const activeID = createMemo(() => (newTab() ? NEW_SESSION_TAB.sessionID : tabs.current()))
@@ -1548,8 +1507,7 @@ function HorizontalSessionTabs(props: {
           const background = createMemo(() => {
             const lifted = (hovered() === tab.sessionID || dragged()) && !selected()
             const base = lifted ? theme.background.action.primary.hovered : theme.background.base
-            // A dragged tab lifts to full selected elevation while it is held.
-            return tint(base, theme.decrease(theme.background.raised.base), dragged() ? 1 : selection())
+            return tint(base, theme.background.action.primary.selected, dragged() ? 1 : selection())
           })
           const pulseColor = () => tint(background(), theme.text.base, 0.45)
           // The edge flash washes toward a brighter stop on the same background-to-text ramp,
@@ -1619,7 +1577,6 @@ function HorizontalSessionTabs(props: {
             // The number brightens faintly as the running sweep passes beneath it.
             return tint(color, theme.text.base, Math.max(numberIgnition.value().level, 0.15 * sweepLevel()))
           }
-          const bold = () => (selected() || dragged() ? TextAttributes.BOLD : undefined)
           const closeColor = () => tint(theme.text.muted, theme.text.base, 0.6)
           return (
             <box
@@ -1678,6 +1635,7 @@ function HorizontalSessionTabs(props: {
                   label={tab === NEW_SESSION_TAB ? "+" : sessionTabNumberLabel(tabNumber() - 1)}
                   width={numberWidth()}
                   color={numberColor()}
+                  activityColor={theme.text.activity}
                   unreadColor={feedbackColor() ?? unreadColor()}
                   backgroundColor={background()}
                   flashColor={theme.text.base}
@@ -1685,7 +1643,6 @@ function HorizontalSessionTabs(props: {
                   numbers={props.numbers}
                   spinner={props.spinner}
                   unreadMarker={props.unreadMarker}
-                  attributes={bold()}
                 />
                 <title_shimmer
                   width={availableTitleWidth()}
@@ -1696,7 +1653,7 @@ function HorizontalSessionTabs(props: {
                   backdrop={background()}
                   wrapMode="none"
                   selectable={false}
-                  attributes={status().renaming && !animations() ? TextAttributes.DIM : bold()}
+                  attributes={status().renaming && !animations() ? TextAttributes.DIM : undefined}
                 >
                   <Show when={scrolling() || glows() || titleFades()} fallback={visibleTitle()}>
                     <Index each={visibleTitleParts()}>

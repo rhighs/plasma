@@ -18,8 +18,8 @@ export function SidebarTeam(props: { context: Plugin.Context; sessionID: string 
     <Show when={team()}>
       {(info) => (
         <box>
-          <text fg={theme.text.base} wrapMode="none" truncate>
-            <b>Team</b> {info().name}
+          <text fg={theme.text.muted} wrapMode="none" truncate>
+            team · <span style={{ fg: theme.text.base }}>{info().name}</span>
             <Show when={unread() > 0}>
               <span style={{ fg: theme.text.muted }}> · {unread()} unread</span>
             </Show>
@@ -30,7 +30,7 @@ export function SidebarTeam(props: { context: Plugin.Context; sessionID: string 
               const count = () => data.team.unread.count(m.sessionID)
               return (
                 <box flexDirection="row" gap={1} minWidth={0}>
-                  <text flexShrink={0} fg={active() ? theme.hue.interactive[200] : theme.text.muted}>
+                  <text flexShrink={0} fg={active() ? theme.text.activity : theme.text.muted}>
                     {active() ? "◆" : "○"}
                   </text>
                   <text fg={theme.text.base} wrapMode="none" truncate flexShrink={1} minWidth={0}>
@@ -40,7 +40,7 @@ export function SidebarTeam(props: { context: Plugin.Context; sessionID: string 
                     {m.agent}
                   </text>
                   <Show when={count() > 0}>
-                    <text fg={theme.text.base} wrapMode="none" flexShrink={0}>
+                    <text fg={theme.text.attention} wrapMode="none" flexShrink={0}>
                       {count()}✉
                     </text>
                   </Show>

@@ -1,4 +1,4 @@
-import { TextAttributes, type CodeRenderable, type ScrollBoxRenderable } from "@opentui/core"
+import { type CodeRenderable, type ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import type { SessionMessageAssistantTool } from "@supercode/client/promise"
 import { Option, Schema } from "effect"
@@ -8,7 +8,7 @@ import { useConfig } from "../../config"
 import { unconfirmedCopy, useClipboard } from "../../context/clipboard"
 import { Keymap } from "../../context/keymap"
 import { useTheme, useThemes } from "../../context/theme"
-import { useDialog } from "../../ui/dialog"
+import { DialogFrame, DialogHints, useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
 import { Locale } from "../../util/locale"
 import { getScrollAcceleration } from "../../util/scroll"
@@ -57,7 +57,7 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
   // Code and JSON never wrap, so the content height is known up front. Sizing
   // synchronously lets the dialog open complete instead of growing over frames.
   const height = createMemo(() => {
-     const width = Math.max(20, dimensions().width - 6)
+    const width = Math.max(20, dimensions().width - 6)
     const body = highlighted()
     const outputRows = body ? lineCount(body.json) + wrappedRows(body.rest, width) : wrappedRows(text(), width) || 1
     return Math.min(maxHeight(), (lineCount(code()) || 1) + outputRows + 3)
@@ -99,16 +99,34 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
   }))
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
-      <box flexDirection="row" gap={2}>
-        <text fg={theme.text.base} attributes={TextAttributes.BOLD} flexGrow={1}>
-          execute
-        </text>
-        <text fg={failed() ? theme.text.feedback.error.base : theme.text.muted}>{status()}</text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
+    <DialogFrame
+      title="execute"
+      gap={1}
+      meta={<text fg={failed() ? theme.text.feedback.error.base : theme.text.muted}>{status().toLowerCase()}</text>}
+      footer={
+        <box flexDirection="row" gap={2} flexWrap="wrap">
+          <DialogHints
+            hints={[
+              ["↑↓", "scroll"],
+              ["←→", "pan"],
+            ]}
+          />
+          <text onMouseUp={() => copy("code")}>
+            <span style={{ fg: copied() === "code" ? theme.text.feedback.success.base : theme.text.base }}>
+              {copied() === "code" ? "✓" : "c"}
+            </span>
+            <span style={{ fg: theme.text.muted }}>{copied() === "code" ? " copied code" : " copy code"}</span>
+          </text>
+          <text onMouseUp={() => copy("output")}>
+            <span style={{ fg: copied() === "output" ? theme.text.feedback.success.base : theme.text.base }}>
+              {copied() === "output" ? "✓" : "o"}
+            </span>
+            <span style={{ fg: theme.text.muted }}>{copied() === "output" ? " copied output" : " copy output"}</span>
+          </text>
+          <DialogHints hints={[["esc", "close"]]} />
+        </box>
+      }
+    >
       <scrollbox
         id="execute-detail-scroll"
         ref={(value: ScrollBoxRenderable) => (scroll = value)}
@@ -118,17 +136,13 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
       >
         <box gap={1}>
           <box>
-            <text fg={theme.text.muted} attributes={TextAttributes.BOLD}>
-              Code
-            </text>
+            <text fg={theme.text.muted}>code</text>
             <Show when={code()} fallback={<text fg={theme.text.muted}>Waiting for code…</text>}>
               {(value) => <GutteredCode content={value()} filetype="typescript" digits={digits()} blocks={blocks} />}
             </Show>
           </box>
           <box>
-            <text fg={theme.text.muted} attributes={TextAttributes.BOLD}>
-              Output
-            </text>
+            <text fg={theme.text.muted}>output</text>
             <Show
               when={highlighted()}
               fallback={
@@ -158,23 +172,7 @@ export function DialogExecute(props: { part: SessionMessageAssistantTool }) {
           </box>
         </box>
       </scrollbox>
-      <box flexDirection="row" gap={3} flexWrap="wrap">
-        <text fg={theme.text.muted}>↑/↓ ←/→ scroll</text>
-        <text onMouseUp={() => copy("code")}>
-          <span style={{ fg: copied() === "code" ? theme.text.feedback.success.base : theme.text.base }}>
-            <b>{copied() === "code" ? "✓ copied" : "c"}</b>
-          </span>
-          <span style={{ fg: theme.text.muted }}>{copied() === "code" ? "" : " copy code"}</span>
-        </text>
-        <text onMouseUp={() => copy("output")}>
-          <span style={{ fg: copied() === "output" ? theme.text.feedback.success.base : theme.text.base }}>
-            <b>{copied() === "output" ? "✓ copied" : "o"}</b>
-          </span>
-          <span style={{ fg: theme.text.muted }}>{copied() === "output" ? "" : " copy output"}</span>
-        </text>
-        <text fg={theme.text.muted}>esc back</text>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }
 

@@ -1,4 +1,4 @@
-import { CliRenderEvents, TextAttributes, type Renderable } from "@opentui/core"
+import { CliRenderEvents, type Renderable } from "@opentui/core"
 import { TimeToFirstDraw, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { open } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -14,6 +14,7 @@ import { Keymap } from "../context/keymap"
 import { useTheme, useThemes } from "../context/theme"
 import { DevTools } from "../devtools"
 import { useDialog } from "../ui/dialog"
+import { sheetGutter } from "../ui/layout"
 import { DialogExperiments } from "./dialog-experiments"
 import { usePlugin } from "../plugin/context"
 import { errorMessage } from "../util/error"
@@ -227,7 +228,7 @@ export function DevToolsBar() {
   }
 
   return (
-    <box height={1} flexShrink={0} flexDirection="row" backgroundColor={theme.decrease(theme.background.base)}>
+    <box height={1} flexShrink={0} flexDirection="row" backgroundColor={theme.background.base}>
       <Show when={panel()}>
         <box
           position="absolute"
@@ -264,11 +265,11 @@ export function DevToolsBar() {
           }
         >
           {" "}
-          Server
+          server
         </text>
         <Show when={panel() === "server"}>
           <PanelBox>
-            <PanelTitle>Server</PanelTitle>
+            <PanelTitle>server</PanelTitle>
             <Row label="Status" value={connected() ? "Connected" : client.connection.status()} />
             <Show when={client.connection.attempt() > 0}>
               <Row label="Reconnect" value={String(client.connection.attempt())} />
@@ -311,11 +312,11 @@ export function DevToolsBar() {
           }
         >
           {" "}
-          UI
+          ui
         </text>
         <Show when={panel() === "ui"}>
           <PanelBox>
-            <PanelTitle>UI</PanelTitle>
+            <PanelTitle>ui</PanelTitle>
             <Row label="Status" value={runtime()} />
             <ProcessStat
               label="Loop"
@@ -331,16 +332,16 @@ export function DevToolsBar() {
               decimals={0}
             />
             <Action onClick={() => renderer.toggleDebugOverlay()} hoverBackground>
-              {debugOverlay() ? "[x]" : "[ ]"} Debug overlay
+              {debugOverlay() ? "[x]" : "[ ]"} debug overlay
             </Action>
           </PanelBox>
         </Show>
       </BarItem>
       <BarItem active={panel() === "theme"} onClick={() => toggle("theme")}>
-        <text fg={panel() === "theme" ? theme.text.action.primary.focused : theme.text.muted}>Theme</text>
+        <text fg={panel() === "theme" ? theme.text.action.primary.focused : theme.text.muted}>theme</text>
         <Show when={panel() === "theme"}>
           <PanelBox>
-            <PanelTitle>Theme</PanelTitle>
+            <PanelTitle>theme</PanelTitle>
             <Row label="Name" value={themes.selected} />
             <Row label="Mode" value={mode()} />
             <For each={themePerformance()}>{(entry) => <Row label={entry.key} value={String(entry.value)} />}</For>
@@ -348,12 +349,12 @@ export function DevToolsBar() {
         </Show>
       </BarItem>
       <BarItem active={panel() === "tools"} onClick={() => toggle("tools")}>
-        <text fg={panel() === "tools" ? theme.text.action.primary.focused : theme.text.muted}>Tools</text>
+        <text fg={panel() === "tools" ? theme.text.action.primary.focused : theme.text.muted}>tools</text>
         <Show when={panel() === "tools"}>
           <PanelBox>
-            <PanelTitle>Tools</PanelTitle>
+            <PanelTitle>tools</PanelTitle>
             <Action onClick={() => void dump()} disabled={dumping()} hoverBackground>
-              {dumping() ? "Writing debug snapshot…" : "Write debug snapshot"}
+              {dumping() ? "writing debug snapshot…" : "write debug snapshot"}
             </Action>
             <Show when={dumpPath()}>
               {(file) => (
@@ -370,9 +371,7 @@ export function DevToolsBar() {
               )}
             </Show>
             <box marginTop={1}>
-              <text fg={elevatedTheme.text.base} attributes={TextAttributes.BOLD}>
-                Render
-              </text>
+              <text fg={elevatedTheme.text.muted}>render</text>
               <Action
                 onClick={() =>
                   void config.update((draft) => {
@@ -381,7 +380,7 @@ export function DevToolsBar() {
                 }
                 hoverBackground
               >
-                {timing() ? "[x]" : "[ ]"} Time to first draw
+                {timing() ? "[x]" : "[ ]"} time to first draw
               </Action>
               <Action
                 onClick={() =>
@@ -391,7 +390,7 @@ export function DevToolsBar() {
                 }
                 hoverBackground
               >
-                {turnTokens() ? "[x]" : "[ ]"} Turn token usage
+                {turnTokens() ? "[x]" : "[ ]"} turn token usage
               </Action>
               <Show when={Boolean(turnTokens())}>
                 <Action
@@ -402,16 +401,14 @@ export function DevToolsBar() {
                   }
                   hoverBackground
                 >
-                  {verboseTurnTokens() ? "[x]" : "[ ]"} Turn token usage (verbose)
+                  {verboseTurnTokens() ? "[x]" : "[ ]"} turn token usage (verbose)
                 </Action>
               </Show>
             </box>
             <For each={groups()}>
               {(group) => (
                 <box marginTop={1}>
-                  <text fg={elevatedTheme.text.base} attributes={TextAttributes.BOLD}>
-                    {group.title}
-                  </text>
+                  <text fg={elevatedTheme.text.muted}>{group.title.toLowerCase()}</text>
                   <For each={group.entries}>{(entry) => <Row label={entry.key} value={String(entry.value)} />}</For>
                 </box>
               )}
@@ -426,10 +423,10 @@ export function DevToolsBar() {
           dialog.replace(() => <DialogExperiments />)
         }}
       >
-        <text fg={theme.text.muted}>Experiments</text>
+        <text fg={theme.text.muted}>experiments</text>
       </BarItem>
       <box flexGrow={1} minWidth={0}>
-        <TimeToFirstDraw visible={timing()} width="100%" fg={theme.text.muted} label="Time to first draw" />
+        <TimeToFirstDraw visible={timing()} width="100%" fg={theme.text.muted} label="time to first draw" />
       </box>
     </box>
   )
@@ -469,25 +466,52 @@ function BarItem(props: ParentProps<{ active: boolean; onClick: () => void }>) {
 function PanelBox(props: ParentProps) {
   const theme = useTheme()
   const renderer = useRenderer()
+  const dimensions = useTerminalDimensions()
+  const width = () => Math.min(42, dimensions().width)
+  const gutter = () => sheetGutter(width())
   return (
     <box
       position="absolute"
       zIndex={2600}
       bottom={1}
       left={-1}
-      width={42}
-      paddingLeft={2}
-      paddingRight={2}
+      width={width()}
+      paddingLeft={gutter()}
+      paddingRight={gutter()}
       paddingTop={1}
       paddingBottom={1}
-      backgroundColor={theme.background.raised.base}
+      backgroundColor={theme.background.base}
       flexDirection="column"
       onMouseUp={(event) => {
         if (renderer.getSelection()?.getSelectedText()) return
         event.stopPropagation()
       }}
     >
+      <text
+        position="absolute"
+        top={0}
+        left={0}
+        width={width()}
+        height={1}
+        fg={theme.border.base}
+        selectable={false}
+        wrapMode="none"
+      >
+        {"─".repeat(width())}
+      </text>
       {props.children}
+      <text
+        position="absolute"
+        bottom={0}
+        left={0}
+        width={width()}
+        height={1}
+        fg={theme.border.base}
+        selectable={false}
+        wrapMode="none"
+      >
+        {"─".repeat(width())}
+      </text>
     </box>
   )
 }
@@ -495,7 +519,7 @@ function PanelBox(props: ParentProps) {
 function PanelTitle(props: ParentProps) {
   const theme = useTheme()
   return (
-    <text fg={theme.text.base} attributes={TextAttributes.BOLD} marginBottom={1}>
+    <text fg={theme.text.muted} marginBottom={1}>
       {props.children}
     </text>
   )
@@ -505,7 +529,7 @@ function Row(props: { label: string; value: string }) {
   const theme = useTheme()
   return (
     <box flexDirection="row">
-      <text fg={theme.text.muted}>{props.label}</text>
+      <text fg={theme.text.muted}>{props.label.toLowerCase()}</text>
       <box flexGrow={1} />
       <text fg={theme.text.base}>{props.value}</text>
     </box>
@@ -518,7 +542,7 @@ function Action(props: ParentProps<{ onClick: () => void; disabled?: boolean; ho
   return (
     <box
       backgroundColor={
-        props.hoverBackground && hovered() && !props.disabled ? theme.background.raised.high : undefined
+        props.hoverBackground && hovered() && !props.disabled ? theme.background.action.primary.hovered : undefined
       }
       onMouseOver={() => setHovered(true)}
       onMouseOut={() => setHovered(false)}
@@ -547,7 +571,7 @@ function ProcessStat(props: { label: string; values: readonly number[]; unit: st
   return (
     <box flexDirection="row">
       <box width={7}>
-        <text fg={theme.text.muted}>{props.label}</text>
+        <text fg={theme.text.muted}>{props.label.toLowerCase()}</text>
       </box>
       <box flexGrow={1}>
         <text fg={props.values.length ? theme.text.base : theme.text.muted}>{brailleGraph(props.values)}</text>

@@ -42,7 +42,7 @@ test("wordmark is custom lowercase letterforms within 40 columns", () => {
   expect(wordmark.join("")).not.toMatch(/[█▀▄]/)
 })
 
-test("large logo paints only the mark in the accent", async () => {
+test("large logo paints only the mark with the identity token", async () => {
   let theme!: ReturnType<typeof useTheme>
   const app = await render(
     () => {
@@ -56,8 +56,9 @@ test("large logo paints only the mark in the accent", async () => {
     const frame = await app.waitForFrame((f) => f.includes("◆"))
     expect(frame).toContain(wordmark[1])
     const spans = app.captureSpans()
-    const accent = theme.hue.accent[200]
-    const painted = spans.lines.flatMap((line) => line.spans.filter((s) => s.fg.equals(accent) && s.text.trim()))
+    const painted = spans.lines.flatMap((line) =>
+      line.spans.filter((span) => span.fg.equals(theme.text.identity) && span.text.trim()),
+    )
     expect(painted.map((s) => s.text.trim())).toEqual(["◆"])
   } finally {
     app.renderer.destroy()

@@ -3,6 +3,8 @@ import { useConfig } from "../config"
 import { DialogSelect } from "../ui/dialog-select"
 import { useTheme } from "../context/theme"
 import { useToast } from "../ui/toast"
+import { useTerminalDimensions } from "@opentui/solid"
+import { sheetGutter } from "../ui/layout"
 
 type Experiment = {
   id: string
@@ -19,6 +21,8 @@ export function DialogExperiments() {
   const config = useConfig()
   const theme = useTheme()
   const toast = useToast()
+  const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const [selected, setSelected] = createSignal<Experiment>()
   const [saving, setSaving] = createSignal(false)
 
@@ -56,11 +60,11 @@ export function DialogExperiments() {
       onMove={(option) => setSelected(option.value)}
       onSelect={(option) => void change(option.value)}
       emptyView={
-        <box paddingLeft={4} paddingRight={4}>
+        <box paddingLeft={gutter()} paddingRight={gutter()}>
           <text fg={theme.text.muted}>No experiments available</text>
         </box>
       }
-      footerHints={experiments.length > 0 ? [{ title: "←/→", label: "change" }] : []}
+      footerHints={experiments.length > 0 ? [{ title: "change", label: "←/→" }] : []}
       bindings={
         experiments.length > 0
           ? [

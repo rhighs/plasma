@@ -8,7 +8,7 @@ import { unconfirmedCopy, useClipboard } from "../../context/clipboard"
 import { Keymap } from "../../context/keymap"
 import { useTheme, useThemes } from "../../context/theme"
 import { usePlugin } from "../../plugin/context"
-import { useDialog } from "../../ui/dialog"
+import { DialogFrame, useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
 import { getScrollAcceleration } from "../../util/scroll"
 import { useClient } from "../../context/client"
@@ -35,7 +35,7 @@ export default Plugin.define({
         return (
           <Show when={pending() > 0}>
             <box flexShrink={0}>
-              <Spinner color={theme.hue.interactive[200]}>/btw</Spinner>
+              <Spinner color={theme.text.muted}>/btw</Spinner>
             </box>
           </Show>
         )
@@ -79,7 +79,15 @@ export default Plugin.define({
                     const current = route.data
                     if (current.type !== "session" || current.sessionID !== sessionID) return
                     context.ui.dialog.show(() => (
-                      <Answer sessionID={sessionID} through={through} question={question} answer={result.text.trim()} agent={result.agent} model={result.model} markdown={plugins.markdown} />
+                      <Answer
+                        sessionID={sessionID}
+                        through={through}
+                        question={question}
+                        answer={result.text.trim()}
+                        agent={result.agent}
+                        model={result.model}
+                        markdown={plugins.markdown}
+                      />
                     ))
                     context.ui.dialog.set({ size: "large" })
                   })
@@ -129,7 +137,12 @@ export function Answer(props: {
   const fork = async () => {
     if (forking()) return
     setForking(true)
-    await client.api.session.fork({ sessionID: props.sessionID, through: props.through, appended: { question: props.question, answer: props.answer, agent: props.agent, model: props.model } })
+    await client.api.session
+      .fork({
+        sessionID: props.sessionID,
+        through: props.through,
+        appended: { question: props.question, answer: props.answer, agent: props.agent, model: props.model },
+      })
       .then((session) => openFork({ sessionID: session.id, route, dialog, toast }))
       .catch(toast.error)
       .finally(() => setForking(false))
@@ -155,17 +168,34 @@ export function Answer(props: {
   })
 
   return (
-    <box gap={1} paddingBottom={1}>
-      <box flexDirection="row" gap={2} paddingLeft={2} paddingRight={2}>
-        <text fg={theme.text.muted} flexShrink={0}>
-          /btw
-        </text>
-        <box flexGrow={1} />
-        <text fg={theme.text.muted} flexShrink={0} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
-      <text fg={theme.border.base} wrapMode="none" flexShrink={0}>{"─".repeat(dimensions().width)}</text>
+    <DialogFrame
+      title="/btw"
+      footer={
+        <box flexDirection="row" flexWrap="wrap">
+          <text onMouseUp={copy}>
+            <span style={{ fg: copied() ? theme.text.feedback.success.base : theme.text.base }}>
+              {copied() ? "✓" : "c"}
+            </span>
+            <span style={{ fg: theme.text.muted }}>{copied() ? " copied" : " copy"}</span>
+          </text>
+          <text fg={theme.text.muted}>{" · "}</text>
+          <text onMouseUp={() => void fork()}>
+            <span style={{ fg: theme.text.base }}>f</span>
+            <span style={{ fg: theme.text.muted }}>{forking() ? " forking…" : " fork"}</span>
+          </text>
+          <text fg={theme.text.muted}>{" · "}</text>
+          <text>
+            <span style={{ fg: theme.text.base }}>j/k ↑/↓</span>
+            <span style={{ fg: theme.text.muted }}> scroll</span>
+          </text>
+          <text fg={theme.text.muted}>{" · "}</text>
+          <text onMouseUp={() => dialog.clear()}>
+            <span style={{ fg: theme.text.base }}>esc</span>
+            <span style={{ fg: theme.text.muted }}> close</span>
+          </text>
+        </box>
+      }
+    >
       <scrollbox
         ref={(element: ScrollBoxRenderable) => (scroll = element)}
         maxHeight={maxHeight()}
@@ -173,8 +203,10 @@ export function Answer(props: {
         scrollbarOptions={{ visible: false }}
         scrollAcceleration={getScrollAcceleration(config)}
       >
-        <box paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1}>
-          <text fg={theme.text.muted} wrapMode="word">{props.question}</text>
+        <box paddingTop={1} paddingBottom={1}>
+          <text fg={theme.text.muted} wrapMode="word">
+            {props.question}
+          </text>
           <markdown
             syntaxStyle={syntax()}
             renderNode={props.markdown()}
@@ -187,16 +219,6 @@ export function Answer(props: {
           />
         </box>
       </scrollbox>
-      <box flexDirection="row" gap={3} paddingLeft={2} paddingRight={2}>
-        <text onMouseUp={copy}>
-          <span style={{ fg: copied() ? theme.text.feedback.success.base : theme.text.base }}>
-            <b>{copied() ? "✓ copied" : "c"}</b>
-          </span>
-          <span style={{ fg: theme.text.muted }}>{copied() ? "" : " copy"}</span>
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => void fork()}>{forking() ? "forking…" : "f fork"}</text>
-        <text fg={theme.text.muted}>j/k ↑/↓ scroll</text>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }

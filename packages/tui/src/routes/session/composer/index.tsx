@@ -1,8 +1,7 @@
 import { createEffect, createMemo, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
-import { TextAttributes } from "@opentui/core"
 import { useTheme } from "../../../context/theme"
-import { SplitBorder } from "../../../ui/border"
+import { EmptyBorder } from "../../../ui/border"
 import { Keymap } from "../../../context/keymap"
 import { ShellTab } from "./shell-tab"
 import { TerminalsTab } from "./terminals-tab"
@@ -89,67 +88,62 @@ export function Composer(props: ComposerProps) {
     <ComposerContext.Provider value={ctx}>
       <box flexShrink={0} visible={props.open}>
         <box
-          {...SplitBorder}
-          border={["left"]}
+          border={["top"]}
+          customBorderChars={{ ...EmptyBorder, horizontal: "─" }}
           borderColor={theme.border.base}
-          backgroundColor={theme.background.raised.base}
-          paddingLeft={1}
-          paddingRight={2}
+          backgroundColor={theme.background.base}
           paddingTop={1}
           paddingBottom={1}
         >
           <box gap={1}>
-            <box flexDirection="row" justifyContent="space-between" paddingLeft={1}>
+            <box flexDirection="row" justifyContent="space-between">
               <Show
                 when={tabList().length > 1}
-                fallback={
-                  <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                    {tabList()[0]?.label ?? ""}
-                  </text>
-                }
+                fallback={<text fg={theme.text.muted}>{tabList()[0]?.label.toLowerCase() ?? ""}</text>}
               >
                 <box flexDirection="row" gap={2}>
                   <For each={tabList()}>
                     {(t) => {
                       const isActive = createMemo(() => store.active === t.id)
-                      return (
-                        <text
-                          fg={isActive() ? theme.text.base : theme.text.muted}
-                          attributes={isActive() ? TextAttributes.BOLD : undefined}
-                        >
-                          {t.label}
-                        </text>
-                      )
+                      return <text fg={isActive() ? theme.text.base : theme.text.muted}>{t.label.toLowerCase()}</text>
                     }}
                   </For>
                 </box>
               </Show>
-              <text fg={theme.text.muted} onMouseUp={close}>
-                esc
+              <text fg={theme.text.action.secondary.base} onMouseUp={close}>
+                esc close
               </text>
             </box>
             <ShellTab sessionID={props.sessionID} />
             <Show when={config.session.terminal}>
               <TerminalsTab sessionID={props.sessionID} visibleTerminalID={props.visibleTerminalID} />
             </Show>
-            <box flexDirection="row" gap={2} paddingLeft={1} flexShrink={0}>
+            <box flexDirection="row" flexWrap="wrap" flexShrink={0}>
               <For each={footerHints()}>
-                {(hint) => (
-                  <text>
-                    <span style={{ fg: theme.text.base }}>
-                      <b>{hint.label}</b>{" "}
-                    </span>
-                    <span style={{ fg: theme.text.muted }}>{hint.shortcut}</span>
-                  </text>
+                {(hint, index) => (
+                  <box flexDirection="row" flexShrink={0}>
+                    <Show when={index() > 0}>
+                      <text fg={theme.text.muted}>{" · "}</text>
+                    </Show>
+                    <text>
+                      <Show when={hint.shortcut}>
+                        <span style={{ fg: theme.text.base }}>{hint.shortcut} </span>
+                      </Show>
+                      <span style={{ fg: theme.text.muted }}>{hint.label}</span>
+                    </text>
+                  </box>
                 )}
               </For>
               <Show when={tabList().length > 1}>
-                <text>
-                  <span style={{ fg: theme.text.base }}>
-                    <b>tabs</b>{" "}
-                  </span>
-                  <span style={{ fg: theme.text.muted }}>←/→</span>
-                </text>
+                <box flexDirection="row" flexShrink={0}>
+                  <Show when={footerHints().length > 0}>
+                    <text fg={theme.text.muted}>{" · "}</text>
+                  </Show>
+                  <text>
+                    <span style={{ fg: theme.text.base }}>←/→ </span>
+                    <span style={{ fg: theme.text.muted }}>tabs</span>
+                  </text>
+                </box>
               </Show>
             </box>
           </box>

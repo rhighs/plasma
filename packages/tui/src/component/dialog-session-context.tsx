@@ -1,12 +1,14 @@
 import { TextAttributes } from "@opentui/core"
 import type { SessionContextBreakdownCategory, SessionContextBreakdownInfo } from "@supercode/client"
 import { createMemo, createResource, createSignal, Match, Switch } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
 import { useClient } from "../context/client"
 import { useTheme } from "../context/theme"
 import { type DialogContext, useDialog } from "../ui/dialog"
 import { DialogSelect, type DialogSelectOption } from "../ui/dialog-select"
 import { errorMessage } from "../util/error"
 import { Locale } from "../util/locale"
+import { sheetGutter } from "../ui/layout"
 
 const LABELS: Record<SessionContextBreakdownCategory, string> = {
   system: "System prompt",
@@ -24,6 +26,8 @@ export function DialogSessionContext(props: { sessionID: string }) {
   const dialog = useDialog()
   const client = useClient()
   const theme = useTheme()
+  const dimensions = useTerminalDimensions()
+  const gutter = createMemo(() => sheetGutter(dimensions().width))
   const [loadError, setLoadError] = createSignal<unknown>()
   const [breakdown] = createResource(() =>
     client.api.session.contextBreakdown({ sessionID: props.sessionID }).catch((error) => {
@@ -52,7 +56,7 @@ export function DialogSessionContext(props: { sessionID: string }) {
       emptyView={
         <Switch>
           <Match when={loadError()}>
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.feedback.error.base} attributes={TextAttributes.BOLD}>
                 Could not load the context breakdown
               </text>
@@ -60,7 +64,7 @@ export function DialogSessionContext(props: { sessionID: string }) {
             </box>
           </Match>
           <Match when={breakdown.loading}>
-            <box paddingLeft={4} paddingRight={4}>
+            <box paddingLeft={gutter()} paddingRight={gutter()}>
               <text fg={theme.text.muted}>Loading context…</text>
             </box>
           </Match>

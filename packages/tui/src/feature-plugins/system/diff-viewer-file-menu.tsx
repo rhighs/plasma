@@ -63,7 +63,7 @@ export function DiffFileMenu(props: {
           height={1}
           paddingLeft={1}
           paddingRight={1}
-          backgroundColor={hovered() ? theme.background.action.primary.hovered : theme.background.raised.high}
+          backgroundColor={hovered() ? theme.background.action.secondary.hovered : theme.background.base}
           onMouseOver={() => setHovered(true)}
           onMouseOut={() => setHovered(false)}
           onMouseDown={(event) => {
@@ -77,7 +77,12 @@ export function DiffFileMenu(props: {
             if (event.button === MouseButton.LEFT) run()
           }}
         >
-          <text fg={theme.text.base} selectable={false} wrapMode="none" truncate>
+          <text
+            fg={hovered() ? theme.text.action.secondary.hovered : theme.text.base}
+            selectable={false}
+            wrapMode="none"
+            truncate
+          >
             {label()}
           </text>
         </box>

@@ -1,6 +1,6 @@
 import { stringWidth } from "../../util/string-width"
 
-export type PromptStatusTone = "base" | "muted" | "sep" | "accent" | "accent2" | "success" | "error"
+export type PromptStatusTone = "base" | "muted" | "sep" | "activity" | "identity" | "success" | "error"
 export type PromptStatusSpan = { text: string; tone: PromptStatusTone; id?: string }
 
 export type PromptStatusInput = {
@@ -72,7 +72,7 @@ function build(input: PromptStatusInput, level: Level) {
   if (input.model)
     segs.push([
       { text: input.model, tone: "base" },
-      ...(input.variant ? [{ text: ` ${input.variant}`, tone: "accent2" as const }] : []),
+      ...(input.variant ? [{ text: ` ${input.variant}`, tone: "identity" as const }] : []),
       ...(input.provider ? [{ text: ` · ${input.provider}`, tone: "muted" as const }] : []),
     ])
   if (input.ctx) segs.push(ctx(input.ctx, level.bar))
@@ -106,7 +106,7 @@ function build(input: PromptStatusInput, level: Level) {
     segs.push([...place, ...(place.length && diff.length ? [{ text: " ", tone: "muted" as const }] : []), ...diff])
   if (input.tps && level.tps) segs.push([{ text: `${Math.round(input.tps)} tok/s`, tone: "base" }])
   if (input.agents)
-    segs.push([{ text: `${input.agents} agent${input.agents === 1 ? "" : "s"}`, tone: "accent", id: "agents" }])
+    segs.push([{ text: `${input.agents} agent${input.agents === 1 ? "" : "s"}`, tone: "activity", id: "agents" }])
   return segs.flatMap((seg, idx) => (idx ? [SEP, ...seg] : seg))
 }
 
@@ -121,7 +121,7 @@ function ctx(value: NonNullable<PromptStatusInput["ctx"]>, bar: boolean): Prompt
     { text: "ctx ", tone: "muted" },
     ...(bar
       ? [
-          { text: "▰".repeat(filled), tone: "accent" as const },
+          { text: "▰".repeat(filled), tone: "base" as const },
           { text: "▱".repeat(CELLS - filled) + " ", tone: "sep" as const },
         ]
       : []),

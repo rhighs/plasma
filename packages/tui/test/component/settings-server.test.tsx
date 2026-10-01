@@ -131,7 +131,7 @@ test("no row edits a permission mode", () => {
 
 test("picking a default model writes provider/id and the row shows it", async () => {
   await using app = await setup({ focus: "model" })
-  expect(app.captureCharFrame()).toContain("[Models]")
+  expect(app.captureCharFrame()).toContain("Default model")
   app.mockInput.pressEnter()
   await app.until((f) => f.includes("acme/alpha") && f.includes("acme/beta"))
   app.mockInput.pressArrow("down")
@@ -163,7 +163,7 @@ test("setting the fast tier sends model_tiers.fast only, and unset sends null", 
 
 test("adding, reordering and removing a verify command sends the full list each time", async () => {
   await using app = await setup({ focus: "workflow.verify" })
-  expect(app.captureCharFrame()).toContain("[Workflows]")
+  expect(app.captureCharFrame()).toContain("Verify commands")
   app.mockInput.pressEnter()
   await app.until((f) => f.includes("Add command"))
   app.mockInput.pressKey("a")
@@ -226,7 +226,7 @@ test("max_parallel rejects 0 inline without calling the server", async () => {
 
 test("agent rows write goal, compaction and subagent leaves", async () => {
   await using app = await setup({ focus: "goal.auto_continue" })
-  expect(app.captureCharFrame()).toContain("[Agent]")
+  expect(app.captureCharFrame()).toContain("Auto-continue")
   // Auto-continue is on by default, so flipping it turns it off.
   app.mockInput.pressEnter()
   await app.until(() => app.patches.length === 1)

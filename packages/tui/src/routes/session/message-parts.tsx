@@ -10,7 +10,6 @@ import { Spinner } from "../../component/spinner"
 import { createSyntaxStyleMemo, useTheme, useThemes } from "../../context/theme"
 import { reasoningSummary } from "../../context/thinking"
 import { usePlugin } from "../../plugin/context"
-import { SplitBorder } from "../../ui/border"
 import { Locale } from "../../util/locale"
 import { use } from "./render-context"
 import { generateThinkingSyntax } from "./thinking-syntax"
@@ -71,39 +70,25 @@ export function ReasoningPart(props: {
   return (
     <Show when={content()}>
       <box paddingLeft={3} flexDirection="column" flexShrink={0}>
-        <box
-          border={!inMinimal() || expanded() ? ["left"] : undefined}
-          customBorderChars={SplitBorder.customBorderChars}
-          borderColor={theme.decrease(theme.background.base)}
-          paddingLeft={!inMinimal() || expanded() ? 1 : 0}
-        >
-          <box onMouseUp={toggle}>
-            <ReasoningHeader
-              toggleable={inMinimal()}
-              open={!inMinimal() || expanded()}
-              done={isDone()}
-              title={inMinimal() && !expanded() ? summary().title : null}
-              duration={isDone() ? Locale.duration(duration()) : undefined}
-            />
-          </box>
+        <box onMouseUp={toggle}>
+          <ReasoningHeader
+            toggleable={inMinimal()}
+            open={!inMinimal() || expanded()}
+            done={isDone()}
+            title={summary().title}
+            duration={isDone() ? Locale.duration(duration()) : undefined}
+          />
         </box>
-        <Show when={!inMinimal() || expanded()}>
-          <box marginTop={1}>
-            <box
-              border={["left"]}
-              customBorderChars={SplitBorder.customBorderChars}
-              borderColor={theme.decrease(theme.background.base)}
-              paddingLeft={inMinimal() ? 3 : 1}
-            >
-              <markdown
-                syntaxStyle={thinkingSyntax()}
-                content={content()}
-                streaming={!isDone()}
-                internalBlockMode="top-level"
-                conceal={ctx.markdownMode() === "rendered"}
-                fg={theme.text.muted}
-              />
-            </box>
+        <Show when={(!inMinimal() || expanded()) && summary().body}>
+          <box marginTop={1} paddingLeft={inMinimal() ? 3 : 1}>
+            <markdown
+              syntaxStyle={thinkingSyntax()}
+              content={summary().body}
+              streaming={!isDone()}
+              internalBlockMode="top-level"
+              conceal={ctx.markdownMode() === "rendered"}
+              fg={theme.text.muted}
+            />
           </box>
         </Show>
       </box>

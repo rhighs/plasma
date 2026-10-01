@@ -238,6 +238,18 @@ test("permission layers leave the focused peer's Enter and navigation alone unti
   await using tmp = await tmpdir()
   const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />)
   try {
+    const frame = panes.app.captureCharFrame()
+    const lines = frame.split("\n")
+    expect(lines.find((line) => line.includes("permission required"))?.startsWith("  ")).toBe(true)
+    expect(lines.filter((line) => line.trim() === "─".repeat(90))).toHaveLength(2)
+    expect(frame).toContain("actions")
+    expect(frame).toContain("Allow once")
+    expect(frame).toContain("Reject")
+    expect(frame).toContain("enter allow once")
+    expect(frame).toContain("↑/↓ choose")
+    expect(frame).not.toContain("△")
+    expect(frame).not.toContain("┃")
+
     panes.app.mockInput.pressEnter()
     panes.app.mockInput.pressArrow("right")
     panes.app.mockInput.pressEscape()
@@ -264,7 +276,7 @@ test("Esc on a subagent's permission rejects it without sending an interrupt", a
     await panes.app.waitFor(() => panes.replies.length === 1)
     expect(panes.replies).toEqual([{ decision: "reject" }])
     expect(panes.interrupts).toEqual([])
-    expect(panes.app.captureCharFrame()).not.toContain("Tell Supercode what to do differently")
+    expect(panes.app.captureCharFrame()).not.toContain("tell Supercode what to do differently")
   } finally {
     panes.app.renderer.destroy()
   }
@@ -297,7 +309,7 @@ test("permission rejection text keeps its draft and regains focus when its scope
     panes.setActive(true)
     panes.app.mockInput.pressArrow("right")
     panes.app.mockInput.pressEnter()
-    await panes.app.waitForFrame((frame) => frame.includes("Reject permission"))
+    await panes.app.waitForFrame((frame) => frame.includes("reject permission"))
     const input = panes.app.renderer.currentFocusedEditor
     expect(input).not.toBeNull()
     await panes.app.mockInput.typeText("choose another command")

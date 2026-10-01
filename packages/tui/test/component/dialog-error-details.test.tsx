@@ -62,7 +62,9 @@ for (const width of [40, 100]) {
             },
           }}
         >
-          <ConfigProvider config={createTuiResolvedConfig({ theme: { name: width === 40 ? "brightened" : "darkened" } })}>
+          <ConfigProvider
+            config={createTuiResolvedConfig({ theme: { name: width === 40 ? "brightened" : "darkened" } })}
+          >
             <RouteProvider initialRoute={{ type: "home" }}>
               <ClientProvider api={api}>
                 <DataProvider directory={temporary.path}>
@@ -89,16 +91,16 @@ for (const width of [40, 100]) {
 
     try {
       app.renderer.start()
-      await app.waitForFrame((frame) => frame.includes("Reference: err_a1b2c3d4"))
+      await app.waitForFrame((frame) => frame.includes("reference · err_a1b2c3d4"))
       const lines = app.captureCharFrame().split("\n")
-      const heading = lines.find((line) => line.includes("Server plugin error"))
-      expect(heading).toContain("esc")
+      const heading = lines.find((line) => line.includes("server plugin error"))
+      expect(heading).toBeDefined()
       expect(lines.some((line) => line.includes("broken/index.ts"))).toBe(true)
       if (width === 40) expect(lines.join("\n")).not.toContain("very-long-temporary-directory")
       const message = lines.find((line) => line.includes("Plugin failed to load"))
-      const reference = lines.find((line) => line.includes("Reference:"))
-      expect(message?.indexOf("Plugin")).toBe(reference?.indexOf("Reference:"))
-      expect(lines.filter((line) => line.trim()).length).toBeLessThanOrEqual(7)
+      const reference = lines.find((line) => line.includes("reference ·"))
+      expect(message?.indexOf("Plugin")).toBe(reference?.indexOf("reference"))
+      expect(lines.filter((line) => line.trim()).length).toBeLessThanOrEqual(8)
 
       app.mockInput.pressKey("c")
       await app.waitFor(() => copied.length === 1)

@@ -1,4 +1,3 @@
-import { TextAttributes } from "@opentui/core"
 import { createMemo, createSignal, For, onMount, Show } from "solid-js"
 import { useData } from "../../context/data"
 import { Keymap } from "../../context/keymap"
@@ -75,9 +74,7 @@ export function ModelList(props: ScreenProps) {
 
   return (
     <box flexGrow={1} minHeight={0}>
-      <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-        {props.setting.label}
-      </text>
+      <text fg={theme.text.muted}>{props.setting.label.toLowerCase()}</text>
       <scrollbox flexGrow={1} minHeight={0} scrollbarOptions={{ visible: false }}>
         <For each={opts()}>
           {(o, i) => (

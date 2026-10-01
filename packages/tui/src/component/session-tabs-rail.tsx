@@ -1,38 +1,35 @@
-import { createMemo, createSignal } from "solid-js"
+import { createSignal } from "solid-js"
 import type { RGBA } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { tint } from "../theme/color"
 import type { SessionTabsController } from "./session-tabs"
 
-export function SessionTabsRailControls(props: {
-  width: number
-  tabs: SessionTabsController
-  belowHighlighted: boolean
-}) {
+export function SessionTabsRailControls(props: { width: number; tabs: SessionTabsController }) {
   const theme = useTheme()
   const keymap = Keymap.use()
   const [hovered, setHovered] = createSignal(false)
-  const hoverColor = createMemo(() =>
-    tint(theme.background.raised.base, theme.background.raised.high, theme.background.raised.high.a),
-  )
   let pressed = false
   const search = () => (props.tabs.search ? props.tabs.search() : keymap.dispatch("session.list"))
   return (
-    <box height={1} position="relative" flexShrink={0} backgroundColor={theme.background.raised.base}>
-      <SessionTabHalfRow
+    <box height={1} position="relative" flexShrink={0} backgroundColor={theme.background.base}>
+      <text
+        position="absolute"
         top={-1}
-        edge="top"
+        left={0}
         width={props.width}
-        color={hovered() ? hoverColor() : theme.background.raised.base}
-        background={theme.background.raised.base}
-      />
+        height={1}
+        fg={theme.border.base}
+        selectable={false}
+        wrapMode="none"
+      >
+        {"─".repeat(props.width)}
+      </text>
       <box
         height={1}
         position="relative"
         flexDirection="row"
         justifyContent="center"
-        backgroundColor={hovered() ? theme.background.raised.high : undefined}
+        backgroundColor={hovered() ? theme.background.action.secondary.hovered : undefined}
         onMouseOver={() => setHovered(true)}
         onMouseOut={() => setHovered(false)}
         onMouseDown={(event) => {
@@ -58,11 +55,11 @@ export function SessionTabsRailControls(props: {
         width={props.width}
         height={1}
         zIndex={2}
-        fg={hoverColor()}
-        bg={hovered() && props.belowHighlighted ? hoverColor() : theme.background.raised.base}
+        fg={theme.border.base}
         selectable={false}
+        wrapMode="none"
       >
-        {(hovered() ? "▀" : props.belowHighlighted ? "▄" : " ").repeat(props.width)}
+        {"─".repeat(props.width)}
       </text>
     </box>
   )

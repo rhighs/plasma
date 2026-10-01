@@ -1,4 +1,4 @@
-import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
+import { type ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { isShellNotFoundError, type LocationRef, type ShellInfo } from "@supercode/client"
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
@@ -6,7 +6,7 @@ import stripAnsi from "strip-ansi"
 import { useClient } from "../context/client"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { useDialog } from "../ui/dialog"
+import { DialogFrame, DialogHints, useDialog } from "../ui/dialog"
 
 const PAGE_BYTES = 64 * 1024
 
@@ -20,7 +20,8 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
   const [omitted, setOmitted] = createSignal(false)
   const [error, setError] = createSignal("")
   const text = createMemo(() => stripAnsi(output() ?? "").replace(/\r\n?/g, "\n"))
-  const height = () => Math.max(3, Math.floor(dimensions().height * 0.6) - 6)
+  // Reserve the sheet title/rules/footer plus command, status and optional error rows.
+  const height = () => Math.max(3, Math.floor(dimensions().height * 0.6) - 9)
   let scroll: ScrollBoxRenderable | undefined
 
   dialog.setSize("xlarge")
@@ -99,16 +100,20 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
   }))
 
   return (
-    <box paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
-      <box flexDirection="row" gap={2}>
-        <text fg={theme.text.base} attributes={TextAttributes.BOLD} flexGrow={1}>
-          Shell output
-        </text>
-        <text fg={theme.text.muted}>{status()}</text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
+    <DialogFrame
+      title="shell output"
+      gap={1}
+      meta={<text fg={theme.text.muted}>{status().toLowerCase()}</text>}
+      footer={
+        <DialogHints
+          hints={[
+            ["↑↓", "scroll"],
+            ["end", "follow"],
+            ["esc", "close"],
+          ]}
+        />
+      }
+    >
       <text fg={theme.text.muted} maxHeight={3} wrapMode="word">
         {props.shell.command}
       </text>
@@ -133,11 +138,6 @@ export function DialogShellOutput(props: { shell: ShellInfo; location: LocationR
       <Show when={error()}>
         <text fg={theme.text.feedback.error.base}>{error()}</text>
       </Show>
-      <box flexDirection="row" gap={2} flexWrap="wrap">
-        <text fg={theme.text.muted}>↑/↓ scroll</text>
-        <text fg={theme.text.muted}>end follow</text>
-        <text fg={theme.text.muted}>esc back</text>
-      </box>
-    </box>
+    </DialogFrame>
   )
 }

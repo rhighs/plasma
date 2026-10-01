@@ -37,9 +37,9 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
       : flattenFileTree(tree(), props.expandedNodes),
   )
   // Quieter than muted text: markers are affordances, not content.
-  const faint = createMemo(() => tint(theme.text.muted, theme.background.raised.base, 0.45))
+  const faint = createMemo(() => tint(theme.text.muted, theme.background.base, 0.45))
   // Rails are pure texture; keep them barely above the surface.
-  const rail = createMemo(() => tint(theme.text.muted, theme.background.raised.base, 0.7))
+  const rail = createMemo(() => tint(theme.text.muted, theme.background.base, 0.7))
   const reviewedCount = createMemo(() => props.files.filter((file) => props.reviewedFileNames?.has(file.file)).length)
   const contentWidth = () => Math.max(0, props.width - 4 - FILE_TREE_STATUS_WIDTH - 1)
   let scroll: ScrollBoxRenderable | undefined
@@ -56,7 +56,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
 
   return (
     <box width={props.width} height="100%" minWidth={0} minHeight={0} flexShrink={0} flexDirection="column">
-      <box id="diff-tree-top-edge" height={1} flexShrink={0} backgroundColor={theme.background.raised.base} />
+      <box id="diff-tree-top-edge" height={1} flexShrink={0} backgroundColor={theme.background.base} />
       <box
         flexGrow={1}
         minWidth={0}
@@ -64,7 +64,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
         paddingBottom={1}
         paddingLeft={2}
         paddingRight={2}
-        backgroundColor={theme.background.raised.base}
+        backgroundColor={theme.background.base}
       >
         <box id="diff-source-header" height={1} flexShrink={0} flexDirection="row" marginBottom={1} gap={1}>
           <box
@@ -88,7 +88,6 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                     : theme.text.action.secondary.base
                   : theme.text.base
               }
-              attributes={TextAttributes.BOLD}
               flexShrink={0}
               wrapMode="none"
               selectable={false}
@@ -136,9 +135,9 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                       return reviewed() ? theme.text.muted : theme.text.base
                     }
                     const background = () => {
-                      // Elevated context maps this to a quiet neutral surface step, not the loud accent.
-                      if (hovered()) return theme.background.raised.high
-                      return theme.background.raised.base
+                      if (selected()) return theme.background.action.primary.focused
+                      if (hovered()) return theme.background.action.secondary.hovered
+                      return undefined
                     }
                     const marker = () => {
                       if (row.kind !== "directory") return "≡ "
@@ -195,8 +194,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                           </text>
                           <box flexGrow={1} minWidth={0} marginRight={1}>
                             <text
-                              fg={foreground()}
-                              attributes={selected() ? TextAttributes.BOLD : undefined}
+                              fg={selected() ? theme.text.action.primary.focused : foreground()}
                               wrapMode="none"
                               truncate
                             >

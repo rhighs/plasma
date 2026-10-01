@@ -13,7 +13,7 @@ export function Logo(props: { compact?: boolean; version?: string }) {
       when={!props.compact}
       fallback={
         <text selectable={false}>
-          <span style={{ fg: theme.hue.accent[200] }}>{mark}</span>
+          <span style={{ fg: theme.text.identity }}>{mark}</span>
           <span style={{ fg: theme.text.base, bold: true }}> {name}</span>
           <Show when={props.version}>
             <span style={{ fg: theme.text.muted }}> · {props.version}</span>
@@ -25,7 +25,7 @@ export function Logo(props: { compact?: boolean; version?: string }) {
         <For each={wordmark}>
           {(line, idx) => (
             <box flexDirection="row">
-              <text fg={theme.hue.accent[200]} selectable={false}>
+              <text fg={theme.text.identity} selectable={false}>
                 {idx() === markRow ? `${mark}  ` : "   "}
               </text>
               <text fg={theme.text.base} attributes={TextAttributes.BOLD} selectable={false}>

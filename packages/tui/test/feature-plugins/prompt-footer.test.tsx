@@ -8,7 +8,6 @@ import { PromptFooter } from "../../src/feature-plugins/prompt/footer"
 
 const base = RGBA.fromInts(200, 200, 200)
 const muted = RGBA.fromInts(100, 100, 100)
-const accent = RGBA.fromInts(61, 90, 254)
 
 function makeContext(input: {
   running?: string[]
@@ -19,7 +18,7 @@ function makeContext(input: {
 }) {
   return {
     location: { directory: "/workspace" },
-    theme: { text: { base, muted }, border: { base: muted }, hue: { accent: { 500: accent } } },
+    theme: { text: { base, muted } },
     keymap: {
       shortcuts: (id: string) =>
         id === "command.palette.show" ? ["ctrl+p"] : id === "agents.focus" ? ["ctrl+j"] : [],
@@ -46,7 +45,7 @@ function makeContext(input: {
   } as unknown as Context
 }
 
-test("prompt footer shows only autonomy without a goal", async () => {
+test("prompt footer is empty without a visible goal", async () => {
   const [showDetails, setShowDetails] = createSignal(true)
   const [sessionID, setSessionID] = createSignal<string | undefined>("session")
   const app = await testRender(
@@ -62,19 +61,16 @@ test("prompt footer shows only autonomy without a goal", async () => {
   )
   try {
     await app.renderOnce()
-    const frame = app.captureCharFrame()
-    expect(frame.trim()).toBe("◆ auto")
-    const spans = app.captureSpans().lines.flatMap((line) => line.spans)
-    expect(spans.find((span) => span.text.includes("◆ auto"))?.fg.toInts()).toEqual(accent.toInts())
+    expect(app.captureCharFrame().trim()).toBe("")
 
     setShowDetails(false)
     await app.renderOnce()
-    expect(app.captureCharFrame().trim()).toBe("◆ auto")
+    expect(app.captureCharFrame().trim()).toBe("")
 
     setShowDetails(true)
     setSessionID(undefined)
     await app.renderOnce()
-    expect(app.captureCharFrame().trim()).toBe("◆ auto")
+    expect(app.captureCharFrame().trim()).toBe("")
   } finally {
     app.renderer.destroy()
   }
@@ -98,16 +94,19 @@ test("prompt footer shows the session goal and its status", async () => {
   )
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("goal: Ship the parser │ ◆ auto")
-    expect(app.captureCharFrame()).not.toContain("(active)")
+    expect(app.captureCharFrame().trim()).toBe("◎ goal: Ship the parser")
+    expect(app.captureCharFrame()).not.toContain("◆ auto")
+    const spans = app.captureSpans().lines.flatMap((line) => line.spans)
+    expect(spans.find((span) => span.text.includes("goal: Ship the parser"))?.fg.toInts()).toEqual(muted.toInts())
 
     setMetadata({ goal: { text: "Ship the parser", status: "paused" } })
     await app.renderOnce()
-    expect(app.captureCharFrame()).toMatch(/goal: Ship the.* \(paused\)/)
+    expect(app.captureCharFrame().trim()).toBe("goal: Ship the parser (paused)")
+    expect(app.captureCharFrame()).not.toContain("◆ auto")
 
     setParentID("parent")
     await app.renderOnce()
-    expect(app.captureCharFrame()).not.toContain("goal:")
+    expect(app.captureCharFrame().trim()).toBe("")
   } finally {
     app.renderer.destroy()
   }
@@ -124,7 +123,7 @@ test("prompt footer truncates a long goal at 80 columns", async () => {
   try {
     await app.renderOnce()
     const frame = app.captureCharFrame()
-    expect(frame).toMatch(/goal: Refactor[^│]*… \(paused\) │ ◆ auto/)
+    expect(frame.trim()).toMatch(/^goal: Refactor.*… \(paused\)$/)
     expect(frame).not.toContain("everywhere")
   } finally {
     app.renderer.destroy()
@@ -133,13 +132,33 @@ test("prompt footer truncates a long goal at 80 columns", async () => {
 
 test("prompt footer shows the shell exit hint in shell mode", async () => {
   const app = await testRender(
-    () => <PromptFooter context={makeContext({})} sessionID="session" mode="shell" showDetails={true} />,
+    () => (
+      <PromptFooter
+        context={makeContext({ metadata: () => ({ goal: { text: "Ship the parser", status: "active" } }) })}
+        sessionID="session"
+        mode="shell"
+        showDetails={true}
+      />
+    ),
     { width: 80, height: 1 },
   )
   try {
     await app.renderOnce()
     expect(app.captureCharFrame()).toContain("esc exit shell mode")
-    expect(app.captureCharFrame()).not.toContain("◆ auto")
+    expect(app.captureCharFrame()).not.toContain("goal:")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("prompt footer shortens the shell exit hint in narrow terminals", async () => {
+  const app = await testRender(
+    () => <PromptFooter context={makeContext({})} sessionID="session" mode="shell" showDetails={true} />,
+    { width: 40, height: 1 },
+  )
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame().trim()).toBe("esc shell")
   } finally {
     app.renderer.destroy()
   }

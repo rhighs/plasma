@@ -179,8 +179,7 @@ export function Session(props: {
   const messageIndexes = createMemo(() => new Map(messages().map((message, index) => [message.id, index])))
   const legacy = createMemo(() => legacyTurns(messages()))
   const messagesBeforeRevert = () => beforeRevert(messages(), session()?.revert?.messageID)
-  const messagesFromRevert = () =>
-    session()?.revert?.messageID ? messages().slice(messagesBeforeRevert().length) : []
+  const messagesFromRevert = () => (session()?.revert?.messageID ? messages().slice(messagesBeforeRevert().length) : [])
   const currentLocation = useLocation()
   const location = createMemo(() => session()?.location ?? currentLocation.ref)
 
@@ -684,8 +683,7 @@ export function Session(props: {
     void runRevert(sessionID, run).catch((error) =>
       toast.show({ message: errorMessage(error), variant: "error", duration: 5000 }),
     )
-  const redo = () =>
-    revertOnce(route.sessionID, () => client.api.session.revert.clear({ sessionID: route.sessionID }))
+  const redo = () => revertOnce(route.sessionID, () => client.api.session.revert.clear({ sessionID: route.sessionID }))
   const mutatePending = async (action: PendingAction, inboxID: string, failureLabel?: string) => {
     const result = await runPendingAction(inboxID, async () => {
       const request =
@@ -1631,8 +1629,8 @@ export function Session(props: {
                   paddingLeft: 1,
                   visible: showScrollbar(),
                   trackOptions: {
-                    backgroundColor: theme.decrease(theme.background.raised.base),
-                    foregroundColor: theme.border.base,
+                    backgroundColor: theme.background.base,
+                    foregroundColor: theme.scrollbar.base,
                   },
                 }}
                 stickyScroll={!navigationMessage() && !navigationSlack()}
@@ -1687,9 +1685,7 @@ export function Session(props: {
                   onMouseOut={() => setLatestHovered(false)}
                   onMouseUp={toBottom}
                 >
-                  <text
-                    fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
-                  >
+                  <text fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}>
                     Jump to latest ↓
                   </text>
                 </box>
@@ -1698,21 +1694,21 @@ export function Session(props: {
             <box flexShrink={0}>
               <DialogSheet />
               <Show when={dialog.stack.length === 0}>
-              <Show when={!composer.open && !disabled() && queuedPrompts().length > 0}>
-                <QueuedPromptDock prompts={queuedPrompts()} onOpen={openQueuedPrompts} />
+                <Show when={!composer.open && !disabled() && queuedPrompts().length > 0}>
+                  <QueuedPromptDock prompts={queuedPrompts()} onOpen={openQueuedPrompts} />
+                </Show>
+                <SessionLiveLine sessionID={route.sessionID} />
+                <Composer
+                  sessionID={route.sessionID}
+                  open={composer.open}
+                  defaultTab={composer.tab}
+                  onClose={() => {
+                    setComposer("open", false)
+                  }}
+                  visibleTerminalID={props.visibleTerminalID}
+                />
               </Show>
-              <SessionLiveLine sessionID={route.sessionID} />
-              <Composer
-                sessionID={route.sessionID}
-                open={composer.open}
-                defaultTab={composer.tab}
-                onClose={() => {
-                  setComposer("open", false)
-                }}
-                visibleTerminalID={props.visibleTerminalID}
-              />
-              </Show>
-               <Switch>
+              <Switch>
                 <Match when={composer.open || (!!session()?.parentID && forms().length === 0)}>
                   <Show when={!composer.open && dialog.stack.length === 0 && session()?.parentID}>
                     <Slot path="session.child.top" input={{ sessionID: route.sessionID }} />
@@ -1739,12 +1735,7 @@ export function Session(props: {
                     }}
                   </Show>
                 </Match>
-                <Match
-                  when={
-                    session() &&
-                    currentLocation.error?.location.directory === session()!.location.directory
-                  }
-                >
+                <Match when={session() && currentLocation.error?.location.directory === session()!.location.directory}>
                   <SessionLocationMissing
                     directory={session()!.location.directory}
                     projectID={session()!.projectID}
@@ -1756,7 +1747,7 @@ export function Session(props: {
                     <Slot path="session.composer.top" input={{ sessionID: route.sessionID }} />
                   </Show>
                   <Prompt
-                     visible={dialog.stack.length === 0}
+                    visible={dialog.stack.length === 0}
                     ref={bind}
                     muted={props.promptMuted}
                     onSubmit={() => {
@@ -2159,7 +2150,9 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
     turnTokensPerSecond(props.message, messages(), ctx.messageIndex(props.message.id), ctx.legacyTurns()),
   )
   const interrupted = createMemo(() => props.message.error?.message === "Step interrupted")
-  const agent = createMemo(() => (props.message.agent === (local.agent.list()[0]?.id ?? "build") ? "" : props.message.agent))
+  const agent = createMemo(() =>
+    props.message.agent === (local.agent.list()[0]?.id ?? "build") ? "" : props.message.agent,
+  )
   return (
     <>
       <Show when={props.message.error && !interrupted() && !props.message.retry}>
@@ -2451,15 +2444,13 @@ function RevertMessage(props: {
       }}
       flexShrink={0}
       marginTop={1}
-      border={["left"]}
-      customBorderChars={SplitBorder.customBorderChars}
-      borderColor={theme.background.raised.base}
     >
       <box
         paddingTop={1}
         paddingBottom={1}
-        paddingLeft={2}
-        backgroundColor={hover() ? theme.decrease(theme.background.raised.base) : theme.background.raised.base}
+        paddingLeft={3}
+        paddingRight={1}
+        backgroundColor={hover() ? theme.background.action.secondary.hovered : undefined}
       >
         <text fg={theme.text.muted}>
           {props.count} message{props.count === 1 ? "" : "s"} reverted
@@ -2544,9 +2535,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
       file.mime.startsWith("image/") ? [{ uri: `data:${file.mime};base64,${file.data}` }] : [],
     ),
   )
-  const themes = useThemes()
   const theme = useTheme()
-  const mode = themes.mode
   const delivery = createMemo(() => ctx.pendingDelivery(props.message.id))
   const dialog = useDialog()
   const renderer = useRenderer()
@@ -2559,7 +2548,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
   return (
     <Show when={props.message.text.trim() || files().length || skills().length}>
       <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingLeft={1} flexShrink={0}>
-        <text fg={delivery() ? theme.border.base : theme.hue.accent[500]} width={2} flexShrink={0} wrapMode="none">
+        <text fg={delivery() ? theme.border.base : theme.text.identity} width={2} flexShrink={0} wrapMode="none">
           ◆
         </text>
         <box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -2600,18 +2589,8 @@ function UserMessage(props: { message: SessionMessageUser }) {
                 <For each={skills()}>
                   {(skill) => (
                     <text fg={theme.text.base}>
-                      <span
-                        style={{
-                          bg: theme.hue.accent[mode() === "light" ? 300 : 200],
-                          fg: theme.background.raised.base,
-                          bold: true,
-                        }}
-                      >
-                        {" skill "}
-                      </span>
-                      <span style={{ bg: theme.decrease(theme.background.raised.base), fg: theme.text.muted }}>
-                        {` ${skill.name} `}
-                      </span>
+                      <span style={{ fg: theme.text.formfield.selected }}>skill</span>
+                      <span style={{ fg: theme.text.muted }}>{` · ${skill.name}`}</span>
                     </text>
                   )}
                 </For>
@@ -2624,18 +2603,9 @@ function UserMessage(props: { message: SessionMessageUser }) {
                     const label = file.mime === "application/x-directory" ? "dir" : "file"
                     return (
                       <text fg={theme.text.base}>
-                        <span
-                          style={{
-                            bg: theme.hue.accent[mode() === "light" ? 300 : 200],
-                            fg: theme.background.raised.base,
-                            bold: true,
-                          }}
-                        >
-                          {` ${label} `}
-                        </span>
-                        <span style={{ bg: theme.decrease(theme.background.raised.base), fg: theme.text.muted }}>
-                          {" "}
-                          {file.name ?? (file.source.type === "uri" ? file.source.uri : "attachment")}{" "}
+                        <span style={{ fg: theme.text.formfield.selected }}>{label}</span>
+                        <span style={{ fg: theme.text.muted }}>
+                          {` · ${file.name ?? (file.source.type === "uri" ? file.source.uri : "attachment")}`}
                         </span>
                       </text>
                     )
@@ -2657,20 +2627,17 @@ function QueuedPromptDock(props: { prompts: { id: string; text: string }[]; onOp
 
   return (
     <box
-      border={["left"]}
+      border={["top"]}
       borderColor={theme.border.base}
-      customBorderChars={SplitBorder.customBorderChars}
       onMouseOver={() => setHover(true)}
       onMouseOut={() => setHover(false)}
       onMouseUp={props.onOpen}
     >
       <box
         width="100%"
-        paddingTop={1}
-        paddingBottom={1}
-        paddingLeft={2}
+        paddingLeft={1}
         paddingRight={1}
-        backgroundColor={hover() ? theme.decrease(theme.background.raised.base) : theme.background.raised.base}
+        backgroundColor={hover() ? theme.background.action.secondary.hovered : undefined}
         flexDirection="row"
       >
         <text fg={theme.text.muted} wrapMode="none" truncate flexGrow={1} flexShrink={1} minWidth={0}>
@@ -3036,13 +3003,11 @@ function InlineTool(props: {
   )
 }
 
-function StatusBadge(props: { children: string; raised?: boolean }) {
+function StatusBadge(props: { children: string }) {
   const theme = useTheme()
-  const background = () => (props.raised ? theme.background.raised.base : theme.background.base)
   return (
-    <text flexShrink={0} bg={theme.decrease(background())} fg={theme.text.muted}>
-      {" "}
-      {props.children}{" "}
+    <text flexShrink={0} fg={theme.text.muted}>
+      {props.children}
     </text>
   )
 }
@@ -3061,7 +3026,6 @@ type BlockToolProps = {
 
 function BlockTool(props: BlockToolProps) {
   const theme = useTheme()
-  const background = () => theme.background.raised.base
   const ctx = use()
   const renderer = useRenderer()
   const [hover, setHover] = createSignal(false)
@@ -3071,15 +3035,11 @@ function BlockTool(props: BlockToolProps) {
   const permission = useToolPermission(() => props.part)
   return (
     <box
-      border={["left"]}
       flexShrink={0}
-      paddingTop={1}
-      paddingBottom={1}
-      paddingLeft={2}
+      paddingLeft={3}
+      paddingRight={1}
       gap={1}
-      backgroundColor={hover() ? theme.decrease(background()) : background()}
-      customBorderChars={SplitBorder.customBorderChars}
-      borderColor={theme.background.base}
+      backgroundColor={hover() && props.onClick ? theme.background.action.secondary.hovered : undefined}
       onMouseOver={() => props.onClick && setHover(true)}
       onMouseOut={() => setHover(false)}
       onMouseUp={() => {
@@ -3095,9 +3055,7 @@ function BlockTool(props: BlockToolProps) {
               <Show
                 when={props.spinner}
                 fallback={
-                  <text
-                    fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
-                  >
+                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
                     {title()}
                   </text>
                 }
@@ -3285,11 +3243,7 @@ function ShellDisplay(props: {
           <Show
             when={isRunning()}
             fallback={
-              <text
-                fg={theme.text.base}
-                wrapMode={expanded() ? "word" : "char"}
-                maxHeight={expanded() ? undefined : 2}
-              >
+              <text fg={theme.text.base} wrapMode={expanded() ? "word" : "char"} maxHeight={expanded() ? undefined : 2}>
                 {limitedInput()}
               </text>
             }
@@ -3312,7 +3266,7 @@ function ShellDisplay(props: {
           </Show>
         </Show>
         <Show when={props.background}>
-          <StatusBadge raised>Background</StatusBadge>
+          <StatusBadge>Background</StatusBadge>
         </Show>
       </box>
     </BlockTool>
@@ -3526,7 +3480,7 @@ export function isBackgroundSubagent(
 
 export { executeCallSummary }
 
-function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
+export function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
   const theme = useTheme()
   const renderer = useRenderer()
   const [expanded, setExpanded] = createSignal(false)
@@ -3559,7 +3513,7 @@ function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
         </text>
       </box>
       <Show when={expanded()}>
-        <box paddingLeft={1} border={["left"]} borderColor={expandedColor()}>
+        <box paddingLeft={INLINE_TOOL_ICON_WIDTH}>
           <For each={input()}>
             {([key, value]) => (
               <box flexDirection="row">

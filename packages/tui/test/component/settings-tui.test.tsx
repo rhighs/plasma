@@ -169,7 +169,7 @@ test("AE4: Esc in the theme list restores the previous theme without writing", a
 
 test("rebinding session.new to ctrl+t writes the override and the new key opens a session", async () => {
   await using app = await setup({ focus: "keybinds.session.new" })
-  await app.until((f) => f.includes("[Keys]") && app.line("▸ session.new").includes("<leader>n"))
+  await app.until(() => app.line("▸ session.new").includes("<leader>n"))
   app.mockInput.pressEnter()
   await app.until(() => app.line("session.new").includes("press a key"))
   app.mockInput.pressKey("t", { ctrl: true })
@@ -183,7 +183,7 @@ test("rebinding session.new to ctrl+t writes the override and the new key opens 
 
 test("a key already bound elsewhere shows a warning on the row", async () => {
   await using app = await setup({ focus: "keybinds.session.new" })
-  await app.until((f) => f.includes("[Keys]"))
+  await app.until((f) => f.includes("session.new"))
   app.mockInput.pressEnter()
   await app.until(() => app.line("session.new").includes("press a key"))
   app.mockInput.pressKey("p", { ctrl: true })
@@ -192,12 +192,12 @@ test("a key already bound elsewhere shows a warning on the row", async () => {
 
 test("Esc while capturing cancels without writing", async () => {
   await using app = await setup({ focus: "keybinds.session.new" })
-  await app.until((f) => f.includes("[Keys]"))
+  await app.until((f) => f.includes("session.new"))
   app.mockInput.pressEnter()
   await app.until(() => app.line("session.new").includes("press a key"))
   app.mockInput.pressEscape()
   await app.until(() => app.line("session.new").includes("<leader>n"))
-  expect(app.captureCharFrame()).toContain("[Keys]")
+  expect(app.captureCharFrame()).toContain("session.new")
   expect(app.writes).toEqual([])
 })
 

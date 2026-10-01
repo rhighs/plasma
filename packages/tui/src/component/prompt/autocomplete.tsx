@@ -60,7 +60,10 @@ export function serverCommandKind(name: string): "command" | "mcp" {
 }
 
 /** One row per slash command, listing its aliases. Enter on a fully typed argument command runs it bare. */
-export function slashCommandOptions(commands: readonly KeymapCommand[], insert: (name: string) => void): AutocompleteOption[] {
+export function slashCommandOptions(
+  commands: readonly KeymapCommand[],
+  insert: (name: string) => void,
+): AutocompleteOption[] {
   return commands.flatMap((command) => {
     const slash = command.slash
     if (!slash) return []
@@ -890,7 +893,7 @@ export function Autocomplete(props: {
           scroll = r
           scroll.verticalScrollBar.on("change", syncSelectionWindow)
         }}
-        backgroundColor={theme.background.raised.high}
+        backgroundColor={theme.background.base}
         height={height()}
         scrollbarOptions={{ visible: false }}
         scrollAcceleration={scrollAcceleration()}

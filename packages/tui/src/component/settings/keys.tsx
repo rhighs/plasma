@@ -1,4 +1,4 @@
-import { CliRenderEvents, TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
+import { CliRenderEvents, type ScrollBoxRenderable } from "@opentui/core"
 import { stringifyKeyStroke, type KeyLike } from "@opentui/keymap"
 import { useRenderer } from "@opentui/solid"
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
@@ -173,9 +173,7 @@ export function KeysTab(props: TabProps) {
           {(name, i) => (
             <box id={`key-${name}`} flexShrink={0}>
               <Show when={i() === 0 || groupOf(names[i() - 1]) !== groupOf(name)}>
-                <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-                  {groupOf(name)}
-                </text>
+                <text fg={theme.text.muted}>{groupOf(name).toLowerCase()}</text>
               </Show>
               <Row
                 label={name}
@@ -183,7 +181,7 @@ export function KeysTab(props: TabProps) {
                 value={capturing() === name ? "press a key…" : current(name).join(", ") || "none"}
                 active={i() === idx()}
                 changed={changed(name)}
-                badge={clash(name)}
+                warning={clash(name)}
                 onMouseUp={() => select(i())}
               />
             </box>

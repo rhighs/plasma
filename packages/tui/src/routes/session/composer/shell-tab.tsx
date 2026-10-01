@@ -1,6 +1,6 @@
 import { createMemo, For, Show, createEffect, onMount, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
-import { TextAttributes, ScrollBoxRenderable } from "@opentui/core"
+import { ScrollBoxRenderable } from "@opentui/core"
 import { useData } from "../../../context/data"
 import { useClient } from "../../../context/client"
 import { useTheme } from "../../../context/theme"
@@ -122,9 +122,7 @@ export function ShellTab(props: { sessionID: string }) {
                   flexDirection="row"
                   paddingLeft={1}
                   paddingRight={1}
-                  backgroundColor={
-                    active() ? theme.background.action.primary.focused : theme.background.action.primary.base
-                  }
+                  backgroundColor={active() ? theme.background.action.primary.focused : undefined}
                   onMouseMove={() => setStore("selected", index())}
                   onMouseUp={() => {
                     setStore("selected", index())
@@ -133,7 +131,6 @@ export function ShellTab(props: { sessionID: string }) {
                 >
                   <text
                     fg={active() ? theme.text.action.primary.focused : theme.text.action.primary.base}
-                    attributes={active() ? TextAttributes.BOLD : undefined}
                     wrapMode="none"
                   >
                     {shell.command.split("\n", 1)[0]}

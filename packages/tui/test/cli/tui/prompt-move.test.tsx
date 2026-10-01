@@ -46,9 +46,7 @@ test.each([
 
     await fixture.create()
 
-    expect(fixture.requests).toEqual([
-      { payload: { projectID: "proj_test", name: "fresh" }, directory: null },
-    ])
+    expect(fixture.requests).toEqual([{ payload: { projectID: "proj_test", name: "fresh" }, directory: null }])
     expect(fixture.data.location.info({ directory: created })?.project.canonical).toBe(clone)
     expect(fixture.reads.locations.filter((directory) => directory === input.directory)).toHaveLength(
       input.home ? 3 : 1,
@@ -78,9 +76,7 @@ test.each([
     expect(fixture.reads.worktrees).toEqual(["proj_test"])
     expect(frame).toContain(clone)
     expect(frame.indexOf(clone)).toBeLessThan(frame.indexOf(main))
-    expect(fixture.requests).toEqual([
-      { payload: { projectID: "proj_test", name: "fresh" }, directory: null },
-    ])
+    expect(fixture.requests).toEqual([{ payload: { projectID: "proj_test", name: "fresh" }, directory: null }])
     expect(fixture.data.location.info(selected)?.project.canonical).toBe(clone)
     expect(fixture.moves).toEqual([])
   } finally {
@@ -118,7 +114,9 @@ test("the worktree picker scrolls to its last option without clipping its footer
     for (let index = 0; index < 32; index++) fixture.app.mockInput.pressArrow("down")
     const frame = await fixture.app.waitForFrame((text) => text.includes("branch-29"))
     const lines = frame.split("\n")
-    expect(lines.findIndex((line) => line.includes("branch-29"))).toBeLessThan(lines.findIndex((line) => line.includes("esc close")))
+    expect(lines.findIndex((line) => line.includes("branch-29"))).toBeLessThan(
+      lines.findIndex((line) => line.includes("esc close")),
+    )
     expect(lines.findIndex((line) => line.includes("esc close"))).toBeLessThan(14)
     expect(frame).toContain("enter select")
   } finally {
@@ -195,7 +193,7 @@ test.each([false, true])("Ctrl+M moves only an existing session (home=%s)", asyn
 test("choosing a directory recovers the session when its location is unavailable", async () => {
   const fixture = await renderMove({ directory: clone, unavailable: "location", showMissingLocation: true })
   try {
-    await fixture.app.waitForFrame((frame) => frame.includes("Session location unavailable"))
+    await fixture.app.waitForFrame((frame) => frame.includes("session location unavailable"))
     fixture.app.mockInput.pressEnter()
     await fixture.app.waitForFrame((frame) => frame.includes("Worktrees") && frame.includes(linked))
     await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof InputRenderable)
@@ -215,11 +213,11 @@ test("choosing a directory recovers the session when its location is unavailable
 test("creating a worktree recovers the session without reading its removed location", async () => {
   const fixture = await renderMove({ directory: clone, unavailable: "location", showMissingLocation: true })
   try {
-    await fixture.app.waitForFrame((frame) => frame.includes("Session location unavailable"))
+    await fixture.app.waitForFrame((frame) => frame.includes("session location unavailable"))
     fixture.app.mockInput.pressEnter()
     await fixture.app.waitForFrame((frame) => frame.includes("Worktrees") && frame.includes(linked))
     fixture.app.mockInput.pressKey("a", { ctrl: true })
-    await fixture.app.waitForFrame((frame) => frame.includes("Name worktree"))
+    await fixture.app.waitForFrame((frame) => frame.includes("name worktree"))
     await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof InputRenderable)
     await fixture.app.mockInput.typeText("fresh")
     fixture.app.mockInput.pressEnter()
@@ -235,9 +233,14 @@ test("creating a worktree recovers the session without reading its removed locat
 })
 
 test("failed recovery does not navigate away from the session", async () => {
-  const fixture = await renderMove({ directory: clone, unavailable: "location", showMissingLocation: true, moveFails: true })
+  const fixture = await renderMove({
+    directory: clone,
+    unavailable: "location",
+    showMissingLocation: true,
+    moveFails: true,
+  })
   try {
-    await fixture.app.waitForFrame((frame) => frame.includes("Session location unavailable"))
+    await fixture.app.waitForFrame((frame) => frame.includes("session location unavailable"))
     fixture.app.mockInput.pressEnter()
     await fixture.app.waitForFrame((frame) => frame.includes("Worktrees") && frame.includes(linked))
     await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof InputRenderable)
@@ -356,7 +359,17 @@ async function renderMove(input: {
         return json(
           projectID === input.launchProjectID
             ? [{ directory: launch }]
-            : [{ directory: main }, { directory: clone }, { directory: linked, strategy: "git" }, ...(input.many ? Array.from({ length: 30 }, (_, index) => ({ directory: `${main}/branch-${index}`, strategy: "git" })) : [])],
+            : [
+                { directory: main },
+                { directory: clone },
+                { directory: linked, strategy: "git" },
+                ...(input.many
+                  ? Array.from({ length: 30 }, (_, index) => ({
+                      directory: `${main}/branch-${index}`,
+                      strategy: "git",
+                    }))
+                  : []),
+              ],
         )
       }
       if (request.method === "POST") {
@@ -449,7 +462,7 @@ async function renderMove(input: {
         (frame) => frame.includes("Worktrees") && (frame.includes(clone) || frame.includes(launch)),
       )
       app.mockInput.pressKey("a", { ctrl: true })
-      await app.waitForFrame((frame) => frame.includes("Name worktree"))
+      await app.waitForFrame((frame) => frame.includes("name worktree"))
       await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
       await app.mockInput.typeText("fresh")
       app.mockInput.pressEnter()

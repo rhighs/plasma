@@ -18,8 +18,11 @@ function context(options?: {
   return {
     location,
     theme: {
-      background: { raised: { high: color } },
-      text: { base: color, muted: color },
+      text: {
+        base: color,
+        muted: color,
+        action: { primary: { base: color }, secondary: { base: color } },
+      },
     },
     storage: {
       store: () => [
@@ -66,17 +69,17 @@ test("sidebar waits for integrations before showing onboarding", async () => {
   const app = await render(context())
 
   try {
-    expect(app.captureCharFrame()).not.toContain("Getting started")
+    expect(app.captureCharFrame()).not.toContain("setup")
   } finally {
     app.renderer.destroy()
   }
 })
 
-test("sidebar preserves the compact layout when the onboarding card cannot fit", async () => {
+test("sidebar preserves the compact layout when the setup prompt cannot fit", async () => {
   const app = await render(context({ integrations: [] }), 21)
 
   try {
-    expect(app.captureCharFrame()).not.toContain("Getting started")
+    expect(app.captureCharFrame()).not.toContain("setup")
   } finally {
     app.renderer.destroy()
   }
@@ -87,10 +90,10 @@ test("sidebar shows onboarding without a connected integration", async () => {
 
   try {
     const frame = app.captureCharFrame()
-    expect(frame).toContain("Getting started")
-    expect(frame).toContain("Connect a provider")
-    expect(frame).toContain("Connect provider")
-    expect(frame).toContain("/connect")
+    expect(frame).toContain("setup")
+    expect(frame).toContain("no provider connected")
+    expect(frame).toContain("/connect connect provider")
+    expect(frame).not.toContain("/connect · connect provider")
   } finally {
     app.renderer.destroy()
   }
@@ -102,9 +105,9 @@ test("sidebar hides onboarding after an integration is connected or the card is 
   const configured = await render(context({ integrations: [], models: [{ id: "local" }] }))
 
   try {
-    expect(connected.captureCharFrame()).not.toContain("Getting started")
-    expect(dismissed.captureCharFrame()).not.toContain("Getting started")
-    expect(configured.captureCharFrame()).not.toContain("Getting started")
+    expect(connected.captureCharFrame()).not.toContain("setup")
+    expect(dismissed.captureCharFrame()).not.toContain("setup")
+    expect(configured.captureCharFrame()).not.toContain("setup")
   } finally {
     connected.renderer.destroy()
     dismissed.renderer.destroy()
@@ -124,7 +127,7 @@ test("sidebar onboarding opens integrations and can be dismissed", async () => {
     const dismiss = app.renderer.root.findDescendantById("sidebar.footer.getting-started.dismiss")!
     await app.mockMouse.click(dismiss.x, dismiss.y)
     await app.renderOnce()
-    expect(app.captureCharFrame()).not.toContain("Getting started")
+    expect(app.captureCharFrame()).not.toContain("setup")
   } finally {
     app.renderer.destroy()
   }

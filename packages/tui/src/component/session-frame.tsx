@@ -1,6 +1,5 @@
 import {
   CliRenderEvents,
-  RGBA,
   MouseEvent,
   type BoxRenderable,
   type Renderable,
@@ -389,7 +388,6 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
           right={0}
           bottom={0}
           alignItems="flex-end"
-          backgroundColor={RGBA.fromInts(0, 0, 0, 70)}
         >
           <Sidebar sessionID={props.sessionID} />
         </box>

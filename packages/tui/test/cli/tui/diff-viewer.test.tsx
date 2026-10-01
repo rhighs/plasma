@@ -581,14 +581,22 @@ test("an invalid comparison reports an error and allows another base choice", as
   }
 })
 
-test("base search failures are visible without changing the diff", async () => {
+test.each([40, 80])("base search failures use the sheet gutter at %i columns", async (width) => {
   const viewer = await renderDiffViewer(hunkDiff, {
-    height: 30,
+    width: 80,
+    height: 40,
     branchesResponse: async () => json({ message: "branches unavailable" }, { status: 503 }),
   })
   try {
     await chooseSource(viewer, 4)
     await viewer.app.waitForFrame((frame) => frame.includes("Could not load branches"))
+    viewer.app.resize(width, 40)
+    await viewer.app.flush()
+    const line = viewer.app
+      .captureCharFrame()
+      .split("\n")
+      .find((line) => line.includes("Could not load branches"))!
+    expect(line.indexOf("Could not load branches")).toBe(width < 44 ? 1 : 2)
     expect(viewer.app.captureCharFrame()).toContain("All · vs v2")
     expect(viewer.mutationRequests).toHaveLength(0)
     expect(viewer.diffRequests).toHaveLength(1)
@@ -995,18 +1003,22 @@ test.each([80, 160])("adapts navigation and modified patches at %i columns", asy
   }
 })
 
-test("the first file title sits below full-height top padding with a blank row below", async () => {
+test("the first file header and its spacing stay on the canvas above diff content", async () => {
   const viewer = await renderDiffViewer(hunkDiff)
   try {
     await viewer.app.waitForFrame((frame) => frame.includes("const first"))
     const lines = viewer.app.captureCharFrame().split("\n")
     const title = lines.findIndex((line) => line.includes("src/file.txt"))
     expect(title).toBeGreaterThan(0)
-    const padding = viewer.app.captureSpans().lines[title - 1].spans.find((span) => span.width > 2)!
+    const frame = viewer.app.captureSpans()
+    const padding = frame.lines[title - 1].spans.find((span) => span.width > 2)!
+    const header = frame.lines[title].spans.find((span) => span.text.includes("src/"))!
+    const spacing = frame.lines[title + 1].spans.find((span) => span.width > 2)!
+    const content = frame.lines[title + 2].spans.find((span) => span.text.includes("const first"))!
     expect(lines[title - 1].trim()).toBe("")
-    expect(padding.bg).toEqual(
-      viewer.app.captureSpans().lines[title].spans.find((span) => span.text.includes("src/"))!.bg,
-    )
+    expect(header.bg).toEqual(padding.bg)
+    expect(spacing.bg).toEqual(header.bg)
+    expect(content.bg).not.toEqual(header.bg)
     expect(lines[title + 1].trim()).toBe("")
     expect(lines[title + 2]).toContain("const first")
     expect(lines[title]).toMatch(/\+3\s+-3/)
@@ -1015,7 +1027,7 @@ test("the first file title sits below full-height top padding with a blank row b
   }
 })
 
-test.each([100, 160])("shared pane edges align headings and stay fixed at %i columns", async (width) => {
+test.each([100, 160])("shared pane gutters align headings and stay fixed at %i columns", async (width) => {
   const viewer = await renderDiffViewer(manyDiffs.slice(0, 6), { width, height: 40 })
   try {
     await viewer.app.waitForFrame((frame) => frame.includes("const first"))
@@ -1025,10 +1037,10 @@ test.each([100, 160])("shared pane edges align headings and stay fixed at %i col
     expect(lines.findIndex((line) => line.includes("All"))).toBe(title)
     const frame = viewer.app.captureSpans()
     const caps = frame.lines[title - 1].spans.filter((span) => span.width > 2)
-    expect(caps).toHaveLength(2)
-    caps.forEach((span) => expect(span.text.trim()).toBe(""))
+    expect(caps).toHaveLength(1)
+    expect(caps[0].text.trim()).toBe("")
     expect(caps[0].bg).toEqual(frame.lines[title].spans.find((span) => span.text.includes("All"))!.bg)
-    expect(caps[1].bg).toEqual(frame.lines[title].spans.find((span) => span.text.includes("file00.txt"))!.bg)
+    expect(caps[0].bg).toEqual(frame.lines[title].spans.find((span) => span.text.includes("file00.txt"))!.bg)
     expect(title).toBe(1)
     expect(viewer.app.captureCharFrame()).not.toContain("Diff working tree")
     expect(lines[title + 1].slice(lines[title].indexOf("file00.txt")).trim()).toBe("")
@@ -1051,76 +1063,72 @@ test.each([100, 160])("shared pane edges align headings and stay fixed at %i col
     viewer.app.resize(80, 30)
     await viewer.app.flush()
     expect(viewer.app.renderer.root.findDescendantById("diff-tree-top-edge")).toBeUndefined()
-    expect(viewer.app.renderer.root.findDescendantById("diff-patch-top-edge")).toBeDefined()
+    expect(viewer.app.renderer.root.findDescendantById("diff-patch-top-gutter")).toBeDefined()
     expect(viewer.app.captureCharFrame().split("\n")[title + 1]).toContain("file01.txt")
   } finally {
     viewer.app.renderer.destroy()
   }
 })
 
-test.each(["dark", "light"] as const)("the pane edge matches the visible reviewed card in %s mode", async (mode) => {
-  const viewer = await renderDiffViewer(
-    Array.from({ length: 4 }, (_, index) => ({ ...hunkDiff[0], file: `src/file${index}.txt` })),
-    { width: 160, height: 18, mode },
-  )
-  try {
-    await viewer.app.waitForFrame((frame) => frame.includes("const first"))
-    await viewer.app.flush()
-    const scroll = findScrollBox(viewer.app.renderer.root)!
-    const expectEdge = (file: string, collapsed = false) => {
-      const frame = viewer.app.captureSpans()
-      const edge = frame.lines[scroll.viewport.y - 1].spans.find((span) => span.width === scroll.viewport.width)!
-      const page = frame.lines[scroll.viewport.y - 1].spans.at(-1)!.bg
-      const title = frame.lines[scroll.viewport.y].spans.find((span) => span.text.includes(file))!
-      expect(title, viewer.app.captureCharFrame()).toBeDefined()
-      expect(edge.text.trim()).toBe("")
-      expect(edge.bg).toEqual(title.bg)
-      expect(edge.bg).not.toEqual(page)
-      expect(frame.lines[0].spans[0].bg).toEqual(frame.lines[1].spans.find((span) => span.text.includes("All"))!.bg)
-      const bottom = frame.lines[scroll.viewport.y + 1].spans.findLast((span) => span.text.includes("▀"))
-      if (!collapsed) {
-        expect(bottom).toBeUndefined()
-        return
-      }
-      expect(bottom?.text.trim()).toBe("▀".repeat(scroll.viewport.width))
-      expect(bottom?.fg).toEqual(edge.bg)
-      expect(bottom?.bg).toEqual(page)
-    }
-    expectEdge("file0.txt")
-    viewer.app.mockInput.pressKey("m")
-    await viewer.app.flush()
-    expectEdge("file0.txt", true)
-    viewer.app.mockInput.pressKey("n")
-    await viewer.app.flush()
-    expectEdge("file1.txt")
-    viewer.app.mockInput.pressKey("m")
-    await viewer.app.flush()
-    expectEdge("file1.txt", true)
-    viewer.app.mockInput.pressKey("n")
-    await viewer.app.flush()
-    expectEdge("file2.txt")
-
-    // Scrolling back must follow the visible card, not the selected unreviewed file.
-    scroll.scrollTo(0)
-    await viewer.app.flush()
-    expectEdge("file0.txt", true)
-    const second = viewer.app.renderer.root.findDescendantById("diff-file-header-1")!
-    const frame = viewer.app.captureSpans()
-    expect(frame.lines[second.y - 1].spans.findLast((span) => span.text.includes("▄"))!.fg).toEqual(
-      frame.lines[second.y].spans.find((span) => span.text.includes("file1.txt"))!.bg,
+test.each(["dark", "light"] as const)(
+  "reviewed files remain flat with hairline separators in %s mode",
+  async (mode) => {
+    const viewer = await renderDiffViewer(
+      Array.from({ length: 4 }, (_, index) => ({ ...hunkDiff[0], file: `src/file${index}.txt` })),
+      { width: 160, height: 18, mode },
     )
+    try {
+      await viewer.app.waitForFrame((frame) => frame.includes("const first"))
+      await viewer.app.flush()
+      const scroll = findScrollBox(viewer.app.renderer.root)!
+      const expectFlat = (file: string) => {
+        const frame = viewer.app.captureSpans()
+        const gutter = viewer.app.renderer.root.findDescendantById("diff-patch-top-gutter")
+        const index = Number(file.match(/\d+/)?.[0])
+        const header = viewer.app.renderer.root.findDescendantById(`diff-file-header-${index}`)
+        if (!(gutter instanceof BoxRenderable) || !(header instanceof BoxRenderable))
+          throw new Error("Missing flat patch chrome")
+        const page = frame.lines[0].spans[0].bg
+        const title = frame.lines[scroll.viewport.y].spans.find((span) => span.text.includes(file))!
+        expect(title, viewer.app.captureCharFrame()).toBeDefined()
+        expect(gutter.backgroundColor).toEqual(header.backgroundColor)
+        expect(title.bg).toEqual(page)
+        expect(frame.lines[0].spans[0].bg).toEqual(frame.lines[1].spans.find((span) => span.text.includes("All"))!.bg)
+        expect(viewer.app.captureCharFrame()).not.toMatch(/[▄▀]/)
+      }
+      expectFlat("file0.txt")
+      viewer.app.mockInput.pressKey("m")
+      await viewer.app.flush()
+      expectFlat("file0.txt")
+      expect(viewer.app.captureCharFrame()).toMatch(/file0\.txt\s+✓/)
+      viewer.app.mockInput.pressKey("n")
+      await viewer.app.flush()
+      expectFlat("file1.txt")
+      viewer.app.mockInput.pressKey("m")
+      await viewer.app.flush()
+      expectFlat("file1.txt")
+      viewer.app.mockInput.pressKey("n")
+      await viewer.app.flush()
+      expectFlat("file2.txt")
 
-    viewer.commands.get("diff.single_patch")!.run()
-    await viewer.app.flush()
-    expectEdge("file0.txt", true)
-    viewer.app.mockInput.pressKey("m")
-    await viewer.app.waitForFrame((frame) => frame.includes("const first"))
-    await viewer.app.flush()
-    expectEdge("file0.txt")
-  } finally {
-    viewer.app.renderer.destroy()
-  }
-})
+      scroll.scrollTo(0)
+      await viewer.app.flush()
+      expectFlat("file0.txt")
+      const second = viewer.app.renderer.root.findDescendantById("diff-file-header-1")!
+      expect(viewer.app.captureCharFrame().split("\n")[second.y - 1]).toContain("─")
+
+      viewer.commands.get("diff.single_patch")!.run()
+      await viewer.app.flush()
+      expectFlat("file0.txt")
+      viewer.app.mockInput.pressKey("m")
+      await viewer.app.waitForFrame((frame) => frame.includes("const first"))
+      await viewer.app.flush()
+      expectFlat("file0.txt")
+    } finally {
+      viewer.app.renderer.destroy()
+    }
+  },
+)
 
 test("the sidebar holds a compact help hint and the patch pane reaches the screen bottom", async () => {
   const viewer = await renderDiffViewer(hunkDiff, { width: 160, height: 40, kittyKeyboard: true })
@@ -1293,7 +1301,7 @@ test.each([80, 160])("file titles stick to the viewport and hand off while scrol
     const background = second.backgroundColor
     viewer.commands.get("diff.mark_reviewed")!.run()
     await viewer.app.flush()
-    expect(second.backgroundColor).not.toEqual(background)
+    expect(second.backgroundColor).toEqual(background)
     expect(second.y).toBe(scroll.viewport.y)
 
     scroll.scrollTo(0)
@@ -1314,7 +1322,7 @@ test.each([80, 160])("file titles stick to the viewport and hand off while scrol
   }
 })
 
-test("split diff filler keeps the full card background", async () => {
+test("split diff filler keeps diff context color inside the patch", async () => {
   const viewer = await renderDiffViewer(
     [
       {
@@ -1333,9 +1341,9 @@ test("split diff filler keeps the full card background", async () => {
     const frame = viewer.app.captureSpans()
     const backgrounds = (row: number) =>
       frame.lines[row].spans.flatMap((span) => Array.from({ length: span.width }, () => span.bg))
-    expect(backgrounds(diff.y + 1).slice(diff.x, diff.x + Math.floor(diff.width / 2))).toEqual(
-      Array.from({ length: Math.floor(diff.width / 2) }, () => backgrounds(diff.y - 1)[diff.x]),
-    )
+    const filler = backgrounds(diff.y + 1).slice(diff.x, diff.x + Math.floor(diff.width / 2))
+    expect(filler).toEqual(Array.from({ length: filler.length }, () => filler[0]))
+    expect(filler[0]).not.toEqual(backgrounds(diff.y - 1)[diff.x])
   } finally {
     viewer.app.renderer.destroy()
   }
@@ -1369,7 +1377,8 @@ test.each(["patch", "image", "fallback"] as const)(
       if (!(header instanceof BoxRenderable)) throw new Error("Missing reviewed file title")
       expect(header.parent?.height).toBe(header.height)
       expect(header.height).toBe(2)
-      expect(viewer.app.captureCharFrame().split("\n")[header.y + 1].trim()).toBe("▀".repeat(header.width))
+      expect(viewer.app.captureCharFrame().split("\n")[header.y + 1].trim()).toBe("")
+      expect(viewer.app.captureCharFrame()).not.toMatch(/[▄▀]/)
       expect(header.y).toBe(scroll.viewport.y)
       expect(viewer.app.captureCharFrame()).toContain(file.file)
       expect(viewer.app.captureCharFrame()).toContain("✓")
@@ -1513,9 +1522,10 @@ test.each([
     expect(scroll.scrollTop).toBe(0)
     expect(viewer.app.captureCharFrame()).toContain("0/3")
     const menu = viewer.app.renderer.root.findDescendantById("diff-file-menu")!
-    expect(
-      viewer.app.captureSpans().lines[menu.y].spans.find((span) => span.text.includes("Mark complete"))!.bg,
-    ).not.toEqual(viewer.app.captureSpans().lines[1].spans.find((span) => span.text.includes("All"))!.bg)
+    const menuBackground = () =>
+      viewer.app.captureSpans().lines[menu.y].spans.find((span) => span.text.includes("Mark complete"))!.bg
+    const canvasBackground = viewer.app.captureSpans().lines[1].spans.find((span) => span.text.includes("All"))!.bg
+    expect(menuBackground()).toEqual(canvasBackground)
     await viewer.app.mockMouse.click(menu.x + 1, menu.y)
     await viewer.app.waitForFrame((frame) => frame.includes("1/3"))
     expect(viewer.app.captureCharFrame()).toMatch(/file01\.txt\s+✓/)

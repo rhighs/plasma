@@ -1,13 +1,11 @@
-import { TextAttributes } from "@opentui/core"
 import { useTheme } from "../context/theme"
-import { useDialog } from "../ui/dialog"
+import { DialogFrame, DialogHints } from "../ui/dialog"
 import { useData } from "../context/data"
 import { For, Match, Switch, Show, createMemo } from "solid-js"
 
 export function DialogStatus() {
   const data = useData()
   const theme = useTheme().surface("dialog")
-  const dialog = useDialog()
 
   const mcp = createMemo(() => data.location.mcp.server.list() ?? [])
   const color = (status: string) => {
@@ -17,19 +15,11 @@ export function DialogStatus() {
     return theme.text.muted
   }
   return (
-    <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
-      <box flexDirection="row" justifyContent="space-between">
-        <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-          Status
-        </text>
-        <text fg={theme.text.muted} onMouseUp={() => dialog.clear()}>
-          esc
-        </text>
-      </box>
-      <Show when={mcp().length > 0} fallback={<text fg={theme.text.base}>No MCP servers</text>}>
-        <box>
-          <text fg={theme.text.base}>
-            {mcp().length} MCP server{mcp().length === 1 ? "" : "s"}
+    <DialogFrame title="status" gap={1} footer={<DialogHints hints={[["esc", "close"]]} />}>
+      <Show when={mcp().length > 0} fallback={<text fg={theme.text.muted}>no mcp servers configured</text>}>
+        <box gap={1}>
+          <text fg={theme.text.muted}>
+            mcp · {mcp().length} server{mcp().length === 1 ? "" : "s"}
           </text>
           <For each={mcp()}>
             {(item) => (
@@ -37,15 +27,15 @@ export function DialogStatus() {
                 <text flexShrink={0} style={{ fg: color(item.status.status) }}>
                   •
                 </text>
-                <text fg={theme.text.base} wrapMode="word">
-                  <b>{item.name}</b>{" "}
+                <text fg={theme.text.base} wrapMode="word" flexGrow={1} minWidth={0}>
+                  {item.name}{" "}
                   <span style={{ fg: theme.text.muted }}>
-                    <Switch fallback={item.status.status}>
-                      <Match when={item.status.status === "connected"}>Connected</Match>
+                    <Switch fallback={item.status.status.replaceAll("_", " ")}>
+                      <Match when={item.status.status === "connected"}>connected</Match>
                       <Match when={item.status.status === "failed" && item.status}>{(val) => val().error}</Match>
-                      <Match when={item.status.status === "disabled"}>Disabled in configuration</Match>
+                      <Match when={item.status.status === "disabled"}>disabled in configuration</Match>
                       <Match when={item.status.status === "needs_auth" && item.status}>
-                        {(val) => `Needs authentication: ${val().error}`}
+                        {(val) => `needs authentication: ${val().error}`}
                       </Match>
                     </Switch>
                   </span>
@@ -55,6 +45,6 @@ export function DialogStatus() {
           </For>
         </box>
       </Show>
-    </box>
+    </DialogFrame>
   )
 }

@@ -48,7 +48,7 @@ test("team section stays hidden without a team", async () => {
   const app = await testRender(() => <SidebarTeam context={ctx} sessionID="ses_lead" />, { width: 42, height: 8 })
   try {
     await app.renderOnce()
-    expect(app.captureCharFrame()).not.toContain("Team")
+    expect(app.captureCharFrame()).not.toContain("team")
     expect(synced).toEqual(["team:ses_lead"])
   } finally {
     app.renderer.destroy()
@@ -63,7 +63,7 @@ test("team section lists members with activity glyphs and unread counts", async 
     setUnread({ ses_b: 2 })
     await app.renderOnce()
     const frame = app.captureCharFrame()
-    expect(frame).toContain("Team crew")
+    expect(frame).toContain("team · crew")
     expect(frame).toContain("2 unread")
     expect(frame).toMatch(/◆ alice\s+build/)
     expect(frame).toMatch(/○ bob\s+review\s+2✉/)

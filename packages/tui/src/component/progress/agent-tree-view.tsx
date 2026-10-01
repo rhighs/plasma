@@ -44,7 +44,7 @@ export function AgentTreeView(props: {
                       fg: row().cursor
                         ? t().text.action.primary.focused
                         : row().here
-                          ? t().hue.accent[500]
+                          ? t().text.identity
                           : t().text.muted,
                     }}
                   >

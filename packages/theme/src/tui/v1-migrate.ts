@@ -118,6 +118,9 @@ function migrateMode(theme: Theme, mode: Mode): ThemeDefinition {
     text: {
       base: text,
       muted: textMuted,
+      identity: "$hue.accent.200",
+      activity: "$hue.interactive.200",
+      attention: "$hue.accent.200",
       action: {
         primary: {
           base: "$text.base",
