@@ -235,5 +235,5 @@ test("agent rows write goal, compaction and subagent leaves", async () => {
   await app.reopen("experimental.subagent_depth")
   app.mockInput.pressArrow("right")
   await app.until(() => app.patches.length === 2)
-  expect(app.patches[1]).toEqual({ experimental: { subagent_depth: 2 } })
+  expect(app.patches[1]).toEqual({ experimental: { subagent_depth: 4 } })
 })

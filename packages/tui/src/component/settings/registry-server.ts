@@ -104,7 +104,7 @@ export const entries = [
     kind: "number",
     path: ["experimental", "subagent_depth"],
     merge: "leaf",
-    default: 1,
+    default: 3,
     min: 0,
     keywords: ["subagent", "nesting", "depth"],
   }),

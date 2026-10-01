@@ -318,7 +318,7 @@ Rules that apply everywhere:
   "workflow":   { "verify": ["bun test", "bun run typecheck"], "max_parallel": 3, "max_tasks": 40 },
   "goal":       { "auto_continue": false, "auto_complete": false },
   "compaction": { "auto": true, "keep": { "tokens": 15000 } },
-  "experimental": { "subagent_depth": 1, "subagent_timeout": 3600000 },
+  "experimental": { "subagent_depth": 3, "subagent_timeout": 3600000 },
   "compat":     { "claude": { "skills": true, "mcp": false } },
   "instructions": ["docs/CONVENTIONS.md"],
   "skills": ["./tools/skills"]
@@ -359,7 +359,7 @@ The model IDs and the MCP URL are placeholders; the keys and shapes are real.
 | `compaction.auto` | boolean | `true` | Compact automatically near the context limit. |
 | `compaction.keep.tokens` | integer | `15000` | Recent history kept verbatim after a compaction. |
 | `compaction.buffer` | integer | 10% of the window | Tokens kept free before compaction triggers. |
-| `experimental.subagent_depth` | integer | `1` | How deep subagents may nest. |
+| `experimental.subagent_depth` | integer | `3` | How deep subagents may nest. |
 | `experimental.subagent_timeout` | ms | `3600000` | Wall-clock limit for a subagent. |
 | `compat.claude.skills` | boolean | `false` | Load Claude Code skills, commands and enabled plugins. |
 | `compat.claude.mcp` | boolean | `false` | Load MCP servers from Claude Code's config. |
@@ -655,7 +655,7 @@ Steps are keyed by `id`, or by position within their scope. A step whose input c
 
 Everything the agent starts is a **task**: a child session with a status (`pending`, `blocked`, `ready`, `running`, `waiting`, `completed`, `failed`, `cancelled`, `timed_out`).
 
-- **Subagents.** The `subagent` tool runs a child session with another agent. With `background: true` it returns immediately and the parent hears back through the mailbox. `subagent_cancel` stops one. A parent interrupt cascades to foreground children. Subagents nest `experimental.subagent_depth` deep (default 1) and time out after `experimental.subagent_timeout` (default 1 hour).
+- **Subagents.** The `subagent` tool runs a child session with another agent. With `background: true` it returns immediately and the parent hears back through the mailbox. `subagent_cancel` stops one. A parent interrupt cascades to foreground children. Subagents nest `experimental.subagent_depth` deep (default 3) and time out after `experimental.subagent_timeout` (default 1 hour).
 - **Worktree isolation.** `isolation: "worktree"` (and, automatically, concurrent writing tasks in a workflow) runs a task in its own git worktree. A worktree with no changes is removed when the task ends; one with commits is kept on a `supercode/<task>` branch, and its path is reported. supercode never deletes a worktree that has changes.
 - **Teams.** A team exists only when the agent creates one: `team_spawn` adds a named background teammate. Teammates share the `tasklist` tool and reach each other by name with `message`.
 - **Mailbox.** Messages (`message`, `request`, `result`, `event`) are durable rows with a read time. A message to an idle session is delivered as a synthetic prompt.

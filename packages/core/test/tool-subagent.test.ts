@@ -919,7 +919,7 @@ describe("SubagentTool", () => {
     ),
   )
 
-  it.live("prevents subagents from launching subagents by default", () =>
+  it.live("prevents subagents beyond the default depth", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
       (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
@@ -929,7 +929,9 @@ describe("SubagentTool", () => {
           const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
           const sessions = yield* Session.Service
           const root = yield* sessions.create({ location })
-          const parent = yield* sessions.create({ parentID: root.id, title: "parent" })
+          const first = yield* sessions.create({ parentID: root.id, title: "first" })
+          const second = yield* sessions.create({ parentID: first.id, title: "second" })
+          const parent = yield* sessions.create({ parentID: second.id, title: "parent" })
           yield* withSubagent(parent.location)
           const locations = yield* LocationServiceMap.Service
           const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
@@ -949,7 +951,7 @@ describe("SubagentTool", () => {
             status: "error",
             error: {
               type: "tool.execution",
-              message: expect.stringContaining("Subagent depth limit reached (1)"),
+              message: expect.stringContaining("Subagent depth limit reached (3)"),
             },
           })
           expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)

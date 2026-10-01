@@ -219,7 +219,7 @@ const layer = Layer.effect(
         depth++
         current = yield* session(current.parentID, "Parent session")
       }
-      const limit = Config.latest(yield* config.entries(), "experimental")?.subagent_depth ?? 1
+      const limit = Config.latest(yield* config.entries(), "experimental")?.subagent_depth ?? 3
       if (depth >= limit)
         return yield* new ToolFailure({
           message: `Subagent depth limit reached (${limit}). Increase "experimental.subagent_depth" to allow nested subagents.`,
