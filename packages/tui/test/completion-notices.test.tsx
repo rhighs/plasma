@@ -193,3 +193,62 @@ test.each([40, 120])("subagent completion notices navigate to the child session 
     await server.stop()
   }
 })
+
+test("channel pushes render as the post text without its envelope", async () => {
+  await using state = await tmpdir()
+  const setup = await createTestRenderer({ width: 80, height: 20, useThread: false, kittyKeyboard: true })
+  setup.renderer.start()
+  const session = {
+    id: "ses_channel",
+    title: "Channel push",
+    projectID: "project",
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+  }
+  const messages = [
+    { id: "user-0", type: "user", text: "Coordinate the team", time: { created: 0 } },
+    {
+      id: "push-0",
+      type: "synthetic",
+      text: '<post channel="#tree" id="chp_1" from="user" seq="1">\n@ses_channel check &lt;schema&gt; drift\n</post>',
+      description: "Post in #tree from user",
+      metadata: { source: "channel", channelID: "chn_tree", postID: "chp_1", from: "user" },
+      time: { created: 1 },
+    },
+  ]
+  const calls = createFetch((url) => {
+    if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+    if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+    if (url.pathname === `/api/session/${session.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+    if (url.pathname.endsWith("/inbox") || url.pathname.endsWith("/permission")) return json({ data: [] })
+    return undefined
+  }, createEventStream())
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const { run } = await import("../src/app")
+  const task = Effect.runPromise(
+    run({
+      app: { name: "test", version: "test", channel: "test" },
+      server: { endpoint: { url: server.url.toString() } },
+      config: {
+        get: async () => ({ animations: false, tabs: { mode: "off" } }),
+        update: async () => ({}),
+      },
+      packages: { prepare: async () => ({ directory: "" }) },
+      args: { sessionID: session.id },
+      terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
+      log: () => {},
+    }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
+  )
+  try {
+    await setup.waitForFrame((frame) => frame.includes("Post in #tree from user"))
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("@ses_channel check <schema> drift")
+    expect(frame).not.toContain("<post")
+  } finally {
+    setup.renderer.destroy()
+    await task
+    await server.stop()
+  }
+})

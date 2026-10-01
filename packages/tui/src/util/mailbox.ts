@@ -2,5 +2,8 @@
 export const mailboxText = (text: string) => {
   const body = /^<message [^>]*>\n([\s\S]*)\n<\/message>$/.exec(text)?.[1]
   if (body === undefined) return text
-  return body.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&amp;", "&")
+  return unescape(body)
 }
+
+export const unescape = (text: string) =>
+  text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&amp;", "&")

@@ -56,6 +56,7 @@ import { DialogSessionGoal } from "../../component/dialog-session-goal"
 import { SessionGoal } from "@supercode/schema/session-goal"
 import { goalChange, goalMetadata } from "../../util/goal"
 import { mailboxText } from "../../util/mailbox"
+import { channelText } from "../../util/channel"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { useClient } from "../../context/client"
 import { useEditorContext } from "../../context/editor"
@@ -2236,7 +2237,8 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const state = () => stringValue(metadata()?.state)
   const actor = () => (source() === "shell" ? "Shell" : Locale.titlecase(stringValue(metadata()?.agent) ?? "Subagent"))
   const result = () =>
-    props.message.type === "synthetic" && source() === "mailbox" && stringValue(metadata()?.kind) === "result"
+    props.message.type === "synthetic" &&
+    ((source() === "mailbox" && stringValue(metadata()?.kind) === "result") || source() === "channel")
       ? props.message
       : undefined
   const text = () => {
@@ -2270,7 +2272,12 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
             </InlineToolRow>
           }
         >
-          {(item) => <MailboxResult title={text()} text={mailboxText(item().text)} />}
+          {(item) => (
+            <MailboxResult
+              title={text()}
+              text={source() === "channel" ? channelText(item().text) : mailboxText(item().text)}
+            />
+          )}
         </Show>
       }
     >

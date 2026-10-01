@@ -14,6 +14,7 @@ import {
 import { useConfig } from "../../config"
 import { agentTree } from "../../component/progress/agent-tree"
 import { Progress, ROUTE, WorkflowPage } from "./view"
+import { CHANNEL_ROUTE, ChannelList, ChannelPage } from "./channel"
 
 const FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
@@ -124,6 +125,33 @@ export default Plugin.define({
     const view = (sessionID: string) =>
       context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID } })
 
+    const openChannel = (sessionID: string, channelID: string) =>
+      context.ui.router.navigate({ type: "plugin", name: CHANNEL_ROUTE, data: { sessionID, channelID } })
+
+    const pickChannel = async (sessionID: string, name: string) => {
+      const list = await client.channel.list({ sessionID }).catch((error: unknown) => void toast(message(error), "error"))
+      if (!list) return
+      const wanted = name.trim().replace(/^#/, "").toLowerCase()
+      const found = wanted ? list.find((item) => item.channel.name === wanted) : undefined
+      if (found) return openChannel(sessionID, found.channel.id)
+      if (wanted) {
+        const created = await client.channel
+          .create({ sessionID, name: wanted })
+          .catch((error: unknown) => void toast(message(error), "error"))
+        if (created) openChannel(sessionID, created.id)
+        return
+      }
+      const picked = await context.ui.dialog.select({
+        title: "Channels",
+        options: list.map((item) => ({
+          title: `#${item.channel.name}`,
+          value: item.channel.id,
+          description: [item.unread > 0 ? `${item.unread} unread` : "", item.channel.topic ?? ""].filter(Boolean).join(" · "),
+        })),
+      })
+      if (picked) openChannel(sessionID, picked)
+    }
+
     const runningChildren = (sessionID: string) =>
       context.data.session
         .family(sessionID)
@@ -199,6 +227,22 @@ export default Plugin.define({
           <WorkflowPage
             context={context}
             sessionID={sessionID}
+            onBack={() => context.ui.router.navigate({ type: "session", sessionID })}
+          />
+        )
+      },
+    })
+
+    context.ui.router.register({
+      name: CHANNEL_ROUTE,
+      render: (input) => {
+        const sessionID = typeof input.data?.sessionID === "string" ? input.data.sessionID : ""
+        const channelID = typeof input.data?.channelID === "string" ? input.data.channelID : ""
+        return (
+          <ChannelPage
+            context={context}
+            sessionID={sessionID}
+            channelID={channelID}
             onBack={() => context.ui.router.navigate({ type: "session", sessionID })}
           />
         )
@@ -352,6 +396,19 @@ export default Plugin.define({
               },
             })),
             {
+              id: "channel.open",
+              title: "Channels",
+              description: "Open a channel of this session tree, or create one with /channel <name>",
+              group: "Session",
+              palette: true,
+              slash: { name: "channel", aliases: ["ch"], arguments: true },
+              async run(input) {
+                const id = sessionID()
+                if (!id) return toast("Open a session first", "warning")
+                await pickChannel(id, input ?? "")
+              },
+            },
+            {
               id: "task.list",
               title: "Tasks",
               description: "Open the session of a task, subagent or teammate",
@@ -375,6 +432,17 @@ export default Plugin.define({
     context.ui.slot({
       prepend: "sidebar.content",
       render: (props) => <TaskTree context={context} sessionID={root(props.sessionID)} current={props.sessionID} />,
+    })
+
+    context.ui.slot({
+      prepend: "sidebar.content",
+      render: (props) => (
+        <ChannelList
+          context={context}
+          sessionID={root(props.sessionID)}
+          onOpen={(channelID) => openChannel(root(props.sessionID), channelID)}
+        />
+      ),
     })
 
     return () => {
