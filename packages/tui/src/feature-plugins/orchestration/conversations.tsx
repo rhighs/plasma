@@ -249,6 +249,8 @@ export function ConversationsPage(props: {
   }
 
   context.keymap.layer(() => ({
+    mode: "global",
+    priority: 20,
     enabled: () => focus() !== "input",
     commands: [
       {
@@ -285,6 +287,8 @@ export function ConversationsPage(props: {
     ],
   }))
   context.keymap.layer(() => ({
+    mode: "global",
+    priority: 20,
     enabled: () => focus() === "input",
     commands: [{ bind: "escape", title: "Stop typing", group: "Conversations", run: leaveInput }],
   }))
