@@ -31,6 +31,9 @@ import {
   NEW_SESSION_TAB_TITLE,
   sessionTabComplete,
   sessionTabDetail,
+  sessionTabNeedsYou,
+  sessionTabNeedsYouCompact,
+  sessionTabNeedsYouLabel,
   sessionTabNumberLabel,
   seedSessionTabMotion,
   sessionTabOverflowWidth,
@@ -39,6 +42,7 @@ import {
 } from "../context/session-tabs-model"
 import { createAnimatable, spring, tween } from "../ui/animation"
 import { Locale } from "../util/locale"
+import { stringWidth } from "../util/string-width"
 import { TabPulse, unreadGlowIntensity } from "./tab-pulse"
 import { tint } from "../theme/color"
 import { SESSION_SIDEBAR_WIDTH, SESSION_TABS_COMPACT_BREAKPOINT } from "../ui/layout"
@@ -81,6 +85,7 @@ const CONTEXT_MENU_WIDTH = 20
 const MIDDLE_MOUSE_BUTTON = 1
 const RIGHT_MOUSE_BUTTON = 2
 const MOUSE_CLOSE_HOLD_MS = 5_000
+const NEEDS_YOU_HINT = "alt+shift+↑↓"
 
 type MouseCloseHold = {
   items: string[]
@@ -607,6 +612,15 @@ function VerticalSessionTabs(props: {
       ),
   )
   const itemStatus = (tab: SessionTab) => statuses().get(tab.sessionID)!
+  const needsYou = createMemo(() => sessionTabNeedsYou([...statuses().values()]))
+  const needsYouText = createMemo(() => {
+    const counts = needsYou()
+    if (!counts.permission && !counts.question && !counts.done) return ""
+    return compact() ? sessionTabNeedsYouCompact(counts) : sessionTabNeedsYouLabel(counts)
+  })
+  const needsYouHint = createMemo(
+    () => !compact() && stringWidth(`${needsYouText()} · ${NEEDS_YOU_HINT}`) <= width() - 2,
+  )
   let rail: { screenX: number; screenY: number } | undefined
   let scroll: ScrollBoxRenderable | undefined
   const updateScroll = () => setScrollTop(scroll?.scrollTop ?? 0)
@@ -1163,6 +1177,26 @@ function VerticalSessionTabs(props: {
           </Show>
         </box>
       </scrollbox>
+      <Show when={needsYouText()}>
+        <box
+          height={1}
+          flexShrink={0}
+          flexDirection="row"
+          paddingLeft={compact() ? 0 : 1}
+          paddingRight={compact() ? 0 : 1}
+          justifyContent={compact() ? "center" : "flex-start"}
+        >
+          <text
+            wrapMode="none"
+            fg={needsYou().permission || needsYou().question ? theme.text.attention : theme.text.muted}
+          >
+            {needsYouText()}
+          </text>
+          <Show when={needsYouHint()}>
+            <text wrapMode="none" fg={theme.text.muted}>{` · ${NEEDS_YOU_HINT}`}</text>
+          </Show>
+        </box>
+      </Show>
       <Show when={compact() && !dragging() && !contextMenu() && hovered()}>
         {(sessionID) => (
           <box

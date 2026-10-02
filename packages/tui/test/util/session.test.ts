@@ -67,8 +67,34 @@ describe("util.session", () => {
     const split = { ...model("model"), limit: { context: 400_000, input: 272_000, output: 128_000 } }
     const unified = { ...model("model"), limit: { context: 400_000, output: 128_000 } }
 
-    expect(contextUsage(messages, [split])).toEqual({ tokens: 272_000, window: 272_000, percent: 100 })
-    expect(contextUsage(messages, [unified])).toEqual({ tokens: 272_000, window: 400_000, percent: 68 })
-    expect(contextUsage(messages, [])).toEqual({ tokens: 272_000, window: undefined, percent: undefined })
+    expect(contextUsage(messages, [split])).toEqual({ tokens: 272_000, window: 272_000, percent: 100, series: [272_000] })
+    expect(contextUsage(messages, [unified])).toEqual({ tokens: 272_000, window: 400_000, percent: 68, series: [272_000] })
+    expect(contextUsage(messages, [])).toEqual({ tokens: 272_000, window: undefined, percent: undefined, series: [272_000] })
+  })
+
+  test("tracks one series point per step and skips zero measurements", () => {
+    const messages = [assistant("msg_a", 10), assistant("msg_b", 0), assistant("msg_c", 30)]
+
+    expect(contextUsage(messages, [])?.series).toEqual([10, 30])
+    expect(contextUsage(messages, [], "msg_c")?.series).toEqual([10])
+    expect(contextUsage(messages, [], "msg_missing")).toBeUndefined()
+  })
+
+  test("drops the series at a completed compaction and keeps it across undo boundaries", () => {
+    const compaction: SessionMessageInfo = {
+      id: "msg_compaction",
+      type: "compaction",
+      status: "completed",
+      reason: "manual",
+      summary: "Current state",
+      recent: "",
+      time: { created: 0 },
+    }
+    const messages = [assistant("msg_before", 30), assistant("msg_mid", 40), compaction, assistant("msg_after", 5)]
+
+    expect(contextUsage(messages, [])?.series).toEqual([5])
+
+    const linear = [assistant("msg_a", 30), assistant("msg_b", 40), assistant("msg_c", 5)]
+    expect(contextUsage(linear, [], "msg_c")?.series).toEqual([30, 40])
   })
 })

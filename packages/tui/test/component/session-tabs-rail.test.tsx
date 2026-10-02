@@ -4,15 +4,29 @@ import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { createSignal } from "solid-js"
 import { ConfigProvider } from "../../src/config"
-import { EMPTY_SESSION_TAB_STATUS, SessionTabs, type SessionTabsController } from "../../src/component/session-tabs"
-import { moveSessionTab, type SessionTab } from "../../src/context/session-tabs-model"
+import {
+  EMPTY_SESSION_TAB_STATUS,
+  SessionTabs,
+  type SessionTabsController,
+  type SessionTabsStatus,
+} from "../../src/component/session-tabs"
+import { moveSessionTab, sessionTabNeedsYou, type SessionTab } from "../../src/context/session-tabs-model"
 import { Keymap } from "../../src/context/keymap"
 import { ThemeProvider } from "../../src/context/theme"
 import { SPINNER_FRAMES } from "../../src/component/spinner-frames"
-import { SESSION_TABS_COMPACT_WIDTH } from "../../src/ui/layout"
+import { SESSION_SIDEBAR_WIDTH, SESSION_TABS_COMPACT_WIDTH } from "../../src/ui/layout"
 import { emptyThemeSource } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
+
+test("a failed tab is not counted as done", () => {
+  expect(sessionTabNeedsYou([{ attention: false, unread: "error", busy: false }])).toEqual({
+    permission: 0,
+    question: 0,
+    done: 0,
+  })
+  expect(sessionTabNeedsYou([{ attention: false, unread: "activity", busy: false }]).done).toBe(1)
+})
 
 test("compact rail renders and controls session tabs", async () => {
   const [active, setActive] = createSignal("first")
@@ -119,6 +133,91 @@ test("compact rail renders and controls session tabs", async () => {
     setActive("tab-40")
     setIndicators("numbers")
     await app.waitForFrame((frame) => frame.split("\n").some((line) => line.slice(0, 5).trim() === "40"))
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+const needsYouRender = (controller: SessionTabsController, width: number) =>
+  testRender(
+    () => (
+      <TestTuiContexts>
+        <ConfigProvider config={createTuiResolvedConfig({ tabs: { indicators: "status" } })}>
+          <Keymap.Provider>
+            <ThemeProvider source={emptyThemeSource}>
+              <box width="100%" height="100%" flexDirection="row">
+                <SessionTabs controller={controller} orientation="vertical" animations={false} width={width} />
+                <text>transcript</text>
+              </box>
+            </ThemeProvider>
+          </Keymap.Provider>
+        </ConfigProvider>
+      </TestTuiContexts>
+    ),
+    { width: 80, height: 24 },
+  )
+
+test("rail shows a needs-you line only when a tab waits", async () => {
+  const [items, setItems] = createSignal<SessionTab[]>([
+    { sessionID: "first", title: "First session" },
+    { sessionID: "second", title: "Second session" },
+  ])
+  const [statuses, setStatuses] = createSignal<Record<string, Partial<SessionTabsStatus>>>({})
+  const controller = {
+    tabs: items,
+    current: () => "first",
+    add() {},
+    select() {},
+    close() {},
+    move() {},
+    status: (sessionID: string) => ({ ...EMPTY_SESSION_TAB_STATUS, ...statuses()[sessionID] }),
+  } satisfies SessionTabsController
+  const app = await needsYouRender(controller, SESSION_SIDEBAR_WIDTH)
+
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain("permission")
+
+    setItems([{ sessionID: "first", title: "First session" }])
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain("permission")
+
+    setItems([
+      { sessionID: "first", title: "First session" },
+      { sessionID: "second", title: "Second session" },
+    ])
+    setStatuses({ first: { attention: "permission" }, second: { unread: "activity" } })
+    await app.waitForFrame((frame) => frame.includes("1 permission · 1 done"))
+    expect(app.captureCharFrame()).toContain("alt+shift+↑↓")
+
+    setStatuses({})
+    await app.waitForFrame((frame) => !frame.includes("1 permission"))
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("compact rail marks waiting tabs without labels", async () => {
+  const items: SessionTab[] = [
+    { sessionID: "first", title: "First session" },
+    { sessionID: "second", title: "Second session" },
+  ]
+  const controller = {
+    tabs: () => items,
+    current: () => "first",
+    add() {},
+    select() {},
+    close() {},
+    move() {},
+    status: (sessionID: string) =>
+      sessionID === "first"
+        ? { ...EMPTY_SESSION_TAB_STATUS, attention: "permission" as const }
+        : { ...EMPTY_SESSION_TAB_STATUS, unread: "activity" as const },
+  } satisfies SessionTabsController
+  const app = await needsYouRender(controller, SESSION_TABS_COMPACT_WIDTH)
+
+  try {
+    await app.waitForFrame((frame) => frame.includes("1!1•"))
   } finally {
     app.renderer.destroy()
   }

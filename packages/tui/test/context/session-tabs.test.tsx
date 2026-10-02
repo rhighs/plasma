@@ -612,6 +612,24 @@ test("derives unread state from server session times", async () => {
   }
 })
 
+test("cycleUnread jumps to the next tab waiting on a finished run", async () => {
+  const setup = await renderSessionTabs("first", {
+    persisted: ["first", "second"],
+    sessionTimes: { second: { idle: 2 } },
+  })
+  try {
+    await wait(() => setup.tabs.tabs().length === 2)
+    await wait(() => setup.tabs.status("second").unread === "activity")
+    expect(setup.tabs.current()).toBe("first")
+
+    setup.tabs.cycleUnread(1)
+    await wait(() => setup.tabs.current() === "second")
+    expect(setup.route.data).toMatchObject({ type: "session", sessionID: "second" })
+  } finally {
+    await setup.destroy()
+  }
+})
+
 test("marks unread failed sessions with error styling", async () => {
   const setup = await renderSessionTabs("first", {
     home: true,

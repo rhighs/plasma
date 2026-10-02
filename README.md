@@ -546,7 +546,7 @@ A session is a conversation stored in the database. New session IDs start with `
 
 **Interrupting.** `escape` stops whatever is running: generation, a tool, a foreground subagent, a retry wait, a pending question. One press is enough; more presses are harmless. The session is left idle and ready. In a session that owns a running workflow, Esc pauses the workflow too.
 
-**Steering and queueing.** `enter` while the agent works steers it: the prompt is delivered at the next safe step boundary. `ctrl+x enter` queues it until the current work ends. `ctrl+x q` shows the queue.
+**Steering and queueing.** `enter` while the agent works steers it: the prompt is delivered at the next safe step boundary. `ctrl+x enter` queues it until the current work ends. `ctrl+x shift+p` shows the queue.
 
 **Tabs.** Open sessions show as tabs (`tabs.mode`, on by default). `ctrl+tab` / `ctrl+shift+tab` or `alt+↓` / `alt+↑` move between them, `ctrl+x 1`…`0` jump, `ctrl+x w` closes, `ctrl+shift+t` reopens.
 
@@ -883,7 +883,7 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `ctrl+x ↓` / `ctrl+x ↑` | Select / close the terminal pane |
 | `ctrl+x ←` / `ctrl+x →` | Focus the session pane / right pane |
 | `ctrl+x i` | View image attachments |
-| `ctrl+x q` | Queued prompts (exits when nothing is queued) |
+| `ctrl+x shift+p` | Queued prompts |
 | `ctrl+x shift+r` | Retry now, skipping a backoff |
 | `ctrl+x n` / `ctrl+x l` | New session / session list |
 | `ctrl+x w` | Close the current tab |

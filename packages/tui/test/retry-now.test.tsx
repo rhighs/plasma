@@ -62,6 +62,7 @@ test("a step waiting on retry backoff shows why, when, and how to retry now", as
   try {
     const frame = await setup.waitForFrame((frame) => frame.includes("retry now"))
     expect(frame).toMatch(/Retrying in (9m|10m) \d+s \(at .+\) · attempt 2 · Rate limited/)
+    await setup.waitForFrame((frame) => /Retrying in \d+s · attempt 2/.test(frame))
     expect(frame).toContain("ctrl+x shift+r retry now")
     setup.mockInput.pressKey("x", { ctrl: true })
     setup.mockInput.pressKey("R", { shift: true })

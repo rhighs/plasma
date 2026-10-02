@@ -1827,6 +1827,7 @@ export function Prompt(props: PromptProps) {
     if (val === "activity") return theme.text.activity
     if (val === "identity") return theme.text.identity
     if (val === "success") return theme.text.feedback.success.base
+    if (val === "warning") return theme.text.feedback.warning.base
     if (val === "error") return theme.text.feedback.error.base
     return theme.text.base
   }

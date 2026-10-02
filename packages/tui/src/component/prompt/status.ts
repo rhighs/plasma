@@ -1,6 +1,6 @@
 import { stringWidth } from "../../util/string-width"
 
-export type PromptStatusTone = "base" | "muted" | "sep" | "activity" | "identity" | "success" | "error"
+export type PromptStatusTone = "base" | "muted" | "sep" | "activity" | "identity" | "success" | "warning" | "error"
 export type PromptStatusSpan = { text: string; tone: PromptStatusTone; id?: string }
 
 export type PromptStatusInput = {
@@ -53,6 +53,7 @@ export function promptStatus(input: PromptStatusInput): PromptStatusSpan[] {
     { diff: false },
     { cost: false },
     { usage: false },
+    // The context meter is the last optional segment dropped: percent, warning and model stay.
     { bar: false },
   ]
   const levels = steps.reduce<Level[]>((acc, step) => [...acc, { ...acc[acc.length - 1]!, ...step }], [full])
@@ -116,16 +117,18 @@ function ctx(value: NonNullable<PromptStatusInput["ctx"]>, bar: boolean): Prompt
       { text: "ctx ", tone: "muted" },
       { text: compact(value.tokens), tone: "base" },
     ]
+  const tone: PromptStatusTone = value.percent >= 80 ? "warning" : "base"
   const filled = Math.max(0, Math.min(CELLS, Math.round(value.percent / CELLS)))
   return [
     { text: "ctx ", tone: "muted" },
+    ...(tone === "warning" ? [{ text: "! ", tone }] : []),
     ...(bar
       ? [
-          { text: "▰".repeat(filled), tone: "base" as const },
+          { text: "▰".repeat(filled), tone },
           { text: "▱".repeat(CELLS - filled) + " ", tone: "sep" as const },
         ]
       : []),
-    { text: `${value.percent}%`, tone: "base" },
+    { text: `${value.percent}%`, tone },
     ...(value.window ? [{ text: ` ${compact(value.tokens)}/${compact(value.window)}`, tone: "muted" as const }] : []),
   ]
 }

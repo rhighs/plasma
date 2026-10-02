@@ -18,6 +18,7 @@ import { sheetGutter } from "../ui/layout"
 import { DialogExperiments } from "./dialog-experiments"
 import { usePlugin } from "../plugin/context"
 import { errorMessage } from "../util/error"
+import { sparkline } from "./progress/sparkline"
 
 const graphWidth = 23
 const sampleIntervalMilliseconds = 2_000
@@ -574,7 +575,9 @@ function ProcessStat(props: { label: string; values: readonly number[]; unit: st
         <text fg={theme.text.muted}>{props.label.toLowerCase()}</text>
       </box>
       <box flexGrow={1}>
-        <text fg={props.values.length ? theme.text.base : theme.text.muted}>{brailleGraph(props.values)}</text>
+        <text fg={props.values.length ? theme.text.base : theme.text.muted}>
+          {sparkline(props.values, { width: graphWidth, ramp: "braille" })}
+        </text>
       </box>
       <box width={8} alignItems="flex-end">
         <text fg={props.values.length ? theme.text.base : theme.text.muted}>{value()}</text>
@@ -605,24 +608,4 @@ export function connectionIndicator(status: "connected" | "connecting" | "reconn
   if (status === "connected") return { state: "connected" as const, icon: "✓" }
   if (status === "reconnecting" && attempt >= 3) return { state: "disconnected" as const, icon: "×" }
   return { state: "reconnecting" as const, icon: "↻" }
-}
-
-export function brailleGraph(values: readonly number[], width = graphWidth) {
-  const min = Math.min(...values)
-  const range = Math.max(...values) - min
-  const points = [...Array<number | undefined>(width * 2 - values.length).fill(values.at(0)), ...values].slice(
-    -width * 2,
-  )
-  const dots = [
-    [6, 2, 1, 0],
-    [7, 5, 4, 3],
-  ]
-  return Array.from({ length: width }, (_, index) => {
-    const bits = [points[index * 2], points[index * 2 + 1]].reduce<number>((result, value, column) => {
-      if (value === undefined) return result
-      const height = 1 + Math.round((range === 0 ? 0 : (value - min) / range) * 3)
-      return dots[column].slice(0, height).reduce<number>((bits, dot) => bits | (1 << dot), result)
-    }, 0)
-    return String.fromCodePoint(0x2800 + bits)
-  }).join("")
 }

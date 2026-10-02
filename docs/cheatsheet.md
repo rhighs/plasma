@@ -19,8 +19,8 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
   ```
 
   A value is one key, a comma-separated list, or `"none"` (or `false`) to unbind. Rows without an id are fixed keys inside one view.
-- Some defaults share a key and depend on focus: `ctrl+x q` is both exit and the queued-prompts view, and `ctrl+b` is both cursor-left in the prompt and "send blocking tools to the background". `ctrl+c` interrupts a running session; when idle it clears prompt input. `ctrl+d` or `ctrl+x q` exits.
-- `ctrl+p` opens the command palette, which lists every command with its current binding. `f1` opens the help sheet. `ctrl+alt+k` toggles the which-key panel, which lists the available bindings.
+- Some defaults share a key and depend on focus: `ctrl+b` is both cursor-left in the prompt and "send blocking tools to the background", and `ctrl+c` interrupts a running session; when idle it clears prompt input. `ctrl+d` or `ctrl+x q` exits.
+- `ctrl+p` opens the command palette, which lists every command with its current binding. `f1` opens the help sheet.
 
 ## Global
 
@@ -45,17 +45,6 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+x ←` | Focus the session pane | `pane.focus.left` |
 | `ctrl+x →` | Focus the right pane | `pane.focus.right` |
 | `ctrl+z` | Suspend the TUI (resume with `fg`) | `terminal.suspend` |
-| `ctrl+alt+k` | Toggle the which-key panel | `which-key.toggle` |
-| `ctrl+alt+shift+k` | Switch the which-key layout | `which-key.layout.toggle` |
-| `ctrl+alt+shift+p` | Toggle the which-key pending preview | `which-key.pending.toggle` |
-| `ctrl+alt+←, ctrl+alt+[` | Previous which-key group | `which-key.group.previous` |
-| `ctrl+alt+→, ctrl+alt+]` | Next which-key group | `which-key.group.next` |
-| `ctrl+alt+↑, ctrl+alt+p` | Scroll which-key up | `which-key.scroll.up` |
-| `ctrl+alt+↓, ctrl+alt+n` | Scroll which-key down | `which-key.scroll.down` |
-| `ctrl+alt+pgup` | Page which-key up | `which-key.page.up` |
-| `ctrl+alt+pgdn` | Page which-key down | `which-key.page.down` |
-| `ctrl+alt+home` | First which-key binding | `which-key.home` |
-| `ctrl+alt+end` | Last which-key binding | `which-key.end` |
 
 ## Prompt and editing
 
@@ -71,7 +60,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+v` | Paste from the clipboard | `prompt.paste` |
 | `↑` / `↓` | Previous / next prompt from history | `prompt.history.previous`, `prompt.history.next` |
 | `ctrl+x i` | View image attachments | `prompt.images.view` |
-| `ctrl+x q` | Manage queued prompts | `session.queued_prompts` |
+| `ctrl+x shift+p` | Manage queued prompts | `session.queued_prompts` |
 | `ctrl+u` | Undo a queued prompt (in the queue view) | `queued_prompt.undo` |
 | `ctrl+d` | Delete a queued prompt (in the queue view) | `queued_prompt.delete` |
 | `ctrl+d` | Delete a stash entry (in the stash list) | `stash.delete` |
@@ -145,6 +134,8 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+x r` | Redo | `session.redo` |
 | `ctrl+x y` | Copy the last assistant message | `messages.copy` |
 | `ctrl+x x` | Export the transcript | `session.export` |
+| `ctrl+x d` | Review this turn's changes | `review.open` |
+| `ctrl+x shift+t` | Toggle thinking blocks visibility | `session.toggle.thinking` |
 | `ctrl+x f` | Search the transcript | `session.search` |
 | `f3` / `shift+f3` | Next / previous search match | `session.search.next`, `session.search.previous` |
 | `ctrl+x g` | Timeline: jump to any prompt | `session.timeline` |
@@ -155,7 +146,6 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+alt+y` / `ctrl+alt+e` | Scroll one line | `session.line.up`, `session.line.down` |
 | `ctrl+g, home, alt+home` | First message | `session.first` |
 | `ctrl+alt+g, end` | Last message | `session.last` |
-| `←` / `→` | Previous / next child session (inside a subagent's session) | `session.child.previous`, `session.child.next` |
 | `↑` | Go to the parent session (inside a subagent's session) | `session.parent` |
 | `ctrl+x o` | Focus running child agents above the prompt; arrows select, `enter` opens, `escape` leaves. Click an agent to open it. | `agents.focus` |
 | `ctrl+x p` | Workflow graph of the current run | none (fixed) |
@@ -207,7 +197,6 @@ Session tabs are on when `tabs.mode` is `on`, or `auto` (the default) and the te
 | `ctrl+x 0, ctrl+0` | Tab 10 | `session.tab.select.10` |
 | `ctrl+x w` | Close the tab | `session.tab.close` |
 | `ctrl+shift+t` | Reopen the last closed tab | `session.tab.reopen` |
-| `ctrl+i` | Forward in tab history | `session.tab.history.forward` |
 | `escape`, `ctrl+c` | Close the tab menu | none (fixed) |
 
 ## Pickers and sheets
@@ -242,7 +231,7 @@ Pickers (models, sessions, agents, themes, workflows, tasks) open as bottom shee
 | `ctrl+r` / `ctrl+d` | Integrations: rename / delete an account | `dialog.integration.rename`, `dialog.integration.delete` |
 | `enter` | Plugins: enable or disable | `plugins.toggle` |
 | `space` | Plugins: view the error | `dialog.plugins.error` |
-| `shift+i` / `ctrl+u` / `ctrl+r` | Plugins: install / update / check for updates | `dialog.plugins.install`, `dialog.plugins.update`, `dialog.plugins.check` |
+| `ctrl+u` / `ctrl+r` | Plugins: update / check for updates | `dialog.plugins.update`, `dialog.plugins.check` |
 | `ctrl+f` | Permission prompt: fullscreen | `permission.prompt.fullscreen` |
 | `y` / `n` | Confirm dialog: yes / no (`←` / `→` and `enter` also work) | none (fixed) |
 | `↓, j` / `↑, k`, `pgdn` / `pgup` | Help sheet: scroll | none (fixed) |
@@ -420,9 +409,7 @@ These commands exist but have no default key. Most are also in the command palet
 | `session.toggle.exploration_grouping` | Toggle grouping of related tool calls |
 | `session.verbosity.cycle` | Cycle transcript verbosity |
 | `session.message.next` / `session.message.previous` | Next / previous message |
-| `session.toggle.thinking` | Show or hide thinking blocks |
 | `model.cycle_favorite` / `model.cycle_favorite_reverse` | Next / previous favorite model |
-| `mcp.list` | MCP servers |
 | `provider.connect` | Connect a provider |
 | `agent.cycle` / `agent.cycle.reverse` | Next / previous agent |
 | `variant.list` | Variant picker |
@@ -434,4 +421,4 @@ These commands exist but have no default key. Most are also in the command palet
 | `terminal.title.toggle` | Toggle the terminal title |
 | `plugins.list` / `plugins.install` | Plugin manager / install a plugin |
 
-`diff.toggle`, `diff.expand`, `diff.expand_all`, `diff.collapse` and `diff.switch_focus` are kept only so old configs still load; they do nothing.
+`diff.toggle`, `diff.expand`, `diff.expand_all`, `diff.collapse` and `diff.switch_focus` are kept only so old configs still load; they do nothing. The same goes for the `which-key.*` ids (no panel in this build), `session.child.next`, `session.child.previous`, `session.tab.history.forward` and `dialog.plugins.install`.
