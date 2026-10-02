@@ -30,6 +30,7 @@ it.live("finishes restart ownership recovery before exposing the fetch handler",
       service: SessionRestart.Service,
       layer: Layer.succeed(SessionRestart.Service, {
         resumeSuspendedSessions: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        sweepOrphanedSessions: Effect.void,
       }),
       deps: [],
     })
@@ -128,7 +129,9 @@ it.live("serves the HttpApi and enforces Basic auth like the Node server", () =>
       ),
     )
     expect(response.status).toBe(200)
-    const body = yield* Effect.promise(() => response.json()).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ServerInfo)))
+    const body = yield* Effect.promise(() => response.json()).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ServerInfo)),
+    )
     expect(body.version).toBe("test-version")
     expect(body.paths.tmp).toMatch(/\/supercode(-\d+)?$/)
   }),

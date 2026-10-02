@@ -30,7 +30,16 @@ import { tmpdir } from "./fixture/tmpdir"
 
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, SessionStore.node, SessionInbox.node, Job.node, KV.node, Session.node, Task.node]),
+    LayerNode.group([
+      Database.node,
+      Bus.node,
+      SessionStore.node,
+      SessionInbox.node,
+      Job.node,
+      KV.node,
+      Session.node,
+      Task.node,
+    ]),
   ),
 )
 
@@ -185,12 +194,16 @@ describe("SessionExecution lifecycle", () => {
       const drained: Session.ID[] = []
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const context = yield* buildExecution(scope, ({ sessionID }) => Effect.sync(() => {
-        drained.push(sessionID)
-      }).pipe(
-        Effect.andThen(Effect.suspend(() => drained.length === 1 ? Effect.void : Deferred.succeed(started, undefined))),
-        Effect.andThen(Effect.suspend(() => drained.length === 1 ? Effect.void : Effect.never)),
-      ))
+      const context = yield* buildExecution(scope, ({ sessionID }) =>
+        Effect.sync(() => {
+          drained.push(sessionID)
+        }).pipe(
+          Effect.andThen(
+            Effect.suspend(() => (drained.length === 1 ? Effect.void : Deferred.succeed(started, undefined))),
+          ),
+          Effect.andThen(Effect.suspend(() => (drained.length === 1 ? Effect.void : Effect.never))),
+        ),
+      )
       const execution = Context.get(context, SessionExecution.Service)
       const reservation = yield* execution.reserveRecovery(sessionID)
       if (!reservation) return yield* Effect.die("recovery reservation missing")
@@ -235,9 +248,45 @@ describe("SessionExecution lifecycle", () => {
 
       expect((yield* claims(database))[sessionID]).toBe(false)
       expect(yield* attempts(database, sessionID)).toBe(0)
-      expect((yield* store.context(sessionID)).some((message) =>
-        message.type === "synthetic" && message.metadata?.notice === "restart"
-      )).toBe(false)
+      expect(
+        (yield* store.context(sessionID)).some(
+          (message) => message.type === "synthetic" && message.metadata?.notice === "restart",
+        ),
+      ).toBe(false)
+    }),
+  )
+
+  it.effect("sweeps an orphaned claim while the process stays up", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const store = yield* SessionStore.Service
+      const sessionID = Session.ID.make("ses_sweep_orphan")
+      yield* seedSessions(database, [sessionID], { time_suspended: Date.now() })
+      const drained: Session.ID[] = []
+      const draining = yield* Deferred.make<void>()
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const context = yield* buildExecution(scope, ({ sessionID }) =>
+        Effect.sync(() => void drained.push(sessionID)).pipe(Effect.andThen(Deferred.succeed(draining, undefined))),
+      )
+      const restart = Context.get(context, SessionRestart.Service)
+
+      // No boot sweep here: the interval sweep alone adopts the claim.
+      yield* restart.sweepOrphanedSessions
+      yield* Deferred.await(draining)
+
+      expect(drained).toEqual([sessionID])
+      expect((yield* claims(database))[sessionID]).toBe(true)
+      expect(yield* attempts(database, sessionID)).toBe(1)
+      expect(
+        (yield* store.context(sessionID)).some(
+          (message) => message.type === "synthetic" && message.metadata?.notice === "restart",
+        ),
+      ).toBe(true)
+
+      // A claim already draining here is skipped rather than adopted twice.
+      yield* restart.sweepOrphanedSessions
+      expect(drained).toEqual([sessionID])
     }),
   )
 
@@ -890,13 +939,29 @@ describe("SessionRestart background recovery", () => {
       yield* seedSessions(database, [parent], { time_suspended: Date.now(), resume_attempts: 1 })
       yield* seedSessions(database, [child, unrelated], { parent_id: parent, time_suspended: Date.now() })
       const directory = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
       )
-      yield* database.db.update(SessionTable).set({ directory: AbsolutePath.make(directory.path) }).run().pipe(Effect.orDie)
-      const task = yield* tasks.create({ parentID: parent, sessionID: child, title: "Explicitly resumed child", running: true })
-      yield* database.db.update(SessionTable).set({
-        resume_requester_id: parent, resume_task_id: task.id,
-      }).where(eq(SessionTable.id, child)).run().pipe(Effect.orDie)
+      yield* database.db
+        .update(SessionTable)
+        .set({ directory: AbsolutePath.make(directory.path) })
+        .run()
+        .pipe(Effect.orDie)
+      const task = yield* tasks.create({
+        parentID: parent,
+        sessionID: child,
+        title: "Explicitly resumed child",
+        running: true,
+      })
+      yield* database.db
+        .update(SessionTable)
+        .set({
+          resume_requester_id: parent,
+          resume_task_id: task.id,
+        })
+        .where(eq(SessionTable.id, child))
+        .run()
+        .pipe(Effect.orDie)
       yield* jobs.start({
         id: child,
         type: "subagent",
@@ -973,45 +1038,88 @@ describe("SessionRestart background recovery", () => {
   )
 
   for (const terminal of ["succeeded", "failed", "interrupted", "deleted"] as const) {
-    it.live(`settles a resumed ${terminal} child whose job marker still says running${terminal === "succeeded" ? " with an unchanged idle timestamp" : ""} without executing again`, () =>
-      Effect.gen(function* () {
-        const database = yield* Database.Service
-        const jobs = yield* Job.Service
-        const tasks = yield* Task.Service
-        const parent = Session.ID.make("ses_terminal_parent")
-        const child = Session.ID.make("ses_terminal_child")
-        yield* seedSessions(database, [parent])
-        yield* seedSessions(database, [child], { parent_id: parent })
-        const directory = yield* Effect.acquireRelease(Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()))
-        yield* database.db.update(SessionTable).set({ directory: AbsolutePath.make(directory.path) }).run().pipe(Effect.orDie)
-        const task = yield* tasks.create({ parentID: parent, sessionID: child, title: "Terminal resume", running: true })
-        yield* database.db.update(SessionTable).set({ resume_requester_id: parent, resume_task_id: task.id,
-          // A fast completion may share admission's millisecond; the released claim is authoritative.
-          time_idle: terminal === "succeeded" ? 10 : 20, idle_outcome: terminal === "deleted" ? "succeeded" : terminal,
-        }).where(eq(SessionTable.id, child)).run().pipe(Effect.orDie)
-        yield* jobs.start({ id: child, type: "subagent", run: Effect.never,
-          recovery: { kind: "subagent", parentSessionID: parent, childSessionID: child, taskID: task.id,
-            resume: true, idle: 10, agent: "explore", description: "Terminal resume" },
-        })
-        yield* jobs.background(child)
-        if (terminal === "deleted") yield* database.db.delete(SessionTable).where(eq(SessionTable.id, child)).run().pipe(Effect.orDie)
-        const scope = yield* Scope.make()
-        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-        const restarted = yield* Job.make.pipe(Effect.provideService(Scope.Scope, scope))
-        const drained: Session.ID[] = []
-        const context = yield* buildExecution(scope, ({ sessionID }) => Effect.sync(() => void drained.push(sessionID)), undefined, restarted)
-        const restart = Context.get(context, SessionRestart.Service)
-        yield* restart.resumeSuspendedSessions
-        expect(drained).not.toContain(child)
-        expect((yield* tasks.wait(task.id, "3 seconds")).status).toBe(terminal === "succeeded" ? "completed" : terminal === "interrupted" ? "cancelled" : "failed")
-        expect(yield* restarted.pendingBackground.pipe(
-          Effect.repeat({ until: (pending) => pending.length === 0 }),
-          Effect.timeout("3 seconds"),
-        )).toEqual([])
-        yield* restart.resumeSuspendedSessions
-        expect(drained).not.toContain(child)
-        expect(yield* SessionInbox.list(database.db, parent)).toHaveLength(terminal === "deleted" ? 0 : 1)
-      }),
+    it.live(
+      `settles a resumed ${terminal} child whose job marker still says running${terminal === "succeeded" ? " with an unchanged idle timestamp" : ""} without executing again`,
+      () =>
+        Effect.gen(function* () {
+          const database = yield* Database.Service
+          const jobs = yield* Job.Service
+          const tasks = yield* Task.Service
+          const parent = Session.ID.make("ses_terminal_parent")
+          const child = Session.ID.make("ses_terminal_child")
+          yield* seedSessions(database, [parent])
+          yield* seedSessions(database, [child], { parent_id: parent })
+          const directory = yield* Effect.acquireRelease(
+            Effect.promise(() => tmpdir()),
+            (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+          )
+          yield* database.db
+            .update(SessionTable)
+            .set({ directory: AbsolutePath.make(directory.path) })
+            .run()
+            .pipe(Effect.orDie)
+          const task = yield* tasks.create({
+            parentID: parent,
+            sessionID: child,
+            title: "Terminal resume",
+            running: true,
+          })
+          yield* database.db
+            .update(SessionTable)
+            .set({
+              resume_requester_id: parent,
+              resume_task_id: task.id,
+              // A fast completion may share admission's millisecond; the released claim is authoritative.
+              time_idle: terminal === "succeeded" ? 10 : 20,
+              idle_outcome: terminal === "deleted" ? "succeeded" : terminal,
+            })
+            .where(eq(SessionTable.id, child))
+            .run()
+            .pipe(Effect.orDie)
+          yield* jobs.start({
+            id: child,
+            type: "subagent",
+            run: Effect.never,
+            recovery: {
+              kind: "subagent",
+              parentSessionID: parent,
+              childSessionID: child,
+              taskID: task.id,
+              resume: true,
+              idle: 10,
+              agent: "explore",
+              description: "Terminal resume",
+            },
+          })
+          yield* jobs.background(child)
+          if (terminal === "deleted")
+            yield* database.db.delete(SessionTable).where(eq(SessionTable.id, child)).run().pipe(Effect.orDie)
+          const scope = yield* Scope.make()
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+          const restarted = yield* Job.make.pipe(Effect.provideService(Scope.Scope, scope))
+          const drained: Session.ID[] = []
+          const context = yield* buildExecution(
+            scope,
+            ({ sessionID }) => Effect.sync(() => void drained.push(sessionID)),
+            undefined,
+            restarted,
+          )
+          const restart = Context.get(context, SessionRestart.Service)
+          yield* restart.resumeSuspendedSessions
+          expect(drained).not.toContain(child)
+          expect((yield* tasks.wait(task.id, "3 seconds")).status).toBe(
+            terminal === "succeeded" ? "completed" : terminal === "interrupted" ? "cancelled" : "failed",
+          )
+          expect(
+            yield* restarted.pendingBackground.pipe(
+              Effect.repeat({ until: (pending) => pending.length === 0 }),
+              Effect.timeout("3 seconds"),
+            ),
+          ).toEqual([])
+          yield* restart.resumeSuspendedSessions
+          expect(drained).not.toContain(child)
+          expect(yield* SessionInbox.list(database.db, parent)).toHaveLength(terminal === "deleted" ? 0 : 1)
+        }),
     )
   }
 
@@ -1027,16 +1135,31 @@ describe("SessionRestart background recovery", () => {
       yield* seedSessions(database, [parent], { time_suspended: Date.now() })
       yield* seedSessions(database, [child], { parent_id: parent })
       const directory = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
       )
-      yield* database.db.update(SessionTable).set({ directory: AbsolutePath.make(directory.path) }).run().pipe(Effect.orDie)
-      const task = yield* tasks.create({ parentID: parent, sessionID: child, title: "Terminal readiness", running: true })
-      yield* database.db.update(SessionTable).set({
-        resume_requester_id: parent,
-        resume_task_id: task.id,
-        time_idle: 10,
-        idle_outcome: "succeeded",
-      }).where(eq(SessionTable.id, child)).run().pipe(Effect.orDie)
+      yield* database.db
+        .update(SessionTable)
+        .set({ directory: AbsolutePath.make(directory.path) })
+        .run()
+        .pipe(Effect.orDie)
+      const task = yield* tasks.create({
+        parentID: parent,
+        sessionID: child,
+        title: "Terminal readiness",
+        running: true,
+      })
+      yield* database.db
+        .update(SessionTable)
+        .set({
+          resume_requester_id: parent,
+          resume_task_id: task.id,
+          time_idle: 10,
+          idle_outcome: "succeeded",
+        })
+        .where(eq(SessionTable.id, child))
+        .run()
+        .pipe(Effect.orDie)
       yield* jobs.start({
         id: child,
         type: "subagent",
@@ -1096,11 +1219,13 @@ describe("SessionRestart background recovery", () => {
       yield* Deferred.succeed(release, undefined)
       yield* Deferred.await(settled)
       expect((yield* tasks.get(task.id)).status).toBe("completed")
-      expect(yield* Deferred.await(observed)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: "user" }),
-        expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ notice: "restart" }) }),
-        expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ source: "subagent" }) }),
-      ]))
+      expect(yield* Deferred.await(observed)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "user" }),
+          expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ notice: "restart" }) }),
+          expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ source: "subagent" }) }),
+        ]),
+      )
     }),
   )
 
@@ -1116,16 +1241,31 @@ describe("SessionRestart background recovery", () => {
       yield* seedSessions(database, [parent], { time_suspended: Date.now() })
       yield* seedSessions(database, [child], { parent_id: parent, time_suspended: Date.now() })
       const directory = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
       )
-      yield* database.db.update(SessionTable).set({ directory: AbsolutePath.make(directory.path) }).run().pipe(Effect.orDie)
-      const task = yield* tasks.create({ parentID: parent, sessionID: child, title: "Late recovered child", running: true })
-      yield* database.db.update(SessionTable).set({
-        resume_requester_id: parent,
-        resume_task_id: task.id,
-        time_idle: 10,
-        idle_outcome: "interrupted",
-      }).where(eq(SessionTable.id, child)).run().pipe(Effect.orDie)
+      yield* database.db
+        .update(SessionTable)
+        .set({ directory: AbsolutePath.make(directory.path) })
+        .run()
+        .pipe(Effect.orDie)
+      const task = yield* tasks.create({
+        parentID: parent,
+        sessionID: child,
+        title: "Late recovered child",
+        running: true,
+      })
+      yield* database.db
+        .update(SessionTable)
+        .set({
+          resume_requester_id: parent,
+          resume_task_id: task.id,
+          time_idle: 10,
+          idle_outcome: "interrupted",
+        })
+        .where(eq(SessionTable.id, child))
+        .run()
+        .pipe(Effect.orDie)
       yield* jobs.start({
         id: child,
         type: "subagent",
@@ -1148,10 +1288,11 @@ describe("SessionRestart background recovery", () => {
       const second = yield* Deferred.make<SessionMessage.Info[]>()
       const delayed = Task.Service.of({
         ...tasks,
-        settle: (sessionID, input) => Deferred.succeed(entered, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-          Effect.andThen(tasks.settle(sessionID, input)),
-        ),
+        settle: (sessionID, input) =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(tasks.settle(sessionID, input)),
+          ),
       })
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
@@ -1177,14 +1318,18 @@ describe("SessionRestart background recovery", () => {
       const restart = Context.get(context, SessionRestart.Service)
       yield* restart.resumeSuspendedSessions
       yield* Deferred.await(entered)
-      expect(yield* Deferred.await(first)).not.toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ source: "subagent" }) }),
-      ]))
+      expect(yield* Deferred.await(first)).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ source: "subagent" }) }),
+        ]),
+      )
 
       yield* Deferred.succeed(release, undefined)
-      expect(yield* Deferred.await(second)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ source: "subagent" }) }),
-      ]))
+      expect(yield* Deferred.await(second)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "synthetic", metadata: expect.objectContaining({ source: "subagent" }) }),
+        ]),
+      )
       expect((yield* tasks.get(task.id)).status).toBe("completed")
     }),
   )
@@ -1199,29 +1344,55 @@ describe("SessionRestart background recovery", () => {
       yield* seedSessions(database, [parent])
       yield* seedSessions(database, [child], { parent_id: parent })
       const directory = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
       )
-      yield* database.db.update(SessionTable).set({ directory: AbsolutePath.make(directory.path) }).run().pipe(Effect.orDie)
-      const task = yield* tasks.create({ parentID: parent, sessionID: child, title: "Unadmitted resume", running: true })
+      yield* database.db
+        .update(SessionTable)
+        .set({ directory: AbsolutePath.make(directory.path) })
+        .run()
+        .pipe(Effect.orDie)
+      const task = yield* tasks.create({
+        parentID: parent,
+        sessionID: child,
+        title: "Unadmitted resume",
+        running: true,
+      })
       yield* jobs.start({
-        id: child, type: "subagent", run: Effect.never,
-        recovery: { kind: "subagent", parentSessionID: parent, childSessionID: child, taskID: task.id,
-          resume: true, agent: "explore", description: "Unadmitted resume" },
+        id: child,
+        type: "subagent",
+        run: Effect.never,
+        recovery: {
+          kind: "subagent",
+          parentSessionID: parent,
+          childSessionID: child,
+          taskID: task.id,
+          resume: true,
+          agent: "explore",
+          description: "Unadmitted resume",
+        },
       })
       yield* jobs.background(child)
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
       const restarted = yield* Job.make.pipe(Effect.provideService(Scope.Scope, scope))
       const drained: Session.ID[] = []
-      const context = yield* buildExecution(scope, ({ sessionID }) => Effect.sync(() => void drained.push(sessionID)), undefined, restarted)
+      const context = yield* buildExecution(
+        scope,
+        ({ sessionID }) => Effect.sync(() => void drained.push(sessionID)),
+        undefined,
+        restarted,
+      )
       const restart = Context.get(context, SessionRestart.Service)
       yield* restart.resumeSuspendedSessions
       expect(drained).not.toContain(child)
       expect((yield* tasks.wait(task.id, "3 seconds")).status).toBe("failed")
-      expect(yield* restarted.pendingBackground.pipe(
-        Effect.repeat({ until: (pending) => pending.length === 0 }),
-        Effect.timeout("3 seconds"),
-      )).toEqual([])
+      expect(
+        yield* restarted.pendingBackground.pipe(
+          Effect.repeat({ until: (pending) => pending.length === 0 }),
+          Effect.timeout("3 seconds"),
+        ),
+      ).toEqual([])
       expect(yield* SessionInbox.list(database.db, child)).toEqual([])
       yield* restart.resumeSuspendedSessions
       expect(drained).not.toContain(child)
@@ -1238,12 +1409,27 @@ describe("SessionRestart background recovery", () => {
       yield* seedSessions(database, [parent])
       yield* seedSessions(database, [child], { parent_id: parent })
       const directory = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
       )
-      yield* database.db.update(SessionTable).set({ directory: AbsolutePath.make(directory.path) }).run().pipe(Effect.orDie)
+      yield* database.db
+        .update(SessionTable)
+        .set({ directory: AbsolutePath.make(directory.path) })
+        .run()
+        .pipe(Effect.orDie)
       const tasks = yield* Task.Service
-      const task = yield* tasks.create({ parentID: parent, sessionID: child, title: "Persisted completion", running: true })
-      const orphan = yield* tasks.create({ parentID: parent, sessionID: child, title: "Unowned replacement", running: true })
+      const task = yield* tasks.create({
+        parentID: parent,
+        sessionID: child,
+        title: "Persisted completion",
+        running: true,
+      })
+      const orphan = yield* tasks.create({
+        parentID: parent,
+        sessionID: child,
+        title: "Unowned replacement",
+        running: true,
+      })
       const complete = yield* Deferred.make<string>()
       yield* jobs.start({
         id: child,
@@ -1301,10 +1487,20 @@ describe("SessionRestart background recovery", () => {
       yield* seedSessions(database, [parent], { time_suspended: Date.now() })
       yield* seedSessions(database, [child], { parent_id: parent })
       const directory = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir()), (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
       )
-      yield* database.db.update(SessionTable).set({ directory: AbsolutePath.make(directory.path) }).run().pipe(Effect.orDie)
-      const task = yield* tasks.create({ parentID: parent, sessionID: child, title: "Conflicting completion", running: true })
+      yield* database.db
+        .update(SessionTable)
+        .set({ directory: AbsolutePath.make(directory.path) })
+        .run()
+        .pipe(Effect.orDie)
+      const task = yield* tasks.create({
+        parentID: parent,
+        sessionID: child,
+        title: "Conflicting completion",
+        running: true,
+      })
       yield* jobs.start({
         id: child,
         type: "subagent",
@@ -1331,10 +1527,7 @@ describe("SessionRestart background recovery", () => {
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
       const drained: Session.ID[] = []
-      const context = yield* buildExecution(
-        scope,
-        ({ sessionID }) => Effect.sync(() => void drained.push(sessionID)),
-      )
+      const context = yield* buildExecution(scope, ({ sessionID }) => Effect.sync(() => void drained.push(sessionID)))
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
       expect((yield* tasks.wait(task.id, "3 seconds")).status).toBe("completed")
       expect(yield* jobs.pendingBackground).toEqual([marker])

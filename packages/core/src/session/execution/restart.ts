@@ -55,6 +55,13 @@ export interface Interface {
    * the resume path leaves the same orphaned claim for the next boot.
    */
   readonly resumeSuspendedSessions: Effect.Effect<void>
+  /**
+   * The session half of the boot sweep, safe to repeat while the process stays
+   * up: claims not active in this process are reserved and resumed. A turn can
+   * be orphaned without a restart — a killed drain, a released location — and
+   * without this sweep it would sit dead until the next boot.
+   */
+  readonly sweepOrphanedSessions: Effect.Effect<void>
 }
 
 /**
@@ -94,26 +101,43 @@ export const layer = (options?: Options) =>
         sessionID: SessionSchema.ID,
         owned: Effect.Effect<boolean> = Effect.succeed(true),
       ) {
-        const current = yield* db.select({
-          claimed: SessionTable.time_suspended,
-          attempts: SessionTable.resume_attempts,
-        }).from(SessionTable).where(eq(SessionTable.id, sessionID)).get().pipe(Effect.orDie)
+        const current = yield* db
+          .select({
+            claimed: SessionTable.time_suspended,
+            attempts: SessionTable.resume_attempts,
+          })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, sessionID))
+          .get()
+          .pipe(Effect.orDie)
         if (!current || current.claimed === null) return false
         const claim = current.claimed
         const attempts = current.attempts + 1
         const commit = (exhausted: boolean) => () =>
           Effect.gen(function* () {
             if (!(yield* owned)) return yield* Effect.die(new ResumeClaimLost())
-            const row = yield* db.update(SessionTable).set(exhausted ? {
-              time_suspended: null,
-              resume_attempts: 0,
-            } : {
-              resume_attempts: attempts,
-            }).where(and(
-              eq(SessionTable.id, sessionID),
-              eq(SessionTable.time_suspended, claim),
-              eq(SessionTable.resume_attempts, current.attempts),
-            )).returning({ id: SessionTable.id }).get().pipe(Effect.orDie)
+            const row = yield* db
+              .update(SessionTable)
+              .set(
+                exhausted
+                  ? {
+                      time_suspended: null,
+                      resume_attempts: 0,
+                    }
+                  : {
+                      resume_attempts: attempts,
+                    },
+              )
+              .where(
+                and(
+                  eq(SessionTable.id, sessionID),
+                  eq(SessionTable.time_suspended, claim),
+                  eq(SessionTable.resume_attempts, current.attempts),
+                ),
+              )
+              .returning({ id: SessionTable.id })
+              .get()
+              .pipe(Effect.orDie)
             if (!row) return yield* Effect.die(new ResumeClaimLost())
           })
         const publish = <A>(effect: Effect.Effect<A>) =>
@@ -124,23 +148,27 @@ export const layer = (options?: Options) =>
             ),
           )
         if (attempts > maxAttempts) {
-          yield* publish(bus.publish(
-            SessionEvent.Execution.Failed,
-            { sessionID, error: RESUME_EXHAUSTED },
-            { commit: commit(true) },
-          ))
+          yield* publish(
+            bus.publish(
+              SessionEvent.Execution.Failed,
+              { sessionID, error: RESUME_EXHAUSTED },
+              { commit: commit(true) },
+            ),
+          )
           return false
         }
-        return yield* publish(bus.publish(
-          SessionEvent.Synthetic,
-          {
-            sessionID,
-            text: CONTINUE_AFTER_SERVER_RESTART,
-            description: "Continuing after restart",
-            metadata: { notice: "restart" },
-          },
-          { commit: commit(false) },
-        ))
+        return yield* publish(
+          bus.publish(
+            SessionEvent.Synthetic,
+            {
+              sessionID,
+              text: CONTINUE_AFTER_SERVER_RESTART,
+              description: "Continuing after restart",
+              metadata: { notice: "restart" },
+            },
+            { commit: commit(false) },
+          ),
+        )
       })
 
       const recoverShell = Effect.fnUntraced(function* (
@@ -191,7 +219,10 @@ export const layer = (options?: Options) =>
           return {
             parentID: parent?.id,
             deliver: Effect.gen(function* () {
-              if (recovery.taskID) yield* tasks.fail(Task.ID.make(recovery.taskID), { error: "Subagent session or parent no longer exists" }).pipe(Effect.ignore)
+              if (recovery.taskID)
+                yield* tasks
+                  .fail(Task.ID.make(recovery.taskID), { error: "Subagent session or parent no longer exists" })
+                  .pipe(Effect.ignore)
               yield* jobs.completeBackground(background.notificationID)
             }),
           }
@@ -212,11 +243,10 @@ export const layer = (options?: Options) =>
           resume: false | Effect.Effect<boolean> | undefined = reservations.has(recovery.parentSessionID)
             ? false
             : undefined,
-        ) =>
-          ({
-            parentID: recovery.parentSessionID,
-            deliver: notify(result, resume),
-          })
+        ) => ({
+          parentID: recovery.parentSessionID,
+          deliver: notify(result, resume),
+        })
 
         if (background.status !== "running") {
           return notification(background)
@@ -227,25 +257,39 @@ export const layer = (options?: Options) =>
             return notification({ status: "error", error: "Resume admission did not complete before restart" })
         }
         if (recovery.resume) {
-          const claim = yield* db.select({ claimed: SessionTable.time_suspended }).from(SessionTable)
-            .where(eq(SessionTable.id, child.id)).get().pipe(Effect.orDie)
+          const claim = yield* db
+            .select({ claimed: SessionTable.time_suspended })
+            .from(SessionTable)
+            .where(eq(SessionTable.id, child.id))
+            .get()
+            .pipe(Effect.orDie)
           // A terminal projection releases the claim even when its idle timestamp shares the
           // admission millisecond. Shutdown advances idle but deliberately retains the claim.
           if (claim?.claimed === null) {
             const messages = yield* store.context(child.id).pipe(Effect.orDie)
             const assistant = messages.findLast((message) => message.type === "assistant")
-            return notification(child.outcome === "succeeded"
-              ? { status: "completed", output: SubagentCompletion.text(assistant) }
-              : child.outcome === "failed"
-                ? { status: "error", error: assistant?.type === "assistant" ? assistant.error?.message ?? "Subagent failed" : "Subagent failed" }
-                : { status: "cancelled" })
+            return notification(
+              child.outcome === "succeeded"
+                ? { status: "completed", output: SubagentCompletion.text(assistant) }
+                : child.outcome === "failed"
+                  ? {
+                      status: "error",
+                      error:
+                        assistant?.type === "assistant"
+                          ? (assistant.error?.message ?? "Subagent failed")
+                          : "Subagent failed",
+                    }
+                  : { status: "cancelled" },
+            )
           }
         }
         if (yield* execution.isActive(recovery.childSessionID)) return
-        if (!(yield* prepareResume(
-          recovery.childSessionID,
-          execution.isActive(recovery.childSessionID).pipe(Effect.map((active) => !active)),
-        ))) {
+        if (
+          !(yield* prepareResume(
+            recovery.childSessionID,
+            execution.isActive(recovery.childSessionID).pipe(Effect.map((active) => !active)),
+          ))
+        ) {
           return notification({ status: "error", error: RESUME_EXHAUSTED.message })
         }
 
@@ -281,6 +325,35 @@ export const layer = (options?: Options) =>
         )
       })
 
+      // The boot sweep can only run once, but a turn can be orphaned while this process
+      // stays up. Reserve every claim this process does not own and resume it, exactly as
+      // boot would; a claim that is being drained here is skipped as active.
+      const sweepOrphanedSessions = Effect.gen(function* () {
+        const active = yield* execution.active
+        const suspended = (yield* store.listSuspended()).filter((sessionID) => !active.has(sessionID))
+        if (suspended.length > 0)
+          yield* Effect.logInfo("adopting orphaned Sessions", { count: suspended.length, sessionIDs: suspended })
+        yield* Effect.forEach(
+          suspended,
+          (sessionID) =>
+            Effect.gen(function* () {
+              const reservation = yield* execution.reserveRecovery(sessionID)
+              if (!reservation) return
+              if (!(yield* reservation.active)) return
+              if (!(yield* prepareResume(sessionID, reservation.active))) {
+                yield* reservation.abandon
+                return
+              }
+              yield* reservation.start
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logError("Failed to sweep an orphaned Session", { cause, sessionID }),
+              ),
+            ),
+          { concurrency: 8, discard: true },
+        )
+      })
+
       return Service.of({
         resumeSuspendedSessions: Effect.gen(function* () {
           const active = yield* execution.active
@@ -307,11 +380,12 @@ export const layer = (options?: Options) =>
           // Pending terminal notices still own settlement of their exact task generation.
           // Only old markers without task identity retain session-wide compatibility.
           yield* tasks.recover(
-            (task) => !recoverable.some((recovery) =>
-              recovery.taskID === undefined
-                ? recovery.childSessionID === task.sessionID
-                : recovery.taskID === task.id,
-            ),
+            (task) =>
+              !recoverable.some((recovery) =>
+                recovery.taskID === undefined
+                  ? recovery.childSessionID === task.sessionID
+                  : recovery.taskID === task.id,
+              ),
             "Interrupted by a server restart",
           )
           const notifications = yield* Effect.forEach(
@@ -363,6 +437,7 @@ export const layer = (options?: Options) =>
               discard: true,
             }).pipe(Effect.forkIn(scope), Effect.asVoid)
         }),
+        sweepOrphanedSessions,
       })
     }),
   )

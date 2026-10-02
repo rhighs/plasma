@@ -234,10 +234,21 @@ function unavailable(status: Status.State) {
  * never released, then continues the workflow runs the sweep paused. Claims are written when execution
  * starts (see SessionExecution), so recovery covers graceful restarts and unclean deaths alike — no
  * shutdown hook participates.
+ *
+ * A turn can also be orphaned while this process stays up, where no boot sweep will ever see it.
+ * The interval sweep adopts those claims too, so a killed drain resumes instead of looking like a
+ * dead session until the next restart.
  */
+const SWEEP_INTERVAL = "30 seconds"
+
 const installRestartContinuity = Effect.fnUntraced(function* (
   restart: SessionRestart.Interface,
   workflows: Workflow.Interface,
 ) {
   yield* restart.resumeSuspendedSessions.pipe(Effect.andThen(workflows.resumeRestarted))
+  yield* Effect.sleep(SWEEP_INTERVAL).pipe(
+    Effect.andThen(restart.sweepOrphanedSessions),
+    Effect.forever,
+    Effect.forkScoped,
+  )
 })
