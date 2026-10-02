@@ -277,7 +277,7 @@ export function ConversationsPage(props: {
       { bind: "left,h", title: "Focus list", group: "Conversations", run: () => setFocus("list") },
       { bind: "right,l", title: "Focus transcript", group: "Conversations", run: () => setFocus("transcript") },
       { bind: "return", title: "Post to channel", group: "Conversations", run: compose },
-      { bind: "d", title: "Delete channel", group: "Conversations", run: () => void discard() },
+      { bind: "x", title: "Delete channel", group: "Conversations", run: () => void discard() },
       {
         bind: "escape",
         title: "Back",
@@ -295,7 +295,7 @@ export function ConversationsPage(props: {
 
   const hint = createMemo(() => {
     if (focus() === "input") return "enter send · esc stop typing"
-    const post = selected()?.kind === "channel" ? " · enter post · d delete" : ""
+    const post = selected()?.kind === "channel" ? " · enter post · x delete" : ""
     return focus() === "list"
       ? `↑/↓ select · tab transcript${post} · esc back`
       : `↑/↓ scroll · end latest · tab list${post} · esc list`
