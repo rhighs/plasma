@@ -477,9 +477,12 @@ const layer = Layer.effect(
         .all()
         .pipe(Effect.orDie)
       const muted = new Set(rows.filter((item) => item.notify === "none").map((item) => item.session_id))
-      const loud = rows
-        .filter((item) => item.notify === "all" && item.time_left === null)
-        .map((item) => item.session_id)
+      // A static channel with a `ruleRef` is owned by an external rule, which decides who a post
+      // wakes. Core still delivers direct address and leaves ambient `notify: "all"` delivery to it.
+      const owned = channel.rule === "static" && channel.rule_ref !== null
+      const loud = owned
+        ? []
+        : rows.filter((item) => item.notify === "all" && item.time_left === null).map((item) => item.session_id)
       const replied = parent && Schema.is(SessionSchema.ID)(parent.sender) ? [parent.sender] : []
       const addressed = new Set([
         ...mentions.ids,

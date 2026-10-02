@@ -23,10 +23,18 @@ export function watchAlive(ctx: Context) {
     wakes.set(target, times)
     return times
   }
-  // Only a wake that starts an idle Session spends a slot; a running Session steers the post in.
+  // A running Session steers the post in; a stopped Session only parks it instead of restarting
+  // the turn the user just interrupted; otherwise an idle Session spends one wake slot.
   const allowWake = (target: Session.ID, now: number) =>
     Effect.gen(function* () {
       if (yield* ctx.session.active(target)) return true
+      const stopped = yield* ctx.session
+        .get({ sessionID: target })
+        .pipe(
+          Effect.map((session) => session.outcome === "interrupted"),
+          Effect.orElseSucceed(() => true),
+        )
+      if (stopped) return false
       const times = recent(target, now)
       if (times.length >= WAKES_PER_HOUR) return false
       times.push(now)
@@ -42,13 +50,24 @@ export function watchAlive(ctx: Context) {
         last: HISTORY,
       })
       const members = yield* ctx.channel.memberships({ channelID: channel.id })
-      const targets = roundTargets({ members, history, from: post.from, max: ROUND_MAX })
+      const selected = roundTargets({ members, history, from: post.from, max: ROUND_MAX })
+      const round = new Set(selected)
+      const targets = [
+        ...selected.map((sessionID) => ({ sessionID, wake: true })),
+        // Core leaves ambient `notify: "all"` delivery on a rule-owned channel to its rule, so the
+        // plugin still parks the post for members the round left out.
+        ...members
+          .filter(
+            (member) => member.notify === "all" && member.sessionID !== post.from && !round.has(member.sessionID),
+          )
+          .map((member) => ({ sessionID: member.sessionID, wake: false })),
+      ]
       const now = Date.now()
       yield* Effect.forEach(
         targets,
-        (target) =>
+        ({ sessionID: target, wake: woken }) =>
           Effect.gen(function* () {
-            const wake = yield* allowWake(target, now)
+            const wake = woken && (yield* allowWake(target, now))
             yield* ctx.session.synthetic({
               sessionID: target,
               id: SessionMessage.ID.make(`msg_${post.id.slice("chp_".length)}_${target}`),

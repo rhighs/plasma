@@ -239,6 +239,23 @@ describe("Channel", () => {
     }),
   )
 
+  it.live("leaves ambient delivery on a rule-owned static channel to its rule", () =>
+    Effect.gen(function* () {
+      const { sessions, root, child, channels } = yield* setup
+      const rules = yield* channels.create({
+        sessionID: root.id,
+        user: true,
+        name: "rules",
+        ruleRef: "example.rules",
+        members: [child.id],
+      })
+      yield* channels.setNotify(child.id, rules.id, "all")
+      const post = yield* channels.post({ sessionID: root.id, user: true, channelID: rules.id, text: "hello" })
+      expect(post.pushed).toEqual([])
+      expect(yield* synthetic(sessions, child.id)).toEqual([])
+    }),
+  )
+
   it.live("resolves mentions with trailing punctuation, @lead and teammates, never other trees", () =>
     Effect.gen(function* () {
       const { root, child, other, channels } = yield* setup
