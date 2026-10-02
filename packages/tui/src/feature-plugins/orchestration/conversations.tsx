@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { ChannelPost, ChannelSummary, MailboxInfo } from "@supercode/client"
 import type { Context } from "@supercode/plugin/tui/context"
+import { TuiRoutes } from "@supercode/plugin/tui"
 import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
@@ -19,7 +20,7 @@ import {
   type Line,
 } from "../../util/conversation"
 
-export const CONVERSATIONS_ROUTE = "conversations"
+export const CONVERSATIONS_ROUTE = TuiRoutes.conversations
 const HISTORY = 50
 const RELOAD_MS = 100
 
@@ -78,7 +79,7 @@ export function ConversationsPage(props: {
   })
   const title = (item: Item) =>
     item.kind === "channel" ? `#${item.summary.channel.name}` : `${name(item.a)} ↔ ${name(item.b)}`
-  /** Members with a turn in flight, so the room shows someone is writing instead of looking idle. */
+  /** Members with a turn in flight, so the channel shows someone is writing instead of looking idle. */
   const typing = createMemo(() =>
     typingMembers(members(), mail().names, (id) => context.data.session.status(id), props.sessionID),
   )

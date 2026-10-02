@@ -20,6 +20,7 @@ import workspaceMigration from "@supercode/core/database/migration/2026080802353
 import executionClaimsMigration from "@supercode/core/database/migration/20260811161259_execution_claim_attempts"
 import sessionInboxMigration from "@supercode/core/database/migration/20260812181746_session_inbox"
 import sessionViewedStateMigration from "@supercode/core/database/migration/20260819222447_session_viewed_state"
+import channelRoomsStaticMigration from "@supercode/core/database/migration/20261002000000_channel_rooms_static"
 import { Global } from "@supercode/util/global"
 
 const run = <A, E>(
@@ -214,8 +215,27 @@ describe("DatabaseMigration", () => {
     )
   })
 
-  test("rejects a non-empty database without a session table", async () => {
-    await expect(
+  test("adopts legacy room channels as static channels tagged for the rooms plugin", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE channel (id text PRIMARY KEY, rule text NOT NULL, rule_ref text)`)
+        yield* db.run(sql`INSERT INTO channel (id, rule, rule_ref) VALUES ('chn_room', 'room', NULL)`)
+        yield* db.run(sql`INSERT INTO channel (id, rule, rule_ref) VALUES ('chn_static', 'static', NULL)`)
+        yield* db.run(sql`INSERT INTO channel (id, rule, rule_ref) VALUES ('chn_team', 'team', 'tm_1')`)
+
+        yield* DatabaseMigration.applyOnly(db, [channelRoomsStaticMigration])
+
+        expect(yield* db.all(sql`SELECT id, rule, rule_ref FROM channel ORDER BY id`)).toEqual([
+          { id: "chn_room", rule: "static", rule_ref: "supercode.rooms" },
+          { id: "chn_static", rule: "static", rule_ref: null },
+          { id: "chn_team", rule: "team", rule_ref: "tm_1" },
+        ])
+      }),
+    )
+  })
+
+  test("rejects a non-empty database without a session table", async () => {    await expect(
       run(
         Effect.gen(function* () {
           const db = yield* makeDb

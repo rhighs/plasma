@@ -3,14 +3,17 @@ import { Agent } from "@supercode/core/agent"
 import { Bus } from "@supercode/core/bus"
 import { Channel } from "@supercode/core/channel"
 import { Form } from "@supercode/core/form"
+import { Generate } from "@supercode/core/generate"
 import { Location } from "@supercode/core/location"
+import { Plugin } from "@supercode/core/plugin"
 import { Session } from "@supercode/core/session"
 import { Tool } from "@supercode/core/tool"
-import { OrchestrationTools } from "@supercode/core/tool/plugin/orchestration"
-import { Effect, Fiber, Layer, Stream } from "effect"
-import { testEffect } from "./lib/effect"
-import { executeTool, registerToolPlugin, toolIdentity } from "./lib/tool"
-import { pluginTestLayer } from "./plugin/fixture"
+import { Effect, Layer, Stream } from "effect"
+import { effect as RoomsServer } from "../src/server"
+import { ROOMS_REF } from "../src/room"
+import { testEffect } from "../../core/test/lib/effect"
+import { executeTool, toolIdentity } from "../../core/test/lib/tool"
+import { pluginTestLayer } from "../../core/test/plugin/fixture"
 
 const PROPOSAL = '{"agents":[{"name":"planner","agent":"general","focus":"plans the rewrite"}]}'
 
@@ -24,18 +27,21 @@ const form = Layer.mock(Form.Service, {
     }).pipe(Effect.as(formAnswer)),
 })
 
+const generate = Layer.succeed(
+  Generate.Service,
+  Generate.Service.of({ text: () => Effect.succeed(PROPOSAL) }),
+)
+
+const it = testEffect(pluginTestLayer([Form.node.replace(form), Generate.node.replace(generate)]))
+
 const capturedForm = (): Form.CreateInput | undefined => formInput
 
-const it = testEffect(pluginTestLayer([Form.node.replace(form)]))
-
-/** The plugin host does not boot the internal plugins, so the proposal generator is stubbed. */
-const register = () =>
-  registerToolPlugin(OrchestrationTools.Plugin, {
-    generate: { text: () => Effect.succeed({ text: PROPOSAL }) },
-  })
+const activate = Effect.gen(function* () {
+  const plugins = yield* Plugin.Service
+  yield* plugins.activate([{ id: "supercode.rooms", revision: "test", effect: RoomsServer }])
+})
 
 const setup = Effect.gen(function* () {
-  // The built-in agents come from the plugin supervisor, which these focused tests do not boot.
   const agents = yield* Agent.Service
   yield* agents.transform((editor) => {
     editor.update(Agent.ID.make("general"), (item) => {
@@ -74,13 +80,21 @@ const roomOf = (sessionID: Session.ID, name: string) =>
 describe("room tool", () => {
   it.live("proposes a roster, confirms it with the user, and opens the room with introductions", () =>
     Effect.gen(function* () {
-      yield* register()
+      yield* activate
       const { sessions, session, run } = yield* setup
       formInput = undefined
       formAnswer = { status: "answered", answer: { agents: ["planner"] } }
-      const created = yield* (yield* Bus.Service)
+      const seen: Channel.Info[] = []
+      yield* (yield* Bus.Service)
         .subscribe(Channel.Event.Created)
-        .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+        .pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              seen.push(event.data.channel)
+            }),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
+        )
       yield* Effect.yieldNow
 
       const result = yield* run(session.id, "room", {
@@ -88,6 +102,15 @@ describe("room tool", () => {
         description: "Rewrite the parser",
         problem: "The parser is slow.",
       })
+
+      const waitForEvent = (remaining = 200): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          if (seen.length > 0) return
+          if (remaining === 0) return yield* Effect.fail(new Error("no channel.created event was observed"))
+          yield* Effect.promise(() => Bun.sleep(5))
+          return yield* waitForEvent(remaining - 1)
+        })
+      yield* waitForEvent()
 
       expect(result.status).toBe("completed")
       expect(result.output).toMatchObject({ status: "created", room: "parser-rewrite" })
@@ -100,13 +123,13 @@ describe("room tool", () => {
         minItems: 1,
       })
 
-      const events = yield* Fiber.join(created)
-      expect(events[0]?.data).toMatchObject({ channel: { name: "parser-rewrite", rule: "room" } })
+      expect(seen[0]).toMatchObject({ name: "parser-rewrite", rule: "static", ruleRef: ROOMS_REF })
 
       const channels = yield* Channel.Service
       const room = yield* roomOf(session.id, "parser-rewrite")
       expect(room).toBeDefined()
-      expect(room!.rule).toBe("room")
+      expect(room!.rule).toBe("static")
+      expect(room!.ruleRef).toBe(ROOMS_REF)
       expect(
         (yield* channels.read({ sessionID: session.id, channelID: room!.id, last: 10 })).map((post) => post.text),
       ).toEqual(["The parser is slow."])
@@ -123,7 +146,7 @@ describe("room tool", () => {
 
   it.live("spawns exactly the members the user keeps in the roster", () =>
     Effect.gen(function* () {
-      yield* register()
+      yield* activate
       const { sessions, session, run } = yield* setup
       formInput = undefined
       formAnswer = { status: "answered", answer: { agents: ["reviewer"] } }
@@ -150,7 +173,7 @@ describe("room tool", () => {
 
   it.live("creates nothing when the user dismisses the roster", () =>
     Effect.gen(function* () {
-      yield* register()
+      yield* activate
       const { session, run } = yield* setup
       formInput = undefined
       formAnswer = { status: "cancelled" }
@@ -164,7 +187,7 @@ describe("room tool", () => {
 
   it.live("refuses a room from a child session and a roster nobody can join", () =>
     Effect.gen(function* () {
-      yield* register()
+      yield* activate
       const { sessions, session, run } = yield* setup
       const child = yield* sessions.create({ parentID: session.id, title: "child" })
 

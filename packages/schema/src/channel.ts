@@ -20,8 +20,8 @@ export const PostID = PostIDSchema.pipe(
 )
 export type PostID = typeof PostID.Type
 
-/** Who belongs: explicit members (`static` or `room`), a team's lead and members, or every Session under the root. */
-export const Rule = Schema.Literals(["static", "room", "team", "tree"])
+/** Who belongs: explicit members (`static`), a team's lead and members, or every Session under the root. */
+export const Rule = Schema.Literals(["static", "team", "tree"])
 export type Rule = typeof Rule.Type
 
 /** `all` pushes every post, `mentions` pushes mentions and replies, `none` shows the digest only. */

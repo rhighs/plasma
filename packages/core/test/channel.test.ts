@@ -81,7 +81,7 @@ describe("Channel", () => {
     }),
   )
 
-  it.live("marks a room on creation and wakes a member addressed by name", () =>
+  it.live("wakes a member addressed by name", () =>
     Effect.gen(function* () {
       const { root, child, channels } = yield* setup
       const bus = yield* Bus.Service
@@ -90,57 +90,19 @@ describe("Channel", () => {
         .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
       yield* Effect.yieldNow
 
-      const room = yield* channels.create({
+      const channel = yield* channels.create({
         sessionID: root.id,
         name: "parser",
         topic: "the parser rewrite",
         members: [child.id],
-        room: true,
       })
       const events = yield* Fiber.join(created)
-      expect(events[0]?.data).toMatchObject({ channel: { name: "parser", rule: "room" } })
-      expect((yield* channels.members(room.id)).sort()).toEqual([root.id, child.id].sort())
+      expect(events[0]?.data).toMatchObject({ channel: { name: "parser", rule: "static" } })
+      expect((yield* channels.members(channel.id)).sort()).toEqual([root.id, child.id].sort())
 
-      const wake = yield* channels.post({ sessionID: root.id, channelID: room.id, text: "@child take the lexer" })
+      const wake = yield* channels.post({ sessionID: root.id, channelID: channel.id, text: "@child take the lexer" })
       expect(wake.post.mentions).toEqual([child.id])
       expect(wake.pushed).toEqual([{ sessionID: child.id, wake: true }])
-    }),
-  )
-
-  it.live("keeps a room alive: the user wakes every member and each voice wakes the ones that have not spoken", () =>
-    Effect.gen(function* () {
-      const { sessions, root, child, channels } = yield* setup
-      const second = yield* sessions.create({ parentID: root.id, title: "second" })
-      const room = yield* channels.create({
-        sessionID: root.id,
-        name: "debate",
-        topic: "argue about the parser",
-        room: true,
-        members: [child.id, second.id],
-      })
-
-      const opening = yield* channels.post({
-        sessionID: root.id,
-        user: true,
-        channelID: room.id,
-        text: "the parser is slow — argue",
-      })
-      expect(opening.pushed.map((item) => item.sessionID).sort()).toEqual([root.id, child.id, second.id].sort())
-      expect(opening.pushed.every((item) => item.wake)).toBe(true)
-
-      const first = yield* channels.post({ sessionID: child.id, channelID: room.id, text: "the lexer is the problem" })
-      expect(first.pushed.map((item) => item.sessionID).sort()).toEqual([root.id, second.id].sort())
-
-      const last = yield* channels.post({ sessionID: second.id, channelID: room.id, text: "I agree, start there" })
-      expect(last.pushed.map((item) => item.sessionID)).toEqual([root.id])
-
-      // The round ends once every voice has spoken, and the room rests.
-      const closing = yield* channels.post({ sessionID: root.id, channelID: room.id, text: "then fix it" })
-      expect(closing.pushed).toEqual([])
-
-      // The user speaks again and a new round opens for every member.
-      const again = yield* channels.post({ sessionID: root.id, user: true, channelID: room.id, text: "next topic" })
-      expect(again.pushed.map((item) => item.sessionID).sort()).toEqual([root.id, child.id, second.id].sort())
     }),
   )
 
@@ -148,24 +110,24 @@ describe("Channel", () => {
     Effect.gen(function* () {
       const { root, child, channels } = yield* setup
       const bus = yield* Bus.Service
-      const room = yield* channels.create({ sessionID: root.id, name: "parser", room: true, members: [child.id] })
-      yield* channels.post({ sessionID: root.id, channelID: room.id, text: "hello" })
+      const channel = yield* channels.create({ sessionID: root.id, name: "parser", members: [child.id] })
+      yield* channels.post({ sessionID: root.id, channelID: channel.id, text: "hello" })
       const deleted = yield* bus
         .subscribe(Channel.Event.Deleted)
         .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
       yield* Effect.yieldNow
 
-      yield* channels.remove(room.id)
+      yield* channels.remove(channel.id)
 
       const events = yield* Fiber.join(deleted)
-      expect(events[0]?.data).toEqual({ channelID: room.id })
-      expect((yield* channels.list({ sessionID: root.id })).some((item) => item.channel.id === room.id)).toBe(false)
-      expect(yield* channels.read({ sessionID: root.id, channelID: room.id }).pipe(Effect.flip)).toBeInstanceOf(
+      expect(events[0]?.data).toEqual({ channelID: channel.id })
+      expect((yield* channels.list({ sessionID: root.id })).some((item) => item.channel.id === channel.id)).toBe(false)
+      expect(yield* channels.read({ sessionID: root.id, channelID: channel.id }).pipe(Effect.flip)).toBeInstanceOf(
         Channel.NotFoundError,
       )
       const db = (yield* Database.Service).db
       expect(
-        (yield* db.select().from(ChannelPostTable).where(eq(ChannelPostTable.channel_id, room.id)).all()).length,
+        (yield* db.select().from(ChannelPostTable).where(eq(ChannelPostTable.channel_id, channel.id)).all()).length,
       ).toBe(0)
       expect(yield* channels.remove(Channel.ID.make("chn_missing")).pipe(Effect.flip)).toBeInstanceOf(
         Channel.NotFoundError,

@@ -1,5 +1,5 @@
 import type { SessionApi } from "@supercode/client/effect/api"
-import type { GenerationOptionsFields, Message, SystemPart } from "@supercode/ai"
+import type { GenerationOptionsFields, Message, SystemPart, ToolFailure } from "@supercode/ai"
 import type { Agent } from "@supercode/schema/agent"
 import type { Model } from "@supercode/schema/model"
 import type { PromptInput } from "@supercode/schema/prompt-input"
@@ -8,7 +8,7 @@ import type { SessionInbox } from "@supercode/schema/session-inbox"
 import type { SessionError } from "@supercode/schema/session-error"
 import type { SessionMessage } from "@supercode/schema/session-message"
 import type { TokenUsage } from "@supercode/schema/token-usage"
-import type { JsonSchema, Types } from "effect"
+import type { Effect, JsonSchema, Types } from "effect"
 import type { ModelHooks } from "./registration.js"
 
 export interface SessionPrompt {
@@ -173,4 +173,22 @@ export type SessionDomain = Pick<
   | "context"
 > & {
   readonly hook: ModelHooks<SessionHooks>
+  /** Launches a background child Session on a task and starts it. */
+  readonly spawn: (input: SessionSpawnInput) => Effect.Effect<SessionSpawnResult, ToolFailure>
+  /** Whether the Session currently has a running execution in this process. */
+  readonly active: (sessionID: Session.ID) => Effect.Effect<boolean>
+}
+
+export interface SessionSpawnInput {
+  readonly parentID: Session.ID
+  readonly title: string
+  readonly agent: string
+  readonly prompt: string
+  /** A model tier, `providerID/modelID`, `providerID/modelID#variant`, or a resolved reference. */
+  readonly model?: string | Model.Ref
+}
+
+export interface SessionSpawnResult {
+  readonly sessionID: Session.ID
+  readonly taskID: string
 }

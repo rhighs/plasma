@@ -314,6 +314,25 @@
         "typescript": "catalog:",
       },
     },
+    "packages/rooms": {
+      "name": "@supercode/rooms",
+      "version": "2.0.18",
+      "dependencies": {
+        "@supercode/ai": "workspace:*",
+        "@supercode/plugin": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@opentui/core": "catalog:",
+        "@opentui/solid": "catalog:",
+        "@supercode/core": "workspace:*",
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native-preview": "catalog:",
+        "solid-js": "catalog:",
+      },
+    },
     "packages/schema": {
       "name": "@supercode/schema",
       "version": "2.0.18",
@@ -1149,6 +1168,8 @@
     "@supercode/plugin": ["@supercode/plugin@workspace:packages/plugin"],
 
     "@supercode/protocol": ["@supercode/protocol@workspace:packages/protocol"],
+
+    "@supercode/rooms": ["@supercode/rooms@workspace:packages/rooms"],
 
     "@supercode/schema": ["@supercode/schema@workspace:packages/schema"],
 

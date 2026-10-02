@@ -173,4 +173,22 @@ export type SessionDomain = Pick<
   | "context"
 > & {
   readonly hook: ModelHooks<SessionHooks>
+  /** Launches a background child Session on a task and starts it. */
+  readonly spawn: (input: SessionSpawnInput) => Promise<SessionSpawnResult>
+  /** Whether the Session currently has a running execution in this process. */
+  readonly active: (sessionID: Session.ID) => Promise<boolean>
+}
+
+export interface SessionSpawnInput {
+  readonly parentID: Session.ID
+  readonly title: string
+  readonly agent: string
+  readonly prompt: string
+  /** A model tier, `providerID/modelID`, `providerID/modelID#variant`, or a resolved reference. */
+  readonly model?: string | Model.Ref
+}
+
+export interface SessionSpawnResult {
+  readonly sessionID: Session.ID
+  readonly taskID: string
 }

@@ -399,7 +399,7 @@ export type ChannelInfo = {
   rootID: string
   name: string
   topic?: string
-  rule: "static" | "room" | "team" | "tree"
+  rule: "static" | "team" | "tree"
   ruleRef?: string
   createdBy: string
   seq: number

@@ -73,18 +73,6 @@ export function parse(
   return { workflow: name, input: rest.slice(name.length).trim() }
 }
 
-/** The room a creation event should open, when it belongs to the tree the user is viewing. */
-export function roomToOpen(
-  event: { readonly channel: { readonly id: string; readonly rootID: string; readonly rule: string } },
-  route: { readonly type: string; readonly sessionID?: string },
-  root: (sessionID: string) => string,
-): { readonly sessionID: string; readonly channelID: string } | undefined {
-  if (event.channel.rule !== "room") return undefined
-  if (route.type !== "session" || route.sessionID === undefined) return undefined
-  if (root(route.sessionID) !== event.channel.rootID) return undefined
-  return { sessionID: event.channel.rootID, channelID: event.channel.id }
-}
-
 export default Plugin.define({
   id: "supercode.orchestration",
   setup(context) {
@@ -151,13 +139,6 @@ export default Plugin.define({
         data: channelID ? { sessionID, channelID } : { sessionID },
       })
 
-    // A room created for the tree the user is viewing opens itself, so the introductions land in view.
-    disposers.push(
-      context.data.on("channel.created", (event) => {
-        const target = roomToOpen(event.data, context.ui.router.current(), root)
-        if (target) conversations(target.sessionID, target.channelID)
-      }),
-    )
     const openChannel = (sessionID: string, channelID: string) => conversations(sessionID, channelID)
 
     const pickChannel = async (sessionID: string, name: string) => {

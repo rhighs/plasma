@@ -1,6 +1,7 @@
 {
   "provider": {},
   "permission": {},
+  "plugins": ["../packages/rooms"],
   "references": {
     "effect": {
       "repository": "github.com/Effect-TS/effect-smol",

@@ -4,10 +4,8 @@ import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
 import { NonNegativeInt, PositiveInt } from "@supercode/schema/schema"
 import { COMPLETE, criteria, fromMetadata, key, met, type Info as GoalInfo } from "@supercode/schema/session-goal"
-import { Effect, Option, Schema } from "effect"
-import { Agent } from "../../agent.js"
+import { Effect, Schema } from "effect"
 import { Channel } from "../../channel.js"
-import { Form } from "../../form.js"
 import { Mailbox } from "../../mailbox.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
@@ -92,36 +90,6 @@ const GoalInput = Schema.Struct({
   }),
 })
 
-const RoomMemberInput = Schema.Struct({
-  name: Schema.String.annotate({
-    description: 'The handle this member is addressed by in the room, like "planner" or "reviewer".',
-  }),
-  agent: Schema.optionalKey(Schema.String).annotate({
-    description: 'The subagent type that runs this member; defaults to "general".',
-  }),
-  focus: Schema.optionalKey(Schema.String).annotate({ description: "One line on what this member owns." }),
-})
-
-const RoomInput = Schema.Struct({
-  title: Schema.String.annotate({ description: 'The room\'s title: a few words, like "Parser rewrite".' }),
-  description: Schema.String.annotate({
-    description: "One line on what the room is for; it becomes the room's topic.",
-  }),
-  problem: Schema.optionalKey(Schema.String).annotate({
-    description: "The full problem or brief, posted as the room's first message; defaults to the description.",
-  }),
-  agents: Schema.optionalKey(Schema.Array(RoomMemberInput)).annotate({
-    description:
-      "The members to propose, 2 to 4. Omit to let the harness propose a roster from the description. The user confirms the roster before anything is spawned.",
-  }),
-})
-
-const RoomOutput = Schema.Struct({
-  status: Schema.Literals(["created", "cancelled"]),
-  room: Schema.optionalKey(Schema.String),
-  members: Schema.Array(Schema.Struct({ name: Schema.String, agent: Schema.String, sessionID: Schema.String })),
-})
-
 const goalMetadata = (metadata: SessionSchema.Metadata | undefined, goal: GoalInfo | undefined) => {
   const rest = Object.fromEntries(Object.entries(metadata ?? {}).filter(([k]) => k !== key))
   return goal ? { ...rest, [key]: goal } : rest
@@ -146,88 +114,6 @@ const describe = (task: Task.Info) =>
     .filter(Boolean)
     .join(" ")
 
-interface RoomMember {
-  readonly name: string
-  readonly agent: string
-  readonly focus?: string
-}
-
-const MEMBER_HANDLE = /^[a-z0-9][a-z0-9_-]{0,31}$/
-
-const memberHandle = (raw: string) =>
-  raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32)
-    .replace(/-+$/g, "")
-
-const roomSlug = (title: string) =>
-  Channel.normalize(title)
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48)
-    .replace(/[-._]+$/g, "")
-
-const RoomProposal = Schema.Struct({
-  agents: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      agent: Schema.optionalKey(Schema.String),
-      focus: Schema.optionalKey(Schema.String),
-    }),
-  ),
-})
-
-const decodeRoomProposal = Schema.decodeUnknownOption(Schema.fromJsonString(RoomProposal))
-
-/** Models wrap JSON in prose or fences; take the outermost object. */
-const parseRoomProposal = (text: string): ReadonlyArray<{ name: string; agent?: string; focus?: string }> => {
-  const start = text.indexOf("{")
-  const end = text.lastIndexOf("}")
-  if (start === -1 || end <= start) return []
-  return Option.getOrUndefined(decodeRoomProposal(text.slice(start, end + 1)))?.agents ?? []
-}
-
-/** Keep only members that can hold a room seat: a usable handle and a chat-capable subagent type. */
-const validRoster = (
-  proposed: ReadonlyArray<{ name: string; agent?: string; focus?: string }>,
-  available: ReadonlyArray<Agent.Info>,
-) => {
-  const byID = new Map<string, Agent.Info>(available.map((agent) => [agent.id, agent]))
-  const seen = new Set<string>()
-  const refused: string[] = []
-  const members = proposed.flatMap((item): RoomMember[] => {
-    const name = memberHandle(item.name)
-    if (!MEMBER_HANDLE.test(name)) {
-      refused.push(`"${item.name}" is not a usable member name.`)
-      return []
-    }
-    if (seen.has(name)) {
-      refused.push(`"${name}" is listed twice.`)
-      return []
-    }
-    const agent = item.agent ? byID.get(item.agent) : byID.get("general")
-    if (!agent) {
-      refused.push(`"${item.agent ?? "general"}" cannot join a room: not an available chat-capable subagent.`)
-      return []
-    }
-    seen.add(name)
-    return [{ name, agent: agent.id, ...(item.focus?.trim() ? { focus: item.focus.trim() } : {}) }]
-  })
-  return { members, refused }
-}
-
-const roomIntro = (input: { room: string; title: string; description: string; member: RoomMember }) =>
-  [
-    `You are "${input.member.name}" in the room #${input.room} — "${input.title}": ${input.description}.`,
-    ...(input.member.focus ? [`Your focus: ${input.member.focus}.`] : []),
-    "",
-    "This room is a group chat between the user and the agents on this problem. Write like a person in a group chat: one or two short sentences per message, no headings, no bullet lists, no acknowledgements.",
-    `Read the room first with channel({ action: "read", name: "#${input.room}" }). Then introduce yourself in one short line — who you are and what you will focus on — with message({ action: "send", to: "#${input.room}", text: "..." }). Then stop and wait for the user.`,
-  ].join("\n")
-
 export const Plugin = {
   id: "supercode.tool.orchestration",
   effect: Effect.fn("OrchestrationTools.Plugin")(function* (ctx: Context) {
@@ -238,51 +124,11 @@ export const Plugin = {
     const teams = yield* Team.Service
     const runner = yield* TaskRunner.Service
     const permission = yield* Permission.Service
-    const agents = yield* Agent.Service
-    const forms = yield* Form.Service
 
     const root = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
       let current = yield* sessions.get(sessionID)
       while (current.parentID) current = yield* sessions.get(current.parentID)
       return current
-    })
-
-    // Only subagents that can post to a channel can hold a room seat.
-    const channelAgents = Effect.fnUntraced(function* () {
-      return (yield* agents.list()).filter(
-        (agent) =>
-          agent.mode !== "primary" &&
-          !agent.hidden &&
-          Permission.evaluate("channel", "*", agent.permissions).effect !== "deny",
-      )
-    })
-
-    const proposeRoom = Effect.fnUntraced(function* (input: {
-      title: string
-      description: string
-      problem?: string
-      available: ReadonlyArray<Agent.Info>
-    }) {
-      const text = yield* ctx.generate
-        .text({
-          prompt: [
-            "Choose the members of a chat room.",
-            `Title: ${input.title}`,
-            `Purpose: ${input.description}`,
-            ...(input.problem ? [`Problem: ${input.problem}`] : []),
-            "",
-            "Available subagent types (only these can join the room):",
-            ...input.available.map((agent) => `- ${agent.id}: ${agent.description ?? "no description"}`),
-            "",
-            "Pick 2 to 4 members that cover the problem. Each needs a short lowercase handle (name), one available subagent type (agent), and a one-line focus.",
-            'Reply with JSON only: {"agents":[{"name":"planner","agent":"general","focus":"what they own"}]}',
-          ].join("\n"),
-        })
-        .pipe(
-          Effect.map((result) => result.text),
-          Effect.orElseSucceed(() => ""),
-        )
-      return parseRoomProposal(text)
     })
 
     // Team members and their lead share the team's list; other Sessions share their root Session's list.
@@ -395,10 +241,10 @@ export const Plugin = {
           name: "channel",
           options: { codemode: false, permission: "channel" },
           description: [
-            "Channels are shared, durable logs where the sessions of your session tree talk: #team for your team, #tree for every session under your root session, and channels you create for a workstream. A room (created with the room tool) is a channel that behaves like a group chat: the user's post wakes every member, and a member's post wakes whoever has not spoken since the user last did. The user reads every channel.",
-            'Post with the message tool and a "#channel" recipient. Outside a room a plain post wakes nobody: members see an unread count and read when they choose. "@name" (a teammate, a room member, "lead", "parent" or a sessionID) and replies reach that session directly and wake it.',
+            "Channels are shared, durable logs where the sessions of your session tree talk: #team for your team, #tree for every session under your root session, and channels you create for a workstream. The user reads every channel.",
+            'Post with the message tool and a "#channel" recipient. A plain post wakes nobody: members see an unread count and read when they choose. "@name" (a teammate, "lead", "parent" or a sessionID) and replies reach that session directly and wake it.',
             "list shows channels with unread counts; read returns your unread posts (or since, last, thread) and marks them read; create, join, leave, topic and notify manage channels.",
-            "Write like a person in a group chat: one or two short sentences per post, no headings or bullet lists, and no acknowledgements or thanks — post only new information, decisions or questions. When a room post wakes you, answer in the room.",
+            "Write like a person in a group chat: one or two short sentences per post, no headings or bullet lists, and no acknowledgements or thanks — post only new information, decisions or questions.",
           ].join("\n"),
           input: ChannelInput,
           output: Schema.Struct({ count: Schema.Number }),
@@ -578,147 +424,6 @@ export const Plugin = {
         })
 
         editor.add({
-          name: "room",
-          options: { codemode: false, permission: "room" },
-          description: [
-            "Create a room: a group chat between the user and a set of agents working one problem, with a title and a description. Use it when the user asks for a room, or when several agents should talk with the user in one place instead of N separate sessions.",
-            "The harness proposes the roster (or you pass agents), the user confirms who joins, and every member introduces itself in the room. The room opens in the user's UI automatically.",
-            "Rooms are chats, not reports: everyone writes one or two short sentences per message.",
-          ].join("\n"),
-          input: RoomInput,
-          output: RoomOutput,
-          execute: (input, context) =>
-            Effect.gen(function* () {
-              const session = yield* sessions.get(context.sessionID)
-              if (session.parentID)
-                return yield* new ToolFailure({ message: "Only the top-level session can create a room." })
-              const title = input.title.trim()
-              const description = input.description.trim()
-              if (!title || !description)
-                return yield* new ToolFailure({ message: "room needs a title and a description" })
-              const name = roomSlug(title)
-              if (!Channel.validName(name))
-                return yield* new ToolFailure({
-                  message: `The title "${input.title}" does not make a usable room name; use letters, digits, ".", "_" or "-".`,
-                })
-              const available = yield* channelAgents()
-              const proposed = input.agents?.length
-                ? input.agents
-                : yield* proposeRoom({
-                    title,
-                    description,
-                    ...(input.problem ? { problem: input.problem } : {}),
-                    available,
-                  })
-              const roster = validRoster(proposed, available)
-              if (roster.members.length === 0)
-                return yield* new ToolFailure({
-                  message: `No usable members. ${roster.refused.join(" ")} Available subagent types: ${available.map((agent) => agent.id).join(", ")}.`,
-                })
-              const state = yield* forms
-                .ask({
-                  sessionID: context.sessionID,
-                  title: `Room: ${title}`,
-                  metadata: {
-                    kind: "room",
-                    message: [
-                      `#${name} — ${title}`,
-                      description,
-                      "",
-                      "Proposed members:",
-                      ...roster.members.map(
-                        (member) => `- ${member.name} (${member.agent})${member.focus ? `: ${member.focus}` : ""}`,
-                      ),
-                    ].join("\n"),
-                  },
-                  fields: [
-                    {
-                      key: "agents",
-                      title: "Members",
-                      description: "Who joins the room. Uncheck to remove, or type a name to add one.",
-                      type: "multiselect",
-                      required: true,
-                      minItems: 1,
-                      custom: true,
-                      options: roster.members.map((member) => ({
-                        value: member.name,
-                        label: member.name,
-                        description: `${member.agent}${member.focus ? ` — ${member.focus}` : ""}`,
-                      })),
-                    },
-                  ],
-                })
-                .pipe(Effect.orDie)
-              if (state.status !== "answered")
-                return {
-                  output: { status: "cancelled" as const, members: [] },
-                  content: "Room creation was dismissed; no room was created and no agents were spawned.",
-                }
-              const answer = state.answer.agents
-              const picked = Array.isArray(answer) ? answer : typeof answer === "string" ? [answer] : []
-              const accepted = picked.flatMap((value): RoomMember[] => {
-                const member = roster.members.find((item) => item.name === value)
-                if (member) return [member]
-                const custom = memberHandle(value)
-                if (custom.length === 0) return []
-                return [{ name: custom, agent: available.find((agent) => agent.id === value)?.id ?? "general" }]
-              })
-              if (accepted.length === 0)
-                return {
-                  output: { status: "cancelled" as const, members: [] },
-                  content: "No members were selected; no room was created.",
-                }
-              const room = yield* channels.create({
-                sessionID: context.sessionID,
-                user: true,
-                name,
-                topic: description,
-                room: true,
-              })
-              yield* channels.post({
-                sessionID: context.sessionID,
-                channelID: room.id,
-                text: input.problem?.trim() || description,
-              })
-              const started = yield* Effect.forEach(accepted, (member) =>
-                Effect.gen(function* () {
-                  const launched = yield* runner.launch({
-                    parentID: context.sessionID,
-                    title: member.name,
-                    agent: member.agent,
-                    background: true,
-                    prompt: roomIntro({ room: name, title, description, member }),
-                  })
-                  yield* channels.join(launched.sessionID, room.id)
-                  yield* runner.background(launched)
-                  return {
-                    ok: true as const,
-                    member: { name: member.name, agent: member.agent, sessionID: launched.sessionID },
-                  }
-                }).pipe(
-                  Effect.catch((error) =>
-                    Effect.succeed({
-                      ok: false as const,
-                      name: member.name,
-                      message: error instanceof Error ? error.message : String(error),
-                    }),
-                  ),
-                ),
-              )
-              const members = started.flatMap((item) => (item.ok ? [item.member] : []))
-              const failed = started.flatMap((item) => (item.ok ? [] : [`${item.name} (${item.message})`]))
-              return {
-                output: { status: "created" as const, room: name, members },
-                content: [
-                  `Created room #${name} with ${members.length} member(s): ${members.map((member) => `${member.name} (${member.agent})`).join(", ")}.`,
-                  ...(failed.length ? [`Could not start: ${failed.join(", ")}.`] : []),
-                  "They will introduce themselves in the room.",
-                ].join(" "),
-              }
-            }).pipe(Effect.mapError((error) => (error instanceof ToolFailure ? error : failure(error)))),
-        })
-
-        editor.add({
           name: "goal",
           options: { codemode: false },
           description: [
@@ -811,11 +516,10 @@ export const Plugin = {
     // Tools that only apply to some sessions stay out of the others' requests.
     yield* ctx.session.hook("context", (event) =>
       Effect.gen(function* () {
-        if (!event.tools.team_spawn && !event.tools.room) return
+        if (!event.tools.team_spawn) return
         const session = yield* sessions.get(event.sessionID)
         if (!session.parentID) return
         delete event.tools.team_spawn
-        delete event.tools.room
       }).pipe(Effect.catch(() => Effect.void)),
     )
   }),

@@ -161,3 +161,28 @@ ctx.tool.reload()
 ctx.vcs.reload()
 ctx.websearch.reload()
 ```
+
+## Channels, Forms And Sessions
+
+`ctx.channel` reads and writes channels in-process: the public surface (`list`,
+`create`, `read`, `post`, `members`, `delete`) plus `resolve`, `get`, `join`,
+`leave`, `setNotify`, `setTopic`, `history` (reads without moving a cursor),
+`digest`, `memberships` (active members and their notify preference), and the
+pure `envelope`, `normalize`, and `validName` helpers. `create` accepts an
+opaque `ruleRef` marker so a plugin can recognize the channels it owns; core
+never interprets it. Failures arrive as structural tagged values
+(`Channel.NotFoundError`, `Channel.RejectedError`), so plugins need no Core
+import to handle them.
+
+`ctx.form.ask` creates a form and blocks until the user answers or dismisses it.
+
+`ctx.session.spawn` launches a background child session on a task and starts
+it; `ctx.session.active` reports whether a session currently has a running
+execution in this process.
+
+`ctx.permission.evaluate` is the pure rule lookup: the last rule matching both
+action and resource wins.
+
+TUI plugins navigate to host routes by name with the exported `TuiRoutes`
+map, for example
+`context.ui.router.navigate({ type: "plugin", name: TuiRoutes.conversations, data })`.

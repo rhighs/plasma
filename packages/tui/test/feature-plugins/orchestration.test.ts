@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import { currentRun, orchestration, setRuns, setTasks, upsertTask } from "../../src/context/orchestration"
-import { depth, parse, phase, roomToOpen, visible } from "../../src/feature-plugins/orchestration"
+import { depth, parse, phase, visible } from "../../src/feature-plugins/orchestration"
 
 const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> = {}): TaskInfo => ({
   id,
@@ -12,35 +12,6 @@ const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> =
   background: false,
   time: { created: 0, updated: Number(id.replace(/\D/g, "")) || 0 },
   ...extra,
-})
-
-describe("room navigation", () => {
-  const event = { channel: { id: "chn_1", rootID: "ses_root", rule: "room" } }
-
-  test("opens a room created for the tree the user is viewing", () => {
-    expect(roomToOpen(event, { type: "session", sessionID: "ses_child" }, () => "ses_root")).toEqual({
-      sessionID: "ses_root",
-      channelID: "chn_1",
-    })
-  })
-
-  test("ignores ordinary channels, other trees and non-session routes", () => {
-    expect(
-      roomToOpen(
-        { channel: { id: "chn_1", rootID: "ses_root", rule: "static" } },
-        { type: "session", sessionID: "ses_a" },
-        () => "ses_root",
-      ),
-    ).toBeUndefined()
-    expect(
-      roomToOpen(
-        { channel: { id: "chn_1", rootID: "ses_other", rule: "room" } },
-        { type: "session", sessionID: "ses_a" },
-        () => "ses_root",
-      ),
-    ).toBeUndefined()
-    expect(roomToOpen(event, { type: "home" }, () => "ses_root")).toBeUndefined()
-  })
 })
 
 describe("orchestration sidebar", () => {
