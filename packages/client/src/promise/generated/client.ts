@@ -284,6 +284,10 @@ import type {
   ChannelReadOutput,
   ChannelPostInput,
   ChannelPostOutput,
+  ChannelMembersInput,
+  ChannelMembersOutput,
+  ChannelDeleteInput,
+  ChannelDeleteOutput,
   WorkflowDefinitionListInput,
   WorkflowDefinitionListOutput,
   WorkflowListInput,
@@ -2414,6 +2418,28 @@ export function make(options: ClientOptions) {
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,
+          },
+          requestOptions,
+        ),
+      members: (input: ChannelMembersInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: ChannelMembersOutput }>(
+          {
+            method: "GET",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/channel/${encodeURIComponent(input.channelID)}/member`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      delete: (input: ChannelDeleteInput, requestOptions?: RequestOptions) =>
+        request<ChannelDeleteOutput>(
+          {
+            method: "DELETE",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/channel/${encodeURIComponent(input.channelID)}`,
+            successStatus: 204,
+            declaredStatuses: [400, 401, 404],
+            empty: true,
           },
           requestOptions,
         ),

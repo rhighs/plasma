@@ -144,6 +144,35 @@ describe("Channel", () => {
     }),
   )
 
+  it.live("removes a channel with its posts and publishes the deletion", () =>
+    Effect.gen(function* () {
+      const { root, child, channels } = yield* setup
+      const bus = yield* Bus.Service
+      const room = yield* channels.create({ sessionID: root.id, name: "parser", room: true, members: [child.id] })
+      yield* channels.post({ sessionID: root.id, channelID: room.id, text: "hello" })
+      const deleted = yield* bus
+        .subscribe(Channel.Event.Deleted)
+        .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+
+      yield* channels.remove(room.id)
+
+      const events = yield* Fiber.join(deleted)
+      expect(events[0]?.data).toEqual({ channelID: room.id })
+      expect((yield* channels.list({ sessionID: root.id })).some((item) => item.channel.id === room.id)).toBe(false)
+      expect(yield* channels.read({ sessionID: root.id, channelID: room.id }).pipe(Effect.flip)).toBeInstanceOf(
+        Channel.NotFoundError,
+      )
+      const db = (yield* Database.Service).db
+      expect(
+        (yield* db.select().from(ChannelPostTable).where(eq(ChannelPostTable.channel_id, room.id)).all()).length,
+      ).toBe(0)
+      expect(yield* channels.remove(Channel.ID.make("chn_missing")).pipe(Effect.flip)).toBeInstanceOf(
+        Channel.NotFoundError,
+      )
+    }),
+  )
+
   it.live("creates #tree and #team lazily", () =>
     Effect.gen(function* () {
       const { root, child, other, channels } = yield* setup

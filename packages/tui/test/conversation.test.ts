@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { MailboxInfo } from "@supercode/client"
-import { clock, display, hue, pairs, segments, thread } from "../src/util/conversation"
+import { clock, display, hue, pairs, segments, thread, typingMembers } from "../src/util/conversation"
 
 const message = (id: string, from: string, to: string, created: number): MailboxInfo => ({
   id,
@@ -73,4 +73,13 @@ test("hue is stable and in range", () => {
   expect(hue("alice", 8)).toBe(hue("alice", 8))
   expect(hue("alice", 8)).toBeLessThan(8)
   expect(hue("x", 0)).toBe(0)
+})
+
+test("typingMembers names only members with a turn in flight", () => {
+  const names = { ses_a: "alice", ses_b: "bob" }
+  const status = (id: string) => (id === "ses_a" ? ("running" as const) : ("idle" as const))
+  expect(typingMembers(["ses_a", "ses_b"], names, status)).toEqual(["alice"])
+  expect(typingMembers(["ses_a", "ses_b"], names, status, "ses_a")).toEqual([])
+  expect(typingMembers([], names, () => "running")).toEqual([])
+  expect(typingMembers(["ses_abc123"], {}, () => "running")).toEqual(["abc123"])
 })

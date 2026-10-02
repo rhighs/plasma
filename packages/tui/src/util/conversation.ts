@@ -24,6 +24,16 @@ export function display(id: string, names: Readonly<Record<string, string>>) {
 
 export const pairKey = (a: string, b: string) => [a, b].toSorted().join("|")
 
+/** Members with a turn in flight, named for the typing line; the viewer's own Session never counts. */
+export function typingMembers(
+  members: readonly string[],
+  names: Readonly<Record<string, string>>,
+  status: (sessionID: string) => "idle" | "running",
+  self?: string,
+) {
+  return members.filter((id) => id !== self && status(id) === "running").map((id) => display(id, names))
+}
+
 /** Direct conversations as sender/recipient pairs named in the order they started, newest activity first. */
 export function pairs(messages: readonly MailboxInfo[]): Pair[] {
   const grouped = Map.groupBy(messages, (item) => pairKey(item.from, item.to))

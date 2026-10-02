@@ -1305,6 +1305,15 @@ export type MailboxRead = {
   data: { id: string; to: string; read: number }
 }
 
+export type ChannelDeleted = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "channel.deleted"
+  location?: LocationRef
+  data: { channelID: string }
+}
+
 export type ChannelRead = {
   id: string
   created: number
@@ -2868,6 +2877,7 @@ export type V2Event =
   | MailboxRead
   | ChannelCreated
   | ChannelUpdated
+  | ChannelDeleted
   | ChannelPosted
   | ChannelRead
   | WorkflowRunUpdated
@@ -9449,6 +9459,20 @@ export type ChannelPostInput = {
 }
 
 export type ChannelPostOutput = { post: ChannelPost; pushed: number }
+
+export type ChannelMembersInput = {
+  readonly sessionID: { readonly sessionID: string; readonly channelID: string }["sessionID"]
+  readonly channelID: { readonly sessionID: string; readonly channelID: string }["channelID"]
+}
+
+export type ChannelMembersOutput = { data: Array<string> }["data"]
+
+export type ChannelDeleteInput = {
+  readonly sessionID: { readonly sessionID: string; readonly channelID: string }["sessionID"]
+  readonly channelID: { readonly sessionID: string; readonly channelID: string }["channelID"]
+}
+
+export type ChannelDeleteOutput = void
 
 export type WorkflowDefinitionListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 

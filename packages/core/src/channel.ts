@@ -104,6 +104,8 @@ export interface Interface {
   /** Channels the Session follows that have unread posts. */
   readonly digest: (sessionID: SessionSchema.ID) => Effect.Effect<Digest[]>
   readonly members: (id: ID) => Effect.Effect<SessionSchema.ID[], NotFoundError>
+  /** Remove a channel and everything in it. */
+  readonly remove: (id: ID) => Effect.Effect<void, NotFoundError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Channel") {}
@@ -593,6 +595,11 @@ const layer = Layer.effect(
       digest: query.digest,
       members: Effect.fn("Channel.members")(function* (id) {
         return yield* query.ruleMembers(yield* row(id))
+      }),
+      remove: Effect.fn("Channel.remove")(function* (id) {
+        yield* row(id)
+        yield* db.delete(ChannelTable).where(eq(ChannelTable.id, id)).run().pipe(Effect.orDie)
+        yield* bus.publish(Channel.Event.Deleted, { channelID: id })
       }),
     })
   }),

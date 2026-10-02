@@ -1970,11 +1970,27 @@ export type ChannelPostOutput = {
 }
 export type ChannelPostOperation<E = never> = (input: ChannelPostInput) => Effect.Effect<ChannelPostOutput, E>
 
+export type ChannelMembersInput = {
+  readonly sessionID: Session.ID
+  readonly channelID: string & Brand.Brand<"Channel.ID">
+}
+export type ChannelMembersOutput = ReadonlyArray<Session.ID>
+export type ChannelMembersOperation<E = never> = (input: ChannelMembersInput) => Effect.Effect<ChannelMembersOutput, E>
+
+export type ChannelDeleteInput = {
+  readonly sessionID: Session.ID
+  readonly channelID: string & Brand.Brand<"Channel.ID">
+}
+export type ChannelDeleteOutput = void
+export type ChannelDeleteOperation<E = never> = (input: ChannelDeleteInput) => Effect.Effect<ChannelDeleteOutput, E>
+
 export interface ChannelApi<E = never> {
   readonly list: ChannelListOperation<E>
   readonly create: ChannelCreateOperation<E>
   readonly read: ChannelReadOperation<E>
   readonly post: ChannelPostOperation<E>
+  readonly members: ChannelMembersOperation<E>
+  readonly delete: ChannelDeleteOperation<E>
 }
 
 export type WorkflowDefinitionListInput = { readonly sessionID: Session.ID }

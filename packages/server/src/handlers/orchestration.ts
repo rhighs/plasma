@@ -13,7 +13,7 @@ import {
   WorkflowRunNotFoundError,
 } from "@supercode/protocol/groups/orchestration"
 import { Effect } from "effect"
-import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Api } from "../api"
 import { missingSession } from "./session-error"
 
@@ -23,7 +23,9 @@ const missingTask = (error: Task.NotFoundError) =>
 const missingRun = (error: Workflow.NotFoundError) =>
   new WorkflowRunNotFoundError({ runID: error.id, message: `Workflow run not found: ${error.id}` })
 
-const runErrors = <A, R>(effect: Effect.Effect<A, Workflow.NotFoundError | Workflow.StateError | Workflow.StartError, R>) =>
+const runErrors = <A, R>(
+  effect: Effect.Effect<A, Workflow.NotFoundError | Workflow.StateError | Workflow.StartError, R>,
+) =>
   effect.pipe(
     Effect.catchTag("Workflow.NotFoundError", (error) => Effect.fail(missingRun(error))),
     Effect.catchTag("Workflow.StateError", (error) => Effect.fail(new ConflictError({ message: error.message }))),
@@ -35,7 +37,9 @@ const channelErrors = <A, R>(effect: Effect.Effect<A, Channel.NotFoundError | Ch
     Effect.catchTag("Channel.NotFoundError", (error) =>
       Effect.fail(new ChannelNotFoundError({ channel: error.channel, message: `Channel not found: ${error.channel}` })),
     ),
-    Effect.catchTag("Channel.RejectedError", (error) => Effect.fail(new InvalidRequestError({ message: error.message }))),
+    Effect.catchTag("Channel.RejectedError", (error) =>
+      Effect.fail(new InvalidRequestError({ message: error.message })),
+    ),
   )
 
 export const TaskHandler = HttpApiBuilder.group(Api, "server.task", (handlers) =>
@@ -180,6 +184,12 @@ export const ChannelHandler = HttpApiBuilder.group(Api, "server.channel", (handl
           ),
           Effect.map((res) => ({ post: res.post, pushed: res.pushed.length })),
         ),
+      )
+      .handle("channel.members", (ctx) =>
+        channelErrors(channels.members(ctx.params.channelID)).pipe(Effect.map((data) => ({ data }))),
+      )
+      .handle("channel.delete", (ctx) =>
+        channelErrors(channels.remove(ctx.params.channelID)).pipe(Effect.as(HttpApiSchema.NoContent.make())),
       )
   }),
 )

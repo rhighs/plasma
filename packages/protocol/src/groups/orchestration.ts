@@ -6,7 +6,7 @@ import { Team } from "@supercode/schema/team"
 import { NonNegativeInt, PositiveInt } from "@supercode/schema/schema"
 import { Workflow } from "@supercode/schema/workflow"
 import { Schema } from "effect"
-import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
+import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { ConflictError, InvalidRequestError, SessionNotFoundError, UnknownError } from "../errors.js"
 
 export class TaskNotFoundError extends Schema.TaggedError<TaskNotFoundError>()(
@@ -39,7 +39,9 @@ export const TaskGroup = HttpApiGroup.make("server.task")
       params: { sessionID: Session.ID },
       success: Schema.Struct({ data: Schema.Array(Task.Info) }),
       error: SessionNotFoundError,
-    }).annotateMerge(docs("task.list", "List tasks", "Tasks a session started: subagents, workflow tasks and teammates.")),
+    }).annotateMerge(
+      docs("task.list", "List tasks", "Tasks a session started: subagents, workflow tasks and teammates."),
+    ),
   )
   .add(
     HttpApiEndpoint.get("task.get", "/api/task/:taskID", {
@@ -55,7 +57,9 @@ export const TaskGroup = HttpApiGroup.make("server.task")
       error: TaskNotFoundError,
     }).annotateMerge(docs("task.cancel", "Cancel task", "Stop a task's session and mark the task cancelled.")),
   )
-  .annotateMerge(OpenApi.annotations({ title: "task", description: "Tasks subagents, workflows and teammates run as." }))
+  .annotateMerge(
+    OpenApi.annotations({ title: "task", description: "Tasks subagents, workflows and teammates run as." }),
+  )
 
 export const MailboxGroup = HttpApiGroup.make("server.mailbox")
   .add(
@@ -132,7 +136,11 @@ export const ChannelGroup = HttpApiGroup.make("server.channel")
       success: Schema.Struct({ data: Schema.Array(Channel.Post) }),
       error: ChannelErrors,
     }).annotateMerge(
-      docs("channel.read", "Read channel", "Posts after the user's read cursor, or since, last or a thread; advances the cursor."),
+      docs(
+        "channel.read",
+        "Read channel",
+        "Posts after the user's read cursor, or since, last or a thread; advances the cursor.",
+      ),
     ),
   )
   .add(
@@ -141,7 +149,23 @@ export const ChannelGroup = HttpApiGroup.make("server.channel")
       payload: Schema.Struct({ text: Schema.String, replyTo: Schema.optional(Channel.PostID) }),
       success: Schema.Struct({ post: Channel.Post, pushed: Schema.Finite }),
       error: ChannelErrors,
-    }).annotateMerge(docs("channel.post", "Post to channel", "Post to a channel as the user; @name and @channel notify.")),
+    }).annotateMerge(
+      docs("channel.post", "Post to channel", "Post to a channel as the user; @name and @channel notify."),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("channel.members", "/api/session/:sessionID/channel/:channelID/member", {
+      params: ChannelParams,
+      success: Schema.Struct({ data: Schema.Array(Session.ID) }),
+      error: ChannelErrors,
+    }).annotateMerge(docs("channel.members", "List channel members", "Sessions that belong to a channel.")),
+  )
+  .add(
+    HttpApiEndpoint.delete("channel.delete", "/api/session/:sessionID/channel/:channelID", {
+      params: ChannelParams,
+      success: HttpApiSchema.NoContent,
+      error: ChannelErrors,
+    }).annotateMerge(docs("channel.delete", "Delete channel", "Remove a channel and its posts from the session tree.")),
   )
   .annotateMerge(OpenApi.annotations({ title: "channel", description: "Shared post logs inside one session tree." }))
 
@@ -152,7 +176,11 @@ export const WorkflowGroup = HttpApiGroup.make("server.workflow")
       success: Schema.Struct({ data: Schema.Array(Workflow.Definition) }),
       error: SessionNotFoundError,
     }).annotateMerge(
-      docs("workflow.definition.list", "List workflows", "Built-in, global and project workflows visible to a session."),
+      docs(
+        "workflow.definition.list",
+        "List workflows",
+        "Built-in, global and project workflows visible to a session.",
+      ),
     ),
   )
   .add(

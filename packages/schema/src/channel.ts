@@ -79,10 +79,18 @@ export interface Digest extends Schema.Schema.Type<typeof Digest> {}
 
 const Created = ephemeral({ type: "channel.created", schema: { channel: Info } })
 const Updated = ephemeral({ type: "channel.updated", schema: { channel: Info } })
+const Deleted = ephemeral({ type: "channel.deleted", schema: { channelID: ID } })
 const Posted = ephemeral({ type: "channel.posted", schema: { channel: Info, post: Post } })
 const Read = ephemeral({
   type: "channel.read",
   schema: { channelID: ID, sessionID: SessionID, cursor: Schema.Finite },
 })
 
-export const Event = { Created, Updated, Posted, Read, Definitions: inventory(Created, Updated, Posted, Read) }
+export const Event = {
+  Created,
+  Updated,
+  Deleted,
+  Posted,
+  Read,
+  Definitions: inventory(Created, Updated, Deleted, Posted, Read),
+}
