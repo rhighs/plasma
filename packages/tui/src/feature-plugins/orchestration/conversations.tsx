@@ -43,6 +43,7 @@ export function ConversationsPage(props: {
   const [members, setMembers] = createSignal<readonly string[]>([])
   const [selectedKey, setSelectedKey] = createSignal(props.channelID ? `channel:${props.channelID}` : "")
   const [focus, setFocus] = createSignal<Focus>("list")
+  const [confirming, setConfirming] = createSignal(false)
   const [unseen, setUnseen] = createSignal(0)
   const dimensions = useTerminalDimensions()
   const listWidth = createMemo(() => Math.max(18, Math.min(30, Math.floor(dimensions().width / 4))))
@@ -166,15 +167,11 @@ export function ConversationsPage(props: {
       })
       .catch(fail)
 
-  const discard = async () => {
+  const discard = () => {
     const item = selected()
+    setConfirming(false)
     if (item?.kind !== "channel") return
     const channel = item.summary.channel
-    const confirmed = await context.ui.dialog.confirm({
-      title: `Delete #${channel.name}?`,
-      message: "The channel and everything posted in it are removed for everyone.",
-    })
-    if (confirmed !== true) return
     void context.client.channel
       .delete({ sessionID: props.sessionID, channelID: channel.id })
       .then(() => {
@@ -254,34 +251,88 @@ export function ConversationsPage(props: {
     enabled: () => focus() !== "input",
     commands: [
       {
+        bind: "y,return",
+        title: "Confirm delete",
+        group: "Conversations",
+        enabled: () => confirming(),
+        run: discard,
+      },
+      {
+        bind: "n,escape",
+        title: "Cancel delete",
+        group: "Conversations",
+        enabled: () => confirming(),
+        run: () => setConfirming(false),
+      },
+      {
+        bind: "x",
+        title: "Delete channel",
+        group: "Conversations",
+        enabled: () => !confirming(),
+        run: () => setConfirming(true),
+      },
+      {
         bind: "up,k",
         title: "Previous",
         group: "Conversations",
+        enabled: () => !confirming(),
         run: () => (focus() === "list" ? move(-1) : scrollBy(-1)),
       },
       {
         bind: "down,j",
         title: "Next",
         group: "Conversations",
+        enabled: () => !confirming(),
         run: () => (focus() === "list" ? move(1) : scrollBy(1)),
       },
-      { bind: "pageup", title: "Page up", group: "Conversations", run: () => scrollBy(-page()) },
-      { bind: "pagedown", title: "Page down", group: "Conversations", run: () => scrollBy(page()) },
-      { bind: "end", title: "Jump to latest", group: "Conversations", run: latest },
+      {
+        bind: "pageup",
+        title: "Page up",
+        group: "Conversations",
+        enabled: () => !confirming(),
+        run: () => scrollBy(-page()),
+      },
+      {
+        bind: "pagedown",
+        title: "Page down",
+        group: "Conversations",
+        enabled: () => !confirming(),
+        run: () => scrollBy(page()),
+      },
+      { bind: "end", title: "Jump to latest", group: "Conversations", enabled: () => !confirming(), run: latest },
       {
         bind: "tab",
         title: "Switch pane",
         group: "Conversations",
+        enabled: () => !confirming(),
         run: () => setFocus(focus() === "list" ? "transcript" : "list"),
       },
-      { bind: "left,h", title: "Focus list", group: "Conversations", run: () => setFocus("list") },
-      { bind: "right,l", title: "Focus transcript", group: "Conversations", run: () => setFocus("transcript") },
-      { bind: "return", title: "Post to channel", group: "Conversations", run: compose },
-      { bind: "x", title: "Delete channel", group: "Conversations", run: () => void discard() },
+      {
+        bind: "left,h",
+        title: "Focus list",
+        group: "Conversations",
+        enabled: () => !confirming(),
+        run: () => setFocus("list"),
+      },
+      {
+        bind: "right,l",
+        title: "Focus transcript",
+        group: "Conversations",
+        enabled: () => !confirming(),
+        run: () => setFocus("transcript"),
+      },
+      {
+        bind: "return",
+        title: "Post to channel",
+        group: "Conversations",
+        enabled: () => !confirming(),
+        run: compose,
+      },
       {
         bind: "escape",
         title: "Back",
         group: "Conversations",
+        enabled: () => !confirming(),
         run: () => (focus() === "transcript" ? setFocus("list") : props.onBack()),
       },
     ],
@@ -294,6 +345,7 @@ export function ConversationsPage(props: {
   }))
 
   const hint = createMemo(() => {
+    if (confirming()) return "y delete · n cancel"
     if (focus() === "input") return "enter send · esc stop typing"
     const post = selected()?.kind === "channel" ? " · enter post · x delete" : ""
     return focus() === "list"
@@ -373,6 +425,11 @@ export function ConversationsPage(props: {
                 <Show when={topic()}>
                   <text fg={theme.text.muted} wrapMode="none" truncate minWidth={0}>
                     {topic()}
+                  </text>
+                </Show>
+                <Show when={confirming()}>
+                  <text fg={theme.text.feedback.error.base} wrapMode="none" truncate minWidth={0}>
+                    Delete {title(item())} and every post in it? y delete · n cancel
                   </text>
                 </Show>
               </box>
