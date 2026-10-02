@@ -1,4 +1,5 @@
 import { Plugin } from "@supercode/plugin/tui"
+import type { VcsInfo } from "@supercode/client"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, createResource, createSignal, For, Show } from "solid-js"
@@ -114,6 +115,15 @@ export function reviewPrompt(comments: readonly ReviewComment[]) {
   ].join("\n")
 }
 
+/**
+ * Snapshots only capture inside a Git repository, so an empty diff means either
+ * no changes or nothing to compare. Say which instead of claiming there are none.
+ */
+export function emptyStateText(scope: ReviewScope, repository: VcsInfo | undefined) {
+  if (repository?.provider !== "git") return "This project is not a Git repository, so there is no diff to review."
+  return scope === "turn" ? "This turn changed no files." : "This session changed no files."
+}
+
 function statusLabel(status: string) {
   if (status === "added") return "added"
   if (status === "deleted") return "deleted"
@@ -125,24 +135,32 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
   const dimensions = useTerminalDimensions()
   const [scope, setScope] = createSignal<ReviewScope>("turn")
   const [failure, setFailure] = createSignal<string>()
-  const [files] = createResource(
+  const [review] = createResource(
     () => ({ sessionID: props.sessionID, scope: scope() }),
     async (input) => {
       setFailure(undefined)
       const messages = props.context.data.session.message
         .list(input.sessionID)
         .map((message) => ({ id: message.id, type: message.type }))
+      const location = props.context.data.session.get(input.sessionID)?.location
+      // No repository (or a failed lookup) is a fact about the project, not an error:
+      // the empty state explains it instead of failing the review.
+      const repository = await props.context.client.vcs
+        .get(location ? { location } : undefined)
+        .then((result) => result.data)
+        .catch(() => undefined)
       const request = diffInput({ sessionID: input.sessionID, scope: input.scope, messages })
-      if (!request) return []
+      if (!request) return { files: [] as ReviewFile[], repository }
       try {
         const result = await props.context.client.session.diff(request)
-        return (result ?? []) as ReviewFile[]
+        return { files: (result ?? []) as ReviewFile[], repository }
       } catch (error) {
         setFailure(error instanceof Error ? error.message : String(error))
-        return []
+        return { files: [] as ReviewFile[], repository }
       }
     },
   )
+  const files = createMemo(() => review()?.files)
   const [fileIndex, setFileIndex] = createSignal(0)
   const [cursor, setCursor] = createSignal(0)
   const [anchor, setAnchor] = createSignal<number>()
@@ -346,9 +364,7 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
       </Show>
       <Show when={files() !== undefined && (files()?.length ?? 0) === 0 && !failure()}>
         <box paddingTop={1}>
-          <text fg={theme().text.muted}>
-            {scope() === "turn" ? "This turn changed no files." : "This session changed no files."}
-          </text>
+          <text fg={theme().text.muted}>{emptyStateText(scope(), review()?.repository)}</text>
         </box>
       </Show>
       <scrollbox

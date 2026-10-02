@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import type { Context } from "@supercode/plugin/tui/context"
 import { resolveThemeDocument } from "@supercode/theme/tui"
-import { diffInput, patchLines, reviewPrompt, TurnReview } from "../../src/feature-plugins/system/turn-review"
+import { diffInput, emptyStateText, patchLines, reviewPrompt, TurnReview } from "../../src/feature-plugins/system/turn-review"
 import { builtinTheme } from "../../src/theme"
 import { createAppFixture } from "../fixture/app"
 import { tmpdir } from "../fixture/fixture"
@@ -66,19 +66,36 @@ test("reviewPrompt names files, line ranges and removed lines", () => {
   )
 })
 
-test("ctrl+x d opens the review view for the session's last turn", async () => {
-  await using state = await tmpdir()
-  const session = {
-    id: "ses_review",
-    projectID: "project",
-    title: "Review fixture",
-    agent: "build",
-    model: { providerID: "demo", id: "opus" },
-    location: { directory },
-    cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    time: { created: 0, updated: 0 },
-  }
+test("emptyStateText tells no changes apart from no repository", () => {
+  const git = { provider: "git", branch: {} }
+  expect(emptyStateText("turn", git)).toBe("This turn changed no files.")
+  expect(emptyStateText("session", git)).toBe("This session changed no files.")
+  expect(emptyStateText("turn", undefined)).toBe("This project is not a Git repository, so there is no diff to review.")
+  expect(emptyStateText("session", { branch: {} })).toBe(
+    "This project is not a Git repository, so there is no diff to review.",
+  )
+})
+
+const session = {
+  id: "ses_review",
+  projectID: "project",
+  title: "Review fixture",
+  agent: "build",
+  model: { providerID: "demo", id: "opus" },
+  location: { directory },
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 0, updated: 0 },
+}
+
+/**
+ * The Review command lives in a builtin plugin, so its keymap layer exists only
+ * after plugin activation. The orchestration hint appears in the same window.
+ */
+const pluginsReady = (frame: string) => frame.includes("ctrl+x o agents")
+
+async function renderReview(input: { diff: () => Response | Promise<Response>; vcs: () => Response | Promise<Response> }) {
+  const state = await tmpdir()
   const setup = await createAppFixture({
     width: 100,
     height: 24,
@@ -93,25 +110,51 @@ test("ctrl+x d opens the review view for the session's last turn", async () => {
       if (url.pathname === "/api/command") return json({ location: { directory }, data: [] })
       if (url.pathname === "/api/skill") return json({ location: { directory }, data: [] })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-      if (url.pathname === `/api/session/${session.id}/diff`)
-        return json({ data: [{ file: "src/a.ts", patch: PATCH, additions: 2, deletions: 1, status: "modified" }] })
+      if (url.pathname === `/api/session/${session.id}/diff`) return input.diff()
+      if (url.pathname === "/api/vcs") return input.vcs()
       if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname)) return json({ data: [], cursor: {} })
       if (/^\/api\/session\/[^/]+\/(agent|model)$/.test(url.pathname)) return new Response(null, { status: 204 })
     },
   })
-  try {
-    await setup.ready
-    await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
-    setup.mockInput.pressKey("x", { ctrl: true })
-    setup.mockInput.pressKey("d")
-    const frame = await setup.waitForFrame((f) => f.includes("Review") && f.includes("new line"), { maxPasses: 300 })
-    expect(frame).toContain("src/a.ts")
-    expect(frame).toContain("↑↓ line · v select · c comment")
-    expect(frame).toContain("t last turn / session")
-    expect(frame).toContain("s send review")
-  } finally {
-    await setup[Symbol.asyncDispose]()
+  return {
+    setup,
+    async [Symbol.asyncDispose]() {
+      await setup[Symbol.asyncDispose]()
+      await state[Symbol.asyncDispose]()
+    },
   }
+}
+
+test("ctrl+x d opens the review view for the session's last turn", async () => {
+  await using fixture = await renderReview({
+    diff: () => json({ data: [{ file: "src/a.ts", patch: PATCH, additions: 2, deletions: 1, status: "modified" }] }),
+    vcs: () => json({ location: { directory }, data: { provider: "git", branch: { current: "main" } } }),
+  })
+  await fixture.setup.ready
+  await fixture.setup.waitForFrame(pluginsReady, { maxPasses: 400 })
+  fixture.setup.mockInput.pressKey("x", { ctrl: true })
+  fixture.setup.mockInput.pressKey("d")
+  const frame = await fixture.setup.waitForFrame((f) => f.includes("Review") && f.includes("new line"), {
+    maxPasses: 300,
+  })
+  expect(frame).toContain("src/a.ts")
+  expect(frame).toContain("↑↓ line · v select · c comment")
+  expect(frame).toContain("t last turn / session")
+  expect(frame).toContain("s send review")
+}, 20_000)
+
+test("a project without a repository explains why the review is empty", async () => {
+  await using fixture = await renderReview({
+    diff: () => json({ data: [] }),
+    vcs: () => json({ location: { directory }, data: { branch: {} } }),
+  })
+  await fixture.setup.ready
+  await fixture.setup.waitForFrame(pluginsReady, { maxPasses: 400 })
+  fixture.setup.mockInput.pressKey("x", { ctrl: true })
+  fixture.setup.mockInput.pressKey("d")
+  const frame = await fixture.setup.waitForFrame((f) => f.includes("not a Git repository"), { maxPasses: 300 })
+  expect(frame).toContain("This project is not a Git repository, so there is no diff to review.")
+  expect(frame).not.toContain("This turn changed no files.")
 }, 20_000)
 
 test("review view moves the cursor, comments on a line and sends the review", async () => {
@@ -122,6 +165,7 @@ test("review view moves the cursor, comments on a line and sends the review", as
     theme,
     data: {
       session: {
+        get: () => ({ location: { directory } }),
         message: {
           list: () => [
             { id: "msg_first", type: "user" },
@@ -131,6 +175,9 @@ test("review view moves the cursor, comments on a line and sends the review", as
       },
     },
     client: {
+      vcs: {
+        get: async () => ({ location: { directory }, data: { provider: "git", branch: {} } }),
+      },
       session: {
         diff: async (input: Record<string, unknown>) => {
           diffInputs.push(input)

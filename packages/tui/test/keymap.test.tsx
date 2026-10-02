@@ -172,3 +172,40 @@ test("leader then comma opens settings", async () => {
     app.renderer.destroy()
   }
 })
+
+test("leader d reaches review while conversations keeps its own key", async () => {
+  const calls: string[] = []
+
+  // Two equal-priority layers mirror the plugin layout that once collided on leader d.
+  function Harness() {
+    Keymap.createLayer(() => ({
+      commands: [{ id: "conversations.open", run: () => void calls.push("conversations") }],
+    }))
+    Keymap.createLayer(() => ({
+      commands: [{ id: "review.open", run: () => void calls.push("review") }],
+    }))
+    return <box />
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <Keymap.Provider>
+          <Harness />
+        </Keymap.Provider>
+      </ConfigProvider>
+    ),
+    { kittyKeyboard: true },
+  )
+  try {
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("d")
+    await app.waitFor(() => calls.length === 1)
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("v")
+    await app.waitFor(() => calls.length === 2)
+    expect(calls).toEqual(["review", "conversations"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
