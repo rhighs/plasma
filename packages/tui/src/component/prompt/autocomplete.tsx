@@ -491,18 +491,36 @@ export function Autocomplete(props: {
   )
 
   function insertSlash(name: string) {
-    const newText = `/${name} `
-    const cursor = props.input().logicalCursor
-    props.input().deleteRange(0, 0, cursor.row, cursor.col)
-    props.input().insertText(newText)
-    props.input().cursorOffset = stringWidth(newText)
+    const input = props.input()
+    // Replaces only the selected command token, preserving text before the cursor.
+    const needsSpace = displayCharAt(input.plainText, store.index) !== " "
+    const newText = `/${name}` + (needsSpace ? " " : "")
+    input.cursorOffset = store.index
+    input.insertText(newText)
+    input.cursorOffset = store.index + stringWidth(newText)
   }
 
   const commands = createMemo((): AutocompleteOption[] => {
-    const results = slashCommandOptions(keymapCommands(), insertSlash)
+    // Mid-prompt only text-expanding commands complete: action commands execute, so
+    // they stay prompt-initial, and matching is a name/alias prefix (a fuzzy
+    // description match would offer commands over ordinary sentences). Skills are
+    // "@" mentions, not slash commands, so they are not offered mid-prompt either.
+    const midPrompt = store.index !== 0
+    const query = midPrompt ? search().toLowerCase() : undefined
+    const matches = (name: string) => query === undefined || name.toLowerCase().startsWith(query)
+    const slashCommands = midPrompt
+      ? keymapCommands().filter((command) => {
+          const slash = command.slash
+          if (!slash?.arguments) return false
+          return [slash.name, ...(slash.aliases ?? [])].some(matches)
+        })
+      : keymapCommands()
+
+    const results = slashCommandOptions(slashCommands, insertSlash)
     const commandNames = new Set<string>()
 
     for (const serverCommand of data.location.command.list(location.current) ?? []) {
+      if (!matches(serverCommand.name)) continue
       commandNames.add(serverCommand.name)
       results.push({
         display: "/" + serverCommand.name,
@@ -515,7 +533,7 @@ export function Autocomplete(props: {
 
     results.sort((a, b) => a.display.localeCompare(b.display))
 
-    const all = [...results, ...skillOptions()]
+    const all = midPrompt ? results : [...results, ...skillOptions()]
     const max = firstBy(all, [(x) => x.display.length, "desc"])?.display.length
     if (!max) return all
     return all.map((item) => ({
@@ -562,9 +580,7 @@ export function Autocomplete(props: {
     const nonFileOptions: AutocompleteOption[] =
       store.visible === "reference"
         ? [...skillOptions(), ...referenceAliasesValue, ...agentsValue]
-        : store.index === 0
-          ? [...commandsValue]
-          : []
+        : [...commandsValue]
 
     if (!searchValue) {
       return [...nonFileOptions, ...fileOptions]
@@ -600,6 +616,13 @@ export function Autocomplete(props: {
     filter()
     setStore("selected", 0)
     setConfirming(undefined)
+  })
+
+  createEffect(() => {
+    // A mid-prompt command token that matches nothing closes the popup, so its
+    // Enter binding cannot swallow submission of a sentence that merely contains
+    // "/" (#50604). At the prompt start the empty list is still shown.
+    if (store.visible === "command" && store.index !== 0 && options().length === 0) hide()
   })
 
   function move(direction: -1 | 1) {
@@ -831,8 +854,7 @@ export function Autocomplete(props: {
 
         const slash = slashTriggerIndex(value, offset)
         if (slash !== undefined) {
-          show("command")
-          setStore("index", slash)
+          setStore({ visible: "command", index: slash })
           return
         }
 
