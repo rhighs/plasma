@@ -17,6 +17,7 @@ import { clock } from "../../component/progress/format"
 import { Progress, ROUTE, WorkflowPage } from "./view"
 import { ChannelList, UnreadHint } from "./channel"
 import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
+import { closeWorkflowPanel, PANEL, WorkflowPanel, WorkflowPanelControl } from "./panel"
 
 const FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
@@ -268,6 +269,27 @@ export default Plugin.define({
           />
         )
       },
+    })
+
+    // The optional side panel: read-only projection of the session's workflow run.
+    context.ui.slot({
+      append: "session.panel",
+      render: (input) => (
+        <Show when={input.name === PANEL}>
+          <WorkflowPanel
+            context={context}
+            sessionID={input.sessionID}
+            input={input}
+            onClose={() => closeWorkflowPanel(context)}
+          />
+        </Show>
+      ),
+    })
+
+    // Owns the panel preference, auto-open and toggle; mounts outside any panel.
+    context.ui.slot({
+      append: "app",
+      render: () => <WorkflowPanelControl context={context} onSync={(sessionID) => refresh(sessionID)} />,
     })
 
     context.ui.slot({
