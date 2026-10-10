@@ -106,7 +106,7 @@ The first launch starts a background server, then opens the TUI. The home screen
 
 ```text
 ────────────────────────────────────────────────────────────
-◆ /workflow ultra add retry to the fetcher
+◆ add retry to the fetcher
 ────────────────────────────────────────────────────────────
 <model> │ ~/code/my-project main                         ◆ auto
 ```
@@ -131,15 +131,11 @@ The agent reads the code, edits files and runs commands. Each tool call is one l
 
 ### 5. Run a workflow
 
-For a bigger task, let the built-in Ultra workflow drive:
-
-```text
-/workflow ultra add a --json flag to the export command
-```
+For a bigger task, let the built-in Ultra workflow drive: open the command palette with `ctrl+p`, choose Workflow, pick `ultra`, and describe the task.
 
 Ultra plans with a read-only planner, explores in parallel, implements, runs your verify commands, repairs up to 3 times, and reviews. Watch it in the agent tree above the prompt, or open the pipeline graph with `ctrl+x p`.
 
-For a task that needs many agents, include `ultracode` in the prompt (or run `/ultracode` for the whole session) and the agent writes a workflow for it, starts it in the background, and reports back with one result. `/workflows` lists the runs; press `s` on a run to save its script as a reusable command.
+For a task that needs many agents, include `ultracode` in the prompt (or run `/ultracode` for the whole session) and the agent writes a workflow for it, starts it in the background, and reports back with one result. The Workflows entry in the command palette lists the runs; press `s` on the workflow page to save a run's script as a reusable workflow.
 
 <details>
 <summary>Next steps: verify commands, a goal, and a project config</summary>
@@ -582,14 +578,7 @@ A goal is a standing objective that stays in the agent's instructions until it i
 
 A workflow is a TypeScript script the server runs step by step. Every step is journaled with a fingerprint of its input, so a run survives Esc, restarts and failures.
 
-```text
-/workflow                         pick a workflow, then describe the task
-/workflow ultra add a --json flag to the export command
-/workflow run <name> [task]       start one whose name clashes with a control word
-/workflow status | pause | resume | retry | cancel
-```
-
-`/wf` is an alias. A run can be started without a task when the session has a goal.
+Start a run from the command palette (`ctrl+p` → Workflow): pick a workflow, then describe the task. A run can be started without a task when the session has a goal. While a run exists, `ctrl+x p` opens the workflow page to pause, resume, retry, cancel or show it.
 
 **Ultra.** The built-in workflow, "Plan, explore, implement, verify, review and fix a coding task, sized to the task":
 
@@ -607,11 +596,11 @@ Without `workflow.verify`, Ultra uses the planner's proposed commands, run throu
 
 **Controls.**
 - `escape` in the owning session pauses the run along with the turn. Esc inside a task's session interrupts that task, which pauses the run.
-- `/workflow resume` replays finished steps from the journal and re-runs the interrupted one. After a server restart, running runs are marked paused; resume continues them.
-- `/workflow retry` re-runs a failed run from its failed step.
+- `p` on the workflow page resumes a paused run: it replays finished steps from the journal and re-runs the interrupted one. After a server restart, running runs are marked paused; resume continues them.
+- `r` on the workflow page re-runs a failed run from its failed step.
 - One active or paused run per session.
 
-**Pipeline graph.** `/workflow status` or `ctrl+x p` opens a full-page graph: each stage with its status and timing. `←` / `→` (or `h` / `l`) move between stages, `enter` drills into a stage's agents and then opens an agent's session, `p` pauses or resumes, `r` retries, `x` cancels, `escape` goes back.
+**Pipeline graph.** `ctrl+x p` opens a full-page graph: each stage with its status and timing. `←` / `→` (or `h` / `l`) move between stages, `enter` drills into a stage's agents and then opens an agent's session, `p` pauses or resumes, `r` retries, `x` cancels, `escape` goes back.
 
 **Writing a workflow.** Put a file in `.supercode/workflows/<name>.ts` (project) or `~/.config/supercode/workflows/<name>.ts` (global). Project files override global ones, which override built-ins, by name. Three forms are accepted:
 
@@ -659,7 +648,7 @@ Everything the agent starts is a **task**: a child session with a status (`pendi
 - **Teams.** A team exists only when the agent creates one: `team_spawn` adds a named background teammate. Teammates share the `tasklist` tool and reach each other by name with `message`.
 - **Mailbox.** Messages (`message`, `request`, `result`, `event`) are durable rows with a read time. A message to an idle session is delivered as a synthetic prompt.
 
-**Seeing them.** The agent tree above the prompt shows running tasks nested by parent, each with a status glyph (○ pending, ◆ active, ✓ done, × failed), its activity, elapsed time and tokens. `ctrl+x o` focuses it; `enter` opens a task's session. `/tasks` opens a sheet of every task grouped as Workflow, Team and Subagents. Inside a child session, `↑` goes to the parent and `←` / `→` move between siblings.
+**Seeing them.** The agent tree above the prompt shows running tasks nested by parent, each with a status glyph (○ pending, ◆ active, ✓ done, × failed), its activity, elapsed time and tokens. `ctrl+x o` focuses it; `enter` opens a task's session. The Tasks entry in the command palette (`ctrl+p`) opens a sheet of every task grouped as Workflow, Team and Subagents. Inside a child session, `↑` goes to the parent and `←` / `→` move between siblings.
 
 ### Agents and tools
 
@@ -813,7 +802,7 @@ Pick one with `/themes`, or Settings › Appearance › Theme: moving through th
 
 ### The interface
 
-**Prompt.** A bare line between two rules, led by a `◆` caret. It grows up to a third of the terminal. Placeholders rotate through examples (`/workflow ultra …`, `/goal set …`, `@ to reference a file`). After each turn a fast model suggests your next prompt as dimmed text in the empty input; `tab` accepts it, and typing, submitting or starting a turn dismisses it. Turn it off with Prompt suggestions in Settings › Agent.
+**Prompt.** A bare line between two rules, led by a `◆` caret. It grows up to a third of the terminal. After each turn a fast model suggests your next prompt as dimmed text in the empty input; `tab` accepts it, and typing, submitting or starting a turn dismisses it. Turn it off with Prompt suggestions in Settings › Agent.
 
 | Prefix | What it does |
 |---|---|
@@ -908,10 +897,10 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `ctrl+tab` / `ctrl+shift+tab` | Next / previous session tab |
 | `!` in an empty prompt | Shell mode |
 | `@file`, `@file#10-20`, `@agent`, `@skill` | Attach a file (or lines), hand off to a subagent, load a skill |
-| `/workflow ultra <task>` | Run Ultra; `/workflow pause·resume·retry·cancel·status` |
+| `ctrl+p` → Workflow | Start a run, or pause, resume, retry, cancel or show the current one; `ctrl+x p` shows the workflow page |
 | `/goal <condition>` | Set a goal; `ctrl+x shift+g` deletes it |
 | `/btw <question>` | Side question that stays out of the conversation |
-| `/tasks` | Open any subagent, workflow task or teammate |
+| `ctrl+p` → Tasks | Open any subagent, workflow task or teammate |
 | `/context` | What fills the context window |
 | `/connect` · `/models` · `/themes` | Providers, models, themes |
 | `/init` · `/review [commit\|branch\|pr]` | Guided `AGENTS.md` setup · review changes |
@@ -929,7 +918,7 @@ Taken from the real binary against a mock provider, in the default `darkened` th
 | ![Home](docs/screenshots/home-dark.png) | ![Session](docs/screenshots/session-dark.png) |
 | Home: only the prompt and the status line, with `◆ auto` on the right | A session: tabs, one-line tool cells and the full status line |
 | ![Ultra result](docs/screenshots/workflow-inline.png) | ![Workflow graph](docs/screenshots/workflow-graph.png) |
-| A finished Ultra run: its summary and the agent tree | `/workflow status`: the pipeline graph with timings |
+| A finished Ultra run: its summary and the agent tree | `ctrl+x p`: the pipeline graph with timings |
 | ![Slash commands](docs/screenshots/slash-popup.png) | ![Unknown command](docs/screenshots/unknown-command.png) |
 | `/` lists commands with their descriptions | An unknown command is marked and sent as text |
 | ![Settings](docs/screenshots/settings-general.png) | ![Appearance](docs/screenshots/settings-appearance.png) |
@@ -993,12 +982,12 @@ supercode run --format json -m anthropic/claude-sonnet-4-5 "add a --json flag to
 **Add a verify gate and run Ultra**
 
 1. Write `{"workflow": {"verify": ["bun test"]}}` to the project's `supercode.json`.
-2. Run `/workflow ultra <task>` in the TUI. From inside a session, the agent can start the same run with the `workflow` tool (`action: "start"`).
+2. Start `ultra` from the command palette (`ctrl+p` → Workflow) and describe the task. From inside a session, the agent can start the same run with the `workflow` tool (`action: "start"`).
 
 **Add a project workflow**
 
 1. Create `.supercode/workflows/<name>.ts` with `workflow("<name>", async (ctx) => { … })`.
-2. It appears in `/workflow` immediately. Start it with `/workflow <name> <task>`.
+2. It appears in the palette's Workflow list immediately; pick it and describe the task.
 
 **Add an MCP server**
 
@@ -1097,7 +1086,7 @@ Yes. The installed binary uses channel `stable`; `bun run dev` uses `local`. The
 supercode doesn't read `opencode.json` or `~/.config/opencode`. Copy it to `~/.config/supercode/supercode.json`. Skills and commands under `.opencode/` do load.
 
 **A workflow stopped after a restart.**
-Runs that were running when the server stopped are marked paused. `/workflow resume` continues from the journal.
+Runs that were running when the server stopped are marked paused. `p` on the workflow page resumes from the journal.
 
 **Ultra's verify step keeps failing.**
 It stops after 3 repairs. Check `workflow.verify` (Settings › Workflows) and run the commands yourself. Without verify commands, Ultra uses the planner's suggestions.

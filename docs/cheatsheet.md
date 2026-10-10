@@ -152,7 +152,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 
 ### Composer panel (shells and terminals)
 
-The panel under the prompt lists shell jobs and terminals. Running child agents (including teammates and workflow children) appear in a compact row directly above the prompt; `/tasks` retains the task history.
+The panel under the prompt lists shell jobs and terminals. Running child agents (including teammates and workflow children) appear in a compact row directly above the prompt; the Tasks entry in the command palette (`ctrl+p`) keeps the task history.
 
 | Key | Action | Keybind id |
 |---|---|---|
@@ -262,7 +262,7 @@ Open it with `/settings` or `ctrl+x ,`. The footer shows the keys for the curren
 
 ## Workflows view
 
-Open the pipeline graph with `/workflow status` or `ctrl+x p` while a run exists.
+Open the pipeline graph with `ctrl+x p` while a run exists.
 
 | Key | Action |
 |---|---|
