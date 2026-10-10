@@ -49,19 +49,25 @@ const RUN_TONE: Record<WorkflowRun["status"], RowState> = {
   cancelled: "cancelled",
 }
 
-const ACTIVE = new Set<RowState>(["running", "waiting", "ready", "blocked", "failed", "timed_out"])
+/** Initial-cursor candidates: the first row in one of these states is focused for the user. */
+const FOCUS = new Set<RowState>(["running", "waiting", "ready", "blocked", "failed", "timed_out"])
 
 export function workflowPanelPreference(context: Context) {
   return context.storage.store("panel", { initial: { enabled: false } })
 }
 
+/** Persist the panel preference; the store key and its error text live once. */
+function setEnabled(context: Context, enabled: boolean) {
+  const [, update] = workflowPanelPreference(context)
+  return update((draft) => {
+    draft.enabled = enabled
+  }).catch((error) => console.error("Failed to persist the workflow panel preference", error))
+}
+
 /** Close the panel and persist "don't reopen" so entering sessions stays opt-in. */
 export function closeWorkflowPanel(context: Context) {
   context.ui.panel.close()
-  const [, update] = workflowPanelPreference(context)
-  void update((draft) => {
-    draft.enabled = false
-  }).catch((error) => console.error("Failed to persist the workflow panel preference", error))
+  void setEnabled(context, false)
   context.keymap.dispatch("pane.focus.left")
 }
 
@@ -76,17 +82,13 @@ export function WorkflowPanelControl(props: {
   onSync: (sessionID: string) => Promise<void>
 }) {
   const context = props.context
-  const [preference, updatePreference] = workflowPanelPreference(context)
+  const [preference] = workflowPanelPreference(context)
   const route = createMemo(() => context.ui.router.current())
   const sessionID = createMemo(() => {
     const current = route()
     if (current.type !== "session") return undefined
     return context.data.session.root(current.sessionID)
   })
-  const persist = (enabled: boolean) =>
-    updatePreference((draft) => {
-      draft.enabled = enabled
-    }).catch((error) => console.error("Failed to persist the workflow panel preference", error))
 
   // Auto-open when entering a session, once its runs are known and only with the
   // preference on. Once decided — opened, skipped or explicitly closed — the entry
@@ -99,7 +101,8 @@ export function WorkflowPanelControl(props: {
     const runs = orchestration.runs[id]
     if (runs === undefined) return
     setArmed(undefined)
-    if (context.ui.panel.current()) return
+    const current = context.ui.panel.current()
+    if (current?.name === PANEL && current.sessionID === id) return
     if (currentRun(id)) context.ui.panel.open(PANEL)
   })
 
@@ -117,7 +120,8 @@ export function WorkflowPanelControl(props: {
         async run() {
           const id = sessionID()
           if (!id) return
-          if (context.ui.panel.current()?.name === PANEL) {
+          const current = context.ui.panel.current()
+          if (current?.name === PANEL && current.sessionID === id) {
             closeWorkflowPanel(context)
             return
           }
@@ -126,7 +130,7 @@ export function WorkflowPanelControl(props: {
             context.ui.toast.show({ message: "The workflow panel opens beside a session", variant: "info" })
             return
           }
-          void persist(true)
+          void setEnabled(context, true)
         },
       },
     ],
@@ -164,9 +168,10 @@ export function WorkflowPanel(props: {
   const rows = createMemo(() => (run() ? panelRows(steps(), tasks(), collapsed()) : []))
   // Counts describe the whole run, so collapsing a group never changes them.
   const allRows = createMemo(() => (run() ? panelRows(steps(), tasks(), new Set()) : []))
+  const counts = createMemo(() => panelCounts(allRows()))
   const [selected, setSelected] = createSignal<string>()
   const fallback = createMemo(() => {
-    const index = rows().findIndex((row) => ACTIVE.has(row.state))
+    const index = rows().findIndex((row) => FOCUS.has(row.state))
     return index < 0 ? 0 : index
   })
   const at = createMemo(() => {
@@ -197,16 +202,20 @@ export function WorkflowPanel(props: {
       return next
     })
   }
-  const tone = (state: RowState) =>
-    state === "running"
-      ? theme().text.activity
-      : state === "failed" || state === "timed_out"
-        ? theme().text.feedback.error.base
-        : state === "blocked" || state === "waiting"
-          ? theme().text.feedback.warning.base
-          : state === "completed"
-            ? theme().text.base
-            : theme().text.muted
+  /** The newest runtime write this panel can see for its run; recomputed only when state changes. */
+  const updated = createMemo(() => {
+    const item = run()
+    return item ? latestWrite(item, steps(), tasks()) : undefined
+  })
+
+  const tone = (state: RowState) => {
+    const text = theme().text
+    if (state === "running") return text.activity
+    if (state === "failed" || state === "timed_out") return text.feedback.error.base
+    if (state === "blocked" || state === "waiting") return text.feedback.warning.base
+    if (state === "completed") return text.base
+    return text.muted
+  }
 
   context.keymap.layer(() => ({
     priority: 20,
@@ -233,16 +242,15 @@ export function WorkflowPanel(props: {
     ],
   }))
 
-  const header = () => {
-    const counts = panelCounts(allRows())
-    return [
-      counts.total > 0 ? `${counts.done}/${counts.total} done` : "",
-      counts.running > 0 ? `${counts.running} running` : "",
-      counts.waiting > 0 ? `${counts.waiting} waiting` : "",
-      counts.blocked > 0 ? `${counts.blocked} blocked` : "",
-      counts.failed > 0 ? `${counts.failed} failed` : "",
-    ].filter(Boolean)
-  }
+  const header = createMemo(() =>
+    [
+      counts().total > 0 ? `${counts().done}/${counts().total} done` : "",
+      counts().running > 0 ? `${counts().running} running` : "",
+      counts().waiting > 0 ? `${counts().waiting} waiting` : "",
+      counts().blocked > 0 ? `${counts().blocked} blocked` : "",
+      counts().failed > 0 ? `${counts().failed} failed` : "",
+    ].filter(Boolean),
+  )
   const hints = () =>
     [
       "↑↓ move",
@@ -284,7 +292,7 @@ export function WorkflowPanel(props: {
                 <span style={{ fg: tone(RUN_TONE[item().status]) }}> {item().status}</span>
               </text>
               <text wrapMode="none" truncate fg={theme().text.muted}>
-                {freshnessLabel(context.connection.status(), latestWrite(item(), steps(), tasks()), now())}
+                {freshnessLabel(context.connection.status(), updated(), now())}
                 {header().length > 0 ? SEP : ""}
                 {header().join(SEP)}
               </text>

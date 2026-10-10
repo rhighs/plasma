@@ -29,8 +29,6 @@ export type PanelRow = {
   readonly kind: WorkflowStep["kind"]
   readonly title: string
   readonly state: RowState
-  /** The step this row projects; groups (phases, wrappers) also have one. */
-  readonly step: WorkflowStep
   readonly task?: TaskInfo
   /** Row has children that can be collapsed. */
   readonly group: boolean
@@ -110,7 +108,12 @@ export function panelRows(
   collapsed: ReadonlySet<string>,
 ): PanelRow[] {
   const byTaskID = new Map(tasks.map((task) => [task.id, task]))
-  const byStepID = new Map(tasks.flatMap((task) => (task.workflow ? ([[task.workflow.stepID, task]] as const) : [])))
+  // Step ids repeat across runs of the same workflow and tasks outlive their run in the root session,
+  // so the step→task fallback is scoped to the displayed run; a prior run's task must never attach.
+  const runID = steps[0]?.runID
+  const byStepID = new Map(
+    tasks.flatMap((task) => (task.workflow && task.workflow.runID === runID ? ([[task.workflow.stepID, task]] as const) : [])),
+  )
   type Node = { step: WorkflowStep; task?: TaskInfo; children: Node[] }
   const nodes = new Map<string, Node>()
   const roots: Node[] = []
@@ -162,7 +165,6 @@ function toRow(
     kind: step.kind,
     title: step.title,
     state,
-    step,
     ...(task ? { task } : {}),
     group: groupTotal > 0,
     ...(groupTotal > 0 ? { groupTotal, groupDone } : {}),

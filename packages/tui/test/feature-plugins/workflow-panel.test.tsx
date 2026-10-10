@@ -535,6 +535,53 @@ test("closing persists the preference off and returns focus to the session", asy
   expect((stores.get("panel")?.[0] as { enabled: boolean }).enabled).toBe(false)
 })
 
+test("a panel belonging to another session is replaced, not closed, by the toggle", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx, runCommand, opened, closed, stores, setPanel } = context()
+  setPanel({ name: "workflow", sessionID: "ses_other" })
+  const app = await testRender(() => (
+    <box>
+      <WorkflowPanelControl context={ctx} onSync={async () => {}} />
+    </box>
+  ))
+  try {
+    await app.renderOnce()
+    await runCommand("workflow.panel")
+    expect(closed).toEqual([])
+    expect(opened).toEqual(["workflow"])
+    expect((stores.get("panel")?.[0] as { enabled: boolean }).enabled).toBe(true)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("auto-open is not skipped by a panel opened for another session", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx, opened, setPanel } = context()
+  const preference = ctx.storage.store("panel", { initial: { enabled: true } }) as unknown as readonly [
+    { enabled: boolean },
+    (mutation: (draft: { enabled: boolean }) => void) => Promise<void>,
+  ]
+  await preference[1]((draft) => {
+    draft.enabled = true
+  })
+  setPanel({ name: "workflow", sessionID: "ses_other" })
+  const app = await testRender(() => (
+    <box>
+      <WorkflowPanelControl context={ctx} onSync={async () => {}} />
+    </box>
+  ))
+  try {
+    await app.renderOnce()
+    await app.renderOnce()
+    expect(opened).toEqual(["workflow"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("the session.panel slot renders the panel only for the workflow content name", async () => {
   Date.now = () => NOW
   seed()

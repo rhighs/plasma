@@ -124,6 +124,21 @@ test("tasks attach through their workflow step ref when the step row has no task
   expect(row?.sessionID).toBe("ses_impl")
 })
 
+test("a step with no task id never borrows a task from an earlier run of the same workflow", () => {
+  const [row] = panelRows(
+    [step("impl", "task", "running")],
+    [
+      task("tsk_previous", "completed", {
+        sessionID: "ses_previous",
+        workflow: { runID: "wfr_previous", stepID: "impl" },
+      }),
+    ],
+    new Set(),
+  )
+  expect(row?.task).toBeUndefined()
+  expect(row?.sessionID).toBeUndefined()
+})
+
 test("collapsing a group hides its rows without dropping the group", () => {
   const steps = [
     step("phase#1", "phase", "completed", { title: "Plan" }),
