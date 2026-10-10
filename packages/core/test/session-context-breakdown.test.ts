@@ -98,7 +98,9 @@ const it = testEffect(
         }),
       ),
       ReferenceInstructions.node.replace(
-        Layer.mock(ReferenceInstructions.Service, { load: () => Effect.succeed(Instructions.empty) }),
+        Layer.mock(ReferenceInstructions.Service, {
+          load: () => Effect.succeed(source("core/reference-guidance", () => "Reference guidance. ".repeat(10))),
+        }),
       ),
       McpInstructions.node.replace(
         Layer.mock(McpInstructions.Service, { load: () => Effect.succeed(Instructions.empty) }),

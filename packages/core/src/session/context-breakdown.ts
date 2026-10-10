@@ -115,6 +115,7 @@ const sourceCategory = (key: string): Category => {
     key === "core/channels" ||
     key === "core/workflow-authoring" ||
     key === "core/ultracode" ||
+    key === "core/reference-guidance" ||
     key.startsWith("api/")
   )
     return "instructions"
