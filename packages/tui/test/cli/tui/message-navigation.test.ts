@@ -152,6 +152,45 @@ test("stops at the first and last message", () => {
   ).toBeNull()
 })
 
+test("skips a reasoning-only reply instead of dead-ending", () => {
+  // A hidden thought has no row and no anchor, so navigation steps to the
+  // nearest visible message on either side of it.
+  const reasoner: SessionMessageAssistant = {
+    type: "assistant",
+    id: "assistant-reasoning",
+    agent: "build",
+    model: { providerID: "test", id: "test" },
+    content: [{ type: "reasoning", text: "A hidden thought" }],
+    time: { created: 1, completed: 2 },
+  }
+  const thread: SessionMessageInfo[] = [
+    { type: "user", id: "user-1", text: "First", time: { created: 0 } },
+    reasoner,
+    { type: "user", id: "user-2", text: "Second", time: { created: 2 } },
+  ]
+  const positions = [
+    { id: "user-1", y: 0 },
+    { id: "user-2", y: 10 },
+  ]
+  expect(
+    findMessageBoundary({ direction: "next", children: positions, messages: thread, scrollTop: 0, viewportY: 0 }),
+  ).toEqual({
+    id: "user-2",
+    y: 10,
+    top: 10,
+  })
+  expect(
+    findMessageBoundary({
+      direction: "prev",
+      children: positions,
+      messages: thread,
+      scrollTop: 10,
+      viewportY: 0,
+      currentID: "user-2",
+    }),
+  ).toEqual({ id: "user-1", y: 10, top: 10 })
+})
+
 function assistant(id: string, text: string): SessionMessageAssistant {
   return {
     type: "assistant",

@@ -100,6 +100,36 @@ test("search finds replies and tool output outside the loaded window, jumps to t
   )
 }, 30_000)
 
+test("a match inside a hidden thought opens its group and shows the body", async () => {
+  await using app = await open(
+    longSessionMessages(30, (index) =>
+      index === 29
+        ? [
+            {
+              type: "reasoning",
+              text: "**Reasoning title**\n\nThe reasoning needle sits here.",
+              time: { created: 291, completed: 292 },
+            },
+          ]
+        : [],
+    ),
+  )
+  const { setup } = app
+  await setup.waitForFrame((frame) => frame.includes("Reply 30"), { maxPasses: 100 })
+
+  // The finished thought keeps no strip row and no body in the transcript.
+  expect(setup.captureCharFrame()).not.toContain("Thought")
+  expect(setup.captureCharFrame()).not.toContain("Reasoning title")
+  expect(setup.captureCharFrame()).not.toContain("reasoning needle")
+
+  await app.search("reasoning needle", "1 match")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) => !frame.includes("search session") && frame.includes("The reasoning needle sits here."),
+    { maxPasses: 100 },
+  )
+}, 30_000)
+
 test("stepping away from a match keeps the matched tool row expanded", async () => {
   await using app = await open(
     longSessionMessages(30, (index) =>

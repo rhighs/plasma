@@ -113,7 +113,7 @@ export function DialogSearch(props: {
   return (
     <DialogSelect
       title="Search session"
-      placeholder="Search prompts, replies and tool output"
+      placeholder="Search prompts, replies, reasoning and tool output"
       skipFilter
       preserveSelection
       options={options()}

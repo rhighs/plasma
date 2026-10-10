@@ -138,7 +138,9 @@ test("retains nested expansion state and registers exact headers and parts", asy
       }),
     )
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("Thought")
+    // Hide mode keeps no row for a finished thought; opening the group, as a
+    // search jump does, still renders the reasoning body.
+    expect(app.captureCharFrame()).not.toContain("Thought")
     expect(app.captureCharFrame()).not.toContain("Reset thought body")
     const thinkingID = groupID(row, 0)
     if (!thinkingID) throw new Error("Missing thinking group ID")

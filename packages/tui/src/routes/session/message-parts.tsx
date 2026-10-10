@@ -8,7 +8,7 @@ import type {
 } from "@supercode/client"
 import { Spinner } from "../../component/spinner"
 import { createSyntaxStyleMemo, useTheme, useThemes } from "../../context/theme"
-import { reasoningSummary } from "../../context/thinking"
+import { reasoningContent, reasoningSummary } from "../../context/thinking"
 import { usePlugin } from "../../plugin/context"
 import { Locale } from "../../util/locale"
 import { use } from "./render-context"
@@ -94,11 +94,6 @@ export function ReasoningPart(props: {
       </box>
     </Show>
   )
-}
-
-export function reasoningContent(part: SessionMessageAssistantReasoning) {
-  // OpenRouter encrypts some reasoning blocks; drop the placeholder.
-  return part.text.replace("[REDACTED]", "").trim()
 }
 
 function ReasoningHeader(props: {

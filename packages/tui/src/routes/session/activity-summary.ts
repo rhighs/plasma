@@ -5,9 +5,9 @@ import type {
   SessionMessageInfo,
 } from "@supercode/client"
 import { canonicalToolName, executeCalls } from "../../util/tool-display"
+import { reasoningContent } from "../../context/thinking"
 import { visitEntries } from "./anchor-view"
 import { instructionPaths, type PartRef, type SessionEntry, type SessionNode } from "./grouping/session"
-import { reasoningContent } from "./message-parts"
 import { resolvePart } from "./rows"
 
 type Item = {

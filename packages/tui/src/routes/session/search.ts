@@ -1,10 +1,11 @@
 import type { SessionMessageAssistantTool, SessionMessageInfo } from "@supercode/client"
+import { reasoningContent } from "../../context/thinking"
 
-export type SearchSource = "prompt" | "reply" | "tool" | "shell"
+export type SearchSource = "prompt" | "reply" | "reasoning" | "tool" | "shell"
 
 export type SearchEntry = {
   readonly messageID: string
-  /** Transcript part identity, matching the row projection: "message", `text:<ordinal>` or a tool call ID. */
+  /** Transcript part identity, matching the row projection: "message", `text:<ordinal>`, `reasoning:<ordinal>` or a tool call ID. */
   readonly partID: string
   readonly source: SearchSource
   readonly label: string
@@ -88,10 +89,22 @@ export function searchEntries(message: SessionMessageInfo): SearchEntry[] {
       OUTPUT_LIMIT,
     )
   if (message.type !== "assistant") return []
-  const ordinals = { text: 0 }
+  // Reasoning stays part of the index even though hidden transcripts show no
+  // thought row: a hit opens the group it belongs to and reveals the match.
+  const ordinals = { text: 0, reasoning: 0 }
   return message.content.flatMap((part, order) => {
     if (part.type === "text")
       return entry(message, `text:${ordinals.text++}`, "reply", "Assistant", order, part.text, TEXT_LIMIT)
+    if (part.type === "reasoning")
+      return entry(
+        message,
+        `reasoning:${ordinals.reasoning++}`,
+        "reasoning",
+        "Reasoning",
+        order,
+        reasoningContent(part),
+        TEXT_LIMIT,
+      )
     if (part.type === "tool") return entry(message, part.id, "tool", part.name, order, toolText(part), OUTPUT_LIMIT)
     return []
   })

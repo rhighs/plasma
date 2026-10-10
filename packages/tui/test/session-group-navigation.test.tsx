@@ -108,9 +108,10 @@ test.each([
     )
     try {
       await setup.waitForFrame((frame) => frame.includes("Final marker"))
+      // Hide mode keeps a finished thought row-less and body-less.
       expect(setup.captureCharFrame()).not.toContain("Second thought body")
       setup.mockInput.pressKey("u", { ctrl: true, shift: true })
-      await setup.waitForFrame((frame) => frame.includes("Thought:"))
+      await setup.waitForFrame((frame) => frame.includes("Second response"))
       await setup.waitForVisualIdle({ quietFrames: 3 })
       const find = (node: Renderable): ScrollBoxRenderable | undefined =>
         node instanceof ScrollBoxRenderable && node.getRenderable("msg_b")
@@ -118,18 +119,18 @@ test.each([
           : node.getChildren().map(find).find(Boolean)
       const initial = find(setup.renderer.root)
       if (!initial) throw new Error("Missing transcript scrollbox")
-      const summaryLine = setup
+      const responseLine = setup
         .captureCharFrame()
         .split("\n")
-        .findIndex((line) => line.includes("Thought:"))
-      initial.scrollTo(initial.scrollTop + summaryLine - initial.viewport.y)
+        .findIndex((line) => line.includes("Second response"))
+      initial.scrollTo(initial.scrollTop + responseLine - initial.viewport.y)
       await setup.waitForVisualIdle({ quietFrames: 3 })
-      const summaryOffset =
+      const responseOffset =
         setup
           .captureCharFrame()
           .split("\n")
-          .findIndex((line) => line.includes("Thought:")) - initial.viewport.y
-      if (lines > 0) expect(summaryOffset).toBe(0)
+          .findIndex((line) => line.includes("Second response")) - initial.viewport.y
+      if (lines > 0) expect(responseOffset).toBe(0)
       setup.mockInput.pressKey("2", { ctrl: true })
       await setup.waitForFrame((frame) => frame.includes("Other session content"))
       setup.mockInput.pressKey("1", { ctrl: true })
@@ -137,19 +138,22 @@ test.each([
         const viewport = find(setup.renderer.root)
         return (
           !!viewport &&
-          frame.split("\n").findIndex((line) => line.includes("Thought:")) - viewport.viewport.y === summaryOffset
+          frame.split("\n").findIndex((line) => line.includes("Second response")) - viewport.viewport.y ===
+            responseOffset
         )
       })
       await setup.waitForVisualIdle({ quietFrames: 3 })
       expect(setup.captureCharFrame()).not.toContain("Second thought body")
       const summary = find(setup.renderer.root)
-      if (!summary) throw new Error("Missing restored summary viewport")
+      if (!summary) throw new Error("Missing restored viewport")
       expect(
         setup
           .captureCharFrame()
           .split("\n")
-          .findIndex((line) => line.includes("Thought:")) - summary.viewport.y,
-      ).toBe(summaryOffset)
+          .findIndex((line) => line.includes("Second response")) - summary.viewport.y,
+      ).toBe(responseOffset)
+
+      // Message navigation lands on the reply text; the hidden thought stays hidden.
       setup.mockInput.pressKey("u", { ctrl: true, shift: true })
       await setup.waitForVisualIdle({ quietFrames: 3 })
       setup.mockInput.pressKey("n", { ctrl: true, shift: true })
@@ -158,60 +162,62 @@ test.each([
       await setup.waitForFrame((frame) => frame.includes("Second response"))
       await setup.waitForVisualIdle({ quietFrames: 3 })
       expect(setup.captureCharFrame()).not.toContain("Second thought body")
-      setup.mockInput.pressKey("u", { ctrl: true, shift: true })
-      await setup.waitForFrame((frame) => frame.includes("Thought:"))
-      await setup.waitForVisualIdle({ quietFrames: 3 })
-      const header = setup
-        .captureCharFrame()
-        .split("\n")
-        .findIndex((line) => line.includes("Thought:"))
-      await setup.mockMouse.click(8, header)
-      await setup.waitForFrame((frame) => frame.includes("First thought body"))
-      setup.mockInput.pressKey("u", { ctrl: true, shift: true })
-      await setup.waitForVisualIdle({ quietFrames: 3 })
-      setup.mockInput.pressKey("n", { ctrl: true, shift: true })
-      await setup.waitForVisualIdle({ quietFrames: 3 })
-      setup.mockInput.pressKey("n", { ctrl: true, shift: true })
-      await setup.waitForFrame((frame) => frame.includes("Second thought body"))
-      await setup.waitForVisualIdle({ quietFrames: 3 })
       const scroll = find(setup.renderer.root)
       if (!scroll) throw new Error("Missing transcript scrollbox")
-      const titleLine = setup
+      const targetLine = setup
         .captureCharFrame()
         .split("\n")
-        .findIndex((line) => line.includes("Second title"))
-      expect(titleLine - scroll.viewport.y).toBe(1)
+        .findIndex((line) => line.includes("Second response"))
+      const targetOffset = targetLine - scroll.viewport.y
+      // Short trailing content cannot align the message at the top; tabs must still restore its offset.
+      if (lines > 0) expect(targetOffset).toBe(1)
       expect(scroll.scrollTop).toBeGreaterThan(0)
       setup.mockInput.pressKey("2", { ctrl: true })
       await setup.waitForFrame((frame) => frame.includes("Other session content"))
       setup.mockInput.pressKey("1", { ctrl: true })
+      // Content shorter than the viewport cannot scroll past the top, so its restore
+      // may sit a line lower; the scrolled cases must restore exactly.
+      const tolerance = lines === 0 ? 1 : 0
       await setup.waitForFrame((frame) => {
         const viewport = find(setup.renderer.root)
         return (
-          !!viewport && frame.split("\n").findIndex((line) => line.includes("Second title")) - viewport.viewport.y === 1
+          !!viewport &&
+          Math.abs(
+            frame.split("\n").findIndex((line) => line.includes("Second response")) - viewport.viewport.y - targetOffset,
+          ) <= tolerance
         )
       })
       await setup.waitForVisualIdle({ quietFrames: 3 })
       const restored = find(setup.renderer.root)
       if (!restored) throw new Error("Missing restored transcript")
-      const restoredTitle = setup
-        .captureCharFrame()
-        .split("\n")
-        .findIndex((line) => line.includes("Second title"))
-      expect(restoredTitle - restored.viewport.y).toBe(1)
+      const restoredOffset =
+        setup
+          .captureCharFrame()
+          .split("\n")
+          .findIndex((line) => line.includes("Second response")) - restored.viewport.y
+      expect(Math.abs(restoredOffset - targetOffset)).toBeLessThanOrEqual(tolerance)
       if (lines === 0) return
 
-      // Save inside A's second part, not relative to A's earlier text part.
-      setup.mockInput.pressKey("u", { ctrl: true, shift: true })
-      await setup.waitForFrame((frame) => frame.includes("First title"))
+      // A search opens the thought group; a save inside the revealed body restores in place,
+      // not relative to the message's earlier text part.
+      setup.mockInput.pressKey("x", { ctrl: true })
+      setup.mockInput.pressKey("f")
+      await setup.waitForFrame((frame) => frame.includes("search session"), { maxPasses: 100 })
+      setup.mockInput.typeText("First thought body")
+      await setup.waitForFrame((frame) => frame.includes("1 match"), { maxPasses: 100 })
+      setup.mockInput.pressEnter()
+      await setup.waitForFrame(
+        (frame) => !frame.includes("search session") && frame.includes("First thought body"),
+        { maxPasses: 100 },
+      )
       await setup.waitForVisualIdle({ quietFrames: 3 })
       const reading = find(setup.renderer.root)
       if (!reading) throw new Error("Missing reading viewport")
-      const firstTitle = setup
+      const bodyLine = setup
         .captureCharFrame()
         .split("\n")
-        .findIndex((line) => line.includes("First title"))
-      reading.scrollTo(reading.scrollTop + firstTitle - reading.viewport.y + 2)
+        .findIndex((line) => line.includes("First thought body"))
+      reading.scrollTo(reading.scrollTop + bodyLine - reading.viewport.y)
       await setup.waitForVisualIdle({ quietFrames: 3 })
       const bodyOffset =
         setup

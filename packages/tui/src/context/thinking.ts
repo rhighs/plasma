@@ -1,6 +1,13 @@
+import type { SessionMessageAssistantReasoning } from "@supercode/client"
+
 export type ThinkingMode = "show" | "hide"
 
 const MODES: readonly ThinkingMode[] = ["show", "hide"] as const
+
+/** Visible reasoning text; OpenRouter encrypts some blocks and leaves a placeholder. */
+export function reasoningContent(part: SessionMessageAssistantReasoning) {
+  return part.text.replace("[REDACTED]", "").trim()
+}
 
 // OpenAI's Responses API surfaces reasoning summaries that start with a bolded
 // title block: "**Inspecting PR workflow**\n\n<body>". Treat that first block,

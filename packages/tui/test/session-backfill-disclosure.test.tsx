@@ -7,8 +7,8 @@ import { createEventStream, createFetch, directory, json } from "./fixture/tui-c
 import { tmpdir } from "./fixture/fixture"
 
 // Regression: a thought group mounted by tail-first backfill (older rows revealed
-// after scrolling to the top) must still toggle when its disclosure is clicked.
-test("clicking a backfilled thought group toggles it", async () => {
+// after scrolling to the top) keeps no row and no body until a search opens it.
+test("a search opens a backfilled thought group and shows its body", async () => {
   await using state = await tmpdir()
   const setup = await createTestRenderer({ width: 112, height: 34, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
@@ -39,7 +39,7 @@ test("clicking a backfilled thought group toggles it", async () => {
       content: [
         {
           type: "reasoning" as const,
-          text: `**Turn ${i}**\n\nA fixed thought.`,
+          text: i === 0 ? `**Turn 0**\n\nBackfilled reasoning marker.` : `**Turn ${i}**\n\nA fixed thought.`,
           time: { created: i * 10 + 1, completed: i * 10 + 2 },
         },
         { type: "text" as const, text: `Turn ${String(i).padStart(2, "0")} answer` },
@@ -71,12 +71,21 @@ test("clicking a backfilled thought group toggles it", async () => {
     setup.mockInput.pressKey("g", { ctrl: true })
     await setup.waitForFrame((frame) => frame.includes("Turn 00 prompt"))
     await setup.waitForVisualIdle({ quietFrames: 3 })
-    const lines = setup.captureCharFrame().split("\n")
-    const row = lines.findIndex((line) => line.includes("+ Thought: Turn 0"))
-    expect(row).toBeGreaterThan(0)
-    await setup.mockMouse.click(6, row)
-    await setup.waitForVisualIdle({ quietFrames: 3 })
-    expect(setup.captureCharFrame()).toContain("A fixed thought.")
+    // Backfilled thoughts render neither a strip row nor a body by default.
+    expect(setup.captureCharFrame()).not.toContain("Thought")
+    expect(setup.captureCharFrame()).not.toContain("Backfilled reasoning marker.")
+
+    setup.mockInput.pressKey("x", { ctrl: true })
+    setup.mockInput.pressKey("f")
+    await setup.waitForFrame((frame) => frame.includes("search session"), { maxPasses: 100 })
+    setup.mockInput.typeText("reasoning marker")
+    await setup.waitForFrame((frame) => frame.includes("1 match") && !frame.includes("indexing older messages"), {
+      maxPasses: 100,
+    })
+    setup.mockInput.pressEnter()
+    await setup.waitForFrame((frame) => !frame.includes("search session") && frame.includes("Backfilled reasoning marker."), {
+      maxPasses: 100,
+    })
   } finally {
     setup.renderer.destroy()
     await task

@@ -16,7 +16,7 @@ const assistant = (
   content,
 })
 
-test("indexes prompts, reply text and tool output with the transcript's part identities", () => {
+test("indexes prompts, replies, reasoning and tool output with the transcript's part identities", () => {
   const entries = [
     { id: "msg_1", type: "user", text: "Fix the Retry logic", time: { created: 1 } } satisfies SessionMessageInfo,
     assistant("msg_2", 2, [
@@ -39,13 +39,28 @@ test("indexes prompts, reply text and tool output with the transcript's part ide
 
   expect(entries.map((entry) => [entry.messageID, entry.partID, entry.source, entry.label])).toEqual([
     ["msg_1", "message", "prompt", "You"],
+    ["msg_2", "reasoning:0", "reasoning", "Reasoning"],
     ["msg_2", "text:1", "reply", "Assistant"],
     ["msg_2", "call_grep", "tool", "grep"],
   ])
-  const tool = entries[2]
+  // A hidden thought stays searchable: the hit carries the group's part identity.
+  expect(entries[1].text).toBe("thinking about retry")
+  const tool = entries[3]
   expect(tool.text.startsWith("backoff\nsrc/retry.ts: backoff")).toBe(true)
   expect(tool.text.length).toBe(2_000)
   expect(tool.text).not.toContain("tail-marker")
+})
+
+test("skips encrypted reasoning placeholders that render nothing", () => {
+  // The ordinal still advances, so the next visible thought keeps the transcript's part identity.
+  expect(
+    searchEntries(
+      assistant("msg_1", 1, [
+        { type: "reasoning", text: "[REDACTED]" },
+        { type: "reasoning", text: "Visible thought" },
+      ]),
+    ),
+  ).toMatchObject([{ partID: "reasoning:1", text: "Visible thought" }])
 })
 
 test("lists case-insensitive matches newest first and narrows a refined query", () => {
