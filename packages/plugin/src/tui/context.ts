@@ -181,6 +181,9 @@ type PromptFooterInput = {
 
 export type PanelPresentation = "panel" | "fullscreen"
 
+/** Liveness of the TUI's event stream to its local server. */
+export type ConnectionStatus = "connecting" | "connected" | "reconnecting"
+
 /** Client-local state of the selected session panel. The host owns its layout and input scope. */
 export interface PanelInput {
   /** Selected content name, set by ui.panel.open. Contributions decide whether to render it. */
@@ -538,6 +541,14 @@ export interface Context {
   readonly renderer: CliRenderer
   readonly client: SupercodeClient
   readonly data: Data
+  /**
+   * The TUI's event-stream connection to its server. A non-connected status
+   * means displayed data may be stale; it is not evidence that remote work failed.
+   * Reactive when read in a Solid computation.
+   */
+  readonly connection: {
+    readonly status: () => ConnectionStatus
+  }
   readonly attention: Attention
   readonly theme: ResolvedTheme
   readonly themeMode: "dark" | "light"
