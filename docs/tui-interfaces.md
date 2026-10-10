@@ -13,14 +13,16 @@ The rule behind it: a surface earns its place, and when it does not, it goes rat
   failures keep `✗`; nothing decorates a finished call.
 - **Consecutive writes.** A run of adjacent `write` calls collapses into one `N writes` row (click to
   expand the individual rows), the shape exploration runs already used.
+- **The reasoning strip.** A finished thought renders no row: no `+ Thought · 3.4s` in the transcript.
+  The thought is still reachable. The thinking toggle opens every thought in full, and session search
+  (ctrl+x f) indexes reasoning text, so a match inside a thought opens its group and reveals the body.
+  A thought still streaming keeps its one-line spinner. Message navigation skips thought-only replies
+  and steps to the nearest message with visible text, so next/previous never dead-end.
 - **`/workflow` and `/tasks`.** The slash commands (and `/wf`, `/workflows`) are gone. Workflow runs and
   the task/agent list stay reachable from the command palette (ctrl+p) and their keybinds.
 - **The goal interface.** `/goal <condition>` sets the goal and starts work; `ctrl+x shift+g` deletes it.
   The goal dialog and the `status · accept · pause · resume · done · clear` verbs are gone. The prompt
   footer still shows the current goal, and completion stays with the agent's own goal tool.
-
-Not cut yet: the collapsed reasoning strip (`+ Thought · 3.4s`). It is in END-1043, because a collapsed
-thought is also a search and message-navigation target, so removing it needs that decision first.
 
 ## Still noisy (next candidates)
 
