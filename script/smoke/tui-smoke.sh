@@ -241,7 +241,7 @@ wait_for "smoke-ok: ratelimit please" 15
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "/goal opens a prompt, continues by default and deletes with the leader shortcut"
+step "/goal opens a prompt, continues by default and the claim keeps the goal open"
 type_prompt "/goal"
 wait_for "session goal" 15
 type_prompt "write a haiku"
@@ -251,12 +251,8 @@ wait_for "GOAL COMPLETE" 30
 sleep 2
 continued="$(screen | grep -c "Goal: continuing" || true)"
 [ "$continued" = 1 ] || { echo "FAIL: expected one goal continuation, saw $continued" >&2; screen >&2; exit 1; }
-# A goal without acceptance criteria never completes through the claim; the user keeps it and deletes it.
+# A goal without acceptance criteria never completes through the claim; the user keeps it.
 wait_for "goal: write a haiku" 5
-tmux send-keys -t "$session" C-x
-sleep 0.3
-tmux send-keys -t "$session" G
-wait_gone "goal: write a haiku" 15
 ok $((SECONDS - t))
 
 t=$SECONDS
@@ -264,6 +260,11 @@ step "goal stays beside usage at 80 columns"
 tmux resize-window -t "$session" -x 80 -y 36
 wait_for "ctx [0-9]*%.* goal: write a" 15
 tmux resize-window -t "$session" -x 120 -y 36
+# The leader shortcut deletes the goal; the footer drops it.
+tmux send-keys -t "$session" C-x
+sleep 0.3
+tmux send-keys -t "$session" G
+wait_gone "goal: write a haiku" 15
 ok $((SECONDS - t))
 
 t=$SECONDS

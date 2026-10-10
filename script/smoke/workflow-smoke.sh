@@ -331,7 +331,7 @@ api GET "/api/workflow/$run" | js 'j.steps.find((s) => s.id === "boom").attempt'
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "Esc during a workflow pauses it"
+step "p on the workflow page pauses a run"
 start_workflow "probe hang"
 wait_run "running" 30
 for _ in $(seq 1 40); do
@@ -339,8 +339,13 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 sleep 1
-tmux send-keys -t "$session" Escape
+tmux send-keys -t "$session" C-x
+sleep 0.3
+tmux send-keys -t "$session" p
+wait_for "p pause" 20
+tmux send-keys -t "$session" p
 wait_run "paused" 20
+tmux send-keys -t "$session" Escape
 api GET "/api/workflow/$(run_field id)" | js 'j.steps.find((s) => s.id === "hang").state' | grep -qx interrupted || fail "hang step not interrupted"
 ok $((SECONDS - t))
 
@@ -363,7 +368,7 @@ api GET "/api/workflow/$paused_run" | js 'j.steps.find((s) => s.id === "hang").a
 ok $((SECONDS - t))
 
 t=$SECONDS
-step "Esc inside a child task pauses the run"
+step "Ctrl+C inside a child task pauses the run"
 start_workflow "probe hang"
 wait_run "running" 30
 child=""
@@ -384,7 +389,8 @@ tmux send-keys -t "$session" -l "Hanging"
 sleep 0.5
 tmux send-keys -t "$session" Enter
 sleep 2
-tmux send-keys -t "$session" Escape
+wait_for "ctrl+c interrupt" 20
+tmux send-keys -t "$session" C-c
 wait_run "paused" 30
 run_field reason | grep -q "was interrupted" || fail "run paused for the wrong reason: $(run_field reason)"
 api GET "/api/session/$sid/task" | js 'j.data.filter((x) => x.title === "Hanging task").at(-1).status' | grep -qx cancelled ||
