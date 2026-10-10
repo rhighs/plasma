@@ -214,7 +214,7 @@ export const WorkflowGroup = HttpApiGroup.make("server.workflow")
       params: { sessionID: Session.ID },
       success: Schema.Struct({ data: Schema.Array(Workflow.Run) }),
     }).annotateMerge(
-      docs("workflow.interrupt", "Interrupt workflows", "Pause every running workflow a session owns, as Esc does."),
+      docs("workflow.interrupt", "Interrupt workflows", "Pause every running workflow a session owns."),
     ),
   )
   .add(

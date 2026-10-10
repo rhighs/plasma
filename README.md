@@ -538,7 +538,7 @@ A session is a conversation stored in the database. New session IDs start with `
 | Timeline | `/timeline` or `ctrl+x g`; `ctrl+x [` / `ctrl+x ]` jump between your prompts |
 | Export | `/export` (Markdown or JSON), `supercode session export <id>` |
 
-**Interrupting.** `ctrl+c` stops whatever is running: generation, a tool, a foreground subagent, a retry wait, a pending question. One press is enough; more presses are harmless. The session is left idle and ready. In a session that owns a running workflow, Ctrl+C pauses the workflow too.
+**Interrupting.** `ctrl+c` stops whatever is running: generation, a tool, a foreground subagent, a retry wait, a pending question. One press is enough; more presses are harmless. The session is left idle and ready. A running workflow pauses from its page (`ctrl+x p`, then `p`), or when one of its task sessions is interrupted.
 
 **Steering and queueing.** `enter` while the agent works steers it: the prompt is delivered at the next safe step boundary. `ctrl+x enter` queues it until the current work ends. `ctrl+x shift+p` shows the queue.
 
@@ -595,7 +595,7 @@ Start a run from the command palette (`ctrl+p` → Workflow): pick a workflow, t
 Without `workflow.verify`, Ultra uses the planner's proposed commands, run through your shell permission rules.
 
 **Controls.**
-- `ctrl+c` in the owning session pauses the run along with the turn. Ctrl+C inside a task's session interrupts that task, which pauses the run.
+- `p` on the workflow page pauses a run. Ctrl+C inside a task's session interrupts that task, which pauses the run.
 - `p` on the workflow page resumes a paused run: it replays finished steps from the journal and re-runs the interrupted one. After a server restart, running runs are marked paused; resume continues them.
 - `r` on the workflow page re-runs a failed run from its failed step.
 - One active or paused run per session.
@@ -897,7 +897,7 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `ctrl+tab` / `ctrl+shift+tab` | Next / previous session tab |
 | `!` in an empty prompt | Shell mode |
 | `@file`, `@file#10-20`, `@agent`, `@skill` | Attach a file (or lines), hand off to a subagent, load a skill |
-| `ctrl+p` → Workflow | Start a run, or pause, resume, retry, cancel or show the current one; `ctrl+x p` shows the workflow page |
+| `ctrl+p` → Workflow | Start a run; `ctrl+x p` opens the workflow page, where `p` pauses/resumes, `r` retries and `x` stops |
 | `/goal <condition>` | Set a goal; `ctrl+x shift+g` deletes it |
 | `/btw <question>` | Side question that stays out of the conversation |
 | `ctrl+p` → Tasks | Open any subagent, workflow task or teammate |

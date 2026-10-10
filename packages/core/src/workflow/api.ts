@@ -50,7 +50,7 @@ export interface VerifyResult {
 }
 
 export interface Context {
-  /** Text the run started with, such as `/workflow ultra fix the login bug`. */
+  /** Text the run started with, such as the task typed from the Workflow palette command. */
   readonly input: string
   readonly run: { readonly id: string; readonly sessionID: string; readonly workflow: string }
   /** The owner Session's goal, when one is active. */
