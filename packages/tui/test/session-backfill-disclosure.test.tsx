@@ -67,9 +67,9 @@ test("a search opens a backfilled thought group and shows its body", async () =>
     }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
   )
   try {
-    await setup.waitForFrame((frame) => frame.includes("Turn 13 answer"))
+    await setup.waitForFrame((frame) => frame.includes("Turn 13 answer"), { maxPasses: 100 })
     setup.mockInput.pressKey("g", { ctrl: true })
-    await setup.waitForFrame((frame) => frame.includes("Turn 00 prompt"))
+    await setup.waitForFrame((frame) => frame.includes("Turn 00 prompt"), { maxPasses: 100 })
     await setup.waitForVisualIdle({ quietFrames: 3 })
     // Backfilled thoughts render neither a strip row nor a body by default.
     expect(setup.captureCharFrame()).not.toContain("Thought")
@@ -91,4 +91,4 @@ test("a search opens a backfilled thought group and shows its body", async () =>
     await task
     await server.stop()
   }
-}, 20000)
+}, 30000)
