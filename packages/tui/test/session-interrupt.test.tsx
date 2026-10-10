@@ -125,14 +125,16 @@ test("explicit focus navigates the running child without consuming prompt letter
   await setup.mockInput.typeText("draft")
   expect(setup.renderer.currentFocusedEditor?.plainText).toBe("draft")
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => frame.includes("◆ Child work"))
+  // The roster hint line only exists while the roster has focus.
+  await setup.waitForFrame((frame) => !frame.includes("esc back"))
   expect(view.interrupts).toEqual([])
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Child session · esc parent"))
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => frame.includes("◆ Child work"))
+  // The keybind footer returns with the parent prompt.
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitForFrame((frame) => !frame.includes("draft"))
   expect(view.interrupts).toEqual([])
@@ -141,7 +143,8 @@ test("explicit focus navigates the running child without consuming prompt letter
 test("opening a dialog blurs the focused agents row before returning to the prompt", async () => {
   await using view = await renderSession(parent.id, [child.id])
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("◆ Child work"))
+  // The roster mark pulses while the child runs, so wait on the stable row text.
+  await setup.waitForFrame((frame) => frame.includes("Child work"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
   await setup.waitForFrame((frame) => rosterLine(frame, "Child work").includes("▸"))
@@ -149,7 +152,7 @@ test("opening a dialog blurs the focused agents row before returning to the prom
   setup.mockInput.pressKey("l")
   await setup.waitForFrame((frame) => frame.includes("sessions") && frame.includes("ctrl+d delete"))
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => frame.includes("◆ Child work") && !frame.includes("ctrl+d delete"))
+  await setup.waitForFrame((frame) => frame.includes("Child work") && !frame.includes("ctrl+d delete"))
   setup.mockInput.pressArrow("right")
   await setup.renderOnce()
   expect(rosterLine(setup.captureCharFrame(), "Child work")).not.toContain("▸")
@@ -158,13 +161,13 @@ test("opening a dialog blurs the focused agents row before returning to the prom
 test("switching tabs blurs agents so arrows stay with the new session prompt", async () => {
   await using view = await renderSession(parent.id, [child.id, otherChild.id], undefined, 100, true)
   const setup = view.setup
-  await setup.waitForFrame((frame) => frame.includes("◆ Child work"))
+  await setup.waitForFrame((frame) => frame.includes("Child work"))
   setup.mockInput.pressKey("x", { ctrl: true })
   setup.mockInput.pressKey("o")
   await setup.waitForFrame((frame) => rosterLine(frame, "Child work").includes("▸"))
   setup.mockInput.pressKey("2", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("Other child"))
-  expect(setup.captureCharFrame()).toContain("◆ Other child")
+  expect(rosterLine(setup.captureCharFrame(), "Other child")).not.toContain("▸")
   setup.mockInput.pressArrow("right")
   await setup.renderOnce()
   expect(rosterLine(setup.captureCharFrame(), "Other child")).not.toContain("▸")
