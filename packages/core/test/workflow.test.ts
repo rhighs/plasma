@@ -316,7 +316,7 @@ export default async (ctx) => {
       expect(detail.run.reason).toContain("restarted")
       expect(detail.steps.find((step) => step.id === "slow")?.state).toBe("interrupted")
       const busy = yield* workflows.start({ sessionID: session.id, workflow: "check" }).pipe(Effect.flip)
-      expect(busy.message).toContain("/workflow resume or /workflow cancel")
+      expect(busy.message).toContain("resume or cancel it from the workflow page")
       const resumed = yield* workflows.resume(run.id)
       expect(resumed.status).toBe("running")
       yield* workflows.cancel(run.id)

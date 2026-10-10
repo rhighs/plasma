@@ -79,7 +79,7 @@ const entries = (defs: ReadonlyArray<Def>) =>
 
 const renderDefs = (defs: ReadonlyArray<Def>) =>
   [
-    "Workflows are multi-agent pipelines linked to this session. Start one with the workflow tool when a task fits it; the user starts them with /workflow <name> <task>.",
+    "Workflows are multi-agent pipelines linked to this session. Start one with the workflow tool when a task fits it; the user starts them from the command palette (ctrl+p → Workflow).",
     "Session goals with acceptance criteria are managed with the goal tool, and by the user with /goal.",
     "<available_workflows>",
     ...entries(defs),

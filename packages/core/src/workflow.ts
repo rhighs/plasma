@@ -922,7 +922,7 @@ const layer = Layer.effect(
       const holder = yield* busy(input.sessionID)
       if (holder)
         return yield* new StartError({
-          message: `Workflow ${holder.workflow} is ${holder.status} in this session (${holder.id}); ${holder.status === "paused" ? "/workflow resume" : "/workflow pause"} or /workflow cancel it first.`,
+          message: `Workflow ${holder.workflow} is ${holder.status} in this session (${holder.id}); ${holder.status === "paused" ? "resume" : "pause"} or cancel it from the workflow page (ctrl+x p) first.`,
         })
       const source = input.script?.trim()
       const file = source ? undefined : input.path
