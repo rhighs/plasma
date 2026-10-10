@@ -204,6 +204,8 @@ const server = Bun.serve({
           })
         if (toolResult === undefined && prompt.includes("forbidden"))
           return call("shell", { command: "echo forbidden-thing", description: "smoke forbidden" })
+        if (toolResult === undefined && prompt.includes("record the acceptance criterion"))
+          return call("goal", { action: "accept", criterion: "add returns the sum" })
         if (toolResult === undefined && prompt.includes("long"))
           return call("shell", { command: "sleep 4242", description: "smoke" })
         if (toolResult === undefined && prompt.includes("write big"))

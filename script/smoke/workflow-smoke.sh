@@ -141,14 +141,30 @@ wait_run() {
   fail "workflow run is '$status', expected one of: $want"
 }
 start_workflow() {
-  local prev start=$SECONDS
+  local spec="$1" name="${1%% *}" input="" prev start=$SECONDS
+  [ "$spec" != "$name" ] && input="${spec#* }"
   prev="$(run_field id)"
-  type_prompt "/workflow $1"
+  # The shipped surface: palette -> Workflow -> pick the definition -> describe the task.
+  tmux send-keys -t "$session" C-p
+  sleep 0.6
+  tmux send-keys -t "$session" -l "Workflow"
+  sleep 0.5
+  tmux send-keys -t "$session" Enter
+  sleep 0.6
+  tmux send-keys -t "$session" -l "$name"
+  sleep 0.5
+  tmux send-keys -t "$session" Enter
+  wait_for "What should it do?" 15
+  if [ -n "$input" ]; then
+    tmux send-keys -t "$session" -l "$input"
+    sleep 0.4
+  fi
+  tmux send-keys -t "$session" Enter
   while ((SECONDS - start < 30)); do
     [ "$(run_field id)" != "$prev" ] && return 0
     sleep 0.3
   done
-  fail "workflow '$1' never started"
+  fail "workflow '$spec' never started"
 }
 step() { printf '%-60s' "$1"; }
 ok() { printf 'ok (%ss)\n' "$1"; }
@@ -163,9 +179,10 @@ ok $((SECONDS - t0))
 
 t=$SECONDS
 step "goal with an acceptance criterion"
-type_prompt "/goal set add an add helper to calc.js"
+type_prompt "/goal add an add helper to calc.js"
 wait_for "goal-seen" 60
-type_prompt "/goal accept add returns the sum"
+# The TUI has no goal verbs anymore; the agent adds the criterion with its goal tool.
+type_prompt "record the acceptance criterion"
 wait_for "Acceptance criterion added" 20
 sid="$(api GET "/api/session?limit=5" | js 'j.data.find((s) => !s.parentID).id')"
 [ -n "$sid" ] || fail "no session"
@@ -301,9 +318,14 @@ step "failed child fails the run; retry resumes the failed step"
 start_workflow "probe explode"
 wait_run "failed completed" 60
 [ "$(run_field status)" = failed ] || fail "explode probe did not fail"
-wait_for "workflow retry" 20
-type_prompt "/workflow retry"
+# Retry lives on the workflow page (ctrl+x p, then r); the slash verbs are gone.
+tmux send-keys -t "$session" C-x
+sleep 0.3
+tmux send-keys -t "$session" p
+wait_for "r retry" 20
+tmux send-keys -t "$session" r
 wait_run "completed" 60
+tmux send-keys -t "$session" Escape
 run="$(run_field id)"
 api GET "/api/workflow/$run" | js 'j.steps.find((s) => s.id === "boom").attempt' | grep -qx 2 || fail "retry did not rerun the failed step once"
 ok $((SECONDS - t))
@@ -330,8 +352,13 @@ sleep 2
 wait_run "paused" 60
 [ "$(run_field id)" = "$paused_run" ] || fail "paused run disappeared"
 wait_for "Mock" 60
-type_prompt "/workflow resume"
+tmux send-keys -t "$session" C-x
+sleep 0.3
+tmux send-keys -t "$session" p
+wait_for "p resume" 20
+tmux send-keys -t "$session" p
 wait_run "completed" 60
+tmux send-keys -t "$session" Escape
 api GET "/api/workflow/$paused_run" | js 'j.steps.find((s) => s.id === "hang").attempt' | grep -qx 2 || fail "resume did not rerun the interrupted step"
 ok $((SECONDS - t))
 
@@ -347,7 +374,11 @@ for _ in $(seq 1 40); do
 done
 [ -n "$child" ] || fail "hanging task never started"
 sleep 1
-type_prompt "/tasks"
+tmux send-keys -t "$session" C-p
+sleep 0.6
+tmux send-keys -t "$session" -l "Tasks"
+sleep 0.5
+tmux send-keys -t "$session" Enter
 wait_for "Hanging task" 20
 tmux send-keys -t "$session" -l "Hanging"
 sleep 0.5
