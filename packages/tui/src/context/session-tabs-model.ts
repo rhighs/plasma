@@ -1,6 +1,8 @@
 export type SessionTab = {
   sessionID: string
   title?: string
+  /** Explicitly resumed children keep their own inspection tab instead of folding into their root. */
+  requesterID?: string
 }
 
 export type SessionTabUnread = "activity" | "error"
@@ -30,6 +32,52 @@ export function sessionTabComplete(unread: SessionTabUnread | undefined, busy: b
   return unread === "activity" && !busy
 }
 
+export type SessionTabNeedsYou = {
+  permission: number
+  question: number
+  done: number
+}
+
+type SessionTabNeedsYouStatus = {
+  attention: false | "permission" | "question"
+  unread?: SessionTabUnread
+  busy: boolean
+}
+
+/**
+ * Counts what the tab rail's needs-you line reports. Permission and question bubble from a
+ * tab's children; done is a root-level unread completion that is no longer running. A failed
+ * run is not a completion and stays on its tab; this matches the tabs `cycleUnread` navigates.
+ */
+export function sessionTabNeedsYou(statuses: Iterable<SessionTabNeedsYouStatus>): SessionTabNeedsYou {
+  const items = [...statuses]
+  return {
+    permission: items.filter((status) => status.attention === "permission").length,
+    question: items.filter((status) => status.attention === "question").length,
+    done: items.filter((status) => !status.attention && sessionTabComplete(status.unread, status.busy)).length,
+  }
+}
+
+export function sessionTabNeedsYouLabel(counts: SessionTabNeedsYou) {
+  return [
+    counts.permission ? `${counts.permission} permission${counts.permission === 1 ? "" : "s"}` : "",
+    counts.question ? `${counts.question} question${counts.question === 1 ? "" : "s"}` : "",
+    counts.done ? `${counts.done} done` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+export function sessionTabNeedsYouCompact(counts: SessionTabNeedsYou) {
+  return [
+    counts.permission ? `${counts.permission}!` : "",
+    counts.question ? `${counts.question}?` : "",
+    counts.done ? `${counts.done}•` : "",
+  ]
+    .filter(Boolean)
+    .join("")
+}
+
 export const SESSION_TAB_WIDTH = 22
 export const SESSION_TAB_MAX_WIDTH = 32
 export const SESSION_TAB_MIN_WIDTH = 8
@@ -39,8 +87,16 @@ export const sessionTabOverflowWidth = (count: number) => String(count).length +
 export function openSessionTab(tabs: SessionTab[], tab: SessionTab): SessionTab[] {
   const index = tabs.findIndex((item) => item.sessionID === tab.sessionID)
   if (index === -1) return [...tabs, tab]
-  if (!tab.title || tabs[index]?.title === tab.title) return tabs
-  return tabs.map((item, position) => (position === index ? { ...item, title: tab.title } : item))
+  if (
+    (!tab.title || tabs[index]?.title === tab.title) &&
+    (tab.requesterID === undefined || tabs[index]?.requesterID === tab.requesterID)
+  )
+    return tabs
+  return tabs.map((item, position) =>
+    position === index
+      ? { ...item, ...(tab.title ? { title: tab.title } : {}), ...(tab.requesterID ? { requesterID: tab.requesterID } : {}) }
+      : item,
+  )
 }
 
 export function closeSessionTab(tabs: SessionTab[], sessionID: string) {

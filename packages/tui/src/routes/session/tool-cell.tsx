@@ -82,11 +82,11 @@ export function ToolCell(props: { part: SessionMessageAssistantTool; detail: () 
   const pulse = () => pulseAt(now(), busy() && animate())
   const failed = createMemo(() => cellFailed(props.part))
   const label = createMemo(() => cellLabel(props.part, ctx.formatPath ?? ((p) => p), animate() ? now() : undefined))
-  const fg = () => (failed() ? theme.text.feedback.error.base : hover() ? theme.text.base : theme.text.muted)
+  const fg = () => (failed() ? theme.text.feedback.error.base : hover() ? theme.text.base : theme.text.activity)
+  // Completed rows carry no glyph: only work in flight gets a marker.
   return (
     <box flexDirection="column" flexShrink={0}>
       <box
-        paddingLeft={3}
         flexDirection="row"
         onMouseOver={() => setHover(true)}
         onMouseOut={() => setHover(false)}
@@ -95,9 +95,11 @@ export function ToolCell(props: { part: SessionMessageAssistantTool; detail: () 
           setOpen((val) => !val)
         }}
       >
-        <text width={2} flexShrink={0} fg={busy() ? accent(theme) : fg()}>
-          {failed() ? GLYPH.failed : busy() ? pulse() : "•"}
-        </text>
+        <Show when={busy() || failed()}>
+          <text width={2} flexShrink={0} fg={busy() ? accent(theme) : fg()}>
+            {failed() ? GLYPH.failed : pulse()}
+          </text>
+        </Show>
         <text flexGrow={1} minWidth={0} wrapMode="word" fg={fg()}>
           {label()}
         </text>

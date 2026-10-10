@@ -62,6 +62,28 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       transform: () => Effect.die("unused command.transform"),
       reload: () => Effect.die("unused command.reload"),
     },
+    channel: overrides.channel ?? {
+      list: () => Effect.die("unused channel.list"),
+      create: () => Effect.die("unused channel.create"),
+      read: () => Effect.die("unused channel.read"),
+      post: () => Effect.die("unused channel.post"),
+      members: () => Effect.die("unused channel.members"),
+      delete: () => Effect.die("unused channel.delete"),
+      resolve: () => Effect.die("unused channel.resolve"),
+      get: () => Effect.die("unused channel.get"),
+      join: () => Effect.die("unused channel.join"),
+      leave: () => Effect.die("unused channel.leave"),
+      setNotify: () => Effect.die("unused channel.setNotify"),
+      setTopic: () => Effect.die("unused channel.setTopic"),
+      history: () => Effect.die("unused channel.history"),
+      digest: () => Effect.die("unused channel.digest"),
+      memberships: () => Effect.die("unused channel.memberships"),
+      envelope: () => {
+        throw new Error("unused channel.envelope")
+      },
+      normalize: (name) => name,
+      validName: () => false,
+    },
     event: overrides.event ?? {
       subscribe: () => Stream.empty,
     },
@@ -69,6 +91,10 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       terminal: {
         read: () => Effect.die("unused experimental.terminal.read"),
       },
+    },
+    form: overrides.form ?? {
+      list: () => Effect.die("unused form.list"),
+      ask: () => Effect.die("unused form.ask"),
     },
     generate: overrides.generate ?? {
       text: () => Effect.die("unused generate.text"),
@@ -107,6 +133,9 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       list: () => Effect.die("unused permission.list"),
       get: () => Effect.die("unused permission.get"),
       reply: () => Effect.die("unused permission.reply"),
+      evaluate: () => {
+        throw new Error("unused permission.evaluate")
+      },
     },
     plugin: overrides.plugin ?? {
       list: () => Effect.die("unused plugin.list"),
@@ -176,6 +205,8 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       interrupt: overrides.session?.interrupt ?? (() => Effect.die("unused session.interrupt")),
       wait: overrides.session?.wait ?? (() => Effect.die("unused session.wait")),
       context: overrides.session?.context ?? (() => Effect.die("unused session.context")),
+      spawn: overrides.session?.spawn ?? (() => Effect.die("unused session.spawn")),
+      active: overrides.session?.active ?? (() => Effect.die("unused session.active")),
     },
   }
 }

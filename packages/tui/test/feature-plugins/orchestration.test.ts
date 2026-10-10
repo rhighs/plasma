@@ -54,7 +54,9 @@ describe("orchestration sidebar", () => {
 
   test("keeps active tasks and only the latest finished ones", () => {
     const tasks = [
-      ...Array.from({ length: 8 }, (_, index) => task(`t${index + 1}`, "completed", { time: { created: 0, updated: 0, completed: index + 1 } })),
+      ...Array.from({ length: 8 }, (_, index) =>
+        task(`t${index + 1}`, "completed", { time: { created: 0, updated: 0, completed: index + 1 } }),
+      ),
       task("r1", "running"),
       task("b1", "blocked"),
     ]
@@ -79,9 +81,9 @@ describe("orchestration sidebar", () => {
       attempt: 1,
       time: { created: 0, updated: 0 },
     })
-    expect(phase([step("phase#1", "phase", "Plan"), step("plan", "task", "Plan"), step("phase#2", "phase", "Verify")])).toBe(
-      "Verify",
-    )
+    expect(
+      phase([step("phase#1", "phase", "Plan"), step("plan", "task", "Plan"), step("phase#2", "phase", "Verify")]),
+    ).toBe("Verify")
     expect(phase(undefined)).toBeUndefined()
   })
 })

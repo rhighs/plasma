@@ -102,23 +102,13 @@ test("/goal without a goal asks for the condition and sets it on submit", async 
   expect(app.requests).toEqual(set("Ship the parser"))
 })
 
-test("/goal with a goal shows its state, criteria and actions", async () => {
-  await using app = await fixture({
-    theme: "dark",
-    goal: {
-      text: "Ship the parser",
-      status: "active",
-      acceptance: ["tests pass"],
-      evidence: { "tests pass": { status: "met", evidence: "bun test green", time: 1 } },
-    },
-  })
+test("/goal with a goal reopens the condition prefilled and replaces it on submit", async () => {
+  await using app = await fixture({ theme: "dark", goal: { text: "Ship the parser", status: "active" } })
   app.setup.mockInput.typeText("/goal ")
   app.setup.mockInput.pressEnter()
-  await app.setup.waitForFrame((frame) => frame.includes("Ship the parser") && frame.includes("Change the condition"))
-  const frame = app.setup.captureCharFrame()
-  expect(frame).toContain("✓ tests pass — bun test green")
-  expect(frame).toContain("Every criterion has met evidence")
-  expect(frame).toContain("Pause")
-  expect(frame).toContain("Clear")
+  await app.setup.waitForFrame((frame) => frame.includes("change the session goal") && frame.includes("Ship the parser"))
   expect(app.requests).toEqual([])
+  app.setup.mockInput.pressEnter()
+  await app.started.promise
+  expect(app.requests).toEqual(set("Ship the parser"))
 })

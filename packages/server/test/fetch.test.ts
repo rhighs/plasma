@@ -5,7 +5,9 @@ import path from "node:path"
 import { Agent } from "@supercode/schema/agent"
 import { Integration } from "@supercode/schema/integration"
 import { ServerInfo } from "@supercode/protocol/groups/server"
-import { Effect, Schedule, Schema } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schedule, Schema } from "effect"
+import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { makeGlobalNode } from "@supercode/util/effect/app-node"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
@@ -19,6 +21,28 @@ const options = {
 } as const
 
 type Handler = (request: Request) => Promise<Response>
+
+it.live("finishes restart ownership recovery before exposing the fetch handler", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const replacement = makeGlobalNode({
+      service: SessionRestart.Service,
+      layer: Layer.succeed(SessionRestart.Service, {
+        resumeSuspendedSessions: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        sweepOrphanedSessions: Effect.void,
+      }),
+      deps: [],
+    })
+    const building = yield* ServerFetch.make(options, {
+      overrides: [SessionRestart.node.replace(replacement)],
+    }).pipe(Effect.forkScoped)
+    yield* Deferred.await(entered)
+    expect((yield* Fiber.join(building).pipe(Effect.timeoutOption("20 millis")))._tag).toBe("None")
+    yield* Deferred.succeed(release, undefined)
+    expect(typeof (yield* Fiber.join(building))).toBe("function")
+  }),
+)
 
 function occupy(port: number, cancel = false) {
   return Effect.gen(function* () {
@@ -105,7 +129,9 @@ it.live("serves the HttpApi and enforces Basic auth like the Node server", () =>
       ),
     )
     expect(response.status).toBe(200)
-    const body = yield* Effect.promise(() => response.json()).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ServerInfo)))
+    const body = yield* Effect.promise(() => response.json()).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ServerInfo)),
+    )
     expect(body.version).toBe("test-version")
     expect(body.paths.tmp).toMatch(/\/supercode(-\d+)?$/)
   }),

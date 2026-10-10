@@ -160,6 +160,10 @@ export const Info = Schema.Struct({
       new_location: Schema.optional(Schema.Literals(["launch", "inherit"])).annotate({
         description: "Start new sessions in the TUI launch directory or inherit the active session location",
       }),
+      sparkline: Schema.optional(Schema.Literals(["auto", "braille", "block", "ascii"])).annotate({
+        description:
+          "Context trend glyphs: auto uses braille on unicode-measuring terminals and ascii otherwise",
+      }),
     }),
   ).annotate({ description: "Session transcript presentation settings" }),
   tabs: Schema.optional(
@@ -220,6 +224,7 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
     terminal: boolean
     tps: boolean
     agents: "tree" | "tabs" | "bar" | "palette"
+    sparkline: "auto" | "braille" | "block" | "ascii"
   }
   tabs: {
     mode: "auto" | "on" | "off"
@@ -275,6 +280,7 @@ export function resolve(
       // Persistent terminal panes need the opencode-pty daemon, which does not ship Windows binaries.
       terminal: process.platform !== "win32",
       tps: input.session?.tps ?? true,
+      sparkline: input.session?.sparkline ?? "auto",
     },
     tabs: {
       ...input.tabs,

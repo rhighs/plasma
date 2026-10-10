@@ -1642,8 +1642,8 @@ test.each([44, 100])(
     })
     await setup.ready
     await setup.waitForFrame((frame) => frame.includes("Retrying in 3s"))
-    expect(setup.captureCharFrame()).toContain("attempt 2")
-    expect(setup.captureCharFrame()).toContain("Provider unavailable")
+    expect(setup.captureCharFrame().replace(/\s+/g, " ")).toContain("attempt 2")
+    expect(setup.captureCharFrame().replace(/\s+/g, " ")).toContain("Provider unavailable")
     expect(setup.captureCharFrame()).not.toContain("Error:")
     await setup.waitForFrame((frame) => frame.includes("Retrying in 2s"), { maxPasses: 200 })
     await setup.waitForFrame((frame) => frame.includes("Retrying in 1s"), { maxPasses: 200 })

@@ -3,6 +3,7 @@ export type { StorageEntry, StorageScanOptions, StorageScanResult } from "../sto
 export * as Plugin from "./plugin.js"
 
 export { Agent } from "@supercode/schema/agent"
+export { Channel } from "@supercode/schema/channel"
 export { Command } from "@supercode/schema/command"
 export { Connection } from "@supercode/schema/connection"
 export { Credential } from "@supercode/schema/credential"

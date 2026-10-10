@@ -6,11 +6,34 @@ import { Integration } from "@supercode/core/integration"
 import { LayerNode } from "@supercode/util/effect/layer-node"
 import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect"
 import { SessionSchema } from "@supercode/core/session/schema"
+import { Task } from "@supercode/core/task"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(AppNodeBuilder.build(LayerNode.group([Job.node, KV.node])))
 
 describe("Job", () => {
+  it.live("generation-filtered cancellation cannot cancel a replacement or intentionally taskless job", () =>
+    Effect.gen(function* () {
+      const jobs = yield* Job.Service
+      const child = SessionSchema.ID.make("ses_generation_child")
+      const old = Task.ID.create()
+      const next = Task.ID.create()
+      const recovery = {
+        kind: "subagent" as const, parentSessionID: SessionSchema.ID.make("ses_generation_parent"),
+        childSessionID: child, agent: "explore", description: "Generation cancellation",
+      }
+      yield* jobs.start({ id: child, generation: old, type: "subagent", recovery: { ...recovery, taskID: old }, run: Effect.never })
+      expect(yield* jobs.cancel(child, { generation: old })).toMatchObject({ recovery: { taskID: old } })
+      yield* jobs.start({ id: child, generation: next, type: "subagent", recovery: { ...recovery, taskID: next }, run: Effect.never })
+      expect(yield* jobs.cancel(child, { generation: old })).toBeUndefined()
+      expect(yield* jobs.get(child)).toMatchObject({ status: "running", recovery: { taskID: next } })
+      yield* jobs.cancel(child, { generation: next })
+      yield* jobs.start({ id: child, type: "subagent", recovery: { ...recovery, taskID: null }, run: Effect.never })
+      expect(yield* jobs.cancel(child, { generation: next })).toBeUndefined()
+      expect(yield* jobs.get(child)).toMatchObject({ status: "running", recovery: { taskID: null } })
+    }),
+  )
+
   it.live("tracks process-local work through explicit observation", () =>
     Effect.gen(function* () {
       const jobs = yield* Job.Service

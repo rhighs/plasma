@@ -224,6 +224,7 @@ export function fromPromise(plugin: Plugin) {
         const AgentEndpoints = ClientApi.groups["server.agent"].endpoints
         const CommandEndpoints = ClientApi.groups["server.command"].endpoints
         const ExperimentalEndpoints = ClientApi.groups["server.experimental"].endpoints
+        const FormEndpoints = ClientApi.groups["server.form"].endpoints
         const GenerateEndpoints = ClientApi.groups["server.generate"].endpoints
         const IntegrationEndpoints = ClientApi.groups["server.integration"].endpoints
         const McpEndpoints = ClientApi.groups["server.mcp"].endpoints
@@ -321,6 +322,26 @@ export function fromPromise(plugin: Plugin) {
               ),
             reload: () => run(host.command.reload()),
           },
+          channel: {
+            list: (input) => run(host.channel.list(input as never)).then((data) => [...data]),
+            create: (input) => run(host.channel.create(input as never)),
+            read: (input) => run(host.channel.read(input as never)).then((data) => [...data]),
+            post: (input) => run(host.channel.post(input as never)),
+            members: (input) => run(host.channel.members(input as never)).then((data) => [...data]),
+            delete: (input) => run(host.channel.delete(input as never)),
+            resolve: (input) => run(host.channel.resolve(input as never)),
+            get: (input) => run(host.channel.get(input as never)),
+            join: (input) => run(host.channel.join(input as never)),
+            leave: (input) => run(host.channel.leave(input as never)),
+            setNotify: (input) => run(host.channel.setNotify(input as never)),
+            setTopic: (input) => run(host.channel.setTopic(input as never)),
+            history: (input) => run(host.channel.history(input as never)).then((data) => [...data]),
+            digest: (input) => run(host.channel.digest(input as never)).then((data) => [...data]),
+            memberships: (input) => run(host.channel.memberships(input as never)).then((data) => [...data]),
+            envelope: host.channel.envelope,
+            normalize: host.channel.normalize,
+            validName: host.channel.validName,
+          },
           event: {
             subscribe: (options) =>
               streams(
@@ -335,6 +356,10 @@ export function fromPromise(plugin: Plugin) {
             terminal: {
               read: adaptApiMethod(ExperimentalEndpoints["persistentPty.read"], host.experimental.terminal.read),
             },
+          },
+          form: {
+            list: adaptApiMethod(FormEndpoints["form.list"], host.form.list),
+            ask: (input) => run(host.form.ask(input as never)),
           },
           generate: {
             text: adaptApiMethod(GenerateEndpoints["generate.text"], host.generate.text),
@@ -440,6 +465,7 @@ export function fromPromise(plugin: Plugin) {
             list: adaptApiMethod(PermissionEndpoints["session.permission.list"], host.permission.list),
             get: adaptApiMethod(PermissionEndpoints["session.permission.get"], host.permission.get),
             reply: adaptApiMethod(PermissionEndpoints["session.permission.reply"], host.permission.reply),
+            evaluate: host.permission.evaluate,
           },
           plugin: {
             list: adaptApiMethod(PluginEndpoints["plugin.list"], host.plugin.list),
@@ -591,6 +617,8 @@ export function fromPromise(plugin: Plugin) {
             move: adaptApiMethod(SessionEndpoints["session.move"], host.session.move),
             wait: adaptApiMethod(SessionEndpoints["session.wait"], host.session.wait),
             context: adaptApiMethod(SessionEndpoints["session.context"], host.session.context),
+            spawn: (input) => run(host.session.spawn(input as never)),
+            active: (sessionID) => run(host.session.active(sessionID as never)),
           },
           shell: {
             hook: (name, callback) =>

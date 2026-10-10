@@ -2,7 +2,7 @@ import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { registerSupercodeSpinner } from "./component/register-spinner"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@supercode/client/effect/service"
-import { Supercode, type SessionInfo } from "@supercode/client"
+import { Supercode, type LocationRef, type SessionInfo } from "@supercode/client"
 import { Global } from "@supercode/util/global"
 import { ClipboardProvider, copyNotice, useClipboard } from "./context/clipboard"
 import { LogProvider, useLog, type LogSink } from "./context/log"
@@ -95,7 +95,7 @@ import { PluginRoute, Slot } from "./plugin/render"
 import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
-import { DialogVariant } from "./component/dialog-variant"
+import { DialogEffort } from "./component/dialog-effort"
 import { applyKittyKeyboard, destroyRenderer, kittyKeyboardOptions } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -186,6 +186,12 @@ export type TuiInput = {
   config: Config.Interface
   packages: PackageSource
   environment?: Readonly<Record<string, string>>
+  reload?: {
+    signal: AbortSignal
+    initialState?: TuiReloadState
+    startup: TuiReloadStartup
+    reportState: (state: TuiReloadState) => void
+  }
   terminalHandoff?: () => Promise<
     | {
         readonly renderer: CliRenderer
@@ -195,6 +201,30 @@ export type TuiInput = {
     | undefined
   >
   log?: LogSink
+}
+
+export type TuiReloadIntent =
+  | { readonly type: "home"; readonly location: LocationRef }
+  | { readonly type: "session"; readonly sessionID: string }
+
+export type TuiReloadStartup = {
+  readonly routeConsumed: boolean
+  readonly promptConsumed: boolean
+  readonly promptID?: string
+}
+
+export type TuiReloadState = {
+  readonly intent: TuiReloadIntent
+  readonly startup: TuiReloadStartup
+}
+
+export function restoredSessionRoute(state: TuiReloadState | undefined, prompt: string | undefined) {
+  if (state?.intent.type !== "session" || prompt === undefined) return
+  return {
+    type: "session" as const,
+    sessionID: state.intent.sessionID,
+    prompt: { text: prompt, files: [], agents: [], pasted: [] },
+  }
 }
 
 export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
@@ -294,12 +324,24 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
         }),
       )
       const shutdown = yield* Latch.make()
+      const [routeConsumed, setRouteConsumed] = createSignal(input.reload?.startup.routeConsumed ?? true)
+      const [promptConsumed, setPromptConsumed] = createSignal(input.reload?.startup.promptConsumed ?? true)
       const onSighup = () => destroyRenderer(renderer)
       yield* Effect.acquireRelease(
         Effect.sync(() => process.on("SIGHUP", onSighup)),
         () => Effect.sync(() => process.off("SIGHUP", onSighup)),
       )
       renderer.once("destroy", () => shutdown.openUnsafe())
+      if (input.reload) {
+        const onReload = () => destroyRenderer(renderer)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            input.reload?.signal.addEventListener("abort", onReload, { once: true })
+            if (input.reload?.signal.aborted) onReload()
+          }),
+          () => Effect.sync(() => input.reload?.signal.removeEventListener("abort", onReload)),
+        )
+      }
       yield* Effect.tryPromise(async () => {
         const mode = handoff?.mode ?? "dark"
         if (renderer.isDestroyed) return
@@ -354,10 +396,17 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                             >
                               <TuiStartupProvider
                                 value={{
-                                  initialRoute: process.env.SUPERCODE_ROUTE
-                                    ? JSON.parse(process.env.SUPERCODE_ROUTE)
+                                  initialRoute: input.reload?.initialState?.intent,
+                                  skipInitialLoading: input.reload?.initialState !== undefined,
+                                  reload: input.reload
+                                    ? {
+                                        promptID: input.reload.startup.promptID,
+                                        routeConsumed,
+                                        promptConsumed,
+                                        completeRoute: () => setRouteConsumed(true),
+                                        completePrompt: () => setPromptConsumed(true),
+                                      }
                                     : undefined,
-                                  skipInitialLoading: Boolean(process.env.SUPERCODE_FAST_BOOT),
                                 }}
                               >
                                 <ClipboardProvider value={clipboard}>
@@ -371,12 +420,16 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                         <ToastProvider>
                                           <RouteProvider
                                             initialRoute={
-                                              input.args.continue
+                                              restoredSessionRoute(
+                                                input.reload?.initialState,
+                                                input.args.prompt,
+                                              ) ??
+                                              (input.args.continue
                                                 ? {
                                                     type: "session",
                                                     sessionID: "dummy",
                                                   }
-                                                : undefined
+                                                : undefined)
                                             }
                                           >
                                             <ClientProvider api={api} url={input.server.endpoint.url} service={service}>
@@ -401,7 +454,12 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                               packages={input.packages}
                                                                               directories={pluginDirectories}
                                                                             >
-                                                                              <App />
+                                                                              <App
+                                                                                initialIntent={
+                                                                                  input.reload?.initialState?.intent
+                                                                                }
+                                                                                reportState={input.reload?.reportState}
+                                                                              />
                                                                             </PluginProvider>
                                                                           </PanelProvider>
                                                                         </AttentionProvider>
@@ -449,7 +507,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   yield* Effect.sync(() => {
     if (result.reason !== undefined)
       process.stderr.write((cliErrorMessage(result.reason) ?? errorFormat(result.reason)) + "\n")
-    if (result.epilogue) process.stdout.write(result.epilogue + "\n")
+    if (result.epilogue && !input.reload?.signal.aborted) process.stdout.write(result.epilogue + "\n")
   })
 })
 
@@ -472,7 +530,7 @@ function SessionDialogProvider(props: ParentProps) {
   )
 }
 
-function App() {
+function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: TuiReloadState) => void }) {
   const log = useLog({ component: "app" })
   const app = useTuiApp()
   const startup = useTuiStartup()
@@ -498,6 +556,34 @@ function App() {
   const plugins = usePlugin()
   const clipboard = useClipboard()
   const terminalEnvironment = useTuiTerminalEnvironment()
+  let reloadIntent = props.initialIntent
+  createEffect(() => {
+    if (!props.reportState || !startup.reload) return
+    if (route.data.type === "session") {
+      if (route.data.sessionID === "dummy") return
+      startup.reload.completeRoute()
+      reloadIntent = { type: "session", sessionID: route.data.sessionID }
+    }
+    if (route.data.type === "home") {
+      const current = location.ref ?? route.data.location ?? data.location.default()
+      reloadIntent = {
+        type: "home",
+        location:
+          current.workspaceID === undefined
+            ? { directory: current.directory }
+            : { directory: current.directory, workspaceID: current.workspaceID },
+      }
+    }
+    if (!reloadIntent) return
+    props.reportState({
+      intent: reloadIntent,
+      startup: {
+        routeConsumed: startup.reload.routeConsumed(),
+        promptConsumed: startup.reload.promptConsumed(),
+        promptID: startup.reload.promptID,
+      },
+    })
+  })
   createEffect(() => {
     if (client.connection.status() !== "connected") return
     if (route.data.type !== "session") return
@@ -952,16 +1038,30 @@ function App() {
         title: "Switch model variant",
         category: "Agent",
         palette: local.model.variant.list().length === 0 ? undefined : (true as const),
-        slash: { name: "variants", aliases: ["thinking", "effort"] },
-        run: () => {
-          if (local.model.variant.list().length === 0) {
-            return toast.show({
-              title: "No variants available",
-              message: "The current model does not support any variants.",
-              variant: "info",
-            })
+        slash: { name: "variants", aliases: ["thinking", "effort"], arguments: true as const },
+        run: (input?: string) => {
+          const arg = (input ?? "").trim().toLowerCase()
+          if (arg === "ultracode" || arg === "high" || arg === "off") {
+            const sessionID = route.data.type === "session" ? route.data.sessionID : undefined
+            if (!sessionID)
+              return toast.show({ title: "Ultracode", message: "Open a session first.", variant: "warning" })
+            const session = data.session.get(sessionID)
+            const on = arg === "ultracode"
+            void client.api.session
+              .update({ sessionID, metadata: { ...(session?.metadata ?? {}), ultracode: on } })
+              .then(() =>
+                toast.show({
+                  title: on ? "Ultracode on" : "Ultracode off",
+                  message: on
+                    ? "Each substantive task is planned as a dynamic workflow."
+                    : "Back to normal orchestration.",
+                  variant: "info",
+                }),
+              )
+              .catch(toast.error)
+            return
           }
-          dialog.replace(() => <DialogVariant />)
+          dialog.replace(() => <DialogEffort />)
         },
       },
       {

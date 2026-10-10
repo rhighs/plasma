@@ -59,6 +59,26 @@ describe("Config.update", () => {
     ),
   )
 
+  it.live("patches one agent's model and leaves its other fields", () =>
+    withGlobal(
+      JSON.stringify({
+        agents: { build: { system: "keep build" }, title: { system: "keep title" } },
+      }),
+      Effect.fnUntraced(function* (file) {
+        yield* update({ agents: { title: { model: "acme/small" } } })
+        expect(JSON.parse(yield* read(file)).agents).toEqual({
+          build: { system: "keep build" },
+          title: { system: "keep title", model: "acme/small" },
+        })
+        yield* update({ agents: { title: { model: null } } })
+        expect(JSON.parse(yield* read(file)).agents).toEqual({
+          build: { system: "keep build" },
+          title: { system: "keep title" },
+        })
+      }),
+    ),
+  )
+
   it.live("replaces one hook event and leaves others", () =>
     withGlobal(
       JSON.stringify({

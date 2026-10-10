@@ -9,9 +9,11 @@ import { App } from "../app.js"
 import { Effect, Schema, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { AISDK } from "../aisdk.js"
+import { Channel } from "../channel.js"
 import { Command } from "../command.js"
 import { Credential } from "../credential.js"
 import { Bus } from "../bus.js"
+import { Form } from "../form.js"
 import { Integration } from "../integration.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
@@ -26,6 +28,7 @@ import { Rpc } from "../rpc.js"
 import { AbsolutePath, type DeepMutable } from "../schema.js"
 import { Skill } from "../skill.js"
 import { Tool } from "../tool.js"
+import { TaskRunner } from "../task/runner.js"
 import { Workspace } from "../workspace.js"
 import { Vcs } from "../vcs.js"
 import { WebSearch } from "../websearch.js"
@@ -69,6 +72,9 @@ export const make = Effect.fn("PluginHost.make")(function* (
   const permission = yield* Permission.Service
   const hooks = yield* PluginHooks.Service
   const sessions = yield* Session.Service
+  const channels = yield* Channel.Service
+  const forms = yield* Form.Service
+  const runner = yield* TaskRunner.Service
   const persistentPty = yield* PersistentPty.Service
   const locations = yield* LocationServiceMap.Service
   const worktrees = yield* Worktree.Service
@@ -252,6 +258,77 @@ export const make = Effect.fn("PluginHost.make")(function* (
       reload: commands.reload,
       transform: commands.transform,
     },
+    channel: {
+      list: (input) => channels.list({ sessionID: input.sessionID, user: true }),
+      create: (input) =>
+        channels
+          .create({
+            sessionID: input.sessionID,
+            user: input.user === true,
+            name: input.name,
+            ...(input.topic === undefined ? {} : { topic: input.topic }),
+            ...(input.members === undefined ? {} : { members: input.members }),
+            ...(input.ruleRef === undefined ? {} : { ruleRef: input.ruleRef }),
+          })
+          .pipe(Effect.mapError(channelError)),
+      read: (input) =>
+        channels
+          .read({
+            sessionID: input.sessionID,
+            user: input.user === true,
+            channelID: input.channelID,
+            ...(input.since === undefined ? {} : { since: input.since }),
+            ...(input.last === undefined ? {} : { last: input.last }),
+            ...(input.thread === undefined ? {} : { thread: input.thread }),
+          })
+          .pipe(Effect.mapError(channelError)),
+      post: (input) =>
+        channels
+          .post({
+            sessionID: input.sessionID,
+            user: input.user === true,
+            channelID: input.channelID,
+            text: input.text,
+            ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+          })
+          .pipe(
+            Effect.map((result) => ({ post: result.post, pushed: result.pushed.length })),
+            Effect.mapError(channelError),
+          ),
+      members: (input) => channels.members(input.channelID).pipe(Effect.mapError(channelError)),
+      delete: (input) => channels.remove(input.channelID).pipe(Effect.mapError(channelError)),
+      resolve: (input) =>
+        channels
+          .resolve({ sessionID: input.sessionID, user: input.user === true }, input.name)
+          .pipe(Effect.mapError(channelError)),
+      get: (input) => channels.get(input.channelID).pipe(Effect.mapError(channelError)),
+      join: (input) =>
+        channels.join(input.sessionID, input.channelID).pipe(Effect.mapError(channelError)),
+      leave: (input) =>
+        channels.leave(input.sessionID, input.channelID).pipe(Effect.mapError(channelError)),
+      setNotify: (input) =>
+        channels.setNotify(input.sessionID, input.channelID, input.notify).pipe(Effect.mapError(channelError)),
+      setTopic: (input) =>
+        channels
+          .setTopic({ sessionID: input.sessionID, user: input.user === true }, input.channelID, input.topic)
+          .pipe(Effect.mapError(channelError)),
+      history: (input) =>
+        channels
+          .history({
+            sessionID: input.sessionID,
+            user: input.user === true,
+            channelID: input.channelID,
+            ...(input.since === undefined ? {} : { since: input.since }),
+            ...(input.last === undefined ? {} : { last: input.last }),
+            ...(input.thread === undefined ? {} : { thread: input.thread }),
+          })
+          .pipe(Effect.mapError(channelError)),
+      digest: (input) => channels.digest(input.sessionID),
+      memberships: (input) => channels.memberships(input.channelID).pipe(Effect.mapError(channelError)),
+      envelope: Channel.envelope,
+      normalize: Channel.normalize,
+      validName: Channel.validName,
+    },
     event: {
       subscribe: () =>
         bus
@@ -267,6 +344,17 @@ export const make = Effect.fn("PluginHost.make")(function* (
       terminal: {
         read: (input) => persistentPty.read(input.sessionID, input.lines),
       },
+    },
+    form: {
+      list: () => response(forms.list()),
+      ask: (input) =>
+        forms.ask(input).pipe(
+          Effect.mapError((error) =>
+            error._tag === "Form.AlreadyExistsError"
+              ? { _tag: "Form.AlreadyExistsError" as const, id: error.id }
+              : { _tag: "Form.InvalidFormError" as const, message: error.message },
+          ),
+        ),
     },
     generate: {
       text: (input) => generate.text(input).pipe(Effect.map((text) => ({ text }))),
@@ -415,6 +503,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
                 : Effect.fail(new Error(`Permission request not found: ${input.requestID}`)),
             ),
           ),
+      evaluate: (action, resource, ruleset) => Permission.evaluate(action, resource, ruleset),
     },
     plugin: {
       list: () => response(plugin.list()),
@@ -548,6 +637,20 @@ export const make = Effect.fn("PluginHost.make")(function* (
           .pipe(Effect.map((interrupted) => ({ interrupted }))),
       wait: (input) => sessions.wait(input.sessionID),
       context: (input) => sessions.context(input.sessionID),
+      spawn: (input) =>
+        Effect.gen(function* () {
+          const launched = yield* runner.launch({
+            parentID: input.parentID,
+            title: input.title,
+            agent: input.agent,
+            prompt: input.prompt,
+            background: true,
+            ...(input.model === undefined ? {} : { model: input.model }),
+          })
+          yield* runner.background(launched)
+          return { sessionID: launched.sessionID, taskID: launched.task.id }
+        }),
+      active: (sessionID) => Effect.map(sessions.active, (active) => active.has(sessionID)),
     },
   }
   return context
@@ -561,6 +664,7 @@ export const requirements = LayerNode.group([
   Model.node,
   Command.node,
   Bus.node,
+  Channel.node,
   Integration.node,
   KV.node,
   Mcp.node,
@@ -577,9 +681,18 @@ export const requirements = LayerNode.group([
   Permission.node,
   PluginHooks.node,
   Session.node,
+  Form.node,
+  TaskRunner.node,
   PersistentPty.node,
   LocationServiceMap.node,
 ])
+
+function channelError(
+  error: Channel.NotFoundError | Channel.RejectedError,
+): { readonly _tag: "Channel.NotFoundError"; readonly channel: string } | { readonly _tag: "Channel.RejectedError"; readonly message: string } {
+  if (error._tag === "Channel.NotFoundError") return { _tag: "Channel.NotFoundError", channel: error.channel }
+  return { _tag: "Channel.RejectedError", message: error.message }
+}
 
 export function storage(kv: KV.Interface, pluginID: string): Plugin.Context["storage"] {
   const namespace = `plugin:${pluginID

@@ -35,13 +35,19 @@ const ChannelInput = Schema.Struct({
   name: Schema.optionalKey(Schema.String).annotate({
     description: 'Every action but list: the channel, like "#team", "#tree" or a channel you created.',
   }),
-  topic: Schema.optionalKey(Schema.String).annotate({ description: "create/topic: one line on what the channel is for." }),
+  topic: Schema.optionalKey(Schema.String).annotate({
+    description: "create/topic: one line on what the channel is for.",
+  }),
   members: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
     description: "create: teammate names or sessionIDs to add besides you.",
   }),
-  since: Schema.optionalKey(NonNegativeInt).annotate({ description: "read: posts after this seq; defaults to your unread." }),
+  since: Schema.optionalKey(NonNegativeInt).annotate({
+    description: "read: posts after this seq; defaults to your unread.",
+  }),
   last: Schema.optionalKey(PositiveInt).annotate({ description: "read: only the last N posts." }),
-  thread: Schema.optionalKey(Schema.String).annotate({ description: "read: a post ID; returns that post and its replies." }),
+  thread: Schema.optionalKey(Schema.String).annotate({
+    description: "read: a post ID; returns that post and its replies.",
+  }),
   notify: Schema.optionalKey(Schema.Literals(["all", "mentions", "none"])).annotate({
     description: "notify: which posts reach you directly. mentions (default) is mentions and replies to you.",
   }),
@@ -155,7 +161,8 @@ export const Plugin = {
     })
 
     const failure = (error: unknown) => {
-      if (error instanceof Channel.NotFoundError) return new ToolFailure({ message: `Channel not found: ${error.channel}` })
+      if (error instanceof Channel.NotFoundError)
+        return new ToolFailure({ message: `Channel not found: ${error.channel}` })
       if (error instanceof Channel.RejectedError) return new ToolFailure({ message: error.message })
       return new ToolFailure({ message: error instanceof Error ? error.message : String(error), error })
     }
@@ -237,7 +244,7 @@ export const Plugin = {
             "Channels are shared, durable logs where the sessions of your session tree talk: #team for your team, #tree for every session under your root session, and channels you create for a workstream. The user reads every channel.",
             'Post with the message tool and a "#channel" recipient. A plain post wakes nobody: members see an unread count and read when they choose. "@name" (a teammate, "lead", "parent" or a sessionID) and replies reach that session directly and wake it.',
             "list shows channels with unread counts; read returns your unread posts (or since, last, thread) and marks them read; create, join, leave, topic and notify manage channels.",
-            "Do not post acknowledgements or thanks; post only new information, decisions or questions.",
+            "Write like a person in a group chat: one or two short sentences per post, no headings or bullet lists, and no acknowledgements or thanks — post only new information, decisions or questions.",
           ].join("\n"),
           input: ChannelInput,
           output: Schema.Struct({ count: Schema.Number }),
@@ -511,7 +518,8 @@ export const Plugin = {
       Effect.gen(function* () {
         if (!event.tools.team_spawn) return
         const session = yield* sessions.get(event.sessionID)
-        if (session.parentID) delete event.tools.team_spawn
+        if (!session.parentID) return
+        delete event.tools.team_spawn
       }).pipe(Effect.catch(() => Effect.void)),
     )
   }),

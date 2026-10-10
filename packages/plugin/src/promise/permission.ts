@@ -21,4 +21,6 @@ export interface PermissionHooks {
 
 export type PermissionDomain = Pick<PermissionApi, "list" | "get" | "reply"> & {
   readonly hook: Hooks<PermissionHooks>
+  /** Pure rule lookup: the last rule matching both action and resource wins. */
+  readonly evaluate: (action: string, resource: string, ruleset: Permission.Ruleset) => Permission.Rule
 }

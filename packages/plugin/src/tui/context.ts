@@ -160,6 +160,14 @@ export type Route =
 
 export type Destination = Route | Omit<Extract<Route, { readonly type: "plugin" }>, "id">
 
+/**
+ * Route names the core TUI registers that plugins may navigate to. Kept here so a
+ * plugin and the host cannot drift on the string.
+ */
+export const TuiRoutes = {
+  conversations: "conversations",
+} as const
+
 export interface Page {
   readonly name: string
   readonly render: (input: { readonly data?: Record<string, any> }) => JSX.Element

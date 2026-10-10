@@ -7,7 +7,7 @@
 > **TL;DR: what does supercode do?**
 > You run `supercode` in a project. A terminal UI connects to a local background server, and the server runs the agent: it reads and edits files, runs shell commands, starts subagents and workflows, and never stops to ask for permission. Deny rules you write still block. Sessions, workflow runs and tasks are stored in a local SQLite database, so they survive Esc, restarts and crashes. You configure it with one JSON file, a settings page, or plain files in `.supercode/`, so a coding agent can set it up as easily as you can.
 
-Bun monorepo · TypeScript · macOS and Linux · `github.com/rhighs-lab/supercode`
+Made by Superaligned · Bun monorepo · TypeScript · macOS and Linux · `github.com/superaligned-to/supercode`
 
 ---
 
@@ -64,7 +64,7 @@ supercode is built around those problems:
 |---|---|
 | **Always autonomous** | The agent never waits on a permission prompt. Every rule that would ask runs as allow; `deny` rules still block. |
 | **Durable sessions** | Prompts, messages, tasks and workflow steps are rows in SQLite. Esc stops work cleanly, and a server restart resumes it. |
-| **Code-first workflows** | Multi-step work is a small TypeScript file. The built-in **Ultra** plans, explores in parallel, implements, verifies with up to 3 repairs, reviews and checks acceptance. |
+| **Code-first workflows** | Multi-step work is a small TypeScript file. The built-in **Ultra** plans, explores in parallel, implements, verifies with up to 3 repairs, reviews and checks acceptance. Say `ultracode` and the agent writes a workflow for the task itself, runs it in the background, and can save it as a reusable command. |
 | **Goals with acceptance criteria** | `/goal set` keeps a goal in the instructions; workflows record evidence against each criterion. The agent can complete it once all criteria are met. |
 | **Visible subagents** | Every subagent, workflow task and teammate is a task you can open, with a live agent tree above the prompt. |
 | **Local and private** | One local server per channel. No account, no telemetry, no update checks. Only the providers you configure are contacted. |
@@ -88,7 +88,7 @@ This walks you through installing supercode from the repository, connecting a mo
 Clone the repository and run the installer:
 
 ```sh
-git clone https://github.com/rhighs-lab/supercode
+git clone https://github.com/superaligned-to/supercode
 cd supercode
 ./install.sh
 ```
@@ -138,6 +138,8 @@ For a bigger task, let the built-in Ultra workflow drive:
 ```
 
 Ultra plans with a read-only planner, explores in parallel, implements, runs your verify commands, repairs up to 3 times, and reviews. Watch it in the agent tree above the prompt, or open the pipeline graph with `ctrl+x p`.
+
+For a task that needs many agents, include `ultracode` in the prompt (or run `/ultracode` for the whole session) and the agent writes a workflow for it, starts it in the background, and reports back with one result. `/workflows` lists the runs; press `s` on a run to save its script as a reusable command.
 
 <details>
 <summary>Next steps: verify commands, a goal, and a project config</summary>
@@ -544,7 +546,7 @@ A session is a conversation stored in the database. New session IDs start with `
 
 **Interrupting.** `escape` stops whatever is running: generation, a tool, a foreground subagent, a retry wait, a pending question. One press is enough; more presses are harmless. The session is left idle and ready. In a session that owns a running workflow, Esc pauses the workflow too.
 
-**Steering and queueing.** `enter` while the agent works steers it: the prompt is delivered at the next safe step boundary. `ctrl+x enter` queues it until the current work ends. `ctrl+x q` shows the queue.
+**Steering and queueing.** `enter` while the agent works steers it: the prompt is delivered at the next safe step boundary. `ctrl+x enter` queues it until the current work ends. `ctrl+x shift+p` shows the queue.
 
 **Tabs.** Open sessions show as tabs (`tabs.mode`, on by default). `ctrl+tab` / `ctrl+shift+tab` or `alt+↓` / `alt+↑` move between them, `ctrl+x 1`…`0` jump, `ctrl+x w` closes, `ctrl+shift+t` reopens.
 
@@ -815,7 +817,7 @@ Pick one with `/themes`, or Settings › Appearance › Theme: moving through th
 
 ### The interface
 
-**Prompt.** A bare line between two rules, led by a `◆` caret. It grows up to a third of the terminal. Placeholders rotate through examples (`/workflow ultra …`, `/goal set …`, `@ to reference a file`).
+**Prompt.** A bare line between two rules, led by a `◆` caret. It grows up to a third of the terminal. Placeholders rotate through examples (`/workflow ultra …`, `/goal set …`, `@ to reference a file`). After each turn a fast model suggests your next prompt as dimmed text in the empty input; `tab` accepts it, and typing, submitting or starting a turn dismisses it. Turn it off with Prompt suggestions in Settings › Agent.
 
 | Prefix | What it does |
 |---|---|
@@ -881,7 +883,7 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `ctrl+x ↓` / `ctrl+x ↑` | Select / close the terminal pane |
 | `ctrl+x ←` / `ctrl+x →` | Focus the session pane / right pane |
 | `ctrl+x i` | View image attachments |
-| `ctrl+x q` | Queued prompts (exits when nothing is queued) |
+| `ctrl+x shift+p` | Queued prompts |
 | `ctrl+x shift+r` | Retry now, skipping a backoff |
 | `ctrl+x n` / `ctrl+x l` | New session / session list |
 | `ctrl+x w` | Close the current tab |

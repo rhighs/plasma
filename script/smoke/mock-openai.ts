@@ -18,6 +18,7 @@
 //   contains "delegate" -> a background subagent call whose child is sleepy
 //   contains "delegate long" -> a background subagent whose child streams slowly and stays running
 //   contains "forbidden" -> a shell call the workflow smoke's BeforeTool hook blocks
+//   "Recent conversation:" -> a prompt-suggestion request answers "run the tests"
 //   otherwise           -> streams "smoke-ok: <prompt>"
 // GET /models lists mock-model plus mock-discovered, which only model discovery can add.
 const port = Number(process.env.PORT ?? 0)
@@ -229,7 +230,9 @@ const server = Bun.serve({
               },
             ],
           })
-        const answer = prompt.startsWith("The user is asking a quick side question")
+        const answer = prompt.startsWith("Recent conversation:")
+          ? "run the tests"
+          : prompt.startsWith("The user is asking a quick side question")
           ? "The last task was writing a large file."
           : staged
           ? staged

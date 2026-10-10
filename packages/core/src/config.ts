@@ -441,10 +441,14 @@ const containers = new Set([
 ])
 
 // Nested settings and record fields are patched per key; everything else is a leaf value.
+// Agent overrides patch per field so setting a model never drops an entry's other keys.
+const isContainer = (path: readonly string[]) =>
+  containers.has(path.join(".")) || (path.length <= 2 && path[0] === "agents")
+
 function edits(value: object, prefix: string[] = []): [string[], unknown][] {
   return Object.entries(value).flatMap(([key, item]): [string[], unknown][] => {
     const next = [...prefix, key]
-    if (containers.has(next.join(".")) && isRecord(item)) return edits(item, next)
+    if (isContainer(next) && isRecord(item)) return edits(item, next)
     return [[next, item ?? undefined]]
   })
 }

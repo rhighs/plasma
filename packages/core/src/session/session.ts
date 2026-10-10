@@ -4,6 +4,7 @@ import { DateTime, Effect, Fiber, Scope } from "effect"
 import type { Agent } from "@supercode/schema/agent"
 import type { Model } from "@supercode/schema/model"
 import type { Permission } from "@supercode/schema/permission"
+import type { Task } from "@supercode/schema/task"
 import { Event } from "@supercode/schema/event"
 import { FSUtil } from "@supercode/util/fs-util"
 import { Bus } from "../bus.js"
@@ -34,6 +35,14 @@ import { SessionStore } from "./store.js"
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
   resume?: boolean
+  /** Explicit continuation may reserve an idle Session only while this terminal outcome still holds. */
+   onlyIfIdle?: {
+     readonly outcome: "interrupted" | "failed"
+     readonly idle?: number
+     readonly taskID: Task.ID
+     readonly agent: SessionSchema.Info["agent"]
+     readonly model: SessionSchema.Info["model"]
+   }
 }
 
 /**
@@ -173,11 +182,33 @@ export const make = Effect.fn("Session.make")(function* () {
           return yield* SessionInbox.serialized(
             sessionID,
             Effect.gen(function* () {
+              if (input.onlyIfIdle) {
+                const current = yield* get(sessionID)
+                if (
+                  (yield* execution.isActive(sessionID)) ||
+                  (yield* admission.list(sessionID)).length > 0 ||
+                  current.outcome !== input.onlyIfIdle.outcome ||
+                  current.agent !== input.onlyIfIdle.agent ||
+                  current.model?.providerID !== input.onlyIfIdle.model?.providerID ||
+                  current.model?.id !== input.onlyIfIdle.model?.id ||
+                  current.model?.variant !== input.onlyIfIdle.model?.variant ||
+                  (current.time.idle && DateTime.toEpochMillis(current.time.idle)) !== input.onlyIfIdle.idle ||
+                  current.time.archived !== undefined ||
+                  current.agent === undefined
+                )
+                  return yield* new BusyError({ sessionID })
+              }
               yield* commitStaged(sessionID)
               const admitted = yield* admission.admit({
                 id: messageID,
                 sessionID: session.id,
                 item,
+                ...(input.onlyIfIdle ? {
+                  resume: {
+                    intent: { taskID: input.onlyIfIdle.taskID, requesterID: session.parentID ?? sessionID },
+                    claim: store.claim(sessionID),
+                  },
+                } : {}),
               })
               yield* wake
               return admitted
@@ -185,6 +216,7 @@ export const make = Effect.fn("Session.make")(function* () {
           )
         }).pipe(
           Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
+          Effect.catchTag("Session.BusyError", () => new PromptConflictError({ sessionID, messageID })),
         )
       }),
     ),
@@ -340,7 +372,7 @@ export const make = Effect.fn("Session.make")(function* () {
       ),
   )
   const interrupt = Effect.fn("Session.interrupt")(
-    (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) =>
+    (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean; readonly awaitSettlement?: boolean }) =>
       Effect.uninterruptible(execution.interrupt(sessionID, options)),
   )
   // Revert transitions share the inbox lock with admission and delivery, and run to completion once they hold it:

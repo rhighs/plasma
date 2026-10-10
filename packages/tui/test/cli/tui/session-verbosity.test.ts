@@ -50,10 +50,11 @@ const instruction = (id: string, paths: string[]): SessionMessageInfo => ({
   time: { created: 1 },
 })
 
-test("reasoning and exploration group at every level; other tools stand alone", () => {
+test("reasoning, exploration and writes group at every level; other tools stand alone", () => {
   for (const verbosity of ["medium", "high"] as const) {
     expect(partPath({ type: "reasoning" }, verbosity)).toEqual(["reasoning"])
     expect(partPath({ type: "tool", name: "read" }, verbosity)).toEqual(["exploration"])
+    expect(partPath({ type: "tool", name: "write" }, verbosity)).toEqual(["writes"])
   }
 })
 
@@ -64,6 +65,19 @@ test("medium and high add web tools to exploration and group instruction loads",
     expect(partPath({ type: "tool", name: "shell" }, verbosity)).toEqual([])
     expect(messagePath(instruction("i", ["AGENTS.md"]), verbosity)).toEqual(["instructions"])
   }
+})
+
+test("consecutive writes collapse into one writes group that a later tool ends", () => {
+  const rows = reduceSessionRows(
+    [assistant("a", [tool("w1", "write"), tool("w2", "write"), tool("sh", "shell")])],
+    new Set(),
+    false,
+    "medium",
+  )
+  expect(rows.map((row) => (row.type === "group" ? `${row.kind}:${row.size}` : row.type))).toEqual([
+    "writes:2",
+    "part",
+  ])
 })
 
 test("low wraps tools, thoughts and instruction loads in activity; text and other messages break it", () => {

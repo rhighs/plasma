@@ -62,6 +62,28 @@ describe("promptStatus", () => {
     expect(bare).toBe("opus-4.1 high │ ctx 42% 84k/200k │ ~/work/acme-api main │ 2 agents")
   })
 
+  test("marks context at or above eighty percent as a warning", () => {
+    const spans = promptStatus({ ...base, ctx: { tokens: 168_000, percent: 84, window: 200_000 }, width: 200 })
+
+    expect(spans.find((span) => span.text === "! ")?.tone).toBe("warning")
+    expect(spans.find((span) => span.text.startsWith("▰"))?.tone).toBe("warning")
+    expect(spans.find((span) => span.text === "84%")?.tone).toBe("warning")
+    expect(text(200, { ctx: { tokens: 168_000, percent: 84, window: 200_000 } })).toContain("ctx ! ▰▰▰▰▰▰▰▰▱▱ 84%")
+
+    const below = promptStatus({ ...base, ctx: { tokens: 158_000, percent: 79, window: 200_000 }, width: 200 })
+    expect(below.some((span) => span.tone === "warning")).toBe(false)
+  })
+
+  test("drops the context bar last, keeping percent and warning", () => {
+    const warning = { ctx: { tokens: 168_000, percent: 84, window: 200_000 } }
+    const full = text(200, warning).length
+    const withoutBar = text(full - 50, warning)
+
+    expect(withoutBar).not.toContain("▰")
+    expect(withoutBar).toContain("ctx ! 84%")
+    expect(withoutBar).toContain("opus-4.1")
+  })
+
   test("shortens the path from the left, keeping model and ctx", () => {
     const line = text(62)
     expect(line).toContain("…/acme-api main")

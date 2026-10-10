@@ -16,6 +16,7 @@ export function ChannelList(props: { context: Context; sessionID: string; onOpen
     props.context.data.on("channel.posted", load),
     props.context.data.on("channel.created", load),
     props.context.data.on("channel.updated", load),
+    props.context.data.on("channel.deleted", load),
     props.context.data.on("channel.read", load),
   ]
   onCleanup(() => disposers.forEach((dispose) => dispose()))
@@ -29,7 +30,13 @@ export function ChannelList(props: { context: Context; sessionID: string; onOpen
         <For each={list()}>
           {(item) => (
             <box flexDirection="row" gap={1} minWidth={0} onMouseUp={() => props.onOpen(item.channel.id)}>
-              <text fg={item.unread > 0 ? theme.text.base : theme.text.muted} wrapMode="none" truncate flexGrow={1} minWidth={0}>
+              <text
+                fg={item.unread > 0 ? theme.text.base : theme.text.muted}
+                wrapMode="none"
+                truncate
+                flexGrow={1}
+                minWidth={0}
+              >
                 #{item.channel.name}
               </text>
               <Show when={item.unread > 0}>
@@ -59,6 +66,7 @@ export function UnreadHint(props: { context: Context; sessionID: string; onOpen:
   const disposers = [
     props.context.data.on("channel.posted", load),
     props.context.data.on("channel.created", load),
+    props.context.data.on("channel.deleted", load),
     props.context.data.on("channel.read", load),
   ]
   onCleanup(() => disposers.forEach((dispose) => dispose()))

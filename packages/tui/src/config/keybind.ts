@@ -36,11 +36,17 @@ export type BindingValueSchema = Schema.Schema.Type<typeof BindingValueSchema>
 type Definition = {
   default: BindingValueSchema
   description: string
+  /** Kept so existing configurations still parse; no command is registered for this id. */
+  reserved?: boolean
 }
 
 export const LeaderDefault = "ctrl+x"
 
-const keybind = (value: Definition["default"], description: string): Definition => ({ default: value, description })
+const keybind = (
+  value: Definition["default"],
+  description: string,
+  options?: { reserved?: boolean },
+): Definition => ({ default: value, description, ...options })
 
 export const Definitions = {
   leader: keybind(LeaderDefault, "Leader key for keybind combinations"),
@@ -58,6 +64,7 @@ export const Definitions = {
   "supercode.settings": keybind("<leader>comma", "Open settings"),
   "service.restart": keybind("none", "Restart service"),
   "location.reload": keybind("none", "Reload configuration"),
+  "review.open": keybind("<leader>d", "Review this turn's changes"),
   "diff.open": keybind("none", "Open diff viewer"),
   "diff.close": keybind("escape,q", "Close diff viewer"),
   "diff.down": keybind("j,down", "Move diff viewer down"),
@@ -107,7 +114,7 @@ export const Definitions = {
   "session.tab.next": keybind("ctrl+tab,alt+down", "Switch to next open session tab"),
   "session.tab.previous": keybind("ctrl+shift+tab,alt+up", "Switch to previous open session tab"),
   "session.tab.history.back": keybind("none", "Go back in session tab history"),
-  "session.tab.history.forward": keybind("ctrl+i", "Go forward in session tab history"),
+  "session.tab.history.forward": keybind("none", "Deprecated: no command in this build", { reserved: true }),
   "session.tab.next_unread": keybind("alt+shift+down", "Switch to next unread session tab"),
   "session.tab.previous_unread": keybind("alt+shift+up", "Switch to previous unread session tab"),
   "session.tab.close": keybind("<leader>w", "Close current session tab"),
@@ -126,19 +133,20 @@ export const Definitions = {
   "session.background": keybind("ctrl+b", "Background blocking session tools"),
   "session.compact": keybind("<leader>c", "Compact the session"),
   "session.context": keybind("none", "Show what fills the context window"),
-  "session.goal": keybind("none", "Show or change the session goal"),
+  "session.goal": keybind("none", "Set the session goal"),
+  "session.goal.delete": keybind("<leader>shift+g", "Delete the session goal"),
   "session.aside": keybind("none", "Ask a side question"),
   btw_fork: keybind("<leader>f", "Fork the side-question answer into a session"),
   "session.cd": keybind("none", "Change working directory"),
-  "session.queued_prompts": keybind("<leader>q", "Manage queued prompts"),
+  "session.queued_prompts": keybind("<leader>shift+p", "Manage queued prompts"),
   "queued_prompt.undo": keybind("ctrl+u", "Undo queued prompt"),
   "queued_prompt.delete": keybind("ctrl+d", "Delete queued prompt"),
   "session.toggle.exploration_grouping": keybind("none", "Toggle related tool call grouping"),
   "session.verbosity.cycle": keybind("none", "Cycle transcript verbosity"),
   "agents.focus": keybind("<leader>o", "Focus running child agents"),
-  "conversations.open": keybind("<leader>d", "Open the conversations of this session tree"),
-  "session.child.next": keybind("right", "Go to next child session"),
-  "session.child.previous": keybind("left", "Go to previous child session"),
+  "conversations.open": keybind("<leader>v", "Open the conversations of this session tree"),
+  "session.child.next": keybind("none", "Deprecated: no command in this build", { reserved: true }),
+  "session.child.previous": keybind("none", "Deprecated: no command in this build", { reserved: true }),
   "session.parent": keybind("up", "Go to parent session"),
   "session.pin.toggle": keybind("ctrl+f", "Pin or unpin session in the session list"),
   "session.quick_switch.1": keybind("<leader>1", "Switch to session in quick slot 1"),
@@ -193,9 +201,11 @@ export const Definitions = {
   "messages.copy": keybind("<leader>y", "Copy message"),
   "session.undo": keybind("<leader>u", "Undo message"),
   "session.redo": keybind("<leader>r", "Redo message"),
-  "session.toggle.thinking": keybind("none", "Toggle thinking blocks visibility"),
+  "session.toggle.thinking": keybind("<leader>shift+t", "Toggle thinking blocks visibility"),
 
   "prompt.submit": keybind("none", "Submit prompt"),
+  "prompt.suggestion.accept": keybind("tab", "Accept the suggested prompt"),
+  "prompt.ultracode.ignore": keybind("alt+u", "Ignore the ultracode keyword for this prompt"),
   "prompt.queue": keybind("<leader>return", "Queue prompt"),
   "prompt.editor_context.clear": keybind("none", "Clear editor context"),
   "prompt.images.view": keybind("<leader>i", "View image attachments"),
@@ -278,7 +288,7 @@ export const Definitions = {
   "dialog.mcp.toggle": keybind("space", "Toggle MCP server"),
   "dialog.mcp.restart": keybind("ctrl+r", "Restart MCP server"),
   "dialog.plugins.error": keybind("space", "View plugin error"),
-  "dialog.plugins.install": keybind("shift+i", "Install plugin from plugin dialog"),
+  "dialog.plugins.install": keybind("none", "Deprecated: no command in this build", { reserved: true }),
   "dialog.plugins.update": keybind("ctrl+u", "Update plugin from plugin dialog"),
   "dialog.plugins.check": keybind("ctrl+r", "Check for plugin updates from plugin dialog"),
 
@@ -287,21 +297,29 @@ export const Definitions = {
   "plugins.list": keybind("none", "Open plugin manager dialog"),
   "plugins.install": keybind("none", "Install plugin"),
 
-  "which-key.toggle": keybind("ctrl+alt+k", "Toggle which-key panel"),
-  "which-key.layout.toggle": keybind("ctrl+alt+shift+k", "Switch which-key layout"),
-  "which-key.pending.toggle": keybind("ctrl+alt+shift+p", "Toggle which-key pending preview"),
-  "which-key.group.previous": keybind("ctrl+alt+left,ctrl+alt+[", "Previous which-key group"),
-  "which-key.group.next": keybind("ctrl+alt+right,ctrl+alt+]", "Next which-key group"),
-  "which-key.scroll.up": keybind("ctrl+alt+up,ctrl+alt+p", "Scroll which-key up"),
-  "which-key.scroll.down": keybind("ctrl+alt+down,ctrl+alt+n", "Scroll which-key down"),
-  "which-key.page.up": keybind("ctrl+alt+pageup", "Page which-key up"),
-  "which-key.page.down": keybind("ctrl+alt+pagedown", "Page which-key down"),
-  "which-key.home": keybind("ctrl+alt+home", "Jump to first which-key binding"),
-  "which-key.end": keybind("ctrl+alt+end", "Jump to last which-key binding"),
+  // Retained so old configurations still parse; the which-key panel is not part of this build.
+  "which-key.toggle": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.layout.toggle": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.pending.toggle": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.group.previous": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.group.next": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.scroll.up": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.scroll.down": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.page.up": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.page.down": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.home": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
+  "which-key.end": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
 } satisfies Record<string, Definition>
 
 type KeybindName = keyof typeof Definitions
 const KeybindNames = new Set<string>(Object.keys(Definitions))
+
+/** Ids kept for configuration compatibility that no longer resolve to a command. */
+export const Reserved = new Set(
+  Object.entries(Definitions)
+    .filter(([, item]) => item.reserved)
+    .map(([name]) => name),
+)
 
 export const KeybindOverrides = Schema.Struct(
   Object.fromEntries(

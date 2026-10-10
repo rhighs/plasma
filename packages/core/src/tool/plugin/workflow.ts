@@ -11,13 +11,26 @@ import { Workflow } from "../../workflow.js"
 export const name = "workflow"
 
 export const Input = Schema.Struct({
-  action: Schema.Literals(["list", "start", "status", "cancel"]),
-  name: Schema.optionalKey(Schema.String).annotate({ description: "start: the workflow to run, as named by list." }),
+  action: Schema.Literals(["list", "start", "status", "cancel", "save"]),
+  name: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "start: an existing workflow to run, as named by list. save: the name to save the script under; defaults to the run's name.",
+  }),
+  script: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "start: full module source for a dynamic workflow you write for this task. Use it when the task needs many agents or the user says ultracode.",
+  }),
+  path: Schema.optionalKey(Schema.String).annotate({
+    description: "start: an existing script file to run as a dynamic workflow.",
+  }),
   input: Schema.optionalKey(Schema.String).annotate({
     description: "start: the task for the workflow, with every detail and constraint it needs.",
   }),
   run: Schema.optionalKey(Schema.String).annotate({
-    description: "status/cancel: a run ID. Defaults to this session's latest run.",
+    description: "status/cancel/save: a run ID. Defaults to this session's latest run.",
+  }),
+  scope: Schema.optionalKey(Schema.Literals(["project", "global"])).annotate({
+    description: "save: write to .supercode/workflows in the project, or the global workflows directory. Defaults to project.",
   }),
 })
 
@@ -30,9 +43,28 @@ const Output = Schema.Struct({
 export const description = [
   "Runs Supercode workflows: scripted multi-agent pipelines linked to this session.",
   "list: the workflows available here, built-in and project (.supercode/workflows/*.ts), with descriptions.",
-  "start: runs a workflow on a task and returns its run ID. The built-in ultra workflow plans, explores, implements, verifies and reviews; use it for multi-file or high-risk changes.",
-  "status: a run's status, current phase and steps. cancel: stops a run.",
-  "A running workflow works on its own and messages you its result; do not duplicate its work or poll it.",
+  "start: runs a workflow. Pass name for an existing one, or script/path for a dynamic workflow you write for the task. It returns the run ID and runs in the background; it messages you its result, so do not duplicate its work.",
+  "status: a run's status, current phase and steps. cancel: stops a run. save: copies a run's script into .supercode/workflows (project) or the global workflows directory so it can be run by name later.",
+  "",
+  "Authoring a dynamic workflow script:",
+  "A script is a TypeScript module with a `meta` export and a default async function that receives the workflow context:",
+  '  export const meta = { name: "audit-auth", description: "...", phases: [{ title: "Map" }, { title: "Verify" }] }',
+  '  export default async (ctx) => { ...; return { summary: "..." } }',
+  "Declare the phases you will follow; they appear in the run's UI before they start.",
+  "",
+  "Context calls:",
+  "- ctx.task({ id?, title, prompt, agent?, model?, json?, schema?, continue?, isolation?, timeout?, optional? }) => TaskResult. One subagent with its own context window that can read and edit files and run commands. agent defaults to general; explore is read-only recon, review critiques, planner plans. model: fast | standard | strong, or provider/model#variant. json parses the reply into result.data; schema (JSON Schema) validates the reply and retries with a correction until it matches, then result.data holds the validated value. continue: an earlier TaskResult to continue that agent's session (use it for repairs). optional returns a failed result instead of failing the run.",
+  "- ctx.parallel([() => ..., ...]) runs branches concurrently, bounded by workflow.max_parallel, and returns results in input order. One failing branch fails the run.",
+  "- ctx.pipeline(items, stage1, stage2, ...) streams every item through the stages with no barrier between stages; each stage gets (previous, item, index). Prefer it over parallel for per-item fan-out.",
+  "- ctx.phase(title), ctx.log(text): progress markers.",
+  "- ctx.step(id, fn) runs fn once and replays its JSON result on resume; use it for deterministic computation.",
+  "- ctx.shell(command, options?), ctx.verify({ id?, commands, proposed? }), ctx.approve({ title, message }), ctx.criterion({ text, status, evidence }), ctx.message(to, text), ctx.fail(reason).",
+  "",
+  "Rules:",
+  "- Give every task a stable id: a resumed or retried run replays completed steps with the same id and input instead of redoing them.",
+  "- Keep the orchestration deterministic (no Date.now(), Math.random() or clock reads); a replay must take the same branches.",
+  "- Fan out read-only work; concurrent writers get a git worktree automatically.",
+  "- Verify before reporting: have agents check each other's claims, then return one summary object.",
 ].join("\n")
 
 export const phase = (steps: readonly Workflow.Step[]) => steps.filter((step) => step.kind === "phase").at(-1)?.title
@@ -108,11 +140,12 @@ export const Plugin = {
               if (input.action === "start") {
                 if (owner.id !== context.sessionID)
                   return yield* new ToolFailure({ message: "Only a top-level session can start a workflow." })
-                if (!input.name) return yield* new ToolFailure({ message: "start needs a workflow name" })
+                if (!input.name && !input.script && !input.path)
+                  return yield* new ToolFailure({ message: "start needs a workflow name, script or path" })
                 yield* permission
                   .assert({
                     action: name,
-                    resources: [input.name],
+                    resources: [input.name ?? "dynamic"],
                     sessionID: context.sessionID,
                     agent: context.agent,
                     source: { type: "tool", messageID: context.messageID, id: context.id },
@@ -120,12 +153,26 @@ export const Plugin = {
                   .pipe(Effect.mapError((err) => new ToolFailure({ message: "Workflow start denied", error: err })))
                 const run = yield* workflows.start({
                   sessionID: context.sessionID,
-                  workflow: input.name,
+                  workflow: input.name ?? "dynamic",
+                  ...(input.script ? { script: input.script } : {}),
+                  ...(input.path ? { path: input.path } : {}),
                   ...(input.input ? { input: input.input } : {}),
                 })
                 return {
                   output: { count: 1, run: run.id, status: run.status },
                   content: `Workflow ${run.workflow} started (run ${run.id}). It runs in the background and messages you its result; do not duplicate its work.`,
+                }
+              }
+              if (input.action === "save") {
+                const detail = yield* find(owner.id, input.run)
+                const definition = yield* workflows.save({
+                  runID: detail.run.id,
+                  ...(input.name ? { name: input.name } : {}),
+                  scope: input.scope ?? "project",
+                })
+                return {
+                  output: { count: 1, run: detail.run.id, status: detail.run.status },
+                  content: `Saved ${definition.name} (${definition.source}) to ${definition.path}. It can now be started by name.`,
                 }
               }
               const detail = yield* find(owner.id, input.run)

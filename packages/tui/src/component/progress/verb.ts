@@ -118,6 +118,12 @@ export function activity(messages: readonly SessionMessageInfo[], fmt: (path: st
   return "working"
 }
 
+/** The live line's activity slot while a step waits out retry backoff. */
+export function retryActivity(retry: { attempt: number; at: number }, now: number) {
+  const seconds = Math.max(0, Math.ceil((retry.at - now) / 1_000))
+  return seconds > 0 ? `Retrying in ${seconds}s · attempt ${retry.attempt}` : `Retry due · attempt ${retry.attempt}`
+}
+
 export function outputTokens(messages: readonly SessionMessageInfo[]): number {
   return messages.reduce(
     (sum, msg) => (msg.type === "assistant" && msg.tokens ? sum + msg.tokens.output + msg.tokens.reasoning : sum),

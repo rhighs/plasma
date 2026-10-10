@@ -99,13 +99,15 @@ for (const width of [80, 120]) {
     const lines = frame.split("\n")
     const idx = lines.indexOf(line)
     expect(lines[idx - 1]).toMatch(/^\s*─{20,}\s*$/)
-    expect(lines[idx - 2]).toMatch(/^\s*◆ /)
+    // No deterministic placeholder: the prompt stays blank until a suggestion arrives.
+    expect(lines[idx - 2]).toMatch(/^\s*◆\s*$/)
     expect(lines[idx - 3]).toMatch(/^\s*─{20,}\s*$/)
     // The commands line sits under the status bar and drops hints that do not fit.
     const hints = lines[idx + 1]!
     expect(hints).toContain("ctrl+p commands")
-    expect(hints).toContain("/mcps mcp servers")
-    expect(hints).toContain("ctrl+x m models")
+    expect(hints).toContain("ctrl+x o agents")
+    expect(hints).toContain("ctrl+x shift+m mcp servers")
+    expect(hints.includes("ctrl+x m models")).toBe(width >= 120)
     expect(hints.includes("f1 help")).toBe(width >= 120)
     expect(hints.trimEnd().length).toBeLessThanOrEqual(width)
     expect(frame).not.toContain("┃")
@@ -158,4 +160,42 @@ test("prompt highlights a known slash command and flags an unknown one", async (
   setup.mockInput.pressEscape()
   setup.mockInput.pressEnter()
   await setup.waitForFrame((f) => f.includes("Unknown command /nope — sent as text"), { maxPasses: 200 })
+}, 15_000)
+
+test("prompt glows the ultracode keyword and toggles the ignore hint", async () => {
+  await using state = await tmpdir()
+  await using setup = await setupApp(100, state.path)
+  await setup.ready
+  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
+
+  await setup.mockInput.typeText("ultracode build this")
+  const frame = await setup.waitForFrame((f) => f.includes("dynamic workflow requested for this turn"), { maxPasses: 200 })
+  if (process.env.PROMPT_FRAMES) console.log(`--- ultracode ---\n${lastLines(frame, 6)}`)
+  expect(frame).toContain("alt+u to ignore")
+  expect(frame).toContain("ultracode build this")
+
+  const keyword = "ultracode"
+  const line = setup
+    .captureSpans()
+    .lines.find((item) => item.spans.map((span) => span.text).join("").includes(keyword))!
+  const text = line.spans.map((span) => span.text).join("")
+  const offset = text.indexOf(keyword)
+  const colorAt = (position: number) => {
+    let cursor = 0
+    for (const span of line.spans) {
+      const start = cursor
+      cursor += span.text.length
+      if (position >= start && position < cursor) return span.fg.toInts()
+    }
+    return undefined
+  }
+  const colors = Array.from({ length: keyword.length }, (_, index) => colorAt(offset + index))
+  expect(colors.filter((color) => color !== undefined)).toHaveLength(keyword.length)
+  expect(new Set(colors.map((color) => color!.join(","))).size).toBeGreaterThanOrEqual(4)
+
+  setup.mockInput.pressKey("u", { meta: true })
+  const ignored = await setup.waitForFrame((f) => f.includes("ultracode keyword ignored for this prompt"), {
+    maxPasses: 200,
+  })
+  expect(ignored).toContain("alt+u to undo")
 }, 15_000)

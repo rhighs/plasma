@@ -2,6 +2,7 @@ import type { BoxRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { Keymap } from "../../context/keymap"
 import { useTheme } from "../../context/theme"
+import { resolveShortcutSurfaces, SHORTCUT_SURFACES } from "../../util/shortcuts"
 import { stringWidth } from "../../util/string-width"
 
 export type PromptHint = {
@@ -24,22 +25,6 @@ export function promptHints(hints: readonly PromptHint[], width: number) {
   return visible
 }
 
-type Hint = {
-  readonly id: string
-  readonly label: string
-  /** Shown when the command has no key binding, e.g. its slash command. */
-  readonly fallback?: string
-}
-
-const HINTS: readonly Hint[] = [
-  { id: "command.palette.show", label: "commands" },
-  { id: "agents.focus", label: "agents" },
-  { id: "mcp.list", label: "mcp servers", fallback: "/mcps" },
-  { id: "model.list", label: "models" },
-  { id: "session.list", label: "sessions" },
-  { id: "help.show", label: "help" },
-]
-
 /** The commands line under the status bar: key hints for seeing and doing things. */
 export function PromptHints() {
   const theme = useTheme()
@@ -47,13 +32,7 @@ export function PromptHints() {
   const shortcuts = Keymap.useShortcuts()
   const [width, setWidth] = createSignal(0)
   const hints = createMemo(() =>
-    promptHints(
-      HINTS.flatMap((hint) => {
-        const key = shortcuts.get(hint.id) || hint.fallback
-        return key ? [{ id: hint.id, key, label: hint.label }] : []
-      }),
-      Math.max(0, width() - 1),
-    ),
+    promptHints(resolveShortcutSurfaces(SHORTCUT_SURFACES, shortcuts), Math.max(0, width() - 1)),
   )
   return (
     <box

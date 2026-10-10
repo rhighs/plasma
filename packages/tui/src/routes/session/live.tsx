@@ -2,7 +2,7 @@ import type { SessionMessageInfo } from "@supercode/client"
 import { createMemo, Show } from "solid-js"
 import { LiveLine } from "../../component/progress/live-line"
 import { pulseAt, seconds, useNow } from "../../component/progress/pulse"
-import { activity, outputTokens } from "../../component/progress/verb"
+import { activity, outputTokens, retryActivity } from "../../component/progress/verb"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
 import { usePromptRef } from "../../context/prompt"
@@ -27,6 +27,15 @@ export function SessionLiveLine(props: { sessionID: string }) {
   const paths = usePathFormatter()
   const prompt = usePromptRef()
   const busy = createMemo(() => data.session.status(props.sessionID) === "running")
+  const retry = createMemo(() => {
+    const last = data.session.message.list(props.sessionID).findLast((msg) => msg.type === "assistant")
+    return last?.type === "assistant" ? last.retry : undefined
+  })
+  const retryNow = useNow(() => retry() !== undefined, 1_000)
+  const retryText = createMemo(() => {
+    const value = retry()
+    return value ? retryActivity(value, retryNow()) : undefined
+  })
   const animate = () => config.animations ?? true
   const now = useNow(() => busy() && animate())
   const cur = createMemo(() => turn(data.session.message.list(props.sessionID), (p) => paths.format(p)))
@@ -35,11 +44,11 @@ export function SessionLiveLine(props: { sessionID: string }) {
     return animate() && start !== undefined ? seconds(now() - start) : undefined
   })
   return (
-    <Show when={busy()}>
+    <Show when={busy() || retryText()}>
       <LiveLine
         theme={theme}
         pulse={pulseAt(now(), animate())}
-        activity={cur().activity}
+        activity={retryText() ?? cur().activity}
         cost={data.session.cost(props.sessionID)}
         elapsed={elapsed()}
         tokens={cur().tokens}

@@ -10,6 +10,7 @@ import {
   registerTimedLeader,
 } from "@opentui/keymap/addons/opentui"
 import { formatCommandBindings, formatKeySequence } from "@opentui/keymap/extras"
+import { getGraphSnapshot, type GraphSnapshotOptions } from "@opentui/keymap/extras/graph"
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui"
 import { KeymapProvider, useBindings, useKeymapSelector } from "@opentui/keymap/solid"
 import { useRenderer } from "@opentui/solid"
@@ -40,6 +41,9 @@ declare module "@opentui/keymap" {
 
 const MODE = { key: "supercode.mode", base: "base" } as const
 
+// The mounted keymap is process-global for diagnostics; only tests and devtools read the graph.
+let mounted: OpenTuiKeymap | undefined
+
 type OpenTuiKeymap = Parameters<typeof KeymapProvider>[0]["keymap"]
 type Mode = ReturnType<typeof createMode>
 type KeymapConfig = {
@@ -64,6 +68,7 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
   const renderer = useRenderer()
   const config: KeymapConfig = props.config ?? useConfig().data
   const keymap = createDefaultOpenTuiKeymap(renderer)
+  mounted = keymap
   const mode = createMode(keymap)
   let invocation: { readonly id: string; readonly input?: string } | undefined
   const dispatch = (id: string, input?: string) => {
@@ -151,6 +156,7 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
     )
   }
   onCleanup(() => {
+    if (mounted === keymap) mounted = undefined
     dispose.reverse().forEach((item) => item())
     mode.dispose()
   })
@@ -281,31 +287,42 @@ function useShortcuts() {
   const shortcuts = useKeymapSelector((keymap) => {
     const commands = keymap.getCommands({ visibility: "registered" }).map((command) => command.name)
     const bindings = keymap.getCommandBindings({ visibility: "registered", commands })
-    return new Map(
-      commands.map((id) => {
-        const current = bindings.get(id) ?? []
-        return [
-          id,
-          {
-            first: formatKeySequence(current[0]?.sequence, formatOptions(value.config)),
-            all: formatCommandBindings(current, formatOptions(value.config)),
-            list: current
-              .map((binding) => formatKeySequence(binding.sequence, formatOptions(value.config)))
-              .filter((shortcut): shortcut is string => shortcut !== undefined),
-          },
-        ]
-      }),
-    )
+    return {
+      map: new Map(
+        commands.map((id) => {
+          const current = bindings.get(id) ?? []
+          return [
+            id,
+            {
+              first: formatKeySequence(current[0]?.sequence, formatOptions(value.config)),
+              all: formatCommandBindings(current, formatOptions(value.config)),
+              list: current
+                .map((binding) => formatKeySequence(binding.sequence, formatOptions(value.config)))
+                .filter((shortcut): shortcut is string => shortcut !== undefined),
+            },
+          ]
+        }),
+      ),
+      // Surfaces gate state-dependent hints (interrupt, review) on the commands reachable in the
+      // current mode, so the hint line never advertises a key another command owns right now.
+      reachable: new Set(keymap.getCommands({ visibility: "reachable" }).map((command) => command.name)),
+    }
   })
   return {
     get(id: string) {
-      return shortcuts().get(id)?.first
+      return shortcuts().map.get(id)?.first
+    },
+    has(id: string) {
+      return shortcuts().map.has(id)
+    },
+    reachable(id: string) {
+      return shortcuts().reachable.has(id)
     },
     all(id: string) {
-      return shortcuts().get(id)?.all
+      return shortcuts().map.get(id)?.all
     },
     list(id: string) {
-      return shortcuts().get(id)?.list ?? []
+      return shortcuts().map.get(id)?.list ?? []
     },
   }
 }
@@ -416,6 +433,11 @@ export const Keymap = {
   usePendingSequence,
   useActiveKeys,
   useState,
+  /** Snapshots the live keymap graph; for diagnostics and tests. */
+  graph(options?: GraphSnapshotOptions<Renderable>) {
+    if (!mounted) throw new Error("Keymap.Provider is missing")
+    return getGraphSnapshot(mounted, options)
+  },
 } as const
 
 function createMode(keymap: OpenTuiKeymap) {

@@ -20,6 +20,9 @@ export function generateSyntax(theme: ResolvedThemeTokens) {
       background: feedback.warning.base,
       bold: true,
     }),
+    // The ultracode keyword glow: one rainbow step per character, plus a
+    // brighter shimmer variant the prompt sweeps across the word.
+    ...ultracodeRules(theme),
     rule(["comment", "comment.documentation"], syntax.comment, { italic: true }),
     rule(["string", "symbol", "character.special", "character"], syntax.string),
     rule(["number", "boolean", "constant", "float"], syntax.number),
@@ -93,4 +96,18 @@ function rule(
   style: Omit<ThemeTokenStyle["style"], "foreground"> = {},
 ): ThemeTokenStyle {
   return { scope, style: { foreground, ...style } }
+}
+
+/** Kept in step with `ULTRACODE_GLOW_STEPS` in the TUI's prompt/ultracode module. */
+const ULTRACODE_GLOW_STEPS = 7
+
+function ultracodeRules(theme: ResolvedThemeTokens) {
+  const hues = Array.from({ length: ULTRACODE_GLOW_STEPS }, (_, index) => {
+    const hue = theme.categorical[index % Math.max(1, theme.categorical.length)] ?? theme.categorical[0]
+    return hue?.[400] ?? theme.hue.accent[400]
+  })
+  return [
+    ...hues.map((hue, index) => rule([`extmark.ultracode.${index}`], hue, { bold: true })),
+    ...hues.map((hue, index) => rule([`extmark.ultracode.shimmer.${index}`], theme.increase(hue, 70), { bold: true })),
+  ]
 }

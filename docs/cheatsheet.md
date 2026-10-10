@@ -19,8 +19,8 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
   ```
 
   A value is one key, a comma-separated list, or `"none"` (or `false`) to unbind. Rows without an id are fixed keys inside one view.
-- Some defaults share a key and depend on focus: `ctrl+x q` is both exit and the queued-prompts view, and `ctrl+b` is both cursor-left in the prompt and "send blocking tools to the background". `ctrl+c` interrupts a running session; when idle it clears prompt input. `ctrl+d` or `ctrl+x q` exits.
-- `ctrl+p` opens the command palette, which lists every command with its current binding. `f1` opens the help sheet. `ctrl+alt+k` toggles the which-key panel, which lists the available bindings.
+- Some defaults share a key and depend on focus: `ctrl+b` is both cursor-left in the prompt and "send blocking tools to the background", and `ctrl+c` interrupts a running session; when idle it clears prompt input. `ctrl+d` or `ctrl+x q` exits.
+- `ctrl+p` opens the command palette, which lists every command with its current binding. `f1` opens the help sheet.
 
 ## Global
 
@@ -45,17 +45,6 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+x ←` | Focus the session pane | `pane.focus.left` |
 | `ctrl+x →` | Focus the right pane | `pane.focus.right` |
 | `ctrl+z` | Suspend the TUI (resume with `fg`) | `terminal.suspend` |
-| `ctrl+alt+k` | Toggle the which-key panel | `which-key.toggle` |
-| `ctrl+alt+shift+k` | Switch the which-key layout | `which-key.layout.toggle` |
-| `ctrl+alt+shift+p` | Toggle the which-key pending preview | `which-key.pending.toggle` |
-| `ctrl+alt+←, ctrl+alt+[` | Previous which-key group | `which-key.group.previous` |
-| `ctrl+alt+→, ctrl+alt+]` | Next which-key group | `which-key.group.next` |
-| `ctrl+alt+↑, ctrl+alt+p` | Scroll which-key up | `which-key.scroll.up` |
-| `ctrl+alt+↓, ctrl+alt+n` | Scroll which-key down | `which-key.scroll.down` |
-| `ctrl+alt+pgup` | Page which-key up | `which-key.page.up` |
-| `ctrl+alt+pgdn` | Page which-key down | `which-key.page.down` |
-| `ctrl+alt+home` | First which-key binding | `which-key.home` |
-| `ctrl+alt+end` | Last which-key binding | `which-key.end` |
 
 ## Prompt and editing
 
@@ -64,13 +53,14 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | Key | Action | Keybind id |
 |---|---|---|
 | `enter` | Submit | `input.submit` |
+| `tab` | Accept the suggested next prompt into the empty input | `prompt.suggestion.accept` |
 | `ctrl+x enter` | Queue the prompt | `prompt.queue` |
 | `shift+enter, ctrl+enter, alt+enter, ctrl+j` | Insert a newline (`shift+enter` and `ctrl+enter` only where the terminal reports them) | `input.newline` |
 | `ctrl+c` | Clear the input when idle; interrupt instead while running | `prompt.clear` |
 | `ctrl+v` | Paste from the clipboard | `prompt.paste` |
 | `↑` / `↓` | Previous / next prompt from history | `prompt.history.previous`, `prompt.history.next` |
 | `ctrl+x i` | View image attachments | `prompt.images.view` |
-| `ctrl+x q` | Manage queued prompts | `session.queued_prompts` |
+| `ctrl+x shift+p` | Manage queued prompts | `session.queued_prompts` |
 | `ctrl+u` | Undo a queued prompt (in the queue view) | `queued_prompt.undo` |
 | `ctrl+d` | Delete a queued prompt (in the queue view) | `queued_prompt.delete` |
 | `ctrl+d` | Delete a stash entry (in the stash list) | `stash.delete` |
@@ -144,6 +134,8 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+x r` | Redo | `session.redo` |
 | `ctrl+x y` | Copy the last assistant message | `messages.copy` |
 | `ctrl+x x` | Export the transcript | `session.export` |
+| `ctrl+x d` | Review this turn's changes | `review.open` |
+| `ctrl+x shift+t` | Toggle thinking blocks visibility | `session.toggle.thinking` |
 | `ctrl+x f` | Search the transcript | `session.search` |
 | `f3` / `shift+f3` | Next / previous search match | `session.search.next`, `session.search.previous` |
 | `ctrl+x g` | Timeline: jump to any prompt | `session.timeline` |
@@ -154,7 +146,6 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+alt+y` / `ctrl+alt+e` | Scroll one line | `session.line.up`, `session.line.down` |
 | `ctrl+g, home, alt+home` | First message | `session.first` |
 | `ctrl+alt+g, end` | Last message | `session.last` |
-| `←` / `→` | Previous / next child session (inside a subagent's session) | `session.child.previous`, `session.child.next` |
 | `↑` | Go to the parent session (inside a subagent's session) | `session.parent` |
 | `ctrl+x o` | Focus running child agents above the prompt; arrows select, `enter` opens, `escape` leaves. Click an agent to open it. | `agents.focus` |
 | `ctrl+x p` | Workflow graph of the current run | none (fixed) |
@@ -206,7 +197,6 @@ Session tabs are on when `tabs.mode` is `on`, or `auto` (the default) and the te
 | `ctrl+x 0, ctrl+0` | Tab 10 | `session.tab.select.10` |
 | `ctrl+x w` | Close the tab | `session.tab.close` |
 | `ctrl+shift+t` | Reopen the last closed tab | `session.tab.reopen` |
-| `ctrl+i` | Forward in tab history | `session.tab.history.forward` |
 | `escape`, `ctrl+c` | Close the tab menu | none (fixed) |
 
 ## Pickers and sheets
@@ -241,7 +231,7 @@ Pickers (models, sessions, agents, themes, workflows, tasks) open as bottom shee
 | `ctrl+r` / `ctrl+d` | Integrations: rename / delete an account | `dialog.integration.rename`, `dialog.integration.delete` |
 | `enter` | Plugins: enable or disable | `plugins.toggle` |
 | `space` | Plugins: view the error | `dialog.plugins.error` |
-| `shift+i` / `ctrl+u` / `ctrl+r` | Plugins: install / update / check for updates | `dialog.plugins.install`, `dialog.plugins.update`, `dialog.plugins.check` |
+| `ctrl+u` / `ctrl+r` | Plugins: update / check for updates | `dialog.plugins.update`, `dialog.plugins.check` |
 | `ctrl+f` | Permission prompt: fullscreen | `permission.prompt.fullscreen` |
 | `y` / `n` | Confirm dialog: yes / no (`←` / `→` and `enter` also work) | none (fixed) |
 | `↓, j` / `↑, k`, `pgdn` / `pgup` | Help sheet: scroll | none (fixed) |
@@ -314,7 +304,7 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/exit` | `/quit`, `/q` | Exit | |
 | `/export` | | Export the transcript as Markdown or JSON (session) | |
 | `/fork` | | Fork the session from a message (session) | |
-| `/goal` | | Show or change the session goal (session). See below. | `<condition>`, `set`, `status`, `accept`, `pause`, `resume`, `done`, `clear` |
+| `/goal` | | Set the session goal and keep working toward it (session). See below. | `<condition>` |
 | `/help` | | Help sheet | |
 | `/init` | | Guided `AGENTS.md` setup (server command) | extra instructions (optional) |
 | `/models` | | Model picker | |
@@ -331,29 +321,23 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/settings` | | Settings page | |
 | `/skills` | | Skill picker | |
 | `/status` | | Status | |
-| `/tasks` | | Open the session of any task, subagent or teammate | |
 | `/terminal` | | New terminal in the terminal pane | |
 | `/themes` | | Theme picker | |
 | `/timeline` | | Jump to any prompt (session) | |
 | `/undo` | | Undo the last prompt (session) | |
 | `/variants` | `/thinking`, `/effort` | Model variant picker | |
-| `/workflow` | `/wf` | Start or control a workflow. See below. | `<name> [task]`, `run <name> [task]`, `pause`, `resume`, `retry`, `cancel`, `status` |
+| `/ultracode` | | Toggle ultracode for the session (each substantive task is planned as a workflow) | `on`, `off` |
 | `/worktrees` | | Manage worktrees and move the session between them | |
 
 `/share` and `/unshare` are registered but only report that sharing is not available. Custom commands (`command/*.md` in your config directories) and MCP prompts also appear in the `/` list; an MCP prompt is named `<server>:<prompt>`.
 
-### `/workflow`
+### Workflows
 
-| Form | What it does |
-|---|---|
-| `/workflow` | Pick a workflow, then describe the task (optional when a goal is set) |
-| `/workflow <name> [task]` | Start the named workflow, for example `/workflow ultra add a --json flag` |
-| `/workflow run <name> [task]` | Start a workflow whose name collides with a control word |
-| `/workflow pause` | Pause the current run |
-| `/workflow resume` | Resume a paused run; finished steps replay from the journal |
-| `/workflow retry` | Re-run a failed run from its failed step |
-| `/workflow cancel` | Cancel the run |
-| `/workflow status` | Open the pipeline graph |
+Workflows start from the command palette (`ctrl+p` → Workflow) or by name when one already exists in the session; the slash commands are gone. While a run is active, the workflow page (`ctrl+x p`, or the run line above the prompt) shows phases on the left and agents on the right: `p` pause/resume, `r` retry, `x` stop, `s` save a dynamic run's script as a named workflow, `enter` open the selected agent's session. The Tasks entry in the command palette, or the sidebar tree, opens the session of any task, subagent or teammate.
+
+### `/ultracode`
+
+Type `ultracode` in a prompt and the agent writes a workflow for that task and runs it instead of working through it inline. `/ultracode` keeps that on for the session (`/ultracode off`, `/effort high`, or `/effort ultracode` also work); the footer shows an `ultracode` badge while it is on. The mode is session-only. Saved scripts land in `.supercode/workflows/` (project) or `~/.config/supercode/workflows/` (global). See `docs/workflows.md`.
 
 ### `/goal`
 
@@ -366,14 +350,11 @@ criteria are met, without a completion claim.
 
 | Form | What it does |
 |---|---|
-| `/goal` | Show the goal, its criteria, evidence and running time; asks for a condition when none is set |
-| `/goal <condition>` (or `/goal set <condition>`) | Set the goal and start working toward it |
-| `/goal status` | Show the goal |
-| `/goal accept <criterion>` | Add an acceptance criterion |
-| `/goal pause` | Pause an active goal |
-| `/goal resume` | Resume a paused or completed goal and continue working |
-| `/goal done` (or `complete`) | Mark the goal completed |
-| `/goal clear` (or `stop`, `off`, `reset`, `none`, `cancel`) | Remove the goal |
+| `/goal <condition>` | Set the goal and start working toward it |
+| `/goal` | Ask for a condition, prefilled with the current one |
+| `ctrl+x shift+g` | Delete the goal |
+
+Acceptance criteria and completion belong to the agent's `goal` tool; the TUI only sets and deletes.
 
 Goals apply to the top-level session, not to a subagent's session. Auto-continue is on by default
 (`goal.auto_continue: false` hands the pacing back to you) and skips a turn while background subagents, teammates or
@@ -411,9 +392,7 @@ These commands exist but have no default key. Most are also in the command palet
 | `session.toggle.exploration_grouping` | Toggle grouping of related tool calls |
 | `session.verbosity.cycle` | Cycle transcript verbosity |
 | `session.message.next` / `session.message.previous` | Next / previous message |
-| `session.toggle.thinking` | Show or hide thinking blocks |
 | `model.cycle_favorite` / `model.cycle_favorite_reverse` | Next / previous favorite model |
-| `mcp.list` | MCP servers |
 | `provider.connect` | Connect a provider |
 | `agent.cycle` / `agent.cycle.reverse` | Next / previous agent |
 | `variant.list` | Variant picker |
@@ -425,4 +404,4 @@ These commands exist but have no default key. Most are also in the command palet
 | `terminal.title.toggle` | Toggle the terminal title |
 | `plugins.list` / `plugins.install` | Plugin manager / install a plugin |
 
-`diff.toggle`, `diff.expand`, `diff.expand_all`, `diff.collapse` and `diff.switch_focus` are kept only so old configs still load; they do nothing.
+`diff.toggle`, `diff.expand`, `diff.expand_all`, `diff.collapse` and `diff.switch_focus` are kept only so old configs still load; they do nothing. The same goes for the `which-key.*` ids (no panel in this build), `session.child.next`, `session.child.previous`, `session.tab.history.forward` and `dialog.plugins.install`.

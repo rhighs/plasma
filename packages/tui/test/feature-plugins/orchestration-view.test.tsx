@@ -39,6 +39,10 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
       format: { path: (p: string) => p },
       router: { navigate: (to: unknown) => nav.push(to) },
       toast: { show: () => {} },
+      dialog: {
+        prompt: async () => "dynamic-check",
+        select: async () => "project",
+      },
     },
     keymap: { layer: (fn: () => Layer) => layers.push(fn) },
     client: {
@@ -47,6 +51,10 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
         resume: async () => void calls.push("resume"),
         retry: async () => void calls.push("retry"),
         cancel: async () => void calls.push("cancel"),
+        save: async (input: { name?: string; scope?: string }) => {
+          calls.push(`save:${input.name}:${input.scope}`)
+          return { name: input.name, source: input.scope, path: "/tmp/saved.ts" }
+        },
       },
     },
   } as unknown as Context
@@ -205,7 +213,7 @@ test("inline progress shows the pipeline and only running child sessions at 44/8
       await app.renderOnce()
       const frame = app.captureCharFrame()
       console.log(`--- progress @${width}\n${frame}`)
-      expect(frame).toContain("Agents")
+      expect(frame).toContain("agents")
       expect(frame).toContain("◆ explore: Explore")
       expect(frame).not.toContain("ses_wait")
       expect(frame).not.toContain("ses_done")
@@ -266,7 +274,7 @@ test("focused running agent selection survives other children disappearing, then
     setFamily(["ses_v", "ses_done"])
     await app.renderOnce()
     expect(focused()).toBe(false)
-    expect(app.captureCharFrame()).not.toContain("Agents")
+    expect(app.captureCharFrame()).not.toContain("agents")
   } finally {
     app.renderer.destroy()
   }
@@ -309,7 +317,7 @@ test("agent row uses its rendered pane width and scrolls selection into view", a
   }
 })
 
-test("the tree roster marks the session on screen, nests children and opens rows from the keyboard", async () => {
+test("the tree roster lists agents, nests children and opens rows from the keyboard", async () => {
   Date.now = () => NOW
   setRuns("ses_v", [])
   const { ctx, press, nav } = context()
@@ -336,12 +344,19 @@ test("the tree roster marks the session on screen, nests children and opens rows
     await app.renderOnce()
     const frame = app.captureCharFrame()
     console.log(`--- tree at root\n${frame}`)
-    expect(frame).toContain("auth refactor")
-    expect(frame).toContain("you are here")
+    // The session is not a row: the roster is a list of its agents, nested under each other.
+    expect(frame).not.toContain("auth refactor")
+    expect(frame).not.toContain("you are here")
+    expect(frame).not.toContain("▍")
+    expect(frame).not.toContain("agents")
     expect(frame).toContain("build")
-    expect(frame).toContain("└ ◆ explore")
+    expect(frame).toContain("└── ◆ explore")
     expect(frame).toContain("refactor jwt middleware")
     expect(frame).not.toContain("◆ explore: Explore")
+    press("up")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toMatch(/▸.*◆ build/)
+    expect(app.captureCharFrame()).not.toContain("▍")
   } finally {
     app.renderer.destroy()
   }
@@ -354,14 +369,14 @@ test("the tree roster marks the session on screen, nests children and opens rows
     await child.renderOnce()
     const frame = child.captureCharFrame()
     console.log(`--- tree inside a child\n${frame}`)
-    // The roster survives inside a child session and says where you are.
-    expect(frame).toContain("parent session")
-    expect(frame).toMatch(/▍.*explore/)
+    // The roster survives inside a child session without repeating where you are.
+    expect(frame).not.toContain("you are here")
+    expect(frame).not.toContain("▍")
+    expect(frame).toContain("└── ◆ explore")
     expect(frame).toContain("↑↓ move · ⏎ open · ← parent session · esc back")
     child.renderOnce()
     press("down")
     await child.renderOnce()
-    press("down")
     press("return")
     expect(nav).toEqual([{ type: "session", sessionID: "ses_probe" }])
     press("left")
@@ -407,7 +422,7 @@ test("the palette style keeps the roster out of the way", async () => {
     await app.renderOnce()
     const frame = app.captureCharFrame()
     console.log(`--- palette\n${frame}`)
-    expect(frame).not.toContain("Agents")
+    expect(frame).not.toContain("agents")
     expect(frame).not.toContain("↑↓ move")
     expect(frame).toContain("ultra · ✓ plan ─▶ ◆ explore ×4")
   } finally {
@@ -415,59 +430,118 @@ test("the palette style keeps the roster out of the way", async () => {
   }
 })
 
-test("the workflow page moves between stages, drills in and drives the run", async () => {
+test("the wide workflow page lists phases and agents and opens an agent session", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx, press, nav } = context(messages)
+  const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => {}} />, {
+    width: 120,
+    height: 24,
+  })
+  try {
+    await app.renderOnce()
+    const frame = markSelected(app.captureSpans())
+    console.log(`--- workflow wide\n${frame}`)
+    expect(frame).toContain("phases")
+    expect(frame).toMatch(/1 plan/)
+    expect(frame).toMatch(/2 explore/)
+    expect(frame).toContain("explore · 4 agents")
+    expect(frame).toContain("Explore: question 3")
+    expect(frame).toMatch(/explore · 2\.1k · 1m/)
+
+    press("down")
+    press("down")
+    press("down")
+    await app.renderOnce()
+    const agent = markSelected(app.captureSpans())
+    console.log(`--- workflow wide agent\n${agent}`)
+    expect(agent).toMatch(/▸ ◆ Explore: question 3/)
+    expect(agent).toContain('• Searched "retry" · 14 hits')
+    expect(agent).toContain("◆ reading src/db.ts")
+    press("return")
+    expect(nav).toEqual([{ type: "session", sessionID: "ses_e3" }])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("the narrow workflow page moves between stages, drills in and drives the run", async () => {
   Date.now = () => NOW
   seed()
   const { ctx, press, calls } = context(messages)
   let back = 0
-  for (const width of [120, 80]) {
-    const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => back++} />, {
-      width,
-      height: 24,
-    })
-    try {
-      await app.renderOnce()
-      const graph = markSelected(app.captureSpans())
-      console.log(`--- workflow @${width}\n${graph}`)
-      if (width >= 90) {
-        expect(graph).toMatch(/plan ──▶ explore ×4 ──▶ implement ──▶ verify ──▶ review ──▶ acceptance/)
-        expect(graph).toMatch(/✓ 4s\s+◆ 3\/4 1m\s+○/)
-      } else {
-        expect(graph).toMatch(/▸ ◆ explore ×4\s+3\/4 1m/)
-        expect(graph).toMatch(/ {2}✓ plan\s+4s/)
-      }
-      expect(graph).toContain("explore ×4 · running · 3/4 · 1m")
-      expect(graph).not.toContain("Explore: question 3")
+  const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => back++} />, {
+    width: 80,
+    height: 24,
+  })
+  try {
+    await app.renderOnce()
+    const graph = markSelected(app.captureSpans())
+    console.log(`--- workflow narrow\n${graph}`)
+    expect(graph).toMatch(/▸ ◆ explore ×4\s+3\/4 1m/)
+    expect(graph).toMatch(/ {2}✓ plan\s+4s/)
+    expect(graph).toContain("explore ×4 · running · 3/4 · 1m")
+    expect(graph).not.toContain("Explore: question 3")
 
-      press("return")
-      await app.renderOnce()
-      const drilled = markSelected(app.captureSpans())
-      console.log(`--- workflow drilled @${width}\n${drilled}`)
-      expect(drilled).toContain("▸ ✓ Explore: question 0")
-      press("down")
-      press("down")
-      press("down")
-      await app.renderOnce()
-      const agent = markSelected(app.captureSpans())
-      console.log(`--- workflow agent @${width}\n${agent}`)
-      expect(agent).toMatch(/▸ ◆ Explore: question 3\s+explore · 1m · 2\.1k/)
-      expect(agent).toContain('• Searched "retry" · 14 hits')
-      expect(agent).toContain("◆ reading src/db.ts")
+    press("return")
+    await app.renderOnce()
+    const drilled = markSelected(app.captureSpans())
+    console.log(`--- workflow narrow drilled\n${drilled}`)
+    expect(drilled).toContain("▸ ✓ Explore: question 0")
+    press("down")
+    press("down")
+    press("down")
+    await app.renderOnce()
+    const agent = markSelected(app.captureSpans())
+    console.log(`--- workflow narrow agent\n${agent}`)
+    expect(agent).toMatch(/▸ ◆ Explore: question 3\s+explore · 1m · 2\.1k/)
+    expect(agent).toContain('• Searched "retry" · 14 hits')
+    expect(agent).toContain("◆ reading src/db.ts")
 
-      press("escape")
-      await app.renderOnce()
-      expect(app.captureCharFrame()).not.toContain('Searched "retry"')
-      press("left")
-      await app.renderOnce()
-      expect(app.captureCharFrame()).toContain("plan · done · 4s")
-      press("escape")
-      press("p")
-      press("x")
-      press("r")
-    } finally {
-      app.renderer.destroy()
-    }
+    press("escape")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain('Searched "retry"')
+    press("left")
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("plan · done · 4s")
+    press("escape")
+    press("p")
+    press("x")
+    press("r")
+  } finally {
+    app.renderer.destroy()
   }
-  expect(back).toBe(2)
-  expect(calls).toEqual(["pause", "cancel", "retry", "pause", "cancel", "retry"])
+  expect(back).toBe(1)
+  expect(calls).toEqual(["pause", "cancel", "retry"])
+})
+
+test("the workflow page saves a run that has a script", async () => {
+  Date.now = () => NOW
+  setSteps("wfr_dyn", [])
+  setTasks("ses_v", [])
+  setRuns("ses_v", [
+    {
+      ...run,
+      id: "wfr_dyn",
+      workflow: "dynamic-check",
+      source: "dynamic",
+      path: "/tmp/dynamic-check.ts",
+      status: "completed",
+      time: { created: NOW - 5_000, updated: NOW, completed: NOW },
+    },
+  ])
+  const { ctx, press, calls } = context()
+  const app = await testRender(() => <WorkflowPage context={ctx} sessionID="ses_v" onBack={() => {}} />, {
+    width: 120,
+    height: 20,
+  })
+  try {
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("s save")
+    press("s")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(calls).toContain("save:dynamic-check:project")
+  } finally {
+    app.renderer.destroy()
+  }
 })

@@ -10,6 +10,7 @@ import { SessionSchema } from "./schema.js"
 import type { SessionTable } from "./sql.js"
 import { PersistedRevert } from "@supercode/schema/session-revert"
 import { Money } from "@supercode/schema/money"
+import { Task } from "@supercode/schema/task"
 
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 
@@ -50,6 +51,13 @@ export function fromRow(row: typeof SessionTable.$inferSelect): SessionSchema.In
     }),
     subpath: row.path ? RelativePath.make(row.path) : undefined,
     metadata: row.metadata ?? undefined,
+    resume:
+      row.resume_requester_id && row.resume_task_id
+        ? {
+            requesterID: SessionSchema.ID.make(row.resume_requester_id),
+            taskID: Task.ID.make(row.resume_task_id),
+          }
+        : undefined,
     permissions: row.permission ?? undefined,
     revert: row.revert ? decodeRevert(row.revert) : undefined,
     outcome: row.idle_outcome ?? undefined,

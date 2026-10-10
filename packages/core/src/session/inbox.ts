@@ -170,15 +170,23 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
     readonly item: Item & { readonly type: Type }
+    /** Explicit resume already owns a recoverable job; publish its intent and claim with admission. */
+    readonly resume?: { readonly intent: NonNullable<SessionSchema.Info["resume"]>; readonly claim: Effect.Effect<void> }
   }) {
     const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
     if (existing !== undefined) return existing
-    const admitted = yield* bus
-      .publish(SessionEvent.InboxEnqueued, {
+    const data = {
         inboxID: request.id,
         sessionID: request.sessionID,
         item: request.item,
-      })
+    }
+    const resume = request.resume
+    const admitted = yield* (resume
+      ? bus.publishAll([
+          [SessionEvent.ResumeRequested, { sessionID: request.sessionID, ...resume.intent }],
+          [SessionEvent.InboxEnqueued, data, { commit: () => resume.claim }],
+        ]).pipe(Effect.map((events) => events[1]))
+      : bus.publish(SessionEvent.InboxEnqueued, data))
       .pipe(
         Effect.map((event) =>
           Info.make({

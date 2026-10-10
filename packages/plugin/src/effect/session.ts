@@ -1,5 +1,5 @@
 import type { SessionApi } from "@supercode/client/effect/api"
-import type { GenerationOptionsFields, Message, SystemPart } from "@supercode/ai"
+import type { GenerationOptionsFields, Message, SystemPart, ToolFailure } from "@supercode/ai"
 import type { Agent } from "@supercode/schema/agent"
 import type { Model } from "@supercode/schema/model"
 import type { PromptInput } from "@supercode/schema/prompt-input"
@@ -8,7 +8,7 @@ import type { SessionInbox } from "@supercode/schema/session-inbox"
 import type { SessionError } from "@supercode/schema/session-error"
 import type { SessionMessage } from "@supercode/schema/session-message"
 import type { TokenUsage } from "@supercode/schema/token-usage"
-import type { JsonSchema, Types } from "effect"
+import type { Effect, JsonSchema, Types } from "effect"
 import type { ModelHooks } from "./registration.js"
 
 export interface SessionPrompt {
@@ -54,11 +54,16 @@ export interface SessionTitle extends SessionRequest {
   result?: string
 }
 
+export interface SessionSuggestion extends SessionRequest {
+  /** Set to use this suggestion and skip the model request. */
+  result?: string
+}
+
 /**
  * Why a Session request is being made. Auxiliary requests share the Session's
  * hook identity but need to be told apart from the agent loop.
  */
-export type SessionRequestKind = "primary" | "compaction" | "title" | "generate"
+export type SessionRequestKind = "primary" | "compaction" | "title" | "suggestion" | "generate"
 
 export interface SessionModelRequest {
   readonly sessionID: Session.ID
@@ -141,6 +146,7 @@ export interface SessionHooks {
   readonly compaction: SessionCompaction
   readonly generate: SessionGenerate
   readonly title: SessionTitle
+  readonly suggestion: SessionSuggestion
   readonly "model.request": SessionModelRequest
   readonly "http.request": SessionHttpRequest
   readonly "http.response": SessionHttpResponse
@@ -167,4 +173,22 @@ export type SessionDomain = Pick<
   | "context"
 > & {
   readonly hook: ModelHooks<SessionHooks>
+  /** Launches a background child Session on a task and starts it. */
+  readonly spawn: (input: SessionSpawnInput) => Effect.Effect<SessionSpawnResult, ToolFailure>
+  /** Whether the Session currently has a running execution in this process. */
+  readonly active: (sessionID: Session.ID) => Effect.Effect<boolean>
+}
+
+export interface SessionSpawnInput {
+  readonly parentID: Session.ID
+  readonly title: string
+  readonly agent: string
+  readonly prompt: string
+  /** A model tier, `providerID/modelID`, `providerID/modelID#variant`, or a resolved reference. */
+  readonly model?: string | Model.Ref
+}
+
+export interface SessionSpawnResult {
+  readonly sessionID: Session.ID
+  readonly taskID: string
 }

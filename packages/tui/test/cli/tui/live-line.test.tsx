@@ -3,6 +3,7 @@ import { testRender } from "@opentui/solid"
 import { resolveTheme, selectTheme } from "@supercode/theme/tui"
 import { expect, test } from "bun:test"
 import { LiveLine } from "../../../src/component/progress/live-line"
+import { retryActivity } from "../../../src/component/progress/verb"
 import { supercodeV2 } from "../../fixture/themes"
 
 const theme = resolveTheme(selectTheme(supercodeV2, "dark"))
@@ -121,6 +122,58 @@ test("live status drops metadata when the available width narrows", async () => 
     const frame = await app.waitForFrame((frame) => frame.includes("ctrl+c interrupt") && !frame.includes("$0.00"))
     expect(frame).toContain("ctrl+c interrupt")
     expect(frame).not.toContain("$0.00")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("retry backoff renders in the activity slot with the attempt", async () => {
+  expect(retryActivity({ attempt: 2, at: 10_000 }, 5_000)).toBe("Retrying in 5s · attempt 2")
+  expect(retryActivity({ attempt: 2, at: 1_000 }, 5_000)).toBe("Retry due · attempt 2")
+  const app = await testRender(
+    () => (
+      <LiveLine
+        theme={theme}
+        pulse="◆"
+        activity={retryActivity({ attempt: 2, at: 10_000 }, 5_000)}
+        cost={0}
+        elapsed={62_000}
+      />
+    ),
+    { width: 120, height: 1 },
+  )
+  try {
+    await app.renderOnce()
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain(
+      "◆ Working · Retrying in 5s · attempt 2 · $0.00 · 1m02 · ctrl+c interrupt",
+    )
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("narrow retry lines truncate the backoff before the interrupt command", async () => {
+  const app = await testRender(
+    () => (
+      <LiveLine
+        theme={theme}
+        pulse="◆"
+        activity={retryActivity({ attempt: 2, at: 605_000 }, 5_000)}
+        cost={0}
+        elapsed={0}
+      />
+    ),
+    { width: 40, height: 1 },
+  )
+  try {
+    await app.renderOnce()
+    await app.renderOnce()
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("◆ Working")
+    expect(frame).toContain("ctrl+c interrupt")
+    expect(frame).not.toContain("$0.00")
+    expect(frame).not.toContain("attempt 2")
   } finally {
     app.renderer.destroy()
   }

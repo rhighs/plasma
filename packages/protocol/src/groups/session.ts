@@ -133,6 +133,11 @@ const PublicSessionTransfer = Schema.Struct({
   messages: Schema.Array(PublicSessionMessage),
 }).annotate({ identifier: "SessionTransfer.Data" })
 
+const PublicSessionImport = Schema.Struct({
+  info: Schema.Struct(Struct.omit(PublicSessionInfo.fields, ["resume"])),
+  messages: Schema.Array(PublicSessionMessage),
+})
+
 const PublicMovePayload = Schema.Struct({
   ...Struct.omit(SessionInbox.MovePayload.fields, ["location"]),
   location: Location.PublicRef,
@@ -245,7 +250,7 @@ export const makeSessionGroup = <
     .add(
       HttpApiEndpoint.post("session.import", "/api/experimental/session/import", {
         payload: Schema.Struct({
-          ...PublicSessionTransfer.fields,
+          ...PublicSessionImport.fields,
           location: Location.PublicRef.pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),

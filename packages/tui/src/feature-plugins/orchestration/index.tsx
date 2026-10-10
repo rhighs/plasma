@@ -13,6 +13,7 @@ import {
 } from "../../context/orchestration"
 import { useConfig } from "../../config"
 import { agentTree } from "../../component/progress/agent-tree"
+import { clock } from "../../component/progress/format"
 import { Progress, ROUTE, WorkflowPage } from "./view"
 import { ChannelList, UnreadHint } from "./channel"
 import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
@@ -59,7 +60,9 @@ export function phase(steps: readonly WorkflowStep[] | undefined) {
   return steps?.filter((step) => step.kind === "phase").at(-1)?.title
 }
 
-export function parse(input: string): { control: Control; rest: string } | { workflow: string; input: string } | undefined {
+export function parse(
+  input: string,
+): { control: Control; rest: string } | { workflow: string; input: string } | undefined {
   const text = input.trim()
   if (!text) return undefined
   const [head = "", ...tail] = text.split(/\s+/)
@@ -78,7 +81,7 @@ export default Plugin.define({
     const toast = (message: string, variant: "info" | "success" | "warning" | "error", sessionID?: string) =>
       context.ui.toast.show({ message, variant, ...(sessionID ? { sessionID } : {}) })
 
-    const refresh = async (sessionID: string) => {
+    const refresh = async (sessionID: string, runID?: string) => {
       const [tasks, runs] = await Promise.all([
         client.task.list({ sessionID }).catch(() => undefined),
         client.workflow.list({ sessionID }).catch(() => undefined),
@@ -86,7 +89,7 @@ export default Plugin.define({
       if (tasks) setTasks(sessionID, [...tasks])
       if (!runs) return
       setRuns(sessionID, [...runs])
-      const shown = currentRun(sessionID)
+      const shown = runID ? runs.find((run) => run.id === runID) : currentRun(sessionID)
       if (!shown) return
       const detail = await client.workflow.get({ runID: shown.id }).catch(() => undefined)
       if (detail) setSteps(shown.id, [...detail.steps])
@@ -104,18 +107,15 @@ export default Plugin.define({
         if (previous?.status === run.status) return
         if (run.status === "completed") toast(`Workflow ${run.workflow} completed`, "success", run.sessionID)
         if (run.status === "failed")
-          toast(
-            `Workflow ${run.workflow} failed: ${sentence(run.error) || "unknown error"}. /workflow retry runs it again from the failed step.`,
-            "error",
-            run.sessionID,
-          )
+          toast(`Workflow ${run.workflow} failed: ${sentence(run.error) || "unknown error"}.`, "error", run.sessionID)
         if (run.status === "paused" && previous)
           toast(
-            `Workflow ${run.workflow} paused${run.reason ? `: ${sentence(run.reason)}` : ""}. /workflow resume continues it.`,
+            `Workflow ${run.workflow} paused${run.reason ? `: ${sentence(run.reason)}` : ""}.`,
             "warning",
             run.sessionID,
           )
-        if (run.status === "waiting") toast(run.reason ?? `Workflow ${run.workflow} is waiting for you`, "info", run.sessionID)
+        if (run.status === "waiting")
+          toast(run.reason ?? `Workflow ${run.workflow} is waiting for you`, "info", run.sessionID)
       }),
       context.data.on("server.connected", () => {
         const current = context.ui.router.current()
@@ -123,8 +123,10 @@ export default Plugin.define({
       }),
     ]
 
-    const view = (sessionID: string) =>
-      context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID } })
+    const view = async (sessionID: string, runID?: string) => {
+      if (runID) await refresh(sessionID, runID)
+      context.ui.router.navigate({ type: "plugin", name: ROUTE, data: { sessionID, ...(runID ? { runID } : {}) } })
+    }
 
     const conversations = (sessionID: string, channelID?: string) =>
       context.ui.router.navigate({
@@ -132,10 +134,13 @@ export default Plugin.define({
         name: CONVERSATIONS_ROUTE,
         data: channelID ? { sessionID, channelID } : { sessionID },
       })
+
     const openChannel = (sessionID: string, channelID: string) => conversations(sessionID, channelID)
 
     const pickChannel = async (sessionID: string, name: string) => {
-      const list = await client.channel.list({ sessionID }).catch((error: unknown) => void toast(message(error), "error"))
+      const list = await client.channel
+        .list({ sessionID })
+        .catch((error: unknown) => void toast(message(error), "error"))
       if (!list) return
       const wanted = name.trim().replace(/^#/, "").toLowerCase()
       const found = wanted ? list.find((item) => item.channel.name === wanted) : undefined
@@ -152,7 +157,9 @@ export default Plugin.define({
         options: list.map((item) => ({
           title: `#${item.channel.name}`,
           value: item.channel.id,
-          description: [item.unread > 0 ? `${item.unread} unread` : "", item.channel.topic ?? ""].filter(Boolean).join(" · "),
+          description: [item.unread > 0 ? `${item.unread} unread` : "", item.channel.topic ?? ""]
+            .filter(Boolean)
+            .join(" · "),
         })),
       })
       if (picked) openChannel(sessionID, picked)
@@ -217,10 +224,16 @@ export default Plugin.define({
     }
 
     const [agentsFocused, setAgentsFocused] = createSignal(false)
-    createEffect(on(() => {
-      const route = context.ui.router.current()
-      return route.type === "session" ? route.sessionID : route.type
-    }, () => setAgentsFocused(false), { defer: true }))
+    createEffect(
+      on(
+        () => {
+          const route = context.ui.router.current()
+          return route.type === "session" ? route.sessionID : route.type
+        },
+        () => setAgentsFocused(false),
+        { defer: true },
+      ),
+    )
     createEffect(() => {
       if (context.keymap.mode.current() === "modal") setAgentsFocused(false)
     })
@@ -229,10 +242,12 @@ export default Plugin.define({
       name: ROUTE,
       render: (input) => {
         const sessionID = typeof input.data?.sessionID === "string" ? input.data.sessionID : ""
+        const runID = typeof input.data?.runID === "string" ? input.data.runID : undefined
         return (
           <WorkflowPage
             context={context}
             sessionID={sessionID}
+            runID={runID}
             onBack={() => context.ui.router.navigate({ type: "session", sessionID })}
           />
         )
@@ -258,7 +273,11 @@ export default Plugin.define({
     context.ui.slot({
       append: "session.composer.top",
       render: (props) => (
-        <UnreadHint context={context} sessionID={root(props.sessionID)} onOpen={() => conversations(root(props.sessionID))} />
+        <UnreadHint
+          context={context}
+          sessionID={root(props.sessionID)}
+          onOpen={() => conversations(root(props.sessionID))}
+        />
       ),
     })
 
@@ -321,10 +340,10 @@ export default Plugin.define({
             {
               id: "workflow.run",
               title: "Workflow",
-              description: "Start a workflow (run <name> for one named like a control), or pause, resume, retry, cancel or show the current one",
+              description:
+                "Start a workflow (run <name> for one named like a control), or pause, resume, retry, cancel or show the current one",
               group: "Session",
               palette: true,
-              slash: { name: "workflow", aliases: ["wf"], arguments: true },
               async run(input) {
                 const parsed = parse(input ?? "")
                 const current = sessionID()
@@ -347,7 +366,7 @@ export default Plugin.define({
                 })
                 if (!workflow) return
                 const text = await context.ui.dialog.prompt({
-                  title: `/workflow ${workflow}`,
+                  title: workflow,
                   placeholder: "What should it do? (optional when a goal is set)",
                 })
                 if (text === undefined) return
@@ -367,7 +386,65 @@ export default Plugin.define({
               },
               run() {
                 const id = sessionID()
-                if (id) view(id)
+                if (id) void view(id)
+              },
+            },
+            {
+              id: "workflow.list",
+              title: "Workflows",
+              description: "List this session's workflow runs and open one",
+              group: "Session",
+              palette: true,
+              async run() {
+                const id = sessionID()
+                if (!id) return toast("Open a session first", "warning")
+                await refresh(id)
+                const runs = orchestration.runs[id] ?? []
+                if (runs.length === 0) return toast("No workflows in this session", "info")
+                const picked = await context.ui.dialog.select({
+                  title: "Workflows",
+                  options: runs.map((run) => ({
+                    title: run.workflow,
+                    value: run.id,
+                    description: [
+                      run.status,
+                      run.source,
+                      clock((run.time.completed ?? Date.now()) - run.time.created),
+                      run.input?.split("\n")[0]?.slice(0, 60),
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  })),
+                })
+                if (picked) void view(id, picked)
+              },
+            },
+            {
+              id: "ultracode.toggle",
+              title: "Ultracode",
+              description: "Toggle ultracode for this session: plan a dynamic workflow for every substantive task",
+              group: "Session",
+              palette: true,
+              slash: { name: "ultracode", arguments: true },
+              async run(input) {
+                const id = sessionID()
+                if (!id) return toast("Open a session first", "warning")
+                const session = context.data.session.get(id)
+                const arg = (input ?? "").trim().toLowerCase()
+                const current = session?.metadata?.ultracode === true
+                const on = arg === "off" || arg === "high" ? false : arg === "on" ? true : !current
+                const done = await context.client.session
+                  .update({ sessionID: id, metadata: { ...(session?.metadata ?? {}), ultracode: on } })
+                  .then(() => true)
+                  .catch((error: unknown) => {
+                    toast(message(error), "error")
+                    return false
+                  })
+                if (done)
+                  toast(
+                    on ? "Ultracode on: each substantive task is planned as a dynamic workflow" : "Ultracode off",
+                    "info",
+                  )
               },
             },
             {
@@ -381,7 +458,8 @@ export default Plugin.define({
               enabled: () => {
                 const id = sessionID()
                 if (id === undefined) return false
-                if (style() === "palette") return (orchestration.tasks[id] ?? []).some((task) => task.sessionID !== undefined)
+                if (style() === "palette")
+                  return (orchestration.tasks[id] ?? []).some((task) => task.sessionID !== undefined)
                 if (style() === "tree")
                   return (
                     agentTree(orchestration.tasks[id] ?? [], Date.now()).rows.length > 0 ||
@@ -441,7 +519,6 @@ export default Plugin.define({
               description: "Open the session of a task, subagent or teammate",
               group: "Session",
               palette: true,
-              slash: { name: "tasks" },
               async run() {
                 const id = sessionID()
                 if (!id) return toast("Open a session first", "warning")
@@ -518,7 +595,6 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
               <Show when={item().status === "paused" || item().status === "failed"}>
                 <text fg={theme.text.muted} wrapMode="word">
                   {item().status === "failed" ? (item().error ?? "") : (item().reason ?? "")}
-                  {item().status === "failed" ? " · /workflow retry" : " · /workflow resume"}
                 </text>
               </Show>
             </box>
@@ -528,7 +604,7 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
           <text fg={theme.text.muted}>
             tasks
             <Show when={tasks().hidden > 0}>
-              <span style={{ fg: theme.text.muted }}> (+{tasks().hidden} earlier, /tasks)</span>
+              <span style={{ fg: theme.text.muted }}> (+{tasks().hidden} earlier)</span>
             </Show>
           </text>
           <For each={tasks().rows}>
@@ -570,6 +646,7 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
 }
 
 function message(error: unknown) {
-  if (error && typeof error === "object" && "message" in error && typeof error.message === "string") return error.message
+  if (error && typeof error === "object" && "message" in error && typeof error.message === "string")
+    return error.message
   return String(error)
 }

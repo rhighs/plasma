@@ -1,4 +1,13 @@
 import { Config } from "effect"
+import { SELF_RELOAD_STATE } from "./self-reload"
+
+const privateVariables = new Set([
+  "SUPERCODE_PASSWORD",
+  SELF_RELOAD_STATE,
+  "SUPERCODE_SELF_RELOAD_GENERATION",
+  "SUPERCODE_ROUTE",
+  "SUPERCODE_FAST_BOOT",
+])
 
 // Every environment variable the CLI reads, in one place. Consumers yield
 // these instead of touching process.env so the full surface stays visible,
@@ -8,11 +17,10 @@ import { Config } from "effect"
 // --server, and adopted by a manually run or standalone server.
 export const password = Config.redacted("SUPERCODE_PASSWORD").pipe(Config.withDefault(undefined))
 
-export function session() {
+export function session(environment = process.env) {
   return Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined && entry[0] !== "SUPERCODE_PASSWORD",
+    Object.entries(environment).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined && !privateVariables.has(entry[0]),
     ),
   )
 }

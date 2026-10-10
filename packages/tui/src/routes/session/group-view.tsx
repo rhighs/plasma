@@ -46,7 +46,7 @@ export function SessionGroupView(props: Renderers & { row: SessionGroup }) {
       node={props.row}
       level={0}
       completed={props.row.completed}
-      pending={props.row.kind === "exploration" || props.row.kind === "activity" ? props.row.pending : []}
+      pending={props.row.kind === "exploration" || props.row.kind === "activity" || props.row.kind === "writes" ? props.row.pending : []}
     />
   )
 }
@@ -72,7 +72,6 @@ function Group(props: GroupProps) {
 function GroupContent(props: GroupProps) {
   const ctx = use()
   const theme = useTheme()
-  const renderer = useRenderer()
   const disclosure = useDisclosure(props)
   const id = disclosure.id
   const expanded = disclosure.expanded
@@ -80,6 +79,16 @@ function GroupContent(props: GroupProps) {
   const entries = createMemo(() => descendants(props.node))
   const refs = createMemo(() =>
     entries().flatMap((entry) => (entry.type === "part" && !isPending(entry, props.pending) ? [entry.ref] : [])),
+  )
+  const tools = createMemo(() =>
+    props.node.kind !== "exploration" && props.node.kind !== "writes"
+      ? []
+      : refs().flatMap((ref) => {
+          const message = props.message(ref.messageID)
+          if (message?.type !== "assistant") return []
+          const part = resolvePart(message, ref.partID)
+          return part?.type === "tool" ? [part] : []
+        }),
   )
   const thoughts = createMemo(() =>
     props.node.kind !== "reasoning"
@@ -90,16 +99,6 @@ function GroupContent(props: GroupProps) {
           const part = resolvePart(message, ref.partID)
           if (part?.type !== "reasoning" || !reasoningContent(part)) return []
           return [{ message, part }]
-        }),
-  )
-  const tools = createMemo(() =>
-    props.node.kind !== "exploration"
-      ? []
-      : refs().flatMap((ref) => {
-          const message = props.message(ref.messageID)
-          if (message?.type !== "assistant") return []
-          const part = resolvePart(message, ref.partID)
-          return part?.type === "tool" ? [part] : []
         }),
   )
   const latest = createMemo((previous: string | null) => {
@@ -122,7 +121,11 @@ function GroupContent(props: GroupProps) {
     props.node.kind === "reasoning"
       ? props.completed
       : props.completed || (tools().length > 0 && tools().every((part) => part.time.completed !== undefined))
-  const label = createMemo(() => exploreLabel(tools(), ctx.formatPath ?? ((p) => p)))
+  const label = createMemo(() =>
+    props.node.kind === "writes"
+      ? `${tools().length} ${tools().length === 1 ? "write" : "writes"}`
+      : exploreLabel(tools(), ctx.formatPath ?? ((p) => p)),
+  )
   const animate = () => !completed() && (ctx.config.animations ?? true)
   const now = useNow(animate)
   const pulse = () => pulseAt(now(), animate())
@@ -131,19 +134,18 @@ function GroupContent(props: GroupProps) {
   const children = (mode: "normal" | "thought" | "tool") => (
     <Children {...props} nodes={props.node.children} mode={mode} />
   )
+  // A lone write reads better as its own row than as "1 write".
+  const summarized = () => props.node.kind !== "writes" || tools().length > 1
 
   return (
-    <GroupAnchor
-      groupID={id()}
-      active={grouped() && (props.node.kind === "reasoning" ? thoughts().length > 0 : tools().length > 0)}
-    >
+    <GroupAnchor groupID={id()} active={props.node.kind !== "reasoning" && grouped() && tools().length > 0}>
       <Show
         when={props.node.kind === "reasoning"}
         fallback={
           <Show when={grouped()} fallback={children("normal")}>
-            <Show when={tools().length > 0}>
+            <Show when={summarized()} fallback={children("normal")}>
               <InlineToolRow
-                icon={failed() ? GLYPH.failed : completed() ? "•" : pulse()}
+                icon={failed() ? GLYPH.failed : completed() ? "" : pulse()}
                 iconColor={completed() || failed() ? undefined : accent(theme)}
                 color={hover() ? theme.text.base : theme.text.muted}
                 errorColor={theme.text.feedback.error.base}
@@ -156,9 +158,9 @@ function GroupContent(props: GroupProps) {
               >
                 {label()}
               </InlineToolRow>
+              <Show when={expanded() && tools().length > 0}>{children("tool")}</Show>
+              <Show when={!props.imagesOutside}>{props.images(tools())}</Show>
             </Show>
-            <Show when={expanded() && tools().length > 0}>{children("tool")}</Show>
-            <Show when={!props.imagesOutside}>{props.images(tools())}</Show>
           </Show>
         }
       >
@@ -191,7 +193,7 @@ function GroupContent(props: GroupProps) {
               <Show when={props.completed && duration()}> · {Locale.duration(duration())}</Show>
             </InlineToolRow>
             <Show when={expanded()}>
-              <box paddingLeft={3}>{children("thought")}</box>
+              <box>{children("thought")}</box>
             </Show>
           </Show>
         </Show>
@@ -383,7 +385,7 @@ function ThoughtEntry(props: { entry: SessionEntry; message: Renderers["message"
   return (
     <Show when={content()}>
       <EntryAnchor entry={props.entry} marginTop={1}>
-        <box paddingLeft={2}>
+        <box>
           <markdown
             syntaxStyle={thinkingSyntax()}
             content={content()}

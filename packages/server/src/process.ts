@@ -3,6 +3,7 @@ export * as ServerProcess from "./process"
 import { NodeHttpServer } from "@effect/platform-node"
 import { Bus } from "@supercode/core/bus"
 import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { Workflow } from "@supercode/core/workflow"
 import { InstallationEvent } from "@supercode/schema/installation-event"
 import { hasPtyConnectTicketURL } from "@supercode/protocol/groups/pty"
 import { hasPersistentPtyConnectTicketURL } from "@supercode/protocol/groups/persistent-pty"
@@ -101,9 +102,10 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       applicationScope,
     )
     if (lifecycle) {
-      yield* installRestartContinuity(Context.get(context, SessionRestart.Service)).pipe(
-        Effect.provideService(Scope.Scope, applicationScope),
-      )
+      yield* installRestartContinuity(
+        Context.get(context, SessionRestart.Service),
+        Context.get(context, Workflow.Service),
+      ).pipe(Effect.provideService(Scope.Scope, applicationScope))
     }
     yield* Ref.set(application, Option.some(Context.get(context, HttpRouter.HttpRouter).asHttpEffect()))
     yield* status.ready
@@ -229,9 +231,24 @@ function unavailable(status: Status.State) {
 
 /**
  * The managed server owns restart continuity: at boot it resumes Sessions whose execution claim was
- * never released. Claims are written when execution starts (see SessionExecution), so recovery covers
- * graceful restarts and unclean deaths alike — no shutdown hook participates.
+ * never released, then continues the workflow runs the sweep paused. Claims are written when execution
+ * starts (see SessionExecution), so recovery covers graceful restarts and unclean deaths alike — no
+ * shutdown hook participates.
+ *
+ * A turn can also be orphaned while this process stays up, where no boot sweep will ever see it.
+ * The interval sweep adopts those claims too, so a killed drain resumes instead of looking like a
+ * dead session until the next restart.
  */
-const installRestartContinuity = Effect.fnUntraced(function* (restart: SessionRestart.Interface) {
-  yield* Effect.forkScoped(restart.resumeSuspendedSessions)
+const SWEEP_INTERVAL = "30 seconds"
+
+const installRestartContinuity = Effect.fnUntraced(function* (
+  restart: SessionRestart.Interface,
+  workflows: Workflow.Interface,
+) {
+  yield* restart.resumeSuspendedSessions.pipe(Effect.andThen(workflows.resumeRestarted))
+  yield* Effect.sleep(SWEEP_INTERVAL).pipe(
+    Effect.andThen(restart.sweepOrphanedSessions),
+    Effect.forever,
+    Effect.forkScoped,
+  )
 })

@@ -18,6 +18,7 @@ import type {
   SessionGenerate,
   SessionRequest,
   SessionRequestKind,
+  SessionSuggestion,
   SessionTitle,
 } from "@supercode/plugin/effect/session"
 import type { Agent } from "@supercode/schema/agent"
@@ -218,6 +219,7 @@ export interface Interface {
   readonly compaction: (input: Input) => Effect.Effect<Prepared<SessionCompaction>>
   readonly generate: (input: Input) => Effect.Effect<Prepared<SessionGenerate>>
   readonly title: (input: Input) => Effect.Effect<Prepared<SessionTitle>>
+  readonly suggestion: (input: Input) => Effect.Effect<Prepared<SessionSuggestion>>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/SessionModelRequest") {}
@@ -425,6 +427,7 @@ export const layer = Layer.effect(
       compaction: (input) => prepare("compaction", input, agentHook("compaction", input.agent)),
       generate: (input) => prepare("generate", input, agentHook("generate", input.agent)),
       title: (input) => prepare("title", input, (draft) => hooks.trigger("session", "title", draft)),
+      suggestion: (input) => prepare("suggestion", input, (draft) => hooks.trigger("session", "suggestion", draft)),
     })
   }),
 )

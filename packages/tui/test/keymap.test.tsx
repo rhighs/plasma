@@ -51,7 +51,10 @@ test("formats navigation keys as arrows", async () => {
   function Harness() {
     const shortcuts = Keymap.useShortcuts()
     Keymap.createLayer(() => ({
-      commands: commands.map((id) => ({ id, run() {} })),
+      commands: [
+        { id: "session.parent", run() {} },
+        { id: "session.child.next", bind: "right", run() {} },
+      ],
     }))
     read = () => Object.fromEntries(commands.map((id) => [id, shortcuts.get(id) ?? ""]))
     return <box />
@@ -168,6 +171,102 @@ test("leader then comma opens settings", async () => {
     app.mockInput.pressKey("x", { ctrl: true })
     app.mockInput.pressKey(",")
     await app.waitFor(() => opened === 1)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("leader d reaches review while conversations keeps its own key", async () => {
+  const calls: string[] = []
+
+  // Two equal-priority layers mirror the plugin layout that once collided on leader d.
+  function Harness() {
+    Keymap.createLayer(() => ({
+      commands: [{ id: "conversations.open", run: () => void calls.push("conversations") }],
+    }))
+    Keymap.createLayer(() => ({
+      commands: [{ id: "review.open", run: () => void calls.push("review") }],
+    }))
+    return <box />
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <Keymap.Provider>
+          <Harness />
+        </Keymap.Provider>
+      </ConfigProvider>
+    ),
+    { kittyKeyboard: true },
+  )
+  try {
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("d")
+    await app.waitFor(() => calls.length === 1)
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("v")
+    await app.waitFor(() => calls.length === 2)
+    expect(calls).toEqual(["review", "conversations"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("queued prompts use leader shift+p while exit keeps leader q", async () => {
+  const calls: string[] = []
+  let read = () => ({}) as Record<string, string>
+
+  function Harness() {
+    const shortcuts = Keymap.useShortcuts()
+    Keymap.createLayer(() => ({
+      mode: "global",
+      commands: [
+        { id: "app.exit", run: () => void calls.push("exit") },
+        { id: "session.queued_prompts", run: () => void calls.push("queue") },
+        { id: "session.toggle.thinking", run: () => void calls.push("thinking") },
+      ],
+    }))
+    read = () => ({
+      exit: shortcuts.all("app.exit") ?? "",
+      queue: shortcuts.get("session.queued_prompts") ?? "",
+      thinking: shortcuts.get("session.toggle.thinking") ?? "",
+    })
+    return <box />
+  }
+
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <Keymap.Provider>
+          <Harness />
+        </Keymap.Provider>
+      </ConfigProvider>
+    ),
+    { kittyKeyboard: true },
+  )
+  try {
+    expect(read()).toEqual({ exit: "ctrl+d, ctrl+x q", queue: "ctrl+x shift+p", thinking: "ctrl+x shift+t" })
+
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("q")
+    await app.waitFor(() => calls.length === 1)
+    expect(calls).toEqual(["exit"])
+
+    // Leader p belongs to the workflow graph and must not reach the queue.
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("p")
+    app.mockInput.pressKey("escape")
+    await app.renderOnce()
+    expect(calls).toEqual(["exit"])
+
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("P", { shift: true })
+    await app.waitFor(() => calls.length === 2)
+    app.mockInput.pressKey("x", { ctrl: true })
+    app.mockInput.pressKey("T", { shift: true })
+    await app.waitFor(() => calls.length === 3)
+    expect(calls).toEqual(["exit", "queue", "thinking"])
   } finally {
     app.renderer.destroy()
   }

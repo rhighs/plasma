@@ -3,57 +3,29 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, For, onMount } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
+import { resolveShortcutSurfaces, SHORTCUT_SURFACES, type ShortcutLookup } from "../util/shortcuts"
 import { DialogFrame, DialogHints, useDialog } from "./dialog"
 
 export type HelpSection = { title: string; rows: readonly (readonly [string, string])[] }
 
-const shortcutIds: readonly (readonly [string, string])[] = [
-  ["command.palette.show", "all commands"],
-  ["help.show", "this help"],
-  ["session.new", "new session"],
-  ["session.list", "sessions"],
-  ["open.menu", "recent sessions and projects"],
-  ["session.background", "move blocking tools to the background"],
-  ["session.queued_prompts", "queued prompts"],
-  ["session.tab.next", "next session tab"],
-  ["prompt.editor", "compose in $EDITOR"],
-  ["app.exit", "quit"],
-]
-
-export function helpSections(key: (id: string) => string | undefined): HelpSection[] {
-  const settings = key("supercode.settings")
+export function helpSections(shortcuts: ShortcutLookup): HelpSection[] {
+  const settings = shortcuts.get("supercode.settings")
+  const deleteGoal = shortcuts.get("session.goal.delete")
   const sections: HelpSection[] = [
     {
       title: "autonomy",
-      rows: [
-        ["enter", "send a task · the agent acts on its own"],
-        [key("session.interrupt") ?? "ctrl+c", "interrupt the running agent"],
-      ],
-    },
-    {
-      title: "workflows",
-      rows: [
-        ["/workflow ultra <task>", "plan, explore, build, verify, review"],
-        ["/workflow <name> <task>", "run one from .supercode/workflows"],
-        ["/workflow pause · resume · retry · cancel", ""],
-      ],
+      rows: [["enter", "send a task · the agent acts on its own"]],
     },
     {
       title: "goals",
       rows: [
-        ["/goal <condition>", "keep working until it holds; no argument opens the goal"],
-        [
-          "/goal status · accept · pause · resume · done · clear",
-          "check, add criteria, stop, resume, complete, remove",
-        ],
+        ["/goal <condition>", "keep working until it holds"],
+        [deleteGoal ?? "ctrl+x shift+g", "delete the goal"],
       ],
     },
     {
-      title: "tasks & agents",
-      rows: [
-        ["/tasks", "open a background task or teammate"],
-        ["subagents · teams", "results return through the mailbox"],
-      ],
+      title: "agents",
+      rows: [["subagents · teams", "results return through the mailbox"]],
     },
     {
       title: "context",
@@ -77,10 +49,7 @@ export function helpSections(key: (id: string) => string | undefined): HelpSecti
     },
     {
       title: "shortcuts",
-      rows: shortcutIds.flatMap(([id, desc]) => {
-        const val = key(id)
-        return val ? [[val, desc] as const] : []
-      }),
+      rows: resolveShortcutSurfaces(SHORTCUT_SURFACES, shortcuts).map(({ key, label }) => [key, label] as const),
     },
   ]
   return sections.filter((section) => section.rows.length > 0)
@@ -91,7 +60,7 @@ export function DialogHelp() {
   const theme = useTheme().surface("dialog")
   const shortcuts = Keymap.useShortcuts()
   const dimensions = useTerminalDimensions()
-  const sections = createMemo(() => helpSections((id) => shortcuts.get(id)))
+  const sections = createMemo(() => helpSections(shortcuts))
   const pad = createMemo(() => Math.max(...sections().flatMap((s) => s.rows.map(([k, d]) => (d ? k.length : 0)))) + 3)
   const lines = createMemo(() => sections().reduce((n, s) => n + s.rows.length + 2, -1))
   // Keep the title, intro, separators, footer and bottom padding inside Dialog's 60% cap.

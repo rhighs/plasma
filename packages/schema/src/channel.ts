@@ -20,7 +20,7 @@ export const PostID = PostIDSchema.pipe(
 )
 export type PostID = typeof PostID.Type
 
-/** Who belongs: explicit members, a team's lead and members, or every Session under the root. */
+/** Who belongs: explicit members (`static`), a team's lead and members, or every Session under the root. */
 export const Rule = Schema.Literals(["static", "team", "tree"])
 export type Rule = typeof Rule.Type
 
@@ -79,10 +79,18 @@ export interface Digest extends Schema.Schema.Type<typeof Digest> {}
 
 const Created = ephemeral({ type: "channel.created", schema: { channel: Info } })
 const Updated = ephemeral({ type: "channel.updated", schema: { channel: Info } })
+const Deleted = ephemeral({ type: "channel.deleted", schema: { channelID: ID } })
 const Posted = ephemeral({ type: "channel.posted", schema: { channel: Info, post: Post } })
 const Read = ephemeral({
   type: "channel.read",
   schema: { channelID: ID, sessionID: SessionID, cursor: Schema.Finite },
 })
 
-export const Event = { Created, Updated, Posted, Read, Definitions: inventory(Created, Updated, Posted, Read) }
+export const Event = {
+  Created,
+  Updated,
+  Deleted,
+  Posted,
+  Read,
+  Definitions: inventory(Created, Updated, Deleted, Posted, Read),
+}

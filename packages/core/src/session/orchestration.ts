@@ -7,6 +7,7 @@ import { and, count, desc, eq, inArray, isNull } from "drizzle-orm"
 import { Context, Effect, Layer, Schema } from "effect"
 import { ChannelQuery } from "../channel/query.js"
 import { Database } from "../database/database.js"
+import { Config } from "../config.js"
 import { Instructions } from "../instructions/index.js"
 import { MailboxTable } from "../mailbox/sql.js"
 import { Task } from "../task.js"
@@ -47,6 +48,25 @@ const State = Schema.Struct({
 type State = typeof State.Type
 
 const TASK_LIMIT = 20
+
+/** Advice for authored workflows; `workflow.size` in the config picks the row. */
+const SIZES: Record<string, string> = {
+  small: "fewer than 5",
+  medium: "fewer than 15",
+  large: "fewer than 50",
+}
+
+const renderAuthoring = (size: string) =>
+  [
+    "Dynamic workflows: when a task needs many independent agents, or the user asks for a workflow, write a workflow script and start it with the workflow tool (action start, script) instead of working through the task inline.",
+    "A user message that contains the keyword `ultracode` is that request: author a dynamic workflow for the task and start it.",
+    ...(SIZES[size] ? [`Aim for ${SIZES[size]} agents per run (workflow.size = ${size}).`] : []),
+  ].join("\n")
+
+const ULTRACODE = [
+  "Ultracode is on for this session: for every substantive task, write a dynamic workflow that fans out agents, has them check each other's work, and returns one result, instead of working through the task inline. Routine edits stay inline.",
+  "Turn it off with /ultracode off or /effort high.",
+].join("\n")
 
 const entries = (defs: ReadonlyArray<Def>) =>
   defs.flatMap((def) => [
@@ -132,6 +152,7 @@ const layer = Layer.effect(
     const tasks = yield* Task.Service
     const teams = yield* Team.Service
     const channels = ChannelQuery.make(db, teams)
+    const config = yield* Config.Service
 
     const root = Effect.fnUntraced(function* (session: SessionSchema.Info) {
       let cur = session
@@ -252,6 +273,35 @@ const layer = Layer.effect(
                 removed: () => "No unread channel posts.",
               },
             }),
+            Instructions.make<string>({
+              key: Instructions.Key.make("core/workflow-authoring"),
+              codec: Schema.toCodecJson(Schema.String),
+              read: Effect.gen(function* () {
+                const session = yield* store.get(sessionID)
+                if (!session) return Instructions.removed
+                const entries = yield* config.entries()
+                return Config.latest(entries, "workflow")?.size ?? "medium"
+              }),
+              render: {
+                initial: renderAuthoring,
+                changed: (_previous, current) => renderAuthoring(current),
+                removed: () => "Workflow authoring guidance is unavailable.",
+              },
+            }),
+            Instructions.make<boolean>({
+              key: Instructions.Key.make("core/ultracode"),
+              codec: Schema.toCodecJson(Schema.Boolean),
+              read: Effect.gen(function* () {
+                const session = yield* store.get(sessionID)
+                if (!session) return Instructions.removed
+                return session.metadata?.ultracode === true ? true : Instructions.removed
+              }),
+              render: {
+                initial: () => ULTRACODE,
+                changed: () => ULTRACODE,
+                removed: () => "Ultracode is off for this session.",
+              },
+            }),
           ]),
         ),
     })
@@ -261,5 +311,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Database.node, Global.node, SessionStore.node, Task.node, Team.node],
+  deps: [Database.node, Global.node, SessionStore.node, Task.node, Team.node, Config.node],
 })

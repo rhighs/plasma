@@ -1,0 +1,130 @@
+{
+  "_contract": 2,
+  "Basic Information": {
+    "item_name": "Integrated product direction",
+    "category": "Comparative synthesis"
+  },
+  "Current State and Evidence": {
+    "question": "How can Supercode expose broad extensibility across visual and agentic surfaces while preserving responsive interactions and bounded memory? This is a strategic synthesis of the inspected checkout and external platform patterns, not a released API specification.",
+    "current_evidence": "The current checkout already has a TUI-first Client → Server → Core split, separate plugin server/TUI/RPC entrypoints, host-managed TUI slots/panels/routes/commands, semantic theme tokens, dynamic workflows, and low-code skills/commands/themes. It also has observed performance/memory guardrails—tail-mounted transcript rendering, event batching, render-budget tests, compaction, client transcript trimming, tool-output limits, and some queue/frame bounds—but activation runs on critical paths, native TUI plugins run in-process, some live queues remain unbounded, and no versioned manifest/capability contract currently validates an extension before executable import. Mature plugin platforms converge on host-owned UI composition, lazy activation, contextual commands, async worker messaging, explicit teardown, and capability/resource boundaries rather than public arbitrary root-tree mutation.",
+    "constraints_and_failure_modes": "A universal raw in-process SDK would couple third-party code to Solid/OpenTUI internals, allow plugin work to block input/paint, make ordering and lifetime behavior fragile, and hide memory growth in retained plugin state. A WASM/subprocess-first platform gives stronger restart and capability boundaries but adds IPC/cold-start costs and makes high-frequency rich UI harder. Sidecars also cannot be treated as free: one process per plugin can raise RSS. A layered model must retain the host's authority over focus, layout, input, keymap conflict handling, render scheduling, theme resolution, disposal, and resource accounting; otherwise performance/memory constraints degrade as surfaces multiply."
+  },
+  "Strategic Assessment": {
+    "high_leverage_opportunities": "Make the performance/resource governor a platform primitive, then build a capability ladder around it: (1) declarative/config-only contributions for themes, commands, skills, workflows, layout preferences, and manifests; (2) stable host-rendered contributions for semantic slots, managed panels/pages, contextual commands/keybindings, typed RPC, tools, provider metadata, and pull-style data providers; (3) asynchronous supervised worker/sidecar contributions for community or expensive integrations; and (4) trusted experimental native escape hatches for built-ins and curated plugins. Use one manifest and lifecycle contract across tiers so users can discover, configure, profile, and disable every extension consistently.",
+    "performance_and_memory_implications": "This hybrid preserves the fastest path for simple and built-in contributions while stopping arbitrary plugin work from owning keystrokes or frames. Manifest-only discovery and lazy activation avoid paying startup for inactive extensions. Host-rendered slots and demand-driven data providers let the host virtualize and mount visible content only. Bounded messages, cancellation, latest-result-wins semantics, resource telemetry, byte-aware queue limits, cleanup/disposal, hibernation of hidden panes, and restart/quarantine for workers turn CPU/RAM behavior into enforceable product rules rather than plugin author goodwill.",
+    "measurement_and_acceptance_signals": "Publish a baseline and budget suite before the public API: cold first-render and plugin activation; p50/p95 keypress-to-paint; streamed-update-to-paint while scrolling; pane/navigation/command-palette latency; render passes and queue high-water marks; per-PID RSS/heap; per-plugin state/cache/listener/worker counts; and recovery after timeout/crash/overflow. The first end-to-end reference extension should prove a custom managed session panel, contextual command/keybinding, async data provider, typed server RPC, persisted option/state, theme-role use, visible performance diagnostics, and complete teardown—without raw renderer access.",
+    "recommended_direction": "Adopt the layered hybrid as the product rule. Public stable APIs prohibit arbitrary in-process TUI tree mutation; they expose semantic host-owned contribution points. Make a trusted raw-TUI/native hook path explicitly experimental and capability-gated. Start by adding a manifest read before module import (ID, API version range, entrypoints, activation triggers, options schema, requested capabilities, trust/resource declarations) and by instrumenting current pain paths. Ship the reference extension and byte-aware live outbox limits before expanding to arbitrary new pane/layout surfaces. Only promote a new stable surface after a built-in/reference implementation demonstrates compatibility, latency, cleanup, and memory behavior."
+  },
+  "Sources": {
+    "sources_summary": "Synthesis sources: `AGENTS.md`, `docs/architecture.md`, `docs/benchmarks.md`, `docs/issues.md`, current plugin/TUI/Core sources identified in the local items, plus official VS Code, Neovim, Zellij, OpenTUI, Solid, Wasmtime/WASI, and Tauri documentation summarized in `External_Plugin_Platform_Patterns.json`."
+  },
+  "_claims": {
+    "basic_information.item_name": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/architecture.md"
+      ],
+      "confidence": "low",
+      "reason": "The cited `docs/architecture.md` identifies Supercode’s runtime topology, but never states the research-item name “Integrated product direction”.",
+      "verdict": "unsupported"
+    },
+    "basic_information.category": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/supercode-extensibility-performance-research/outline.yaml"
+      ],
+      "confidence": "high",
+      "reason": "`outline.yaml` directly pairs `name: Integrated product direction` with `category: Comparative synthesis`, a matching primary research-plan record.",
+      "verdict": "supported"
+    },
+    "current_state_and_evidence.question": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/AGENTS.md",
+        "file:///Users/rhighs/repos/supercode/docs/architecture.md"
+      ],
+      "confidence": "low",
+      "reason": "`AGENTS.md` and `docs/architecture.md` establish a TUI-first Client→Server→Core system, but neither defines this strategic-synthesis scope or proves that no released API specification exists.",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.current_evidence": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/architecture.md",
+        "file:///Users/rhighs/repos/supercode/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/plugin/module.ts",
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/supercode/supercode-extensibility-performance-research/results/External_Plugin_Platform_Patterns.json"
+      ],
+      "confidence": "low",
+      "reason": "`docs/architecture.md`, `context.ts`, and `module.ts` support the split, host slots, entrypoints, and post-import validation, but tail-mounted/event-batching/activation-path and cross-platform-convergence assertions lack matching primary citations here (weakest components).",
+      "verdict": "partial"
+    },
+    "current_state_and_evidence.constraints_and_failure_modes": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/session/prompt.ts",
+        "file:///Users/rhighs/repos/supercode/packages/server/src/event-feed.ts",
+        "https://opentui.com/docs/extend/runtime-plugins",
+        "https://docs.wasmtime.dev/api/wasmtime/struct.StoreLimitsBuilder.html"
+      ],
+      "confidence": "low",
+      "reason": "OpenTUI documents trusted in-process imports that execute before validation and advises a separate process, while Wasmtime documents optional store limits; neither measures sidecar RSS/IPC or high-frequency UI costs (weakest component).",
+      "verdict": "partial"
+    },
+    "strategic_assessment.high_leverage_opportunities": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/plugin/src/tui/context.ts",
+        "file:///Users/rhighs/repos/supercode/docs/workflows.md",
+        "https://opentui.com/docs/plugins/slots",
+        "https://code.visualstudio.com/api/references/activation-events"
+      ],
+      "confidence": "low",
+      "reason": "OpenTUI Slots documents host-controlled typed regions and VS Code documents activation events, but neither validates the proposed resource-governor-first four-tier ladder or universal manifest/lifecycle contract (weakest recommendation).",
+      "verdict": "partial"
+    },
+    "strategic_assessment.performance_and_memory_implications": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/packages/client/src/solid/connection.ts",
+        "file:///Users/rhighs/repos/supercode/packages/tui/src/component/terminal-pane.tsx",
+        "https://opentui.com/docs/core-concepts/renderer",
+        "https://zellij.dev/documentation/plugin-api-workers.html"
+      ],
+      "confidence": "low",
+      "reason": "`connection.ts` batches events and OpenTUI documents demand-driven frames, but no cited source measures this hybrid or proves that virtualization, hibernation, and byte limits will enforce CPU/RAM behavior (weakest prediction).",
+      "verdict": "partial"
+    },
+    "strategic_assessment.measurement_and_acceptance_signals": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/supercode/packages/cli/src/heap.ts",
+        "file:///Users/rhighs/repos/supercode/packages/tui/test/render-budget.test.tsx"
+      ],
+      "confidence": "low",
+      "reason": "`docs/benchmarks.md`, `heap.ts`, and `render-budget.test.tsx` directly support startup/RSS, heap-snapshot, and render-pass instrumentation, but not the proposed p95 plugin suite or reference-extension acceptance gate (weakest component).",
+      "verdict": "partial"
+    },
+    "strategic_assessment.recommended_direction": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/AGENTS.md",
+        "file:///Users/rhighs/repos/supercode/packages/core/src/plugin/module.ts",
+        "https://opentui.com/docs/extend/runtime-plugins",
+        "https://zellij.dev/documentation/plugin-api-permissions.html"
+      ],
+      "confidence": "low",
+      "reason": "`module.ts` and OpenTUI’s runtime-plugin docs show post-import validation and no in-process capability boundary, while Zellij documents permissions; none validates the stated delivery sequence or promotion-on-latency/memory policy (weakest recommendation).",
+      "verdict": "partial"
+    },
+    "sources.sources_summary": {
+      "sources": [
+        "file:///Users/rhighs/repos/supercode/docs/architecture.md",
+        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md",
+        "file:///Users/rhighs/repos/supercode/supercode-extensibility-performance-research/results/External_Plugin_Platform_Patterns.json"
+      ],
+      "confidence": "low",
+      "reason": "`docs/architecture.md`, `docs/benchmarks.md`, and the external synthesis support only portions of the inventory; the cited array does not substantiate use of `AGENTS.md`, `docs/issues.md`, or unspecified current code sources.",
+      "verdict": "partial"
+    }
+  },
+  "uncertain": [],
+  "_critique": {
+    "status": "graded",
+    "method": "agent"
+  }
+}

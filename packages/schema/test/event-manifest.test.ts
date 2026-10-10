@@ -118,6 +118,7 @@ describe("public event manifest", () => {
         "session.moved.1",
         "session.renamed.1",
         "session.metadata.updated.1",
+        "session.resume.requested.1",
         "session.permissions.1",
         "session.viewed.1",
         "session.message.content.updated.1",

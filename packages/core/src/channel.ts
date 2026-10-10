@@ -57,6 +57,11 @@ export interface CreateInput extends Scope {
   readonly name: string
   readonly topic?: string
   readonly members?: ReadonlyArray<SessionSchema.ID>
+  /**
+   * Opaque plugin-owned marker stored on the channel. Core never interprets it; plugins
+   * (such as rooms) use it to recognize the channels they manage.
+   */
+  readonly ruleRef?: string
 }
 
 export interface PostInput extends Scope {
@@ -99,9 +104,17 @@ export interface Interface {
     input: PostInput,
   ) => Effect.Effect<{ readonly post: Post; readonly pushed: Pushed[] }, NotFoundError | RejectedError>
   readonly read: (input: ReadInput) => Effect.Effect<Post[], NotFoundError | RejectedError>
+  /** The channel's posts without touching any read cursor; the caller decides what to do with them. */
+  readonly history: (input: ReadInput) => Effect.Effect<Post[], NotFoundError | RejectedError>
+  /** Active member rows, including their notify preference; a Session that left is omitted. */
+  readonly memberships: (
+    id: ID,
+  ) => Effect.Effect<ReadonlyArray<{ readonly sessionID: SessionSchema.ID; readonly notify: Notify }>, NotFoundError>
   /** Channels the Session follows that have unread posts. */
   readonly digest: (sessionID: SessionSchema.ID) => Effect.Effect<Digest[]>
   readonly members: (id: ID) => Effect.Effect<SessionSchema.ID[], NotFoundError>
+  /** Remove a channel and everything in it. */
+  readonly remove: (id: ID) => Effect.Effect<void, NotFoundError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Channel") {}
@@ -141,6 +154,8 @@ const NAME = /^[a-z0-9][a-z0-9._-]{0,47}$/
 const MENTION = /(?:^|[^\w@])@([\w.:-]+)/g
 const TRAILING = /[.:-]+$/
 const AUTO = new Set(["team", "tree"])
+
+export const validName = (name: string) => NAME.test(name)
 
 const layer = Layer.effect(
   Service,
@@ -230,7 +245,7 @@ const layer = Layer.effect(
 
     const create: Interface["create"] = Effect.fn("Channel.create")(function* (input) {
       const name = normalize(input.name)
-      if (!NAME.test(name))
+      if (!validName(name))
         return yield* new RejectedError({
           message: `Invalid channel name "${input.name}": use lowercase letters, digits, ".", "_" or "-", up to 48 characters.`,
         })
@@ -239,7 +254,8 @@ const layer = Layer.effect(
       if (yield* byName(rootID, name)) return yield* new RejectedError({ message: `#${name} already exists.` })
       const extra = input.members ?? []
       const outside = yield* Effect.filter(extra, (id) => query.root(id).pipe(Effect.map((other) => other !== rootID)))
-      if (outside.length) return yield* new RejectedError({ message: `Not in your session tree: ${outside.join(", ")}` })
+      if (outside.length)
+        return yield* new RejectedError({ message: `Not in your session tree: ${outside.join(", ")}` })
       if (input.topic !== undefined) yield* checkTopic(input.topic)
       const channel = yield* insert({
         rootID,
@@ -247,6 +263,7 @@ const layer = Layer.effect(
         rule: "static",
         createdBy: input.user ? "user" : input.sessionID,
         ...(input.topic ? { topic: input.topic } : {}),
+        ...(input.ruleRef ? { ruleRef: input.ruleRef } : {}),
       })
       const now = Date.now()
       const ids = [...new Set([...(input.user ? [] : [input.sessionID]), ...extra])]
@@ -295,18 +312,35 @@ const layer = Layer.effect(
       return channel
     })
 
-    const mentioned = Effect.fnUntraced(function* (scope: Scope, rootID: SessionSchema.ID, text: string) {
+    const mentioned = Effect.fnUntraced(function* (scope: Scope, channel: Row, text: string) {
       const tokens = [...text.matchAll(MENTION)].map((match) => match[1]!.replace(TRAILING, ""))
-      const team = yield* teams.forSession(scope.user ? rootID : scope.sessionID)
+      const team = yield* teams.forSession(scope.user ? channel.root_session_id : scope.sessionID)
       const self = scope.user ? undefined : yield* sessions.get(scope.sessionID).pipe(Effect.orDie)
+      // A channel's members are addressable by their Session title, so the user can talk to them by name.
+      // Built on first use: most posts mention nobody, and a tree can be large.
+      let byName: Map<string, SessionSchema.ID> | undefined
+      const resolveName = Effect.fnUntraced(function* (token: string) {
+        byName ??= new Map(
+          (yield* Effect.forEach(yield* query.ruleMembers(channel), (id) =>
+            sessions.get(id).pipe(
+              Effect.map((info) => [info.title?.trim() ?? "", id] as const),
+              Effect.orElseSucceed(() => ["", id] as const),
+            ),
+          )).filter(([title]) => title.length > 0),
+        )
+        return byName.get(token)
+      })
       const ids = yield* Effect.forEach(tokens, (token) =>
         Effect.gen(function* () {
           if (token === "lead" && team) return [team.leadSessionID]
           if (token === "parent" && self?.parentID) return [self.parentID]
           const teammate = team?.members.find((item) => item.name === token)
           if (teammate) return [teammate.sessionID]
-          if (!Schema.is(SessionSchema.ID)(token)) return []
-          return (yield* query.root(token)) === rootID ? [token] : []
+          if (!Schema.is(SessionSchema.ID)(token)) {
+            const named = yield* resolveName(token)
+            return named === undefined ? [] : [named]
+          }
+          return (yield* query.root(token)) === channel.root_session_id ? [token] : []
         }),
       )
       return { all: tokens.includes("channel"), ids: [...new Set(ids.flat())] }
@@ -324,7 +358,7 @@ const layer = Layer.effect(
       const refused = limit(channel, input.text)
       if (refused) return yield* new RejectedError({ message: refused })
       const from = input.user ? "user" : input.sessionID
-      const mentions = yield* mentioned(input, channel.root_session_id, input.text)
+      const mentions = yield* mentioned(input, channel, input.text)
       if (mentions.all && !input.user)
         return yield* new RejectedError({ message: "@channel is reserved for the user." })
       const parent = input.replyTo
@@ -358,7 +392,10 @@ const layer = Layer.effect(
                 .pipe(Effect.map((row) => row?.n ?? 0))
             if (!input.user) {
               if ((yield* since(DAY)) >= LIMITS.perDay)
-                return { ok: false as const, refused: `#${channel.name} reached its limit of ${LIMITS.perDay} agent posts per day.` }
+                return {
+                  ok: false as const,
+                  refused: `#${channel.name} reached its limit of ${LIMITS.perDay} agent posts per day.`,
+                }
               if ((yield* since(MINUTE, from)) >= LIMITS.perMinute)
                 return { ok: false as const, refused: `Rate limit: ${LIMITS.perMinute} posts per minute per channel.` }
               if ((yield* since(HOUR, from)) >= LIMITS.perHour)
@@ -394,10 +431,17 @@ const layer = Layer.effect(
                   .select()
                   .from(ChannelMemberTable)
                   .where(
-                    and(eq(ChannelMemberTable.channel_id, channel.id), eq(ChannelMemberTable.session_id, input.sessionID)),
+                    and(
+                      eq(ChannelMemberTable.channel_id, channel.id),
+                      eq(ChannelMemberTable.session_id, input.sessionID),
+                    ),
                   )
                   .get()
-            if (!input.user && (own || channel.rule !== "static") && (own?.cursor ?? 0) === seq - 1)
+            if (
+              !input.user &&
+              (own || channel.rule !== "static") &&
+              (own?.cursor ?? 0) === seq - 1
+            )
               yield* tx
                 .insert(ChannelMemberTable)
                 .values({ channel_id: channel.id, session_id: input.sessionID, time_joined: now, cursor: seq })
@@ -433,9 +477,18 @@ const layer = Layer.effect(
         .all()
         .pipe(Effect.orDie)
       const muted = new Set(rows.filter((item) => item.notify === "none").map((item) => item.session_id))
-      const loud = rows.filter((item) => item.notify === "all" && item.time_left === null).map((item) => item.session_id)
+      // A static channel with a `ruleRef` is owned by an external rule, which decides who a post
+      // wakes. Core still delivers direct address and leaves ambient `notify: "all"` delivery to it.
+      const owned = channel.rule === "static" && channel.rule_ref !== null
+      const loud = owned
+        ? []
+        : rows.filter((item) => item.notify === "all" && item.time_left === null).map((item) => item.session_id)
       const replied = parent && Schema.is(SessionSchema.ID)(parent.sender) ? [parent.sender] : []
-      const addressed = new Set([...mentions.ids, ...replied, ...(mentions.all ? yield* query.ruleMembers(channel) : [])])
+      const addressed = new Set([
+        ...mentions.ids,
+        ...replied,
+        ...(mentions.all ? yield* query.ruleMembers(channel) : []),
+      ])
       const targets = [...new Set([...addressed, ...loud])].filter((target) => target !== from && !muted.has(target))
       const pushed = yield* Effect.forEach(targets, (target) =>
         Effect.gen(function* () {
@@ -477,40 +530,71 @@ const layer = Layer.effect(
       return true
     })
 
+    const selectPosts = (
+      channelID: ID,
+      input: Pick<ReadInput, "since" | "last" | "thread">,
+      fallback: number,
+    ): Effect.Effect<PostRow[], never> =>
+      input.thread
+        ? thread(channelID, input.thread)
+        : input.last !== undefined
+          ? db
+              .select()
+              .from(ChannelPostTable)
+              .where(eq(ChannelPostTable.channel_id, channelID))
+              .orderBy(desc(ChannelPostTable.seq))
+              .limit(Math.max(1, Math.min(Math.floor(input.last), LIMITS.read)))
+              .all()
+              .pipe(Effect.orDie, Effect.map((rows) => rows.toReversed()))
+          : db
+              .select()
+              .from(ChannelPostTable)
+              .where(and(eq(ChannelPostTable.channel_id, channelID), gt(ChannelPostTable.seq, input.since ?? fallback)))
+              .orderBy(asc(ChannelPostTable.seq))
+              .limit(LIMITS.read)
+              .all()
+              .pipe(Effect.orDie)
+
     const read: Interface["read"] = Effect.fn("Channel.read")(function* (input) {
       const channel = yield* scoped(input, input.channelID)
       const own = input.user ? undefined : yield* query.member(channel.id, input.sessionID)
       const cursor = input.user ? channel.user_cursor : (own?.cursor ?? 0)
       const unread = !input.thread && input.since === undefined && input.last === undefined
-      const rows = input.thread
-        ? yield* thread(channel.id, input.thread)
-        : input.last !== undefined
-          ? (yield* db
-              .select()
-              .from(ChannelPostTable)
-              .where(eq(ChannelPostTable.channel_id, channel.id))
-              .orderBy(desc(ChannelPostTable.seq))
-              .limit(Math.max(1, Math.min(Math.floor(input.last), LIMITS.read)))
-              .all()
-              .pipe(Effect.orDie)).reverse()
-          : yield* db
-              .select()
-              .from(ChannelPostTable)
-              .where(and(eq(ChannelPostTable.channel_id, channel.id), gt(ChannelPostTable.seq, input.since ?? cursor)))
-              .orderBy(asc(ChannelPostTable.seq))
-              .limit(LIMITS.read)
-              .all()
-              .pipe(Effect.orDie)
+      const rows = yield* selectPosts(channel.id, input, cursor)
       // Only a contiguous unread read may move the cursor; thread and ranged reads skip posts in between.
       const top = rows.reduce((max, item) => Math.max(max, item.seq), cursor)
       if (!unread || top === cursor) return rows.map(fromPostRow)
       if (input.user)
-        yield* db.update(ChannelTable).set({ user_cursor: top }).where(eq(ChannelTable.id, channel.id)).run().pipe(Effect.orDie)
+        yield* db
+          .update(ChannelTable)
+          .set({ user_cursor: top })
+          .where(eq(ChannelTable.id, channel.id))
+          .run()
+          .pipe(Effect.orDie)
       const follows = !input.user && (yield* query.follows(channel, input.sessionID, own))
       if (follows) yield* upsert(input.sessionID, channel.id, { cursor: top })
       if (input.user || follows)
         yield* bus.publish(Channel.Event.Read, { channelID: channel.id, sessionID: input.sessionID, cursor: top })
       return rows.map(fromPostRow)
+    })
+
+    const history: Interface["history"] = Effect.fn("Channel.history")(function* (input) {
+      const channel = yield* scoped(input, input.channelID)
+      const rows = yield* selectPosts(channel.id, input, 0)
+      return rows.map(fromPostRow)
+    })
+
+    const memberships: Interface["memberships"] = Effect.fn("Channel.memberships")(function* (id) {
+      yield* row(id)
+      const rows = yield* db
+        .select()
+        .from(ChannelMemberTable)
+        .where(eq(ChannelMemberTable.channel_id, id))
+        .all()
+        .pipe(Effect.orDie)
+      return rows
+        .filter((item) => item.time_left === null)
+        .map((item) => ({ sessionID: item.session_id, notify: item.notify }))
     })
 
     const thread = (channelID: ID, start: PostID) =>
@@ -538,9 +622,16 @@ const layer = Layer.effect(
       setTopic,
       post,
       read,
+      history,
+      memberships,
       digest: query.digest,
       members: Effect.fn("Channel.members")(function* (id) {
         return yield* query.ruleMembers(yield* row(id))
+      }),
+      remove: Effect.fn("Channel.remove")(function* (id) {
+        yield* row(id)
+        yield* db.delete(ChannelTable).where(eq(ChannelTable.id, id)).run().pipe(Effect.orDie)
+        yield* bus.publish(Channel.Event.Deleted, { channelID: id })
       }),
     })
   }),

@@ -1,0 +1,21 @@
+topic: Supercode extensibility, interaction performance, and memory footprint
+items:
+  - name: Current plugin and TUI contribution surface
+    category: Local architecture
+    description: Map the existing plugin runtime, capability boundaries, and every supported or adjacent TUI contribution point: themes, panes, routes, commands, keybindings, slots, state, RPC, hooks, tools, agents, and workflows.
+  - name: Interaction latency and editor/TUI performance
+    category: Local performance
+    description: Trace input, streaming, rendering, editor, pane, terminal, and plugin-hot-reload paths. Identify measurements, existing controls, and high-leverage latency risks without treating guesses as measurements.
+  - name: Memory footprint and lifecycle controls
+    category: Local memory
+    description: Map retained session, attachment, stream, TUI, plugin, terminal, process, and cache state; distinguish proven limits from likely hotspots and identify observability gaps.
+  - name: External plugin-platform patterns
+    category: External research
+    description: Research capability boundaries, UI contribution models, isolation, compatibility, performance budgets, and memory controls from mature extensible editors and terminal applications.
+  - name: Integrated product direction
+    category: Comparative synthesis
+    description: Reconcile an expansive extensibility goal with fast interactive response and bounded memory; propose staged product directions, tradeoffs, success metrics, and a narrow first delivery.
+execution:
+  batch_size: 5
+  items_per_agent: 1
+  output_dir: ./results

@@ -75,6 +75,8 @@ function setup() {
         list: async () => [summary("chn_tree", "tree", 2, 1, "move auth tables to v2"), summary("chn_plan", "plan", 0, 0)],
         read: async (input: { channelID: string; last?: number }) =>
           input.channelID === "chn_tree" && input.last ? posts : [],
+        members: async () => [],
+        delete: async () => {},
         post: async (input: { text: string }) => {
           sent.push(input.text)
           posts.push(post(posts.length + 1, "user", input.text))
@@ -88,14 +90,20 @@ function setup() {
     for (const fn of layers.toReversed()) {
       const layer = fn()
       if (layer.enabled && !layer.enabled()) continue
-      const cmd = layer.commands?.find((c) => c.bind?.split(",").includes(key))
+      const cmd = layer.commands?.find((c) => c.bind?.split(",").includes(key) && enabled(c.enabled))
       if (cmd) return void cmd.run()
     }
   }
   return { ctx, posts, mail, handlers, sent, press }
 }
 
-type Layer = { enabled?: () => boolean; commands?: { bind?: string; run: () => unknown }[] }
+type Layer = {
+  enabled?: () => boolean
+  commands?: { bind?: string; enabled?: boolean | (() => boolean); run: () => unknown }[]
+}
+
+const enabled = (value: boolean | (() => boolean) | undefined) =>
+  typeof value === "function" ? value() : value !== false
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150))
 

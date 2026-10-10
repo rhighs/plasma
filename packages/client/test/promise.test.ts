@@ -38,6 +38,7 @@ test("exposes every standard HTTP API group", () => {
     "config",
     "task",
     "mailbox",
+    "channel",
     "workflow",
     "team",
   ])
@@ -51,6 +52,7 @@ test("exposes every standard HTTP API group", () => {
     "resume",
     "retry",
     "cancel",
+    "save",
   ])
   expect(Object.keys(client.debug)).toEqual(["location"])
   expect(Object.keys(client.debug.location)).toEqual(["list", "evict"])
@@ -97,6 +99,22 @@ test("config.get returns ordered config entries for a location", async () => {
   expect(await client.config.get({ location: { directory: "/tmp/project" } })).toEqual(entries)
   expect(request?.method).toBe("GET")
   expect(request?.url).toBe("http://localhost:3000/api/config?location%5Bdirectory%5D=%2Ftmp%2Fproject")
+})
+
+test("config.update carries an agent model on the wire", async () => {
+  let request: Request | undefined
+  const client = Supercode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async (input, init) => {
+      request = input instanceof Request ? input : new Request(input, init)
+      return new Response(null, { status: 204 })
+    },
+  })
+
+  await client.config.update({ agents: { title: { model: "acme/small" } } })
+  expect(request?.method).toBe("PATCH")
+  expect(request?.url).toBe("http://localhost:3000/api/experimental/config")
+  expect(await request?.json()).toEqual({ agents: { title: { model: "acme/small" } } })
 })
 
 test("requests keep a path prefix on baseUrl", async () => {

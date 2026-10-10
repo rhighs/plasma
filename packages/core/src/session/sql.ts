@@ -15,6 +15,7 @@ import type { Session } from "@supercode/schema/session"
 import type { CompactionPayload, MovePayload, SyntheticPayload, UserPayload } from "@supercode/schema/session-inbox"
 import type { RevertV1 } from "@supercode/schema/session-revert"
 import type { Schema } from "effect"
+import type { Task } from "@supercode/schema/task"
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 type SessionMessageData = DistributiveOmit<(typeof SessionMessage.Info)["Encoded"], "type" | "id">
@@ -42,6 +43,8 @@ export const SessionTable = sqliteTable(
     summary_files: integer(),
     summary_diffs: text({ mode: "json" }).$type<FileDiff.LegacyInfo[]>(),
     metadata: text({ mode: "json" }).$type<Session.Metadata>(),
+    resume_requester_id: text().$type<SessionSchema.ID>(),
+    resume_task_id: text().$type<Task.ID>(),
     cost: real().notNull().default(0),
     tokens_input: integer().notNull().default(0),
     tokens_output: integer().notNull().default(0),

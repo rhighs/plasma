@@ -26,6 +26,7 @@ import { SessionInbox } from "./session-inbox.js"
 import { Project } from "./project.js"
 import { SessionFork } from "./session-fork.js"
 import { Permission } from "./permission.js"
+import { Task } from "./task.js"
 
 export { FileAttachment }
 
@@ -111,6 +112,16 @@ export const Renamed = Event.durable({
 })
 export type Renamed = typeof Renamed.Type
 
+/** Live suggestion for the user's next prompt; an absent value clears the current one. */
+export const PromptSuggestion = Event.ephemeral({
+  type: "session.prompt.suggestion",
+  schema: {
+    ...Base,
+    suggestion: Schema.String.pipe(optional),
+  },
+})
+export type PromptSuggestion = typeof PromptSuggestion.Type
+
 export const MetadataUpdated = Event.durable({
   type: "session.metadata.updated",
   ...options,
@@ -120,6 +131,17 @@ export const MetadataUpdated = Event.durable({
   },
 })
 export type MetadataUpdated = typeof MetadataUpdated.Type
+
+export const ResumeRequested = Event.durable({
+  type: "session.resume.requested",
+  ...options,
+  schema: {
+    ...Base,
+    requesterID: SessionID,
+    taskID: Task.ID,
+  },
+})
+export type ResumeRequested = typeof ResumeRequested.Type
 
 export const Permissions = Event.durable({
   type: "session.permissions",
@@ -160,7 +182,7 @@ export const UsageRecorded = Event.durable({
   ...options,
   schema: {
     ...Base,
-    source: Schema.Literals(["title", "compaction"]),
+    source: Schema.Literals(["title", "compaction", "suggestion"]),
     cost: Money.USD,
     tokens: TokenUsage.Info,
   },
@@ -689,7 +711,9 @@ export const Definitions = Event.inventory(
   ModelSelected,
   Moved,
   Renamed,
+  PromptSuggestion,
   MetadataUpdated,
+  ResumeRequested,
   Permissions,
   Viewed,
   UsageUpdated,

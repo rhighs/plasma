@@ -1,5 +1,8 @@
 import type { Workflow } from "@supercode/schema/workflow"
 
+/** The JSON Schema subset workflow authors use for structured task output. */
+export type JsonSchema = Record<string, unknown>
+
 export interface TaskOptions {
   /** Stable step ID. Defaults to one derived from the task's position in the script. */
   readonly id?: string
@@ -11,6 +14,8 @@ export interface TaskOptions {
   readonly model?: string
   /** Asks for a JSON reply and parses it into `data`. */
   readonly json?: boolean
+  /** JSON Schema for `data`; the engine validates the reply and retries with a correction until it matches. */
+  readonly schema?: JsonSchema
   /** Continues the Session of an earlier task instead of starting a fresh one. */
   readonly continue?: TaskResult | string
   /** Runs the task in its own git worktree. Concurrent writing tasks get one automatically. */
@@ -55,6 +60,12 @@ export interface Context {
   task(options: TaskOptions): Promise<TaskResult>
   /** Runs independent branches concurrently, bounded by `workflow.max_parallel`. */
   parallel<T>(branches: ReadonlyArray<() => Promise<T>>): Promise<T[]>
+  /**
+   * Streams items through stages without a barrier between stages: item 3 can be in stage 2 while item 7 is in
+   * stage 1. Each stage receives the previous value, the original item and its index. Item concurrency is bounded
+   * by `workflow.max_parallel`, and every stage call is a persisted step, so a resume replays it.
+   */
+  pipeline<T, R>(items: readonly T[], ...stages: ReadonlyArray<PipelineStage>): Promise<R[]>
   shell(command: string, options?: { readonly id?: string; readonly title?: string; readonly timeout?: number }): Promise<ShellResult>
   /**
    * Runs verification commands. Commands a model proposed pass the owner Session's shell permission rules, so the
@@ -82,10 +93,20 @@ export interface Context {
 export interface Script {
   readonly name?: string
   readonly description?: string
+  /** Phases declared up front; the UI lists them before the run reaches them. */
+  readonly phases?: readonly Phase[]
   /** Refuses to start without input or an active goal, with this message. */
   readonly inputRequired?: string
   readonly run: (ctx: Context) => Promise<unknown>
 }
+
+export interface Phase {
+  readonly title: string
+  readonly detail?: string
+}
+
+/** One pipeline stage: receives the previous stage's value, the original item and its index. */
+export type PipelineStage = (previous: unknown, item: unknown, index: number) => unknown
 
 export interface Loaded extends Script {
   readonly name: string

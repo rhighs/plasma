@@ -363,6 +363,107 @@ test("replaces cached session metadata from live events", async () => {
   }
 })
 
+test("updates a loaded session resume projection from live events", async () => {
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const cached = { ...session(0), id: "ses_resume_child", parentID: "ses_resume_parent" }
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
+    fetch: async () => Response.json({ data: cached }),
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+
+  try {
+    await setup.data.session.sync(cached.id)
+    const event: SupercodeEvent = {
+      id: "evt_resume_requested",
+      created: 1,
+      type: "session.resume.requested",
+      durable: { aggregateID: cached.id, seq: 1, version: 1 },
+      data: { sessionID: cached.id, requesterID: cached.parentID, taskID: "tsk_resume" },
+    }
+    listeners.forEach((listener) => listener({ name: event.type, details: event }))
+
+    expect(setup.data.session.get(cached.id)?.resume).toEqual({
+      requesterID: cached.parentID,
+      taskID: "tsk_resume",
+    })
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("preserves a live resume request across an older parent-family read", async () => {
+  const family = Promise.withResolvers<void>()
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const parent = { ...session(0), id: "ses_resume_parent" }
+  const child = { ...session(0), id: "ses_resume_child", parentID: parent.id }
+  const api = Supercode.make({
+    baseUrl: "http://supercode.local",
+    fetch: async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(request.url)
+      if (url.pathname === `/api/session/${parent.id}`) return Response.json({ data: parent })
+      if (url.pathname === `/api/session/${child.id}`) return Response.json({ data: child })
+      if (url.pathname === "/api/session" && url.searchParams.get("parentID") === parent.id) {
+        await family.promise
+        return Response.json({ data: [child], cursor: {} })
+      }
+      throw new Error(`Unexpected request: ${request.url}`)
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+
+  try {
+    const initial = setup.data.session.sync(parent.id, { children: true })
+    const event: SupercodeEvent = {
+      id: "evt_resume_race",
+      created: 1,
+      type: "session.resume.requested",
+      durable: { aggregateID: child.id, seq: 1, version: 1 },
+      data: { sessionID: child.id, requesterID: parent.id, taskID: "tsk_resume_race" },
+    }
+    listeners.forEach((listener) => listener({ name: event.type, details: event }))
+    await wait(() => setup.data.session.get(child.id) !== undefined)
+    expect(setup.data.session.get(child.id)?.resume).toBeUndefined()
+    family.resolve()
+    await initial
+    await wait(() => setup.data.session.get(child.id)?.resume?.taskID === "tsk_resume_race")
+    expect(setup.data.session.get(child.id)?.resume).toEqual({
+      requesterID: parent.id,
+      taskID: "tsk_resume_race",
+    })
+  } finally {
+    family.resolve()
+    setup.dispose()
+  }
+})
+
 test("adopts cached directory-project sessions when their repository is resolved", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const refreshed: SessionInfo = {

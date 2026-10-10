@@ -34,7 +34,7 @@ export type StepState = typeof StepState.Type
 export const StepKind = Schema.Literals(["task", "shell", "verify", "approve", "phase", "log", "criterion", "message", "step"])
 export type StepKind = typeof StepKind.Type
 
-export const Source = Schema.Literals(["builtin", "project", "global"])
+export const Source = Schema.Literals(["builtin", "project", "global", "dynamic"])
 export type Source = typeof Source.Type
 
 export const Step = Schema.Struct({
@@ -63,6 +63,8 @@ export const Run = Schema.Struct({
   sessionID: SessionID,
   workflow: Schema.String,
   source: Source,
+  /** Where the run's script lives; set for dynamic runs and any definition backed by a file. */
+  path: optional(Schema.String),
   input: optional(Schema.String),
   status: Status,
   currentStep: optional(Schema.String),

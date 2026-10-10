@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
-import type { SupercodeEvent } from "@supercode/client"
+import type { SessionInfo, SupercodeEvent } from "@supercode/client"
 import { testRender } from "@opentui/solid"
 import { mkdirSync, watch } from "fs"
 import path from "path"
@@ -38,6 +38,8 @@ async function renderSessionTabs(
     sessionParents?: Record<string, string>
     sessionTimes?: Record<string, { idle?: number; viewed?: number }>
     sessionOutcomes?: Record<string, "succeeded" | "failed" | "interrupted">
+    sessionMetadata?: Record<string, SessionInfo["metadata"]>
+    sessionResumes?: Record<string, SessionInfo["resume"]>
     newLocation?: "launch" | "inherit"
     launchDirectory?: string
     tabsEnabled?: boolean
@@ -69,6 +71,8 @@ async function renderSessionTabs(
   const viewWatermarks: number[] = []
   const locations: string[] = []
   const vcsLocations: string[] = []
+  const sessionMetadata = options?.sessionMetadata ?? {}
+  const sessionResumes = options?.sessionResumes ?? {}
   const sessionTimes = Object.fromEntries(
     Object.entries(options?.sessionTimes ?? {}).map(([sessionID, time]) => [sessionID, { ...time }]),
   )
@@ -125,6 +129,8 @@ async function renderSessionTabs(
       cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       outcome: options?.sessionOutcomes?.[sessionID],
+      metadata: sessionMetadata[sessionID],
+      resume: sessionResumes[sessionID],
       time: { created: 0, updated: 0, ...sessionTimes[sessionID] },
     }
   }
@@ -195,10 +201,21 @@ async function renderSessionTabs(
     locations,
     vcsLocations,
     state,
+    async syncMetadata(sessionID: string, value: SessionInfo["metadata"]) {
+      sessionMetadata[sessionID] = value
+      data.session.invalidate(sessionID)
+      await data.session.sync(sessionID)
+    },
+    async syncResume(sessionID: string, value: SessionInfo["resume"]) {
+      sessionResumes[sessionID] = value
+      data.session.invalidate(sessionID)
+      await data.session.sync(sessionID)
+    },
     setSessionTime(sessionID: string, time: { idle?: number; viewed?: number }) {
       sessionTimes[sessionID] = time
     },
     emit: (event: SupercodeEvent) => events.emit({ ...event, location: { directory } }),
+    disconnect: () => events.disconnect(),
     focus: () => app.renderer.emit("focus"),
     blur: () => app.renderer.emit("blur"),
     flush: () => storage.flush(),
@@ -229,6 +246,153 @@ function admitted(sessionID: string, inboxID: string): SupercodeEvent {
   }
 }
 
+function resume(requesterID: string, taskID = "tsk_1"): NonNullable<SessionInfo["resume"]> {
+  return { requesterID, taskID }
+}
+
+function resumed(sessionID: string, requesterID: string, taskID = "tsk_1"): SupercodeEvent {
+  return {
+    id: `evt_resume_${taskID}`,
+    created: Date.now(),
+    type: "session.resume.requested",
+    durable: { aggregateID: sessionID, seq: Number(taskID.replace(/\D/g, "")) || 1, version: 1 },
+    data: { sessionID, requesterID, taskID },
+  }
+}
+
+test("resumed children get persistent inspection tabs associated with the requester", async () => {
+  await using dir = await tmpdir()
+  const options = { state: dir.path, sessionParents: { child: "parent", grandchild: "child", unrelated: "other" } }
+  const setup = await renderSessionTabs("parent", options)
+  try {
+    await wait(() => setup.tabs.tabs().length === 1)
+    await setup.data.session.sync("parent", { children: true })
+    await setup.syncResume("unrelated", resume("other"))
+    setup.emit(resumed("child", "other"))
+    await setup.flush()
+    expect(setup.tabs.tabs()).toHaveLength(1)
+    setup.emit(resumed("child", "parent"))
+    await wait(() => setup.tabs.tabs().length === 2)
+    expect(setup.tabs.tabs()).toEqual([
+      expect.objectContaining({ sessionID: "parent" }),
+      expect.objectContaining({ sessionID: "child", requesterID: "parent" }),
+    ])
+    expect(setup.route.data).toMatchObject({ type: "session", sessionID: "parent" })
+    setup.tabs.select("child")
+    expect(setup.route.data).toMatchObject({ type: "session", sessionID: "child" })
+    expect(setup.tabs.current()).toBe("child")
+    await setup.data.session.sync("grandchild")
+    setup.route.navigate({ type: "session", sessionID: "grandchild" })
+    expect(setup.tabs.current()).toBe("child")
+    setup.data.session.setStatus("parent", "running")
+    expect(setup.tabs.status("child").busy).toBe(false)
+    setup.data.session.setStatus("child", "running")
+    expect(setup.tabs.status("child").busy).toBe(true)
+    setup.tabs.cycle(-1)
+    expect(setup.route.data).toMatchObject({ sessionID: "parent" })
+    setup.emit(resumed("child", "parent"))
+    await setup.flush()
+    expect(setup.tabs.tabs()).toHaveLength(2)
+  } finally {
+    await setup.destroy()
+  }
+  const restored = await renderSessionTabs("parent", options)
+  try {
+    await wait(() => restored.tabs.tabs().some((tab) => tab.sessionID === "child"))
+    await restored.data.session.sync("parent", { children: true })
+    restored.tabs.select("child")
+    expect(restored.tabs.current()).toBe("child")
+    restored.tabs.close("child")
+    await wait(() => restored.tabs.tabs().length === 1)
+    expect(restored.tabs.tabs()[0]?.sessionID).toBe("parent")
+    restored.tabs.reopen()
+    await wait(() => restored.tabs.tabs().length === 2)
+    expect(restored.route.data).toMatchObject({ sessionID: "child" })
+    expect(restored.tabs.current()).toBe("child")
+  } finally {
+    await restored.destroy()
+  }
+})
+
+test("recovers admission intent without tool success and keeps only the latest handled generation per child", async () => {
+  await using dir = await tmpdir()
+  const sessionResumes = { child: resume("parent") }
+  const options = { state: dir.path, sessionParents: { child: "parent" }, sessionResumes }
+  const setup = await renderSessionTabs("parent", options)
+  try {
+    await setup.data.session.sync("parent", { children: true })
+    await wait(() => setup.tabs.tabs().some((tab) => tab.sessionID === "child"))
+    setup.tabs.close("child")
+    await wait(() => setup.tabs.tabs().length === 1)
+    await setup.syncResume("child", sessionResumes.child)
+    await setup.flush()
+    expect(setup.tabs.tabs().map((tab) => tab.sessionID)).toEqual(["parent"])
+  } finally {
+    await setup.destroy()
+  }
+  const restored = await renderSessionTabs("parent", options)
+  try {
+    await restored.data.session.sync("parent", { children: true })
+    await restored.flush()
+    expect(restored.tabs.tabs().map((tab) => tab.sessionID)).toEqual(["parent"])
+    await restored.syncResume("child", resume("other", "tsk_2"))
+    await restored.syncMetadata("child", {
+      "supercode.session_resume": { requesterID: "parent", sessionID: "child", taskID: "tsk_2" },
+    })
+    await restored.flush()
+    expect(restored.tabs.tabs().map((tab) => tab.sessionID)).toEqual(["parent"])
+    await restored.syncResume("child", resume("parent", "tsk_2"))
+    await wait(() => restored.tabs.tabs().length === 2)
+    restored.tabs.close("child")
+    await wait(() => restored.tabs.tabs().length === 1)
+    await restored.syncResume("child", resume("parent", "tsk_1"))
+    await restored.flush()
+    expect(restored.tabs.tabs()).toHaveLength(1)
+    const saved = await Bun.file(path.join(dir.path, "test", "tui", "tabs.json")).json()
+    expect(saved.cwd[directory].resumeHandled).toEqual({ child: "tsk_2" })
+    expect(saved.cwd[directory].resumeCompletions).toBeUndefined()
+  } finally {
+    await restored.destroy()
+  }
+})
+
+test("inspection tabs partition descendant activity and attention at the nearest resumed root", async () => {
+  const setup = await renderSessionTabs("parent", {
+    sessionParents: { child: "parent", grandchild: "child", leaf: "grandchild" },
+    sessionResumes: { child: resume("parent") },
+  })
+  try {
+    await setup.data.session.sync("parent", { children: true })
+    await setup.data.session.sync("leaf")
+    await wait(() => setup.tabs.tabs().length === 2)
+    setup.data.session.setStatus("grandchild", "running")
+    expect(setup.tabs.status("parent").busy).toBe(false)
+    expect(setup.tabs.status("child").busy).toBe(true)
+    setup.emit({
+      id: "evt_grandchild_question", created: 1, type: "form.created",
+      data: { form: { id: "frm_resume", sessionID: "grandchild", title: "Choose", fields: [{ key: "choice", type: "string", title: "Choice" }] } },
+    })
+    await wait(() => setup.tabs.status("child").attention === "question")
+    expect(setup.tabs.status("parent").attention).toBe(false)
+    await setup.syncResume("grandchild", resume("child", "tsk_2"))
+    await wait(() => setup.tabs.tabs().length === 3)
+    expect(setup.tabs.status("child").busy).toBe(false)
+    expect(setup.tabs.status("child").attention).toBe(false)
+    expect(setup.tabs.status("grandchild").busy).toBe(true)
+    expect(setup.tabs.status("grandchild").attention).toBe("question")
+    setup.emit({
+      id: "evt_leaf_permission", created: 2, type: "permission.asked",
+      data: { id: "per_resume", sessionID: "leaf", action: "shell", resources: ["test"] },
+    })
+    await wait(() => setup.tabs.status("grandchild").attention === "permission")
+    expect(setup.tabs.status("child").attention).toBe(false)
+    setup.route.navigate({ type: "session", sessionID: "leaf" })
+    expect(setup.tabs.current()).toBe("grandchild")
+  } finally {
+    await setup.destroy()
+  }
+})
+
 test("loads persisted tab metadata concurrently on connect", async () => {
   let release!: () => void
   const sessionGate = new Promise<void>((resolve) => (release = resolve))
@@ -245,6 +409,33 @@ test("loads persisted tab metadata concurrently on connect", async () => {
     await wait(() => setup.data.session.get("first") !== undefined && setup.data.session.get("second") !== undefined)
   } finally {
     release()
+    await setup.destroy()
+  }
+})
+
+test("recursively hydrates a persisted family to recover a missed nested resume request", async () => {
+  const sessionResumes: Record<string, SessionInfo["resume"]> = {}
+  const setup = await renderSessionTabs("parent", {
+    home: true,
+    persisted: ["parent"],
+    sessionParents: { child: "parent", grandchild: "child" },
+    sessionResumes,
+  })
+
+  try {
+    await wait(() => setup.sessions.includes("grandchild"))
+    expect(setup.tabs.tabs().map((tab) => tab.sessionID)).toEqual(["parent"])
+    sessionResumes.grandchild = resume("child", "tsk_nested")
+    setup.disconnect()
+    await wait(() => setup.tabs.tabs().some((tab) => tab.sessionID === "grandchild"), 4_000)
+    expect(setup.sessions).toContain("child")
+    expect(setup.sessions).toContain("grandchild")
+    expect(setup.tabs.tabs()).toEqual([
+      expect.objectContaining({ sessionID: "parent" }),
+      expect.objectContaining({ sessionID: "grandchild", requesterID: "child" }),
+    ])
+    expect(setup.route.data).toEqual({ type: "home" })
+  } finally {
     await setup.destroy()
   }
 })
@@ -416,6 +607,24 @@ test("derives unread state from server session times", async () => {
   try {
     await wait(() => setup.tabs.status("second").unread === "activity")
     expect(setup.tabs.status("first").unread).toBeUndefined()
+  } finally {
+    await setup.destroy()
+  }
+})
+
+test("cycleUnread jumps to the next tab waiting on a finished run", async () => {
+  const setup = await renderSessionTabs("first", {
+    persisted: ["first", "second"],
+    sessionTimes: { second: { idle: 2 } },
+  })
+  try {
+    await wait(() => setup.tabs.tabs().length === 2)
+    await wait(() => setup.tabs.status("second").unread === "activity")
+    expect(setup.tabs.current()).toBe("first")
+
+    setup.tabs.cycleUnread(1)
+    await wait(() => setup.tabs.current() === "second")
+    expect(setup.route.data).toMatchObject({ type: "session", sessionID: "second" })
   } finally {
     await setup.destroy()
   }

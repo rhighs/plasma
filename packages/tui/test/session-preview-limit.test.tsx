@@ -73,7 +73,7 @@ test("a large edit diff mounts a bounded preview until the reader asks for all o
     return find(setup.renderer.root).reduce((total, node) => total + node.diff.split("\n").length, 0)
   }
   try {
-    await setup.waitForFrame((frame) => frame.includes("• Edited big.ts (+2000 -0)"))
+    await setup.waitForFrame((frame) => frame.includes("Edited big.ts (+2000 -0)"))
     await setup.waitForVisualIdle({ quietFrames: 3 })
     expect(diffLines()).toBe(0)
     const cell = setup.captureCharFrame()

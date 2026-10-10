@@ -68,6 +68,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   snapshots: Schema.Boolean.pipe(optional).annotate({
     description: "Enable snapshots used for undo and revert behavior",
   }),
+  prompt_suggestion: Schema.Boolean.pipe(optional).annotate({
+    description: "Suggest the user's next prompt after each turn (default: true)",
+  }),
   watcher: ConfigWatcher.Info.pipe(optional).annotate({
     description: "Filesystem watcher configuration",
   }),
@@ -176,10 +179,11 @@ export const Patch = Schema.Struct({
   ),
   mcp: Schema.optionalKey(Schema.Struct({ servers: entries(ConfigMCP.Server) })),
   providers: entries(ConfigProvider.Info),
+  agents: entries(Schema.Struct({ model: field(ConfigModel.Selection) })),
 }).annotate({
   identifier: "Config.Patch",
   description:
-    "Global config fields to change. `null` removes a key; each provided record entry replaces that entry. Values are validated with the same pipeline reload uses.",
+    "Global config fields to change. `null` removes a key; each provided record entry replaces that entry, while `agents` entries patch only the fields they name. Values are validated with the same pipeline reload uses.",
 })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

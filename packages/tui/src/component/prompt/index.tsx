@@ -25,6 +25,7 @@ import { editorSelectionKey, useEditorContext, type EditorSelection } from "../.
 import { normalizePromptContent, openEditor } from "../../editor"
 import { useExit } from "../../context/exit"
 import { promptOffsetWidth } from "../../prompt/display"
+import { stripUltracode, ultracodeGlow, ultracodeSpans, ULTRACODE_GLOW_INTERVAL } from "../../prompt/ultracode"
 import { expandPromptInputPastedText, realignPromptInputMentions } from "../../prompt/mention"
 import { parseSlashHead } from "../../prompt/parse"
 import { stringWidth } from "../../util/string-width"
@@ -72,6 +73,7 @@ import { promptStatus, type PromptStatusTone } from "./status"
 import { PromptHints } from "./hints"
 import { turnTokensPerSecond } from "../../routes/session/rows"
 import { contextUsage } from "../../util/session"
+import { useTuiStartup } from "../../context/runtime"
 
 export type PromptProps = {
   sessionID?: string
@@ -85,7 +87,6 @@ export type PromptProps = {
   right?: JSX.Element
   showPlaceholder?: boolean
   placeholders?: {
-    normal?: string[]
     shell?: string[]
   }
 }
@@ -103,12 +104,6 @@ export type PromptRef = {
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
-const PROMPT_PLACEHOLDERS = [
-  "/workflow ultra add retry to the fetcher",
-  "/goal set all tests pass",
-  "@ to reference a file",
-  "ask anything, supercode will plan and act",
-]
 const revealedPromptMetadata = new WeakSet<object>()
 
 function randomIndex(count: number) {
@@ -166,6 +161,8 @@ export function Prompt(props: PromptProps) {
   const local = useLocal()
   const paths = useTuiPaths()
   const terminalEnvironment = useTuiTerminalEnvironment()
+  const startup = useTuiStartup()
+  let startupPromptID = startup.reload?.promptConsumed() ? undefined : startup.reload?.promptID
   const clipboard = useClipboard()
   const client = useClient()
   const editor = useEditorContext()
@@ -190,7 +187,6 @@ export function Prompt(props: PromptProps) {
   const theme = useTheme()
   const { currentSyntax: syntax } = useThemes()
   const animationsEnabled = createMemo(() => config.animations ?? true)
-  const list = createMemo(() => props.placeholders?.normal ?? PROMPT_PLACEHOLDERS)
   const shell = createMemo(() => props.placeholders?.shell ?? [])
   const fileContextEnabled = createMemo(() => config.prompt?.editor ?? true)
   const [dismissedEditorSelectionKey, setDismissedEditorSelectionKey] = createSignal<string>()
@@ -309,6 +305,7 @@ export function Prompt(props: PromptProps) {
   const unknownCommandStyleId = syntax().getStyleId("extmark.command.unknown")!
   let promptPartTypeId = 0
   let slashTypeId = 0
+  let ultracodeTypeId = 0
   const event = useEvent()
 
   event.on("tui.prompt.append", (evt, { directory }) => {
@@ -337,7 +334,7 @@ export function Prompt(props: PromptProps) {
     interrupt: number
     placeholder: number
   }>({
-    placeholder: randomIndex(list().length),
+    placeholder: 0,
     prompt: emptyPrompt(),
     mode: "normal",
     extmarkToPart: new Map(),
@@ -345,13 +342,30 @@ export function Prompt(props: PromptProps) {
   })
   let disposed = false
   let pasteQueue = Promise.resolve()
+  const [suggestion, setSuggestion] = createSignal<string>()
+  const [ultracodeIgnored, setUltracodeIgnored] = createSignal(false)
+  const [glowTick, setGlowTick] = createSignal(0)
+  // The keyword only counts in a normal prompt; shell mode and slash commands never orchestrate.
+  const keywordSpans = createMemo(() => (store.mode === "normal" ? ultracodeSpans(store.prompt.text) : []))
+  const keywordActive = createMemo(() => keywordSpans().length > 0)
+  const keywordGlow = createMemo(() => (ultracodeIgnored() ? [] : ultracodeGlow(keywordSpans(), glowTick())))
+  const ignoreShortcut = createMemo(() => shortcuts.get("prompt.ultracode.ignore"))
+
+  event.on("session.prompt.suggestion", (evt) => {
+    if (evt.data.sessionID !== props.sessionID) return
+    // A suggestion that arrives after the next turn started is already stale.
+    if (status() === "running") return
+    setSuggestion(evt.data.suggestion)
+  })
+  // The suggestion stays on screen while a turn runs, dimmed, so it reads as the next prompt.
+  const showSuggestion = createMemo(
+    () => !!suggestion() && store.mode === "normal" && store.prompt.text === "" && props.visible !== false,
+  )
 
   const knownSlash = createMemo(() =>
     slashNames(keymapCommands(), data.location.command.list(currentLocation.ref) ?? []),
   )
-  const slashMark = createMemo(() =>
-    store.mode === "shell" ? undefined : slashToken(store.prompt.text, knownSlash()),
-  )
+  const slashMark = createMemo(() => (store.mode === "shell" ? undefined : slashToken(store.prompt.text, knownSlash())))
   createEffect(() => {
     const target = inputTarget()
     const token = slashMark()
@@ -364,6 +378,29 @@ export function Prompt(props: PromptProps) {
       styleId: token.known ? commandStyleId : unknownCommandStyleId,
       typeId: slashTypeId,
     })
+  })
+
+  // The keyword glows: a rainbow per character with a shimmer that sweeps across
+  // the word and repeats, the way Claude Code renders it. The sweep only ticks
+  // while a keyword is on screen, and animation settings can turn it off.
+  createEffect(() => {
+    if (!keywordActive() || ultracodeIgnored() || !animationsEnabled()) return
+    const timer = setInterval(() => setGlowTick((tick) => tick + 1), ULTRACODE_GLOW_INTERVAL)
+    onCleanup(() => clearInterval(timer))
+  })
+  createEffect(() => {
+    const target = inputTarget()
+    if (!target || target.isDestroyed) return
+    const marks = keywordGlow()
+    for (const mark of target.extmarks.getAllForTypeId(ultracodeTypeId)) target.extmarks.delete(mark.id)
+    if (marks.length === 0) return
+    const styles = syntax()
+    for (const mark of marks) {
+      const name = mark.shimmer ? `extmark.ultracode.shimmer.${mark.color}` : `extmark.ultracode.${mark.color}`
+      const styleId = styles.getStyleId(name)
+      if (styleId === undefined || styleId === null) continue
+      target.extmarks.create({ start: mark.start, end: mark.end, styleId, typeId: ultracodeTypeId })
+    }
   })
 
   function enqueuePaste(run: (changed: () => boolean) => Promise<void>) {
@@ -404,7 +441,7 @@ export function Prompt(props: PromptProps) {
     on(
       () => props.sessionID,
       () => {
-        setStore("placeholder", randomIndex(list().length))
+        setSuggestion(undefined)
       },
       { defer: true },
     ),
@@ -493,13 +530,39 @@ export function Prompt(props: PromptProps) {
         run: () => openImagePreview(0),
       },
       {
+        title: "Ignore the ultracode keyword for this prompt",
+        name: "prompt.ultracode.ignore",
+        category: "Prompt",
+        palette: undefined,
+        enabled: () => keywordActive(),
+        run: () => setUltracodeIgnored((ignored) => !ignored),
+      },
+      {
+        title: "Accept suggested prompt",
+        name: "prompt.suggestion.accept",
+        category: "Prompt",
+        palette: undefined,
+        enabled: () => !!suggestion() && store.mode === "normal" && !auto()?.visible,
+        run: (_input: string | undefined, event?: KeyEvent) => {
+          const text = suggestion()
+          if (!text) return
+          event?.preventDefault()
+          event?.stopPropagation()
+          input.setText(text)
+          setStore("prompt", { ...emptyPrompt(), text })
+          input.gotoBufferEnd()
+          setSuggestion(undefined)
+          dialog.clear()
+        },
+      },
+      {
         title: "Interrupt session",
         name: "session.interrupt",
         category: "Session",
         palette: undefined,
         enabled: status() === "running",
         run: () => {
-           if (!props.sessionID) return
+          if (!props.sessionID) return
           // One press interrupts; repeated presses resend the idempotent request.
           setStore("interrupt", store.interrupt + 1)
           client.api.session
@@ -632,6 +695,8 @@ export function Prompt(props: PromptProps) {
     enabled: !disabled(),
     bindings: [
       "prompt.submit",
+      "prompt.suggestion.accept",
+      "prompt.ultracode.ignore",
       "prompt.editor",
       "prompt.editor_context.clear",
       "prompt.images.view",
@@ -690,6 +755,7 @@ export function Prompt(props: PromptProps) {
     setStore("prompt", emptyPrompt())
     setStore("extmarkToPart", new Map())
     input.clear()
+    setSuggestion(undefined)
   }
 
   // Captured once: the session route is keyed by sessionID, so this Prompt
@@ -936,7 +1002,7 @@ export function Prompt(props: PromptProps) {
   Keymap.createLayer(() => {
     return {
       target: inputTarget,
-       enabled: inputTarget() !== undefined && !disabled() && store.prompt.text !== "" && status() !== "running",
+      enabled: inputTarget() !== undefined && !disabled() && store.prompt.text !== "" && status() !== "running",
       bindings: ["prompt.clear"],
     }
   })
@@ -979,7 +1045,7 @@ export function Prompt(props: PromptProps) {
           bind: "ctrl+c",
           title: "Exit shell mode",
           group: "Prompt",
-           enabled: () => store.prompt.text === "" && status() !== "running",
+          enabled: () => store.prompt.text === "" && status() !== "running",
           run: () => setStore("mode", "normal"),
         },
       ],
@@ -1105,25 +1171,52 @@ export function Prompt(props: PromptProps) {
     const trimmed = store.prompt.text.trim()
     const help = store.mode === "normal" ? /^\?\/([^\s]+)\s*$/.exec(trimmed) : null
     if (help) {
+      const startupID = startupPromptID
+      startupPromptID = undefined
       const name = help[1]!
       const command = keymapCommands().find((item) => item.slash?.name === name || item.slash?.aliases?.includes(name))
       const configured = (data.location.command.list(currentLocation.ref) ?? []).find((item) => item.name === name)
       clearPrompt()
       if (command) {
-        dialog.replace(() => <DialogCommandHelp name={command.slash!.name} title={command.title ?? name} description={command.description} aliases={command.slash?.aliases} arguments={command.slash?.arguments} shortcut={command.id ? shortcuts.get(command.id) : undefined} />)
+        dialog.replace(() => (
+          <DialogCommandHelp
+            name={command.slash!.name}
+            title={command.title ?? name}
+            description={command.description}
+            aliases={command.slash?.aliases}
+            arguments={command.slash?.arguments}
+            shortcut={command.id ? shortcuts.get(command.id) : undefined}
+          />
+        ))
+        if (startupID) startup.reload?.completePrompt()
         return true
       }
       if (configured) {
-        dialog.replace(() => <DialogCommandHelp name={name} title={configured.description ?? name} description={configured.description} arguments />)
+        dialog.replace(() => (
+          <DialogCommandHelp
+            name={name}
+            title={configured.description ?? name}
+            description={configured.description}
+            arguments
+          />
+        ))
+        if (startupID) startup.reload?.completePrompt()
         return true
       }
       toast.show({ message: `Unknown command: /${name}`, variant: "warning" })
+      if (startupID) startup.reload?.completePrompt()
       return true
     }
-    if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue"))
-      return delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
+    if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue")) {
+      const handled = delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
+      if (handled && startupPromptID) {
+        startupPromptID = undefined
+        startup.reload?.completePrompt()
+      }
+      return handled
+    }
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
-    const inputText = expandTrackedPastedText(
+    const expanded = expandTrackedPastedText(
       store.prompt.text,
       input.extmarks.getAllForTypeId(promptPartTypeId).flatMap((extmark) => {
         const ref = store.extmarkToPart.get(extmark.id)
@@ -1133,18 +1226,27 @@ export function Prompt(props: PromptProps) {
         return [{ start: extmark.start, end: extmark.end, text: part.text }]
       }),
     )
+    // An ignored keyword is sent as plain text: strip it from this turn only.
+    const ignoredKeyword = ultracodeIgnored() && ultracodeSpans(store.prompt.text).length > 0
+    if (ignoredKeyword) setUltracodeIgnored(false)
+    const inputText = ignoredKeyword ? stripUltracode(expanded) : expanded
     const slash = argumentSlash(inputText, keymapCommands())
     if (delivery === "queue" && (store.mode === "shell" || exitWord || slash)) {
       toast.show({ message: "This prompt cannot be queued", variant: "warning" })
       return false
     }
     if (exitWord) {
+      startupPromptID = undefined
+      startup.reload?.completePrompt()
       void exit()
       return true
     }
     if (slash) {
+      const startupID = startupPromptID
+      startupPromptID = undefined
       clearPrompt()
       await slash.command.run(slash.input)
+      if (startupID) startup.reload?.completePrompt()
       return true
     }
     const slashHead = parseSlashHead(inputText, /\s/)
@@ -1173,6 +1275,8 @@ export function Prompt(props: PromptProps) {
       })
       return false
     }
+    const startupID = startupPromptID
+    startupPromptID = undefined
 
     // Snapshot the composer and clear it synchronously, before the first await.
     // Everything below reads the snapshot: text typed while a request is in
@@ -1299,6 +1403,7 @@ export function Prompt(props: PromptProps) {
         await commitSelection()
         await props.onEmptySubmit?.()
       })
+      if (startupID) startup.reload?.completePrompt()
       return true
     }
     history.append(entry)
@@ -1308,7 +1413,11 @@ export function Prompt(props: PromptProps) {
     if (currentMode === "shell") {
       move.startSubmit()
       const send = () => client.api.session.shell({ sessionID: target, command: inputText })
-      void (newSession ? newSession.gate.then(send).catch(newSession.recover) : send())
+      void (newSession ? newSession.gate.then(send) : send())
+        .then(() => {
+          if (startupID) startup.reload?.completePrompt()
+        })
+        .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to run shell command", error)))
       setStore("mode", "normal")
     } else if (slashHead && isCommand) {
       const send = async () => {
@@ -1325,9 +1434,11 @@ export function Prompt(props: PromptProps) {
           delivery,
         })
       }
-      void (newSession ? newSession.gate.then(send) : send()).catch((error) =>
-        newSession ? newSession.recover(error) : fail("Failed to run command", error),
-      )
+      void (newSession ? newSession.gate.then(send) : send())
+        .then(() => {
+          if (startupID) startup.reload?.completePrompt()
+        })
+        .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to run command", error)))
     } else {
       move.startSubmit()
       if (!(await attempt("Failed to prepare session", prepareAgent))) return true
@@ -1358,6 +1469,7 @@ export function Prompt(props: PromptProps) {
       // the composer unless the user has started typing something new.
       data.session
         .prompt({
+          id: startupID,
           sessionID: target,
           text: inputText,
           files: entry.files,
@@ -1369,6 +1481,9 @@ export function Prompt(props: PromptProps) {
           // compaction setup. Cached state may still precede their SSE echoes;
           // the server makes an unchanged selection a no-op.
           prepare: commitModel,
+        })
+        .then(() => {
+          if (startupID) startup.reload?.completePrompt()
         })
         .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to send prompt", error)))
       if (pendingEditorSelection) editor.markSelectionSent()
@@ -1586,6 +1701,9 @@ export function Prompt(props: PromptProps) {
   createEffect(() => {
     if (status() !== "running") setStore("interrupt", 0)
   })
+  createEffect(() => {
+    if (status() === "running") setSuggestion(undefined)
+  })
   createEffect(() => promptRef.setInterrupting(store.interrupt > 0))
   onCleanup(() => promptRef.setInterrupting(false))
   const borderHighlight = createMemo(() => tint(theme.border.base, highlight(), agentMetaAlpha()))
@@ -1597,15 +1715,10 @@ export function Prompt(props: PromptProps) {
 
   const placeholderText = createMemo(() => {
     if (props.showPlaceholder === false) return undefined
-    const value = (() => {
-      if (store.mode === "shell") {
-        if (!shell().length) return undefined
-        return `Run a command… "${shell()[store.placeholder % shell().length]}"`
-      }
-      if (!list().length) return undefined
-      return list()[store.placeholder % list().length]
-    })()
-    if (!value) return undefined
+    // Normal prompts stay blank until a suggestion arrives; only the shell mode recalls a recent command.
+    if (store.mode !== "shell") return undefined
+    if (!shell().length) return undefined
+    const value = `Run a command… "${shell()[store.placeholder % shell().length]}"`
     const width = dimensions().width < 44 ? dimensions().width - 5 : Math.min(75, dimensions().width - 4) - 5
     return Locale.takeWidth(value, Math.max(1, width)).trimEnd()
   })
@@ -1714,6 +1827,7 @@ export function Prompt(props: PromptProps) {
     if (val === "activity") return theme.text.activity
     if (val === "identity") return theme.text.identity
     if (val === "success") return theme.text.feedback.success.base
+    if (val === "warning") return theme.text.feedback.warning.base
     if (val === "error") return theme.text.feedback.error.base
     return theme.text.base
   }
@@ -1825,6 +1939,8 @@ export function Prompt(props: PromptProps) {
               onContentChange={() => {
                 const value = input.plainText
                 setStore("prompt", "text", value)
+                if (value !== "") setSuggestion(undefined)
+                if (ultracodeIgnored() && ultracodeSpans(value).length === 0) setUltracodeIgnored(false)
                 auto()?.onInput(value)
                 syncExtmarksWithPromptParts()
                 setCursorVersion((value) => value + 1)
@@ -1869,6 +1985,7 @@ export function Prompt(props: PromptProps) {
               ref={(r: TextareaRenderable) => {
                 input = r
                 if (slashTypeId === 0) slashTypeId = r.extmarks.registerType("slash-command")
+                if (ultracodeTypeId === 0) ultracodeTypeId = r.extmarks.registerType("ultracode")
                 Object.assign(r, {
                   getClipboardText: (text: string) => expandPastedTextPlaceholders(text, store.prompt.pasted),
                 })
@@ -1902,6 +2019,34 @@ export function Prompt(props: PromptProps) {
               cursorColor={disabled() ? theme.text.formfield.disabled : theme.text.base}
               syntaxStyle={syntax()}
             />
+            <Show when={showSuggestion()}>
+              <text
+                position="absolute"
+                left={0}
+                top={0}
+                wrapMode="none"
+                truncate
+                flexShrink={0}
+                fg={running() ? theme.decrease(theme.text.muted) : theme.text.muted}
+                onMouseUp={() => keymap.dispatch("prompt.suggestion.accept")}
+              >
+                <span style={{ fg: running() ? theme.decrease(theme.text.activity) : theme.text.activity }}>→ </span>
+                {suggestion()}
+              </text>
+            </Show>
+            <Show when={keywordActive()}>
+              <text wrapMode="none" truncate flexShrink={0} fg={theme.text.muted}>
+                <span style={{ fg: theme.text.activity }}>◆ </span>
+                {ultracodeIgnored()
+                  ? "ultracode keyword ignored for this prompt"
+                  : "dynamic workflow requested for this turn"}
+                <Show when={ignoreShortcut()}>
+                  <span style={{ fg: theme.text.muted }}>
+                    {` · ${ignoreShortcut()} to ${ultracodeIgnored() ? "undo" : "ignore"}`}
+                  </span>
+                </Show>
+              </text>
+            </Show>
             <Show when={agentLabel() || hasRightContent()}>
               <box flexDirection="row" flexShrink={0} gap={1} justifyContent="space-between">
                 <text fg={borderHighlight()} wrapMode="none" truncate flexShrink={1}>
