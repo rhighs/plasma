@@ -65,7 +65,7 @@ supercode is built around those problems:
 | **Always autonomous** | The agent never waits on a permission prompt. Every rule that would ask runs as allow; `deny` rules still block. |
 | **Durable sessions** | Prompts, messages, tasks and workflow steps are rows in SQLite. Esc stops work cleanly, and a server restart resumes it. |
 | **Code-first workflows** | Multi-step work is a small TypeScript file. The built-in **Ultra** plans, explores in parallel, implements, verifies with up to 3 repairs, reviews and checks acceptance. Say `ultracode` and the agent writes a workflow for the task itself, runs it in the background, and can save it as a reusable command. |
-| **Goals with acceptance criteria** | `/goal set` keeps a goal in the instructions; workflows record evidence against each criterion. The agent can complete it once all criteria are met. |
+| **Goals with acceptance criteria** | `/goal <condition>` keeps a goal in the instructions; the agent records evidence against each criterion and completes it once all of them are met. |
 | **Visible subagents** | Every subagent, workflow task and teammate is a task you can open, with a live agent tree above the prompt. |
 | **Local and private** | One local server per channel. No account, no telemetry, no update checks. Only the providers you configure are contacted. |
 | **Any model** | The models.dev catalog is bundled. Add any OpenAI Chat, OpenAI Responses or Anthropic compatible endpoint in a wizard; keys go to a credential store, not a config file. |
@@ -152,15 +152,13 @@ Tell workflows how to check their work. Create `supercode.json` in the project r
 }
 ```
 
-Then give the session a goal with criteria. Ultra records evidence against each one:
+Then give the session a goal:
 
 ```text
-/goal set the export command supports --json
-/goal accept bun test passes
-/goal accept the README documents --json
+/goal the export command supports --json
 ```
 
-Once all criteria have met evidence, the agent can complete it by reporting success with `GOAL COMPLETE`; you can also close it with `/goal done`.
+The agent records acceptance criteria and evidence with its `goal` tool; Ultra's last phase is an acceptance check. Once every criterion has met evidence, the agent ends its completion reply with `GOAL COMPLETE` and the harness completes the goal.
 
 </details>
 
@@ -226,7 +224,7 @@ Every step is snapshotted into a private git repository under the data directory
 | **Workflow** | A TypeScript script the server runs step by step, journaling each step so it can resume. |
 | **Run** | One execution of a workflow. One active or paused run per session. |
 | **Ultra** | The built-in workflow: plan, explore, implement, verify, repair, review, acceptance. |
-| **Goal** | A standing objective for a session, with acceptance criteria. Only you complete it. |
+| **Goal** | A standing objective for a session, with acceptance criteria. The agent completes it once every criterion has met evidence; you set and delete it. |
 | **Criterion** | One acceptance condition of a goal, with recorded evidence (`met` or `unmet`). |
 | **Mailbox** | Durable messages between sessions. A message to an idle session arrives as a prompt. |
 | **Team** | Named background teammates started with `team_spawn`, sharing a task list. |
@@ -568,16 +566,14 @@ A goal is a standing objective that stays in the agent's instructions until it i
 
 | Command | What it does |
 |---|---|
-| `/goal` | Show the goal and its criteria |
-| `/goal set <text>` | Set the goal and start working toward it |
-| `/goal accept <criterion>` | Add an acceptance criterion |
-| `/goal pause` / `/goal resume` | Pause, or resume and continue working |
-| `/goal done` (or `complete`) | Mark it completed |
-| `/goal clear` | Remove it |
+| `/goal <condition>` | Set the goal and start working toward it |
+| `/goal` | Ask for a condition, prefilled with the current one |
+| `ctrl+x shift+g` | Delete the goal |
 
-- The goal shows on the right of the status line (`goal: <text>`).
+- The goal shows in the prompt footer (`◎ goal: <text>`) with how long it has been running; a paused goal reads `(paused)` and a completed one disappears.
+- Acceptance criteria and completion belong to the agent's `goal` tool; the TUI only sets and deletes.
 - Workflows record evidence against each criterion (`met` or `unmet`). Ultra's last phase is an acceptance check.
-- The agent records met evidence for every criterion, then ends its completion reply with a line containing only `GOAL COMPLETE`; the harness completes the goal. The agent can also call `goal` with `complete` once every criterion is met. Goals without criteria cannot complete through either agent path. You can reopen a completed goal with `/goal resume` or clear it.
+- The agent records met evidence for every criterion, then ends its completion reply with a line containing only `GOAL COMPLETE`; the harness completes the goal. The agent can also call `goal` with `complete` once every criterion is met. Goals without criteria cannot complete through either agent path. Set a new goal to reopen a completed one, or delete it.
 - `goal.auto_continue` sends up to 20 "continue" prompts while the goal is active (on by default; set it to `false` to hand pacing back to you). A completion claim stops continuation even if evidence is missing, but only closes the goal when all criteria are met. Interruption, failure or exhausting the allowance pauses the goal.
 - `goal.auto_complete: true` completes the goal as soon as every criterion is met, even without a completion claim.
 - Goals belong to the top-level session, not to a subagent's session.
@@ -836,7 +832,7 @@ Pick one with `/themes`, or Settings › Appearance › Theme: moving through th
 | Location | `~/code/app main +24 -3` | Directory (clickable), git branch, working-tree diff |
 | Speed | `87 tok/s` | While running (`session.tps`) |
 | Agents | `2 agents` | Child sessions are running; click to open them |
-| Goal | `goal: <text>` | A goal is set (right side) |
+| Goal | `◎ goal: <text>` | An active goal (right side); paused reads `(paused)`, completed is hidden |
 | Mode | `◆ auto` | Always (right side) |
 
 On narrow terminals the segments drop in this order: speed, cache rate, diff, cost, tokens, context bar, then the directory shortens.
@@ -913,7 +909,7 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `!` in an empty prompt | Shell mode |
 | `@file`, `@file#10-20`, `@agent`, `@skill` | Attach a file (or lines), hand off to a subagent, load a skill |
 | `/workflow ultra <task>` | Run Ultra; `/workflow pause·resume·retry·cancel·status` |
-| `/goal set <text>` | Set a goal; `/goal accept·pause·resume·done·clear` |
+| `/goal <condition>` | Set a goal; `ctrl+x shift+g` deletes it |
 | `/btw <question>` | Side question that stays out of the conversation |
 | `/tasks` | Open any subagent, workflow task or teammate |
 | `/context` | What fills the context window |

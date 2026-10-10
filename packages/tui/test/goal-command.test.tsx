@@ -112,3 +112,17 @@ test("/goal with a goal reopens the condition prefilled and replaces it on submi
   await app.started.promise
   expect(app.requests).toEqual(set("Ship the parser"))
 })
+
+test("ctrl+x shift+g deletes the goal from session metadata", async () => {
+  await using app = await fixture({ theme: "dark", goal: { text: "Ship the parser", status: "completed" } })
+  app.setup.mockInput.pressKey("x", { ctrl: true })
+  app.setup.mockInput.pressKey("G", { shift: true })
+  await app.setup.waitFor(() => app.requests.length === 1)
+  expect(app.requests).toEqual([
+    {
+      method: "PATCH",
+      path: "/api/session/ses_goal",
+      body: { metadata: { theme: "dark" } },
+    },
+  ])
+})

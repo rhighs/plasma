@@ -10,7 +10,7 @@ export const Info = Schema.Struct({
   }),
   auto_complete: Schema.Boolean.pipe(optional).annotate({
     description:
-      "Mark the goal completed automatically once every acceptance criterion has evidence that it is met. Defaults to false: the loop stops there and you complete it with /goal done.",
+      "Mark the goal completed automatically once every acceptance criterion has evidence that it is met. Defaults to false: the loop stops once every criterion is met, and the goal completes when the agent ends its reply with GOAL COMPLETE or calls the goal tool's complete action.",
   }),
 }).annotate({ identifier: "Config.Goal" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}
