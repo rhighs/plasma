@@ -53,10 +53,12 @@ export type Registry = {
 // The host services a plugin context adapts. Collected once by the provider
 // (hooks must run during component setup) and shared by every activation.
 export function usePluginHost() {
+  const client = useClient()
   return {
     renderer: useRenderer(),
-    client: useClient(),
+    client,
     data: useData(),
+    connection: client.connection,
     route: useRoute(),
     keymap: Keymap.use(),
     shortcuts: Keymap.useShortcuts(),
@@ -142,6 +144,7 @@ export function createPluginContext(input: {
     renderer: host.renderer,
     client: host.client.api,
     data: host.data,
+    connection: { status: () => host.connection.status() },
     attention: host.attention,
     get theme() {
       return host.themes.currentTokens()
