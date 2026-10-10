@@ -31,7 +31,7 @@ export function PluginRouteMissing(props: { id: string; name: string; onHome: ()
         </text>
         <box flexDirection="column">
           <text fg={theme.text.feedback.warning.base}>plugin route unavailable</text>
-          <text fg={theme.text.muted}>this plugin view is not registered</text>
+          <text fg={theme.text.muted}>the plugin for this view is not installed, disabled, or failed to load</text>
         </box>
         <box width="100%" border={["top"]} borderColor={theme.border.base}>
           <text>

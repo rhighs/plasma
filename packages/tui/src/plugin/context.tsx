@@ -615,7 +615,17 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
             source: plugin.source,
             active: plugin.active,
           })),
-        route: (id, name) => store.registrations[id]?.routes[name]?.render,
+        // Plugins navigate to host routes by name (TuiRoutes). Own-namespace
+        // routes win; a builtin host route is the documented fallback when the
+        // requester does not provide the name itself.
+        route: (id, name) => {
+          const own = store.registrations[id]?.routes[name]
+          if (own) return own.render
+          const builtin = Object.values(store.registrations).find(
+            (registration) => registration.active && registration.source === "builtin" && registration.routes[name],
+          )
+          return builtin?.routes[name]?.render
+        },
         slots: { register: registerSlot, resolved },
         markdown,
         // Manual dialog toggles join the same chain as reconciles so a

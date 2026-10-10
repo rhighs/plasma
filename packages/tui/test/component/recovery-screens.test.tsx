@@ -89,6 +89,7 @@ test("missing plugin routes identify the route and return home", async () => {
     const frame = await app.waitForFrame((value) => value.includes("plugin route unavailable"))
     expect(frame).toContain("◆ supercode")
     expect(frame).toContain("example/overview")
+    expect(frame).toContain("the plugin for this view is not installed, disabled, or failed to load")
     expect(frame).toContain("enter return home")
     expect(
       frame
