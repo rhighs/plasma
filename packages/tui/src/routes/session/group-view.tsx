@@ -7,6 +7,7 @@ import { EntryAnchor, GroupAnchor, visitEntries } from "./anchor-view"
 import { groupID } from "./anchors"
 import {
   instructionPaths,
+  type GroupKind,
   type PartRef,
   type SessionEntry,
   type SessionGroup,
@@ -17,10 +18,20 @@ import { InlineToolRow, toolDisplay } from "./message-parts"
 import { use } from "./render-context"
 import { resolvePart } from "./rows"
 import { generateThinkingSyntax } from "./thinking-syntax"
-import { exploreLabel } from "./tool-cell"
+import { cellFailed, exploreLabel } from "./tool-cell"
 import { GLYPH } from "../../component/progress/format"
 import { accent } from "../../component/progress/pipeline-view"
 import { pulseAt, useNow } from "../../component/progress/pulse"
+
+type SummaryKind = "exploration" | "writes" | "edits" | "commands"
+
+/** Group kinds rendered as one tool summary row. Activity renders through its own component. */
+const summaryKind = (kind: GroupKind): kind is SummaryKind =>
+  kind === "exploration" || kind === "writes" || kind === "edits" || kind === "commands"
+
+/** Rows whose blocked refs are tracked as a pending tail, activity included. */
+const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: PartRef[] } =>
+  row.kind === "activity" || summaryKind(row.kind)
 
 type Renderers = {
   message: (messageID: string) => SessionMessageInfo | undefined
@@ -44,7 +55,7 @@ export function SessionGroupView(props: Renderers & { row: SessionGroup }) {
       node={props.row}
       level={0}
       completed={props.row.completed}
-      pending={props.row.kind === "exploration" || props.row.kind === "activity" || props.row.kind === "writes" ? props.row.pending : []}
+      pending={carriesPending(props.row) ? props.row.pending : []}
     />
   )
 }
@@ -79,7 +90,7 @@ function GroupContent(props: GroupProps) {
     entries().flatMap((entry) => (entry.type === "part" && !isPending(entry, props.pending) ? [entry.ref] : [])),
   )
   const tools = createMemo(() =>
-    props.node.kind !== "exploration" && props.node.kind !== "writes"
+    !summaryKind(props.node.kind)
       ? []
       : refs().flatMap((ref) => {
           const message = props.message(ref.messageID)
@@ -112,21 +123,26 @@ function GroupContent(props: GroupProps) {
     props.node.kind === "reasoning"
       ? props.completed
       : props.completed || (tools().length > 0 && tools().every((part) => part.time.completed !== undefined))
-  const label = createMemo(() =>
-    props.node.kind === "writes"
-      ? `${tools().length} ${tools().length === 1 ? "write" : "writes"}`
-      : exploreLabel(tools(), ctx.formatPath ?? ((p) => p)),
-  )
+  const label = createMemo(() => {
+    const count = tools().length
+    if (props.node.kind === "writes") return `${count} ${count === 1 ? "write" : "writes"}`
+    if (props.node.kind === "edits") return `${count} ${count === 1 ? "edit" : "edits"}`
+    if (props.node.kind === "commands") return `${count} ${count === 1 ? "command" : "commands"}`
+    return exploreLabel(tools(), ctx.formatPath ?? ((p) => p))
+  })
   const animate = () => !completed() && (ctx.config.animations ?? true)
   const now = useNow(animate)
   const pulse = () => pulseAt(now(), animate())
-  const failed = () => tools().some((part) => part.state.status === "error")
+  const failed = () => tools().some(cellFailed)
   const toggle = disclosure.toggle
   const children = (mode: "normal" | "thought" | "tool") => (
     <Children {...props} nodes={props.node.children} mode={mode} />
   )
-  // A lone write reads better as its own row than as "1 write".
-  const summarized = () => props.node.kind !== "writes" || tools().length > 1
+  // A lone write, edit or command reads better as its own row than as "1 write".
+  const summarized = () =>
+    props.node.kind === "writes" || props.node.kind === "edits" || props.node.kind === "commands"
+      ? tools().length > 1
+      : true
 
   return (
     <GroupAnchor groupID={id()} active={props.node.kind !== "reasoning" && grouped() && tools().length > 0}>

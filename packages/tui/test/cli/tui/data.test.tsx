@@ -1085,7 +1085,22 @@ test("classifies live tool rows independently of their call ID", async () => {
     })
 
     await wait(() => rows.length > 0)
-    expect(rows).toEqual([{ type: "part", ref: { messageID: "message-assistant", partID: "reasoning:0" } }])
+    expect(rows).toEqual([
+      {
+        type: "group",
+        kind: "commands",
+        pending: [],
+        completed: false,
+        size: 1,
+        children: [
+          {
+            type: "entry",
+            entry: { type: "part", ref: { messageID: "message-assistant", partID: "reasoning:0" } },
+            size: 1,
+          },
+        ],
+      },
+    ])
   } finally {
     app.renderer.destroy()
   }

@@ -50,11 +50,15 @@ const instruction = (id: string, paths: string[]): SessionMessageInfo => ({
   time: { created: 1 },
 })
 
-test("reasoning, exploration and writes group at every level; other tools stand alone", () => {
+test("reasoning, exploration, writes, edits and commands group at every level", () => {
   for (const verbosity of ["medium", "high"] as const) {
     expect(partPath({ type: "reasoning" }, verbosity)).toEqual(["reasoning"])
     expect(partPath({ type: "tool", name: "read" }, verbosity)).toEqual(["exploration"])
     expect(partPath({ type: "tool", name: "write" }, verbosity)).toEqual(["writes"])
+    expect(partPath({ type: "tool", name: "edit" }, verbosity)).toEqual(["edits"])
+    expect(partPath({ type: "tool", name: "apply_patch" }, verbosity)).toEqual(["edits"])
+    expect(partPath({ type: "tool", name: "shell" }, verbosity)).toEqual(["commands"])
+    expect(partPath({ type: "tool", name: "bash" }, verbosity)).toEqual(["commands"])
   }
 })
 
@@ -62,12 +66,11 @@ test("medium and high add web tools to exploration and group instruction loads",
   for (const verbosity of ["medium", "high"] as const) {
     expect(partPath({ type: "tool", name: "webfetch" }, verbosity)).toEqual(["exploration"])
     expect(partPath({ type: "tool", name: "websearch" }, verbosity)).toEqual(["exploration"])
-    expect(partPath({ type: "tool", name: "shell" }, verbosity)).toEqual([])
     expect(messagePath(instruction("i", ["AGENTS.md"]), verbosity)).toEqual(["instructions"])
   }
 })
 
-test("consecutive writes collapse into one writes group that a later tool ends", () => {
+test("consecutive writes and edits collapse into their own runs, and a command run starts a new group", () => {
   const rows = reduceSessionRows(
     [assistant("a", [tool("w1", "write"), tool("w2", "write"), tool("sh", "shell")])],
     new Set(),
@@ -76,14 +79,34 @@ test("consecutive writes collapse into one writes group that a later tool ends",
   )
   expect(rows.map((row) => (row.type === "group" ? `${row.kind}:${row.size}` : row.type))).toEqual([
     "writes:2",
-    "part",
+    "commands:1",
+  ])
+  const edits = reduceSessionRows(
+    [assistant("a", [tool("e1", "edit"), tool("e2", "apply_patch"), tool("c1", "shell"), tool("c2", "bash")])],
+    new Set(),
+    false,
+    "medium",
+  )
+  expect(edits.map((row) => (row.type === "group" ? `${row.kind}:${row.size}` : row.type))).toEqual([
+    "edits:2",
+    "commands:2",
+  ])
+  const mixed = reduceSessionRows(
+    [assistant("a", [tool("w1", "write"), tool("e1", "edit")])],
+    new Set(),
+    false,
+    "medium",
+  )
+  expect(mixed.map((row) => (row.type === "group" ? `${row.kind}:${row.size}` : row.type))).toEqual([
+    "writes:1",
+    "edits:1",
   ])
 })
 
 test("low wraps tools, thoughts and instruction loads in activity; text and other messages break it", () => {
   expect(partPath({ type: "reasoning" }, "low")).toEqual(["activity", "reasoning"])
   expect(partPath({ type: "tool", name: "read" }, "low")).toEqual(["activity", "exploration"])
-  expect(partPath({ type: "tool", name: "shell" }, "low")).toEqual(["activity"])
+  expect(partPath({ type: "tool", name: "shell" }, "low")).toEqual(["activity", "commands"])
   expect(partPath({ type: "text" }, "low")).toEqual([])
   expect(messagePath(instruction("i", ["AGENTS.md"]), "low")).toEqual(["activity", "instructions"])
   expect(messagePath({ type: "user", id: "u", text: "hi", time: { created: 1 } }, "low")).toEqual([])
@@ -127,7 +150,7 @@ test("low hydration nests subgroups inside one activity group per run", () => {
     "reasoning",
     "exploration",
     "instructions",
-    "part",
+    "commands",
     "exploration",
   ])
   expect(activity.completed).toBe(true)
@@ -144,7 +167,7 @@ test("medium hydration keeps production shape plus instruction groups", () => {
   expect(rows.map((row) => (row.type === "group" ? `${row.kind}:${row.size}` : row.type))).toEqual([
     "exploration:2",
     "instructions:2",
-    "part",
+    "commands:1",
   ])
 })
 

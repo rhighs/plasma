@@ -317,17 +317,17 @@ test("assigns assistant boundaries to the first rendered row instead of the firs
 test("assigns stable IDs to tool rows for direct navigation", () => {
   const messages: SessionMessageInfo[] = [
     assistant("assistant-1", [
-      { type: "text", text: "Starting a shell" },
-      { type: "tool", id: "shell-1", name: "shell", state: pending(), time: { created: 2 } },
+      { type: "text", text: "Loading a skill" },
+      { type: "tool", id: "skill-1", name: "skill", state: pending(), time: { created: 2 } },
     ]),
-    assistant("assistant-2", [{ type: "tool", id: "shell-2", name: "shell", state: pending(), time: { created: 3 } }]),
+    assistant("assistant-2", [{ type: "tool", id: "skill-2", name: "skill", state: pending(), time: { created: 3 } }]),
   ]
   const rows = reduceSessionRows(messages)
   const boundaries = messageBoundaryIDs(rows, messages)
 
   expect(rows.map((row, index) => sessionRowID(row, boundaries[index]))).toEqual([
     "assistant-1",
-    "session-part:assistant-1:shell-1",
+    "session-part:assistant-1:skill-1",
     "assistant-2",
   ])
 })
@@ -365,11 +365,11 @@ test("groups exploration parts across assistant messages until a delimiter", () 
   ])
 })
 
-test("keeps non-exploration tools as individual part rows", () => {
+test("keeps tools without a grouping rule as individual part rows", () => {
   const messages: SessionMessageInfo[] = [
     assistant("assistant-1", [
       { type: "tool", id: "read-1", name: "read", state: pending(), time: { created: 1 } },
-      { type: "tool", id: "reasoning:0", name: "bash", state: pending(), time: { created: 2 } },
+      { type: "tool", id: "skill-1", name: "skill", state: pending(), time: { created: 2 } },
       { type: "tool", id: "grep-1", name: "grep", state: pending(), time: { created: 3 } },
     ]),
   ]
@@ -383,7 +383,7 @@ test("keeps non-exploration tools as individual part rows", () => {
       size: 1,
       children: [partChild("assistant-1", "read-1")],
     },
-    { type: "part", ref: { messageID: "assistant-1", partID: "reasoning:0" } },
+    { type: "part", ref: { messageID: "assistant-1", partID: "skill-1" } },
     {
       type: "group",
       kind: "exploration",
