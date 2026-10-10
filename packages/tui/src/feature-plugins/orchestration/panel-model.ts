@@ -1,0 +1,255 @@
+import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
+import type { ConnectionStatus } from "@supercode/plugin/tui/context"
+import { clock, SEP } from "../../component/progress/format"
+import { resultText } from "./evidence"
+
+/**
+ * The read model behind the workflow panel. Every field comes from runtime state
+ * or is explicitly derived from it (elapsed time, staleness age). Nothing here
+ * invents progress: unknown inputs degrade to `unknown`, never to success.
+ */
+
+/** The runtime's own state vocabulary, plus `unknown` for a row the runtime has no state for. */
+export type RowState =
+  | "pending"
+  | "ready"
+  | "blocked"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "timed_out"
+  | "interrupted"
+  | "unknown"
+
+export type PanelRow = {
+  readonly id: string
+  readonly depth: number
+  readonly kind: WorkflowStep["kind"]
+  readonly title: string
+  readonly state: RowState
+  /** The step this row projects; groups (phases, wrappers) also have one. */
+  readonly step: WorkflowStep
+  readonly task?: TaskInfo
+  /** Row has children that can be collapsed. */
+  readonly group: boolean
+  /** Completed/total immediate children, for group rows. */
+  readonly groupDone?: number
+  readonly groupTotal?: number
+  readonly attempt: number
+  readonly owner?: string
+  readonly sessionID?: string
+  readonly started?: number
+  readonly ended?: number
+  /** Last runtime write for the step or its task; the freshness source. */
+  readonly updated: number
+  /** Unfinished dependencies of a blocked task, by title (ids when the task is not loaded). */
+  readonly blockedBy: readonly string[]
+  /** Evidence text for the row: step error or result. */
+  readonly evidence?: string
+  /** A failure reason, kept separate so the view can tone it. */
+  readonly error?: string
+}
+
+// Partial so a runtime state this client does not map degrades to `unknown`, never to success.
+const STEP_STATE: Partial<Record<WorkflowStep["state"], RowState>> = {
+  pending: "pending",
+  running: "running",
+  waiting: "waiting",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+  interrupted: "interrupted",
+}
+
+const TASK_STATE: Partial<Record<TaskInfo["status"], RowState>> = {
+  pending: "pending",
+  blocked: "blocked",
+  ready: "ready",
+  running: "running",
+  waiting: "waiting",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+  timed_out: "timed_out",
+}
+
+const TERMINAL_TASK = new Set<TaskInfo["status"]>(["completed", "failed", "cancelled", "timed_out"])
+
+/** `log` steps are raw records with no work state; showing them would bury the tree in prose. */
+const HIDDEN = new Set<WorkflowStep["kind"]>(["log"])
+
+const LABEL: Record<RowState, string> = {
+  pending: "pending",
+  ready: "ready",
+  blocked: "blocked",
+  running: "running",
+  waiting: "waiting",
+  completed: "done",
+  failed: "failed",
+  cancelled: "cancelled",
+  timed_out: "timed out",
+  interrupted: "interrupted",
+  unknown: "unknown",
+}
+
+export const stateLabel = (state: RowState): string => LABEL[state]
+
+/**
+ * A running row whose last write is older than this is annotated "no update";
+ * a display heuristic, not a failure signal. Threshold needs measurement per
+ * DOC-129; do not derive failure or completion percentage from it.
+ */
+export const QUIET_AFTER = 120_000
+
+/** Flatten runtime steps and tasks into the panel's tree order. */
+export function panelRows(
+  steps: readonly WorkflowStep[],
+  tasks: readonly TaskInfo[],
+  collapsed: ReadonlySet<string>,
+): PanelRow[] {
+  const byTaskID = new Map(tasks.map((task) => [task.id, task]))
+  const byStepID = new Map(tasks.flatMap((task) => (task.workflow ? ([[task.workflow.stepID, task]] as const) : [])))
+  type Node = { step: WorkflowStep; task?: TaskInfo; children: Node[] }
+  const nodes = new Map<string, Node>()
+  const roots: Node[] = []
+  // Units before the first phase sit at the root; each phase collects the units after it.
+  let container = roots
+  for (const step of steps) {
+    if (HIDDEN.has(step.kind)) continue
+    const task = step.taskID ? byTaskID.get(step.taskID) : byStepID.get(step.id)
+    const node: Node = { step, ...(task ? { task } : {}), children: [] }
+    if (step.kind === "phase") {
+      roots.push(node)
+      container = node.children
+      continue
+    }
+    nodes.set(step.id, node)
+    // A visible parent id receives the child; ids the runtime uses purely as prefixes
+    // (parallel/pipeline branch scopes) have no row and the child stays in its phase.
+    const parent = step.parentID ? nodes.get(step.parentID) : undefined
+    if (parent) parent.children.push(node)
+    else container.push(node)
+  }
+
+  const rows: PanelRow[] = []
+  const visit = (node: Node, depth: number) => {
+    const groupTotal = node.children.length
+    const groupDone = node.children.filter((child) => stateOf(child.step, child.task) === "completed").length
+    rows.push(toRow(node.step, node.task, byTaskID, depth, groupTotal, groupDone))
+    if (collapsed.has(node.step.id)) return
+    for (const child of node.children) visit(child, depth + 1)
+  }
+  for (const root of roots) visit(root, 0)
+  return rows
+}
+
+function toRow(
+  step: WorkflowStep,
+  task: TaskInfo | undefined,
+  tasks: ReadonlyMap<string, TaskInfo>,
+  depth: number,
+  groupTotal: number,
+  groupDone: number,
+): PanelRow {
+  const updated = Math.max(step.time.updated, task?.time.updated ?? 0)
+  const state = stateOf(step, task)
+  const evidence = resultText({ step, ...(task ? { task } : {}) })
+  return {
+    id: step.id,
+    depth,
+    kind: step.kind,
+    title: step.title,
+    state,
+    step,
+    ...(task ? { task } : {}),
+    group: groupTotal > 0,
+    ...(groupTotal > 0 ? { groupTotal, groupDone } : {}),
+    attempt: step.attempt,
+    ...((task?.owner ?? task?.agent) ? { owner: task?.owner ?? task?.agent } : {}),
+    ...(task?.sessionID ? { sessionID: task.sessionID } : {}),
+    ...((step.time.started ?? task?.time.started) ? { started: step.time.started ?? task?.time.started } : {}),
+    ...((step.time.completed ?? task?.time.completed) ? { ended: step.time.completed ?? task?.time.completed } : {}),
+    updated,
+    blockedBy: task?.status === "blocked" ? blockedBy(task, tasks) : [],
+    ...((step.error ?? task?.error) ? { error: step.error ?? task?.error } : {}),
+    ...(evidence ? { evidence } : {}),
+  }
+}
+
+function stateOf(step: WorkflowStep, task: TaskInfo | undefined): RowState {
+  const fromStep = STEP_STATE[step.state] ?? "unknown"
+  if (!task) return fromStep
+  // Both writes are authoritative for their entity; the newest write reflects the
+  // task's finer-grained state while the step waits on it, and the step's final
+  // verdict (a schema-mismatch failure) once the task settled.
+  return task.time.updated >= step.time.updated ? (TASK_STATE[task.status] ?? "unknown") : fromStep
+}
+
+function blockedBy(task: TaskInfo, tasks: ReadonlyMap<string, TaskInfo>): string[] {
+  return task.dependencies.flatMap((id) => {
+    const dependency = tasks.get(id)
+    if (dependency && TERMINAL_TASK.has(dependency.status)) return []
+    return [dependency?.title ?? id]
+  })
+}
+
+/** Elapsed time in ms: started→ended, or started→now while unsettled. */
+export function elapsed(row: Pick<PanelRow, "started" | "ended">, now: number): number | undefined {
+  if (row.started === undefined) return undefined
+  return (row.ended ?? now) - row.started
+}
+
+/** A row believed running whose expected write is missing; annotate, never fail. */
+export function quiet(row: Pick<PanelRow, "state" | "updated">, now: number): boolean {
+  return row.state === "running" && now - row.updated > QUIET_AFTER
+}
+
+/** The newest runtime write the panel can see for this run. */
+export function latestWrite(run: WorkflowRun, steps: readonly WorkflowStep[], tasks: readonly TaskInfo[]): number {
+  return Math.max(
+    run.time.updated,
+    ...steps.map((step) => step.time.updated),
+    ...tasks.filter((task) => task.workflow?.runID === run.id).map((task) => task.time.updated),
+    0,
+  )
+}
+
+/** One line of state + age for a row. `no update` is a heuristic label, not a verdict. */
+export function rowMeta(row: PanelRow, now: number): string {
+  const used = elapsed(row, now)
+  const age = now - row.updated
+  return [
+    stateLabel(row.state),
+    row.attempt > 1 ? `attempt ${row.attempt}` : "",
+    row.owner ?? "",
+    used === undefined ? "" : clock(used),
+    quiet(row, now) ? `no update ${clock(age)}` : "",
+  ]
+    .filter(Boolean)
+    .join(SEP)
+}
+
+export function panelCounts(rows: readonly PanelRow[]) {
+  const units = rows.filter((row) => row.kind !== "phase")
+  return {
+    total: units.length,
+    done: units.filter((row) => row.state === "completed").length,
+    running: units.filter((row) => row.state === "running").length,
+    waiting: units.filter((row) => row.state === "waiting" || row.state === "ready").length,
+    blocked: units.filter((row) => row.state === "blocked").length,
+    failed: units.filter((row) => row.state === "failed" || row.state === "timed_out").length,
+  }
+}
+
+/**
+ * Freshness of the projected state. A missed connection is reported as such; it is
+ * never evidence that running work failed, only that this client cannot currently verify it.
+ */
+export function freshnessLabel(status: ConnectionStatus, latest: number | undefined, now: number): string {
+  const age = latest === undefined ? undefined : Math.max(0, now - latest)
+  if (status !== "connected")
+    return age === undefined ? `${status} · state unverified` : `${status} · last state ${clock(age)} ago`
+  return age === undefined ? "no state observed" : `updated ${clock(age)} ago`
+}

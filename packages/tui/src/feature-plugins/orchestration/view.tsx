@@ -1,4 +1,4 @@
-import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
+import type { WorkflowRun, WorkflowStep } from "@supercode/client"
 import type { Plugin } from "@supercode/plugin/tui"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
@@ -11,6 +11,7 @@ import { accent, PipelineGraph, PipelineLine, stageSummary, tone } from "../../c
 import { pulseAt, useNow } from "../../component/progress/pulse"
 import { activity, outcome, outputTokens as tokens, running, target, verb } from "../../component/progress/verb"
 import { currentRun, orchestration } from "../../context/orchestration"
+import { lines, resultText, type Unit } from "./evidence"
 
 type Context = Plugin.Context
 
@@ -284,8 +285,6 @@ export function Progress(props: {
   )
 }
 
-type Unit = { step: WorkflowStep; task?: TaskInfo }
-
 const stepMark = (state: WorkflowStep["state"]): Mark =>
   state === "completed"
     ? "done"
@@ -294,28 +293,6 @@ const stepMark = (state: WorkflowStep["state"]): Mark =>
       : state === "pending"
         ? "pending"
         : "failed"
-
-const lines = (text: string | undefined, n: number) =>
-  (text ?? "")
-    .trim()
-    .split("\n")
-    .filter((line) => line.trim())
-    .slice(0, n)
-
-function resultText(unit: Unit): string | undefined {
-  if (unit.step.error) return unit.step.error
-  if (unit.task?.error) return unit.task.error
-  if (unit.task?.result) return unit.task.result
-  const res = unit.step.result
-  if (res && typeof res === "object" && "text" in res && typeof res.text === "string") return res.text
-  if (res && typeof res === "object" && "checks" in res && Array.isArray(res.checks))
-    return res.checks
-      .map(
-        (c: { command?: string; ok?: boolean; code?: number }) => `${c.ok ? "✓" : "×"} ${c.command} · exit ${c.code}`,
-      )
-      .join("\n")
-  return undefined
-}
 
 /** The last tool calls an agent made, for the detail pane under its row. */
 function calls(context: Context, u: Unit) {
