@@ -4,19 +4,13 @@ Multi-step work in supercode runs as **workflows**: small TypeScript scripts the
 
 ## Using workflows
 
-```
-/workflow                       pick a workflow, then describe what it should do
-/workflow ultra add a --json flag to the export command
-/workflow status | pause | resume | retry | cancel
-/workflows                      list this session's runs and open one
-/tasks                          open the session of any task, subagent or teammate
-```
+Start a workflow from the command palette (`ctrl+p` → Workflow), or run one by name when a run already exists in the session. While a run is active, the workflow page and its keybinds control it.
 
-- **Ctrl+C** interrupts the current running session. **Esc** remains back/close: inside a child session it returns to the parent without interrupting it. Use `/workflow pause` to pause a run explicitly.
+- **Ctrl+C** interrupts the current running session. **Esc** remains back/close: inside a child session it returns to the parent without interrupting it. Press `p` on the workflow page to pause a run explicitly.
 - **Resume** replays finished steps from the journal and re-runs the interrupted step. **Retry** re-runs a failed run from its failed step; earlier steps are not repeated.
-- Runs are stored in SQLite. A server restart marks running runs paused; `/workflow resume` continues them.
+- Runs are stored in SQLite. A server restart marks running runs paused; resume from the workflow page.
 - The sidebar shows the current run, its phase, and a task tree (active tasks plus the last five finished). Click a task to open its session.
-- The workflow page (`/workflows`, or the run line above the prompt) shows the phases on the left and the selected phase's agents on the right, with model, tokens and elapsed time. `p` pauses, `r` retries, `x` stops, `s` saves a dynamic run's script, and `enter` opens the selected agent's session.
+- The workflow page (`ctrl+x p`, or the run line above the prompt) shows the phases on the left and the selected phase's agents on the right, with model, tokens and elapsed time. `p` pauses, `r` retries, `x` stops, `s` saves a dynamic run's script, and `enter` opens the selected agent's session.
 
 ## Ultracode
 
@@ -28,11 +22,11 @@ Multi-step work in supercode runs as **workflows**: small TypeScript scripts the
 
 ## Ultra
 
-`/workflow ultra <request>` (built in) runs: plan (read-only `planner` agent) → explore (parallel, fast tier) → implement → verify (up to 3 repairs) → review (read-only `review` agent) → fix → acceptance check → complete. Small tasks skip explore and review.
+The built-in `ultra` workflow (start it from the command palette) runs: plan (read-only `planner` agent) → explore (parallel, fast tier) → implement → verify (up to 3 repairs) → review (read-only `review` agent) → fix → acceptance check → complete. Small tasks skip explore and review.
 
 - Tiny requests (the planner says `small`) run as one implementation task plus verification.
 - Verification uses `workflow.verify` commands. Without them, Ultra asks the planner for commands and runs them only through your shell permission rules.
-- Acceptance criteria come from the session goal (`/goal accept <criterion>`). Ultra records evidence per criterion; once all are met, the agent can end its completion reply with `GOAL COMPLETE` to close the goal, or call `goal` with `complete`. You can also close it with `/goal done` or reopen it with `/goal resume`.
+- Acceptance criteria live on the session goal, managed through the agent's `goal` tool. Ultra records evidence per criterion; once all are met, the agent can end its completion reply with `GOAL COMPLETE` to close the goal, or call `goal` with `complete`.
 
 ## Writing a workflow
 

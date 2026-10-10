@@ -78,7 +78,7 @@ test("compact logo is one line with version", async () => {
 test("help sections map every feature area", () => {
   const empty = { get: () => undefined, has: () => false, reachable: () => false }
   const titles = helpSections(empty).map((s) => s.title)
-  expect(titles).toEqual(["autonomy", "workflows", "goals", "tasks & agents", "context", "skills", "settings"])
+  expect(titles).toEqual(["autonomy", "goals", "agents", "context", "skills", "settings"])
   // The palette is a stable discovery hint, so it renders even while the mode has no reachable command.
   const withKeys = helpSections({
     get: (id) => (id === "command.palette.show" ? "ctrl+p" : undefined),
@@ -104,16 +104,7 @@ for (const width of [80, 120]) {
       dialog.replace(() => <DialogHelp />)
       await app.waitForFrame((frame) => frame.includes("autonomy") && frame.includes("/settings"))
       const frame = app.captureCharFrame()
-      for (const text of [
-        "/workflow ultra <task>",
-        "/goal <condition>",
-        "/goal status · accept · pause · resume · done · clear",
-        "/tasks",
-        "@file",
-        "/btw",
-        "skills install",
-        "/settings",
-      ])
+      for (const text of ["/goal <condition>", "delete the goal", "@file", "/btw", "skills install", "/settings"])
         expect(frame).toContain(text)
     } finally {
       app.renderer.destroy()

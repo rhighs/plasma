@@ -394,7 +394,7 @@ export function WorkflowPage(props: { context: Context; sessionID: string; runID
     if (!scope) return
     await context.client.workflow
       .save({ runID: item.id, name, scope: scope as "project" | "global" })
-      .then((definition) => toast(`Saved ${definition.name}; run it with /workflow ${definition.name}`, "info"))
+      .then((definition) => toast(`Saved ${definition.name}`, "info"))
       .catch((error: unknown) => toast(error instanceof Error ? error.message : String(error), "error"))
   }
   const move = (delta: number) => {

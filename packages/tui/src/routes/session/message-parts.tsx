@@ -69,7 +69,7 @@ export function ReasoningPart(props: {
 
   return (
     <Show when={content()}>
-      <box paddingLeft={3} paddingRight={3} flexDirection="column" flexShrink={0}>
+      <box flexDirection="column" flexShrink={0}>
         <box onMouseUp={toggle}>
           <ReasoningHeader
             toggleable={inMinimal()}
@@ -80,7 +80,7 @@ export function ReasoningPart(props: {
           />
         </box>
         <Show when={(!inMinimal() || expanded()) && summary().body}>
-          <box marginTop={1} paddingLeft={inMinimal() ? 3 : 1}>
+          <box marginTop={1}>
             <markdown
               syntaxStyle={thinkingSyntax()}
               content={summary().body}
@@ -161,7 +161,7 @@ export function TextPart(props: {
   const plugins = usePlugin()
   return (
     <Show when={props.part.text.trim()}>
-      <box paddingLeft={3} paddingRight={3} flexShrink={0}>
+      <box flexShrink={0}>
         {/* Configure custom nodes before parsing; apply content before streaming so completion keeps the final tokens. */}
         <markdown
           syntaxStyle={syntax()}
@@ -199,13 +199,7 @@ export function InlineToolRow(props: {
   onMouseUp?: () => void
 }) {
   return (
-    <box
-      paddingLeft={3}
-      paddingRight={3}
-      onMouseOver={props.onMouseOver}
-      onMouseOut={props.onMouseOut}
-      onMouseUp={props.onMouseUp}
-    >
+    <box onMouseOver={props.onMouseOver} onMouseOut={props.onMouseOut} onMouseUp={props.onMouseUp}>
       <Switch>
         <Match when={props.spinner}>
           <Show when={props.status} fallback={<Spinner color={props.color} children={props.children} />}>
@@ -222,13 +216,15 @@ export function InlineToolRow(props: {
         <Match when={true}>
           <Show fallback={<Spinner color={props.color}>{props.pending}</Spinner>} when={props.complete || props.failed}>
             <box flexDirection="row">
-              <text
-                width={INLINE_TOOL_ICON_WIDTH}
-                fg={props.failed ? props.errorColor : (props.iconColor ?? props.color)}
-                attributes={props.denied ? TextAttributes.STRIKETHROUGH : undefined}
-              >
-                {props.icon}
-              </text>
+              <Show when={props.icon}>
+                <text
+                  width={INLINE_TOOL_ICON_WIDTH}
+                  fg={props.failed ? props.errorColor : (props.iconColor ?? props.color)}
+                  attributes={props.denied ? TextAttributes.STRIKETHROUGH : undefined}
+                >
+                  {props.icon}
+                </text>
+              </Show>
               <Show
                 when={props.status}
                 fallback={
@@ -256,7 +252,7 @@ export function InlineToolRow(props: {
         </Match>
       </Switch>
       <Show when={props.failed && props.errorExpanded}>
-        <box paddingLeft={INLINE_TOOL_ICON_WIDTH}>
+        <box>
           <text fg={props.errorColor}>{props.error}</text>
         </box>
       </Show>

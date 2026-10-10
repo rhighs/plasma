@@ -10,35 +10,22 @@ export type HelpSection = { title: string; rows: readonly (readonly [string, str
 
 export function helpSections(shortcuts: ShortcutLookup): HelpSection[] {
   const settings = shortcuts.get("supercode.settings")
+  const deleteGoal = shortcuts.get("session.goal.delete")
   const sections: HelpSection[] = [
     {
       title: "autonomy",
       rows: [["enter", "send a task · the agent acts on its own"]],
     },
     {
-      title: "workflows",
-      rows: [
-        ["/workflow ultra <task>", "plan, explore, build, verify, review"],
-        ["/workflow <name> <task>", "run one from .supercode/workflows"],
-        ["/workflow pause · resume · retry · cancel", ""],
-      ],
-    },
-    {
       title: "goals",
       rows: [
-        ["/goal <condition>", "keep working until it holds; no argument opens the goal"],
-        [
-          "/goal status · accept · pause · resume · done · clear",
-          "check, add criteria, stop, resume, complete, remove",
-        ],
+        ["/goal <condition>", "keep working until it holds"],
+        [deleteGoal ?? "ctrl+x shift+g", "delete the goal"],
       ],
     },
     {
-      title: "tasks & agents",
-      rows: [
-        ["/tasks", "open a background task or teammate"],
-        ["subagents · teams", "results return through the mailbox"],
-      ],
+      title: "agents",
+      rows: [["subagents · teams", "results return through the mailbox"]],
     },
     {
       title: "context",

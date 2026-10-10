@@ -18,14 +18,17 @@ export type SessionEntry =
   | { type: "assistant-footer"; messageID: string }
   | { type: "turn-usage"; messageIDs: string[]; previousCache?: CacheUsage }
 
-export type GroupKind = "activity" | "reasoning" | "exploration" | "instructions"
+export type GroupKind = "activity" | "reasoning" | "exploration" | "writes" | "instructions"
 export type SessionNode = GroupNode<SessionEntry, GroupKind>
 export type SessionGroup = {
   type: "group"
   children: readonly GroupNode<SessionEntry, GroupKind>[]
   size: number
   completed: boolean
-} & ({ kind: "reasoning" | "instructions" } | { kind: "exploration" | "activity"; pending: PartRef[] })
+} & (
+  | { kind: "reasoning" | "instructions" }
+  | { kind: "exploration" | "activity" | "writes"; pending: PartRef[] }
+)
 
 /** Experimental transcript detail; undefined selects the default production rules. */
 export type Verbosity = "low" | "medium" | "high"
@@ -65,7 +68,7 @@ export function projectEntries(entries: ProjectionEntry[]): SessionRow[] {
 }
 
 function sessionGroup(node: Extract<SessionNode, { type: "group" }>, completed: boolean): SessionGroup {
-  if (node.kind === "exploration" || node.kind === "activity")
+  if (node.kind === "exploration" || node.kind === "activity" || node.kind === "writes")
     return { ...node, kind: node.kind, pending: [], completed }
   return { ...node, kind: node.kind, completed }
 }
@@ -76,17 +79,19 @@ function unwrap(node: GroupNode<ProjectionEntry, GroupKind>): GroupNode<SessionE
 }
 
 const explorationTools = new Set(["read", "glob", "grep", "webfetch", "websearch"])
+const writeTools = new Set(["write"])
 
 /**
  * Grouping path for an assistant part. Adjacent thoughts group, as do reads, searches
- * and web fetches. Low wraps every run of tools and thoughts in one activity summary.
- * Questions always stand alone.
+ * and web fetches, and runs of file writes. Low wraps every run of tools and thoughts
+ * in one activity summary. Questions always stand alone.
  */
 export function partPath(part: AppendPart, verbosity: Verbosity): readonly GroupKind[] {
   if (part.type === "tool" && part.name.toLowerCase() === "question") return []
   const activity: GroupKind[] = verbosity === "low" && part.type !== "text" ? ["activity"] : []
   if (part.type === "reasoning") return [...activity, "reasoning"]
   if (part.type === "tool" && explorationTools.has(part.name.toLowerCase())) return [...activity, "exploration"]
+  if (part.type === "tool" && writeTools.has(part.name.toLowerCase())) return [...activity, "writes"]
   return activity
 }
 
@@ -124,7 +129,8 @@ export function append(
   if (previous?.type === "group" && previous.kind === node.kind) {
     // Permission-blocked tools remain at the end, just as the former refs/pending
     // partition did. Inserting a new ref must precede those blocked tools.
-    const pending = previous.kind === "exploration" ? previous.pending.length : 0
+    const pending =
+      previous.kind === "exploration" || previous.kind === "writes" ? previous.pending.length : 0
     const [left, right] = splitGroups([previous], previous.size - pending)
     const [merged] = mergeGroups(mergeGroups(left, [node]), right)
     if (merged.type !== "group") throw new Error("Expected merged session group")
@@ -148,7 +154,10 @@ export function completePrevious(rows: SessionRow[], index = rows.length) {
 
 /** Part references for an existing production subgroup, not a flat timeline. */
 export function groupRefs(row: SessionGroup, includePending = false): PartRef[] {
-  const pending = !includePending && (row.kind === "exploration" || row.kind === "activity") ? row.pending : []
+  const pending =
+    !includePending && (row.kind === "exploration" || row.kind === "activity" || row.kind === "writes")
+      ? row.pending
+      : []
   const visit = (nodes: readonly GroupNode<SessionEntry, GroupKind>[]): PartRef[] =>
     nodes.flatMap((node) => {
       if (node.type === "group") return visit(node.children)
@@ -162,11 +171,11 @@ export function groupRefs(row: SessionGroup, includePending = false): PartRef[] 
 
 export function partitionPending(rows: SessionRow[], pending: Set<string>) {
   rows.forEach((row) => {
-    if (row.type !== "group" || (row.kind !== "exploration" && row.kind !== "activity")) return
-    // The production exploration rule creates direct part children. Preserve the
-    // existing stable partition order when permissions are admitted or dismissed.
+    if (row.type !== "group" || (row.kind !== "exploration" && row.kind !== "activity" && row.kind !== "writes")) return
+    // The production exploration and writes rules create direct part children. Preserve
+    // the existing stable partition order when permissions are admitted or dismissed.
     // Activity groups render blocked tools outside the summary without reordering.
-    if (row.kind === "exploration") {
+    if (row.kind === "exploration" || row.kind === "writes") {
       const blocked = (node: GroupNode<SessionEntry, GroupKind>) =>
         node.type === "entry" && node.entry.type === "part" && pending.has(node.entry.ref.partID)
       row.children = [...row.children.filter((node) => !blocked(node)), ...row.children.filter(blocked)]

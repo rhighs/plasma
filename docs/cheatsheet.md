@@ -304,7 +304,7 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/exit` | `/quit`, `/q` | Exit | |
 | `/export` | | Export the transcript as Markdown or JSON (session) | |
 | `/fork` | | Fork the session from a message (session) | |
-| `/goal` | | Show or change the session goal (session). See below. | `<condition>`, `set`, `status`, `accept`, `pause`, `resume`, `done`, `clear` |
+| `/goal` | | Set the session goal and keep working toward it (session). See below. | `<condition>` |
 | `/help` | | Help sheet | |
 | `/init` | | Guided `AGENTS.md` setup (server command) | extra instructions (optional) |
 | `/models` | | Model picker | |
@@ -321,33 +321,19 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 | `/settings` | | Settings page | |
 | `/skills` | | Skill picker | |
 | `/status` | | Status | |
-| `/tasks` | | Open the session of any task, subagent or teammate | |
 | `/terminal` | | New terminal in the terminal pane | |
 | `/themes` | | Theme picker | |
 | `/timeline` | | Jump to any prompt (session) | |
 | `/undo` | | Undo the last prompt (session) | |
 | `/variants` | `/thinking`, `/effort` | Model variant picker | |
-| `/workflow` | `/wf` | Start or control a workflow. See below. | `<name> [task]`, `run <name> [task]`, `pause`, `resume`, `retry`, `cancel`, `status` |
-| `/workflows` | | List this session's runs and open one | |
 | `/ultracode` | | Toggle ultracode for the session (each substantive task is planned as a workflow) | `on`, `off` |
 | `/worktrees` | | Manage worktrees and move the session between them | |
 
 `/share` and `/unshare` are registered but only report that sharing is not available. Custom commands (`command/*.md` in your config directories) and MCP prompts also appear in the `/` list; an MCP prompt is named `<server>:<prompt>`.
 
-### `/workflow`
+### Workflows
 
-| Form | What it does |
-|---|---|
-| `/workflow` | Pick a workflow, then describe the task (optional when a goal is set) |
-| `/workflow <name> [task]` | Start the named workflow, for example `/workflow ultra add a --json flag` |
-| `/workflow run <name> [task]` | Start a workflow whose name collides with a control word |
-| `/workflow pause` | Pause the current run |
-| `/workflow resume` | Resume a paused run; finished steps replay from the journal |
-| `/workflow retry` | Re-run a failed run from its failed step |
-| `/workflow cancel` | Cancel the run |
-| `/workflow status` | Open the pipeline graph |
-
-The workflow page shows phases on the left and agents on the right: `p` pause/resume, `r` retry, `x` stop, `s` save a dynamic run's script as a named workflow, `enter` open the selected agent's session.
+Workflows start from the command palette (`ctrl+p` → Workflow) or by name when one already exists in the session; the slash commands are gone. While a run is active, the workflow page (`ctrl+x p`, or the run line above the prompt) shows phases on the left and agents on the right: `p` pause/resume, `r` retry, `x` stop, `s` save a dynamic run's script as a named workflow, `enter` open the selected agent's session. The Tasks entry in the command palette, or the sidebar tree, opens the session of any task, subagent or teammate.
 
 ### `/ultracode`
 
@@ -364,14 +350,11 @@ criteria are met, without a completion claim.
 
 | Form | What it does |
 |---|---|
-| `/goal` | Show the goal, its criteria, evidence and running time; asks for a condition when none is set |
-| `/goal <condition>` (or `/goal set <condition>`) | Set the goal and start working toward it |
-| `/goal status` | Show the goal |
-| `/goal accept <criterion>` | Add an acceptance criterion |
-| `/goal pause` | Pause an active goal |
-| `/goal resume` | Resume a paused or completed goal and continue working |
-| `/goal done` (or `complete`) | Mark the goal completed |
-| `/goal clear` (or `stop`, `off`, `reset`, `none`, `cancel`) | Remove the goal |
+| `/goal <condition>` | Set the goal and start working toward it |
+| `/goal` | Ask for a condition, prefilled with the current one |
+| `ctrl+x shift+g` | Delete the goal |
+
+Acceptance criteria and completion belong to the agent's `goal` tool; the TUI only sets and deletes.
 
 Goals apply to the top-level session, not to a subagent's session. Auto-continue is on by default
 (`goal.auto_continue: false` hands the pacing back to you) and skips a turn while background subagents, teammates or

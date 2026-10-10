@@ -52,9 +52,8 @@ import {
 import { DialogExecute } from "./dialog-execute"
 import { RetryProvider } from "../../component/retry-provider"
 import { DialogSessionContext } from "../../component/dialog-session-context"
-import { DialogSessionGoal } from "../../component/dialog-session-goal"
 import { SessionGoal } from "@supercode/schema/session-goal"
-import { goalChange, goalMetadata } from "../../util/goal"
+import { goalMetadata, goalSet } from "../../util/goal"
 import { mailboxText } from "../../util/mailbox"
 import { channelText } from "../../util/channel"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
@@ -1035,49 +1034,52 @@ export function Session(props: {
     },
   ]
 
-  // `/goal` without a goal asks for the condition instead of dead-ending on a usage message.
+  // `/goal` sets the condition; the leader shortcut deletes it. Nothing else.
   const promptGoal = (sessionID: string, current?: SessionGoal.Info) =>
     dialog.replace(() => (
       <DialogPrompt
         title={current ? "Change the session goal" : "Session goal"}
-        placeholder="What should this session work toward? Add a finish line for a completion check."
+        placeholder="What should this session work toward?"
         value={current?.text}
         onConfirm={(value) => {
-          const text = value.trim()
-          if (!text) return
           dialog.clear()
-          runGoal(`set ${text}`)
+          const text = value.trim()
+          if (text) runGoal(text)
         }}
         onCancel={() => dialog.clear()}
       />
     ))
 
-  const runGoal = (input?: string) => {
+  const goalSession = () => {
     const info = session()
     if (!info) return
     if (info.parentID) {
       toast.show({ message: "Goals apply to the parent session", variant: "error", duration: 4000 })
       return
     }
-    const current = SessionGoal.fromMetadata(info.metadata)
-    const change = goalChange(input, current)
-    if (change.type === "show") {
-      if (current) return DialogSessionGoal.show(dialog, info.id, runGoal, () => promptGoal(info.id, current))
-      return promptGoal(info.id)
-    }
-    if (change.type === "error") {
-      toast.show({ message: change.message, variant: "error", duration: 4000 })
-      return
-    }
+    return info
+  }
+
+  const runGoal = (input?: string) => {
+    const info = goalSession()
+    if (!info) return
+    const text = input?.trim()
+    if (!text) return promptGoal(info.id, SessionGoal.fromMetadata(info.metadata))
+    const goal = goalSet(text)
     dialog.clear()
     void client.api.session
-      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, change.goal) })
-      .then(() =>
-        change.start
-          ? client.api.session.synthetic({ sessionID: info.id, ...change.start, metadata: { goal: "start" } })
-          : undefined,
-      )
-      .then(() => toast.show({ message: change.message, variant: "success", duration: 3000 }))
+      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, goal.goal) })
+      .then(() => client.api.session.synthetic({ sessionID: info.id, ...goal.start, metadata: { goal: "start" } }))
+      .then(() => toast.show({ message: "Goal set", variant: "success", duration: 3000 }))
+      .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
+  }
+
+  const deleteGoal = () => {
+    const info = goalSession()
+    if (!info || !SessionGoal.fromMetadata(info.metadata)) return
+    void client.api.session
+      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, undefined) })
+      .then(() => toast.show({ message: "Goal deleted", variant: "success", duration: 3000 }))
       .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
   }
 
@@ -1186,6 +1188,13 @@ export function Session(props: {
       group: "Session",
       slash: { name: "goal", arguments: true as const },
       run: runGoal,
+    },
+    {
+      title: "Delete session goal",
+      id: "session.goal.delete",
+      group: "Session",
+      enabled: () => Boolean(SessionGoal.fromMetadata(session()?.metadata)),
+      run: deleteGoal,
     },
     {
       title: "Show context usage",
@@ -1848,7 +1857,7 @@ function SessionEntryView(props: { row: SessionEntry; message: SessionRowViewPro
   // the entry keeps its state; it is absolute against the row or anchor box that wraps exactly this entry.
   return (
     <>
-      {content}
+      <box paddingLeft={hit() ? 1 : 0}>{content}</box>
       <Show when={hit()}>
         <box
           position="absolute"
@@ -1925,7 +1934,7 @@ function TurnTokenUsage(props: {
   })
   return (
     <Show when={Boolean(config.data.debug?.turn_tokens) && steps().length > 0}>
-      <box paddingLeft={3} paddingRight={3} flexDirection="column">
+      <box flexDirection="column">
         <box
           flexDirection="row"
           onMouseOver={() => setHover(true)}
@@ -2049,7 +2058,7 @@ function BackgroundToolHint(props: { messages: SessionMessageInfo[] }) {
   return (
     <Show when={visible() && shortcut()}>
       {(value) => (
-        <box marginTop={1} paddingLeft={3} paddingRight={3} flexShrink={0}>
+        <box marginTop={1} flexShrink={0}>
           <text fg={theme.text.muted}>
             Press <span style={{ fg: theme.text.base }}>{value()}</span> to move running work to the background
           </text>
@@ -2156,12 +2165,12 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
   return (
     <>
       <Show when={props.message.error && !interrupted() && !props.message.retry}>
-        <box paddingLeft={3} paddingRight={3}>
+        <box>
           <text fg={theme.text.feedback.error.base}>Error: {errorMessage(props.message.error)}</text>
         </box>
       </Show>
       <AssistantRetry retry={props.message.retry} />
-      <box paddingLeft={3} paddingRight={3} marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
+      <box marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
         <text fg={theme.text.muted}>
           <Show when={agent()}>
             <span style={{ fg: props.message.error ? theme.text.muted : theme.text.base }}>
@@ -2192,7 +2201,7 @@ function SessionSwitchMessageV2(props: { message: SessionMessageInfo }) {
   const theme = useTheme()
   if (props.message.type === "location-switched")
     return (
-      <box paddingLeft={3} paddingRight={3}>
+      <box>
         <text>
           <span style={{ fg: theme.text.muted }}>↳ Moved to </span>
           <span style={{ fg: theme.text.feedback.info.base }}>{props.message.location.directory}</span>
@@ -2211,7 +2220,7 @@ function SessionSwitchMessageV2(props: { message: SessionMessageInfo }) {
     return ""
   }
   return (
-    <box paddingLeft={3} paddingRight={3}>
+    <box>
       <text fg={theme.text.muted}>{text()}</text>
     </box>
   )
@@ -2304,7 +2313,7 @@ function MailboxResult(props: { title: string; text: string }) {
       <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
         {props.title}
       </InlineToolRow>
-      <box paddingLeft={3 + INLINE_TOOL_ICON_WIDTH}>
+      <box>
         <text fg={theme.text.base} wrapMode="word">
           {expanded() ? lines().join("\n") : lines().slice(0, RESULT_LINES).join("\n")}
         </text>
@@ -2377,7 +2386,7 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
         <box border={["top"]} borderColor={color()} flexGrow={1} />
       </box>
       <Show when={content()}>
-        <box paddingTop={1} paddingLeft={3} paddingRight={3}>
+        <box paddingTop={1}>
           <markdown
             syntaxStyle={syntax()}
             renderNode={plugins.markdown()}
@@ -2448,8 +2457,6 @@ function RevertMessage(props: {
       <box
         paddingTop={1}
         paddingBottom={1}
-        paddingLeft={3}
-        paddingRight={1}
         backgroundColor={hover() ? theme.background.action.secondary.hovered : undefined}
       >
         <text fg={theme.text.muted}>
@@ -2547,7 +2554,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
 
   return (
     <Show when={props.message.text.trim() || files().length || skills().length}>
-      <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingLeft={1} flexShrink={0}>
+      <box flexDirection="row" paddingTop={1} paddingBottom={1} flexShrink={0}>
         <text fg={delivery() ? theme.border.base : theme.text.identity} width={2} flexShrink={0} wrapMode="none">
           ◆
         </text>
@@ -2666,7 +2673,7 @@ function AssistantRetry(props: { retry: SessionMessageAssistant["retry"] }) {
   return (
     <Show when={props.retry}>
       {(retry) => (
-        <box paddingLeft={3} paddingRight={3}>
+        <box>
           <text fg={theme.text.feedback.warning.base}>
             ⚠{" "}
             {seconds() >= 60
@@ -2784,7 +2791,7 @@ function ToolImages(props: { parts: readonly SessionMessageAssistantTool[] }) {
   return <SessionImages images={images()} />
 }
 
-function SessionImages(props: { images: readonly { uri: string }[]; paddingLeft?: number }) {
+function SessionImages(props: { images: readonly { uri: string }[] }) {
   const ctx = use()
   const dialog = useDialog()
   const images = createMemo(() => (ctx.config.session?.image_preview ? props.images : []))
@@ -2797,8 +2804,6 @@ function SessionImages(props: { images: readonly { uri: string }[]; paddingLeft?
         flexDirection="row"
         flexShrink={0}
         paddingTop={1}
-        paddingLeft={props.paddingLeft ?? 3}
-        paddingRight={2}
         paddingBottom={1}
         gap={1}
       >
@@ -2881,7 +2886,7 @@ function GenericTool(props: ToolProps) {
         {genericToolSummary(props.tool, props.input)}
       </InlineTool>
       <Show when={expanded()}>
-        <box paddingLeft={3 + INLINE_TOOL_ICON_WIDTH}>
+        <box>
           <For each={input()}>
             {([key, value]) => (
               <box flexDirection="row">
@@ -3037,8 +3042,6 @@ function BlockTool(props: BlockToolProps) {
   return (
     <box
       flexShrink={0}
-      paddingLeft={3}
-      paddingRight={1}
       gap={1}
       backgroundColor={hover() && props.onClick ? theme.background.action.secondary.hovered : undefined}
       onMouseOver={() => props.onClick && setHover(true)}
@@ -3367,8 +3370,8 @@ function Read(props: ToolProps) {
       </InlineTool>
       <For each={loaded()}>
         {(filepath) => (
-          <box paddingLeft={3} paddingRight={3}>
-            <text paddingLeft={3} fg={theme.text.muted}>
+          <box>
+            <text fg={theme.text.muted}>
               ↳ Loaded {pathFormatter.format(filepath)}
             </text>
           </box>
@@ -3497,8 +3500,6 @@ export function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
 
   return (
     <box
-      paddingLeft={3}
-      paddingRight={3}
       onMouseOver={() => expandable() && setHover(true)}
       onMouseOut={() => setHover(false)}
       onMouseUp={() => {
@@ -3563,10 +3564,10 @@ function Execute(props: ToolProps) {
       </InlineTool>
       <Index each={calls()}>{(call) => <ExecuteCallView call={call} />}</Index>
       <Show when={showOutput()}>
-        <box paddingLeft={3} paddingRight={3}>
+        <box>
           <For each={outputPreview().split("\n")}>
             {(line, index) => (
-              <text paddingLeft={3} fg={theme.text.feedback.error.base}>
+              <text fg={theme.text.feedback.error.base}>
                 {index() === 0 ? "↳ " : "  "}
                 {line}
               </text>

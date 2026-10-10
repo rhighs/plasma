@@ -107,14 +107,10 @@ export default Plugin.define({
         if (previous?.status === run.status) return
         if (run.status === "completed") toast(`Workflow ${run.workflow} completed`, "success", run.sessionID)
         if (run.status === "failed")
-          toast(
-            `Workflow ${run.workflow} failed: ${sentence(run.error) || "unknown error"}. /workflow retry runs it again from the failed step.`,
-            "error",
-            run.sessionID,
-          )
+          toast(`Workflow ${run.workflow} failed: ${sentence(run.error) || "unknown error"}.`, "error", run.sessionID)
         if (run.status === "paused" && previous)
           toast(
-            `Workflow ${run.workflow} paused${run.reason ? `: ${sentence(run.reason)}` : ""}. /workflow resume continues it.`,
+            `Workflow ${run.workflow} paused${run.reason ? `: ${sentence(run.reason)}` : ""}.`,
             "warning",
             run.sessionID,
           )
@@ -348,7 +344,6 @@ export default Plugin.define({
                 "Start a workflow (run <name> for one named like a control), or pause, resume, retry, cancel or show the current one",
               group: "Session",
               palette: true,
-              slash: { name: "workflow", aliases: ["wf"], arguments: true },
               async run(input) {
                 const parsed = parse(input ?? "")
                 const current = sessionID()
@@ -371,7 +366,7 @@ export default Plugin.define({
                 })
                 if (!workflow) return
                 const text = await context.ui.dialog.prompt({
-                  title: `/workflow ${workflow}`,
+                  title: workflow,
                   placeholder: "What should it do? (optional when a goal is set)",
                 })
                 if (text === undefined) return
@@ -400,7 +395,6 @@ export default Plugin.define({
               description: "List this session's workflow runs and open one",
               group: "Session",
               palette: true,
-              slash: { name: "workflows" },
               async run() {
                 const id = sessionID()
                 if (!id) return toast("Open a session first", "warning")
@@ -525,7 +519,6 @@ export default Plugin.define({
               description: "Open the session of a task, subagent or teammate",
               group: "Session",
               palette: true,
-              slash: { name: "tasks" },
               async run() {
                 const id = sessionID()
                 if (!id) return toast("Open a session first", "warning")
@@ -602,7 +595,6 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
               <Show when={item().status === "paused" || item().status === "failed"}>
                 <text fg={theme.text.muted} wrapMode="word">
                   {item().status === "failed" ? (item().error ?? "") : (item().reason ?? "")}
-                  {item().status === "failed" ? " · /workflow retry" : " · /workflow resume"}
                 </text>
               </Show>
             </box>
@@ -612,7 +604,7 @@ function TaskTree(props: { context: Plugin.Context; sessionID: string; current: 
           <text fg={theme.text.muted}>
             tasks
             <Show when={tasks().hidden > 0}>
-              <span style={{ fg: theme.text.muted }}> (+{tasks().hidden} earlier, /tasks)</span>
+              <span style={{ fg: theme.text.muted }}> (+{tasks().hidden} earlier)</span>
             </Show>
           </text>
           <For each={tasks().rows}>
