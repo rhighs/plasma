@@ -32,7 +32,7 @@ const it = testEffect(
       Channel.node,
       SessionOrchestration.node,
     ]),
-    [Global.node.replace(tempGlobalLayer), offlineModels],
+    [Global.node.replace(tempGlobalLayer), offlineModels, Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") }))],
   ),
 )
 

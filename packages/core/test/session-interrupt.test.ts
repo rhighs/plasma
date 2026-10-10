@@ -21,6 +21,7 @@ import { SessionEvent } from "@supercode/core/session/event"
 import { SessionExecution } from "@supercode/core/session/execution"
 import { SessionMessage } from "@supercode/core/session/message"
 import { SessionRunnerModel } from "@supercode/core/session/runner/model"
+import { SessionSuggestion } from "@supercode/core/session/suggestion"
 import { SessionTable } from "@supercode/core/session/sql"
 import { Shell } from "@supercode/core/shell"
 import { Snapshot } from "@supercode/core/snapshot"
@@ -79,6 +80,9 @@ const it = testEffect(
             ),
         }),
       ),
+      // Next-prompt suggestions are another best-effort model consumer; the request counts below
+      // track the runner's own calls, the same way the fixture title keeps naming calls out.
+      SessionSuggestion.node.replace(Layer.mock(SessionSuggestion.Service, { generate: () => Effect.void })),
     ],
   ).pipe(Layer.provideMerge(llm)),
 )
