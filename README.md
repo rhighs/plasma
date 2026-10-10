@@ -538,7 +538,7 @@ A session is a conversation stored in the database. New session IDs start with `
 | Timeline | `/timeline` or `ctrl+x g`; `ctrl+x [` / `ctrl+x ]` jump between your prompts |
 | Export | `/export` (Markdown or JSON), `supercode session export <id>` |
 
-**Interrupting.** `escape` stops whatever is running: generation, a tool, a foreground subagent, a retry wait, a pending question. One press is enough; more presses are harmless. The session is left idle and ready. In a session that owns a running workflow, Esc pauses the workflow too.
+**Interrupting.** `ctrl+c` stops whatever is running: generation, a tool, a foreground subagent, a retry wait, a pending question. One press is enough; more presses are harmless. The session is left idle and ready. In a session that owns a running workflow, Ctrl+C pauses the workflow too.
 
 **Steering and queueing.** `enter` while the agent works steers it: the prompt is delivered at the next safe step boundary. `ctrl+x enter` queues it until the current work ends. `ctrl+x shift+p` shows the queue.
 
@@ -595,7 +595,7 @@ Start a run from the command palette (`ctrl+p` → Workflow): pick a workflow, t
 Without `workflow.verify`, Ultra uses the planner's proposed commands, run through your shell permission rules.
 
 **Controls.**
-- `escape` in the owning session pauses the run along with the turn. Esc inside a task's session interrupts that task, which pauses the run.
+- `ctrl+c` in the owning session pauses the run along with the turn. Ctrl+C inside a task's session interrupts that task, which pauses the run.
 - `p` on the workflow page resumes a paused run: it replays finished steps from the journal and re-runs the interrupted one. After a server restart, running runs are marked paused; resume continues them.
 - `r` on the workflow page re-runs a failed run from its failed step.
 - One active or paused run per session.
@@ -889,7 +889,7 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 |---|---|
 | `enter` | Send the prompt (steers a running agent) |
 | `shift+enter`, `alt+enter`, `ctrl+j` | Newline |
-| `escape` | Interrupt generation, tools, subagents, retry waits; pauses a running workflow |
+| `escape` | Back out: a dialog, page, the sidebar, shell mode or a child session |
 | `ctrl+p` | Command palette |
 | `f1` | Help |
 | `f2` / `shift+f2` | Next / previous recently used model |
