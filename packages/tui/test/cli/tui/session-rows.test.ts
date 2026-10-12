@@ -332,7 +332,7 @@ test("assigns stable IDs to tool rows for direct navigation", () => {
   ])
 })
 
-test("groups exploration parts across assistant messages until a delimiter", () => {
+test("groups tool parts across assistant messages until a delimiter", () => {
   const messages: SessionMessageInfo[] = [
     { type: "user", id: "user-1", text: "Explore", time: { created: 0 } },
     assistant("assistant-1", [
@@ -351,7 +351,7 @@ test("groups exploration parts across assistant messages until a delimiter", () 
     { type: "part", ref: { messageID: "assistant-1", partID: "text:0" } },
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: true,
       size: 3,
@@ -377,7 +377,7 @@ test("keeps tools without a grouping rule as individual part rows", () => {
   expect(reduceSessionRows(messages)).toEqual([
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: true,
       size: 1,
@@ -386,7 +386,7 @@ test("keeps tools without a grouping rule as individual part rows", () => {
     { type: "part", ref: { messageID: "assistant-1", partID: "skill-1" } },
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: false,
       size: 1,
@@ -476,7 +476,7 @@ test("groups across empty assistant reasoning parts", () => {
     },
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: false,
       size: 2,
@@ -485,7 +485,7 @@ test("groups across empty assistant reasoning parts", () => {
   ])
 })
 
-test("completes exploration groups when another row follows", () => {
+test("completes tool groups when another row follows", () => {
   const finished = assistant("assistant-2", [
     { type: "tool", id: "grep-1", name: "grep", state: pending(), time: { created: 3 } },
   ])
@@ -499,7 +499,7 @@ test("completes exploration groups when another row follows", () => {
   expect(reduceSessionRows(messages)).toEqual([
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: true,
       size: 1,
@@ -508,7 +508,7 @@ test("completes exploration groups when another row follows", () => {
     { type: "message", messageID: "user-1" },
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: true,
       size: 1,
@@ -544,7 +544,7 @@ test("hides synthetic messages without descriptions", () => {
     { type: "message", messageID: "shell-message" },
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: false,
       size: 2,
@@ -570,7 +570,7 @@ test("renders synthetic messages with descriptions", () => {
   expect(reduceSessionRows(messages)).toEqual([
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: true,
       size: 1,
@@ -579,7 +579,7 @@ test("renders synthetic messages with descriptions", () => {
     { type: "message", messageID: "synthetic-1" },
     {
       type: "group",
-      kind: "exploration",
+      kind: "tools",
       pending: [],
       completed: false,
       size: 1,

@@ -7,11 +7,12 @@ import { EntryAnchor, GroupAnchor, visitEntries } from "./anchor-view"
 import { groupID } from "./anchors"
 import {
   instructionPaths,
-  type GroupKind,
+  toolCategory,
   type PartRef,
   type SessionEntry,
   type SessionGroup,
   type SessionNode,
+  type ToolCategory,
 } from "./grouping/session"
 import { summarizeActivity } from "./activity-summary"
 import { InlineToolRow, toolDisplay } from "./message-parts"
@@ -23,15 +24,32 @@ import { GLYPH } from "../../component/progress/format"
 import { accent } from "../../component/progress/pipeline-view"
 import { pulseAt, useNow } from "../../component/progress/pulse"
 
-type SummaryKind = "exploration" | "writes" | "edits" | "commands"
-
-/** Group kinds rendered as one tool summary row. Activity renders through its own component. */
-const summaryKind = (kind: GroupKind): kind is SummaryKind =>
-  kind === "exploration" || kind === "writes" || kind === "edits" || kind === "commands"
-
-/** Rows whose blocked refs are tracked as a pending tail, activity included. */
+/** Rows whose blocked refs are tracked as a pending tail: tool runs and the low-verbosity activity group. */
 const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: PartRef[] } =>
-  row.kind === "activity" || summaryKind(row.kind)
+  row.kind === "activity" || row.kind === "tools"
+
+/**
+ * One summary line for a tool run. A pure exploration run keeps the detailed
+ * label ("Read a.ts, b.ts · Searched ..."); anything mixed counts by category,
+ * e.g. "1 read, 2 edits, 1 command".
+ */
+const toolRunLabel = (items: readonly SessionMessageAssistantTool[], fmt: (path: string) => string) => {
+  if (items.length > 0 && items.every((part) => toolCategory(part.name) === "exploration"))
+    return exploreLabel(items, fmt)
+  const counts = new Map<ToolCategory, number>()
+  items.forEach((part) => {
+    const category = toolCategory(part.name)
+    if (category) counts.set(category, (counts.get(category) ?? 0) + 1)
+  })
+  return (["exploration", "write", "edit", "command"] as const)
+    .flatMap((category) => {
+      const count = counts.get(category) ?? 0
+      if (count === 0) return []
+      const noun = category === "exploration" ? "read" : category
+      return [`${count} ${noun}${count === 1 ? "" : "s"}`]
+    })
+    .join(", ")
+}
 
 type Renderers = {
   message: (messageID: string) => SessionMessageInfo | undefined
@@ -90,7 +108,7 @@ function GroupContent(props: GroupProps) {
     entries().flatMap((entry) => (entry.type === "part" && !isPending(entry, props.pending) ? [entry.ref] : [])),
   )
   const tools = createMemo(() =>
-    !summaryKind(props.node.kind)
+    props.node.kind !== "tools"
       ? []
       : refs().flatMap((ref) => {
           const message = props.message(ref.messageID)
@@ -123,13 +141,11 @@ function GroupContent(props: GroupProps) {
     props.node.kind === "reasoning"
       ? props.completed
       : props.completed || (tools().length > 0 && tools().every((part) => part.time.completed !== undefined))
-  const label = createMemo(() => {
-    const count = tools().length
-    if (props.node.kind === "writes") return `${count} ${count === 1 ? "write" : "writes"}`
-    if (props.node.kind === "edits") return `${count} ${count === 1 ? "edit" : "edits"}`
-    if (props.node.kind === "commands") return `${count} ${count === 1 ? "command" : "commands"}`
-    return exploreLabel(tools(), ctx.formatPath ?? ((p) => p))
-  })
+  const label = createMemo(() =>
+    props.node.kind === "tools"
+      ? toolRunLabel(tools(), ctx.formatPath ?? ((p) => p))
+      : exploreLabel(tools(), ctx.formatPath ?? ((p) => p)),
+  )
   const animate = () => !completed() && (ctx.config.animations ?? true)
   const now = useNow(animate)
   const pulse = () => pulseAt(now(), animate())
@@ -138,11 +154,11 @@ function GroupContent(props: GroupProps) {
   const children = (mode: "normal" | "thought" | "tool") => (
     <Children {...props} nodes={props.node.children} mode={mode} />
   )
-  // A lone write, edit or command reads better as its own row than as "1 write".
+  // A lone write, edit or command reads better as its own row; a lone read keeps its summary.
   const summarized = () =>
-    props.node.kind === "writes" || props.node.kind === "edits" || props.node.kind === "commands"
-      ? tools().length > 1
-      : true
+    props.node.kind !== "tools" ||
+    tools().length > 1 ||
+    (tools().length > 0 && tools().every((part) => toolCategory(part.name) === "exploration"))
 
   return (
     <GroupAnchor groupID={id()} active={props.node.kind !== "reasoning" && grouped() && tools().length > 0}>

@@ -2,8 +2,8 @@ import { expect, test } from "bun:test"
 import { groupEntries, mergeGroups, splitGroups } from "../../../src/routes/session/grouping/tree"
 
 const path = (entry: { path: string[] }) => entry.path
-const read = { id: "read", path: ["activity", "exploration"] }
-const search = { id: "search", path: ["activity", "exploration"] }
+const read = { id: "read", path: ["activity", "tools"] }
+const search = { id: "search", path: ["activity", "tools"] }
 const thought = { id: "thought", path: ["activity", "reasoning"] }
 const text = { id: "text", path: [] }
 const leaf = (entry: typeof read) => ({ type: "entry" as const, entry, size: 1 as const })
@@ -15,7 +15,7 @@ test("groups adjacent entries by path and counts leaves, not wrappers", () => {
       kind: "activity",
       size: 3,
       children: [
-        { type: "group", kind: "exploration", size: 2, children: [leaf(read), leaf(search)] },
+        { type: "group", kind: "tools", size: 2, children: [leaf(read), leaf(search)] },
         { type: "group", kind: "reasoning", size: 1, children: [leaf(thought)] },
       ],
     },
@@ -24,7 +24,7 @@ test("groups adjacent entries by path and counts leaves, not wrappers", () => {
       type: "group",
       kind: "activity",
       size: 1,
-      children: [{ type: "group", kind: "exploration", size: 1, children: [leaf(read)] }],
+      children: [{ type: "group", kind: "tools", size: 1, children: [leaf(read)] }],
     },
   ])
 })
@@ -37,9 +37,9 @@ test("a direct child breaks a subgroup without ending the outer group", () => {
       kind: "activity",
       size: 3,
       children: [
-        { type: "group", kind: "exploration", size: 1, children: [leaf(read)] },
+        { type: "group", kind: "tools", size: 1, children: [leaf(read)] },
         leaf(shell),
-        { type: "group", kind: "exploration", size: 1, children: [leaf(search)] },
+        { type: "group", kind: "tools", size: 1, children: [leaf(search)] },
       ],
     },
   ])

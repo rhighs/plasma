@@ -25,9 +25,9 @@ test("part anchors identify the exact part and whole messages have a body refere
 test("group IDs use the first descendant reference, kind and nesting level", () => {
   const a: SessionEntry = { type: "part", ref: { messageID: "a", partID: "read" } }
   const b: SessionEntry = { type: "part", ref: { messageID: "b", partID: "read" } }
-  const [root] = groupEntries([a], () => ["exploration", "exploration"] as const)
-  const [appended] = groupEntries([a, b], () => ["exploration", "exploration"] as const)
-  const [prepended] = groupEntries([b, a], () => ["exploration", "exploration"] as const)
+  const [root] = groupEntries([a], () => ["tools", "tools"] as const)
+  const [appended] = groupEntries([a, b], () => ["tools", "tools"] as const)
+  const [prepended] = groupEntries([b, a], () => ["tools", "tools"] as const)
   if (root.type !== "group" || appended.type !== "group" || prepended.type !== "group")
     throw new Error("Expected groups")
   const inner = root.children[0]

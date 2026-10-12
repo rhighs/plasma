@@ -9,7 +9,7 @@ const read = (index: number): SessionEntry => ({
   ref: { messageID: `m${index}`, partID: `read-${index}` },
 })
 
-function group(size: number, path: readonly GroupKind[] = ["exploration"]): SessionRow {
+function group(size: number, path: readonly GroupKind[] = ["tools"]): SessionRow {
   const [node] = groupEntries(
     Array.from({ length: size }, (_, index) => read(index)),
     () => path,
@@ -50,7 +50,7 @@ test("an expanded group costs its header plus rendered children", () => {
 })
 
 test("a collapsed inner group costs one even when its parent is expanded", () => {
-  const row = group(50, ["exploration", "exploration"])
+  const row = group(50, ["tools", "tools"])
   if (row.type !== "group" || row.children[0].type !== "group") throw new Error("Expected nested group")
   const outer = groupID(row, 0)
   const inner = groupID(row.children[0], 1)

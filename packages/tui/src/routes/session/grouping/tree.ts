@@ -9,8 +9,8 @@ export type GroupNode<Entry, Kind extends string> =
     }
 
 /**
- * Group adjacent entries by their configured nesting paths. For example, a read
- * can use ["exploration"] today or ["activity", "exploration"] in Low.
+ * Group adjacent entries by their configured nesting paths. For example, a tool
+ * run uses ["tools"] today or ["activity", "tools"] in Low.
  * Entries are opaque: message/part identity, visibility and live state remain
  * owned by the session projection. A path of [] creates a standalone leaf.
  */

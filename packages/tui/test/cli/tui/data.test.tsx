@@ -1088,7 +1088,7 @@ test("classifies live tool rows independently of their call ID", async () => {
     expect(rows).toEqual([
       {
         type: "group",
-        kind: "commands",
+        kind: "tools",
         pending: [],
         completed: false,
         size: 1,

@@ -245,9 +245,9 @@ export function Session(props: {
   // High opens exploration and instruction summaries by default; everything else starts collapsed.
   const groupExpanded = (groupID: string, kind: GroupKind) =>
     sessionTabs.groupExpanded(sessionID, groupID) ??
-    (verbosity() === "high" && (kind === "exploration" || kind === "instructions"))
+    (verbosity() === "high" && (kind === "tools" || kind === "instructions"))
   const groupedKind = (kind: GroupKind) =>
-    kind === "reasoning" ? thinkingMode() === "hide" : kind === "exploration" ? groupExploration() : true
+    kind === "reasoning" ? thinkingMode() === "hide" : kind === "tools" ? groupExploration() : true
 
   Keymap.createLayer(() => ({
     priority: 10,

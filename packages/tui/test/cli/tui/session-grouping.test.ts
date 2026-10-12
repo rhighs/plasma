@@ -10,7 +10,7 @@ test("a pending tool does not hide a later tool reusing its call ID in another m
   append(rows, later, { type: "tool", name: "read" })
 
   const group = rows[0]
-  if (group.type !== "group" || group.kind !== "exploration") throw new Error("Expected exploration group")
+  if (group.type !== "group" || group.kind !== "tools") throw new Error("Expected tools group")
   expect(groupRefs(group)).toEqual([later])
   expect(group.pending).toEqual([blocked])
   expect(groupRefs(group, true)).toEqual([later, blocked])

@@ -42,14 +42,14 @@ test("retains nested expansion state and registers exact headers and parts", asy
   )
   const [row, setRow] = createStore<SessionGroup>({
     type: "group",
-    kind: "exploration",
+    kind: "tools",
     size: 2,
     completed: true,
     pending: [],
     children: [
       {
         type: "group",
-        kind: "exploration",
+        kind: "tools",
         size: 2,
         children: [
           { type: "entry", size: 1, entry: { type: "part", ref: { messageID: "a", partID: "read-a" } } },
@@ -112,7 +112,7 @@ test("retains nested expansion state and registers exact headers and parts", asy
     setRow(
       reconcile({
         type: "group",
-        kind: "exploration",
+        kind: "tools",
         size: 2,
         completed: true,
         pending: [],

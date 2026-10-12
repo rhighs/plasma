@@ -11,8 +11,10 @@ The rule behind it: a surface earns its place, and when it does not, it goes rat
   a row is the active search hit.
 - **Bullet dots.** Completed tool rows no longer carry a `•` glyph. Work in flight keeps its spinner and
   failures keep `✗`; nothing decorates a finished call.
-- **Consecutive writes.** A run of adjacent `write` calls collapses into one `N writes` row (click to
-  expand the individual rows), the shape exploration runs already used.
+- **Tool runs.** A run of adjacent tool calls — reads and searches, writes, edits, commands — collapses
+  into one summary row (`2 edits, 1 command`; click to expand the individual rows). A lone write, edit
+  or command keeps its own row, and a pure exploration run keeps its detailed label
+  (`Read a.ts, b.ts · Searched "retry"`).
 - **The reasoning strip.** A finished thought renders no row: no `+ Thought · 3.4s` in the transcript.
   The thought is still reachable. The thinking toggle opens every thought in full, and session search
   (ctrl+x f) indexes reasoning text, so a match inside a thought opens its group and reveals the body.
