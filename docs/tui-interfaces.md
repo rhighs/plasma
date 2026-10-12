@@ -36,7 +36,7 @@ The rule behind it: a surface earns its place, and when it does not, it goes rat
 - **Per-tool glyphs.** Only `•` was removed; `✓ ✱ → ◈ ›` still prefix rows. A glyph should mean state
   (running, failed), not identity; the verb already names the tool.
 - **Hint lines.** The prompt footer stacks goal, ultracode and queued-prompt text; the transcript adds
-  "Press ctrl+b…", "jump to latest", "child session · esc parent". Each is informative once, noise after.
+  "jump to latest" and "child session · esc parent". Each is informative once, noise after.
 - **Status chrome.** The ctx/cost/path line under the prompt repeats what `/status` and `/context` show.
 
 ## Rules of thumb

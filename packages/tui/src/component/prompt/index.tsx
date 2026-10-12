@@ -572,23 +572,6 @@ export function Prompt(props: PromptProps) {
         },
       },
       {
-        title: "Background blocking tools",
-        name: "session.background",
-        category: "Session",
-        palette: undefined,
-        enabled: status() === "running",
-        run: () => {
-          if (auto()?.visible) return
-          if (!input.focused) return
-          if (!props.sessionID) return
-
-          void client.api.session.background({
-            sessionID: props.sessionID,
-          })
-          dialog.clear()
-        },
-      },
-      {
         title: "Open editor",
         category: "Session",
         name: "prompt.editor",
@@ -705,7 +688,6 @@ export function Prompt(props: PromptProps) {
       "prompt.stash.list",
       "prompt.skills",
       "session.interrupt",
-      "session.background",
       "session.move",
     ],
   }))

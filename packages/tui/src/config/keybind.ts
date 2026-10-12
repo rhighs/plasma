@@ -130,7 +130,6 @@ export const Definitions = {
   "session.unshare": keybind("none", "Unshare current session"),
   "session.interrupt": keybind("ctrl+c", "Interrupt current session"),
   "session.retry": keybind("<leader>shift+r", "Retry now instead of waiting out retry backoff"),
-  "session.background": keybind("ctrl+b", "Background blocking session tools"),
   "session.compact": keybind("<leader>c", "Compact the session"),
   "session.context": keybind("none", "Show what fills the context window"),
   "session.goal": keybind("none", "Set the session goal"),

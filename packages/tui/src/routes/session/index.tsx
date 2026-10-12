@@ -40,7 +40,6 @@ import { useLocal } from "../../context/local"
 import { Locale } from "../../util/locale"
 import { FilePath } from "../../ui/file-path"
 import {
-  canonicalToolName,
   executeCalls,
   executeCallSummary,
   finiteNumber,
@@ -120,7 +119,6 @@ import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { useSessionTabs, type ScrollAnchor } from "../../context/session-tabs"
 import { createSingleFlight } from "../../util/single-flight"
 import type { SessionInbox } from "@supercode/schema/session-inbox"
-import { createDelayedPresence } from "../../util/delayed-presence"
 import { SessionLocationMissing } from "./location-missing"
 import { isRecord } from "../../util/record"
 import { createHistoryPrepend } from "./history"
@@ -138,7 +136,6 @@ export { toolDisplay } from "./message-parts"
 
 // Exclude temporary bottom space when measuring the real transcript height.
 const NAVIGATION_SLACK_ID = "session-navigation-slack"
-const BACKGROUND_TOOL_HINT_DELAY = 3_000
 
 // Budgets count rendered entries (see mount-budget.ts); a collapsed group costs one.
 // The tail comfortably overfills a tall viewport; older rows mount as the reader approaches them.
@@ -1501,16 +1498,6 @@ export function Session(props: {
       },
     },
     {
-      title: "Background blocking tools",
-      id: "session.background",
-      group: "Session",
-      palette: undefined,
-      run: () => {
-        void client.api.session.background({ sessionID: route.sessionID })
-        dialog.clear()
-      },
-    },
-    {
       title: "View queued prompts",
       id: "session.queued_prompts",
       group: "Prompt",
@@ -1662,7 +1649,6 @@ export function Session(props: {
                     />
                   )}
                 </For>
-                <BackgroundToolHint messages={messages()} />
                 <Show when={session()?.revert?.messageID}>
                   <RevertMessage
                     onRedo={redo}
@@ -2032,40 +2018,6 @@ function turnTokenToolSummary(tool: SessionMessageAssistantTool) {
   const primary = input.find(([key]) => key === primaryKey)?.[1]
   const details = input.filter(([key]) => key !== primaryKey).map(([key, value]) => `${key}: ${String(value)}`)
   return [primary === undefined ? "" : String(primary), ...details].filter(Boolean).join("  ")
-}
-
-function BackgroundToolHint(props: { messages: SessionMessageInfo[] }) {
-  const theme = useTheme()
-  const shortcut = Keymap.useShortcut("session.background")
-  const running = createMemo(() => {
-    if (!shortcut()) return
-    const current = props.messages.findLast(
-      (message): message is SessionMessageAssistant => message.type === "assistant" && !message.time.completed,
-    )
-    const part = current?.content.find((part): part is SessionMessageAssistantTool => {
-      if (part.type !== "tool" || part.state.status !== "running") return false
-      const name = canonicalToolName(part.name)
-      return name === "shell" || name === "subagent"
-    })
-    if (!current || !part) return
-    return { key: `${current.id}:${part.id}`, started: part.time.ran ?? part.time.created }
-  })
-  const visible = createDelayedPresence(
-    running,
-    (tool) => Math.max(0, BACKGROUND_TOOL_HINT_DELAY - (Date.now() - tool.started)),
-    (previous, next) => previous.key === next.key && previous.started === next.started,
-  )
-  return (
-    <Show when={visible() && shortcut()}>
-      {(value) => (
-        <box marginTop={1} flexShrink={0}>
-          <text fg={theme.text.muted}>
-            Press <span style={{ fg: theme.text.base }}>{value()}</span> to move running work to the background
-          </text>
-        </box>
-      )}
-    </Show>
-  )
 }
 
 function SessionMessageView(props: { message: SessionMessageInfo }) {

@@ -19,7 +19,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
   ```
 
   A value is one key, a comma-separated list, or `"none"` (or `false`) to unbind. Rows without an id are fixed keys inside one view.
-- Some defaults share a key and depend on focus: `ctrl+b` is both cursor-left in the prompt and "send blocking tools to the background", and `ctrl+c` interrupts a running session; when idle it clears prompt input. `ctrl+d` or `ctrl+x q` exits.
+- Some defaults share a key and depend on focus: `ctrl+b` moves the cursor left in the prompt, and `ctrl+c` interrupts a running session; when idle it clears prompt input. `ctrl+d` or `ctrl+x q` exits.
 - `ctrl+p` opens the command palette, which lists every command with its current binding. `f1` opens the help sheet.
 
 ## Global
@@ -125,7 +125,6 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 |---|---|---|
 | `ctrl+c` | Interrupt: stops generation, tools, foreground subagents, a retry wait or a pending question. `escape` remains back/close. | `session.interrupt` |
 | `ctrl+x shift+r` | Retry now instead of waiting out a retry backoff | `session.retry` |
-| `ctrl+b` | Send blocking tools to the background | `session.background` |
 | `ctrl+x n` | New session | `session.new` |
 | `ctrl+x l` | Session list | `session.list` |
 | `ctrl+o` | Open a recent session or project | `open.menu` |
