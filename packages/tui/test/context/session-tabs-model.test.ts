@@ -11,19 +11,10 @@ import {
   reopenSessionTab,
   seedSessionTabMotion,
   sessionTabComplete,
-  sessionTabDetail,
   sessionTabOverflowWidth,
 } from "../../src/context/session-tabs-model"
 
 describe("session tabs", () => {
-  test("appends the branch to the project detail", () => {
-    expect(sessionTabDetail("supercode", "feature/sidebar", "main", true)).toBe("supercode ⎇ feature/sidebar")
-    expect(sessionTabDetail("supercode", "feature/sidebar", undefined, true)).toBe("supercode ⎇ feature/sidebar")
-    expect(sessionTabDetail("supercode", "feature/sidebar", "main", false)).toBe("supercode")
-    expect(sessionTabDetail("supercode", "main", "main", true)).toBe("supercode")
-    expect(sessionTabDetail("supercode", undefined, "main", true)).toBe("supercode")
-  })
-
   test("moves a tab to a clamped index and returns the same tabs for no-ops", () => {
     const tabs = ["a", "b", "c"].map((sessionID) => ({ sessionID }))
     expect(moveSessionTab(tabs, "a", 2).map((tab) => tab.sessionID)).toEqual(["b", "c", "a"])

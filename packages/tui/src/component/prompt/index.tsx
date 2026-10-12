@@ -1794,7 +1794,7 @@ export function Prompt(props: PromptProps) {
       variant: shellMode ? undefined : promptDisplay().variant,
       ctx: ctxUsage(),
       usage: usage(),
-      cost: props.sessionID ? data.session.cost(props.sessionID) || undefined : undefined,
+      cost: props.sessionID ? data.session.cost(props.sessionID) : undefined,
       directory: location ? abbreviateHome(location.directory, paths.home) : undefined,
       branch: location ? data.location.vcs.info(location)?.branch.current : undefined,
       diff: pending ? undefined : vcsDiff(),

@@ -26,7 +26,7 @@ export function helpKeys(shortcuts: ShortcutLookup, commands: readonly HelpComma
     .toSorted((a, b) => a.group.localeCompare(b.group) || a.key.localeCompare(b.key))
 }
 
-export function helpSections(shortcuts: ShortcutLookup, commands: readonly HelpCommand[] = []): HelpSection[] {
+export function helpSections(shortcuts: ShortcutLookup, commands: readonly HelpCommand[]): HelpSection[] {
   const settings = shortcuts.get("supercode.settings")
   const deleteGoal = shortcuts.get("session.goal.delete")
   const keys = helpKeys(shortcuts, commands)

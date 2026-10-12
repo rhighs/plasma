@@ -109,6 +109,28 @@ test("initial guttered mount uses the live line width before showing metadata", 
   }
 })
 
+test("the live line starts at the transcript gutter, not inside it", async () => {
+  const app = await testRender(
+    () => (
+      <box flexDirection="column" paddingLeft={2} paddingRight={2}>
+        <text>transcript row</text>
+        <LiveLine theme={theme} pulse="◆" activity="working" cost={1.234} elapsed={62_000} />
+      </box>
+    ),
+    { width: 80, height: 2 },
+  )
+  try {
+    await app.renderOnce()
+    await app.renderOnce()
+    const [transcript, live] = app.captureCharFrame().split("\n")
+    // Both rows sit at the container's gutter; the indicator adds no padding of its own.
+    expect(transcript!.indexOf("transcript")).toBe(2)
+    expect(live!.indexOf("◆")).toBe(2)
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("live status drops metadata when the available width narrows", async () => {
   const app = await testRender(
     () => <LiveLine theme={theme} pulse="◆" activity="working" cost={1.234} elapsed={62_000} />,

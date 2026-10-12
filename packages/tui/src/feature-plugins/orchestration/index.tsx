@@ -1,6 +1,6 @@
-import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
+import type { TaskInfo, WorkflowStep } from "@supercode/client"
 import { Plugin } from "@supercode/plugin/tui"
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 import {
   currentRun,
   orchestration,
@@ -38,27 +38,10 @@ export const glyph = (status: TaskInfo["status"]) =>
     timed_out: "×",
   })[status]
 
-/** Active tasks first, in start order, then the most recent finished ones. */
-export function visible(tasks: readonly TaskInfo[]) {
-  const active = tasks.filter((task) => !TERMINAL.has(task.status))
-  const finished = tasks
-    .filter((task) => TERMINAL.has(task.status))
-    .toSorted((a, b) => (b.time.completed ?? b.time.updated) - (a.time.completed ?? a.time.updated))
-    .slice(0, FINISHED_SHOWN)
-  return {
-    rows: [...finished.toReversed(), ...active],
-    hidden: tasks.length - active.length - finished.length,
-  }
-}
-
 /** Tasks nest under the task whose session started them; parallel workflow branches (a `/` in the step ID) indent once more. */
 export const depth = (task: TaskInfo, tasks: readonly TaskInfo[]): number => {
   const parent = tasks.find((item) => item.sessionID === task.parentID)
   return (parent ? depth(parent, tasks) + 1 : 0) + (task.workflow?.stepID.includes("/") ? 1 : 0)
-}
-
-export function phase(steps: readonly WorkflowStep[] | undefined) {
-  return steps?.filter((step) => step.kind === "phase").at(-1)?.title
 }
 
 export function parse(

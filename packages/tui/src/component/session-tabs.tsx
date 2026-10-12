@@ -1,24 +1,6 @@
-import {
-  BoxRenderable,
-  CliRenderEvents,
-  RGBA,
-  ScrollBoxRenderable,
-  TextAttributes,
-  type MouseEvent,
-} from "@opentui/core"
-import {
-  For,
-  Match,
-  Show,
-  Switch,
-  createComputed,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  untrack,
-} from "solid-js"
-import { Portal, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { BoxRenderable, TextAttributes, type MouseEvent } from "@opentui/core"
+import { For, Show, createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { Portal, useTerminalDimensions } from "@opentui/solid"
 import { useConfig } from "../config"
 import { useSessionTabs } from "../context/session-tabs"
 import { useData } from "../context/data"
@@ -29,20 +11,15 @@ import {
   moveSessionTab,
   NEW_SESSION_TAB_TITLE,
   sessionTabComplete,
-  sessionTabDetail,
-  sessionTabNeedsYou,
-  sessionTabNeedsYouCompact,
-  sessionTabNeedsYouLabel,
   seedSessionTabMotion,
   sessionTabOverflowWidth,
   type SessionTab,
   type SessionTabUnread,
 } from "../context/session-tabs-model"
-import { createAnimatable, spring, tween } from "../ui/animation"
+import { createAnimatable, spring } from "../ui/animation"
 import { Locale } from "../util/locale"
 import { stringWidth } from "../util/string-width"
 import { tint } from "../theme/color"
-import { projectName } from "../util/project"
 import { useDialog } from "../ui/dialog"
 import { useToast } from "../ui/toast"
 import { DialogSessionRename } from "./dialog-session-rename"
@@ -75,7 +52,6 @@ const CONTEXT_MENU_WIDTH = 20
 const MIDDLE_MOUSE_BUTTON = 1
 const RIGHT_MOUSE_BUTTON = 2
 const MOUSE_CLOSE_HOLD_MS = 5_000
-const NEEDS_YOU_HINT = "alt+shift+↑↓"
 
 type MouseCloseHold = {
   items: string[]
@@ -107,30 +83,33 @@ export const EMPTY_SESSION_TAB_STATUS: SessionTabsStatus = {
 export type SessionTabsController = Pick<ContextController, "tabs" | "current" | "select" | "close" | "move"> & {
   newTab?: () => boolean
   add?: () => void
-  detail?: (sessionID: string) => string | undefined
   rename?: (sessionID: string) => void
-  search?: () => void
   status(sessionID: string): SessionTabsStatus
 }
 const NEW_SESSION_TAB: SessionTab = { sessionID: "new", title: NEW_SESSION_TAB_TITLE }
-function tabFeedbackColor(status: SessionTabsStatus, theme: ReturnType<typeof useTheme>) {
-  if (status.attention) return theme.text.attention
-  if (status.unread === "error") return theme.text.feedback.error.base
-  return undefined
+type TabIndicatorState = "permission" | "question" | "running" | "unread-error" | "unread" | "idle"
+
+/** Attention beats running, and running beats an unread mark left over from an earlier idle spell. */
+function tabIndicatorState(status: SessionTabsStatus): TabIndicatorState {
+  if (status.attention === "permission") return "permission"
+  if (status.attention === "question") return "question"
+  if (status.busy) return "running"
+  if (status.unread === "error") return "unread-error"
+  if (status.unread) return "unread"
+  return "idle"
 }
 
-function tabIndicatorLabel(status: SessionTabsStatus, spinner: TabSpinner, marker: string) {
-  if (status.attention === "permission") return "!"
-  if (status.attention === "question") return "?"
-  if (status.unread) return marker
-  if (status.busy && !status.attention) return TAB_SPINNERS[spinner].frames[0]
+function tabIndicatorLabel(state: TabIndicatorState, spinner: TabSpinner, marker: string) {
+  if (state === "permission") return "!"
+  if (state === "question") return "?"
+  if (state === "running") return TAB_SPINNERS[spinner].frames[0]
+  if (state === "unread-error" || state === "unread") return marker
   return ""
 }
 
-function tabIndicatorColor(status: SessionTabsStatus, theme: ReturnType<typeof useTheme>) {
-  if (status.attention) return theme.text.attention
-  if (status.busy) return theme.text.activity
-  if (status.unread === "error") return theme.text.feedback.error.base
+function tabIndicatorColor(state: TabIndicatorState, theme: ReturnType<typeof useTheme>) {
+  if (state === "running") return theme.text.activity
+  if (state === "unread-error") return theme.text.feedback.error.base
   return theme.text.attention
 }
 
@@ -286,25 +265,7 @@ function TabContextMenu(props: { state: TabContextMenuState; tabs: SessionTabsCo
   )
 }
 
-export function SessionTabs(
-  props: {
-    controller?: SessionTabsController
-    animations?: boolean
-    spinner?: TabSpinner
-    unreadMarker?: TabUnreadMarker
-  } = {},
-) {
-  return (
-    <HorizontalSessionTabs
-      controller={props.controller}
-      animations={props.animations}
-      spinner={props.spinner}
-      unreadMarker={props.unreadMarker}
-    />
-  )
-}
-
-function HorizontalSessionTabs(props: {
+export function SessionTabs(props: {
   controller?: SessionTabsController
   animations?: boolean
   spinner?: TabSpinner
@@ -345,7 +306,6 @@ function HorizontalSessionTabs(props: {
   onCleanup(clearCloseHold)
   // A captured drag ends with a synthetic up on its drop target; do not turn that into a click.
   let suppressClick = false
-  const unreadColor = () => theme.text.attention
   const newTab = () => tabs.newTab?.() ?? false
   const activeID = createMemo(() => (newTab() ? NEW_SESSION_TAB.sessionID : tabs.current()))
   const ordered = createMemo(() => {
@@ -583,7 +543,8 @@ function HorizontalSessionTabs(props: {
           const hoveredTitleWidth = () => Math.max(1, restingTitleWidth() - 2)
           const availableTitleWidth = () => (hovered() === tab.sessionID ? hoveredTitleWidth() : restingTitleWidth())
           const visibleTitle = createMemo(() => Locale.takeWidth(title(), availableTitleWidth()))
-          const runs = () => status().busy && !status().attention
+          const indicator = () => tabIndicatorState(status())
+          const runs = () => indicator() === "running"
           const foreground = () => (selected() || hovered() === tab.sessionID ? theme.text.base : theme.text.muted)
           const spinner = () => TAB_SPINNERS[props.spinner ?? "dots"]
           const [closeHovered, setCloseHovered] = createSignal(false)
@@ -636,15 +597,15 @@ function HorizontalSessionTabs(props: {
                   <Show
                     when={runs() && animations()}
                     fallback={
-                      <text fg={tabIndicatorColor(status(), theme)} selectable={false}>
-                        {tabIndicatorLabel(status(), props.spinner ?? "dots", TAB_UNREAD_MARKERS[props.unreadMarker ?? "small-dot"])}
+                      <text fg={tabIndicatorColor(indicator(), theme)} selectable={false}>
+                        {tabIndicatorLabel(indicator(), props.spinner ?? "dots", TAB_UNREAD_MARKERS[props.unreadMarker ?? "small-dot"])}
                       </text>
                     }
                   >
                     <Spinner
                       frames={spinner().frames}
                       interval={spinner().interval}
-                      color={tabIndicatorColor(status(), theme)}
+                      color={tabIndicatorColor(indicator(), theme)}
                     />
                   </Show>
                 </box>

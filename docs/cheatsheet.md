@@ -5,7 +5,7 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 ## Reading this page
 
 - **Keys are written the way the TUI prints them**: modifiers joined with `+`, a sequence separated by a space, and several alternatives separated by `, `. Arrow keys print as `↑ ↓ ← →`, Page Up/Down as `pgup` / `pgdn`, Delete as `del`, Return as `enter`.
-- **The leader key is `ctrl+x`.** A binding written `<leader>b` in config prints as `ctrl+x b`: press `ctrl+x`, release it, then press `b`. After the leader you have 2 seconds to press the next key (`leader.timeout` in `cli.json`, in milliseconds). `escape` cancels a pending leader, `backspace` steps back one key.
+- **The leader key is `ctrl+x`.** A binding written `<leader>t` in config prints as `ctrl+x t`: press `ctrl+x`, release it, then press `t`. After the leader you have 2 seconds to press the next key (`leader.timeout` in `cli.json`, in milliseconds). `escape` cancels a pending leader, `backspace` steps back one key.
 - **Rebind** any row that has a keybind id on the settings page (Settings › Keys), or in `~/.config/supercode/cli.json`:
 
   ```jsonc

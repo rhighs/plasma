@@ -77,15 +77,18 @@ test("compact logo is one line with version", async () => {
 
 test("help sections map every feature area", () => {
   const empty = { get: () => undefined, has: () => false, reachable: () => false, leader: () => [] }
-  const titles = helpSections(empty).map((s) => s.title)
+  const titles = helpSections(empty, []).map((s) => s.title)
   expect(titles).toEqual(["autonomy", "goals", "agents", "context", "skills", "settings"])
   // The palette is a stable discovery hint, so it renders even while the mode has no reachable command.
-  const withKeys = helpSections({
-    get: (id) => (id === "command.palette.show" ? "ctrl+p" : undefined),
-    has: (id) => id === "command.palette.show",
-    reachable: () => false,
-    leader: () => [],
-  })
+  const withKeys = helpSections(
+    {
+      get: (id) => (id === "command.palette.show" ? "ctrl+p" : undefined),
+      has: (id) => id === "command.palette.show",
+      reachable: () => false,
+      leader: () => [],
+    },
+    [],
+  )
   expect(withKeys.at(-1)).toEqual({ title: "shortcuts", rows: [["ctrl+p", "commands"]] })
 })
 

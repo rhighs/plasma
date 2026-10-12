@@ -47,6 +47,17 @@ test("tombstones the which-key ids for configuration compatibility", () => {
   }
 })
 
+test("keeps the retired sidebar toggle parseable", () => {
+  // A saved cli.json may still bind it; the id has to keep decoding, and nothing may register it.
+  const definition = TuiKeybind.Definitions["session.sidebar.toggle"]
+  expect(definition.default).toBe("none")
+  expect(definition.description).toBe("Deprecated: no sidebar in this build")
+  expect(TuiKeybind.Reserved.has("session.sidebar.toggle")).toBe(true)
+  expect(TuiKeybind.parse({ "session.sidebar.toggle": "<leader>b" })).toMatchObject({
+    "session.sidebar.toggle": "<leader>b",
+  })
+})
+
 test("every bound definition names a command outside the keybind tables", () => {
   const missing = Object.entries(TuiKeybind.Definitions)
     .filter(([name, item]) => item.default !== "none" && item.default !== false && !TuiKeybind.Reserved.has(name))

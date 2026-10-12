@@ -56,7 +56,6 @@ test("tabs show titles with a single status cell and underline the active one", 
     },
     close() {},
     move() {},
-    detail: () => "project",
     status: (sessionID: string) => (sessionID === "first" ? status() : EMPTY_SESSION_TAB_STATUS),
   } satisfies SessionTabsController
   const app = await testRender(
@@ -130,6 +129,8 @@ test("tabs show titles with a single status cell and underline the active one", 
       { status: { busy: true, attention: "permission" }, label: "!" },
       { status: { unread: "activity" }, label: "\u2022" },
       { status: { unread: "error" }, label: "\u2022" },
+      // Running outranks a stale unread mark: the tab is working again.
+      { status: { busy: true, unread: "activity" }, label: SPINNER_FRAMES[0] },
       { status: {}, label: "" },
     ]
     for (const state of states) {

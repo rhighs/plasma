@@ -230,7 +230,7 @@ Every step is snapshotted into a private git repository under the data directory
 | **Skill** | A `SKILL.md` folder of instructions the agent can load on demand. |
 | **Command** | A Markdown prompt template that shows up in the `/` list. |
 | **Hook** | A shell command run on a lifecycle event (before a tool, after a task, …). |
-| **Leader key** | `ctrl+x`. A binding shown as `ctrl+x b` means press `ctrl+x`, release, then `b`. |
+| **Leader key** | `ctrl+x`. A binding shown as `ctrl+x t` means press `ctrl+x`, release, then `t`. |
 
 ---
 
@@ -848,7 +848,7 @@ On narrow terminals the segments drop in this order: speed, cache rate, diff, co
 
 ## Cheatsheet
 
-The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. The full list of every default key and slash command, with keybind IDs for rebinding, is in [`docs/cheatsheet.md`](docs/cheatsheet.md).
+The leader key is `ctrl+x`: `ctrl+x t` means press `ctrl+x`, release, then `t`. The full list of every default key and slash command, with keybind IDs for rebinding, is in [`docs/cheatsheet.md`](docs/cheatsheet.md).
 
 ### Leader key (`ctrl+x`)
 

@@ -80,7 +80,9 @@ test("F1 help lists every leader command from the live keymap", async () => {
         return GLYPH[display] ?? display
       })
       .join(" ")
-    return !rendered.some((row) => row.startsWith(key))
+    // The key column is padded, so a row matches only when the key ends at a column boundary:
+    // "ctrl+x l" must not be satisfied by the "ctrl+x left" row.
+    return !rendered.some((row) => row.startsWith(key) && (row.length === key.length || row[key.length] === " "))
   })
   expect(missing.map((binding) => binding.command)).toEqual([])
 })
