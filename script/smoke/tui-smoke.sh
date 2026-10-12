@@ -111,7 +111,8 @@ leader_rows=$(screen | grep -c "ctrl+x")
 [ "$leader_rows" -ge 5 ] || { echo "FAIL: F1 help listed too few leader commands ($leader_rows)" >&2; screen >&2; exit 1; }
 # Every leader command is listed; test/component/help-dialog.test.tsx checks that exhaustively.
 tmux send-keys -t "$session" Escape
-wait_gone "autonomy" 10
+# The help footer hint is the reliable "dialog is gone" signal even after scrolling.
+wait_gone "esc close" 10
 ok $((SECONDS - t))
 
 t=$SECONDS
