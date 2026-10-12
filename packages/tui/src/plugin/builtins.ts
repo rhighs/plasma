@@ -1,10 +1,6 @@
 import PromptBtw from "../feature-plugins/prompt/btw"
 import PromptFooter from "../feature-plugins/prompt/footer"
-import SidebarContext from "../feature-plugins/sidebar/context"
-import SidebarFooter from "../feature-plugins/sidebar/footer"
-import SidebarMcp from "../feature-plugins/sidebar/mcp"
 import Orchestration from "../feature-plugins/orchestration"
-import SidebarTeam from "../feature-plugins/team"
 import DiffViewer from "../feature-plugins/system/diff-viewer"
 import TurnReview from "../feature-plugins/system/turn-review"
 import Notifications from "../feature-plugins/system/notifications"
@@ -16,10 +12,6 @@ export const builtins = [
   PromptFooter,
   PromptBtw,
   Orchestration,
-  SidebarTeam,
-  SidebarContext,
-  SidebarMcp,
-  SidebarFooter,
   Notifications,
   Plugins,
   Merman,

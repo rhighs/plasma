@@ -94,7 +94,6 @@ export const Definitions = {
 
   "prompt.editor": keybind("<leader>e", "Open external editor"),
   "theme.switch": keybind("none", "List available themes"),
-  "session.sidebar.toggle": keybind("<leader>b", "Toggle sidebar"),
   "pane.focus.left": keybind("<leader>left", "Focus session pane"),
   "pane.focus.right": keybind("<leader>right", "Focus right pane"),
   "terminal.select": keybind("<leader>down", "Select terminal"),
@@ -297,6 +296,7 @@ export const Definitions = {
   "plugins.install": keybind("none", "Install plugin"),
 
   // Retained so old configurations still parse; the which-key panel is not part of this build.
+  "session.sidebar.toggle": keybind("none", "Deprecated: no sidebar in this build", { reserved: true }),
   "which-key.toggle": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
   "which-key.layout.toggle": keybind("none", "Deprecated: no panel in this build", { reserved: true }),
   "which-key.pending.toggle": keybind("none", "Deprecated: no panel in this build", { reserved: true }),

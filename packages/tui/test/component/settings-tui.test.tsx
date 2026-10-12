@@ -109,9 +109,9 @@ async function setup(opts: { focus?: string; info?: Info } = {}) {
 }
 
 test("every TUI setting is in the General or Appearance tab", () => {
-  expect(entries).toHaveLength(34)
+  expect(entries).toHaveLength(31)
   expect(entries.map((s) => s.id)).not.toContain("session.permissions")
-  expect(entries.find((s) => s.id === "session.sidebar")?.default).toBe("hide")
+  expect(entries.map((s) => s.id)).not.toContain("session.sidebar")
   for (const s of entries) expect(["general", "appearance"]).toContain(s.tab)
   const tabs = TABS.filter((t) => t.id === "general" || t.id === "appearance")
   expect(tabs.flatMap((t) => ("entries" in t ? t.entries.map((s) => s.id) : [])).toSorted()).toEqual(

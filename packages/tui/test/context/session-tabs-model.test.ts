@@ -13,7 +13,6 @@ import {
   sessionTabComplete,
   sessionTabDetail,
   sessionTabOverflowWidth,
-  sessionTabNumberLabel,
 } from "../../src/context/session-tabs-model"
 
 describe("session tabs", () => {
@@ -23,23 +22,6 @@ describe("session tabs", () => {
     expect(sessionTabDetail("supercode", "feature/sidebar", "main", false)).toBe("supercode")
     expect(sessionTabDetail("supercode", "main", "main", true)).toBe("supercode")
     expect(sessionTabDetail("supercode", undefined, "main", true)).toBe("supercode")
-  })
-
-  test("labels tabs by ordinal", () => {
-    expect(Array.from({ length: 12 }, (_, index) => sessionTabNumberLabel(index))).toEqual([
-      "1",
-      "2",
-      "3",
-      "4",
-      "5",
-      "6",
-      "7",
-      "8",
-      "9",
-      "10",
-      "11",
-      "12",
-    ])
   })
 
   test("moves a tab to a clamped index and returns the same tabs for no-ops", () => {

@@ -3,24 +3,38 @@ import { useTheme } from "../context/theme"
 import { useConfig } from "../config"
 import type { JSX } from "@opentui/solid"
 import type { RGBA } from "@opentui/core"
-import { registerSupercodeSpinner } from "./register-spinner"
 import { SPINNER_FRAMES } from "./spinner-frames"
 import { ShimmerText } from "./shimmer-text"
 
 export { SPINNER_FRAMES } from "./spinner-frames"
 
-registerSupercodeSpinner()
+const INTERVAL = 80
 
-export function Spinner(props: { children?: JSX.Element; color?: RGBA; shimmer?: RGBA }) {
+/**
+ * The house spinner. It owns its own frame clock so no renderer-wide component has to be
+ * registered: the frames advance on a signal, and with animations off the glyph holds still.
+ */
+export function Spinner(props: {
+  children?: JSX.Element
+  color?: RGBA
+  shimmer?: RGBA
+  frames?: readonly string[]
+  interval?: number
+}) {
   const theme = useTheme()
   const config = useConfig().data
   const color = () => props.color ?? theme.text.muted
+  const frames = () => props.frames ?? SPINNER_FRAMES
   const [frame, setFrame] = createSignal(0)
   createEffect(() => {
-    if (!(config.animations ?? true) || !props.shimmer) return
-    const timer = setInterval(() => setFrame((value) => (value + 1) % SPINNER_FRAMES.length), 80)
+    if (!(config.animations ?? true)) {
+      setFrame(0)
+      return
+    }
+    const timer = setInterval(() => setFrame((value) => (value + 1) % frames().length), props.interval ?? INTERVAL)
     onCleanup(() => clearInterval(timer))
   })
+  const glyph = () => frames()[frame() % frames().length] ?? "⋯"
   // A bare spinner beside a long sibling shrinks to a fractional width that rounds to 0, so the
   // glyph paints on top of the row gap. Only a labeled spinner may shrink (to wrap its text).
   return (
@@ -33,7 +47,7 @@ export function Spinner(props: { children?: JSX.Element; color?: RGBA; shimmer?:
         fallback={
           <box flexDirection="row" gap={1} flexShrink={props.children ? 1 : 0}>
             <box flexShrink={0}>
-              <spinner frames={SPINNER_FRAMES} interval={80} color={color()} />
+              <text fg={color()}>{glyph()}</text>
             </box>
             <Show when={props.children}>
               <text fg={color()}>{props.children}</text>
@@ -43,7 +57,7 @@ export function Spinner(props: { children?: JSX.Element; color?: RGBA; shimmer?:
       >
         {(shimmer) => (
           <ShimmerText fg={color()} shimmer={shimmer()}>
-            {SPINNER_FRAMES[frame()]} {props.children}
+            {glyph()} {props.children}
           </ShimmerText>
         )}
       </Show>

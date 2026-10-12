@@ -223,14 +223,10 @@ export function migrateV1(legacy: TuiConfigV1.Info | undefined, kv: Record<strin
               : { paste: kv.paste_summary_enabled ? ("compact" as const) : ("full" as const) }),
           },
         }),
-    ...(kv.sidebar === undefined &&
-    kv.scrollbar_visible === undefined &&
-    thinking === undefined &&
-    kv.exploration_grouping === undefined
+    ...(kv.scrollbar_visible === undefined && thinking === undefined && kv.exploration_grouping === undefined
       ? {}
       : {
           session: {
-            ...(kv.sidebar === undefined ? {} : { sidebar: kv.sidebar }),
             ...(kv.scrollbar_visible === undefined ? {} : { scrollbar: kv.scrollbar_visible }),
             ...(thinking === undefined ? {} : { thinking }),
             ...(kv.exploration_grouping === undefined

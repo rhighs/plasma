@@ -15,7 +15,7 @@ import { useConfig } from "../../config"
 import { agentTree } from "../../component/progress/agent-tree"
 import { clock } from "../../component/progress/format"
 import { Progress, ROUTE, WorkflowPage } from "./view"
-import { ChannelList, UnreadHint } from "./channel"
+import { UnreadHint } from "./channel"
 import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
 import { closeWorkflowPanel, PANEL, WorkflowPanel, WorkflowPanelControl } from "./panel"
 
@@ -555,117 +555,12 @@ export default Plugin.define({
       },
     })
 
-    context.ui.slot({
-      prepend: "sidebar.content",
-      render: (props) => <TaskTree context={context} sessionID={root(props.sessionID)} current={props.sessionID} />,
-    })
-
-    context.ui.slot({
-      prepend: "sidebar.content",
-      render: (props) => (
-        <ChannelList
-          context={context}
-          sessionID={root(props.sessionID)}
-          onOpen={(channelID) => openChannel(root(props.sessionID), channelID)}
-        />
-      ),
-    })
-
     return () => {
       for (const dispose of disposers) dispose()
     }
   },
 })
 
-function TaskTree(props: { context: Plugin.Context; sessionID: string; current: string }) {
-  const theme = props.context.theme
-  const run = createMemo(() => currentRun(props.sessionID))
-  const steps = createMemo(() => {
-    const id = run()?.id
-    return id ? orchestration.steps[id] : undefined
-  })
-  const all = createMemo(() => orchestration.tasks[props.sessionID] ?? [])
-  const tasks = createMemo(() => visible(all()))
-  const color = (status: TaskInfo["status"]) =>
-    status === "running"
-      ? theme.text.activity
-      : status === "failed" || status === "timed_out"
-        ? theme.text.feedback.error.base
-        : status === "completed"
-          ? theme.text.base
-          : theme.text.muted
-  const runColor = (status: WorkflowRun["status"]) =>
-    status === "failed"
-      ? theme.text.feedback.error.base
-      : status === "running" || status === "queued"
-        ? theme.text.activity
-        : theme.text.muted
-
-  return (
-    <Show when={run() || tasks().rows.length > 0}>
-      <box>
-        <Show when={run()}>
-          {(item) => (
-            <box>
-              <text fg={theme.text.muted} wrapMode="none" truncate>
-                workflow · <span style={{ fg: theme.text.base }}>{item().workflow}</span>{" "}
-                <span style={{ fg: runColor(item().status) }}>{item().status}</span>
-                <Show when={phase(steps())}>
-                  <span style={{ fg: theme.text.muted }}> · {phase(steps())}</span>
-                </Show>
-              </text>
-              <Show when={item().status === "paused" || item().status === "failed"}>
-                <text fg={theme.text.muted} wrapMode="word">
-                  {item().status === "failed" ? (item().error ?? "") : (item().reason ?? "")}
-                </text>
-              </Show>
-            </box>
-          )}
-        </Show>
-        <Show when={tasks().rows.length > 0}>
-          <text fg={theme.text.muted}>
-            tasks
-            <Show when={tasks().hidden > 0}>
-              <span style={{ fg: theme.text.muted }}> (+{tasks().hidden} earlier)</span>
-            </Show>
-          </text>
-          <For each={tasks().rows}>
-            {(task) => (
-              <box
-                flexDirection="row"
-                gap={1}
-                minWidth={0}
-                paddingLeft={depth(task, all()) * 2}
-                onMouseUp={() => {
-                  if (task.sessionID) props.context.ui.router.navigate({ type: "session", sessionID: task.sessionID })
-                }}
-              >
-                <text flexShrink={0} fg={color(task.status)}>
-                  {glyph(task.status)}
-                </text>
-                <text
-                  fg={task.sessionID === props.current ? theme.text.base : theme.text.muted}
-                  wrapMode="none"
-                  truncate
-                  flexGrow={1}
-                  flexShrink={1}
-                  minWidth={0}
-                >
-                  {task.sessionID === props.current ? <b>{task.title}</b> : task.title}
-                </text>
-                <Show when={task.owner ?? task.agent}>
-                  <text fg={theme.text.muted} wrapMode="none" flexShrink={0}>
-                    {task.owner ?? task.agent}
-                  </text>
-                </Show>
-              </box>
-            )}
-          </For>
-        </Show>
-      </box>
-    </Show>
-  )
-}
 
 function message(error: unknown) {
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string")

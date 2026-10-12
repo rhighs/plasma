@@ -24,11 +24,11 @@ test("ignores a saved mini block now that the mini interface is gone", () => {
 test("validates the session tabs setting", () => {
   const decode = Schema.decodeUnknownSync(Info)
 
-  expect(decode({ tabs: { mode: "on", layout: "vertical", indicators: "numbers" } })).toEqual({
-    tabs: { mode: "on", layout: "vertical", indicators: "numbers" },
+  expect(decode({ tabs: { mode: "on", scope: "global" } })).toEqual({
+    tabs: { mode: "on", scope: "global" },
   })
-  expect(() => decode({ tabs: { indicators: "unknown" } })).toThrow()
-  expect(() => decode({ tabs: { layout: true } })).toThrow()
+  // The retired rail options decode to nothing instead of failing a saved file.
+  expect(decode({ tabs: { layout: "vertical", indicators: "numbers" } })).toEqual({ tabs: {} })
   expect(() => decode({ tabs: { mode: true } })).toThrow()
   expect(decode({ tabs: { enabled: false } })).toEqual({ tabs: { enabled: false } })
   expect(decode({ prompt: { image_preview: true } })).toEqual({ prompt: { image_preview: true } })
@@ -59,8 +59,6 @@ test("resolves nested config and keybind defaults", () => {
     mode: "auto",
     enabled: true,
     scope: "cwd",
-    layout: "horizontal",
-    indicators: "status",
   })
   expect(config.session.new_location).toBe("launch")
   expect(config.session.tps).toBe(true)
@@ -88,11 +86,6 @@ test("shows resolved tab defaults in settings", () => {
     values: ["off", "on", "auto"],
   })
   expect(settings.find((setting) => setting.path.join(".") === "tabs.scope")?.default).toBe("cwd")
-  expect(settings.find((setting) => setting.path.join(".") === "tabs.layout")?.default).toBe("horizontal")
-  expect(settings.find((setting) => setting.path.join(".") === "tabs.indicators")).toMatchObject({
-    default: "status",
-    values: ["status", "numbers"],
-  })
 })
 
 test("shows the new session location default in settings", () => {
@@ -323,11 +316,6 @@ test("provides config and its host interface", async () => {
   }
 })
 
-test("drops the retired permissions setting and keeps old files loadable", () => {
-  expect(decodeInfo({ session: { permissions: "prompt", sidebar: "auto" } })).toEqual({ session: { sidebar: "auto" } })
-})
-
-test("hides the right sidebar by default", () => {
-  expect(resolve({}, { terminalSuspend: true }).session.sidebar).toBe("hide")
-  expect(resolve({ session: { sidebar: "auto" } }, { terminalSuspend: true }).session.sidebar).toBe("auto")
+test("drops retired settings and keeps old files loadable", () => {
+  expect(decodeInfo({ session: { permissions: "prompt", sidebar: "auto" } })).toEqual({ session: {} })
 })

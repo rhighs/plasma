@@ -192,7 +192,6 @@ test("migrates tui and kv config into cli.json", async () => {
       terminal_title_enabled: false,
       file_context_enabled: false,
       paste_summary_enabled: false,
-      sidebar: "hide",
       scrollbar_visible: true,
       thinking_mode: "show",
       exploration_grouping: false,
@@ -227,7 +226,7 @@ test("migrates tui and kv config into cli.json", async () => {
     diffs: { wrap: "none", tree: false, single: true, view: "split" },
     terminal: { title: false },
     prompt: { editor: false, paste: "full" },
-    session: { sidebar: "hide", scrollbar: true, thinking: "show", grouping: "none" },
+    session: { scrollbar: true, thinking: "show", grouping: "none" },
     animations: false,
     mouse: false,
   })
@@ -570,7 +569,7 @@ test("updates a config draft while preserving JSONC comments", async () => {
       const service = yield* Config.Service
       return yield* service.update((draft) => {
         draft.prompt = { paste: "compact" }
-        draft.tabs = { mode: "off", layout: "vertical", indicators: "numbers" }
+        draft.tabs = { mode: "off", scope: "global" }
       })
     }),
   )
@@ -578,7 +577,7 @@ test("updates a config draft while preserving JSONC comments", async () => {
   expect(config).toEqual({
     animations: true,
     prompt: { paste: "compact" },
-    tabs: { mode: "off", layout: "vertical", indicators: "numbers" },
+    tabs: { mode: "off", scope: "global" },
   })
   expect(await Bun.file(path.join(directory.path, "cli.json")).text()).toContain("// Keep this comment")
 })

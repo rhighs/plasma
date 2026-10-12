@@ -1,5 +1,4 @@
 import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { registerSupercodeSpinner } from "./component/register-spinner"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@supercode/client/effect/service"
 import { Supercode, type LocationRef, type SessionInfo } from "@supercode/client"
@@ -72,9 +71,6 @@ import { DialogAgent } from "./component/dialog-agent"
 import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
 import { SessionTabs } from "./component/session-tabs"
-import { clampSessionTabsWidth, sessionTabsFitVertically, SESSION_SIDEBAR_WIDTH } from "./ui/layout"
-import { createPaneResize } from "./ui/pane-resize"
-import { PaneResizeHandle } from "./ui/pane-resize-handle"
 import { ThemeErrorToast } from "./component/theme-error-toast"
 import { TmuxEscapeToast } from "./component/tmux-escape-toast"
 import { createThemeSource, ThemeProvider, useTheme } from "./context/theme"
@@ -105,7 +101,6 @@ import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
 
-registerSupercodeSpinner()
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 const startupRequestTimeout = 10_000
@@ -595,21 +590,6 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
       .environment({ sessionID: session.id, variables: terminalEnvironment.variables })
       .catch(toast.error)
   })
-  const [layout, updateLayout] = useStorage().store<{ verticalTabsWidth?: number }>("layout", {
-    initial: { verticalTabsWidth: SESSION_SIDEBAR_WIDTH },
-  })
-  const tabsResize = createPaneResize({
-    value: () => layout.verticalTabsWidth ?? SESSION_SIDEBAR_WIDTH,
-    defaultValue: () => SESSION_SIDEBAR_WIDTH,
-    clamp: (width) => clampSessionTabsWidth(width, dimensions().width),
-    fromMouse: (event) => event.x + 1,
-    contains: (event, width) => event.x >= width - 1 && event.x <= width,
-    onCommit: (width) => {
-      void updateLayout((draft) => {
-        draft.verticalTabsWidth = width
-      }).catch((error) => console.error("Failed to persist TUI layout", error))
-    },
-  })
   const [openSessions, setOpenSessions] = createSignal<SessionInfo[]>([])
   // Toast once when an MCP server enters a failed or needs-auth state so the user knows to act,
   // without having to open the status panel. Tracking the last alerted status avoids re-toasting
@@ -671,8 +651,6 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
   }
   const terminalTitleEnabled = () => config.data.terminal?.title ?? true
   const pasteSummaryEnabled = () => config.data.prompt?.paste !== "full"
-  const tabsVertical = () =>
-    config.data.tabs.layout === "vertical" && sessionTabsFitVertically(dimensions().width, tabsResize.size())
   const tabsAvailable = () =>
     sessionTabs.enabled() &&
     sessionTabs.tabs().length > 0 &&
@@ -683,10 +661,9 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
     panels.current()?.sessionID === route.data.sessionID &&
     panels.presentation() === "fullscreen"
   const tabsVisible = () => tabsAvailable() && !fullscreenPanel()
-  const verticalTabsVisible = () => tabsVisible() && tabsVertical()
 
   // Measure the prospective split layout, even while full-screen hides the tabs.
-  createEffect(() => panels.setWidth(dimensions().width - (tabsAvailable() && tabsVertical() ? tabsResize.size() : 0)))
+  createEffect(() => panels.setWidth(dimensions().width))
   createEffect(() => {
     const current = panels.current()
     if (!current || (route.data.type === "session" && route.data.sessionID === current.sessionID)) return
@@ -1407,22 +1384,11 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
         copyOnSelectEnabled() ? (event) => Selection.copyOnSelectRelease(event, renderer, toast, clipboard) : undefined
       }
     >
-      <box
-        flexGrow={1}
-        minHeight={0}
-        flexDirection="row"
-        position="relative"
-        onMouseDrag={tabsResize.onMouseDrag}
-        onMouseDragEnd={tabsResize.onMouseDragEnd}
-        onMouseUp={tabsResize.onMouseUp}
-      >
-        <Show when={verticalTabsVisible()}>
-          <SessionTabs orientation="vertical" width={tabsResize.size()} />
-        </Show>
+      <box flexGrow={1} minHeight={0} flexDirection="row" position="relative">
         <box flexGrow={1} minWidth={0} flexDirection="column">
           <Show when={plugins.ready()}>
             <box flexGrow={1} minHeight={0} flexDirection="column">
-              <Show when={tabsVisible() && !tabsVertical()}>
+              <Show when={tabsVisible()}>
                 <SessionTabs />
               </Show>
               <Switch>
@@ -1432,10 +1398,7 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
                 <Match when={route.data.type === "session"}>
                   <Show when={route.data.type === "session" ? route.data.sessionID : undefined} keyed>
                     {(sessionID) => (
-                      <SessionFrame
-                        sessionID={sessionID}
-                        verticalTabsWidth={verticalTabsVisible() ? tabsResize.size() : 0}
-                      />
+                      <SessionFrame sessionID={sessionID} />
                     )}
                   </Show>
                 </Match>
@@ -1457,9 +1420,6 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
             </Show>
           </Show>
         </box>
-        <Show when={verticalTabsVisible()}>
-          <PaneResizeHandle resize={tabsResize} left={tabsResize.size() - 1} />
-        </Show>
       </box>
       <Show when={devtools()}>
         <DevToolsBar />

@@ -131,9 +131,6 @@ export const Info = Schema.Struct({
   ).annotate({ description: "Prompt input behavior" }),
   session: Schema.optional(
     Schema.Struct({
-      sidebar: Schema.optional(Schema.Literals(["auto", "hide"])).annotate({
-        description: "Session sidebar visibility; 'auto' shows it when space permits",
-      }),
       agents: Schema.optional(Schema.Literals(["tree", "tabs", "bar", "palette"])).annotate({
         description:
           "How running subagents are shown above the prompt: a nested tree, numbered tabs, a one-line bar, or a list opened from the footer chip",
@@ -160,10 +157,6 @@ export const Info = Schema.Struct({
       new_location: Schema.optional(Schema.Literals(["launch", "inherit"])).annotate({
         description: "Start new sessions in the TUI launch directory or inherit the active session location",
       }),
-      sparkline: Schema.optional(Schema.Literals(["auto", "braille", "block", "ascii"])).annotate({
-        description:
-          "Context trend glyphs: auto uses braille on unicode-measuring terminals and ascii otherwise",
-      }),
     }),
   ).annotate({ description: "Session transcript presentation settings" }),
   tabs: Schema.optional(
@@ -176,12 +169,6 @@ export const Info = Schema.Struct({
       }),
       scope: Schema.optional(Schema.Literals(["global", "cwd"])).annotate({
         description: "Share tabs globally or keep a separate set for each working directory",
-      }),
-      layout: Schema.optional(Schema.Literals(["horizontal", "vertical"])).annotate({
-        description: "Show tabs in a horizontal strip or vertical sidebar",
-      }),
-      indicators: Schema.optional(Schema.Literals(["status", "numbers"])).annotate({
-        description: "Show status icons or always show tab numbers",
       }),
     }),
   ).annotate({ description: "Tab strip settings" }),
@@ -218,20 +205,16 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
     style: "block" | "underline" | "line" | "default"
     blinking: boolean
   }
-  session: Omit<NonNullable<Info["session"]>, "new_location" | "sidebar" | "tps" | "agents"> & {
+  session: Omit<NonNullable<Info["session"]>, "new_location" | "tps" | "agents"> & {
     new_location: "launch" | "inherit"
-    sidebar: "auto" | "hide"
     terminal: boolean
     tps: boolean
     agents: "tree" | "tabs" | "bar" | "palette"
-    sparkline: "auto" | "braille" | "block" | "ascii"
   }
   tabs: {
     mode: "auto" | "on" | "off"
     enabled: boolean
     scope: "global" | "cwd"
-    layout: "horizontal" | "vertical"
-    indicators: "status" | "numbers"
   }
 }
 
@@ -275,20 +258,16 @@ export function resolve(
     session: {
       ...input.session,
       new_location: input.session?.new_location ?? "launch",
-      sidebar: input.session?.sidebar ?? "hide",
       agents: input.session?.agents ?? "tree",
       // Persistent terminal panes need the opencode-pty daemon, which does not ship Windows binaries.
       terminal: process.platform !== "win32",
       tps: input.session?.tps ?? true,
-      sparkline: input.session?.sparkline ?? "auto",
     },
     tabs: {
       ...input.tabs,
       mode: tabsMode,
       enabled: tabsMode === "on" || (tabsMode === "auto" && (options.environment ?? process.env).HERDR_ENV !== "1"),
       scope: input.tabs?.scope ?? "cwd",
-      layout: input.tabs?.layout ?? "horizontal",
-      indicators: input.tabs?.indicators ?? "status",
     },
   }
 }

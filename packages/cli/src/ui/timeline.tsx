@@ -1,10 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { createCliRenderer, RGBA, type CliRenderer, type ColorInput, type ScrollbackWriter } from "@opentui/core"
 import { createScrollbackWriter, render, useKeyboard } from "@opentui/solid"
-import { registerSupercodeSpinner } from "@supercode/tui/component/register-spinner"
-import { Show, createSignal } from "solid-js"
-
-registerSupercodeSpinner()
+import { Show, createSignal, onCleanup, onMount } from "solid-js"
 
 export type TimelineHost = {
   readonly signal: AbortSignal
@@ -21,6 +18,16 @@ type RowKind = "intro" | "item" | "success" | "failure" | "outro"
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 const IDLE_TIMEOUT = 1_000
+
+/** Pending rows spin on their own clock; the TUI's registered spinner no longer exists. */
+function Spinner() {
+  const [frame, setFrame] = createSignal(0)
+  onMount(() => {
+    const timer = setInterval(() => setFrame((value) => (value + 1) % SPINNER_FRAMES.length), 80)
+    onCleanup(() => clearInterval(timer))
+  })
+  return <text fg={COLORS.accent}>{SPINNER_FRAMES[frame()]}</text>
+}
 const COLORS = {
   accent: RGBA.fromIndex(6),
   error: RGBA.fromIndex(1),
@@ -70,7 +77,7 @@ function TimelineFooter(props: { pending: () => string | undefined; cancel: () =
       <Show when={props.pending()}>
         {(text) => (
           <>
-            <spinner frames={SPINNER_FRAMES} interval={80} color={COLORS.accent} />
+            <Spinner />
             <text fg={COLORS.foreground} wrapMode="none" truncate>
               {text()}
             </text>

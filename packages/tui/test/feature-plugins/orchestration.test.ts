@@ -14,7 +14,7 @@ const task = (id: string, status: TaskInfo["status"], extra: Partial<TaskInfo> =
   ...extra,
 })
 
-describe("orchestration sidebar", () => {
+describe("orchestration workflow", () => {
   test("parses workflow controls and starts", () => {
     expect(parse("")).toBeUndefined()
     expect(parse("pause")).toEqual({ control: "pause", rest: "" })

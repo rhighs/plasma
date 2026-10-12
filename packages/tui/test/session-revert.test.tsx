@@ -38,7 +38,7 @@ async function render(
     width: 100,
     height: 40,
     state: state.path,
-    config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
+    config: { animations: false, tabs: { mode: "off" } },
     args: { sessionID: session.id },
     fetch: async (url) => {
       const handled = await fetch?.(url)

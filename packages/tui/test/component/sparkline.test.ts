@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { resolveSparklineRamp, sparkline } from "../../src/component/progress/sparkline"
+import { sparkline } from "../../src/component/progress/sparkline"
 
 describe("sparkline", () => {
   test("renders two braille values per cell at four levels each", () => {
@@ -34,20 +34,5 @@ describe("sparkline", () => {
     const first = sparkline([3, 1, 4, 1, 5, 9, 2, 6], { width: 4, ramp: "braille" })
     expect(sparkline([3, 1, 4, 1, 5, 9, 2, 6], { width: 4, ramp: "braille" })).toBe(first)
     expect(first).toBe("⣄⣄⣾⣰")
-  })
-})
-
-describe("resolveSparklineRamp", () => {
-  test("picks braille for unicode-measuring renderers and ascii for wcwidth", () => {
-    expect(resolveSparklineRamp("unicode")).toBe("braille")
-    expect(resolveSparklineRamp("unicode-wide")).toBe("braille")
-    expect(resolveSparklineRamp("wcwidth")).toBe("ascii")
-    expect(resolveSparklineRamp(undefined)).toBe("ascii")
-  })
-
-  test("lets the configured override win, including block for terminals without braille", () => {
-    expect(resolveSparklineRamp("unicode", "block")).toBe("block")
-    expect(resolveSparklineRamp("unicode", "ascii")).toBe("ascii")
-    expect(resolveSparklineRamp("wcwidth", "braille")).toBe("braille")
   })
 })

@@ -1,7 +1,4 @@
-import type { WidthMethod } from "@opentui/core"
-
 export type SparklineRamp = "braille" | "block" | "ascii"
-export type SparklineOverride = "auto" | SparklineRamp
 
 export type SparklineOptions = {
   /** Width in terminal cells; values beyond it are dropped from the left. */
@@ -24,19 +21,6 @@ const BRAILLE_CELLS = BRAILLE_COLUMNS[0]!.flatMap((left) =>
 const GLYPHS: Record<Exclude<SparklineRamp, "braille">, readonly string[]> = {
   block: [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
   ascii: [" ", "_", ".", "-", "=", "+", "*", "#", "@"],
-}
-
-/**
- * Braille needs a renderer that measures Unicode width and a font that draws braille. Terminals
- * that measure with wcwidth get ASCII, and `block` is the override for unicode terminals without
- * braille glyphs.
- */
-export function resolveSparklineRamp(
-  widthMethod: WidthMethod | undefined,
-  override: SparklineOverride = "auto",
-): SparklineRamp {
-  if (override !== "auto") return override
-  return widthMethod === "unicode" || widthMethod === "unicode-wide" ? "braille" : "ascii"
 }
 
 export function sparkline(values: readonly number[], options: SparklineOptions) {

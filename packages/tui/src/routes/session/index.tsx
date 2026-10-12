@@ -144,10 +144,7 @@ const TRANSCRIPT_BACKFILL_CHUNK = 60
 
 export function Session(props: {
   scrollRef?: (scroll: ScrollBoxRenderable | undefined) => void
-  verticalTabsWidth: number
   promptMuted?: boolean
-  sidebarVisible: boolean
-  onToggleSidebar: () => void
   visibleTerminalID?: string
   onTerminalPicker?: (show: (() => void) | undefined) => void
   width?: number
@@ -246,12 +243,7 @@ export function Session(props: {
   const groupedKind = (kind: GroupKind) =>
     kind === "reasoning" ? thinkingMode() === "hide" : kind === "tools" ? groupExploration() : true
 
-  Keymap.createLayer(() => ({
-    priority: 10,
-    enabled: () => props.sidebarVisible && dimensions().width - props.verticalTabsWidth <= 120 && !disabled(),
-    commands: [{ bind: "escape", title: "Close sidebar", group: "Session", run: props.onToggleSidebar }],
-  }))
-  const contentWidth = createMemo(() => (props.width ?? dimensions().width - props.verticalTabsWidth) - 4)
+  const contentWidth = createMemo(() => (props.width ?? dimensions().width) - 4)
   const models = createMemo(() => data.location.model.list(location()) ?? [])
 
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
@@ -369,7 +361,7 @@ export function Session(props: {
 
   createEffect(
     on(
-      () => [dimensions().width, dimensions().height, props.verticalTabsWidth] as const,
+      () => [dimensions().width, dimensions().height] as const,
       (_, previous) => {
         if (!previous) return
         clearMessageNavigation()
@@ -2311,9 +2303,7 @@ function CompactionMessage(props: { message: Extract<SessionMessageInfo, { type:
         <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>
           <Switch>
             <Match when={status() === "running"}>
-              <Show when={ctx.config.animations ?? true} fallback={<text fg={color()}>⋯</text>}>
-                <spinner frames={SPINNER_FRAMES} interval={80} color={color()} />
-              </Show>
+              <Spinner color={color()} />
             </Match>
             <Match when={status() === "failed" && !cancelled()}>
               <text fg={color()}>✗</text>

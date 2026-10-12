@@ -154,7 +154,7 @@ test.each(["pending", "shown", "settings"] as const)(
     const release = Promise.withResolvers<void>()
     await using app = await createAppFixture({
       state: state.path,
-      config: { animations: false, tabs: { mode: "on", layout: "horizontal" } },
+      config: { animations: false, tabs: { mode: "on" } },
       args: { sessionID: firstID },
       fetch: async (url) => {
         if (url.pathname === "/api/location") return json(location)

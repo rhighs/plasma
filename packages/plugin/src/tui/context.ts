@@ -219,8 +219,6 @@ export interface SlotMap {
   /** Above the child session status line; child sessions render no composer. */
   readonly "session.child.top": { readonly sessionID: string }
   readonly "session.panel": PanelInput
-  readonly "sidebar.content": { readonly sessionID: string }
-  readonly "sidebar.footer": { readonly sessionID: string }
 }
 export type SlotPath = keyof SlotMap
 

@@ -9,10 +9,6 @@ export type SessionTabUnread = "activity" | "error"
 
 export const NEW_SESSION_TAB_TITLE = "New session"
 
-export function sessionTabNumberLabel(index: number) {
-  return String(index + 1)
-}
-
 export function sessionTabDetail(
   project: string,
   current: string | undefined,

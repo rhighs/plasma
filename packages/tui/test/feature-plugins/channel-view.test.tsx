@@ -4,7 +4,7 @@ import { testRender } from "@opentui/solid"
 import type { ChannelSummary } from "@supercode/client"
 import type { Context } from "@supercode/plugin/tui/context"
 import { resolveThemeDocument } from "@supercode/theme/tui"
-import { ChannelList, UnreadHint } from "../../src/feature-plugins/orchestration/channel"
+import { UnreadHint } from "../../src/feature-plugins/orchestration/channel"
 import { builtinTheme } from "../../src/theme"
 
 const theme = resolveThemeDocument(builtinTheme("darkened"), "dark")
@@ -34,25 +34,6 @@ function context(unread = 3) {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
-
-test("channel list shows unread and mention counts", async () => {
-  const { ctx } = context()
-  const app = await testRender(() => <ChannelList context={ctx} sessionID="ses_root" onOpen={() => {}} />, {
-    width: 40,
-    height: 6,
-  })
-  try {
-    await settle()
-    await app.renderOnce()
-    const frame = app.captureCharFrame()
-    expect(frame).toContain("Channels")
-    expect(frame).toContain("#tree")
-    expect(frame).toContain("3 @1")
-    expect(frame).toContain("#plan")
-  } finally {
-    app.renderer.destroy()
-  }
-})
 
 test("unread hint names channels with unseen posts and the key that opens them", async () => {
   const { ctx } = context()

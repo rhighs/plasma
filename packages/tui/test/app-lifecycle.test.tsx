@@ -430,82 +430,6 @@ test("session title generated while an untitled session is loading remains visib
   }
 })
 
-test("vertical session tabs switch to horizontal below readable content width", async () => {
-  await using state = await tmpdir()
-  await Bun.write(path.join(state.path, "test", "tui", "layout.json"), JSON.stringify({ verticalTabsWidth: 42 }))
-  const session = {
-    id: "ses_resize",
-    title: "Resize fixture",
-    projectID: "project",
-    location: { directory },
-    cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    time: { created: 1, updated: 2 },
-  }
-  await using setup = await createAppFixture({
-    width: 120,
-    state: state.path,
-    config: {
-      animations: false,
-      tabs: { mode: "on", layout: "vertical", indicators: "status" },
-      session: { sidebar: "hide" },
-    },
-    args: { sessionID: session.id },
-    fetch: (url) => {
-      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-      if (/^\/api\/session\/ses_resize\/(message|inbox|permission)$/.test(url.pathname))
-        return json({ data: [], cursor: {} })
-      return undefined
-    },
-  })
-  await setup.ready
-  await setup.waitForFrame((frame) => frame.split("\n")[1].slice(0, 42).includes(session.title))
-
-  setup.resize(100, 30)
-  await setup.waitForFrame((frame) => frame.split("\n")[0].includes(session.title))
-  expect(setup.captureCharFrame()).not.toContain("⌕")
-  setup.resize(120, 30)
-  await setup.waitForFrame((frame) => frame.split("\n")[1].slice(0, 42).includes(session.title))
-})
-
-test("narrow vertical session tabs collapse to a compact rail with the terminal", async () => {
-  await using state = await tmpdir()
-  await Bun.write(path.join(state.path, "test", "tui", "layout.json"), JSON.stringify({ verticalTabsWidth: 5 }))
-  const session = {
-    id: "ses_resize",
-    title: "Resize fixture",
-    projectID: "project",
-    location: { directory },
-    cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    time: { created: 1, updated: 2 },
-  }
-  await using setup = await createAppFixture({
-    width: 80,
-    state: state.path,
-    config: {
-      animations: false,
-      tabs: { mode: "on", layout: "vertical", indicators: "status" },
-      session: { sidebar: "hide" },
-    },
-    args: { sessionID: session.id },
-    fetch: (url) => {
-      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-      if (/^\/api\/session\/ses_resize\/(message|inbox|permission)$/.test(url.pathname))
-        return json({ data: [], cursor: {} })
-      return undefined
-    },
-  })
-  await setup.ready
-  await setup.waitForFrame((frame) => frame.split("\n")[1].slice(0, 10).trim() === "⌕")
-
-  setup.resize(68, 30)
-  await setup.waitForFrame((frame) => frame.split("\n")[0].includes(session.title))
-  expect(setup.captureCharFrame()).not.toContain("⌕")
-  setup.resize(80, 30)
-  await setup.waitForFrame((frame) => frame.split("\n")[1].slice(0, 10).trim() === "⌕")
-})
-
 test("automatic rename refreshes the displayed title before settling, even without a renamed event", async () => {
   await using state = await tmpdir()
   const response = Promise.withResolvers<Response>()
@@ -526,7 +450,7 @@ test("automatic rename refreshes the displayed title before settling, even witho
     width: 110,
     height: 20,
     state: state.path,
-    config: { tabs: { mode: "on", layout: "vertical" }, session: { sidebar: "hide" } },
+    config: { tabs: { mode: "on" } },
     args: { sessionID: session.id },
     fetch: async (url, request) => {
       if (url.pathname === "/api/location") return json(location)
@@ -588,7 +512,7 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
     width,
     height: 55,
     state: state.path,
-    config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
+    config: { animations: false, tabs: { mode: "off" } },
     args: { sessionID: session.id },
     fetch: (url) => {
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -693,7 +617,7 @@ test("keeps assistant footer metrics current after prepend, same-length refresh,
     width: 100,
     height: 40,
     state: state.path,
-    config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide", tps: true } },
+    config: { animations: false, tabs: { mode: "off" }, session: { tps: true } },
     args: { sessionID: session.id },
     fetch: (url) => {
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -1027,7 +951,7 @@ test("completed user shell output replaces a partial live read when the final re
   let failedReads = 0
   await using setup = await createAppFixture({
     state: state.path,
-    config: { animations: false, tabs: { mode: "off" }, session: { sidebar: "hide" } },
+    config: { animations: false, tabs: { mode: "off" } },
     args: { sessionID: session.id },
     fetch: (url) => {
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
