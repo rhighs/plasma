@@ -61,13 +61,16 @@ test.each(["success", "unconfirmed", "failure", "home"])("Copy session ID from C
     }
     await setup.waitForFrame((frame) => /Copy session ID\s+Session/.test(frame))
     setup.mockInput.pressEnter()
+    // Only the outcomes the user must hear about have a notice to wait for; a confirmed copy is silent.
     const expected = {
-      success: "Session ID copied to clipboard!",
       unconfirmed: "Copy not confirmed",
       failure: "Failed to copy session ID",
-    }[mode]
-    const frame = await setup.waitForFrame((frame) => !!expected && frame.includes(expected))
-    if (mode === "unconfirmed") expect(frame).not.toContain("Session ID copied to clipboard!")
+    }[mode as "unconfirmed" | "failure"] as string | undefined
+    const frame = expected
+      ? await setup.waitForFrame((frame) => frame.includes(expected))
+      : await setup.waitForFrame((frame) => !frame.includes("Copy session ID"))
+    expect(frame).not.toContain("Session ID copied to clipboard!")
+    if (!expected) expect(frame).not.toContain("Copy not confirmed")
     expect(copy).toHaveBeenCalledTimes(1)
     expect(copy.mock.calls[0]?.[0]).toBe(sessionID)
     expect(frame).not.toContain("Copy session ID")

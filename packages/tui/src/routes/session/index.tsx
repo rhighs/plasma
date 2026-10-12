@@ -1411,9 +1411,7 @@ export function Session(props: {
 
         clipboard
           .write(text)
-          .then((result) =>
-            toast.show(copyNotice(result, { message: "Message copied to clipboard!", variant: "success" })),
-          )
+          .then((result) => toast.show(copyNotice(result)))
           .catch(() => toast.show({ message: "Failed to copy to clipboard", variant: "error" }))
         dialog.clear()
       },
@@ -1425,9 +1423,7 @@ export function Session(props: {
       run: () => {
         clipboard
           .write(route.sessionID)
-          .then((result) =>
-            toast.show(copyNotice(result, { message: "Session ID copied to clipboard!", variant: "success" })),
-          )
+          .then((result) => toast.show(copyNotice(result)))
           .catch(() => toast.show({ message: "Failed to copy session ID", variant: "error" }))
         dialog.clear()
       },
@@ -1446,7 +1442,7 @@ export function Session(props: {
           const transcript = await client.api.session.export({ sessionID: sessionData.id })
           const content = formatSessionTranscript(transcript.info, transcript.messages, true)
           const result = await clipboard.write(content)
-          toast.show(copyNotice(result, { message: "Session transcript copied to clipboard!", variant: "success" }))
+          toast.show(copyNotice(result))
         } catch {
           toast.show({ message: "Failed to copy session transcript", variant: "error" })
         }
@@ -1481,7 +1477,7 @@ export function Session(props: {
           if (options.action === "copy") {
             const result = await clipboard.write(content)
             dialog.clear()
-            toast.show(copyNotice(result, { message: "Copied to clipboard", variant: "success" }))
+            toast.show(copyNotice(result))
             return
           }
 

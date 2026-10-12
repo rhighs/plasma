@@ -403,9 +403,7 @@ function TabContextMenu(props: { state: TabContextMenuState; tabs: SessionTabsCo
               run: () =>
                 void clipboard
                   .write(sessionID)
-                  .then((result) =>
-                    toast.show(copyNotice(result, { message: "Session ID copied to clipboard", variant: "info" })),
-                  )
+                  .then((result) => toast.show(copyNotice(result)))
                   .catch(toast.error),
             },
             { title: "Close", run: () => props.tabs.close(sessionID) },

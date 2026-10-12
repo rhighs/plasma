@@ -664,7 +664,7 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
 
     await clipboard
       .write(text)
-      .then((result) => toast.show(copyNotice(result, { message: "Copied to clipboard", variant: "info" })))
+      .then((result) => toast.show(copyNotice(result)))
       .catch(toast.error)
 
     renderer.clearSelection()

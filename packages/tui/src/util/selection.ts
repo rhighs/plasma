@@ -2,7 +2,7 @@ import type { SelectionBehavior } from "@opentui/core"
 import { copyNotice, type ClipboardService } from "../context/clipboard"
 
 type Toast = {
-  show: (input: { title?: string; message: string; variant: "info" | "success" | "warning" | "error" }) => void
+  show: (input?: { title?: string; message: string; variant: "info" | "success" | "warning" | "error" }) => void
   error: (err: unknown) => void
 }
 
@@ -55,7 +55,7 @@ export function copy(renderer: Renderer, toast: Toast, clipboard: ClipboardServi
 
   clipboard
     .write(clipboardText)
-    .then((result) => toast.show(copyNotice(result, { message: "Copied to clipboard", variant: "info" })))
+    .then((result) => toast.show(copyNotice(result)))
     .catch(toast.error)
 
   // Copy never clears selection, including empty releases: clearing also resets multi-click history.

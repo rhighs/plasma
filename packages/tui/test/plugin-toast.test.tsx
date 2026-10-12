@@ -3,7 +3,7 @@ import type { Route } from "@supercode/plugin/tui/context"
 import { createPluginContext, type Registry, type usePluginHost } from "../src/plugin/api"
 
 type Host = ReturnType<typeof usePluginHost>
-type Shown = Parameters<Host["toast"]["show"]>[0]
+type Shown = NonNullable<Parameters<Host["toast"]["show"]>[0]>
 
 const sessions: Record<string, { id: string; title?: string; parentID?: string }> = {
   parent: { id: "parent", title: "Parent session" },
@@ -56,7 +56,7 @@ test.each<Route>([{ type: "home" }, { type: "session", sessionID: "parent" }])(
     const harness = setup(route)
     harness.toast.show({ sessionID: "other", message: "done" })
     expect(harness.shown[0]).toMatchObject({ title: "Other session", action: { label: "Open" } })
-    harness.shown[0].action?.run()
+    harness.shown[0]?.action?.run()
     expect(harness.navigated).toEqual([{ type: "session", sessionID: "other" }])
   },
 )

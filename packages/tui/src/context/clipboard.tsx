@@ -18,8 +18,12 @@ export const unconfirmedCopy = {
   variant: "warning",
 } as const
 
-export function copyNotice(result: ClipboardWrite, copied: { message: string; variant: "info" | "success" }) {
-  return result === "copied" ? copied : unconfirmedCopy
+/**
+ * A confirmed copy stays silent: the clipboard is not worth a notice. An unconfirmed OSC 52 write
+ * still warns, because the terminal may have discarded it.
+ */
+export function copyNotice(result: ClipboardWrite) {
+  return result === "copied" ? undefined : unconfirmedCopy
 }
 
 const ClipboardContext = createContext<ClipboardService>()

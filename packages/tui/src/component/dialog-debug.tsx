@@ -42,7 +42,6 @@ export function DialogDebug() {
       .then((result) => {
         if (result !== "copied") return toast.show(unconfirmedCopy)
         setCopied(true)
-        toast.show({ message: "Debug info copied to clipboard", variant: "info" })
       })
       .catch(toast.error)
   }

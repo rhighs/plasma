@@ -115,7 +115,10 @@ function init() {
   }
 
   const toast = {
-    show(options: ToastInput) {
+    /** Passing no options shows nothing, so callers whose outcome is usually silent can pass
+     * the result of a lookup that may have nothing to say. */
+    show(options?: ToastInput) {
+      if (!options) return
       const toastOptions = { ...options, duration: options.duration ?? 5000 }
       if (store.currentToast && (paused || store.queue.length > 0)) {
         setStore("queue", (queue) => [...queue, toastOptions])

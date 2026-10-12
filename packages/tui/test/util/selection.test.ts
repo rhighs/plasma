@@ -118,9 +118,14 @@ test("copies a non-empty dragged selection without clearing its highlight", asyn
   expect(value.writes).toEqual(["selected"])
 })
 
-test("copy reports success only when the clipboard confirmed delivery", async () => {
+test("copy warns only when the clipboard could not confirm delivery", async () => {
   const shown: { title?: string; message: string; variant: string }[] = []
-  const toast = { show: (input: (typeof shown)[number]) => void shown.push(input), error: () => {} }
+  const toast = {
+    show: (input?: (typeof shown)[number]) => {
+      if (input) shown.push(input)
+    },
+    error: () => {},
+  }
   const clipboard = (result: ClipboardWrite): ClipboardService => ({
     read: async () => undefined,
     write: async () => result,
@@ -130,7 +135,8 @@ test("copy reports success only when the clipboard confirmed delivery", async ()
   expect(copy(renderer(), toast, clipboard("unconfirmed"))).toBeTrue()
   await Bun.sleep(0)
 
-  expect(shown).toEqual([{ message: "Copied to clipboard", variant: "info" }, unconfirmedCopy])
+  // A confirmed copy says nothing; the unconfirmed OSC 52 write is the one outcome worth a notice.
+  expect(shown).toEqual([unconfirmedCopy])
   expect(unconfirmedCopy.variant).toBe("warning")
   expect(unconfirmedCopy.message).toContain("set-clipboard on")
 })

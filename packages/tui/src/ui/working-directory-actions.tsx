@@ -29,7 +29,7 @@ export function useWorkingDirectoryActions(input: { directory: () => string | un
             onSelect: (dialog) => {
               void clipboard.write(directory).then((result) => {
                 dialog.clear()
-                toast.show(copyNotice(result, { message: "Path copied to clipboard", variant: "info" }))
+                toast.show(copyNotice(result))
               }, toast.error)
             },
           },

@@ -21,7 +21,7 @@ async function mount(root: string, ms: number | undefined, tmux = true) {
     onMount(() => {
       const show = toast.show
       toast.show = (opts) => {
-        shown.push({ duration: 0, ...opts })
+        if (opts) shown.push({ duration: 0, ...opts })
         show(opts)
       }
     })

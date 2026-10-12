@@ -591,7 +591,7 @@ function OAuthAuto(props: {
           const value = props.attempt.instructions.match(/[A-Z0-9]{4}-[A-Z0-9]{4,5}/)?.[0] ?? props.attempt.url
           clipboard
             .write(value)
-            .then((result) => toast.show(copyNotice(result, { message: "Copied to clipboard", variant: "info" })))
+            .then((result) => toast.show(copyNotice(result)))
             .catch(toast.error)
         },
       },

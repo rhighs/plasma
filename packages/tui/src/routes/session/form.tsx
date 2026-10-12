@@ -492,7 +492,7 @@ export function FormPrompt(props: { form: FormWithLocation }) {
       .write(current.url)
       .then((result) => {
         setStore("externalReady", { ...store.externalReady, [current.key]: true })
-        toast.show(copyNotice(result, { message: "Copied URL to clipboard", variant: "info" }))
+        toast.show(copyNotice(result))
       })
       .catch(toast.error)
   }
