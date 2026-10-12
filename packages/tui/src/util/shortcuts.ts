@@ -11,6 +11,8 @@ export type ShortcutLookup = {
   get(id: string): string | undefined
   has(id: string): boolean
   reachable(id: string): boolean
+  /** Keys whose binding starts with the leader token, in binding order. */
+  leader(id: string): readonly string[]
 }
 
 /**

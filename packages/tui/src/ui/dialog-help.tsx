@@ -8,9 +8,31 @@ import { DialogFrame, DialogHints, useDialog } from "./dialog"
 
 export type HelpSection = { title: string; rows: readonly (readonly [string, string])[] }
 
-export function helpSections(shortcuts: ShortcutLookup): HelpSection[] {
+/** The command metadata the keys section needs; the live keymap supplies it. */
+export type HelpCommand = {
+  readonly id: string
+  readonly title?: string
+  readonly group?: string
+}
+
+/** Every command the user can reach with the leader key, keyed, grouped and stably ordered. */
+export function helpKeys(shortcuts: ShortcutLookup, commands: readonly HelpCommand[]) {
+  return commands
+    .flatMap((command) => {
+      const key = shortcuts.leader(command.id)[0]
+      if (!key) return []
+      return [{ key, title: command.title ?? command.id, group: command.group ?? "" }]
+    })
+    .toSorted((a, b) => a.group.localeCompare(b.group) || a.key.localeCompare(b.key))
+}
+
+export function helpSections(shortcuts: ShortcutLookup, commands: readonly HelpCommand[] = []): HelpSection[] {
   const settings = shortcuts.get("supercode.settings")
   const deleteGoal = shortcuts.get("session.goal.delete")
+  const keys = helpKeys(shortcuts, commands)
+  // The section is named after the leader key the rows actually start with, so a remapped leader
+  // does not leave a `ctrl+x` heading over `space t` rows.
+  const keysTitle = keys[0]?.key.split(" ")[0] ?? "keys"
   const sections: HelpSection[] = [
     {
       title: "autonomy",
@@ -51,6 +73,10 @@ export function helpSections(shortcuts: ShortcutLookup): HelpSection[] {
       title: "shortcuts",
       rows: resolveShortcutSurfaces(SHORTCUT_SURFACES, shortcuts).map(({ key, label }) => [key, label] as const),
     },
+    {
+      title: keysTitle,
+      rows: keys.map(({ key, title }) => [key, title] as const),
+    },
   ]
   return sections.filter((section) => section.rows.length > 0)
 }
@@ -59,8 +85,16 @@ export function DialogHelp() {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
   const shortcuts = Keymap.useShortcuts()
+  const commands = Keymap.useCommands()
   const dimensions = useTerminalDimensions()
-  const sections = createMemo(() => helpSections(shortcuts))
+  const sections = createMemo(() =>
+    helpSections(
+      shortcuts,
+      commands().flatMap((command) =>
+        command.id ? [{ id: command.id, title: command.title, group: command.group }] : [],
+      ),
+    ),
+  )
   const pad = createMemo(() => Math.max(...sections().flatMap((s) => s.rows.map(([k, d]) => (d ? k.length : 0)))) + 3)
   const lines = createMemo(() => sections().reduce((n, s) => n + s.rows.length + 2, -1))
   // Keep the title, intro, separators, footer and bottom padding inside Dialog's 60% cap.

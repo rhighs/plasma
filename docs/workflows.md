@@ -9,14 +9,13 @@ Start a workflow from the command palette (`ctrl+p` → Workflow), or run one by
 - **Ctrl+C** interrupts the current running session. **Esc** remains back/close: inside a child session it returns to the parent without interrupting it. Press `p` on the workflow page to pause a run explicitly.
 - **Resume** replays finished steps from the journal and re-runs the interrupted step. **Retry** re-runs a failed run from its failed step; earlier steps are not repeated.
 - Runs are stored in SQLite. A server restart marks running runs paused; resume from the workflow page.
-- The sidebar shows the current run, its phase, and a task tree (active tasks plus the last five finished). Click a task to open its session.
 - The workflow page (`ctrl+x p`, or the run line above the prompt) shows the phases on the left and the selected phase's agents on the right, with model, tokens and elapsed time. `p` pauses, `r` retries, `x` stops, `s` saves a dynamic run's script, and `enter` opens the selected agent's session.
 
 ## Workflow panel
 
 The optional panel projects the session's live run into a compact tree beside the chat. Open it with the palette command **Workflow panel** (`ctrl+x shift+w`). Nothing changes until it is enabled: the default chat experience stays as-is, and the preference (on or off) is remembered locally across sessions and restarts.
 
-- Wide terminals show the panel in the right pane, user-resizable like the terminal and sidebar; the transcript keeps its minimum width. Narrow terminals render the panel full-width; `esc` returns to the chat.
+- Wide terminals show the panel in the right pane, user-resizable like the terminal; the transcript keeps its minimum width. Narrow terminals render the panel full-width; `esc` returns to the chat.
 - The tree lists the runtime's own steps: declared and reached phases, tasks, shell commands, verifications, approvals and criteria. Each row shows the authoritative state word (`running`, `waiting`, `blocked`, `done`, `failed`, `cancelled`, `interrupted`), the owner, the attempt when it is not the first, and elapsed time. `space` collapses a group, `enter` opens the session behind a task row.
 - Freshness is stated, not implied: the header shows when the runtime last wrote state (`updated 2s ago`), and while the client is reconnecting it says so. A missed connection is never shown as worker failure. Running rows whose state has not moved for a while get a labelled `no update` heuristic in the selected row's detail; it is not a verdict.
 - The panel is read-only. Pause, retry and cancel stay on the workflow page (`ctrl+x p`). The runtime models no future steps beyond declared phases, no per-attempt history beyond the current attempt counter, and no required/optional node flags, so the panel does not invent them.

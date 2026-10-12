@@ -303,6 +303,17 @@ function useShortcuts() {
           ]
         }),
       ),
+      // Keys that start with the leader token, so the help sheet lists every leader command even
+      // when the leader key itself is remapped away from ctrl+x.
+      leader: new Map(
+        commands.map((id) => [
+          id,
+          (bindings.get(id) ?? [])
+            .filter((binding) => binding.sequence[0]?.tokenName === "leader")
+            .map((binding) => formatKeySequence(binding.sequence, formatOptions(value.config)))
+            .filter((shortcut): shortcut is string => shortcut !== undefined),
+        ]),
+      ),
       // Surfaces gate state-dependent hints (interrupt, review) on the commands reachable in the
       // current mode, so the hint line never advertises a key another command owns right now.
       reachable: new Set(keymap.getCommands({ visibility: "reachable" }).map((command) => command.name)),
@@ -323,6 +334,9 @@ function useShortcuts() {
     },
     list(id: string) {
       return shortcuts().map.get(id)?.list ?? []
+    },
+    leader(id: string) {
+      return shortcuts().leader.get(id) ?? []
     },
   }
 }

@@ -241,7 +241,7 @@ supercode reads two kinds of config:
 | File | What it holds | Written by |
 |---|---|---|
 | `supercode.json` / `supercode.jsonc` | The runtime: models, providers, permissions, agents, MCP, hooks, workflows, goals. Read by the server. | You, the settings page (global file), `supercode mcp add` |
-| `~/.config/supercode/cli.json` | The TUI: theme, keybinds, sidebar, tabs, diffs, terminal behaviour. | You, the settings page |
+| `~/.config/supercode/cli.json` | The TUI: theme, keybinds, tabs, diffs, terminal behaviour. | You, the settings page |
 
 Both files are JSONC (comments and trailing commas allowed) and reload live when they change.
 
@@ -431,7 +431,6 @@ Agents can also be Markdown files in `agent(s)/*.md` inside any config directory
 | `animations` | see note | Interface animations. |
 | `scroll.speed`, `scroll.acceleration` | `3`, `false` | Transcript scrolling. |
 | `cursor.style`, `cursor.blinking` | `block`, `true` | `block`, `underline`, `line` or `default`. |
-| `session.sidebar` | `hide` | `auto` shows the sidebar when the window is wider than 120 columns. |
 | `session.verbosity` | `medium` | `low`, `medium` or `high`. `high` expands tool cells. |
 | `session.thinking` | `hide` | Show or hide reasoning blocks. |
 | `session.grouping` | `auto` | Group consecutive search and read calls into one cell. |
@@ -440,7 +439,7 @@ Agents can also be Markdown files in `agent(s)/*.md` inside any config directory
 | `session.scrollbar`, `session.image_preview` | `false` | Transcript scrollbar and inline images. |
 | `session.new_location` | `launch` | New sessions start in the launch directory, or `inherit` the current one. |
 | `tabs.mode` | `auto` | `auto`, `on` or `off`. `auto` turns tabs off when `HERDR_ENV=1`. |
-| `tabs.scope`, `tabs.layout`, `tabs.indicators` | `cwd`, `horizontal`, `status` | Which sessions get tabs, where the strip sits, and what each tab shows. |
+| `tabs.scope` | `cwd` | Which sessions share a tab strip: the current directory or every session. |
 | `diffs.view` | `auto` | `auto`, `split` or `unified`. |
 | `diffs.source` | `branch` | What `/diff` shows first: `branch`, `committed`, `working` or `turn`. |
 | `diffs.wrap`, `diffs.tree`, `diffs.single` | `word`, `true`, `false` | Line wrap, file tree, one file at a time. |
@@ -836,8 +835,6 @@ On narrow terminals the segments drop in this order: speed, cache rate, diff, co
 
 **Diff viewer.** `/diff` opens a full-page diff with a file tree. Sources: all changes on the branch (default), committed, uncommitted, and the last turn. `v` switches split and unified, `]` / `[` jump hunks, `n` / `p` jump files, `m` marks a file reviewed, `?` shows the rest.
 
-**Sidebar.** Hidden by default. `ctrl+x b` toggles it; `session.sidebar: "auto"` shows it on wide windows. It lists the current workflow run, its phase and a task tree.
-
 **Exit.** `ctrl+d`, `ctrl+x q` or `/exit`. supercode prints the session title and `continue supercode -s <id>` so you can come back.
 
 ### Terminal notes
@@ -863,7 +860,6 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 | `ctrl+x a` | Agent picker |
 | `ctrl+x shift+m` | MCP servers |
 | `ctrl+x e` | Open the prompt in your external editor (`$EDITOR`) |
-| `ctrl+x b` | Toggle the sidebar |
 | `ctrl+x t` | Toggle the terminal pane |
 | `ctrl+x ↓` / `ctrl+x ↑` | Select / close the terminal pane |
 | `ctrl+x ←` / `ctrl+x →` | Focus the session pane / right pane |
@@ -889,7 +885,7 @@ The leader key is `ctrl+x`: `ctrl+x b` means press `ctrl+x`, release, then `b`. 
 |---|---|
 | `enter` | Send the prompt (steers a running agent) |
 | `shift+enter`, `alt+enter`, `ctrl+j` | Newline |
-| `escape` | Back out: a dialog, page, the sidebar, shell mode or a child session |
+| `escape` | Back out: a dialog, page, shell mode or a child session |
 | `ctrl+p` | Command palette |
 | `f1` | Help |
 | `f2` / `shift+f2` | Next / previous recently used model |

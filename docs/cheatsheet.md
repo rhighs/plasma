@@ -12,7 +12,6 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
   {
     "keybinds": {
       "leader": "ctrl+a",
-      "session.sidebar.toggle": "<leader>s,ctrl+alt+b",
       "session.share": "none"
     }
   }
@@ -38,7 +37,6 @@ Every default keyboard shortcut and every slash command in the supercode TUI. Th
 | `ctrl+x a` | Agent picker | `agent.list` |
 | `ctrl+x shift+m` | MCP servers | `mcp.list` |
 | `ctrl+x e` | Open the prompt in your external editor (`$EDITOR`) | `prompt.editor` |
-| `ctrl+x b` | Toggle the sidebar | `session.sidebar.toggle` |
 | `ctrl+x t` | Toggle the terminal pane | `terminal.toggle` |
 | `ctrl+x ↓` | Select a terminal | `terminal.select` |
 | `ctrl+x ↑` | Close the terminal pane | `terminal.close` |
@@ -332,7 +330,7 @@ Type `/` at the start of the prompt. Commands marked "session" work only inside 
 
 ### Workflows
 
-Workflows start from the command palette (`ctrl+p` → Workflow) or by name when one already exists in the session; the slash commands are gone. While a run is active, the workflow page (`ctrl+x p`, or the run line above the prompt) shows phases on the left and agents on the right: `p` pause/resume, `r` retry, `x` stop, `s` save a dynamic run's script as a named workflow, `enter` open the selected agent's session. The Tasks entry in the command palette, or the sidebar tree, opens the session of any task, subagent or teammate.
+Workflows start from the command palette (`ctrl+p` → Workflow) or by name when one already exists in the session; the slash commands are gone. While a run is active, the workflow page (`ctrl+x p`, or the run line above the prompt) shows phases on the left and agents on the right: `p` pause/resume, `r` retry, `x` stop, `s` save a dynamic run's script as a named workflow, `enter` open the selected agent's session. The Tasks entry in the command palette opens the session of any task, subagent or teammate.
 
 ### `/ultracode`
 

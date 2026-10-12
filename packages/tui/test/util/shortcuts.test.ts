@@ -10,6 +10,7 @@ test("state-dependent surfaces hide while their command is unreachable", () => {
     get: (id) => (id === "agents.focus" ? "ctrl+x o" : id === "session.interrupt" ? "ctrl+c" : undefined),
     has: () => true,
     reachable: (id) => id === "agents.focus",
+    leader: (id) => (id === "agents.focus" ? ["ctrl+x o"] : []),
   }
   // The stable discovery hint stays; the interrupt hint disappears when another command owns ctrl+c.
   expect(resolveShortcutSurfaces(surfaces, shortcuts)).toEqual([
@@ -24,13 +25,13 @@ test("state-dependent surfaces hide while their command is unreachable", () => {
 test("falls back to the advertised slash command when nothing is bound", () => {
   const surfaces: ShortcutSurface[] = [{ id: "mcp.list", label: "mcp servers", fallback: "/mcps", always: true }]
   expect(
-    resolveShortcutSurfaces(surfaces, { get: () => undefined, has: () => true, reachable: () => true }),
+    resolveShortcutSurfaces(surfaces, { get: () => undefined, has: () => true, reachable: () => true, leader: () => [] }),
   ).toEqual([{ id: "mcp.list", key: "/mcps", label: "mcp servers" }])
 })
 
 test("drops surfaces for commands this build does not register", () => {
   const surfaces: ShortcutSurface[] = [{ id: "ghost.command", label: "ghost", always: true }]
-  expect(resolveShortcutSurfaces(surfaces, { get: () => "ctrl+g", has: () => false, reachable: () => true })).toEqual(
+  expect(resolveShortcutSurfaces(surfaces, { get: () => "ctrl+g", has: () => false, reachable: () => true, leader: () => [] })).toEqual(
     [],
   )
 })
