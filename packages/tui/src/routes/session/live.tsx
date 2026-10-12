@@ -49,7 +49,7 @@ export function SessionLiveLine(props: { sessionID: string }) {
         theme={theme}
         pulse={pulseAt(now(), animate())}
         activity={retryText() ?? cur().activity}
-        cost={data.session.cost(props.sessionID)}
+        cost={data.session.cost(props.sessionID) || undefined}
         elapsed={elapsed()}
         tokens={cur().tokens}
         interrupting={prompt.interrupting()}

@@ -25,7 +25,7 @@ test("running line shows status, activity, tokens, cost before elapsed, and inte
   }
 })
 
-test("fallback activity does not repeat Working and zero cost is visible", async () => {
+test("fallback activity does not repeat Working and an unspent session shows no money", async () => {
   const app = await testRender(() => <LiveLine theme={theme} pulse="◆" activity="working" cost={0} elapsed={0} />, {
     width: 80,
     height: 1,
@@ -33,7 +33,8 @@ test("fallback activity does not repeat Working and zero cost is visible", async
   try {
     await app.renderOnce()
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("◆ Working · $0.00 · 0s · ctrl+c interrupt")
+    expect(app.captureCharFrame()).toContain("◆ Working · 0s · ctrl+c interrupt")
+    expect(app.captureCharFrame()).not.toContain("$")
     expect(app.captureCharFrame().match(/working/gi)).toHaveLength(1)
   } finally {
     app.renderer.destroy()
@@ -48,7 +49,7 @@ test("narrow line sacrifices activity and tokens before cost, elapsed, and inter
         pulse="◆"
         activity="editing a very long deeply nested path/src/auth.ts"
         tokens={3_000}
-        cost={0}
+        cost={1.234}
         elapsed={62_000}
       />
     ),
@@ -60,7 +61,7 @@ test("narrow line sacrifices activity and tokens before cost, elapsed, and inter
     await app.renderOnce()
     const frame = app.captureCharFrame()
     expect(frame).toContain("◆ Working")
-    expect(frame).toContain("$0.00 · 1m02 · ctrl+c interrupt")
+    expect(frame).toContain("$1.23 · 1m02 · ctrl+c interrupt")
     expect(frame).not.toContain("↓3k")
     expect(frame).not.toContain("deeply nested")
   } finally {
@@ -110,18 +111,18 @@ test("initial guttered mount uses the live line width before showing metadata", 
 
 test("live status drops metadata when the available width narrows", async () => {
   const app = await testRender(
-    () => <LiveLine theme={theme} pulse="◆" activity="working" cost={0} elapsed={62_000} />,
+    () => <LiveLine theme={theme} pulse="◆" activity="working" cost={1.234} elapsed={62_000} />,
     { width: 80, height: 1 },
   )
   try {
     await app.renderOnce()
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("$0.00 · 1m02 · ctrl+c interrupt")
+    expect(app.captureCharFrame()).toContain("$1.23 · 1m02 · ctrl+c interrupt")
 
     app.resize(30, 1)
-    const frame = await app.waitForFrame((frame) => frame.includes("ctrl+c interrupt") && !frame.includes("$0.00"))
+    const frame = await app.waitForFrame((frame) => frame.includes("ctrl+c interrupt") && !frame.includes("$1.23"))
     expect(frame).toContain("ctrl+c interrupt")
-    expect(frame).not.toContain("$0.00")
+    expect(frame).not.toContain("$1.23")
   } finally {
     app.renderer.destroy()
   }
@@ -136,7 +137,7 @@ test("retry backoff renders in the activity slot with the attempt", async () => 
         theme={theme}
         pulse="◆"
         activity={retryActivity({ attempt: 2, at: 10_000 }, 5_000)}
-        cost={0}
+        cost={1.234}
         elapsed={62_000}
       />
     ),
@@ -146,7 +147,7 @@ test("retry backoff renders in the activity slot with the attempt", async () => 
     await app.renderOnce()
     await app.renderOnce()
     expect(app.captureCharFrame()).toContain(
-      "◆ Working · Retrying in 5s · attempt 2 · $0.00 · 1m02 · ctrl+c interrupt",
+      "◆ Working · Retrying in 5s · attempt 2 · $1.23 · 1m02 · ctrl+c interrupt",
     )
   } finally {
     app.renderer.destroy()

@@ -7,8 +7,13 @@ import { clock, count, SEP } from "./format"
 import { accent } from "./pipeline-view"
 import { stringWidth } from "../../util/string-width"
 
+/**
+ * Cost is omitted when it is unknown or unspent: a provider that declares no prices resolves to
+ * zero for every step, and printing `$0.00` there claims a price nobody reported. Elapsed time is
+ * omitted when the clock is not running.
+ */
 export function liveMeta(cost?: number, elapsed?: number): string {
-  return [cost === undefined ? "" : `$${cost.toFixed(2)}`, elapsed === undefined ? "" : clock(elapsed)]
+  return [cost ? `$${cost.toFixed(2)}` : "", elapsed === undefined ? "" : clock(elapsed)]
     .filter(Boolean)
     .join(SEP)
 }
@@ -77,7 +82,6 @@ export function LiveLine(props: {
       height={1}
       flexShrink={0}
       flexDirection="row"
-      paddingLeft={1}
       onSizeChange={function (this: BoxRenderable) {
         setWidth(this.width)
       }}
