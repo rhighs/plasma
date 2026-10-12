@@ -351,12 +351,17 @@ function useLeaderActive() {
   return () => pending()[0]?.tokenName === "leader"
 }
 
-function useCommands(): Accessor<readonly KeymapCommand[]> {
+/**
+ * The command list for palette-style surfaces. Reachability is the default because a palette must
+ * not offer a command the current mode refuses; help passes "registered" so it can list every key
+ * a build defines, including the ones the open modal makes temporarily unreachable.
+ */
+function useCommands(visibility: "reachable" | "registered" = "reachable"): Accessor<readonly KeymapCommand[]> {
   const value = useValue()
   return useKeymapSelector((keymap) =>
     keymap
       .getCommandEntries({
-        visibility: "reachable",
+        visibility,
       })
       .map((entry) => {
         const command = entry.command.supercode ?? {

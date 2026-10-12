@@ -95,6 +95,26 @@ wait_for "Mock" 90
 ok $((SECONDS - t0))
 
 t=$SECONDS
+step "the prompt block ends at its status line"
+# The keybind hint row and the MCP/plugin failure row are gone; nothing renders under the status line.
+screen | grep -q "ctrl+p commands" && { echo "FAIL: hint row still shown" >&2; screen >&2; exit 1; }
+screen | grep -q "mcp servers" && { echo "FAIL: hint row still shown" >&2; screen >&2; exit 1; }
+ok $((SECONDS - t))
+
+t=$SECONDS
+step "F1 help lists every leader command"
+tmux send-keys -t "$session" F1
+wait_for "autonomy" 10
+# The sheet opens on the orientation rows; the keys section is below. Walk down to it and count.
+for _ in $(seq 1 40); do tmux send-keys -t "$session" Down; sleep 0.05; done
+leader_rows=$(screen | grep -c "ctrl+x")
+[ "$leader_rows" -ge 5 ] || { echo "FAIL: F1 help listed too few leader commands ($leader_rows)" >&2; screen >&2; exit 1; }
+# Every leader command is listed; test/component/help-dialog.test.tsx checks that exhaustively.
+tmux send-keys -t "$session" Escape
+wait_gone "autonomy" 10
+ok $((SECONDS - t))
+
+t=$SECONDS
 step "discovered model is listed"
 type_prompt "/models"
 wait_for "mock-discovered" 30
@@ -106,7 +126,7 @@ t=$SECONDS
 step "/settings opens the settings page"
 type_prompt "/settings"
 wait_for "type to search" 20
-wait_for "Sidebar" 10
+wait_for "Scrollbar" 10
 tmux send-keys -t "$session" Right
 wait_for "Theme" 10
 tmux send-keys -t "$session" Escape

@@ -85,7 +85,7 @@ export function DialogHelp() {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
   const shortcuts = Keymap.useShortcuts()
-  const commands = Keymap.useCommands()
+  const commands = Keymap.useCommands("registered")
   const dimensions = useTerminalDimensions()
   const sections = createMemo(() =>
     helpSections(
