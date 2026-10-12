@@ -676,11 +676,15 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
               ref={(r) => {
                 input = r
                 input.traits = { status: "FILTER" }
-                setTimeout(() => {
-                  if (!input) return
-                  if (r.isDestroyed) return
+                // Focus before the dialog's first frame is presented so a query typed as it
+                // opens is not lost; the timer stays as the fallback for nodes the renderer
+                // attaches a moment later.
+                const focus = () => {
+                  if (!input || r.isDestroyed) return
                   r.focus()
-                }, 1)
+                }
+                queueMicrotask(focus)
+                setTimeout(focus, 1)
               }}
               placeholder={props.placeholder ?? "filter"}
               placeholderColor={theme.text.muted}

@@ -110,6 +110,8 @@ test("the worktree picker scrolls to its last option without clipping its footer
   const fixture = await renderMove({ directory: clone, home: true, many: true, height: 24 })
   try {
     await fixture.move.open()
+    // Wait for the loaded list: arrows land on an empty, locked picker while it loads.
+    await fixture.app.waitForFrame((frame) => frame.includes("branch-0"))
     await fixture.app.waitFor(() => fixture.app.renderer.currentFocusedEditor instanceof InputRenderable)
     for (let index = 0; index < 32; index++) fixture.app.mockInput.pressArrow("down")
     const frame = await fixture.app.waitForFrame((text) => text.includes("branch-29"))
