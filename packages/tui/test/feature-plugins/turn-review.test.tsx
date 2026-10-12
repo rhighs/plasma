@@ -90,9 +90,9 @@ const session = {
 
 /**
  * The Review command lives in a builtin plugin, so its keymap layer exists only
- * after plugin activation. The orchestration hint appears in the same window.
+ * after plugin activation; the prompt block renders in that same window.
  */
-const pluginsReady = (frame: string) => frame.includes("ctrl+x o agents")
+const pluginsReady = (frame: string) => /^\s*◆ /m.test(frame)
 
 async function renderReview(input: { diff: () => Response | Promise<Response>; vcs: () => Response | Promise<Response> }) {
   const state = await tmpdir()

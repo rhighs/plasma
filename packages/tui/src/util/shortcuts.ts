@@ -14,11 +14,9 @@ export type ShortcutLookup = {
 }
 
 /**
- * The shortcuts both the help sheet and the prompt hint line advertise. Rows render only when
- * the command is registered and either bound or has a fallback, so neither surface can drift
- * from the live keymap. The hint line keeps its long-standing leading run and reveals the
- * newer review, thinking and interrupt hints only when the width allows; those newer hints are
- * state-dependent, so they appear only while the command is reachable in the current mode.
+ * The shortcuts the help sheet advertises. Rows render only when the command is registered and
+ * either bound or has a fallback, so the sheet cannot drift from the live keymap. State-dependent
+ * hints appear only while the command is reachable in the current mode.
  */
 export const SHORTCUT_SURFACES: readonly ShortcutSurface[] = [
   { id: "command.palette.show", label: "commands", always: true },

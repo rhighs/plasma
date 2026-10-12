@@ -83,14 +83,11 @@ function lastLines(frame: string, n: number) {
 }
 
 for (const width of [80, 120]) {
-  test(`prompt is a bare line between rules with status and commands lines at ${width} columns`, async () => {
+  test(`prompt is a bare line between rules with one status line at ${width} columns`, async () => {
     await using state = await tmpdir()
     await using setup = await setupApp(width, state.path)
     await setup.ready
-    const frame = await setup.waitForFrame(
-      (f) => f.includes("opus-4 · Demo │ ctx") && f.includes("ctrl+p commands"),
-      { maxPasses: 400 },
-    )
+    const frame = await setup.waitForFrame((f) => f.includes("opus-4 · Demo │ ctx"), { maxPasses: 400 })
     if (process.env.PROMPT_FRAMES) console.log(`--- ${width} idle ---\n${lastLines(frame, 6)}`)
     expect(frame).not.toContain("Build")
     const line = frame.split("\n").find((item) => item.includes("opus-4 · Demo │ ctx"))!
@@ -102,14 +99,10 @@ for (const width of [80, 120]) {
     // No deterministic placeholder: the prompt stays blank until a suggestion arrives.
     expect(lines[idx - 2]).toMatch(/^\s*◆\s*$/)
     expect(lines[idx - 3]).toMatch(/^\s*─{20,}\s*$/)
-    // The commands line sits under the status bar and drops hints that do not fit.
-    const hints = lines[idx + 1]!
-    expect(hints).toContain("ctrl+p commands")
-    expect(hints).toContain("ctrl+x o agents")
-    expect(hints).toContain("ctrl+x shift+m mcp servers")
-    expect(hints.includes("ctrl+x m models")).toBe(width >= 120)
-    expect(hints.includes("f1 help")).toBe(width >= 120)
-    expect(hints.trimEnd().length).toBeLessThanOrEqual(width)
+    // Nothing renders under the status line: no command hints, no failure rows.
+    expect(lines[idx + 1]?.trim() ?? "").toBe("")
+    expect(frame).not.toContain("ctrl+p commands")
+    expect(frame).not.toContain("mcp servers")
     expect(frame).not.toContain("┃")
     expect(frame).not.toContain("▀")
     expect(line.length).toBeLessThanOrEqual(width)

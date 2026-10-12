@@ -133,8 +133,8 @@ test("explicit focus navigates the running child without consuming prompt letter
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Child session · esc parent"))
   setup.mockInput.pressEscape()
-  // The keybind footer returns with the parent prompt.
-  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  // The parent prompt returns: the child footer hint goes and the caret is back.
+  await setup.waitForFrame((frame) => !frame.includes("Child session · esc parent") && /^\s*◆ /m.test(frame))
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitForFrame((frame) => !frame.includes("draft"))
   expect(view.interrupts).toEqual([])

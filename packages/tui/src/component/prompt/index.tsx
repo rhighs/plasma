@@ -70,7 +70,6 @@ import { directoryRecentValue } from "../../prompt/directory-completion"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { slashNames, slashToken } from "./slash"
 import { promptStatus, type PromptStatusTone } from "./status"
-import { PromptHints } from "./hints"
 import { turnTokensPerSecond } from "../../routes/session/rows"
 import { contextUsage } from "../../util/session"
 import { useTuiStartup } from "../../context/runtime"
@@ -2146,9 +2145,6 @@ export function Prompt(props: PromptProps) {
             </Slot>
           </Slot>
         </box>
-        <Show when={props.sessionID && store.mode === "normal"}>
-          <PromptHints />
-        </Show>
       </box>
       <Autocomplete
         sessionID={props.sessionID}

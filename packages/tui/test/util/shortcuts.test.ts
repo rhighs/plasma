@@ -1,22 +1,5 @@
 import { expect, test } from "bun:test"
-import { promptHints, promptHintsText } from "../../src/component/prompt/hints"
 import { resolveShortcutSurfaces, type ShortcutLookup, type ShortcutSurface } from "../../src/util/shortcuts"
-
-const hints = [
-  { id: "command.palette.show", key: "ctrl+p", label: "commands" },
-  { id: "agents.focus", key: "ctrl+x o", label: "agents" },
-  { id: "mcp.list", key: "/mcps", label: "mcp servers" },
-]
-
-test("keeps the hints that fit and drops the tail", () => {
-  const all = promptHintsText(hints)
-  expect(promptHints(hints, all.length)).toEqual(hints)
-  expect(promptHints(hints, promptHintsText(hints.slice(0, 2)).length).map((hint) => hint.id)).toEqual([
-    "command.palette.show",
-    "agents.focus",
-  ])
-  expect(promptHints(hints, 0)).toEqual([])
-})
 
 test("state-dependent surfaces hide while their command is unreachable", () => {
   const surfaces: ShortcutSurface[] = [
@@ -36,4 +19,18 @@ test("state-dependent surfaces hide while their command is unreachable", () => {
     { id: "agents.focus", key: "ctrl+x o", label: "agents" },
     { id: "session.interrupt", key: "ctrl+c", label: "interrupt" },
   ])
+})
+
+test("falls back to the advertised slash command when nothing is bound", () => {
+  const surfaces: ShortcutSurface[] = [{ id: "mcp.list", label: "mcp servers", fallback: "/mcps", always: true }]
+  expect(
+    resolveShortcutSurfaces(surfaces, { get: () => undefined, has: () => true, reachable: () => true }),
+  ).toEqual([{ id: "mcp.list", key: "/mcps", label: "mcp servers" }])
+})
+
+test("drops surfaces for commands this build does not register", () => {
+  const surfaces: ShortcutSurface[] = [{ id: "ghost.command", label: "ghost", always: true }]
+  expect(resolveShortcutSurfaces(surfaces, { get: () => "ctrl+g", has: () => false, reachable: () => true })).toEqual(
+    [],
+  )
 })
