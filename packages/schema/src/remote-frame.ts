@@ -1,0 +1,151 @@
+export * as RemoteFrame from "./remote-frame.js"
+
+import { Schema } from "effect"
+import { NonNegativeInt } from "./schema.js"
+
+/**
+ * The envelope the machine link speaks, in both directions.
+ *
+ * One vocabulary for two hops: the machine talks to the control plane with it
+ * today, and clients will talk to the control plane with the same frames when
+ * the relay lands. Keeping it one shape means the control plane routes rather
+ * than translates.
+ *
+ * The socket is authenticated before the first frame (the upgrade carries a
+ * signature over a server-issued nonce), so `hello` is a greeting, not a
+ * credential exchange.
+ */
+export const Version = 1
+
+export const ProtocolVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+export type ProtocolVersion = typeof ProtocolVersion.Type
+
+const tagged = <const T extends string, F extends Schema.Struct.Fields>(t: T, fields: F) =>
+  Schema.Struct({ t: Schema.Literal(t), ...fields }).annotate({ identifier: `RemoteFrame.${t}` })
+
+/** The path a machine upgrades to. Query parameters carry the nonce and signature. */
+export const machineSocketPath = "/api/remote/machine/connect"
+export const nonceQuery = "nonce_id"
+export const signatureQuery = "signature"
+
+/** Close codes the machine can act on rather than guessing from a bare close. */
+export const closeCodes = {
+  /** The signature or nonce was rejected before the socket was admitted. */
+  unauthorized: 4401,
+  /** The machine was unpaired while connected. Do not reconnect. */
+  revoked: 4403,
+  /** Heartbeat went unanswered. Reconnect with a fresh nonce. */
+  heartbeatTimeout: 4408,
+  /** The server is shutting down. Reconnect with backoff. */
+  goingAway: 1001,
+} as const
+
+export const Hello = tagged("hello", {
+  v: ProtocolVersion,
+  machine_id: Schema.String,
+}).annotate({ identifier: "RemoteFrame.Machine.Hello" })
+export interface Hello extends Schema.Schema.Type<typeof Hello> {}
+
+export const Welcome = tagged("welcome", {
+  v: ProtocolVersion,
+  heartbeat_ms: NonNegativeInt,
+  server_time: Schema.Number,
+  generation: NonNegativeInt,
+}).annotate({ identifier: "RemoteFrame.Machine.Welcome" })
+export interface Welcome extends Schema.Schema.Type<typeof Welcome> {}
+
+export const Ping = tagged("ping", {}).annotate({ identifier: "RemoteFrame.Machine.Ping" })
+export const Pong = tagged("pong", {}).annotate({ identifier: "RemoteFrame.Machine.Pong" })
+
+export const Revoked = tagged("revoked", {
+  reason: Schema.String,
+}).annotate({ identifier: "RemoteFrame.Machine.Revoked" })
+export interface Revoked extends Schema.Schema.Type<typeof Revoked> {}
+
+/**
+ * A workspace the machine can run a session in: a project root, one of its git
+ * worktrees, or a plain directory a session has used. It is not the
+ * repository's `Workspace` type, which is an unused provider-backed sandbox.
+ */
+export const Workspace = Schema.Struct({
+  workspace_id: Schema.String,
+  project_id: Schema.String,
+  kind: Schema.Literals(["project", "worktree", "directory"]),
+  name: Schema.String,
+  directory: Schema.String,
+  vcs: Schema.optional(Schema.String),
+}).annotate({ identifier: "RemoteFrame.Workspace" })
+export interface Workspace extends Schema.Schema.Type<typeof Workspace> {}
+
+export const Session = Schema.Struct({
+  session_id: Schema.String,
+  workspace_id: Schema.optional(Schema.String),
+  parent_id: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  outcome: Schema.optional(Schema.Literals(["succeeded", "failed", "interrupted"])),
+  status: Schema.Literals(["running", "idle"]),
+  last_activity_at: Schema.Number,
+}).annotate({ identifier: "RemoteFrame.Session" })
+export interface Session extends Schema.Schema.Type<typeof Session> {}
+
+/**
+ * Replace-all snapshots, not deltas. A machine that reconnects after a week
+ * must not have to replay a week of index changes, and a snapshot is small
+ * enough that resending is cheaper than reconciling.
+ */
+export const Snapshot = Schema.Union([
+  tagged("snapshot", {
+    kind: Schema.Literal("workspaces"),
+    revision: NonNegativeInt,
+    data: Schema.Array(Workspace),
+  }),
+  tagged("snapshot", {
+    kind: Schema.Literal("sessions"),
+    revision: NonNegativeInt,
+    data: Schema.Array(Session),
+  }),
+]).annotate({ identifier: "RemoteFrame.Machine.Snapshot" })
+export type Snapshot = typeof Snapshot.Type
+
+/** Requests the control plane relays to the machine, and their replies. */
+export const Request = tagged("req", {
+  id: Schema.String,
+  method: Schema.String,
+  params: Schema.Record(Schema.String, Schema.Unknown),
+  idem: Schema.optional(Schema.String),
+})
+
+export const Response = Schema.Union([
+  tagged("res", { id: Schema.String, ok: Schema.Literal(true), data: Schema.Unknown }),
+  tagged("res", {
+    id: Schema.String,
+    ok: Schema.Literal(false),
+    error: Schema.Struct({ code: Schema.String, message: Schema.optional(Schema.String) }),
+  }),
+]).annotate({ identifier: "RemoteFrame.Machine.Response" })
+export type Response = typeof Response.Type
+
+export const Event = tagged("evt", {
+  session_id: Schema.String,
+  event_seq: Schema.optional(NonNegativeInt),
+  ephemeral: Schema.optional(Schema.Boolean),
+  event: Schema.Unknown,
+})
+
+/** Sent to a client whose cursor the machine can no longer serve. */
+export const ResyncRequired = tagged("resync_required", {
+  session_id: Schema.optional(Schema.String),
+  reason: Schema.Literals(["anchor_unavailable", "queue_overflow", "machine_restarted"]),
+})
+
+/** Frames a machine sends. */
+export const FromMachine = Schema.Union([Hello, Pong, Snapshot, Response, Event]).annotate({
+  identifier: "RemoteFrame.FromMachine",
+})
+export type FromMachine = typeof FromMachine.Type
+
+/** Frames the control plane sends to a machine. */
+export const ToMachine = Schema.Union([Welcome, Ping, Revoked, Request, ResyncRequired]).annotate({
+  identifier: "RemoteFrame.ToMachine",
+})
+export type ToMachine = typeof ToMachine.Type

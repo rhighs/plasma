@@ -9,6 +9,8 @@ import { ControlConfig } from "./config.js"
 import { Database } from "./db.js"
 import { Machines } from "./machines.js"
 import { Pairing } from "./pairing.js"
+import { Registry } from "./registry.js"
+import { MachineSocket } from "./socket.js"
 import { RateLimit } from "./ratelimit.js"
 import { Status } from "./status.js"
 
@@ -193,6 +195,8 @@ const PairingApprovalHandler = HttpApiBuilder.group(RemoteApi, "remote.pairing.a
 const MachineHandler = HttpApiBuilder.group(RemoteApi, "remote.machine", (handlers) =>
   Effect.gen(function* () {
     const machines = yield* Machines.Service
+    const sockets = yield* MachineSocket.Service
+    const registry = yield* Registry.Service
     return handlers
       .handle(
         "machine.list",
@@ -220,6 +224,11 @@ const MachineHandler = HttpApiBuilder.group(RemoteApi, "remote.machine", (handle
         Effect.fn(function* (ctx) {
           const principal = yield* authorize
           yield* machines.revoke(principal.accountID, ctx.params.id)
+          // Revoking the credential is only half of unpairing: the live socket
+          // has to go, and the index it published has to stop being served as
+          // if it were current.
+          yield* sockets.disconnect(ctx.params.id, "machine unpaired")
+          yield* registry.forget(ctx.params.id)
         }),
       )
   }),

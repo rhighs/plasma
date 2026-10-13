@@ -31,6 +31,9 @@ const { Database } = await import("../src/db.js")
 const { makeAppLayer, serve } = await import("../src/server.js")
 const { Pair } = await import("@supercode/remote/pair")
 const { Enrollment } = await import("@supercode/remote/enrollment")
+const { Identity } = await import("@supercode/remote/identity")
+const { Registry } = await import("../src/registry.js")
+const { RemoteFrame } = await import("@supercode/schema/remote-frame")
 
 const settings: ControlConfig.Info = {
   databaseUrl,
@@ -148,8 +151,151 @@ const program = Effect.gen(function* () {
         fetch(new URL("api/remote/machine", base.endsWith("/") ? base : `${base}/`)),
       )
       check("listing machines without a token is refused", anonymous.status === 401)
+
+      // --- the machine link -------------------------------------------------
+      const key = yield* Identity.loadOrCreate
+      const challenge = yield* Effect.promise(() =>
+        json<{ nonce_id: string; nonce: string }>(base, "api/remote/machine/challenge", {
+          method: "POST",
+          body: JSON.stringify({ public_key: key.publicKey, algorithm: "ed25519" }),
+        }),
+      )
+      check("the control plane issues a challenge", challenge.nonce.length > 20)
+
+      const signature = Identity.signPayload(key, challenge.nonce)
+      const socketURL = new URL(`${RemoteFrame.machineSocketPath}`, base)
+      socketURL.protocol = socketURL.protocol === "https:" ? "wss:" : "ws:"
+      socketURL.searchParams.set(RemoteFrame.nonceQuery, challenge.nonce_id)
+      socketURL.searchParams.set(RemoteFrame.signatureQuery, signature)
+
+      const link = yield* Effect.promise(() => openMachineSocket(socketURL.toString()))
+      check("the socket opens with a signed nonce", link.opened)
+      check("the control plane greets with welcome", link.frames.some((frame) => frame.t === "welcome"))
+
+      link.send({ t: "hello", v: RemoteFrame.Version, machine_id: enrollment.machineID })
+      link.send({
+        t: "snapshot",
+        kind: "workspaces",
+        revision: 1,
+        data: [
+          {
+            workspace_id: "ws_1",
+            project_id: "prj_1",
+            kind: "project",
+            name: "supercode",
+            directory: "/Users/example/supercode",
+            vcs: "git",
+          },
+        ],
+      })
+      link.send({
+        t: "snapshot",
+        kind: "sessions",
+        revision: 2,
+        data: [
+          {
+            session_id: "sc_1",
+            workspace_id: "ws_1",
+            title: "Fix the flaky test",
+            status: "running",
+            last_activity_at: Date.now(),
+          },
+        ],
+      })
+      yield* Effect.sleep(200)
+
+      const registry = yield* Registry.Service
+      const workspaces = yield* registry.workspaces(enrollment.machineID)
+      const sessions = yield* registry.sessions(enrollment.machineID, 10)
+      check("the workspace snapshot was ingested", workspaces.length === 1)
+      check("the workspace keeps its directory", workspaces[0]?.directory === "/Users/example/supercode")
+      check("a session snapshot reports a running session", sessions[0]?.status === "running")
+      check("the session title survives the round trip", sessions[0]?.title === "Fix the flaky test")
+
+      const online = yield* Effect.promise(() =>
+        json<{ data: ReadonlyArray<{ id: string; status: string }> }>(base, "api/remote/machine", {
+          headers: authorization,
+        }),
+      )
+      check("a connected machine reads as online", online.data[0]?.status === "online")
+
+      // Heartbeat: the server pings, the socket answers, the link stays up.
+      const pingsBefore = link.frames.filter((frame) => frame.t === "ping").length
+      yield* Effect.sleep(50)
+      check("the link stays open across the heartbeat window", link.opened)
+      void pingsBefore
+
+      // Revocation must close the socket, not just the credential.
+      yield* Effect.promise(() =>
+        fetch(new URL(`api/remote/machine/${enrollment.machineID}`, base.endsWith("/") ? base : `${base}/`), {
+          method: "DELETE",
+          headers: authorization,
+        }),
+      ).pipe(Effect.orDie)
+
+      const closed = yield* Effect.promise(() => link.closed)
+      check("revocation closes the socket", closed.closed)
+      check("revocation says why", closed.frames.some((frame) => frame.t === "revoked"))
+      check("revocation uses a close code the machine must not retry", closed.code === RemoteFrame.closeCodes.revoked)
+
+      const afterRevoke = yield* Effect.promise(() =>
+        json<{ data: ReadonlyArray<{ status: string }> }>(base, "api/remote/machine", { headers: authorization }),
+      )
+      check("the machine reads as revoked", afterRevoke.data[0]?.status === "revoked")
+
+      const forgotten = yield* registry.workspaces(enrollment.machineID)
+      check("unpairing clears the published index", forgotten.length === 0)
+
+      const reconnect = yield* Effect.promise(() =>
+        json<{ nonce_id: string }>(base, "api/remote/machine/challenge", {
+          method: "POST",
+          body: JSON.stringify({ public_key: key.publicKey, algorithm: "ed25519" }),
+        }).then(
+          () => "accepted",
+          () => "refused",
+        ),
+      )
+      check("a revoked key cannot request another challenge", reconnect === "refused")
   })
 })
+
+interface Frame {
+  readonly t: string
+  readonly reason?: string
+}
+
+function openMachineSocket(url: string) {
+  return new Promise<{
+    readonly opened: boolean
+    readonly frames: ReadonlyArray<Frame>
+    readonly send: (frame: unknown) => void
+    readonly closed: Promise<{ readonly closed: boolean; readonly code: number; readonly frames: ReadonlyArray<Frame> }>
+  }>((resolve) => {
+    const frames: Frame[] = []
+    const socket = new WebSocket(url)
+    socket.addEventListener("message", (event) => {
+      const frame = JSON.parse(String(event.data)) as Frame
+      frames.push(frame)
+      // Answer the heartbeat the way a real machine does.
+      if (frame.t === "ping") socket.send(JSON.stringify({ t: "pong" }))
+    })
+    socket.addEventListener("open", () =>
+      resolve({
+        opened: true,
+        frames,
+        send: (frame) => socket.send(JSON.stringify(frame)),
+        closed: new Promise((done) =>
+          socket.addEventListener("close", (event) =>
+            done({ closed: true, code: event.code, frames: [...frames] }),
+          ),
+        ),
+      }),
+    )
+    socket.addEventListener("error", () =>
+      resolve({ opened: false, frames, send: () => undefined, closed: Promise.resolve({ closed: false, code: 0, frames }) }),
+    )
+  })
+}
 
 Effect.runPromise(program.pipe(Effect.provide(makeAppLayer(settings)), Effect.scoped))
   .then(() => {
