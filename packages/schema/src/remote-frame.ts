@@ -131,7 +131,8 @@ export const Event = tagged("evt", {
   event_seq: Schema.optional(NonNegativeInt),
   ephemeral: Schema.optional(Schema.Boolean),
   event: Schema.Unknown,
-})
+}).annotate({ identifier: "RemoteFrame.Machine.Event" })
+export interface Event extends Schema.Schema.Type<typeof Event> {}
 
 /** Sent to a client whose cursor the machine can no longer serve. */
 export const ResyncRequired = tagged("resync_required", {
@@ -139,6 +140,31 @@ export const ResyncRequired = tagged("resync_required", {
   reason: Schema.Literals(["anchor_unavailable", "queue_overflow", "machine_restarted"]),
 }).annotate({ identifier: "RemoteFrame.Machine.ResyncRequired" })
 export interface ResyncRequired extends Schema.Schema.Type<typeof ResyncRequired> {}
+
+/**
+ * A client subscribing to a machine's stream. A session-scoped subscription is
+ * what a live transcript uses; a machine-scoped one is the session list.
+ */
+export const Subscribe = tagged("sub", {
+  machine_id: Schema.String,
+  session_id: Schema.optional(Schema.String),
+  /** The last message the client holds, so the machine can refetch forward. */
+  anchor: Schema.optional(Schema.String),
+}).annotate({ identifier: "RemoteFrame.Client.Subscribe" })
+export interface Subscribe extends Schema.Schema.Type<typeof Subscribe> {}
+
+export const Unsubscribe = tagged("unsub", {
+  machine_id: Schema.String,
+  session_id: Schema.optional(Schema.String),
+}).annotate({ identifier: "RemoteFrame.Client.Unsubscribe" })
+export interface Unsubscribe extends Schema.Schema.Type<typeof Unsubscribe> {}
+
+/** Machine connectivity, so a client can render "offline" without a request. */
+export const Presence = tagged("presence", {
+  machine_id: Schema.String,
+  status: Schema.Literals(["online", "offline", "revoked"]),
+}).annotate({ identifier: "RemoteFrame.Client.Presence" })
+export interface Presence extends Schema.Schema.Type<typeof Presence> {}
 
 /** Frames a machine sends. */
 export const FromMachine = Schema.Union([Hello, Pong, Snapshot, Response, Event]).annotate({
@@ -151,3 +177,19 @@ export const ToMachine = Schema.Union([Welcome, Ping, Revoked, Request, ResyncRe
   identifier: "RemoteFrame.ToMachine",
 })
 export type ToMachine = typeof ToMachine.Type
+
+/** Frames a client sends. */
+export const FromClient = Schema.Union([Subscribe, Unsubscribe, Request, Pong]).annotate({
+  identifier: "RemoteFrame.FromClient",
+})
+export type FromClient = typeof FromClient.Type
+
+/** Frames the control plane sends to a client. */
+export const ToClient = Schema.Union([Welcome, Ping, Response, Event, Presence, ResyncRequired]).annotate({
+  identifier: "RemoteFrame.ToClient",
+})
+export type ToClient = typeof ToClient.Type
+
+/** The path a client upgrades to. The ticket travels in the query, not a header. */
+export const clientSocketPath = "/api/remote/client/connect"
+export const ticketQuery = "ticket"

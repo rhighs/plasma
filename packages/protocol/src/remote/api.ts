@@ -14,6 +14,7 @@
  */
 import { HttpApi, OpenApi } from "effect/unstable/httpapi"
 import { AccountPublicGroup, AccountSessionGroup } from "./groups/account.js"
+import { ClientGroup } from "./groups/client.js"
 import { HealthGroup } from "./groups/health.js"
 import { MachineGroup, MachinePublicGroup } from "./groups/machine.js"
 import { PairingApprovalGroup, PairingPublicGroup } from "./groups/pairing.js"
@@ -26,6 +27,7 @@ export const RemoteApi = HttpApi.make("remote")
   .add(PairingApprovalGroup)
   .add(MachinePublicGroup)
   .add(MachineGroup)
+  .add(ClientGroup)
   .annotateMerge(
     OpenApi.annotations({
       title: "supercode remote",

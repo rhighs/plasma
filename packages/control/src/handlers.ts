@@ -7,6 +7,7 @@ import { Accounts } from "./accounts.js"
 import { Auth } from "./auth.js"
 import { ControlConfig } from "./config.js"
 import { Database } from "./db.js"
+import { ClientSocket } from "./client-socket.js"
 import { Machines } from "./machines.js"
 import { Pairing } from "./pairing.js"
 import { Registry } from "./registry.js"
@@ -275,6 +276,22 @@ const MachinePublicHandler = HttpApiBuilder.group(RemoteApi, "remote.machine.pub
   }),
 )
 
+const ClientHandler = HttpApiBuilder.group(RemoteApi, "remote.client", (handlers) =>
+  Effect.gen(function* () {
+    const clients = yield* ClientSocket.Service
+    return handlers.handle(
+      "client.ticket",
+      Effect.fn(function* () {
+        const principal = yield* authorize
+        return yield* clients.issueTicket({
+          accountID: principal.accountID,
+          loginSessionID: principal.loginSessionID,
+        })
+      }),
+    )
+  }),
+)
+
 export const handlers = Layer.mergeAll(
   HealthHandler,
   AccountHandler,
@@ -283,4 +300,5 @@ export const handlers = Layer.mergeAll(
   PairingApprovalHandler,
   MachineHandler,
   MachinePublicHandler,
+  ClientHandler,
 )

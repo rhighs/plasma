@@ -16,6 +16,8 @@ import { Registry } from "./registry.js"
  * machine and the index still describes them.
  */
 export interface SocketData {
+  /** Bun allows one websocket handler per server, so both kinds declare which they are. */
+  readonly kind: "machine"
   readonly machineID: string
   readonly accountID: string
   readonly name: string
@@ -115,6 +117,12 @@ export interface Wiring {
   readonly sockets: Interface
   readonly machines: Machines.Interface
   readonly registry: Registry.Interface
+  /** A machine's reply to a relayed request. */
+  readonly onResponse?: (machineID: string, response: RemoteFrame.Response) => Effect.Effect<void>
+  /** A machine's session event, fanned out to subscribed clients. */
+  readonly onEvent?: (machineID: string, event: RemoteFrame.Event) => Effect.Effect<void>
+  /** A machine left. Everything in flight for it has an unknown outcome. */
+  readonly onGone?: (machineID: string) => Effect.Effect<void>
 }
 
 /**
@@ -187,10 +195,13 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
           ).catch((cause) => Effect.runPromise(Effect.logWarning("Snapshot rejected", { cause })))
           return
         }
-        case "res":
+        case "res": {
+          if (wiring.onResponse !== undefined)
+            await Effect.runPromise(wiring.onResponse(socket.data.machineID, value))
+          return
+        }
         case "evt": {
-          // Reserved for the relay: replies and events travel this way once a
-          // client can ask the machine for something.
+          if (wiring.onEvent !== undefined) await Effect.runPromise(wiring.onEvent(socket.data.machineID, value))
           return
         }
       }
@@ -198,7 +209,11 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
 
     close(socket) {
       if (socket.data.heartbeat !== undefined) clearInterval(socket.data.heartbeat)
-      void Effect.runPromise(wiring.sockets.detach(socket.data.machineID)).catch(() => undefined)
+      void Effect.runPromise(
+        wiring.sockets
+          .detach(socket.data.machineID)
+          .pipe(Effect.andThen(wiring.onGone?.(socket.data.machineID) ?? Effect.void)),
+      ).catch(() => undefined)
     },
   }
 }

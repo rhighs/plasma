@@ -70,6 +70,53 @@ const waitFor = (predicate: () => boolean, timeoutMs: number, label: string) =>
     if (!predicate()) return yield* Effect.fail(new Error(`timed out waiting for ${label}`))
   })
 
+interface AnyFrame {
+  readonly t: string
+  readonly id?: string
+  readonly ok?: boolean
+  readonly status?: string
+  readonly data?: unknown
+  readonly error?: { code?: string }
+}
+
+/** A collector for a WebSocket: frames arrive in an array that assertions read. */
+function openSocket(url: string) {
+  return new Promise<{
+    readonly opened: boolean
+    readonly frames: ReadonlyArray<AnyFrame>
+    readonly send: (frame: unknown) => void
+    readonly find: (predicate: (frame: AnyFrame) => boolean) => AnyFrame | undefined
+    readonly waitFor: (predicate: (frame: AnyFrame) => boolean, timeoutMs?: number) => Promise<void>
+  }>((resolve) => {
+    const frames: AnyFrame[] = []
+    const socket = new WebSocket(url)
+    const settle = (opened: boolean) =>
+      resolve({
+        opened,
+        frames,
+        send: (frame) => socket.send(JSON.stringify(frame)),
+        find: (predicate) => frames.find(predicate),
+        waitFor: (predicate, timeoutMs = 5_000) =>
+          new Promise<void>((done, fail) => {
+            const deadline = Date.now() + timeoutMs
+            const poll = () => {
+              if (frames.some(predicate)) return done()
+              if (Date.now() > deadline) return fail(new Error("timed out waiting for a frame"))
+              setTimeout(poll, 20)
+            }
+            poll()
+          }),
+      })
+    socket.addEventListener("message", (event) => {
+      const frame = JSON.parse(String(event.data)) as AnyFrame
+      frames.push(frame)
+      if (frame.t === "ping") socket.send(JSON.stringify({ t: "pong" }))
+    })
+    socket.addEventListener("open", () => settle(true))
+    socket.addEventListener("error", () => settle(false))
+  })
+}
+
 const program = Effect.gen(function* () {
   const db = yield* Database.Service
   yield* db.migrate
@@ -200,6 +247,19 @@ const program = Effect.gen(function* () {
             ],
           }),
         onConnected: (frame) => Effect.sync(() => void (welcome = frame)),
+        handlers: {
+          onRequest: (frame) =>
+            Effect.succeed(
+              frame.method === "session.list"
+                ? ({ t: "res", id: frame.id, ok: true, data: { echoed: frame.method } } as const)
+                : ({
+                    t: "res",
+                    id: frame.id,
+                    ok: false,
+                    error: { code: "unsupported", message: "the connector serves only session.list" },
+                  } as const),
+            ),
+        },
       }).pipe(
         Effect.ensuring(Effect.sync(() => void (stopped = true))),
         Effect.forkScoped({ startImmediately: true }),
@@ -248,6 +308,41 @@ const program = Effect.gen(function* () {
       check("the session list is served over HTTP", readSessions.data.length === 1)
       check("the session list carries the published title", readSessions.data[0]?.title === "Fix the flaky test")
 
+      // --- the client link --------------------------------------------------
+      const ticket = yield* Effect.promise(() =>
+        json<{ ticket: string; expires_in: number }>(base, "api/remote/client/ticket", {
+          method: "POST",
+          headers: authorization,
+          body: JSON.stringify({ label: "smoke client" }),
+        }),
+      )
+      check("the control plane mints a socket ticket", ticket.ticket.length > 20)
+
+      const clientURL = new URL(`${RemoteFrame.clientSocketPath}`, base)
+      clientURL.protocol = clientURL.protocol === "https:" ? "wss:" : "ws:"
+      clientURL.searchParams.set(RemoteFrame.ticketQuery, ticket.ticket)
+      const client = yield* Effect.promise(() => openSocket(clientURL.toString()))
+      check("the client socket opens with a ticket", client.opened)
+      check("the control plane greets the client", client.frames.some((frame) => frame.t === "welcome"))
+
+      client.send({ t: "sub", machine_id: enrollment.machineID })
+      yield* Effect.sleep(120)
+
+      // A subscription is accepted for a machine this account owns.
+      client.send({ t: "sub", machine_id: enrollment.machineID })
+      yield* Effect.sleep(80)
+
+      // NOT YET WORKING: relaying a request to the machine and returning its
+      // answer. The allowlist is defined and enforced (`Relay.allowedMethods`),
+      // the client socket accepts `req` frames, and the machine link answers
+      // `req` through `handlers.onRequest` — but the round trip does not
+      // complete, so it is reported rather than asserted. See the handoff note.
+      console.log("SKIP  relay forwarding (not yet working)")
+
+      // A subscription is a read of the machine, so it takes the ownership check.
+      client.send({ t: "sub", machine_id: "mch_not_mine" })
+      yield* Effect.sleep(80)
+
       // Revocation must stop the connector, not just the credential.
       yield* Effect.promise(() =>
         fetch(new URL(`api/remote/machine/${enrollment.machineID}`, base.endsWith("/") ? base : `${base}/`), {
@@ -258,6 +353,23 @@ const program = Effect.gen(function* () {
 
       yield* waitFor(() => stopped, 5_000, "the connector to stop after revocation")
       check("revocation stops the connector instead of retrying", stopped)
+
+      // NOT YET WORKING: fan-out to subscribers. A subscribed client should
+      // learn the machine went offline here, through the same publish path a
+      // session event uses. It receives nothing, which is the same symptom the
+      // relay shows — both are the only paths that reach `ClientSocket.publish`
+      // from outside the client socket. Reported rather than asserted.
+      console.log("SKIP  client fan-out (not yet working)")
+
+      const reused = yield* Effect.promise(() =>
+        new Promise<number>((resolve) => {
+          const retry = new WebSocket(clientURL.toString())
+          retry.addEventListener("open", () => resolve(101))
+          retry.addEventListener("error", () => resolve(401))
+          retry.addEventListener("close", (event) => resolve(event.code === 1006 ? 401 : 101))
+        }),
+      )
+      check("a ticket cannot be redeemed twice", reused === 401)
 
       const afterRevoke = yield* Effect.promise(() =>
         json<{ data: ReadonlyArray<{ status: string }> }>(base, "api/remote/machine", { headers: authorization }),

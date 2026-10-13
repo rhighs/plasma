@@ -14,6 +14,8 @@ import { Machines, layer as machinesLayer } from "./machines.js"
 import { Pairing, layer as pairingLayer } from "./pairing.js"
 import { Registry, layer as registryLayer } from "./registry.js"
 import { MachineSocket, handlers as socketHandlers, layer as socketLayer } from "./socket.js"
+import { ClientSocket, handlers as clientHandlers, layer as clientLayer } from "./client-socket.js"
+import { Relay, layer as relayLayer } from "./relay.js"
 import { Status } from "./status.js"
 
 /** The routed application, before any platform services are attached. */
@@ -36,6 +38,14 @@ function allowsOrigin(origin: string | undefined, publicBaseUrl: string) {
   )
 }
 
+/**
+ * Both kinds of connection carry an account id, so the discriminant has to be
+ * explicit rather than inferred from a field that happens to be present.
+ */
+function isClient(data: unknown): boolean {
+  return typeof data === "object" && data !== null && (data as { kind?: string }).kind === "client"
+}
+
 function version() {
   return process.env.SOURCE_COMMIT ?? process.env.SUPERCODE_VERSION ?? "dev"
 }
@@ -44,6 +54,9 @@ function version() {
 export function makeAppLayer(settings: ControlConfig.Info) {
   const database = Database.layer(settings.databaseUrl)
   const identity = identityLayer.pipe(Layer.provide(database))
+  // Built once and shared: two `socketLayer.pipe(...)` values would be two
+  // service instances, and the relay would then hold an empty connection map.
+  const sockets = socketLayer.pipe(Layer.provide(database))
   return Layer.mergeAll(
     database,
     ControlConfig.layer(settings),
@@ -52,7 +65,12 @@ export function makeAppLayer(settings: ControlConfig.Info) {
     identity,
     accountsLayer(settings).pipe(Layer.provide(database)),
     registryLayer.pipe(Layer.provide(database)),
-    socketLayer.pipe(Layer.provide(database)),
+    sockets,
+    clientLayer,
+    // The relay sends on the machine side. The client side is handed to it at
+    // the call site rather than through a layer, which keeps the two sockets
+    // from depending on each other.
+    relayLayer.pipe(Layer.provide(sockets)),
     machinesLayer(settings).pipe(Layer.provide(database), Layer.provide(identity)),
     pairingLayer(settings).pipe(Layer.provide(database), Layer.provide(identity)),
   )
@@ -75,6 +93,8 @@ export const serve = Effect.fnUntraced(function* (
   const machines = yield* Machines.Service
   const registry = yield* Registry.Service
   const sockets = yield* MachineSocket.Service
+  const clients = yield* ClientSocket.Service
+  const relay = yield* Relay.Service
 
   const applied = yield* db.migrate
   if (applied.applied.length > 0) yield* Effect.logInfo(`Applied migrations: ${applied.applied.join(", ")}`)
@@ -113,6 +133,7 @@ export const serve = Effect.fnUntraced(function* (
 
     const upgraded = runtime.upgrade(request, {
       data: {
+        kind: "machine",
         machineID: verified.value.machineID,
         accountID: verified.value.accountID,
         name: verified.value.name,
@@ -124,6 +145,95 @@ export const serve = Effect.fnUntraced(function* (
     return undefined
   }
 
+  /**
+   * The client link. A ticket rather than the access token, because a browser
+   * cannot set a header on a WebSocket upgrade; the ticket is single-use and
+   * short-lived, so a leaked URL is worth one connection.
+   */
+  const upgradeClient = async (request: Request, runtime: Bun.Server<unknown>, url: URL) => {
+    const ticket = url.searchParams.get(RemoteFrame.ticketQuery)
+    if (ticket === null) return new Response("a ticket is required", { status: 401 })
+    const claimed = await Effect.runPromise(clients.consumeTicket(ticket))
+    if (claimed === undefined) return new Response("unauthorized", { status: 401 })
+    const upgraded = runtime.upgrade(request, {
+      data: {
+        kind: "client",
+        accountID: claimed.accountID,
+        loginSessionID: claimed.loginSessionID,
+        label: undefined,
+        subscriptions: new Set<string>(),
+        lastPong: Date.now(),
+        dropped: 0,
+        heartbeat: undefined,
+      },
+    })
+    if (!upgraded) return new Response("could not upgrade the connection", { status: 500 })
+    return undefined
+  }
+
+  const machineLink = socketHandlers({
+    sockets,
+    machines,
+    registry,
+    onResponse: (machineID, response) => relay.complete(machineID, response),
+    onEvent: (machineID, event) =>
+      clients.publish(machineID, event.session_id, event).pipe(Effect.asVoid),
+    onGone: (machineID) =>
+      Effect.all([relay.failMachine(machineID, "machine_gone"), clients.presence(machineID, "offline")], {
+        discard: true,
+      }),
+  })
+
+  const clientLink = clientHandlers({
+    clients,
+    onRequest: ({ socket, frame }) =>
+      Effect.gen(function* () {
+        const machine = frame.params["machine_id"]
+        if (typeof machine !== "string") {
+          yield* clients.send(socket, {
+            t: "res",
+            id: frame.id,
+            ok: false,
+            error: { code: "machine_required", message: "A relayed request must name a machine" },
+          })
+          return
+        }
+        // Ownership is the same check the HTTP reads use: another account's
+        // machine is indistinguishable from one that does not exist.
+        const owned = yield* machines.get(socket.data.accountID as never, machine as never).pipe(Effect.option)
+        if (owned._tag === "None") {
+          yield* clients.send(socket, {
+            t: "res",
+            id: frame.id,
+            ok: false,
+            error: { code: "machine_not_found", message: "No such machine" },
+          })
+          return
+        }
+        const { machine_id: _machine, ...params } = frame.params
+        const outcome = yield* relay
+          .request({ machineID: machine, method: frame.method, params, idem: frame.idem })
+          .pipe(Effect.option)
+        yield* clients.send(
+          socket,
+          outcome._tag === "Some"
+            ? outcome.value
+            : {
+                t: "res",
+                id: frame.id,
+                ok: false,
+                error: { code: "machine_unavailable", message: "The machine could not answer" },
+              },
+        )
+      }),
+    onSubscribe: ({ socket, frame }) =>
+      // A subscription is a read of the machine, so it takes the same ownership
+      // check as the HTTP reads.
+      machines
+        .get(socket.data.accountID as never, frame.machine_id as never)
+        .pipe(Effect.asVoid, Effect.catchTag("MachineNotFoundError", () => Effect.void)),
+  })
+
   const server = Bun.serve({
     hostname: settings.hostname,
     port: settings.port,
@@ -132,9 +242,28 @@ export const serve = Effect.fnUntraced(function* (
     fetch: (request, runtime) => {
       const url = new URL(request.url)
       if (url.pathname === RemoteFrame.machineSocketPath) return upgradeMachine(request, runtime, url)
+      if (url.pathname === RemoteFrame.clientSocketPath) return upgradeClient(request, runtime, url)
       return fetch(request)
     },
-    websocket: socketHandlers({ sockets, machines, registry }),
+    // Bun allows one websocket handler set per server, so the two kinds of
+    // connection share these callbacks and are told apart by their data shape.
+    websocket: {
+      data: {} as Record<string, unknown>,
+      open(socket) {
+        if (isClient(socket.data)) return clientLink.open?.(socket as never)
+        // A machine coming online is presence, not a request to answer.
+        void Effect.runPromise(clients.presence((socket.data as unknown as { machineID: string }).machineID, "online"))
+        return machineLink.open?.(socket as never)
+      },
+      message(socket, message) {
+        if (isClient(socket.data)) return clientLink.message(socket as never, message)
+        return machineLink.message?.(socket as never, message)
+      },
+      close(socket, code, reason) {
+        if (isClient(socket.data)) return clientLink.close?.(socket as never, code, reason)
+        return machineLink.close?.(socket as never, code, reason)
+      },
+    },
     // Long-lived streams and sockets idle between events; the application
     // heartbeat is what detects a dead peer, not this timer.
     idleTimeout: 120,
