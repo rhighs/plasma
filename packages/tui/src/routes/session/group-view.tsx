@@ -45,8 +45,8 @@ const toolRunLabel = (items: readonly SessionMessageAssistantTool[], fmt: (path:
   const named = [...counts.entries()]
     .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([name, count]) => (count === 1 ? name : `${name} ×${count}`))
-  // One tool needs no total; a mixed run leads with the count the reader is asking for.
-  return named.length === 1 ? named[0]! : `${items.length} tools · ${named.join(", ")}`
+  const total = items.length === 1 ? "1 tool" : `${items.length} tools`
+  return `${total} · ${named.join(", ")}`
 }
 
 type Renderers = {
