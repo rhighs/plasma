@@ -211,27 +211,36 @@ export const serve = Effect.fnUntraced(function* (
           return
         }
         const { machine_id: _machine, ...params } = frame.params
-        const outcome = yield* relay
+        // The relay's own failure code is carried through: a method the
+        // allowlist refused and a machine that did not answer are different
+        // facts, and a client that cannot tell them apart cannot act on either.
+        const response = yield* relay
           .request({ machineID: machine, method: frame.method, params, idem: frame.idem })
-          .pipe(Effect.option)
-        yield* clients.send(
-          socket,
-          outcome._tag === "Some"
-            ? outcome.value
-            : {
-                t: "res",
-                id: frame.id,
-                ok: false,
-                error: { code: "machine_unavailable", message: "The machine could not answer" },
-              },
-        )
+          .pipe(
+            Effect.match({
+              onSuccess: (answer) => ({ ...answer, id: frame.id }) as RemoteFrame.Response,
+              onFailure: (error) =>
+                ({
+                  t: "res",
+                  id: frame.id,
+                  ok: false,
+                  error: { code: error.code, message: error.message },
+                }) satisfies RemoteFrame.Response,
+            }),
+          )
+        yield* clients.send(socket, response)
       }),
     onSubscribe: ({ socket, frame }) =>
       // A subscription is a read of the machine, so it takes the same ownership
       // check as the HTTP reads.
       machines
         .get(socket.data.accountID as never, frame.machine_id as never)
-        .pipe(Effect.asVoid, Effect.catchTag("MachineNotFoundError", () => Effect.void)),
+        .pipe(
+          Effect.asVoid,
+          // A subscription to someone else's machine is simply not honoured; it
+          // is not an error worth closing anything over.
+          Effect.catchCause((cause) => Effect.logDebug("Subscription to an unowned machine", { cause })),
+        ),
   })
 
   const server = Bun.serve({

@@ -328,16 +328,36 @@ const program = Effect.gen(function* () {
       client.send({ t: "sub", machine_id: enrollment.machineID })
       yield* Effect.sleep(120)
 
-      // A subscription is accepted for a machine this account owns.
-      client.send({ t: "sub", machine_id: enrollment.machineID })
-      yield* Effect.sleep(80)
+      // An allowlisted method is forwarded to the machine and answered.
+      client.send({
+        t: "req",
+        id: "rq_allowed",
+        method: "session.list",
+        params: { machine_id: enrollment.machineID },
+      })
+      yield* Effect.promise(() => client.waitFor((frame) => frame.id === "rq_allowed", 8_000)).pipe(
+        Effect.catchCause(() => Effect.void),
+      )
+      const allowed = client.find((frame) => frame.id === "rq_allowed")
+      check("an allowlisted method reaches the machine and comes back", allowed?.ok === true)
+      check("the machine's answer is the one delivered", JSON.stringify(allowed?.data) === '{"echoed":"session.list"}')
 
-      // NOT YET WORKING: relaying a request to the machine and returning its
-      // answer. The allowlist is defined and enforced (`Relay.allowedMethods`),
-      // the client socket accepts `req` frames, and the machine link answers
-      // `req` through `handlers.onRequest` — but the round trip does not
-      // complete, so it is reported rather than asserted. See the handoff note.
-      console.log("SKIP  relay forwarding (not yet working)")
+      // Anything outside the allowlist is refused here, before the machine sees it.
+      client.send({
+        t: "req",
+        id: "rq_denied",
+        method: "fs.write",
+        params: { machine_id: enrollment.machineID },
+      })
+      yield* Effect.promise(() => client.waitFor((frame) => frame.id === "rq_denied", 8_000)).pipe(
+        Effect.catchCause(() => Effect.void),
+      )
+      const denied = client.find((frame) => frame.id === "rq_denied")
+      check("a method outside the allowlist is refused", denied?.ok === false)
+      check(
+        "the refusal says it was the allowlist, not the machine",
+        denied?.error?.code === "method_not_allowed",
+      )
 
       // A subscription is a read of the machine, so it takes the ownership check.
       client.send({ t: "sub", machine_id: "mch_not_mine" })
@@ -354,12 +374,13 @@ const program = Effect.gen(function* () {
       yield* waitFor(() => stopped, 5_000, "the connector to stop after revocation")
       check("revocation stops the connector instead of retrying", stopped)
 
-      // NOT YET WORKING: fan-out to subscribers. A subscribed client should
-      // learn the machine went offline here, through the same publish path a
-      // session event uses. It receives nothing, which is the same symptom the
-      // relay shows — both are the only paths that reach `ClientSocket.publish`
-      // from outside the client socket. Reported rather than asserted.
-      console.log("SKIP  client fan-out (not yet working)")
+      // Fan-out: the subscriber learns its machine went offline through the
+      // same publish path a session event uses.
+      yield* Effect.promise(() => client.waitFor((frame) => frame.t === "presence", 8_000)).pipe(
+        Effect.catchCause(() => Effect.void),
+      )
+      const presence = client.find((frame) => frame.t === "presence")
+      check("a subscribed client learns the machine went offline", presence?.status === "offline")
 
       const reused = yield* Effect.promise(() =>
         new Promise<number>((resolve) => {

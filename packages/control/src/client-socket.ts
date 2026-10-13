@@ -101,6 +101,7 @@ export function make(): Effect.Effect<Interface, never> {
 
     const publish: Interface["publish"] = (machineID, sessionID, frame) =>
       Effect.sync(() => {
+
         const keys = [machineKey(machineID), ...(sessionID === undefined ? [] : [sessionKey(machineID, sessionID)])]
         let delivered = 0
         for (const socket of connections) {
@@ -164,6 +165,19 @@ export const layer = Layer.effect(Service, make())
 
 const decodeFromClient = Schema.decodeUnknownOption(RemoteFrame.FromClient)
 
+/**
+ * Runs one frame's work without letting it end the connection.
+ *
+ * A rejected promise out of a Bun message handler closes the socket, and the
+ * client is left with a dead link and no reason — which is exactly what an
+ * Effect that throws during construction used to do here. One bad frame is a
+ * bad frame, not a broken session.
+ */
+const keepAlive = (effect: Effect.Effect<unknown, unknown>) =>
+  Effect.runPromise(effect.pipe(Effect.catchCause((cause) => Effect.logWarning("Client frame failed", { cause })))).catch(
+    () => undefined,
+  )
+
 export interface Wiring {
   readonly clients: Interface
   readonly onRequest: (input: {
@@ -221,25 +235,30 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
           socket.data.lastPong = Date.now()
           return
         case "sub": {
-          await Effect.runPromise(
-            wiring.clients.subscribe(socket, frame.session_id === undefined
-              ? machineKey(frame.machine_id)
-              : sessionKey(frame.machine_id, frame.session_id)),
+          await keepAlive(
+            wiring.clients.subscribe(
+              socket,
+              frame.session_id === undefined
+                ? machineKey(frame.machine_id)
+                : sessionKey(frame.machine_id, frame.session_id),
+            ),
           )
-          if (wiring.onSubscribe !== undefined)
-            await Effect.runPromise(wiring.onSubscribe({ socket, frame }))
+          if (wiring.onSubscribe !== undefined) await keepAlive(wiring.onSubscribe({ socket, frame }))
           return
         }
         case "unsub": {
-          await Effect.runPromise(
-            wiring.clients.unsubscribe(socket, frame.session_id === undefined
-              ? machineKey(frame.machine_id)
-              : sessionKey(frame.machine_id, frame.session_id)),
+          await keepAlive(
+            wiring.clients.unsubscribe(
+              socket,
+              frame.session_id === undefined
+                ? machineKey(frame.machine_id)
+                : sessionKey(frame.machine_id, frame.session_id),
+            ),
           )
           return
         }
         case "req": {
-          await Effect.runPromise(wiring.onRequest({ socket, frame }))
+          await keepAlive(wiring.onRequest({ socket, frame }))
           return
         }
       }
