@@ -13,40 +13,6 @@ export interface Migration {
 
 export const migrations: ReadonlyArray<Migration> = [
   {
-    id: "0002_machine_index",
-    sql: `
-      ALTER TABLE machine ADD COLUMN index_revision integer NOT NULL DEFAULT 0;
-
-      CREATE TABLE workspace_index (
-        machine_id   text NOT NULL REFERENCES machine(id) ON DELETE CASCADE,
-        workspace_id text NOT NULL,
-        project_id   text NOT NULL,
-        kind         text NOT NULL,
-        name         text NOT NULL,
-        directory    text NOT NULL,
-        vcs          text,
-        revision     integer NOT NULL,
-        updated_at   bigint NOT NULL,
-        PRIMARY KEY (machine_id, workspace_id)
-      );
-
-      CREATE TABLE session_index (
-        machine_id       text NOT NULL REFERENCES machine(id) ON DELETE CASCADE,
-        session_id       text NOT NULL,
-        workspace_id     text,
-        parent_id        text,
-        title            text,
-        outcome          text,
-        status           text NOT NULL,
-        last_activity_at bigint NOT NULL,
-        revision         integer NOT NULL,
-        updated_at       bigint NOT NULL,
-        PRIMARY KEY (machine_id, session_id)
-      );
-      CREATE INDEX session_index_machine_activity_idx ON session_index (machine_id, last_activity_at DESC);
-    `,
-  },
-  {
     id: "0001_accounts_machines_pairing",
     sql: `
       CREATE TABLE account (
@@ -158,6 +124,40 @@ export const migrations: ReadonlyArray<Migration> = [
       );
       CREATE INDEX audit_event_account_idx ON audit_event (account_id, created_at);
       CREATE INDEX audit_event_machine_idx ON audit_event (machine_id, created_at);
+    `,
+  },
+  {
+    id: "0002_machine_index",
+    sql: `
+      ALTER TABLE machine ADD COLUMN index_revision bigint NOT NULL DEFAULT 0;
+
+      CREATE TABLE workspace_index (
+        machine_id   text NOT NULL REFERENCES machine(id) ON DELETE CASCADE,
+        workspace_id text NOT NULL,
+        project_id   text NOT NULL,
+        kind         text NOT NULL,
+        name         text NOT NULL,
+        directory    text NOT NULL,
+        vcs          text,
+        revision     bigint NOT NULL,
+        updated_at   bigint NOT NULL,
+        PRIMARY KEY (machine_id, workspace_id)
+      );
+
+      CREATE TABLE session_index (
+        machine_id       text NOT NULL REFERENCES machine(id) ON DELETE CASCADE,
+        session_id       text NOT NULL,
+        workspace_id     text,
+        parent_id        text,
+        title            text,
+        outcome          text,
+        status           text NOT NULL,
+        last_activity_at bigint NOT NULL,
+        revision         bigint NOT NULL,
+        updated_at       bigint NOT NULL,
+        PRIMARY KEY (machine_id, session_id)
+      );
+      CREATE INDEX session_index_machine_activity_idx ON session_index (machine_id, last_activity_at DESC);
     `,
   },
 ]

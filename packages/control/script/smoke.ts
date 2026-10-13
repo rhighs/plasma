@@ -34,6 +34,7 @@ const { Enrollment } = await import("@supercode/remote/enrollment")
 const { Identity } = await import("@supercode/remote/identity")
 const { Registry } = await import("../src/registry.js")
 const { RemoteFrame } = await import("@supercode/schema/remote-frame")
+const { Link } = await import("@supercode/remote/link")
 
 const settings: ControlConfig.Info = {
   databaseUrl,
@@ -152,80 +153,66 @@ const program = Effect.gen(function* () {
       )
       check("listing machines without a token is refused", anonymous.status === 401)
 
-      // --- the machine link -------------------------------------------------
+      // --- the machine link, driven by the connector's own client ----------
       const key = yield* Identity.loadOrCreate
-      const challenge = yield* Effect.promise(() =>
-        json<{ nonce_id: string; nonce: string }>(base, "api/remote/machine/challenge", {
-          method: "POST",
-          body: JSON.stringify({ public_key: key.publicKey, algorithm: "ed25519" }),
-        }),
+      let welcome: { heartbeat_ms: number; v: number } | undefined
+      let stopped = false
+
+      yield* Link.run({
+        serverURL: base,
+        key,
+        enrollment,
+        snapshot: () =>
+          Effect.succeed({
+            workspaces: [
+              {
+                workspace_id: "prj_1",
+                project_id: "prj_1",
+                kind: "project" as const,
+                name: "supercode",
+                directory: "/Users/example/supercode",
+                vcs: "git",
+              },
+            ],
+            sessions: [
+              {
+                session_id: "sc_1",
+                workspace_id: "prj_1",
+                title: "Fix the flaky test",
+                status: "running" as const,
+                last_activity_at: Date.now(),
+              },
+            ],
+          }),
+        onConnected: (frame) => Effect.sync(() => void (welcome = frame)),
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => void (stopped = true))),
+        Effect.forkScoped({ startImmediately: true }),
       )
-      check("the control plane issues a challenge", challenge.nonce.length > 20)
 
-      const signature = Identity.signPayload(key, challenge.nonce)
-      const socketURL = new URL(`${RemoteFrame.machineSocketPath}`, base)
-      socketURL.protocol = socketURL.protocol === "https:" ? "wss:" : "ws:"
-      socketURL.searchParams.set(RemoteFrame.nonceQuery, challenge.nonce_id)
-      socketURL.searchParams.set(RemoteFrame.signatureQuery, signature)
+      yield* waitFor(() => welcome !== undefined, 10_000, "the connector to establish the link")
+      check("the connector completes the handshake", welcome?.v === RemoteFrame.Version)
+      check("the control plane states a heartbeat interval", (welcome?.heartbeat_ms ?? 0) > 0)
 
-      const link = yield* Effect.promise(() => openMachineSocket(socketURL.toString()))
-      check("the socket opens with a signed nonce", link.opened)
-      check("the control plane greets with welcome", link.frames.some((frame) => frame.t === "welcome"))
-
-      link.send({ t: "hello", v: RemoteFrame.Version, machine_id: enrollment.machineID })
-      link.send({
-        t: "snapshot",
-        kind: "workspaces",
-        revision: 1,
-        data: [
-          {
-            workspace_id: "ws_1",
-            project_id: "prj_1",
-            kind: "project",
-            name: "supercode",
-            directory: "/Users/example/supercode",
-            vcs: "git",
-          },
-        ],
-      })
-      link.send({
-        t: "snapshot",
-        kind: "sessions",
-        revision: 2,
-        data: [
-          {
-            session_id: "sc_1",
-            workspace_id: "ws_1",
-            title: "Fix the flaky test",
-            status: "running",
-            last_activity_at: Date.now(),
-          },
-        ],
-      })
-      yield* Effect.sleep(200)
+      // The connector sends snapshots immediately after the handshake; give the
+      // frames time to land before reading the index back.
+      yield* Effect.sleep(300)
 
       const registry = yield* Registry.Service
       const workspaces = yield* registry.workspaces(enrollment.machineID)
       const sessions = yield* registry.sessions(enrollment.machineID, 10)
-      check("the workspace snapshot was ingested", workspaces.length === 1)
+      check("the connector published its workspaces", workspaces.length === 1)
       check("the workspace keeps its directory", workspaces[0]?.directory === "/Users/example/supercode")
-      check("a session snapshot reports a running session", sessions[0]?.status === "running")
+      check("the connector published its sessions", sessions.length === 1)
+      check("a running session is reported as running", sessions[0]?.status === "running")
       check("the session title survives the round trip", sessions[0]?.title === "Fix the flaky test")
 
       const online = yield* Effect.promise(() =>
-        json<{ data: ReadonlyArray<{ id: string; status: string }> }>(base, "api/remote/machine", {
-          headers: authorization,
-        }),
+        json<{ data: ReadonlyArray<{ status: string }> }>(base, "api/remote/machine", { headers: authorization }),
       )
       check("a connected machine reads as online", online.data[0]?.status === "online")
 
-      // Heartbeat: the server pings, the socket answers, the link stays up.
-      const pingsBefore = link.frames.filter((frame) => frame.t === "ping").length
-      yield* Effect.sleep(50)
-      check("the link stays open across the heartbeat window", link.opened)
-      void pingsBefore
-
-      // Revocation must close the socket, not just the credential.
+      // Revocation must stop the connector, not just the credential.
       yield* Effect.promise(() =>
         fetch(new URL(`api/remote/machine/${enrollment.machineID}`, base.endsWith("/") ? base : `${base}/`), {
           method: "DELETE",
@@ -233,10 +220,8 @@ const program = Effect.gen(function* () {
         }),
       ).pipe(Effect.orDie)
 
-      const closed = yield* Effect.promise(() => link.closed)
-      check("revocation closes the socket", closed.closed)
-      check("revocation says why", closed.frames.some((frame) => frame.t === "revoked"))
-      check("revocation uses a close code the machine must not retry", closed.code === RemoteFrame.closeCodes.revoked)
+      yield* waitFor(() => stopped, 5_000, "the connector to stop after revocation")
+      check("revocation stops the connector instead of retrying", stopped)
 
       const afterRevoke = yield* Effect.promise(() =>
         json<{ data: ReadonlyArray<{ status: string }> }>(base, "api/remote/machine", { headers: authorization }),
@@ -259,50 +244,13 @@ const program = Effect.gen(function* () {
   })
 })
 
-interface Frame {
-  readonly t: string
-  readonly reason?: string
-}
-
-function openMachineSocket(url: string) {
-  return new Promise<{
-    readonly opened: boolean
-    readonly frames: ReadonlyArray<Frame>
-    readonly send: (frame: unknown) => void
-    readonly closed: Promise<{ readonly closed: boolean; readonly code: number; readonly frames: ReadonlyArray<Frame> }>
-  }>((resolve) => {
-    const frames: Frame[] = []
-    const socket = new WebSocket(url)
-    socket.addEventListener("message", (event) => {
-      const frame = JSON.parse(String(event.data)) as Frame
-      frames.push(frame)
-      // Answer the heartbeat the way a real machine does.
-      if (frame.t === "ping") socket.send(JSON.stringify({ t: "pong" }))
-    })
-    socket.addEventListener("open", () =>
-      resolve({
-        opened: true,
-        frames,
-        send: (frame) => socket.send(JSON.stringify(frame)),
-        closed: new Promise((done) =>
-          socket.addEventListener("close", (event) =>
-            done({ closed: true, code: event.code, frames: [...frames] }),
-          ),
-        ),
-      }),
-    )
-    socket.addEventListener("error", () =>
-      resolve({ opened: false, frames, send: () => undefined, closed: Promise.resolve({ closed: false, code: 0, frames }) }),
-    )
-  })
-}
-
 Effect.runPromise(program.pipe(Effect.provide(makeAppLayer(settings)), Effect.scoped))
   .then(() => {
-    console.log(failures === 0 ? "\nsmoke passed" : `\nsmoke failed (${failures})`)
-    process.exit(failures === 0 ? 0 : 1)
+    // `process.exit` truncates buffered writes on a pipe, so flush first.
+    process.stdout.write(failures === 0 ? "\nsmoke passed\n" : `\nsmoke failed (${failures})\n`)
+    process.exitCode = failures === 0 ? 0 : 1
   })
   .catch((cause: unknown) => {
     console.error("smoke failed", cause)
-    process.exit(1)
+    process.exitCode = 1
   })

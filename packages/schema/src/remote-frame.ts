@@ -113,7 +113,8 @@ export const Request = tagged("req", {
   method: Schema.String,
   params: Schema.Record(Schema.String, Schema.Unknown),
   idem: Schema.optional(Schema.String),
-})
+}).annotate({ identifier: "RemoteFrame.Machine.Request" })
+export interface Request extends Schema.Schema.Type<typeof Request> {}
 
 export const Response = Schema.Union([
   tagged("res", { id: Schema.String, ok: Schema.Literal(true), data: Schema.Unknown }),
@@ -136,7 +137,8 @@ export const Event = tagged("evt", {
 export const ResyncRequired = tagged("resync_required", {
   session_id: Schema.optional(Schema.String),
   reason: Schema.Literals(["anchor_unavailable", "queue_overflow", "machine_restarted"]),
-})
+}).annotate({ identifier: "RemoteFrame.Machine.ResyncRequired" })
+export interface ResyncRequired extends Schema.Schema.Type<typeof ResyncRequired> {}
 
 /** Frames a machine sends. */
 export const FromMachine = Schema.Union([Hello, Pong, Snapshot, Response, Event]).annotate({

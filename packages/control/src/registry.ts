@@ -190,7 +190,8 @@ export function make(): Effect.Effect<Interface, never, Database.Service> {
             ReadonlyArray<{ index_revision: number }>
           >,
         ).pipe(Effect.orDie)) as ReadonlyArray<{ index_revision: number }>
-        return rows[0]?.index_revision ?? 0
+        // bigint arrives as a number or a string depending on magnitude.
+        return Number(rows[0]?.index_revision ?? 0)
       })
 
     const forget: Interface["forget"] = (machineID) =>

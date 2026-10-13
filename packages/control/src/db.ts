@@ -67,7 +67,9 @@ export function make(url: string): Effect.Effect<Interface, DbError, Scope.Scope
           )
 
           const appliedNow: string[] = []
-          for (const migration of migrations) {
+          // Ids are ordered prefixes. Sorting is what guarantees the order, so a
+          // migration added out of position cannot run before its prerequisites.
+          for (const migration of [...migrations].sort((left, right) => left.id.localeCompare(right.id))) {
             const digest = checksum(migration.sql)
             const previous = applied.get(migration.id)
             if (previous !== undefined) {
