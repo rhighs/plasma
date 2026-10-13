@@ -60,6 +60,7 @@
         "@silvia-odwyer/photon-node": "0.3.4",
         "@supercode/client": "workspace:*",
         "@supercode/plugin": "workspace:*",
+        "@supercode/remote": "workspace:*",
         "@supercode/schema": "workspace:*",
         "@supercode/server": "workspace:*",
         "@supercode/tui": "workspace:*",
@@ -127,6 +128,21 @@
         "effect": "catalog:",
       },
       "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native-preview": "catalog:",
+      },
+    },
+    "packages/control": {
+      "name": "@supercode/control",
+      "version": "2.0.18",
+      "dependencies": {
+        "@supercode/protocol": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@supercode/remote": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "@typescript/native-preview": "catalog:",
@@ -312,6 +328,22 @@
         "@typescript/native-preview": "catalog:",
         "prettier": "3.6.2",
         "typescript": "catalog:",
+      },
+    },
+    "packages/remote": {
+      "name": "@supercode/remote",
+      "version": "2.0.18",
+      "dependencies": {
+        "@supercode/client": "workspace:*",
+        "@supercode/protocol": "workspace:*",
+        "@supercode/schema": "workspace:*",
+        "@supercode/util": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native-preview": "catalog:",
       },
     },
     "packages/rooms": {
@@ -1153,6 +1185,8 @@
 
     "@supercode/codemode": ["@supercode/codemode@workspace:packages/codemode"],
 
+    "@supercode/control": ["@supercode/control@workspace:packages/control"],
+
     "@supercode/core": ["@supercode/core@workspace:packages/core"],
 
     "@supercode/http-recorder": ["@supercode/http-recorder@workspace:packages/http-recorder"],
@@ -1166,6 +1200,8 @@
     "@supercode/plugin": ["@supercode/plugin@workspace:packages/plugin"],
 
     "@supercode/protocol": ["@supercode/protocol@workspace:packages/protocol"],
+
+    "@supercode/remote": ["@supercode/remote@workspace:packages/remote"],
 
     "@supercode/rooms": ["@supercode/rooms@workspace:packages/rooms"],
 

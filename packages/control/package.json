@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "private": true,
+  "name": "@supercode/control",
+  "version": "2.0.18",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "test": "bun test --only-failures",
+    "typecheck": "tsgo --noEmit",
+    "smoke": "bun run script/smoke.ts"
+  },
+  "dependencies": {
+    "@supercode/protocol": "workspace:*",
+    "@supercode/schema": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "@typescript/native-preview": "catalog:",
+    "@supercode/remote": "workspace:*"
+  }
+}

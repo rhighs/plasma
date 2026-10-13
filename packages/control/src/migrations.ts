@@ -1,0 +1,129 @@
+/**
+ * Schema history for the control plane.
+ *
+ * Every migration is an id plus a single SQL string, checksummed on apply so a
+ * mutated migration is caught rather than silently skipped. Migrations must be
+ * forward-compatible with the previous release for one version: a rollback
+ * cannot reverse them, so a release may only add tables and columns.
+ */
+export interface Migration {
+  readonly id: string
+  readonly sql: string
+}
+
+export const migrations: ReadonlyArray<Migration> = [
+  {
+    id: "0001_accounts_machines_pairing",
+    sql: `
+      CREATE TABLE account (
+        id             text PRIMARY KEY,
+        email          text NOT NULL,
+        email_lower    text NOT NULL UNIQUE,
+        password_hash  text NOT NULL,
+        created_at     bigint NOT NULL,
+        disabled_at    bigint
+      );
+
+      CREATE TABLE login_session (
+        id                    text PRIMARY KEY,
+        account_id            text NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+        label                 text,
+        platform              text,
+        refresh_hash          text NOT NULL,
+        previous_refresh_hash text,
+        created_at            bigint NOT NULL,
+        last_used_at          bigint NOT NULL,
+        expires_at            bigint NOT NULL,
+        revoked_at            bigint
+      );
+      CREATE INDEX login_session_account_idx ON login_session (account_id);
+
+      CREATE TABLE machine (
+        id           text PRIMARY KEY,
+        account_id   text NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+        name         text NOT NULL,
+        hostname     text,
+        os           text,
+        arch         text,
+        version      text,
+        generation   integer NOT NULL DEFAULT 0,
+        status       text NOT NULL DEFAULT 'offline',
+        last_seen_at bigint,
+        created_at   bigint NOT NULL,
+        revoked_at   bigint
+      );
+      CREATE INDEX machine_account_idx ON machine (account_id);
+
+      CREATE TABLE machine_key (
+        id           text PRIMARY KEY,
+        machine_id   text NOT NULL REFERENCES machine(id) ON DELETE CASCADE,
+        algorithm    text NOT NULL,
+        public_key   text NOT NULL UNIQUE,
+        created_at   bigint NOT NULL,
+        revoked_at   bigint,
+        last_used_at bigint
+      );
+      CREATE INDEX machine_key_machine_idx ON machine_key (machine_id);
+
+      CREATE TABLE pairing_request (
+        id               text PRIMARY KEY,
+        device_code_hash text NOT NULL UNIQUE,
+        user_code        text NOT NULL UNIQUE,
+        public_key       text NOT NULL,
+        algorithm        text NOT NULL,
+        machine_name     text NOT NULL,
+        hostname         text,
+        os               text,
+        arch             text,
+        version          text,
+        created_at       bigint NOT NULL,
+        expires_at       bigint NOT NULL,
+        approved_by      text REFERENCES account(id) ON DELETE SET NULL,
+        approved_at      bigint,
+        denied_at        bigint,
+        consumed_at      bigint,
+        machine_id       text REFERENCES machine(id) ON DELETE SET NULL
+      );
+      CREATE INDEX pairing_request_expires_idx ON pairing_request (expires_at);
+
+      CREATE TABLE machine_nonce (
+        id          text PRIMARY KEY,
+        machine_id  text NOT NULL REFERENCES machine(id) ON DELETE CASCADE,
+        nonce       text NOT NULL,
+        created_at  bigint NOT NULL,
+        expires_at  bigint NOT NULL,
+        consumed_at bigint
+      );
+      CREATE INDEX machine_nonce_machine_idx ON machine_nonce (machine_id);
+
+      CREATE TABLE service_identity (
+        id          text PRIMARY KEY,
+        algorithm   text NOT NULL,
+        public_key  text NOT NULL,
+        private_key text NOT NULL,
+        created_at  bigint NOT NULL
+      );
+
+      CREATE TABLE rate_limit (
+        bucket       text NOT NULL,
+        subject      text NOT NULL,
+        window_start bigint NOT NULL,
+        count        integer NOT NULL,
+        PRIMARY KEY (bucket, subject, window_start)
+      );
+
+      CREATE TABLE audit_event (
+        id         text PRIMARY KEY,
+        account_id text,
+        machine_id text,
+        actor      text NOT NULL,
+        action     text NOT NULL,
+        target     text,
+        result     text NOT NULL,
+        created_at bigint NOT NULL
+      );
+      CREATE INDEX audit_event_account_idx ON audit_event (account_id, created_at);
+      CREATE INDEX audit_event_machine_idx ON audit_event (machine_id, created_at);
+    `,
+  },
+]

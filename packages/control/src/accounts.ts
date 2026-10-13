@@ -1,0 +1,289 @@
+export * as Accounts from "./accounts.js"
+
+import { ConflictError, UnauthorizedError } from "@supercode/protocol/errors"
+import { RemoteAccount } from "@supercode/schema/remote-account"
+import { Context, DateTime, Effect, Layer } from "effect"
+import type { ControlConfig } from "./config.js"
+import { Database, ms } from "./db.js"
+import { Tokens } from "./tokens.js"
+
+/**
+ * A fixed hash used to spend the same work on an unknown email as on a known
+ * one, so login latency does not reveal whether an account exists.
+ */
+let decoyHash: Promise<string> | undefined
+const decoy = () => (decoyHash ??= Bun.password.hash("decoy-password-placeholder", { algorithm: "argon2id" }))
+
+interface AccountRow {
+  readonly id: string
+  readonly email: string
+  readonly password_hash: string
+  readonly created_at: unknown
+}
+
+interface SessionRow {
+  readonly id: string
+  readonly account_id: string
+  readonly label: string | null
+  readonly platform: string | null
+  readonly refresh_hash: string
+  readonly previous_refresh_hash: string | null
+  readonly created_at: unknown
+  readonly last_used_at: unknown
+  readonly expires_at: unknown
+  readonly revoked_at: unknown
+}
+
+export interface Issued {
+  readonly account: RemoteAccount.Info
+  readonly tokens: RemoteAccount.Tokens
+  readonly loginSessionID: RemoteAccount.LoginSessionID
+}
+
+export interface Interface {
+  readonly register: (
+    input: RemoteAccount.RegisterInput,
+  ) => Effect.Effect<Issued, ConflictError>
+  readonly login: (input: RemoteAccount.LoginInput) => Effect.Effect<Issued, UnauthorizedError>
+  readonly refresh: (input: RemoteAccount.RefreshInput) => Effect.Effect<Issued, UnauthorizedError>
+  readonly me: (accountID: RemoteAccount.ID) => Effect.Effect<RemoteAccount.Info, UnauthorizedError>
+  readonly sessions: (accountID: RemoteAccount.ID) => Effect.Effect<ReadonlyArray<RemoteAccount.LoginSessionInfo>>
+  readonly revokeSession: (accountID: RemoteAccount.ID, sessionID: RemoteAccount.LoginSessionID) => Effect.Effect<void>
+  readonly logout: (sessionID: RemoteAccount.LoginSessionID) => Effect.Effect<void>
+  /** Loads the login session named by an access token, rejecting revoked and expired ones. */
+  readonly authorize: (
+    accountID: RemoteAccount.ID,
+    sessionID: RemoteAccount.LoginSessionID,
+    now: number,
+  ) => Effect.Effect<RemoteAccount.Info, UnauthorizedError>
+}
+
+export class Service extends Context.Service<Service, Interface>()("@supercode/control/Accounts") {}
+
+const unauthorized = (message: string) => new UnauthorizedError({ message })
+
+export function make(config: ControlConfig.Info): Effect.Effect<Interface, never, Database.Service> {
+  return Effect.gen(function* () {
+    const db = yield* Database.Service
+    const now = () => Date.now()
+    // Schema timestamps decode to DateTime.Utc; the wire form is epoch millis.
+    const at = (millis: number) => DateTime.makeUnsafe(millis)
+
+    const toInfo = (row: AccountRow): RemoteAccount.Info => ({
+      id: RemoteAccount.ID.make(row.id),
+      email: RemoteAccount.Email.make(row.email),
+      created: at(ms(row.created_at)),
+    })
+
+    /** Access half of a token pair. The refresh half is minted where it is stored. */
+    const mintAccess = (accountID: string, loginSessionID: string) => {
+      const accessExpiresAt = now() + config.accessTokenTtlSeconds * 1000
+      return {
+        access: Tokens.mintAccess(config.sessionSecret, { sub: accountID, sid: loginSessionID, exp: accessExpiresAt }),
+        access_expires_at: at(accessExpiresAt),
+      }
+    }
+
+    const openSession = (
+      account: RemoteAccount.Info,
+      device: RemoteAccount.Device | undefined,
+    ): Effect.Effect<Issued> =>
+      Effect.gen(function* () {
+        const id = RemoteAccount.LoginSessionID.create()
+        const refresh = Tokens.newRefreshToken()
+        const created = now()
+        const refreshExpiresAt = created + config.refreshTokenTtlDays * 24 * 60 * 60 * 1000
+        yield* Effect.promise(() =>
+          db.sql`
+            INSERT INTO login_session (id, account_id, label, platform, refresh_hash, created_at, last_used_at, expires_at)
+            VALUES (${id}, ${account.id}, ${device?.label ?? null}, ${device?.platform ?? null}, ${refresh.hash}, ${created}, ${created}, ${refreshExpiresAt})
+          `,
+        ).pipe(Effect.orDie)
+        const tokens: RemoteAccount.Tokens = {
+          ...mintAccess(account.id, id),
+          refresh: refresh.token,
+          refresh_expires_at: at(refreshExpiresAt),
+        }
+        return { account, tokens, loginSessionID: id }
+      })
+
+    const selectAccountByEmail = (emailLower: string) =>
+      Effect.promise(
+        () =>
+          db.sql`SELECT id, email, password_hash, created_at FROM account WHERE email_lower = ${emailLower} LIMIT 1` as Promise<
+            ReadonlyArray<AccountRow>
+          >,
+      ).pipe(Effect.orDie)
+
+    const register: Interface["register"] = (input) =>
+      Effect.gen(function* () {
+        const emailLower = input.email.toLowerCase()
+        const existing = yield* selectAccountByEmail(emailLower)
+        if (existing.length > 0)
+          return yield* Effect.fail(
+            new ConflictError({ message: "An account with that email already exists" }),
+          )
+        const id = RemoteAccount.ID.create()
+        const created = now()
+        const hash = yield* Effect.promise(() =>
+          Bun.password.hash(input.password, { algorithm: "argon2id" }),
+        ).pipe(Effect.orDie)
+        const inserted = yield* Effect.promise(
+          () =>
+            db.sql`
+              INSERT INTO account (id, email, email_lower, password_hash, created_at)
+              VALUES (${id}, ${input.email}, ${emailLower}, ${hash}, ${created})
+              ON CONFLICT (email_lower) DO NOTHING
+              RETURNING id, email, password_hash, created_at
+            ` as Promise<ReadonlyArray<AccountRow>>,
+        ).pipe(Effect.orDie)
+        const row = inserted[0]
+        // The unique index, not the earlier read, is what decides a race.
+        if (row === undefined)
+          return yield* Effect.fail(new ConflictError({ message: "An account with that email already exists" }))
+        return yield* openSession(toInfo(row), input.device)
+      })
+
+    const login: Interface["login"] = (input) =>
+      Effect.gen(function* () {
+        const rows = yield* selectAccountByEmail(input.email.toLowerCase())
+        const row = rows[0]
+        const verified = yield* Effect.promise(async () => {
+          if (row === undefined) {
+            await Bun.password.verify(input.password, await decoy())
+            return false
+          }
+          return Bun.password.verify(input.password, row.password_hash)
+        }).pipe(Effect.orDie)
+        if (!verified || row === undefined)
+          return yield* Effect.fail(unauthorized("Incorrect email or password"))
+        return yield* openSession(toInfo(row), input.device)
+      })
+
+    const loadSession = (sessionID: string) =>
+      Effect.promise(
+        () =>
+          db.sql`SELECT * FROM login_session WHERE id = ${sessionID} LIMIT 1` as Promise<ReadonlyArray<SessionRow>>,
+      ).pipe(Effect.orDie)
+
+    const rotate = (row: SessionRow): Effect.Effect<RemoteAccount.Info, UnauthorizedError> =>
+      Effect.gen(function* () {
+        const timestamp = now()
+        if (row.revoked_at !== null) return yield* Effect.fail(unauthorized("This device was revoked"))
+        if (ms(row.expires_at) <= timestamp) return yield* Effect.fail(unauthorized("This device session expired"))
+        const account = yield* selectAccountById(row.account_id)
+        return account
+      })
+
+    const selectAccountById = (accountID: string): Effect.Effect<RemoteAccount.Info, UnauthorizedError> =>
+      Effect.gen(function* () {
+        const rows = (yield* Effect.promise(
+          () =>
+            db.sql`SELECT id, email, password_hash, created_at, disabled_at FROM account WHERE id = ${accountID} LIMIT 1` as Promise<
+              ReadonlyArray<AccountRow & { disabled_at: unknown }>
+            >,
+        ).pipe(Effect.orDie)) as ReadonlyArray<AccountRow & { disabled_at: unknown }>
+        const row = rows[0]
+        if (row === undefined || row.disabled_at !== null)
+          return yield* Effect.fail(unauthorized("This account is unavailable"))
+        return toInfo(row)
+      })
+
+    const refresh: Interface["refresh"] = (input) =>
+      Effect.gen(function* () {
+        const hash = Tokens.hashToken(input.refresh)
+        const rows = (yield* Effect.promise(
+          () =>
+            db.sql`
+              SELECT * FROM login_session
+              WHERE refresh_hash = ${hash} OR previous_refresh_hash = ${hash}
+              LIMIT 1
+            ` as Promise<ReadonlyArray<SessionRow>>,
+        ).pipe(Effect.orDie)) as ReadonlyArray<SessionRow>
+        const row = rows[0]
+        if (row === undefined) return yield* Effect.fail(unauthorized("Unknown refresh token"))
+        // A token that was already rotated is a replay: assume theft and revoke the device.
+        if (row.previous_refresh_hash !== null && Tokens.sameHash(row.previous_refresh_hash, hash)) {
+          yield* Effect.promise(
+            () => db.sql`UPDATE login_session SET revoked_at = ${now()} WHERE id = ${row.id} AND revoked_at IS NULL`,
+          ).pipe(Effect.orDie)
+          return yield* Effect.fail(unauthorized("This refresh token was already used; the device was signed out"))
+        }
+        const account = yield* rotate(row)
+        const next = Tokens.newRefreshToken()
+        const timestamp = now()
+        yield* Effect.promise(
+          () =>
+            db.sql`
+              UPDATE login_session
+              SET refresh_hash = ${next.hash}, previous_refresh_hash = ${row.refresh_hash}, last_used_at = ${timestamp}
+              WHERE id = ${row.id}
+            `,
+        ).pipe(Effect.orDie)
+        const sessionID = RemoteAccount.LoginSessionID.make(row.id)
+        const tokens: RemoteAccount.Tokens = {
+          ...mintAccess(account.id, sessionID),
+          refresh: next.token,
+          refresh_expires_at: at(ms(row.expires_at)),
+        }
+        return { account, tokens, loginSessionID: sessionID }
+      })
+
+    const authorize: Interface["authorize"] = (accountID, sessionID, timestamp) =>
+      Effect.gen(function* () {
+        const rows = yield* loadSession(sessionID)
+        const row = rows[0]
+        if (row === undefined || row.account_id !== accountID) return yield* Effect.fail(unauthorized("Unknown session"))
+        return yield* rotate(row)
+      })
+
+    const me: Interface["me"] = (accountID) => selectAccountById(accountID)
+
+    const sessions: Interface["sessions"] = (accountID) =>
+      Effect.gen(function* () {
+        const rows = (yield* Effect.promise(
+          () =>
+            db.sql`
+              SELECT id, account_id, label, platform, created_at, last_used_at, expires_at
+              FROM login_session
+              WHERE account_id = ${accountID} AND revoked_at IS NULL
+              ORDER BY last_used_at DESC
+            ` as Promise<ReadonlyArray<SessionRow>>,
+        ).pipe(Effect.orDie)) as ReadonlyArray<SessionRow>
+        return rows.map((row) => ({
+          id: RemoteAccount.LoginSessionID.make(row.id),
+          ...(row.label === null ? {} : { label: row.label }),
+          ...(row.platform === null ? {} : { platform: row.platform }),
+          created: at(ms(row.created_at)),
+          last_used: at(ms(row.last_used_at)),
+          expires: at(ms(row.expires_at)),
+        }))
+      })
+
+    const revokeSession: Interface["revokeSession"] = (accountID, sessionID) =>
+      Effect.promise(
+        () =>
+          db.sql`UPDATE login_session SET revoked_at = ${now()} WHERE id = ${sessionID} AND account_id = ${accountID} AND revoked_at IS NULL`,
+      ).pipe(Effect.orDie, Effect.asVoid)
+
+    const logout: Interface["logout"] = (sessionID) =>
+      Effect.promise(
+        () => db.sql`UPDATE login_session SET revoked_at = ${now()} WHERE id = ${sessionID} AND revoked_at IS NULL`,
+      ).pipe(Effect.orDie, Effect.asVoid)
+
+    return {
+      register,
+      login,
+      refresh,
+      me,
+      sessions,
+      revokeSession,
+      logout,
+      authorize,
+    } satisfies Interface
+  })
+}
+
+export function layer(config: ControlConfig.Info) {
+  return Layer.effect(Service, make(config))
+}
