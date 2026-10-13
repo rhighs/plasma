@@ -76,6 +76,11 @@ const Handlers = Runtime.handlers(Commands, {
     unset: () => import("./commands/handlers/service/unset"),
   },
   serve: () => import("./commands/handlers/serve"),
+  remote: {
+    pair: () => import("./commands/handlers/remote/pair"),
+    status: () => import("./commands/handlers/remote/status"),
+    unpair: () => import("./commands/handlers/remote/unpair"),
+  },
 })
 
 Effect.gen(function* () {

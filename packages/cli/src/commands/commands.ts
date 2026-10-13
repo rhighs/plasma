@@ -475,6 +475,26 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
         }),
       ],
     }),
+
+    Spec.make("remote", {
+      description: "Connect this machine to a remote control plane",
+      commands: [
+        Spec.make("pair", {
+          description: "Pair this machine with an account",
+          params: {
+            server: Flag.string("server").pipe(
+              Flag.withDescription("Control-plane URL, for example https://remote.example.com"),
+            ),
+            name: Flag.string("name").pipe(
+              Flag.withDescription("Display name for this machine"),
+              Flag.optional,
+            ),
+          },
+        }),
+        Spec.make("status", { description: "Show this machine's pairing state" }),
+        Spec.make("unpair", { description: "Forget this machine's pairing" }),
+      ],
+    }),
     Spec.make("reload", {
       description: "Reload configuration",
       params: {

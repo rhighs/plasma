@@ -39,7 +39,8 @@
     "tree-sitter-bash": "0.25.0",
     "tree-sitter-powershell": "0.25.10",
     "web-tree-sitter": "0.25.10",
-    "ws": "8.21.0"
+    "ws": "8.21.0",
+    "@supercode/remote": "workspace:*"
   },
   "devDependencies": {
     "@supercode/script": "workspace:*",
