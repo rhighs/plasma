@@ -16,14 +16,14 @@ export type TimelineHost = {
 
 type RowKind = "intro" | "item" | "success" | "failure" | "outro"
 
-const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+const SPINNER_FRAMES = ["◜", "◝", "◞", "◟"]
 const IDLE_TIMEOUT = 1_000
 
 /** Pending rows spin on their own clock; the TUI's registered spinner no longer exists. */
 function Spinner() {
   const [frame, setFrame] = createSignal(0)
   onMount(() => {
-    const timer = setInterval(() => setFrame((value) => (value + 1) % SPINNER_FRAMES.length), 80)
+    const timer = setInterval(() => setFrame((value) => (value + 1) % SPINNER_FRAMES.length), 120)
     onCleanup(() => clearInterval(timer))
   })
   return <text fg={COLORS.accent}>{SPINNER_FRAMES[frame()]}</text>

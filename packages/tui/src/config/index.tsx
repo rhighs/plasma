@@ -170,6 +170,9 @@ export const Info = Schema.Struct({
       scope: Schema.optional(Schema.Literals(["global", "cwd"])).annotate({
         description: "Share tabs globally or keep a separate set for each working directory",
       }),
+      indicators: Schema.optional(Schema.Literals(["status", "numbers"])).annotate({
+        description: "Show status icons or always show tab numbers",
+      }),
     }),
   ).annotate({ description: "Tab strip settings" }),
   debug: Schema.optional(
@@ -215,6 +218,7 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader"
     mode: "auto" | "on" | "off"
     enabled: boolean
     scope: "global" | "cwd"
+    indicators: "status" | "numbers"
   }
 }
 
@@ -268,6 +272,7 @@ export function resolve(
       mode: tabsMode,
       enabled: tabsMode === "on" || (tabsMode === "auto" && (options.environment ?? process.env).HERDR_ENV !== "1"),
       scope: input.tabs?.scope ?? "cwd",
+      indicators: input.tabs?.indicators ?? "status",
     },
   }
 }

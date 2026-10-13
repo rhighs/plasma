@@ -359,7 +359,7 @@ test("separates the inline filter from the empty state with a hairline rule", as
       .captureCharFrame()
       .split("\n")
       .map((line) => line.trim())
-    expect(lines.indexOf("No items available") - lines.findIndex((line) => line.includes("◆"))).toBe(2)
+    expect(lines.indexOf("No items available") - lines.findIndex((line) => line.includes("›"))).toBe(2)
   } finally {
     app.renderer.destroy()
   }
@@ -431,7 +431,7 @@ test("filtering keeps the given order among equally matching options", async () 
   const app = await renderSelect(
     tmp.path,
     [
-      { title: "◆ Hanging task", value: "running", category: "Workflow" },
+      { title: "› Hanging task", value: "running", category: "Workflow" },
       { title: "✓ Hanging task", value: "done", category: "Workflow" },
       { title: "✓ Exploding task", value: "boom", category: "Workflow" },
     ],

@@ -96,14 +96,14 @@ test("prompt footer shows the session goal and its status", async () => {
   try {
     await app.renderOnce()
     expect(app.captureCharFrame().trim()).toBe("◎ goal: Ship the parser")
-    expect(app.captureCharFrame()).not.toContain("◆ auto")
+    expect(app.captureCharFrame()).not.toContain("› auto")
     const spans = app.captureSpans().lines.flatMap((line) => line.spans)
     expect(spans.find((span) => span.text.includes("goal: Ship the parser"))?.fg.toInts()).toEqual(muted.toInts())
 
     setMetadata({ goal: { text: "Ship the parser", status: "paused" } })
     await app.renderOnce()
     expect(app.captureCharFrame().trim()).toBe("goal: Ship the parser (paused)")
-    expect(app.captureCharFrame()).not.toContain("◆ auto")
+    expect(app.captureCharFrame()).not.toContain("› auto")
 
     setParentID("parent")
     await app.renderOnce()

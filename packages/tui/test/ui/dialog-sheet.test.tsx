@@ -137,7 +137,7 @@ test.each([
     expect(top).toBeGreaterThanOrEqual(height - sheetHeight(height))
     expect(lines[top]!.trim()).toBe("─".repeat(width))
     expect(lines[top - 2]!.startsWith("  select model")).toBe(true)
-    expect(frame).toContain("◆")
+    expect(frame).toContain("›")
     expect(frame).not.toContain("┃")
     const selected = lines.find((line) => line.includes("gpt-5"))!
     expect(selected.startsWith("  gpt-5")).toBe(true)
@@ -326,7 +326,8 @@ test("select marks the moved row with the highlight background only", async () =
     await app.mockInput.typeText("opus")
     const frame = await app.waitForFrame((frame) => frame.includes("  claude-opus-4-5") && !frame.includes("gpt-5"))
     expect(frame).not.toContain("▎")
-    expect(frame).not.toContain("›")
+    // The search field's own marker is a ›, so assert the row marker's absence instead.
+    expect(frame).not.toContain("› claude")
     expect(bg("claude-opus-4-5")).not.toEqual(idle)
   } finally {
     app.renderer.destroy()
@@ -383,7 +384,7 @@ test.each([
     expect(top).toBeGreaterThan(height / 2)
     expect(lines[top - 1]!.startsWith(`${indent}rename session`)).toBe(true)
     expect(lines.filter((line) => line.trim() === "─".repeat(width))).toHaveLength(2)
-    expect(frame).toContain("◆")
+    expect(frame).toContain("›")
     expect(frame).toContain("enter submit · esc close")
     expect(frame).toContain("esc close")
   } finally {

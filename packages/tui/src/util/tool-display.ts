@@ -365,7 +365,7 @@ function runEdit(p: ToolProps): ToolInline {
 function runWebSearch(p: ToolProps): ToolInline {
   const title = webSearchProviderLabel(p.metadata.provider)
   return {
-    icon: "◈",
+    icon: "·",
     title: p.input.query ? `${title} "${p.input.query}"` : title,
   }
 }

@@ -8,7 +8,8 @@ import { ShimmerText } from "./shimmer-text"
 
 export { SPINNER_FRAMES } from "./spinner-frames"
 
-const INTERVAL = 80
+/** Calm enough to read: the arc set has four frames, so 120 ms is one full turn per half second. */
+const INTERVAL = 120
 
 /**
  * The house spinner. It owns its own frame clock so no renderer-wide component has to be

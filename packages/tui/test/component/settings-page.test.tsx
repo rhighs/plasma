@@ -296,7 +296,7 @@ test("typing inside an inline edit changes the field and clearing it unsets", as
   await app.mockInput.typeText("neo")
   await app.until(() => app.line("Nickname").includes("neo"))
   expect(app.captureCharFrame()).not.toContain("enter jump")
-  expect(app.line("◆")).toContain("type to search")
+  expect(app.line("›")).toContain("type to search")
   app.mockInput.pressEnter()
   await app.until(() => app.line("Nickname").includes("neo") && app.line("Nickname").includes("●"))
   expect(app.cli.writes.at(-1)).toEqual({ nickname: "neo" })
@@ -354,12 +354,12 @@ test("/settings opens the page and a command palette setting deep-links to its r
     config: { animations: false, keybinds: { "supercode.settings": "f9" } },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => /^\s*◆ /m.test(frame))
+  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
   setup.mockInput.pressKey("F9")
   await setup.waitForFrame((frame) => frame.includes("Verbosity") && frame.includes("type to search"))
   expect(setup.captureCharFrame()).not.toContain("Search")
   setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("type to search") && /^\s*◆ /m.test(frame))
+  await setup.waitForFrame((frame) => !frame.includes("type to search") && /^\s*› /m.test(frame))
 
   setup.mockInput.pressKey("p", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("commands"))

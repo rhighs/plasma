@@ -1,8 +1,8 @@
 export type Mark = "pending" | "active" | "done" | "failed"
 
-export const GLYPH: Record<Mark, string> = { pending: "○", active: "◆", done: "✓", failed: "×" }
+export const GLYPH: Record<Mark, string> = { pending: "○", active: "◐", done: "✓", failed: "×" }
 
-export const PULSE = ["◇", "◈", "◆", "◈"] as const
+export const PULSE = ["·", "•", "◐", "•"] as const
 
 export const SEP = " · "
 

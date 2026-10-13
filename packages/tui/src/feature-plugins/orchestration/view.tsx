@@ -255,7 +255,7 @@ export function Progress(props: {
                     onMouseUp={() => open(child.id)}
                   >
                     {style() === "tabs" ? `${first() + index() + 1} ` : ""}
-                    {props.focused && selected() === child.id ? "▸" : child.id === props.current ? "●" : "◆"}{" "}
+                    {props.focused && selected() === child.id ? "▸" : child.id === props.current ? "●" : "›"}{" "}
                     {Locale.truncateWidth(
                       [child.session?.agent, child.session?.title].filter(Boolean).join(": ") || child.id,
                       cellWidth(),

@@ -95,7 +95,7 @@ export function permissionPresentation(
     const query = text(input.query) || text(metadata.query)
     const title = webSearchProviderLabel(metadata.provider)
     return {
-      icon: "◈",
+      icon: "·",
       title: query ? `${title} "${query}"` : title,
       lines: query ? [`Query: ${query}`] : [],
     }

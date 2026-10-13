@@ -267,7 +267,7 @@ test("the panel projects authoritative step state, elapsed time and freshness", 
     expect(frame).toMatch(/× Repair 1\/3\s+failed · attempt 2 · general · 10s/)
     expect(frame).toContain("◌ Verify: bun test")
     // The selected running row is old: the panel says so, but keeps the state running.
-    expect(frame).toMatch(/▸\s+◆ Explore: question 1\s+running · explore · 1m · no update 5m/)
+    expect(frame).toMatch(/▸\s+◐ Explore: question 1\s+running · explore · 1m · no update 5m/)
     expect(frame).toContain("no update for 5m — heuristic, not a failure")
     // The MVP is read-only.
     expect(frame).not.toMatch(/retry|pause|cancel/i)
@@ -378,7 +378,7 @@ test("a broken connection is reported as unverified freshness, never as worker f
     const frame = markSelected(app.captureSpans())
     console.log(`--- workflow panel reconnecting\n${frame}`)
     expect(frame).toContain("reconnecting · last state 2s ago")
-    expect(frame).toMatch(/◆ Explore: question 1\s+running/)
+    expect(frame).toMatch(/◐ Explore: question 1\s+running/)
     expect(frame).not.toContain("× Explore: question 1")
   } finally {
     app.renderer.destroy()

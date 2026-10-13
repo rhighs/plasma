@@ -28,13 +28,13 @@ describe("OauthCallbackPage styling", () => {
     }
   })
 
-  test("uses the supercode palette with a light scheme and the ◆ wordmark", () => {
+  test("uses the supercode palette with a light scheme and the › wordmark", () => {
     for (const html of pages) {
       expect(html).toContain("--sc-bg: #0b0c0e")
       expect(html).toContain("--sc-bg: #fafaf8")
       expect(html).toContain("--sc-accent: #3d5afe")
       expect(html).toContain("prefers-color-scheme: light")
-      expect(html).toContain(`<span class="mark" aria-hidden="true">◆</span> supercode`)
+      expect(html).toContain(`<span class="mark" aria-hidden="true">›</span> supercode`)
       expect(html).not.toContain("Supercode")
     }
   })

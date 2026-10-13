@@ -280,6 +280,18 @@ export const entries = [
   tuiSetting({
     tab: "appearance",
     group: "Tabs",
+    label: "Tab indicators",
+    description: "Mark tabs with status icons or always show their numbers.",
+    kind: "choice",
+    path: ["tabs", "indicators"],
+    default: "status",
+    values: ["status", "numbers"],
+    labels: ["status icons", "always show numbers"],
+    keywords: ["tab numbers", "number mode", "status icons"],
+  }),
+  tuiSetting({
+    tab: "appearance",
+    group: "Tabs",
     label: "Tab mode",
     description: "Show session tabs always, never, or automatically.",
     kind: "choice",

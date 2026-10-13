@@ -53,13 +53,13 @@ test("large logo paints only the mark with the identity token", async () => {
     8,
   )
   try {
-    const frame = await app.waitForFrame((f) => f.includes("◆"))
+    const frame = await app.waitForFrame((f) => f.includes("›"))
     expect(frame).toContain(wordmark[1])
     const spans = app.captureSpans()
     const painted = spans.lines.flatMap((line) =>
       line.spans.filter((span) => span.fg.equals(theme.text.identity) && span.text.trim()),
     )
-    expect(painted.map((s) => s.text.trim())).toEqual(["◆"])
+    expect(painted.map((s) => s.text.trim())).toEqual(["›"])
   } finally {
     app.renderer.destroy()
   }
@@ -68,8 +68,8 @@ test("large logo paints only the mark with the identity token", async () => {
 test("compact logo is one line with version", async () => {
   const app = await render(() => <Logo compact version="1.2.3" />, 40, 3)
   try {
-    await app.waitForFrame((f) => f.includes("◆"))
-    expect(app.captureCharFrame().split("\n")[0].trimEnd()).toBe("◆ supercode · 1.2.3")
+    await app.waitForFrame((f) => f.includes("›"))
+    expect(app.captureCharFrame().split("\n")[0].trimEnd()).toBe("› supercode · 1.2.3")
   } finally {
     app.renderer.destroy()
   }

@@ -52,8 +52,8 @@ export default Runtime.handler(Commands, (input) =>
             Queue.offerUnsafe(serviceStarts, { reason, previousVersion })
             process.stderr.write(
               reason === "version-mismatch"
-                ? "◆ supercode · restarting background server (version mismatch)\n"
-                : "◆ supercode · starting background server\n",
+                ? "› supercode · restarting background server (version mismatch)\n"
+                : "› supercode · starting background server\n",
             )
           },
         })

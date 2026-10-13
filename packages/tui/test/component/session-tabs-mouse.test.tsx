@@ -44,14 +44,14 @@ test("releasing a transcript selection over tab controls does not activate them"
   try {
     app.renderer.start()
     await app.waitForFrame((frame) => frame.includes("Second"))
-    await app.mockMouse.pressDown(5, 2)
+    await app.mockMouse.pressDown(5, 1)
     await app.mockMouse.release(40, 0)
     expect(active()).toBe("first")
 
     await app.mockMouse.click(40, 0)
     expect(active()).toBe("second")
 
-    await app.mockMouse.pressDown(5, 2)
+    await app.mockMouse.pressDown(5, 1)
     await app.mockMouse.release(58, 0)
     expect(added()).toBe(0)
 

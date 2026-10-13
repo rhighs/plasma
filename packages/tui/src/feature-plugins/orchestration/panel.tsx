@@ -29,7 +29,7 @@ const STATE_GLYPH: Record<RowState, string> = {
   pending: "○",
   ready: "○",
   blocked: "⊘",
-  running: "◆",
+  running: "◐",
   waiting: "◌",
   completed: "✓",
   failed: "×",

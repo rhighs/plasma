@@ -180,7 +180,7 @@ test.each(["pending", "shown", "settings"] as const)(
     app.mockInput.pressEnter()
     await generated.promise
     if (phase === "settings") {
-      await app.waitForFrame((frame) => frame.includes("⋯ /btw") && !frame.includes("◆ /btw Why?"))
+      await app.waitForFrame((frame) => frame.includes("⋯ /btw") && !frame.includes("› /btw Why?"))
       app.mockInput.pressKey("x", { ctrl: true })
       app.mockInput.pressKey(",")
       await app.waitForFrame((frame) => frame.includes("Appearance"))

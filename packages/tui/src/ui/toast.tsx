@@ -16,7 +16,7 @@ export type ToastOptions = {
 type ToastInput = Omit<ToastOptions, "duration"> & { duration?: number }
 
 const GLYPH: Record<ToastOptions["variant"], string> = {
-  info: "◇",
+  info: "·",
   success: "✓",
   warning: "!",
   error: "×",

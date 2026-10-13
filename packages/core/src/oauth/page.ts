@@ -78,7 +78,7 @@ const CLOSE_FAIL = "You can close this tab and try again from supercode."
 function renderCard(input: { status: Status; headline: string; message: string; detail?: string; footnote: string }) {
   const detail = input.detail?.trim()
   return `<main class="page" id="sc-card" data-status="${input.status}" role="status" aria-live="polite">
-      <div class="brand"><span class="mark" aria-hidden="true">◆</span> supercode</div>
+      <div class="brand"><span class="mark" aria-hidden="true">›</span> supercode</div>
       <h1 class="headline"><span class="glyph" aria-hidden="true"></span><span id="sc-headline">${escapeHtml(input.headline)}</span></h1>
       <p class="message" id="sc-message">${input.message}</p>
       <pre class="detail" id="sc-detail"${detail ? "" : " hidden"}>${detail ? escapeHtml(detail) : ""}</pre>

@@ -30,7 +30,7 @@ export const glyph = (status: TaskInfo["status"]) =>
     pending: "○",
     ready: "○",
     blocked: "○",
-    running: "◆",
+    running: "◐",
     waiting: "○",
     completed: "✓",
     failed: "×",

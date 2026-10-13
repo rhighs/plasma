@@ -1837,7 +1837,7 @@ export function Prompt(props: PromptProps) {
         />
         <box width="100%" flexDirection="row" paddingRight={1}>
           <text fg={caret()} flexShrink={0} width={2} wrapMode="none">
-            ◆
+            ›
           </text>
           <box flexShrink={1} flexGrow={1} minWidth={0}>
             <Show when={config.prompt?.image_preview && visibleImageAttachments().length > 0}>
@@ -2017,7 +2017,7 @@ export function Prompt(props: PromptProps) {
             </Show>
             <Show when={keywordActive()}>
               <text wrapMode="none" truncate flexShrink={0} fg={theme.text.muted}>
-                <span style={{ fg: theme.text.activity }}>◆ </span>
+                <span style={{ fg: theme.text.activity }}>› </span>
                 {ultracodeIgnored()
                   ? "ultracode keyword ignored for this prompt"
                   : "dynamic workflow requested for this turn"}

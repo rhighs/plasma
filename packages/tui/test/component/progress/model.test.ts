@@ -77,7 +77,7 @@ describe("pipeline stages", () => {
     expect(list.map((s) => s.mark)).toEqual(["done", "active", "pending", "pending", "pending", "pending"])
     expect(title(list[1]!)).toBe("explore ×4")
     expect(status(list[0]!, 70_000)).toBe("✓ 4s")
-    expect(status(list[1]!, 70_000)).toBe("◆ 3/4 1m")
+    expect(status(list[1]!, 70_000)).toBe("◐ 3/4 1m")
     expect(status(list[2]!, 70_000)).toBe("○")
     expect(focus(list)).toBe(1)
   })
@@ -183,7 +183,7 @@ describe("tool phrases", () => {
       content: [{ type: "text", text: "" }],
       metadata: { exit: 0 },
     })
-    expect(`${verb(shell.name).past} ${target(shell, fmt)} · ${outcome(shell)}`).toBe("Ran bun test · exit 0")
+    expect(`${verb(shell.name).past}${target(shell, fmt)} · ${outcome(shell)}`).toBe("bun test · exit 0")
     const grep = canonicalToolPart("grep", {
       status: "completed",
       input: { pattern: "retry" },

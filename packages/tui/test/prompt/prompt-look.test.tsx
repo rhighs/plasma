@@ -97,7 +97,7 @@ for (const width of [80, 120]) {
     const idx = lines.indexOf(line)
     expect(lines[idx - 1]).toMatch(/^\s*─{20,}\s*$/)
     // No deterministic placeholder: the prompt stays blank until a suggestion arrives.
-    expect(lines[idx - 2]).toMatch(/^\s*◆\s*$/)
+    expect(lines[idx - 2]).toMatch(/^\s*›\s*$/)
     expect(lines[idx - 3]).toMatch(/^\s*─{20,}\s*$/)
     // Nothing renders under the status line: no command hints, no failure rows.
     expect(lines[idx + 1]?.trim() ?? "").toBe("")
@@ -117,7 +117,7 @@ test("prompt highlights a known slash command and flags an unknown one", async (
   await using state = await tmpdir()
   await using setup = await setupApp(100, state.path)
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
 
   await setup.mockInput.typeText("/")
   const popup = await setup.waitForFrame((f) => f.includes("/agents") && f.includes("harness"), { maxPasses: 200 })
@@ -125,13 +125,13 @@ test("prompt highlights a known slash command and flags an unknown one", async (
   const row = async (query: string, name: string) => {
     await setup.mockInput.typeText(query)
     const frame = await setup.waitForFrame(
-      (f) => f.split("\n").some((item) => item.includes(name) && !item.trimStart().startsWith("◆")),
+      (f) => f.split("\n").some((item) => item.includes(name) && !item.trimStart().startsWith("›")),
       {
         maxPasses: 200,
       },
     )
     for (let i = 0; i < query.length; i++) setup.mockInput.pressBackspace()
-    return frame.split("\n").find((item) => item.includes(name) && !item.trimStart().startsWith("◆"))!
+    return frame.split("\n").find((item) => item.includes(name) && !item.trimStart().startsWith("›"))!
   }
   expect(await row("revi", "/review")).toMatch(/Review the input\s+command\s/)
   expect(await row("triag", "/github:triage")).toMatch(/\s+mcp\s/)
@@ -159,7 +159,7 @@ test("prompt glows the ultracode keyword and toggles the ignore hint", async () 
   await using state = await tmpdir()
   await using setup = await setupApp(100, state.path)
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
 
   await setup.mockInput.typeText("ultracode build this")
   const frame = await setup.waitForFrame((f) => f.includes("dynamic workflow requested for this turn"), { maxPasses: 200 })

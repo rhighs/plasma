@@ -658,7 +658,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
         )}
         <Show when={props.renderFilter !== false}>
           <box flexDirection="row" gap={1}>
-            <text fg={theme.text.formfield.selected}>◆</text>
+            <text fg={theme.text.formfield.selected}>›</text>
             <input
               onInput={(e) => {
                 if (props.locked) return

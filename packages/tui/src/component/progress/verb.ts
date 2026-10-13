@@ -9,7 +9,8 @@ const VERBS: Record<string, Verb> = {
   edit: { past: "Edited", ing: "editing", base: "Edit" },
   write: { past: "Wrote", ing: "writing", base: "Write" },
   patch: { past: "Patched", ing: "patching", base: "Patch" },
-  shell: { past: "Ran", ing: "running", base: "Run" },
+  // The command is the label: "Ran <command>" only restates the block it sits in.
+  shell: { past: "", ing: "running", base: "" },
   grep: { past: "Searched", ing: "searching", base: "Search" },
   glob: { past: "Found", ing: "finding", base: "Find" },
   webfetch: { past: "Fetched", ing: "fetching", base: "Fetch" },

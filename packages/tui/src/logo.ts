@@ -1,4 +1,4 @@
-export const mark = "◆"
+export const mark = "›"
 
 export const name = "supercode"
 

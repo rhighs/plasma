@@ -118,7 +118,7 @@ export function ErrorComponent(props: { error: Error; reset: () => void; mode?: 
     >
       <box width={contentWidth()} flexGrow={1} flexDirection="column" paddingTop={1} paddingBottom={1} gap={1}>
         <text selectable={false} flexShrink={0}>
-          <span style={{ fg: colors.primary }}>◆</span>
+          <span style={{ fg: colors.primary }}>›</span>
           <span style={{ fg: colors.muted }}> supercode · {app.version}</span>
         </text>
 

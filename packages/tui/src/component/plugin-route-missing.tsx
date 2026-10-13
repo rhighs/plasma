@@ -26,7 +26,7 @@ export function PluginRouteMissing(props: { id: string; name: string; onHome: ()
     >
       <box width={width()} flexDirection="column" alignItems="flex-start" gap={1}>
         <text>
-          <span style={{ fg: theme.text.identity }}>◆</span>
+          <span style={{ fg: theme.text.identity }}>›</span>
           <span style={{ fg: theme.text.muted }}> supercode</span>
         </text>
         <box flexDirection="column">

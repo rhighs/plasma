@@ -18,6 +18,10 @@ export function sessionTabComplete(unread: SessionTabUnread | undefined, busy: b
   return unread === "activity" && !busy
 }
 
+export function sessionTabNumberLabel(index: number) {
+  return String(index + 1)
+}
+
 export const SESSION_TAB_WIDTH = 22
 export const SESSION_TAB_MAX_WIDTH = 32
 export const SESSION_TAB_MIN_WIDTH = 8

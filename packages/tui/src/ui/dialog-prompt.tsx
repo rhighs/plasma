@@ -113,7 +113,7 @@ export function DialogPrompt(props: DialogPromptProps) {
       {props.description?.()}
       <box flexDirection="row">
         <text fg={props.busy ? theme.text.muted : theme.text.formfield.selected} flexShrink={0}>
-          {"◆ "}
+          {"› "}
         </text>
         <textarea
           height={1}

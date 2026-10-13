@@ -45,7 +45,7 @@ test("F1 help lists every leader command from the live keymap", async () => {
     },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => /^\s*◆ /m.test(frame))
+  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
 
   // Every leader binding the keymap holds, taken before the dialog opens: the sheet has to name
   // each one, including commands the open modal makes temporarily unreachable.

@@ -11,7 +11,7 @@ test("formats session continuation summary", () => {
 test("prints the supercode wordmark with the accent only on the mark", () => {
   const plain = sessionEpilogue({ title: "A session", sessionID: "ses_123" }).replace(/\x1b\[[0-9;]*m/g, "")
   for (const line of wordmark) expect(plain).toContain(line.trimEnd())
-  expect(plain).toContain("◆")
+  expect(plain).toContain("›")
   expect(plain).not.toMatch(/[█▀▄]/)
-  expect(sessionEpilogue({ title: "t" })).toContain("\x1b[38;2;61;90;254m◆\x1b[0m")
+  expect(sessionEpilogue({ title: "t" })).toContain("\x1b[38;2;61;90;254m›\x1b[0m")
 })

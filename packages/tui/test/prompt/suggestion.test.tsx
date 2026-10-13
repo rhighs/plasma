@@ -77,7 +77,7 @@ test("shows the suggested prompt as ghost text and accepts it with tab without s
   await using fixture = await setupApp(state.path, (body) => prompts.push(body))
   const { setup, suggest } = fixture
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
 
   suggest()
   const ghost = await setup.waitForFrame((f) => f.includes(suggestion), { maxPasses: 200 })
@@ -86,7 +86,7 @@ test("shows the suggested prompt as ghost text and accepts it with tab without s
 
   setup.mockInput.pressTab()
   const accepted = await setup.waitForFrame(
-    (f) => f.split("\n").some((line) => line.includes(suggestion) && line.trimStart().startsWith("◆")),
+    (f) => f.split("\n").some((line) => line.includes(suggestion) && line.trimStart().startsWith("›")),
     { maxPasses: 200 },
   )
   expect(accepted).toContain(suggestion)
@@ -106,7 +106,7 @@ test("typing dismisses the suggestion", async () => {
   await using fixture = await setupApp(state.path, () => {})
   const { setup, suggest } = fixture
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
 
   suggest()
   await setup.waitForFrame((f) => f.includes(suggestion), { maxPasses: 200 })
@@ -120,7 +120,7 @@ test("marks the suggestion with an arrow instead of the placeholder", async () =
   await using fixture = await setupApp(state.path, () => {})
   const { setup, suggest } = fixture
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*◆ /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
 
   suggest()
   const ghost = await setup.waitForFrame((f) => f.includes(`→ ${suggestion}`), { maxPasses: 200 })

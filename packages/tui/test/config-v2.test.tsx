@@ -24,11 +24,12 @@ test("ignores a saved mini block now that the mini interface is gone", () => {
 test("validates the session tabs setting", () => {
   const decode = Schema.decodeUnknownSync(Info)
 
-  expect(decode({ tabs: { mode: "on", scope: "global" } })).toEqual({
-    tabs: { mode: "on", scope: "global" },
+  expect(decode({ tabs: { mode: "on", scope: "global", indicators: "numbers" } })).toEqual({
+    tabs: { mode: "on", scope: "global", indicators: "numbers" },
   })
-  // The retired rail options decode to nothing instead of failing a saved file.
-  expect(decode({ tabs: { layout: "vertical", indicators: "numbers" } })).toEqual({ tabs: {} })
+  expect(() => decode({ tabs: { indicators: "unknown" } })).toThrow()
+  // The retired rail option decodes to nothing instead of failing a saved file.
+  expect(decode({ tabs: { layout: "vertical" } })).toEqual({ tabs: {} })
   expect(() => decode({ tabs: { mode: true } })).toThrow()
   expect(decode({ tabs: { enabled: false } })).toEqual({ tabs: { enabled: false } })
   expect(decode({ prompt: { image_preview: true } })).toEqual({ prompt: { image_preview: true } })
@@ -59,6 +60,7 @@ test("resolves nested config and keybind defaults", () => {
     mode: "auto",
     enabled: true,
     scope: "cwd",
+    indicators: "status",
   })
   expect(config.session.new_location).toBe("launch")
   expect(config.session.tps).toBe(true)
@@ -86,6 +88,10 @@ test("shows resolved tab defaults in settings", () => {
     values: ["off", "on", "auto"],
   })
   expect(settings.find((setting) => setting.path.join(".") === "tabs.scope")?.default).toBe("cwd")
+  expect(settings.find((setting) => setting.path.join(".") === "tabs.indicators")).toMatchObject({
+    default: "status",
+    values: ["status", "numbers"],
+  })
 })
 
 test("shows the new session location default in settings", () => {

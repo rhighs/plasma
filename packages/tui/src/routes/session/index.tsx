@@ -2209,7 +2209,7 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
         <Show
           when={result()}
           fallback={
-            <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
+            <InlineToolRow icon="·" color={theme.text.muted} pending="Notice" complete={true}>
               {text()}
             </InlineToolRow>
           }
@@ -2250,7 +2250,7 @@ function MailboxResult(props: { title: string; text: string }) {
   const lines = createMemo(() => props.text.trim().split("\n"))
   return (
     <box>
-      <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
+      <InlineToolRow icon="·" color={theme.text.muted} pending="Notice" complete={true}>
         {props.title}
       </InlineToolRow>
       <box>
@@ -2348,7 +2348,7 @@ function CompactionQueued() {
     <box flexDirection="row" alignItems="center">
       <box border={["top"]} borderColor={theme.border.base} flexGrow={1} />
       <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>
-        <text fg={theme.text.muted}>◇</text>
+        <text fg={theme.text.muted}>·</text>
         <text fg={theme.text.muted}>Compaction queued</text>
       </box>
       <box border={["top"]} borderColor={theme.border.base} flexGrow={1} />
@@ -2494,7 +2494,7 @@ function UserMessage(props: { message: SessionMessageUser }) {
     <Show when={props.message.text.trim() || files().length || skills().length}>
       <box flexDirection="row" paddingTop={1} paddingBottom={1} flexShrink={0}>
         <text fg={delivery() ? theme.border.base : theme.text.identity} width={2} flexShrink={0} wrapMode="none">
-          ◆
+          ›
         </text>
         <box flexGrow={1} flexShrink={1} minWidth={0}>
           <SessionImages images={images()} />
@@ -3344,7 +3344,7 @@ function WebSearch(props: ToolProps) {
   const ctx = use()
   const provider = createMemo(() => stringValue(props.metadata.provider))
   return (
-    <InlineTool icon="◈" pending="Searching web…" complete={stringValue(props.input.query)} part={props.part}>
+    <InlineTool icon="·" pending="Searching web…" complete={stringValue(props.input.query)} part={props.part}>
       <Show when={provider()} fallback="Web Search">
         {(value) => (
           <>
@@ -3447,7 +3447,7 @@ export function ExecuteCallView(props: { call: Accessor<ExecuteCall> }) {
     >
       <box flexDirection="row">
         <box width={INLINE_TOOL_ICON_WIDTH} flexShrink={0}>
-          <text fg={color()}>{props.call().status === "error" ? "✗" : "›"}</text>
+          <text fg={color()}>{props.call().status === "error" ? "✗" : "◐"}</text>
         </box>
         <text flexGrow={1} wrapMode="none" truncate fg={color()}>
           {expanded() ? props.call().tool : executeCallSummary(props.call())}

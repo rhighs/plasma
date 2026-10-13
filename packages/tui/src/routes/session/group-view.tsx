@@ -14,6 +14,7 @@ import {
   type SessionNode,
   type ToolCategory,
 } from "./grouping/session"
+import { canonicalToolName } from "../../util/tool-display"
 import { summarizeActivity } from "./activity-summary"
 import { InlineToolRow, toolDisplay } from "./message-parts"
 import { use } from "./render-context"
@@ -36,19 +37,16 @@ const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: Par
 const toolRunLabel = (items: readonly SessionMessageAssistantTool[], fmt: (path: string) => string) => {
   if (items.length > 0 && items.every((part) => toolCategory(part.name) === "exploration"))
     return exploreLabel(items, fmt)
-  const counts = new Map<ToolCategory, number>()
+  const counts = new Map<string, number>()
   items.forEach((part) => {
-    const category = toolCategory(part.name)
-    if (category) counts.set(category, (counts.get(category) ?? 0) + 1)
+    const name = canonicalToolName(part.name)
+    counts.set(name, (counts.get(name) ?? 0) + 1)
   })
-  return (["exploration", "write", "edit", "command"] as const)
-    .flatMap((category) => {
-      const count = counts.get(category) ?? 0
-      if (count === 0) return []
-      const noun = category === "exploration" ? "read" : category
-      return [`${count} ${noun}${count === 1 ? "" : "s"}`]
-    })
-    .join(", ")
+  const named = [...counts.entries()]
+    .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => (count === 1 ? name : `${name} ×${count}`))
+  // One tool needs no total; a mixed run leads with the count the reader is asking for.
+  return named.length === 1 ? named[0]! : `${items.length} tools · ${named.join(", ")}`
 }
 
 type Renderers = {
@@ -262,7 +260,7 @@ function InstructionsGroup(props: GroupProps) {
   return (
     <GroupAnchor groupID={disclosure.id()} active={files() > 0}>
       <InlineToolRow
-        icon="◈"
+        icon="·"
         color={hover() ? theme.text.base : theme.text.muted}
         complete={true}
         pending=""

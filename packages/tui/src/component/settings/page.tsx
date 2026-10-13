@@ -438,7 +438,7 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
       />
       <box flexDirection="row" flexShrink={0} border={["bottom"]} borderColor={theme.border.base}>
         <text flexShrink={0} fg={theme.text.formfield.selected}>
-          {"◆ "}
+          {"› "}
         </text>
         <input
           flexGrow={1}

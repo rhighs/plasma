@@ -33,11 +33,11 @@ test("system progress uses one flat, bottom-stacked Supercode status grammar", a
 
   try {
     app.renderer.start()
-    const frame = await app.waitForFrame((value) => value.includes("◆ reconnecting"))
+    const frame = await app.waitForFrame((value) => value.includes("› reconnecting"))
     const lines = frame.split("\n")
-    const migration = lines.findIndex((line) => line.includes("◆ migrating · sessions · 3/10"))
-    const loading = lines.findIndex((line) => line.includes("◆ loading plugins"))
-    const reconnecting = lines.findIndex((line) => line.includes("◆ reconnecting"))
+    const migration = lines.findIndex((line) => line.includes("› migrating · sessions · 3/10"))
+    const loading = lines.findIndex((line) => line.includes("› loading plugins"))
+    const reconnecting = lines.findIndex((line) => line.includes("› reconnecting"))
 
     expect(frame).toContain("workspace remains visible")
     expect(migration).toBeGreaterThan(0)
@@ -52,7 +52,7 @@ test("system progress uses one flat, bottom-stacked Supercode status grammar", a
       app
         .captureSpans()
         .lines.flatMap((line) => line.spans)
-        .find((span) => span.text.includes("◆ migrating"))
+        .find((span) => span.text.includes("› migrating"))
         ?.fg.toInts(),
     ).toEqual(resolveThemeDocument(builtinTheme("darkened"), "dark").text.feedback.info.base.toInts())
   } finally {

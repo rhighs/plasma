@@ -103,11 +103,11 @@ async function renderSession(sessionID: string, running: string[], blocked?: "fo
 test.each([44, 120])("running child stays above the session prompt at %s columns", async (width) => {
   await using view = await renderSession(parent.id, [child.id], undefined, width)
   const frame = await view.setup.waitForFrame(
-    (text) => text.includes("Child work") && /^\s*─{20,}\s*\n\s*◆ /m.test(text),
+    (text) => text.includes("Child work") && /^\s*─{20,}\s*\n\s*› /m.test(text),
   )
   const lines = frame.split("\n")
   expect(lines.findIndex((line) => line.includes("Child work"))).toBeLessThan(
-    lines.findLastIndex((line) => /^\s*◆ /.test(line)),
+    lines.findLastIndex((line) => /^\s*› /.test(line)),
   )
   expect(frame).not.toContain("Subagents")
   if (process.env.SUPERCODE_AGENT_SCREENSHOTS) {
@@ -134,7 +134,7 @@ test("explicit focus navigates the running child without consuming prompt letter
   await setup.waitForFrame((frame) => frame.includes("Child session · esc parent"))
   setup.mockInput.pressEscape()
   // The parent prompt returns: the child footer hint goes and the caret is back.
-  await setup.waitForFrame((frame) => !frame.includes("Child session · esc parent") && /^\s*◆ /m.test(frame))
+  await setup.waitForFrame((frame) => !frame.includes("Child session · esc parent") && /^\s*› /m.test(frame))
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitForFrame((frame) => !frame.includes("draft"))
   expect(view.interrupts).toEqual([])

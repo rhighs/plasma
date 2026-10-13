@@ -39,7 +39,7 @@ test("fatal errors use the flat recovery layout and keep keyboard actions", asyn
   )
   try {
     const frame = await app.waitForFrame((value) => value.includes("Provider exploded"))
-    expect(frame).toContain("◆ supercode · 2.0.18")
+    expect(frame).toContain("› supercode · 2.0.18")
     expect(frame).toContain("c copy report · r restart · q quit")
     expect(frame).toContain("details")
     expect(
@@ -51,8 +51,8 @@ test("fatal errors use the flat recovery layout and keep keyboard actions", asyn
     expect(
       frame
         .split("\n")
-        .find((line) => line.includes("◆ supercode"))
-        ?.startsWith("  ◆"),
+        .find((line) => line.includes("› supercode"))
+        ?.startsWith("  ›"),
     ).toBe(true)
 
     app.mockInput.pressKey("c")
@@ -87,7 +87,7 @@ test("missing plugin routes identify the route and return home", async () => {
   )
   try {
     const frame = await app.waitForFrame((value) => value.includes("plugin route unavailable"))
-    expect(frame).toContain("◆ supercode")
+    expect(frame).toContain("› supercode")
     expect(frame).toContain("example/overview")
     expect(frame).toContain("the plugin for this view is not installed, disabled, or failed to load")
     expect(frame).toContain("enter return home")
@@ -100,8 +100,8 @@ test("missing plugin routes identify the route and return home", async () => {
     expect(
       frame
         .split("\n")
-        .find((line) => line.includes("◆ supercode"))
-        ?.startsWith("  ◆"),
+        .find((line) => line.includes("› supercode"))
+        ?.startsWith("  ›"),
     ).toBe(true)
 
     app.mockInput.pressEnter()
