@@ -99,15 +99,11 @@ export function ToolCell(props: { part: SessionMessageAssistantTool; detail: () 
   // instead of trailing the command on the same line.
   const block = createMemo(() => canonicalToolName(props.part.name) === "shell")
   const outcome = createMemo(() => outcomeLine(props.part))
-  const rule = () => (failed() ? theme.text.feedback.error.base : theme.border.base)
   // Completed rows carry no glyph: only work in flight gets a marker.
   return (
     <box flexDirection="column" flexShrink={0}>
       <box
         flexDirection={block() ? "column" : "row"}
-        border={block() ? ["left"] : undefined}
-        borderColor={rule()}
-        paddingLeft={block() ? 1 : 0}
         onMouseOver={() => setHover(true)}
         onMouseOut={() => setHover(false)}
         onMouseUp={() => {

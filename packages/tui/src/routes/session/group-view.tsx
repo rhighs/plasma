@@ -34,6 +34,27 @@ const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: Par
  * label ("Read a.ts, b.ts · Searched ..."); anything mixed counts by category,
  * e.g. "1 read, 2 edits, 1 command".
  */
+/** Friendly plural for a tool name: "3 commands" beats "3 shells" or "shell ×3". */
+const NOUNS: Record<string, [string, string]> = {
+  shell: ["command", "commands"],
+  read: ["read", "reads"],
+  write: ["write", "writes"],
+  edit: ["edit", "edits"],
+  patch: ["patch", "patches"],
+  grep: ["search", "searches"],
+  glob: ["find", "finds"],
+  webfetch: ["fetch", "fetches"],
+  websearch: ["web search", "web searches"],
+  subagent: ["delegation", "delegations"],
+  skill: ["skill", "skills"],
+  question: ["question", "questions"],
+  execute: ["code run", "code runs"],
+}
+const noun = (name: string, count: number) => {
+  const [one, many] = NOUNS[name] ?? [name, `${name}s`]
+  return count === 1 ? one : many
+}
+
 const toolRunLabel = (items: readonly SessionMessageAssistantTool[], fmt: (path: string) => string) => {
   if (items.length > 0 && items.every((part) => toolCategory(part.name) === "exploration"))
     return exploreLabel(items, fmt)
@@ -44,9 +65,9 @@ const toolRunLabel = (items: readonly SessionMessageAssistantTool[], fmt: (path:
   })
   const named = [...counts.entries()]
     .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, count]) => (count === 1 ? name : `${name} ×${count}`))
-  const total = items.length === 1 ? "1 tool" : `${items.length} tools`
-  return `${total} · ${named.join(", ")}`
+    .map(([name, count]) => `${count} ${noun(name, count)}`)
+  // One kind of work reads as its own count; a mixed run leads with the total.
+  return named.length === 1 ? named[0]! : `${items.length} tools · ${named.join(", ")}`
 }
 
 type Renderers = {

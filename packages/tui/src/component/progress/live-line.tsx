@@ -74,7 +74,7 @@ export function LiveLine(props: {
     const value = meta()
     if (!value) return false
     const interrupt = props.interrupting ? "interrupting" : "interrupt"
-    return width() >= stringWidth(`${props.pulse} Working${SEP}${value}${SEP}ctrl+c ${interrupt}`) + 1
+    return width() >= stringWidth(`${props.pulse}${SEP}${value}${SEP}ctrl+c ${interrupt}`) + 1
   }
   return (
     <box
@@ -88,23 +88,22 @@ export function LiveLine(props: {
     >
       <Show when={width() > 0}>
         <text wrapMode="none" flexShrink={0} fg={t().text.base}>
-          <span style={{ fg: accent(t()) }}>{props.pulse} </span>
-          Working
+          <span style={{ fg: accent(t()) }}>{props.pulse}</span>
         </text>
-        <Show when={props.activity.toLowerCase() !== "working" || props.tokens}>
-          <text wrapMode="none" truncate flexShrink={1} minWidth={0} fg={t().text.muted}>
-            {SEP}
-            <Show when={props.activity.toLowerCase() !== "working"}>
-              <span style={{ fg: t().text.base }}>{props.activity}</span>
-            </Show>
-            <Show when={props.tokens}>
-              {(tokens) => (
-                <>
-                  <Show when={props.activity.toLowerCase() !== "working"}>{SEP}</Show>↓{count(tokens())}
-                </>
-              )}
-            </Show>
-          </text>
+        <Show when={props.activity.toLowerCase() === "working" ? "" : props.activity}>
+          {(value) => (
+            <text wrapMode="none" truncate flexShrink={1} minWidth={0} fg={t().text.base}>
+              {" "}
+              {value()}
+            </text>
+          )}
+        </Show>
+        <Show when={props.tokens}>
+          {(tokens) => (
+            <text wrapMode="none" flexShrink={0} fg={t().text.muted}>
+              {SEP}↓{count(tokens())}
+            </text>
+          )}
         </Show>
         <text
           width={showMeta() ? stringWidth(`${SEP}${meta()}`) : 0}

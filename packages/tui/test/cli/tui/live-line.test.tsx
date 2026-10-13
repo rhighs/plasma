@@ -19,7 +19,7 @@ test("running line shows status, activity, tokens, cost before elapsed, and inte
     await app.renderOnce()
     expect(app.captureCharFrame()).not.toContain("Working")
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("› Working · editing src/auth.ts · ↓3k · $1.23 · 1m02 · ctrl+c interrupt")
+    expect(app.captureCharFrame()).toContain("› editing src/auth.ts · ↓3k · $1.23 · 1m02 · ctrl+c interrupt")
   } finally {
     app.renderer.destroy()
   }
@@ -33,15 +33,15 @@ test("fallback activity does not repeat Working and an unspent session shows no 
   try {
     await app.renderOnce()
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain("› Working · 0s · ctrl+c interrupt")
+    expect(app.captureCharFrame()).toContain("› · 0s · ctrl+c interrupt")
     expect(app.captureCharFrame()).not.toContain("$")
-    expect(app.captureCharFrame().match(/working/gi)).toHaveLength(1)
+    expect(app.captureCharFrame().match(/working/gi)).toBeNull()
   } finally {
     app.renderer.destroy()
   }
 })
 
-test("narrow line sacrifices activity and tokens before cost, elapsed, and interrupt", async () => {
+test("narrow line truncates the activity before the meta strip", async () => {
   const app = await testRender(
     () => (
       <LiveLine
@@ -60,9 +60,9 @@ test("narrow line sacrifices activity and tokens before cost, elapsed, and inter
     expect(app.captureCharFrame()).not.toContain("Working")
     await app.renderOnce()
     const frame = app.captureCharFrame()
-    expect(frame).toContain("› Working")
+    expect(frame).toContain("› ")
     expect(frame).toContain("$1.23 · 1m02 · ctrl+c interrupt")
-    expect(frame).not.toContain("↓3k")
+    expect(frame).toContain("↓3k")
     expect(frame).not.toContain("deeply nested")
   } finally {
     app.renderer.destroy()
@@ -79,7 +79,7 @@ test.each([40, 30])("live status preserves the complete interrupt command at %d 
     expect(app.captureCharFrame()).not.toContain("Working")
     await app.renderOnce()
     const frame = app.captureCharFrame()
-    expect(frame).toContain("› Working")
+    expect(frame).toContain("› ")
     expect(frame).toContain("ctrl+c interrupt")
     expect(frame).not.toContain("$0.00")
   } finally {
@@ -101,7 +101,7 @@ test("initial guttered mount uses the live line width before showing metadata", 
     expect(app.captureCharFrame()).not.toContain("Working")
     await app.renderOnce()
     const frame = app.captureCharFrame()
-    expect(frame).toContain("› Working")
+    expect(frame).toContain("› ")
     expect(frame).toContain("ctrl+c interrupt")
     expect(frame).not.toContain("$0.00")
   } finally {
@@ -169,7 +169,7 @@ test("retry backoff renders in the activity slot with the attempt", async () => 
     await app.renderOnce()
     await app.renderOnce()
     expect(app.captureCharFrame()).toContain(
-      "› Working · Retrying in 5s · attempt 2 · $1.23 · 1m02 · ctrl+c interrupt",
+      "› Retrying in 5s · attempt 2 · $1.23 · 1m02 · ctrl+c interrupt",
     )
   } finally {
     app.renderer.destroy()
@@ -193,7 +193,7 @@ test("narrow retry lines truncate the backoff before the interrupt command", asy
     await app.renderOnce()
     await app.renderOnce()
     const frame = app.captureCharFrame()
-    expect(frame).toContain("› Working")
+    expect(frame).toContain("› ")
     expect(frame).toContain("ctrl+c interrupt")
     expect(frame).not.toContain("$0.00")
     expect(frame).not.toContain("attempt 2")
