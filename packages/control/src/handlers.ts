@@ -220,6 +220,32 @@ const MachineHandler = HttpApiBuilder.group(RemoteApi, "remote.machine", (handle
         }),
       )
       .handle(
+        "machine.workspace.list",
+        Effect.fn(function* (ctx) {
+          const principal = yield* authorize
+          // Ownership is checked by the machine read, so another account sees
+          // not-found rather than an empty list.
+          yield* machines.get(principal.accountID, ctx.params.id)
+          const registry = yield* Registry.Service
+          return {
+            revision: yield* registry.revision(ctx.params.id),
+            data: yield* registry.workspaces(ctx.params.id),
+          }
+        }),
+      )
+      .handle(
+        "machine.session.list",
+        Effect.fn(function* (ctx) {
+          const principal = yield* authorize
+          yield* machines.get(principal.accountID, ctx.params.id)
+          const registry = yield* Registry.Service
+          return {
+            revision: yield* registry.revision(ctx.params.id),
+            data: yield* registry.sessions(ctx.params.id, ctx.query.limit ?? 50),
+          }
+        }),
+      )
+      .handle(
         "machine.revoke",
         Effect.fn(function* (ctx) {
           const principal = yield* authorize

@@ -153,6 +153,21 @@ const program = Effect.gen(function* () {
       )
       check("listing machines without a token is refused", anonymous.status === 401)
 
+      const stranger = yield* Effect.promise(() =>
+        json<{ tokens: { access: string } }>(base, "api/remote/account", {
+          method: "POST",
+          body: JSON.stringify({ email: "stranger@example.test", password: "another-long-password" }),
+        }),
+      )
+      const strangerWorkspaces = yield* Effect.promise(() =>
+        fetch(new URL(`api/remote/machine/${enrollment.machineID}/workspace`, base.endsWith("/") ? base : `${base}/`), {
+          headers: { authorization: `Bearer ${stranger.tokens.access}` },
+        }).then((response) => response.status),
+      )
+      // Not-found, not an empty list: another account must not learn that the
+      // machine exists.
+      check("another account cannot read a machine it does not own", strangerWorkspaces === 404)
+
       // --- the machine link, driven by the connector's own client ----------
       const key = yield* Identity.loadOrCreate
       let welcome: { heartbeat_ms: number; v: number } | undefined
@@ -211,6 +226,27 @@ const program = Effect.gen(function* () {
         json<{ data: ReadonlyArray<{ status: string }> }>(base, "api/remote/machine", { headers: authorization }),
       )
       check("a connected machine reads as online", online.data[0]?.status === "online")
+
+      // The read API is what an app actually opens with.
+      const readWorkspaces = yield* Effect.promise(() =>
+        json<{ revision: number; data: ReadonlyArray<{ directory: string }> }>(
+          base,
+          `api/remote/machine/${enrollment.machineID}/workspace`,
+          { headers: authorization },
+        ),
+      )
+      check("the workspace list is served over HTTP", readWorkspaces.data.length === 1)
+      check("the workspace list carries a revision", readWorkspaces.revision > 0)
+
+      const readSessions = yield* Effect.promise(() =>
+        json<{ revision: number; data: ReadonlyArray<{ title?: string }> }>(
+          base,
+          `api/remote/machine/${enrollment.machineID}/session`,
+          { headers: authorization },
+        ),
+      )
+      check("the session list is served over HTTP", readSessions.data.length === 1)
+      check("the session list carries the published title", readSessions.data[0]?.title === "Fix the flaky test")
 
       // Revocation must stop the connector, not just the credential.
       yield* Effect.promise(() =>

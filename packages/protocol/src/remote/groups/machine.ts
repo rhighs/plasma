@@ -1,3 +1,5 @@
+import { RemoteFrame } from "@supercode/schema/remote-frame"
+import { Schema } from "effect"
 import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { UnauthorizedError } from "../../errors.js"
@@ -27,6 +29,16 @@ export const MachinePublicGroup = HttpApiGroup.make("remote.machine.public")
   .annotateMerge(OpenApi.annotations({ title: "machine challenge", description: "Pre-socket machine authentication." }))
 
 /** Account-scoped machine management. */
+const WorkspaceList = Schema.Struct({
+  revision: Schema.Number,
+  data: Schema.Array(RemoteFrame.Workspace),
+}).annotate({ identifier: "RemoteMachine.WorkspaceList" })
+
+const SessionList = Schema.Struct({
+  revision: Schema.Number,
+  data: Schema.Array(RemoteFrame.Session),
+}).annotate({ identifier: "RemoteMachine.SessionList" })
+
 export const MachineGroup = HttpApiGroup.make("remote.machine")
   .add(
     HttpApiEndpoint.get("machine.list", "/api/remote/machine", {
@@ -61,6 +73,35 @@ export const MachineGroup = HttpApiGroup.make("remote.machine")
       error: [MachineNotFoundError, UnauthorizedError],
     }).annotateMerge(
       OpenApi.annotations({ identifier: "machine.rename", summary: "Rename a machine", description: "Changes the display name only." }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("machine.workspace.list", "/api/remote/machine/:id/workspace", {
+      params: { id: RemoteMachine.ID },
+      success: WorkspaceList,
+      error: [MachineNotFoundError, UnauthorizedError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "machine.workspace.list",
+        summary: "Workspaces on a machine",
+        description:
+          "The directories this machine can run a session in, grouped by project. Served from the control plane's index of the last snapshot the machine published, so it is available while the machine is offline and is a cache rather than the authority.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("machine.session.list", "/api/remote/machine/:id/session", {
+      params: { id: RemoteMachine.ID },
+      query: { limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(200))) },
+      success: SessionList,
+      error: [MachineNotFoundError, UnauthorizedError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "machine.session.list",
+        summary: "Sessions on a machine",
+        description:
+          "Recent sessions, newest activity first, from the same index. `revision` lets a client notice a stale view instead of merging one.",
+      }),
     ),
   )
   .add(
