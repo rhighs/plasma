@@ -191,6 +191,29 @@ export const WorkflowGroup = HttpApiGroup.make("server.workflow")
     }).annotateMerge(docs("workflow.list", "List workflow runs", "Recent workflow runs a session owns.")),
   )
   .add(
+    HttpApiEndpoint.get("workflow.recent", "/api/workflow", {
+      query: Schema.Struct({
+        sessionID: Schema.optional(Session.ID).annotate({
+          description: "Only runs this session owns. When omitted, returns runs across sessions.",
+        }),
+        limit: Schema.optional(
+          Schema.NumberFromString.check(
+            Schema.isInt(),
+            Schema.isGreaterThanOrEqualTo(1),
+            Schema.isLessThanOrEqualTo(100),
+          ),
+        ).annotate({ description: "Maximum number of runs to return, newest first. Defaults to 20." }),
+      }),
+      success: Schema.Struct({ data: Schema.Array(Workflow.Run) }),
+    }).annotateMerge(
+      docs(
+        "workflow.recent",
+        "List recent workflow runs",
+        "Recent workflow runs across sessions, newest first, optionally for one session.",
+      ),
+    ),
+  )
+  .add(
     HttpApiEndpoint.post("workflow.start", "/api/session/:sessionID/workflow", {
       params: { sessionID: Session.ID },
       payload: Schema.Struct({

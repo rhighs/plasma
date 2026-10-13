@@ -212,6 +212,14 @@ export const WorkflowHandler = HttpApiBuilder.group(Api, "server.workflow", (han
           Effect.map((data) => ({ data })),
         ),
       )
+      .handle("workflow.recent", (ctx) =>
+        workflows
+          .list({
+            ...(ctx.query.sessionID ? { sessionID: ctx.query.sessionID } : {}),
+            limit: ctx.query.limit ?? 20,
+          })
+          .pipe(Effect.map((data) => ({ data }))),
+      )
       .handle("workflow.start", (ctx) =>
         workflows
           .start({

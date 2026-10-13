@@ -1106,6 +1106,95 @@ test("classifies live tool rows independently of their call ID", async () => {
   }
 })
 
+test("live steps keep one tool run and one footer per run", async () => {
+  const events = createEventStream()
+  const sessionID = "session-live-run"
+  const calls = createFetch((url) => {
+    if (url.pathname === `/api/session/${sessionID}/message`) return json({ data: [], cursor: {} })
+  }, events)
+  let rows!: ReturnType<typeof createSessionRows>
+  let client!: ReturnType<typeof useClient>
+
+  function Probe() {
+    client = useClient()
+    rows = createSessionRows(() => sessionID)
+    return <box />
+  }
+
+  const app = await testRender(() => (
+    <TestTuiContexts>
+      <ClientProvider api={createApi(calls.fetch)}>
+        <ProjectProvider>
+          <DataProvider>
+            <Probe />
+          </DataProvider>
+        </ProjectProvider>
+      </ClientProvider>
+    </TestTuiContexts>
+  ))
+
+  const step = (seq: number, assistantMessageID: string, toolID: string) => {
+    emitEvent(events, {
+      id: `evt_started_${toolID}`,
+      created: seq,
+      type: "session.step.started",
+      durable: durable(sessionID, seq),
+      data: {
+        started: seq,
+        sessionID,
+        assistantMessageID,
+        agent: "build",
+        model: { id: "model", providerID: "provider" },
+      },
+    })
+    emitEvent(events, {
+      id: `evt_tool_${toolID}`,
+      created: seq,
+      type: "session.tool.input.started",
+      durable: durable(sessionID, seq),
+      data: { sessionID, assistantMessageID, id: toolID, name: "bash" },
+    })
+    emitEvent(events, {
+      id: `evt_ended_${toolID}`,
+      created: seq,
+      type: "session.step.ended",
+      durable: durable(sessionID, seq + 1),
+      data: {
+        sessionID,
+        assistantMessageID,
+        finish: "stop",
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    })
+  }
+
+  try {
+    await wait(() => client.connection.status() === "connected")
+    step(1, "message-1", "call-1")
+    step(3, "message-2", "call-2")
+    await wait(() => rows.some((row) => row.type === "assistant-footer" && row.messageID === "message-2"))
+
+    // The second step joins the run behind the first step's footer and replaces it.
+    expect(rows).toEqual([
+      {
+        type: "group",
+        kind: "tools",
+        pending: [],
+        completed: true,
+        size: 2,
+        children: [
+          { type: "entry", entry: { type: "part", ref: { messageID: "message-1", partID: "call-1" } }, size: 1 },
+          { type: "entry", entry: { type: "part", ref: { messageID: "message-2", partID: "call-2" } }, size: 1 },
+        ],
+      },
+      { type: "assistant-footer", messageID: "message-2" },
+    ])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("loads older pages until the oldest exploration group is complete before reporting sync", async () => {
   const events = createEventStream()
   const sessionID = "session-boundary"

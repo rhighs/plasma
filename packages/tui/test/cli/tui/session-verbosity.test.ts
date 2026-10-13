@@ -52,7 +52,8 @@ const instruction = (id: string, paths: string[]): SessionMessageInfo => ({
 
 test("every summarizable tool joins one tools run at every level", () => {
   for (const verbosity of ["medium", "high"] as const) {
-    expect(partPath({ type: "reasoning" }, verbosity)).toEqual(["reasoning"])
+    expect(partPath({ type: "reasoning" }, verbosity, "shown")).toEqual(["reasoning"])
+    expect(partPath({ type: "reasoning" }, verbosity, "hidden")).toEqual(["tools", "reasoning"])
     expect(partPath({ type: "tool", name: "read" }, verbosity)).toEqual(["tools"])
     expect(partPath({ type: "tool", name: "webfetch" }, verbosity)).toEqual(["tools"])
     expect(partPath({ type: "tool", name: "websearch" }, verbosity)).toEqual(["tools"])

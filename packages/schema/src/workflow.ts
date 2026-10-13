@@ -80,9 +80,17 @@ export const Run = Schema.Struct({
 }).annotate({ identifier: "Workflow.Run" })
 export interface Run extends Schema.Schema.Type<typeof Run> {}
 
+export const Phase = Schema.Struct({
+  title: Schema.String,
+  detail: optional(Schema.String),
+}).annotate({ identifier: "Workflow.Phase" })
+export interface Phase extends Schema.Schema.Type<typeof Phase> {}
+
 export const Definition = Schema.Struct({
   name: Schema.String,
   description: optional(Schema.String),
+  /** Phases the script declares up front; the workflow page lists them before the run reaches them. */
+  phases: optional(Schema.Array(Phase)),
   source: Source,
   path: optional(Schema.String),
 }).annotate({ identifier: "Workflow.Definition" })

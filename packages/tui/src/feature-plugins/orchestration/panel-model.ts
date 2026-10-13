@@ -1,5 +1,7 @@
 import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import type { ConnectionStatus } from "@supercode/plugin/tui/context"
+import type { ResolvedTheme } from "@supercode/theme/tui"
+import type { RGBA } from "@opentui/core"
 import { clock, SEP } from "../../component/progress/format"
 import { resultText } from "./evidence"
 
@@ -93,6 +95,51 @@ const LABEL: Record<RowState, string> = {
 }
 
 export const stateLabel = (state: RowState): string => LABEL[state]
+
+/** State glyphs; colour never carries the state alone, every row also names it. */
+export const STATE_GLYPH: Record<RowState, string> = {
+  pending: "○",
+  ready: "○",
+  blocked: "⊘",
+  running: "◐",
+  waiting: "◌",
+  completed: "✓",
+  failed: "×",
+  cancelled: "×",
+  timed_out: "×",
+  interrupted: "○",
+  unknown: "?",
+}
+
+export function stateTone(theme: ResolvedTheme, state: RowState): RGBA {
+  const text = theme.text
+  if (state === "running") return text.activity
+  if (state === "failed" || state === "timed_out") return text.feedback.error.base
+  if (state === "blocked" || state === "waiting") return text.feedback.warning.base
+  if (state === "completed") return text.base
+  return text.muted
+}
+
+const RUN_STATE: Record<WorkflowRun["status"], RowState> = {
+  queued: "pending",
+  running: "running",
+  waiting: "waiting",
+  paused: "interrupted",
+  failed: "failed",
+  completed: "completed",
+  cancelled: "cancelled",
+}
+
+export const runState = (status: WorkflowRun["status"]): RowState => RUN_STATE[status]
+
+/** Initial-cursor candidates: the first row in one of these states is focused for the user. */
+const FOCUS = new Set<RowState>(["running", "waiting", "ready", "blocked", "failed", "timed_out"])
+
+/** The row a fresh cursor starts on: the first one needing attention, else the top. */
+export function focusIndex(rows: readonly PanelRow[]): number {
+  const index = rows.findIndex((row) => FOCUS.has(row.state))
+  return index < 0 ? 0 : index
+}
 
 /**
  * A running row whose last write is older than this is annotated "no update";

@@ -84,6 +84,30 @@ describe("promptStatus", () => {
     expect(withoutBar).toContain("opus-4.1")
   })
 
+  test("keeps the ultracode keyword until last, then drops it before the model", () => {
+    const keyword = { text: "ultracode", tone: "activity" as const, suffix: "alt+u to ignore" }
+    const spans = promptStatus({ ...base, width: 300, keyword })
+
+    expect(spans.find((span) => span.text === "ultracode")?.tone).toBe("activity")
+    expect(spans.find((span) => span.text === " · alt+u to ignore")?.tone).toBe("muted")
+    expect(promptStatusText(spans)).toEndWith("2 agents │ ultracode · alt+u to ignore")
+
+    const full = promptStatusText(spans).length
+    // The context bar goes before the keyword hint does.
+    const withoutBar = promptStatusText(promptStatus({ ...base, width: full - 50, keyword }))
+    expect(withoutBar).not.toContain("▰")
+    expect(withoutBar).toContain("ultracode · alt+u to ignore")
+    // The model label stays when the keyword finally drops.
+    const narrow = promptStatusText(promptStatus({ ...base, width: full - 60, keyword }))
+    expect(narrow).not.toContain("ultracode")
+    expect(narrow).toContain("opus-4.1 high")
+  })
+
+  test("omits the keyword suffix when there is no hint", () => {
+    const spans = promptStatus({ ...base, width: 300, keyword: { text: "ultracode ignored", tone: "muted" } })
+    expect(promptStatusText(spans)).toEndWith("2 agents │ ultracode ignored")
+  })
+
   test("shortens the path from the left, keeping model and ctx", () => {
     const line = text(62)
     expect(line).toContain("…/acme-api main")

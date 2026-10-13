@@ -4,9 +4,11 @@ import { createStore, produce, reconcile } from "solid-js/store"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
 import { useClient } from "../../context/client"
+import { defaultThinkingMode } from "../../context/thinking"
 import {
   append,
   completePrevious,
+  defaultReasoning,
   groupRefs,
   hasPart,
   messagePath,
@@ -15,8 +17,10 @@ import {
   projectEntries,
   type AppendPart,
   type CacheUsage,
+  type GroupKind,
   type PartRef,
   type ProjectionEntry,
+  type Reasoning,
   type SessionRow,
   type Verbosity,
   defaultVerbosity,
@@ -62,6 +66,8 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
   const revertBoundary = () => data.session.get(sessionID())?.revert?.messageID
   const turnTokens = () => Boolean(config.data.debug?.turn_tokens)
   const verbosity = () => config.data.session?.verbosity ?? defaultVerbosity
+  const reasoning = (): Reasoning =>
+    (config.data.session?.thinking ?? defaultThinkingMode) === "hide" ? "hidden" : "shown"
 
   function reduce() {
     const messages = data.session.message.list(sessionID())
@@ -71,7 +77,13 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
       pending.flatMap((item) => (item.type === "user" && item.delivery === "queue" ? [item.id] : [])),
     )
     const visible = queued.size === 0 ? messages : messages.filter((message) => !queued.has(message.id))
-    const rows = reduceSessionRows(beforeRevert(visible, revertBoundary()), inputs, turnTokens(), verbosity())
+    const rows = reduceSessionRows(
+      beforeRevert(visible, revertBoundary()),
+      inputs,
+      turnTokens(),
+      verbosity(),
+      reasoning(),
+    )
     partitionPending(rows, pendingPermissions())
     const position = rows.findIndex((row) => row.type === "message" && inputs.has(row.messageID))
     rows.splice(
@@ -176,7 +188,7 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
     ),
   )
 
-  createEffect(on([turnTokens, verbosity], () => setRows(reconcile(reduce())), { defer: true }))
+  createEffect(on([turnTokens, verbosity, reasoning], () => setRows(reconcile(reduce())), { defer: true }))
 
   const appendMessage = (messageID: string) =>
     setRows(
@@ -195,7 +207,7 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
     setRows(
       produce((draft) => {
         if (!hasPart(draft, ref)) {
-          append(draft, ref, part, queuedStart(draft), verbosity())
+          append(draft, ref, part, queuedStart(draft), verbosity(), reasoning())
           return
         }
         if (part.type !== "reasoning" || part.time?.completed === undefined) return
@@ -209,13 +221,25 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
       }),
     )
 
+  /** A footer with nothing to report is the run's status line, not a per-step record. */
+  const plainFooter = (messageID: string) => {
+    const message = data.session.message.get(sessionID(), messageID)
+    return message?.type !== "assistant" || (!message.error && !message.retry)
+  }
+
   const appendFooter = (messageID: string) =>
     setRows(
       produce((draft) => {
         if (draft.some((row) => row.type === "assistant-footer" && row.messageID === messageID)) return
+        // A later plain footer replaces the run's previous plain one, so one run shows one.
         const index = queuedStart(draft)
-        completePrevious(draft, index)
-        draft.splice(index, 0, { type: "assistant-footer", messageID })
+        const previous = draft[index - 1]
+        const replace =
+          plainFooter(messageID) && previous?.type === "assistant-footer" && plainFooter(previous.messageID)
+        if (replace) draft.splice(index - 1, 1)
+        const at = replace ? index - 1 : index
+        completePrevious(draft, at)
+        draft.splice(at, 0, { type: "assistant-footer", messageID })
       }),
     )
 
@@ -320,6 +344,7 @@ export function reduceSessionRows(
   inputs = new Set<string>(),
   turnTokens = false,
   verbosity: Verbosity = defaultVerbosity,
+  reasoning: Reasoning = defaultReasoning,
 ) {
   const isInput = (message: SessionMessageInfo) => inputs.has(message.id)
   const pendingCompactions = messages.filter((message) => message.type === "compaction" && message.status === "running")
@@ -330,12 +355,24 @@ export function reduceSessionRows(
   // Without any idle marker, history predates markers and a turn ends with its terminal step.
   // With markers, steers keep the turn open, so usage accumulates until the marker closes it.
   const legacy = !messages.some((message) => message.type === "idle")
+  // A footer trails the run it follows. Defer it while later parts continue that run, and let a
+  // later plain footer replace the run's previous one, so one run shows one status line.
+  const trailing: ProjectionEntry[] = []
+  let trailingPlain = false
+  let lastPartPath: readonly GroupKind[] | undefined
+  const flushFooters = (rows: ProjectionEntry[]) => {
+    if (trailing.length === 0) return
+    rows.push(...trailing.splice(0))
+    trailingPlain = false
+  }
   const flushTurn = (rows: ProjectionEntry[]) => {
     if (!usage) return
     const steps = usage.steps.filter(hasTokenUsage)
     const last = steps.at(-1)
     usage.steps.length = 0
     if (!last) return
+    // The run's footer reads before the turn's usage line.
+    flushFooters(rows)
     rows.push({
       entry: {
         type: "turn-usage",
@@ -345,6 +382,24 @@ export function reduceSessionRows(
     })
     usage.previousTurnCache = { read: last.tokens.cache.read, model: last.model }
   }
+  const deferFooter = (message: SessionMessageAssistant) => {
+    const plain = !message.error && !message.retry
+    if (plain && trailingPlain) trailing.pop()
+    trailing.push({ entry: { type: "assistant-footer", messageID: message.id } })
+    trailingPlain = plain
+  }
+  const pushPart = (rows: ProjectionEntry[], entry: ProjectionEntry) => {
+    const path = entry.path ?? []
+    // Parts of one run leave the run's deferred footer behind them; anything else flushes it.
+    if (continuesRun(lastPartPath, path)) {
+      rows.push(entry)
+      lastPartPath = path
+      return
+    }
+    flushFooters(rows)
+    rows.push(entry)
+    lastPartPath = path
+  }
   const entries = [
     ...messages.filter((message) => !pending.has(message.id)),
     ...pendingCompactions,
@@ -352,11 +407,13 @@ export function reduceSessionRows(
   ].reduce<ProjectionEntry[]>((rows, message) => {
     if (message.type !== "assistant") {
       if (message.type === "idle") {
+        flushFooters(rows)
         flushTurn(rows)
         return rows
       }
       if (message.type === "synthetic" && !message.description?.trim()) return rows
       if (message.type === "compaction" && message.status === "completed" && usage) usage.previousTurnCache = undefined
+      flushFooters(rows)
       rows.push({
         entry: { type: "message", messageID: message.id },
         path: messagePath(message, verbosity),
@@ -369,20 +426,24 @@ export function reduceSessionRows(
     message.content.forEach((part) => {
       const partID = part.type === "tool" ? part.id : `${part.type}:${ordinals[part.type]++}`
       if ((part.type === "text" || part.type === "reasoning") && !part.text.trim()) return
-      rows.push({
+      pushPart(rows, {
         entry: { type: "part", ref: { messageID: message.id, partID } },
         part,
-        path: partPath(part, verbosity),
+        path: partPath(part, verbosity, reasoning),
       })
     })
     const terminal = (message.finish && !["tool-calls", "unknown"].includes(message.finish)) || message.error
-    if (terminal || message.retry) {
-      rows.push({ entry: { type: "assistant-footer", messageID: message.id } })
-    }
+    if (terminal || message.retry) deferFooter(message)
     if (terminal && legacy) flushTurn(rows)
     return rows
   }, [])
+  flushFooters(entries)
   return projectEntries(entries)
+}
+
+/** Whether a part joins the group the previous part opened, keeping a deferred footer behind both. */
+function continuesRun(previous: readonly GroupKind[] | undefined, path: readonly GroupKind[]) {
+  return previous !== undefined && previous.length > 0 && previous[0] === path[0]
 }
 
 export function cacheReuseDrop(previous: CacheUsage | undefined, current: CacheUsage) {

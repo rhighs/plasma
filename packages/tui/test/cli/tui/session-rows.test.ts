@@ -405,7 +405,7 @@ test("assigns stable kind ordinals within an assistant message", () => {
     ]),
   ]
 
-  expect(reduceSessionRows(messages)).toEqual([
+  expect(shown(messages)).toEqual([
     { type: "part", ref: { messageID: "assistant-1", partID: "text:0" } },
     {
       type: "group",
@@ -435,7 +435,7 @@ test("groups adjacent reasoning parts until a visible boundary", () => {
     ]),
   ]
 
-  expect(reduceSessionRows(messages)).toEqual([
+  expect(shown(messages)).toEqual([
     {
       type: "group",
       kind: "reasoning",
@@ -466,7 +466,7 @@ test("groups across empty assistant reasoning parts", () => {
     ]),
   ]
 
-  expect(reduceSessionRows(messages)).toEqual([
+  expect(shown(messages)).toEqual([
     {
       type: "group",
       kind: "reasoning",
@@ -587,6 +587,9 @@ test("renders synthetic messages with descriptions", () => {
     },
   ])
 })
+
+/** Reasoning rows exist only while reasoning is shown; hidden reasoning nests in the tool run. */
+const shown = (messages: SessionMessageInfo[]) => reduceSessionRows(messages, new Set(), false, "medium", "shown")
 
 function partChild(messageID: string, partID: string) {
   return { type: "entry" as const, entry: { type: "part" as const, ref: { messageID, partID } }, size: 1 as const }

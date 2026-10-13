@@ -1997,6 +1997,7 @@ export type WorkflowDefinitionListInput = { readonly sessionID: Session.ID }
 export type WorkflowDefinitionListOutput = ReadonlyArray<{
   readonly name: string
   readonly description?: string | undefined
+  readonly phases?: ReadonlyArray<{ readonly title: string; readonly detail?: string | undefined }> | undefined
   readonly source: "builtin" | "project" | "global" | "dynamic"
   readonly path?: string | undefined
 }>
@@ -2020,6 +2021,23 @@ export type WorkflowListOutput = ReadonlyArray<{
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }>
 export type WorkflowListOperation<E = never> = (input: WorkflowListInput) => Effect.Effect<WorkflowListOutput, E>
+
+export type WorkflowRecentInput = { readonly sessionID?: Session.ID | undefined; readonly limit?: number | undefined }
+export type WorkflowRecentOutput = ReadonlyArray<{
+  readonly id: string & Brand.Brand<"Workflow.RunID">
+  readonly sessionID: Session.ID
+  readonly workflow: string
+  readonly source: "builtin" | "project" | "global" | "dynamic"
+  readonly path?: string | undefined
+  readonly input?: string | undefined
+  readonly status: "queued" | "running" | "waiting" | "paused" | "failed" | "completed" | "cancelled"
+  readonly currentStep?: string | undefined
+  readonly reason?: string | undefined
+  readonly result?: unknown | undefined
+  readonly error?: string | undefined
+  readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
+}>
+export type WorkflowRecentOperation<E = never> = (input?: WorkflowRecentInput) => Effect.Effect<WorkflowRecentOutput, E>
 
 export type WorkflowStartInput = {
   readonly sessionID: Session.ID
@@ -2177,6 +2195,7 @@ export type WorkflowSaveInput = {
 export type WorkflowSaveOutput = {
   readonly name: string
   readonly description?: string | undefined
+  readonly phases?: ReadonlyArray<{ readonly title: string; readonly detail?: string | undefined }> | undefined
   readonly source: "builtin" | "project" | "global" | "dynamic"
   readonly path?: string | undefined
 }
@@ -2185,6 +2204,7 @@ export type WorkflowSaveOperation<E = never> = (input: WorkflowSaveInput) => Eff
 export interface WorkflowApi<E = never> {
   readonly definition: { readonly list: WorkflowDefinitionListOperation<E> }
   readonly list: WorkflowListOperation<E>
+  readonly recent: WorkflowRecentOperation<E>
   readonly start: WorkflowStartOperation<E>
   readonly interrupt: WorkflowInterruptOperation<E>
   readonly get: WorkflowGetOperation<E>

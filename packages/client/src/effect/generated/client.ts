@@ -295,6 +295,8 @@ import type {
   WorkflowDefinitionListOutput,
   WorkflowListInput,
   WorkflowListOutput,
+  WorkflowRecentInput,
+  WorkflowRecentOutput,
   WorkflowStartInput,
   WorkflowStartOutput,
   WorkflowInterruptInput,
@@ -1751,6 +1753,14 @@ const EndpointWorkflowList = (raw: RawClient["server.workflow"]) => (input: Work
     ),
   )
 
+const EndpointWorkflowRecent = (raw: RawClient["server.workflow"]) => (input?: WorkflowRecentInput) =>
+  preserveEffect<WorkflowRecentOutput>()(
+    raw["workflow.recent"]({ query: { sessionID: input?.["sessionID"], limit: input?.["limit"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointWorkflowStart = (raw: RawClient["server.workflow"]) => (input: WorkflowStartInput) =>
   preserveEffect<WorkflowStartOutput>()(
     raw["workflow.start"]({
@@ -1803,6 +1813,7 @@ const EndpointWorkflowSave = (raw: RawClient["server.workflow"]) => (input: Work
 const adaptGroupWorkflow = (raw: RawClient["server.workflow"]) => ({
   definition: { list: EndpointWorkflowDefinitionList(raw) },
   list: EndpointWorkflowList(raw),
+  recent: EndpointWorkflowRecent(raw),
   start: EndpointWorkflowStart(raw),
   interrupt: EndpointWorkflowInterrupt(raw),
   get: EndpointWorkflowGet(raw),

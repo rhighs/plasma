@@ -1,4 +1,3 @@
-import type { WorkflowRun } from "@supercode/client"
 import type { ConnectionStatus, PanelInput } from "@supercode/plugin/tui/context"
 import type { Plugin } from "@supercode/plugin/tui"
 import { TextAttributes } from "@opentui/core"
@@ -9,12 +8,16 @@ import { pulseAt, useNow } from "../../component/progress/pulse"
 import { currentRun, orchestration } from "../../context/orchestration"
 import { lines } from "./evidence"
 import {
+  focusIndex,
   freshnessLabel,
   latestWrite,
   panelCounts,
   panelRows,
   quiet,
   rowMeta,
+  runState,
+  STATE_GLYPH,
+  stateTone,
   type PanelRow,
   type RowState,
 } from "./panel-model"
@@ -23,34 +26,6 @@ type Context = Plugin.Context
 
 /** Content name this plugin registers with `ui.panel`; the slot renders only for it. */
 export const PANEL = "workflow"
-
-/** State glyphs; colour never carries the state alone, every row also names it. */
-const STATE_GLYPH: Record<RowState, string> = {
-  pending: "○",
-  ready: "○",
-  blocked: "⊘",
-  running: "◐",
-  waiting: "◌",
-  completed: "✓",
-  failed: "×",
-  cancelled: "×",
-  timed_out: "×",
-  interrupted: "○",
-  unknown: "?",
-}
-
-const RUN_TONE: Record<WorkflowRun["status"], RowState> = {
-  queued: "pending",
-  running: "running",
-  waiting: "waiting",
-  paused: "interrupted",
-  failed: "failed",
-  completed: "completed",
-  cancelled: "cancelled",
-}
-
-/** Initial-cursor candidates: the first row in one of these states is focused for the user. */
-const FOCUS = new Set<RowState>(["running", "waiting", "ready", "blocked", "failed", "timed_out"])
 
 export function workflowPanelPreference(context: Context) {
   return context.storage.store("panel", { initial: { enabled: false } })
@@ -170,10 +145,7 @@ export function WorkflowPanel(props: {
   const allRows = createMemo(() => (run() ? panelRows(steps(), tasks(), new Set()) : []))
   const counts = createMemo(() => panelCounts(allRows()))
   const [selected, setSelected] = createSignal<string>()
-  const fallback = createMemo(() => {
-    const index = rows().findIndex((row) => FOCUS.has(row.state))
-    return index < 0 ? 0 : index
-  })
+  const fallback = createMemo(() => focusIndex(rows()))
   const at = createMemo(() => {
     const index = rows().findIndex((row) => row.id === selected())
     return index < 0 ? Math.min(fallback(), Math.max(0, rows().length - 1)) : index
@@ -208,14 +180,7 @@ export function WorkflowPanel(props: {
     return item ? latestWrite(item, steps(), tasks()) : undefined
   })
 
-  const tone = (state: RowState) => {
-    const text = theme().text
-    if (state === "running") return text.activity
-    if (state === "failed" || state === "timed_out") return text.feedback.error.base
-    if (state === "blocked" || state === "waiting") return text.feedback.warning.base
-    if (state === "completed") return text.base
-    return text.muted
-  }
+  const tone = (state: RowState) => stateTone(theme(), state)
 
   context.keymap.layer(() => ({
     priority: 20,
@@ -289,7 +254,7 @@ export function WorkflowPanel(props: {
               <text wrapMode="none" truncate fg={theme().text.base}>
                 <span style={{ fg: theme().text.muted }}>workflow{SEP}</span>
                 <b>{item().workflow}</b>
-                <span style={{ fg: tone(RUN_TONE[item().status]) }}> {item().status}</span>
+                <span style={{ fg: tone(runState(item().status)) }}> {item().status}</span>
               </text>
               <text wrapMode="none" truncate fg={theme().text.muted}>
                 {freshnessLabel(context.connection.status(), updated(), now())}

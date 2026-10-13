@@ -2,6 +2,9 @@ import type { SessionMessageAssistantReasoning } from "@supercode/client"
 
 export type ThinkingMode = "show" | "hide"
 
+/** The setting is optional in config; hidden is the default. */
+export const defaultThinkingMode: ThinkingMode = "hide"
+
 const MODES: readonly ThinkingMode[] = ["show", "hide"] as const
 
 /** Visible reasoning text; OpenRouter encrypts some blocks and leaves a placeholder. */

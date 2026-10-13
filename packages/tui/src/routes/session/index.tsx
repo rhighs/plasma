@@ -88,7 +88,7 @@ import { DialogExportResult } from "../../ui/dialog-export-result"
 import { sessionEpilogue } from "../../util/presentation"
 import { useConfig } from "../../config"
 import { copyNotice, useClipboard } from "../../context/clipboard"
-import { nextThinkingMode, type ThinkingMode } from "../../context/thinking"
+import { defaultThinkingMode, nextThinkingMode, type ThinkingMode } from "../../context/thinking"
 import { getScrollAcceleration } from "../../util/scroll"
 import { collapseShellOutput, collapseToolOutput } from "../../util/collapse-tool-output"
 import { Keymap, type KeymapCommand } from "../../context/keymap"
@@ -230,7 +230,7 @@ export function Session(props: {
   })
 
   const dimensions = useTerminalDimensions()
-  const thinkingMode = createMemo<ThinkingMode>(() => config.session?.thinking ?? "hide")
+  const thinkingMode = createMemo<ThinkingMode>(() => config.session?.thinking ?? defaultThinkingMode)
   const showScrollbar = createMemo(() => config.session?.scrollbar ?? false)
   const markdownMode = createMemo(() => config.session?.markdown ?? "rendered")
   const diffWrapMode = createMemo(() => config.diffs?.wrap ?? "word")
@@ -1766,7 +1766,12 @@ function SessionRowView(props: SessionRowViewProps) {
     node: target,
   })
   return (
-    <box ref={setTarget} id={sessionRowID(props.row, props.boundaryID)} marginTop={1} flexShrink={0}>
+    <box
+      ref={setTarget}
+      id={sessionRowID(props.row, props.boundaryID)}
+      marginTop={props.row.type === "group" || props.row.type === "message" ? 1 : 0}
+      flexShrink={0}
+    >
       <Switch>
         <Match when={props.row.type === "group" ? props.row : undefined}>
           {(row) => (
@@ -3246,15 +3251,13 @@ function Write(props: ToolProps) {
           path={{ label: "# Wrote", value: pathFormatter.format(stringValue(props.input.path)) }}
           part={props.part}
         >
-          <line_number fg={theme.text.muted} minWidth={3} paddingRight={1}>
-            <code
-              conceal={false}
-              fg={theme.text.base}
-              filetype={filetype(stringValue(props.input.path))}
-              syntaxStyle={syntax()}
-              content={expanded() ? code() : lines().slice(0, INLINE_PREVIEW_LINES).join("\n")}
-            />
-          </line_number>
+          <code
+            conceal={false}
+            fg={theme.text.base}
+            filetype={filetype(stringValue(props.input.path))}
+            syntaxStyle={syntax()}
+            content={expanded() ? code() : lines().slice(0, INLINE_PREVIEW_LINES).join("\n")}
+          />
           <PreviewLimit
             hidden={lines().length - INLINE_PREVIEW_LINES}
             expanded={expanded()}
@@ -3541,28 +3544,26 @@ function Edit(props: ToolProps) {
       <Match when={file()}>
         {(item) => (
           <BlockTool path={{ label: "← Edit", value: pathFormatter.format(path()) }} part={props.part}>
-            <box paddingLeft={1}>
-              <PatchDiff
-                diff={expanded() ? item().patch : limited().patch}
-                hunkFg={theme.diff.text.hunkHeader}
-                view={view()}
-                filetype={filetype(path())}
-                syntaxStyle={syntax()}
-                showLineNumbers={true}
-                width="100%"
-                wrapMode={ctx.diffWrapMode()}
-                fg={theme.text.base}
-                addedBg={theme.diff.background.added}
-                removedBg={theme.diff.background.removed}
-                contextBg={theme.diff.background.context}
-                addedSignColor={theme.diff.highlight.added}
-                removedSignColor={theme.diff.highlight.removed}
-                lineNumberFg={theme.diff.lineNumber.text}
-                lineNumberBg={theme.diff.background.context}
-                addedLineNumberBg={theme.diff.lineNumber.background.added}
-                removedLineNumberBg={theme.diff.lineNumber.background.removed}
-              />
-            </box>
+            <PatchDiff
+              diff={expanded() ? item().patch : limited().patch}
+              hunkFg={theme.diff.text.hunkHeader}
+              view={view()}
+              filetype={filetype(path())}
+              syntaxStyle={syntax()}
+              showLineNumbers={true}
+              width="100%"
+              wrapMode={ctx.diffWrapMode()}
+              fg={theme.text.base}
+              addedBg={theme.diff.background.added}
+              removedBg={theme.diff.background.removed}
+              contextBg={theme.diff.background.context}
+              addedSignColor={theme.diff.highlight.added}
+              removedSignColor={theme.diff.highlight.removed}
+              lineNumberFg={theme.diff.lineNumber.text}
+              lineNumberBg={theme.diff.background.context}
+              addedLineNumberBg={theme.diff.lineNumber.background.added}
+              removedLineNumberBg={theme.diff.lineNumber.background.removed}
+            />
             <PreviewLimit
               hidden={limited().hidden}
               expanded={expanded()}
@@ -3640,28 +3641,26 @@ function ApplyPatch(props: ToolProps) {
                     </text>
                   }
                 >
-                  <box paddingLeft={1}>
-                    <PatchDiff
-                      diff={expanded[file.relativePath] ? file.patch : (limited().get(file.relativePath)?.patch ?? "")}
-                      hunkFg={theme.diff.text.hunkHeader}
-                      view={view()}
-                      filetype={filetype(file.relativePath)}
-                      syntaxStyle={syntax()}
-                      showLineNumbers={true}
-                      width="100%"
-                      wrapMode={ctx.diffWrapMode()}
-                      fg={theme.text.base}
-                      addedBg={theme.diff.background.added}
-                      removedBg={theme.diff.background.removed}
-                      contextBg={theme.diff.background.context}
-                      addedSignColor={theme.diff.highlight.added}
-                      removedSignColor={theme.diff.highlight.removed}
-                      lineNumberFg={theme.diff.lineNumber.text}
-                      lineNumberBg={theme.diff.background.context}
-                      addedLineNumberBg={theme.diff.lineNumber.background.added}
-                      removedLineNumberBg={theme.diff.lineNumber.background.removed}
-                    />
-                  </box>
+                  <PatchDiff
+                    diff={expanded[file.relativePath] ? file.patch : (limited().get(file.relativePath)?.patch ?? "")}
+                    hunkFg={theme.diff.text.hunkHeader}
+                    view={view()}
+                    filetype={filetype(file.relativePath)}
+                    syntaxStyle={syntax()}
+                    showLineNumbers={true}
+                    width="100%"
+                    wrapMode={ctx.diffWrapMode()}
+                    fg={theme.text.base}
+                    addedBg={theme.diff.background.added}
+                    removedBg={theme.diff.background.removed}
+                    contextBg={theme.diff.background.context}
+                    addedSignColor={theme.diff.highlight.added}
+                    removedSignColor={theme.diff.highlight.removed}
+                    lineNumberFg={theme.diff.lineNumber.text}
+                    lineNumberBg={theme.diff.background.context}
+                    addedLineNumberBg={theme.diff.lineNumber.background.added}
+                    removedLineNumberBg={theme.diff.lineNumber.background.removed}
+                  />
                   <PreviewLimit
                     hidden={limited().get(file.relativePath)?.hidden ?? 0}
                     expanded={expanded[file.relativePath] ?? false}

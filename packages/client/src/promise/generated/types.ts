@@ -543,12 +543,7 @@ export type MailboxInfo1 = {
   time: { created: number; read?: number }
 }
 
-export type WorkflowDefinition = {
-  name: string
-  description?: string
-  source: "builtin" | "project" | "global" | "dynamic"
-  path?: string
-}
+export type WorkflowPhase = { title: string; detail?: string }
 
 export type WorkflowRun1 = {
   id: string
@@ -2010,6 +2005,14 @@ export type ConfigHooks = {
 }
 
 export type ConfigCompat = { claude?: ConfigCompatClaude }
+
+export type WorkflowDefinition = {
+  name: string
+  description?: string
+  phases?: Array<WorkflowPhase>
+  source: "builtin" | "project" | "global" | "dynamic"
+  path?: string
+}
 
 export type WorkflowDetail = { run: WorkflowRun1; steps: Array<WorkflowStep1> }
 
@@ -9481,6 +9484,13 @@ export type WorkflowDefinitionListOutput = { data: Array<WorkflowDefinition> }["
 export type WorkflowListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
 export type WorkflowListOutput = { data: Array<WorkflowRun1> }["data"]
+
+export type WorkflowRecentInput = {
+  readonly sessionID?: { readonly sessionID?: string | undefined; readonly limit?: number | undefined }["sessionID"]
+  readonly limit?: { readonly sessionID?: string | undefined; readonly limit?: number | undefined }["limit"]
+}
+
+export type WorkflowRecentOutput = { data: Array<WorkflowRun1> }["data"]
 
 export type WorkflowStartInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]

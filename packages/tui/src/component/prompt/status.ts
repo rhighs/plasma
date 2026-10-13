@@ -16,6 +16,7 @@ export type PromptStatusInput = {
   diff?: { additions: number; deletions: number }
   tps?: number
   agents?: number
+  keyword?: { text: string; tone: PromptStatusTone; suffix?: string }
 }
 
 type Level = {
@@ -25,6 +26,7 @@ type Level = {
   cost: boolean
   usage: boolean
   bar: boolean
+  keyword: boolean
   directory?: string
   place: boolean
 }
@@ -44,6 +46,7 @@ export function promptStatus(input: PromptStatusInput): PromptStatusSpan[] {
     cost: true,
     usage: true,
     bar: true,
+    keyword: true,
     directory: input.directory,
     place: true,
   }
@@ -53,8 +56,10 @@ export function promptStatus(input: PromptStatusInput): PromptStatusSpan[] {
     { diff: false },
     { cost: false },
     { usage: false },
-    // The context meter is the last optional segment dropped: percent, warning and model stay.
     { bar: false },
+    // The keyword hint is the last optional segment dropped; the context meter
+    // bar goes just before it, and percent, warning and model always stay.
+    { keyword: false },
   ]
   const levels = steps.reduce<Level[]>((acc, step) => [...acc, { ...acc[acc.length - 1]!, ...step }], [full])
   const hit = levels.map((level) => build(input, level)).find((spans) => fits(spans, input.width))
@@ -109,6 +114,11 @@ function build(input: PromptStatusInput, level: Level) {
   if (input.tps && level.tps) segs.push([{ text: `${Math.round(input.tps)} tok/s`, tone: "base" }])
   if (input.agents)
     segs.push([{ text: `${input.agents} agent${input.agents === 1 ? "" : "s"}`, tone: "activity", id: "agents" }])
+  if (input.keyword && level.keyword)
+    segs.push([
+      { text: input.keyword.text, tone: input.keyword.tone },
+      ...(input.keyword.suffix ? [{ text: ` · ${input.keyword.suffix}`, tone: "muted" as const }] : []),
+    ])
   return segs.flatMap((seg, idx) => (idx ? [SEP, ...seg] : seg))
 }
 

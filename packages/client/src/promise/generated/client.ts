@@ -292,6 +292,8 @@ import type {
   WorkflowDefinitionListOutput,
   WorkflowListInput,
   WorkflowListOutput,
+  WorkflowRecentInput,
+  WorkflowRecentOutput,
   WorkflowStartInput,
   WorkflowStartOutput,
   WorkflowInterruptInput,
@@ -2465,6 +2467,18 @@ export function make(options: ClientOptions) {
             path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow`,
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      recent: (input?: WorkflowRecentInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: WorkflowRecentOutput }>(
+          {
+            method: "GET",
+            path: `/api/workflow`,
+            query: { sessionID: input?.["sessionID"], limit: input?.["limit"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
             empty: false,
           },
           requestOptions,

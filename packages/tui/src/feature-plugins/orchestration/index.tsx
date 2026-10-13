@@ -18,6 +18,8 @@ import { Progress, ROUTE, WorkflowPage } from "./view"
 import { UnreadHint } from "./channel"
 import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
 import { closeWorkflowPanel, PANEL, WorkflowPanel, WorkflowPanelControl } from "./panel"
+import { saveWorkflow, startWorkflow } from "./actions"
+import { openWorkflowLauncher } from "./dialog-workflow"
 
 const FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
@@ -197,15 +199,9 @@ export default Plugin.define({
       return created.id
     }
 
-    const start = async (sessionID: string, workflow: string, input: string) => {
-      await client.workflow
-        .start({ sessionID, workflow, ...(input ? { input } : {}) })
-        .then((run) => {
-          upsertRun(run)
-          toast(`Started workflow ${run.workflow}`, "info")
-        })
-        .catch((error: unknown) => toast(message(error), "error"))
-    }
+    /** The session's dynamic run with a script on disk, if any: the only run save applies to. */
+    const savable = (sessionID: string) =>
+      (orchestration.runs[sessionID] ?? []).find((run) => run.source === "dynamic" && run.path !== undefined)
 
     const [agentsFocused, setAgentsFocused] = createSignal(false)
     createEffect(
@@ -232,6 +228,7 @@ export default Plugin.define({
             context={context}
             sessionID={sessionID}
             runID={runID}
+            onOpenRun={(id, run) => void view(id, run)}
             onBack={() => context.ui.router.navigate({ type: "session", sessionID })}
           />
         )
@@ -346,7 +343,7 @@ export default Plugin.define({
               id: "workflow.run",
               title: "Workflow",
               description:
-                "Start a workflow (run <name> for one named like a control), or pause, resume, retry, cancel or show the current one",
+                "Open the workflow picker, run <name> directly, or pause, resume, retry, cancel or show the current one",
               group: "Session",
               palette: true,
               async run(input) {
@@ -358,30 +355,35 @@ export default Plugin.define({
                 }
                 const id = current ?? (await open())
                 if (!id) return
-                if (parsed) return start(id, parsed.workflow, parsed.input)
-                const definitions = await client.workflow.definition.list({ sessionID: id }).catch(() => [])
-                const workflow = await context.ui.dialog.select({
-                  title: "Workflow",
-                  options: definitions.map((item) => ({
-                    title: item.name,
-                    value: item.name,
-                    description: item.description,
-                    footer: item.source,
-                  })),
+                if (parsed) return void startWorkflow(context, id, parsed.workflow, parsed.input)
+                openWorkflowLauncher({
+                  context,
+                  sessionID: id,
+                  onOpenRun: (session, run) => view(session, run),
                 })
-                if (!workflow) return
-                const text = await context.ui.dialog.prompt({
-                  title: workflow,
-                  placeholder: "What should it do? (optional when a goal is set)",
-                })
-                if (text === undefined) return
-                return start(id, workflow, text)
+              },
+            },
+            {
+              id: "workflow.save",
+              title: "Save workflow script",
+              description:
+                "Save this session's dynamic workflow script as a named workflow in the project or globally",
+              group: "Session",
+              palette: true,
+              enabled: () => {
+                const id = sessionID()
+                return id !== undefined && savable(id) !== undefined
+              },
+              run() {
+                const id = sessionID()
+                const run = id ? savable(id) : undefined
+                if (run) void saveWorkflow(context, run)
               },
             },
             {
               id: "workflow.view",
-              title: "Workflow graph",
-              description: "Show the current workflow as a stage graph",
+              title: "Workflow run",
+              description: "Walk the current workflow's phases and steps and open a step's session",
               group: "Session",
               palette: true,
               bind: "<leader>p",

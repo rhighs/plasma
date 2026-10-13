@@ -171,7 +171,9 @@ test.each([
       const targetOffset = targetLine - scroll.viewport.y
       // Short trailing content cannot align the message at the top; tabs must still restore its offset.
       if (lines > 0) expect(targetOffset).toBe(1)
-      expect(scroll.scrollTop).toBeGreaterThan(0)
+      // Tightened rows fit the short transcript, so only the trailing-content cases scroll the view.
+      if (lines > 0) expect(scroll.scrollTop).toBeGreaterThan(0)
+      if (lines === 0) expect(scroll.scrollTop).toBe(0)
       setup.mockInput.pressKey("2", { ctrl: true })
       await setup.waitForFrame((frame) => frame.includes("Other session content"))
       setup.mockInput.pressKey("1", { ctrl: true })

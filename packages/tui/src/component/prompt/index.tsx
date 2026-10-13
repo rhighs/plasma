@@ -349,6 +349,21 @@ export function Prompt(props: PromptProps) {
   const keywordActive = createMemo(() => keywordSpans().length > 0)
   const keywordGlow = createMemo(() => (ultracodeIgnored() ? [] : ultracodeGlow(keywordSpans(), glowTick())))
   const ignoreShortcut = createMemo(() => shortcuts.get("prompt.ultracode.ignore"))
+  // Session-level ultracode already has a surface: the footer badge. The keyword
+  // segment only speaks for sessions where that badge is absent, so the two
+  // never say the same thing twice.
+  const sessionUltracode = createMemo(() => {
+    if (!props.sessionID) return false
+    const session = data.session.get(props.sessionID)
+    return !!session && !session.parentID && session.metadata?.ultracode === true
+  })
+  const keywordSegment = createMemo(() => {
+    if (!keywordActive() || sessionUltracode()) return
+    const shortcut = ignoreShortcut()
+    if (ultracodeIgnored())
+      return { text: "ultracode ignored", tone: "muted" as const, suffix: shortcut ? `${shortcut} to undo` : undefined }
+    return { text: "ultracode", tone: "activity" as const, suffix: shortcut ? `${shortcut} to ignore` : undefined }
+  })
 
   event.on("session.prompt.suggestion", (evt) => {
     if (evt.data.sessionID !== props.sessionID) return
@@ -1800,6 +1815,7 @@ export function Prompt(props: PromptProps) {
       diff: pending ? undefined : vcsDiff(),
       tps: tps(),
       agents: agents(),
+      keyword: keywordSegment(),
     })
   })
   const tone = (val: PromptStatusTone) => {
@@ -2013,19 +2029,6 @@ export function Prompt(props: PromptProps) {
               >
                 <span style={{ fg: running() ? theme.decrease(theme.text.activity) : theme.text.activity }}>→ </span>
                 {suggestion()}
-              </text>
-            </Show>
-            <Show when={keywordActive()}>
-              <text wrapMode="none" truncate flexShrink={0} fg={theme.text.muted}>
-                <span style={{ fg: theme.text.activity }}>› </span>
-                {ultracodeIgnored()
-                  ? "ultracode keyword ignored for this prompt"
-                  : "dynamic workflow requested for this turn"}
-                <Show when={ignoreShortcut()}>
-                  <span style={{ fg: theme.text.muted }}>
-                    {` · ${ignoreShortcut()} to ${ultracodeIgnored() ? "undo" : "ignore"}`}
-                  </span>
-                </Show>
               </text>
             </Show>
             <Show when={agentLabel() || hasRightContent()}>

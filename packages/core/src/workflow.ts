@@ -302,10 +302,14 @@ const layer = Layer.effect(
     const definitions: Interface["definitions"] = Effect.fn("Workflow.definitions")(function* (sessionID) {
       const session = yield* sessions.get(sessionID)
       return yield* Effect.forEach(WorkflowLoader.list(roots(session)), (def) =>
-        def.description || !def.path
+        !def.path || (def.description && def.phases)
           ? Effect.succeed(def)
           : Effect.tryPromise(() => WorkflowLoader.load(def)).pipe(
-              Effect.map((loaded) => (loaded.description ? { ...def, description: loaded.description } : def)),
+              Effect.map((loaded) => ({
+                ...def,
+                ...(loaded.description ? { description: loaded.description } : {}),
+                ...(loaded.phases ? { phases: loaded.phases } : {}),
+              })),
               Effect.orElseSucceed(() => def),
             ),
       )

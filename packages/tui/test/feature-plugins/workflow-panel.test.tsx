@@ -1,17 +1,19 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
-import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
+import type { TaskInfo, WorkflowDefinition, WorkflowRun, WorkflowStep } from "@supercode/client"
 import type { ConnectionStatus, Context, PanelInput, Route } from "@supercode/plugin/tui/context"
 import type { JSX } from "@opentui/solid"
 import { resolveThemeDocument } from "@supercode/theme/tui"
 import { createSignal } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { setRuns, setSteps, setTasks } from "../../src/context/orchestration"
+import { ConfigProvider } from "../../src/config"
 import orchestration from "../../src/feature-plugins/orchestration/index"
 import { closeWorkflowPanel, WorkflowPanel, WorkflowPanelControl } from "../../src/feature-plugins/orchestration/panel"
 import { builtinTheme } from "../../src/theme"
 import { markSelected } from "../fixture/selection"
+import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 
 const NOW = 1_000_800
 const theme = resolveThemeDocument(builtinTheme("darkened"), "dark")
@@ -31,6 +33,8 @@ function context(options: { connection?: () => ConnectionStatus; route?: () => R
   const opened: string[] = []
   const closed: number[] = []
   const claims: Claim[] = []
+  const saves: unknown[] = []
+  const shown: (() => JSX.Element)[] = []
   const [panel, setPanel] = createSignal<{ name: string; sessionID: string }>()
   const stores = new Map<
     string,
@@ -77,7 +81,12 @@ function context(options: { connection?: () => ConnectionStatus; route?: () => R
         },
         current: () => panel(),
       },
-      dialog: {},
+      dialog: {
+        show: (render: () => JSX.Element) => shown.push(render),
+        clear: () => {},
+        prompt: async () => "saved-name",
+        select: async () => "global",
+      },
       slot: (claim: unknown) => {
         const typed = claim as { append?: string; prepend?: string; render: (input: never) => JSX.Element }
         claims.push({ target: typed.append ?? typed.prepend ?? "", render: typed.render })
@@ -89,7 +98,19 @@ function context(options: { connection?: () => ConnectionStatus; route?: () => R
       dispatch: (id: string) => dispatched.push(id),
       mode: { current: () => "base", push: () => () => {} },
     },
-    client: {},
+    client: {
+      task: { list: async () => [] },
+      workflow: {
+        list: async () => [],
+        get: async () => ({ run, steps: [] }),
+        definition: { list: async () => [definition] },
+        recent: async () => [],
+        save: async (input: unknown) => {
+          saves.push(input)
+          return { name: "saved-name", source: "global", path: "/tmp/saved.ts" }
+        },
+      },
+    },
   } as unknown as Context
   const press = (key: string) => {
     for (const fn of layers.toReversed()) {
@@ -99,15 +120,19 @@ function context(options: { connection?: () => ConnectionStatus; route?: () => R
       if (command) return void command.run()
     }
   }
-  const runCommand = async (id: string) => {
+  const command = (id: string) => {
     for (const fn of layers.toReversed()) {
       const layer = fn()
       if (layer.enabled && !layer.enabled()) continue
-      const command = layer.commands?.find((item) => item.id === id)
-      if (command) return await command.run()
+      const found = layer.commands?.find((item) => item.id === id)
+      if (found) return found
     }
   }
-  return { ctx, press, runCommand, nav, toasts, dispatched, opened, closed, stores, setPanel, claims }
+  const runCommand = async (id: string) => {
+    const found = command(id)
+    if (found) await found.run()
+  }
+  return { ctx, press, command, runCommand, nav, toasts, dispatched, opened, closed, stores, setPanel, claims, saves, shown }
 }
 
 function panelInput(options: { presentation?: PanelInput["presentation"]; focused?: boolean; width?: number } = {}) {
@@ -132,6 +157,13 @@ const run: WorkflowRun = {
   source: "builtin",
   status: "running",
   time: { created: NOW - 90_000, updated: NOW - 2_000 },
+}
+
+const definition: WorkflowDefinition = {
+  name: "ultra",
+  description: "Plan, explore, implement and verify a task",
+  source: "builtin",
+  phases: [{ title: "Plan" }, { title: "Explore" }, { title: "Implement" }],
 }
 
 let seq = 0
@@ -579,6 +611,91 @@ test("auto-open is not skipped by a panel opened for another session", async () 
     expect(opened).toEqual(["workflow"])
   } finally {
     app.renderer.destroy()
+  }
+})
+
+test("a run that recorded no steps says so without inventing any", async () => {
+  Date.now = () => NOW
+  setSteps(run.id, [])
+  setTasks("ses_v", [])
+  setRuns("ses_v", [run])
+  const { ctx } = context()
+  const { app } = await renderPanel(ctx)
+  try {
+    expect(app.captureCharFrame()).toContain("No steps recorded yet")
+    setRuns("ses_v", [
+      { ...run, status: "completed", time: { created: NOW - 5_000, updated: NOW, completed: NOW } },
+    ])
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("This run recorded no steps")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("the palette save entry is enabled only for a dynamic run with a script", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx, command, runCommand, claims, saves, toasts } = context()
+  const setup = orchestration.setup(ctx)
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <box>{claims.filter((claim) => claim.target === "app").map((claim) => claim.render({} as never))}</box>
+      </ConfigProvider>
+    ),
+    { width: 80, height: 20 },
+  )
+  try {
+    await app.renderOnce()
+    const save = command("workflow.save")
+    expect(save).toBeDefined()
+    const enabled = () => (typeof save!.enabled === "function" ? save!.enabled() : save!.enabled !== false)
+    expect(enabled()).toBe(false)
+
+    setRuns("ses_v", [{ ...run, id: "wfr_dyn", source: "dynamic", path: "/tmp/dynamic-check.ts" }])
+    expect(enabled()).toBe(true)
+    await runCommand("workflow.save")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(saves).toEqual([{ runID: "wfr_dyn", name: "saved-name", scope: "global" }])
+    expect(toasts).toContain("Saved saved-name")
+  } finally {
+    app.renderer.destroy()
+    if (typeof setup === "function") await setup()
+  }
+})
+
+test("the palette workflow entry opens the launcher for this session", async () => {
+  Date.now = () => NOW
+  seed()
+  const { ctx, runCommand, claims, shown } = context()
+  const setup = orchestration.setup(ctx)
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig()}>
+        <box>{claims.filter((claim) => claim.target === "app").map((claim) => claim.render({} as never))}</box>
+      </ConfigProvider>
+    ),
+    { width: 80, height: 20 },
+  )
+  try {
+    await app.renderOnce()
+    await runCommand("workflow.run")
+    expect(shown).toHaveLength(1)
+    const launcher = await testRender(() => <box>{shown[0]!()}</box>, { width: 100, height: 30 })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await launcher.renderOnce()
+      const frame = launcher.captureCharFrame()
+      console.log(`--- palette launcher\n${frame}`)
+      expect(frame).toContain("ultra")
+      expect(frame).toContain("phases · Plan · Explore · Implement")
+    } finally {
+      launcher.renderer.destroy()
+    }
+  } finally {
+    app.renderer.destroy()
+    if (typeof setup === "function") await setup()
   }
 })
 

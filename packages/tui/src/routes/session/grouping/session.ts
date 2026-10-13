@@ -35,6 +35,10 @@ export type SessionGroup = {
 export type Verbosity = "low" | "medium" | "high"
 export const defaultVerbosity: Verbosity = "medium"
 
+/** Whether settled reasoning renders a row of its own. */
+export type Reasoning = "shown" | "hidden"
+export const defaultReasoning: Reasoning = "hidden"
+
 export type SessionRow = SessionEntry | SessionGroup
 
 export type AppendPart =
@@ -101,14 +105,23 @@ const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: Par
  * Grouping path for an assistant part. Adjacent thoughts group, and every summarizable
  * tool — reads and searches, writes, edits and patches, shell commands — joins one
  * tools run, so mixed sequences collapse into a single summary. Low wraps every run of
- * tools and thoughts in one activity summary. Questions and tools without a summary
+ * tools and thoughts in one activity summary. Hidden reasoning nests inside the run it
+ * separates: a settled thought renders no row, so it must not end the run. Shown
+ * reasoning keeps a sibling row and does end it. Questions and tools without a summary
  * stand alone.
  */
-export function partPath(part: AppendPart, verbosity: Verbosity): readonly GroupKind[] {
+export function partPath(
+  part: AppendPart,
+  verbosity: Verbosity,
+  reasoning: Reasoning = defaultReasoning,
+): readonly GroupKind[] {
   const name = part.type === "tool" ? canonicalToolName(part.name.toLowerCase()) : ""
   if (name === "question") return []
   const activity: GroupKind[] = verbosity === "low" && part.type !== "text" ? ["activity"] : []
-  if (part.type === "reasoning") return [...activity, "reasoning"]
+  if (part.type === "reasoning")
+    return verbosity !== "low" && reasoning === "hidden"
+      ? [...activity, "tools", "reasoning"]
+      : [...activity, "reasoning"]
   if (part.type === "tool" && toolCategory(name)) return [...activity, "tools"]
   return activity
 }
@@ -136,14 +149,20 @@ export function append(
   part: AppendPart,
   index = rows.length,
   verbosity = defaultVerbosity,
+  reasoning: Reasoning = defaultReasoning,
 ) {
-  const [node] = groupEntries<SessionEntry, GroupKind>([{ type: "part", ref }], () => partPath(part, verbosity))
+  const [node] = groupEntries<SessionEntry, GroupKind>([{ type: "part", ref }], () =>
+    partPath(part, verbosity, reasoning),
+  )
   if (node.type === "entry") {
     completePrevious(rows, index)
     rows.splice(index, 0, node.entry)
     return
   }
-  const previous = rows[index - 1]
+  // A footer trails the run it follows. A part that continues that run joins the group
+  // before it, so the run stays one row and the footer renders after it.
+  const start = footerStart(rows, index)
+  const previous = rows[start - 1]
   if (previous?.type === "group" && previous.kind === node.kind) {
     // Permission-blocked tools remain at the end, just as the former refs/pending
     // partition did. Inserting a new ref must precede those blocked tools.
@@ -153,6 +172,7 @@ export function append(
     if (merged.type !== "group") throw new Error("Expected merged session group")
     previous.children = merged.children
     previous.size = merged.size
+    if (start < index) previous.completed = false
     if (part.type === "reasoning") previous.completed &&= part.time?.completed !== undefined
     return
   }
@@ -162,6 +182,13 @@ export function append(
     0,
     sessionGroup(node, node.kind === "reasoning" && part.type === "reasoning" && part.time?.completed !== undefined),
   )
+}
+
+/** First index of the footer rows trailing `index`, so a continuing part joins the run they follow. */
+function footerStart(rows: readonly SessionRow[], index: number) {
+  let at = index
+  while (at > 0 && rows[at - 1]?.type === "assistant-footer") at--
+  return at
 }
 
 export function completePrevious(rows: SessionRow[], index = rows.length) {

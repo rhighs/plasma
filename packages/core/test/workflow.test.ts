@@ -204,6 +204,26 @@ export default async (ctx) => {
     }),
   )
 
+  it.live("lists recent runs across sessions, newest first, capped by limit", () =>
+    Effect.gen(function* () {
+      const { dir, session } = yield* setup(`export default async () => "done"\n`)
+      const sessions = yield* Session.Service
+      const other = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(dir) }),
+      })
+      const workflows = yield* Workflow.Service
+      const first = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+      yield* settle(workflows, first.id, ["failed", "completed"])
+      yield* Effect.sleep("10 millis")
+      const second = yield* workflows.start({ sessionID: other.id, workflow: "check" })
+      yield* settle(workflows, second.id, ["failed", "completed"])
+
+      expect((yield* workflows.list({ limit: 10 })).map((run) => run.id)).toEqual([second.id, first.id])
+      expect((yield* workflows.list({ sessionID: session.id, limit: 10 })).map((run) => run.id)).toEqual([first.id])
+      expect((yield* workflows.list({ limit: 1 })).map((run) => run.id)).toEqual([second.id])
+    }),
+  )
+
   it.live("fails at a failing gate, then retries from that step without redoing finished steps", () =>
     Effect.gen(function* () {
       const { dir, session } = yield* setup(SCRIPT)
@@ -374,6 +394,27 @@ export default async (ctx) => {
       const workflows = yield* Workflow.Service
       const found = (yield* workflows.definitions(session.id)).find((item) => item.name === "check")
       expect(found?.description).toBe("test workflow")
+    }),
+  )
+
+  it.live("lists phases a project workflow declares and degrades broken scripts", () =>
+    Effect.gen(function* () {
+      const { dir, session } = yield* setup(SCRIPT)
+      const workflowsDir = path.join(dir, ".supercode", "workflows")
+      writeFileSync(
+        path.join(workflowsDir, "phased.ts"),
+        `export const meta = { phases: ["Map", { title: "Verify", detail: "check the result" }] }\nexport default async () => "ok"\n`,
+      )
+      writeFileSync(path.join(workflowsDir, "plain.ts"), `export default async () => "ok"\n`)
+      writeFileSync(path.join(workflowsDir, "broken.ts"), `export default async () => {\n  const x = ;\n}\n`)
+      const workflows = yield* Workflow.Service
+      const found = yield* workflows.definitions(session.id)
+      expect(found.find((item) => item.name === "phased")?.phases).toEqual([
+        { title: "Map" },
+        { title: "Verify", detail: "check the result" },
+      ])
+      expect(found.find((item) => item.name === "plain")).not.toHaveProperty("phases")
+      expect(found.find((item) => item.name === "broken")).not.toHaveProperty("phases")
     }),
   )
 
