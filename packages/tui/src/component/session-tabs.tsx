@@ -43,10 +43,12 @@ import { useToast } from "../ui/toast"
 import { DialogSessionRename } from "./dialog-session-rename"
 import { Keymap } from "../context/keymap"
 import { BRAILLE_FRAMES, SPINNER_FRAMES } from "./spinner-frames"
-import { Spinner } from "./spinner"
+import { ACTIVITY_MARK, Spinner } from "./spinner"
 import "./title-shimmer"
 
 export const TAB_SPINNERS = {
+  /** The house mark: a shimmer sweep, no rotating frames. */
+  mark: { frames: undefined, interval: 0 },
   dots: { frames: BRAILLE_FRAMES, interval: 80 },
   arcs: { frames: SPINNER_FRAMES, interval: 120 },
   quadrants: { frames: ["◴", "◷", "◶", "◵"], interval: 120 },
@@ -158,12 +160,12 @@ function TabIndicator(props: {
     const flash = Math.max(0, 1 - Math.abs(opacity - 0.8) / 0.2)
     return tint(props.backgroundColor, tint(unreadColor(), props.flashColor, flash * 0.3), Math.min(1, opacity / 0.8))
   }
-  const spinner = () => TAB_SPINNERS[props.spinner ?? "arcs"]
+  const spinner = () => TAB_SPINNERS[props.spinner ?? "mark"]
   const label = () => {
     if (props.numbers) return props.label
     if (props.status.attention === "permission") return "!"
     if (props.status.attention === "question") return "?"
-    if (runs()) return spinner().frames[0]
+    if (runs()) return spinner().frames?.[0] ?? ACTIVITY_MARK
     if (props.label === "+") return "+"
     if (props.status.unread || fading()) return TAB_UNREAD_MARKERS[props.unreadMarker ?? "small-dot"]
     return props.idleLabel ?? ""
