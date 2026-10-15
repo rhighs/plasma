@@ -10,6 +10,7 @@ import { useData } from "../../context/data"
 import { Keymap } from "../../context/keymap"
 import { useRoute, useRouteData } from "../../context/route"
 import { useTheme } from "../../context/theme"
+import { useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
 import { HooksTab, search as hooksSearch } from "./hooks"
 import { KeysTab, search as keysSearch } from "./keys"
@@ -67,6 +68,7 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
   const data = useData()
   const theme = useTheme()
   const toast = useToast()
+  const dialog = useDialog()
   const keymap = Keymap.use()
   const [global, setGlobal] = createSignal<{ readonly [key: string]: JsonValue }>({})
   const [store, setStore] = createStore({
@@ -97,6 +99,7 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
     get api() {
       return client.api
     },
+    openDialog: (render) => dialog.replace(render),
   }
   let search: InputRenderable | undefined
   let scroll: ScrollBoxRenderable | undefined
@@ -295,6 +298,10 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
     }
     const s = setting()
     if (!s) return
+    if (s.kind === "action") {
+      s.run?.(ctx)
+      return
+    }
     if (s.screen) {
       setStore("screen", s.id)
       search?.blur()
@@ -419,8 +426,9 @@ export function SettingsPage(props: { tabs?: readonly Tab[] }) {
     if (store.edit) return "enter save · empty unsets · esc cancel"
     if (store.sub) return "enter choose · ↑↓ move · esc close"
     if (store.query) return "enter jump · ↑↓ move · esc clear search"
+    const enter = setting()?.kind === "action" ? "enter open" : "enter edit"
     const tabs = setting()?.kind === "number" ? "←→ adjust" : "←→ tabs"
-    return `enter edit · ↑↓ move · tab section · ${tabs} · type to search · esc back`
+    return `${enter} · ↑↓ move · tab section · ${tabs} · type to search · esc back`
   }
 
   return (

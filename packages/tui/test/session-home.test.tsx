@@ -224,7 +224,8 @@ test.each([
       await setup.waitForVisualIdle()
       expect(frames).toEqual([before, visible()])
       expect(setup.captureCharFrame()).toContain("History message 0001")
-      expect(mounted().map((child) => child.id)).toEqual(messages.slice(0, 40).map((message) => message.id))
+      // The 60-entry backfill is 30 two-row turns now that a clean turn leaves no footer row.
+      expect(mounted().map((child) => child.id)).toEqual(messages.slice(0, 60).map((message) => message.id))
       expect(scroll.scrollTop).toBe(0)
       expect(Math.max(...mountCounts)).toBeLessThanOrEqual(60)
       return

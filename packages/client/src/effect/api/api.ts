@@ -1019,7 +1019,7 @@ export interface CommandApi<E = never> {
 }
 
 export type SkillListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
-export type SkillListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Skill.Info> }
+export type SkillListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Skill.ListEntry> }
 export type SkillListOperation<E = never> = (input?: SkillListInput) => Effect.Effect<SkillListOutput, E>
 
 export interface SkillApi<E = never> {

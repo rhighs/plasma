@@ -14,16 +14,21 @@
     "dev:vite": "bun run --cwd packages/cli --conditions=browser dev/vite.ts",
     "lint": "oxlint",
     "lint:effect-patterns": "ast-grep scan -c script/ast-grep/sgconfig.yml packages/util/src packages/core/src packages/server/src packages/protocol/src packages/cli/src",
+    "lint:plugins": "biome lint .",
+    "format:plugins": "biome format --write .",
+    "check:plugins": "biome check .",
+    "fix:plugins": "biome check --write .",
     "test:lint-rules": "ast-grep test -c script/ast-grep/sgconfig.yml",
     "typecheck": "bun turbo typecheck --concurrency=3",
-    "check": "bun run lint && bun run typecheck",
+    "check": "bun run lint && bun run check:plugins && bun run typecheck",
     "postinstall": "bun run --cwd packages/core fix-node-pty",
     "smoke": "script/smoke/tui-smoke.sh",
     "test": "echo 'do not run tests from root' && exit 1"
   },
   "workspaces": {
     "packages": [
-      "packages/*"
+      "packages/*",
+      "plugins/*"
     ],
     "catalog": {
       "@effect/opentelemetry": "4.0.0-rc.112",
@@ -98,6 +103,7 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "0.44.0",
+    "@biomejs/biome": "2.5.5",
     "@supercode/client": "workspace:*",
     "@tsconfig/bun": "catalog:",
     "@types/mime-types": "3.0.1",

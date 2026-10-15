@@ -1,5 +1,5 @@
 import type { ConfigEntry, ConfigUpdateInput, JsonValue, SupercodeClient } from "@supercode/client"
-import type { Component } from "solid-js"
+import type { Component, JSX } from "solid-js"
 import type { Config } from "../../config"
 
 export type TabID = "general" | "appearance" | "models" | "providers" | "agent" | "workflows" | "hooks" | "mcp" | "keys"
@@ -12,6 +12,8 @@ export type Ctx = {
   readonly global: { readonly [key: string]: JsonValue }
   readonly update: Config.Interface["update"]
   readonly api: SupercodeClient
+  /** Opens a dialog sheet over the settings page. */
+  readonly openDialog: (render: () => JSX.Element) => void
 }
 
 export type SearchEntry = {
@@ -45,6 +47,8 @@ export type Setting = SearchEntry & {
   readonly env?: string
   readonly read: (ctx: Ctx) => unknown
   readonly write?: (ctx: Ctx, value: unknown) => Promise<unknown>
+  /** Runs instead of a value change for `kind: "action"` rows, which open a surface instead of storing a value. */
+  readonly run?: (ctx: Ctx) => void
   readonly screen?: Component<ScreenProps>
 }
 
@@ -102,6 +106,7 @@ export function values(setting: Setting, ctx: Ctx) {
 }
 
 export function display(setting: Setting, value: unknown) {
+  if (setting.kind === "action") return ""
   if (setting.format) return setting.format(value)
   if (value === undefined || value === null || value === "") return "unset"
   const idx = setting.values && typeof setting.values !== "function" ? setting.values.indexOf(value) : -1

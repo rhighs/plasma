@@ -1,4 +1,5 @@
 import { tuiSetting } from "./registry"
+import { DialogSkills } from "../dialog-skills"
 import { themeLabel, ThemeScreen } from "./theme-row"
 
 export const entries = [
@@ -254,6 +255,17 @@ export const entries = [
     path: ["debug", "devtools"],
     default: false,
     keywords: ["debug bar", "developer tools"],
+  }),
+  tuiSetting({
+    tab: "general",
+    group: "Skills",
+    label: "Skills",
+    description: "Browse installed skills: where each one loads from, its path, and how often it runs.",
+    kind: "action",
+    path: ["skills"],
+    default: undefined,
+    run: (ctx) => ctx.openDialog(DialogSkills),
+    keywords: ["skills", "installed", "manage", "browse", "catalog"],
   }),
   tuiSetting({
     tab: "appearance",

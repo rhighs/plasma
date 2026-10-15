@@ -62,6 +62,8 @@ test("every summarizable tool joins one tools run at every level", () => {
     expect(partPath({ type: "tool", name: "apply_patch" }, verbosity)).toEqual(["tools"])
     expect(partPath({ type: "tool", name: "shell" }, verbosity)).toEqual(["tools"])
     expect(partPath({ type: "tool", name: "bash" }, verbosity)).toEqual(["tools"])
+    expect(partPath({ type: "tool", name: "subagent" }, verbosity)).toEqual(["tools"])
+    expect(partPath({ type: "tool", name: "task" }, verbosity)).toEqual(["tools"])
     expect(partPath({ type: "tool", name: "skill" }, verbosity)).toEqual([])
   }
 })
@@ -139,7 +141,6 @@ test("low hydration nests subgroups inside one activity group per run", () => {
     "message",
     "activity:6",
     "part",
-    "assistant-footer",
   ])
   const activity = rows[1]
   if (activity.type !== "group") throw new Error("Expected activity")

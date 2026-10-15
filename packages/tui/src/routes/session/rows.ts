@@ -58,6 +58,13 @@ export function beforeRevert<T extends { readonly id: string }>(messages: T[], b
   return index === -1 ? [] : messages.slice(0, index)
 }
 
+const STEP_INTERRUPTED = "Step interrupted"
+
+/** A footer reports the run's failure or retry; a run that finished cleanly leaves no row. */
+function footerReports(message: SessionMessageAssistant) {
+  return message.retry !== undefined || (message.error !== undefined && message.error.message !== STEP_INTERRUPTED)
+}
+
 export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessionID: string) => void) {
   const data = useData()
   const client = useClient()
@@ -221,23 +228,13 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
       }),
     )
 
-  /** A footer with nothing to report is the run's status line, not a per-step record. */
-  const plainFooter = (messageID: string) => {
-    const message = data.session.message.get(sessionID(), messageID)
-    return message?.type !== "assistant" || (!message.error && !message.retry)
-  }
-
   const appendFooter = (messageID: string) =>
     setRows(
       produce((draft) => {
+        const message = data.session.message.get(sessionID(), messageID)
+        if (message?.type !== "assistant" || !footerReports(message)) return
         if (draft.some((row) => row.type === "assistant-footer" && row.messageID === messageID)) return
-        // A later plain footer replaces the run's previous plain one, so one run shows one.
-        const index = queuedStart(draft)
-        const previous = draft[index - 1]
-        const replace =
-          plainFooter(messageID) && previous?.type === "assistant-footer" && plainFooter(previous.messageID)
-        if (replace) draft.splice(index - 1, 1)
-        const at = replace ? index - 1 : index
+        const at = queuedStart(draft)
         completePrevious(draft, at)
         draft.splice(at, 0, { type: "assistant-footer", messageID })
       }),
@@ -248,6 +245,14 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
       produce((draft) => {
         const index = draft.findIndex((row) => row.type === "assistant-footer" && row.messageID === messageID)
         if (index !== -1) draft.splice(index, 1)
+      }),
+    )
+
+  /** A terminal step closes the run it ends: with no footer row there is nothing else to spell it out. */
+  const closeRun = () =>
+    setRows(
+      produce((draft) => {
+        completePrevious(draft, queuedStart(draft))
       }),
     )
 
@@ -325,11 +330,13 @@ export function createSessionRows(sessionID: Accessor<string>, onSynced?: (sessi
     }),
     data.on("session.step.ended", (event) => {
       if (event.data.sessionID !== sessionID() || ["tool-calls", "unknown"].includes(event.data.finish)) return
+      closeRun()
       appendFooter(event.data.assistantMessageID)
       if (turnTokens()) setRows(reconcile(reduce()))
     }),
     data.on("session.step.failed", (event) => {
       if (event.data.sessionID !== sessionID()) return
+      closeRun()
       appendFooter(event.data.assistantMessageID)
       if (turnTokens()) setRows(reconcile(reduce()))
     }),
@@ -355,15 +362,12 @@ export function reduceSessionRows(
   // Without any idle marker, history predates markers and a turn ends with its terminal step.
   // With markers, steers keep the turn open, so usage accumulates until the marker closes it.
   const legacy = !messages.some((message) => message.type === "idle")
-  // A footer trails the run it follows. Defer it while later parts continue that run, and let a
-  // later plain footer replace the run's previous one, so one run shows one status line.
+  // A failure or retry footer trails the run it follows; defer it while later parts continue that run.
   const trailing: ProjectionEntry[] = []
-  let trailingPlain = false
   let lastPartPath: readonly GroupKind[] | undefined
   const flushFooters = (rows: ProjectionEntry[]) => {
     if (trailing.length === 0) return
     rows.push(...trailing.splice(0))
-    trailingPlain = false
   }
   const flushTurn = (rows: ProjectionEntry[]) => {
     if (!usage) return
@@ -381,12 +385,6 @@ export function reduceSessionRows(
       },
     })
     usage.previousTurnCache = { read: last.tokens.cache.read, model: last.model }
-  }
-  const deferFooter = (message: SessionMessageAssistant) => {
-    const plain = !message.error && !message.retry
-    if (plain && trailingPlain) trailing.pop()
-    trailing.push({ entry: { type: "assistant-footer", messageID: message.id } })
-    trailingPlain = plain
   }
   const pushPart = (rows: ProjectionEntry[], entry: ProjectionEntry) => {
     const path = entry.path ?? []
@@ -422,6 +420,7 @@ export function reduceSessionRows(
       return rows
     }
     usage?.steps.push(message)
+    const terminal = (message.finish && !["tool-calls", "unknown"].includes(message.finish)) || message.error
     const ordinals = { text: 0, reasoning: 0 }
     message.content.forEach((part) => {
       const partID = part.type === "tool" ? part.id : `${part.type}:${ordinals[part.type]++}`
@@ -430,10 +429,11 @@ export function reduceSessionRows(
         entry: { type: "part", ref: { messageID: message.id, partID } },
         part,
         path: partPath(part, verbosity, reasoning),
+        closesRun: Boolean(terminal),
       })
     })
-    const terminal = (message.finish && !["tool-calls", "unknown"].includes(message.finish)) || message.error
-    if (terminal || message.retry) deferFooter(message)
+    if ((terminal || message.retry) && footerReports(message))
+      trailing.push({ entry: { type: "assistant-footer", messageID: message.id } })
     if (terminal && legacy) flushTurn(rows)
     return rows
   }, [])

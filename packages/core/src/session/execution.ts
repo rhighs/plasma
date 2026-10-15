@@ -158,18 +158,23 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           const interrupted = yield* coordinator.interrupt(sessionID, options?.reason ?? "user", options)
           if (!options?.resume) return interrupted
-          // Resume steering input and between-turn control work from the interrupted
-          // intent. Queued next-turn prompts stay parked: a steer-scoped drain never
-          // promotes them, and a control item behind a queued prompt waits its turn.
+          // Resume the interrupted intent's next-in-line work. Steering input and
+          // control-only queues keep the steer-scoped drain; a queued prompt promotes
+          // with the wider input scope and becomes the successor turn, so an interrupt
+          // that finds messages queued sends them next. A control item (compaction,
+          // move) is housekeeping and never counts as that queued prompt, but a prompt
+          // behind one still resumes instead of staying parked.
           // Interruption acknowledges before cleanup settles, so this wake usually lands
           // on the stopping execution's doorbell and starts the successor at settle.
           // Reading the inbox concurrently with the dying drain is safe: delivery consumes
-          // rows inside uninterruptible publications, so a steer row is either still
+          // rows inside uninterruptible publications, so a row is either still
           // promotable here or was fully delivered and needs no resumption.
-          const next = yield* SessionInbox.nextPromotable(db, sessionID, "input")
-          if (next === undefined) return interrupted
-          if (next.delivery === "steer" || next.type === "compaction" || next.type === "move")
-            yield* coordinator.wake(sessionID, "steer")
+          const pending = yield* SessionInbox.list(db, sessionID)
+          if (pending.length === 0) return interrupted
+          const queuedPrompt = pending.some(
+            (item) => item.delivery === "queue" && item.type !== "compaction" && item.type !== "move",
+          )
+          yield* coordinator.wake(sessionID, queuedPrompt ? "input" : "steer")
           return interrupted
         }),
       resume: coordinator.run,

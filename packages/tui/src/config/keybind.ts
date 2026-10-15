@@ -207,7 +207,7 @@ export const Definitions = {
   "prompt.queue": keybind("<leader>return", "Queue prompt"),
   "prompt.editor_context.clear": keybind("none", "Clear editor context"),
   "prompt.images.view": keybind("<leader>i", "View image attachments"),
-  "prompt.skills": keybind("none", "Open skill selector"),
+  "prompt.skills": keybind("none", "Browse installed skills"),
   "prompt.stash": keybind("none", "Stash prompt"),
   "prompt.stash.pop": keybind("none", "Pop stashed prompt"),
   "prompt.stash.list": keybind("none", "List stashed prompts"),
@@ -289,6 +289,7 @@ export const Definitions = {
   "dialog.plugins.install": keybind("none", "Deprecated: no command in this build", { reserved: true }),
   "dialog.plugins.update": keybind("ctrl+u", "Update plugin from plugin dialog"),
   "dialog.plugins.check": keybind("ctrl+r", "Check for plugin updates from plugin dialog"),
+  "dialog.skills.copy": keybind("ctrl+y", "Copy the selected skill's path"),
 
   "terminal.suspend": keybind("ctrl+z", "Suspend terminal"),
   "terminal.title.toggle": keybind("none", "Toggle terminal title"),

@@ -2,7 +2,7 @@
 import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { ConfigProvider, type Info } from "../../src/config"
-import { SPINNER_FRAMES, Spinner } from "../../src/component/spinner"
+import { ACTIVITY_MARK, SPINNER_FRAMES, Spinner } from "../../src/component/spinner"
 import { ThemeProvider } from "../../src/context/theme"
 import { emptyThemeSource } from "../fixture/fixture"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
@@ -24,19 +24,24 @@ async function render(settings: Info, element: () => ReturnType<typeof Spinner>)
   return app
 }
 
-test("animations on advance the frames and animations off hold the first one", async () => {
-  const animated = await render({ animations: true }, () => <Spinner />)
+test("the default spinner is the activity mark and explicit frames still rotate", async () => {
+  const marked = await render({ animations: true }, () => <Spinner />)
   try {
-    animated.renderer.start()
-    await animated.renderOnce()
-    await animated.renderOnce()
-    const first = animated.captureCharFrame()
-    expect(first).toContain(SPINNER_FRAMES[0])
-    // The clock ticks on its own, so the glyph changes without any input.
-    const advanced = await animated.waitForFrame((frame) => !frame.includes(SPINNER_FRAMES[0]))
-    expect(SPINNER_FRAMES.some((frame) => advanced.includes(frame))).toBe(true)
+    marked.renderer.start()
+    await marked.renderOnce()
+    expect(marked.captureCharFrame()).toContain(ACTIVITY_MARK)
+    expect(SPINNER_FRAMES.every((glyph) => !marked.captureCharFrame().includes(glyph))).toBe(true)
   } finally {
-    animated.renderer.destroy()
+    marked.renderer.destroy()
+  }
+
+  const framed = await render({ animations: true }, () => <Spinner frames={SPINNER_FRAMES} />)
+  try {
+    framed.renderer.start()
+    expect(await framed.waitForFrame((frame) => frame.includes(SPINNER_FRAMES[0]))).toContain(SPINNER_FRAMES[0])
+    expect(await framed.waitForFrame((frame) => !frame.includes(SPINNER_FRAMES[0]))).toBeTruthy()
+  } finally {
+    framed.renderer.destroy()
   }
 
   const still = await render({ animations: false }, () => <Spinner />)

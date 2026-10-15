@@ -10,7 +10,7 @@ import {
   type SessionTabsController,
   type SessionTabsStatus,
 } from "../../src/component/session-tabs"
-import { SPINNER_FRAMES } from "../../src/component/spinner-frames"
+import { ACTIVITY_MARK } from "../../src/component/spinner"
 import { ClientProvider } from "../../src/context/client"
 import { DataProvider } from "../../src/context/data"
 import { LocationProvider } from "../../src/context/location"
@@ -127,7 +127,7 @@ test("tabs replace ordinals with status without moving titles and keep context m
         .find((line) => line.includes("First"))!
         .indexOf("First")
       const states: { status: Partial<SessionTabsStatus>; label: string }[] = [
-        { status: { busy: true }, label: SPINNER_FRAMES[0] },
+        { status: { busy: true }, label: ACTIVITY_MARK },
         { status: { busy: true, attention: "question" }, label: "?" },
         { status: { busy: true, attention: "permission" }, label: "!" },
         { status: { unread: "activity" }, label: "\u2022" },
@@ -211,12 +211,12 @@ test("tabs replace ordinals with status without moving titles and keep context m
       await config.update((draft) => {
         draft.tabs.indicators = "status"
       })
-      await app.waitForFrame((frame) => frame.includes(`${SPINNER_FRAMES[0]} First`))
+      await app.waitForFrame((frame) => frame.includes(`${ACTIVITY_MARK} First`))
       expect(
         app
           .captureSpans()
           .lines.flatMap((line) => line.spans)
-          .find((span) => span.text.trim() === SPINNER_FRAMES[0])
+          .find((span) => span.text.trim() === ACTIVITY_MARK)
           ?.fg.toInts(),
       ).toEqual(theme.text.activity.toInts())
 

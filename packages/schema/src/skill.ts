@@ -1,9 +1,10 @@
 export * as Skill from "./skill.js"
 
 import { Schema } from "effect"
-import { optional } from "./schema.js"
+import { DateTimeUtcFromMillis, NonNegativeInt, optional } from "./schema.js"
 import { AbsolutePath } from "./schema.js"
 import { ephemeral, inventory } from "./event.js"
+import { SessionID } from "./session-id.js"
 
 export const ID = Schema.String.pipe(Schema.brand("Skill.ID"))
 export type ID = typeof ID.Type
@@ -32,6 +33,26 @@ export const Info = Schema.Struct({
   path: AbsolutePath,
   content: Schema.String,
 }).annotate({ identifier: "Skill.Info" })
+
+/** Who loaded a skill: the agent tool or a user invocation such as a slash command or a mention. */
+export const Caller = Schema.Literals(["tool", "user"])
+export type Caller = typeof Caller.Type
+
+export interface Usage extends Schema.Schema.Type<typeof Usage> {}
+export const Usage = Schema.Struct({
+  loads: NonNegativeInt,
+  /** Absent until the skill loads at least once; every load overwrites it. */
+  lastUsedAt: DateTimeUtcFromMillis.pipe(optional),
+  lastSessionID: SessionID.pipe(optional),
+  lastCaller: Caller.pipe(optional),
+}).annotate({ identifier: "Skill.Usage" })
+
+/** A skill plus its durable usage stats; `usage.loads` is zero for a skill that never loaded. */
+export interface ListEntry extends Schema.Schema.Type<typeof ListEntry> {}
+export const ListEntry = Schema.Struct({
+  ...Info.fields,
+  usage: Usage,
+}).annotate({ identifier: "Skill.ListEntry" })
 
 const Updated = ephemeral({ type: "skill.updated", schema: {} })
 export const Event = { Updated, Definitions: inventory(Updated) }

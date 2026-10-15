@@ -183,11 +183,12 @@ test.each(["pending", "shown", "settings"] as const)(
       await app.waitForFrame((frame) => frame.includes("⋯ /btw") && !frame.includes("› /btw Why?"))
       app.mockInput.pressKey("x", { ctrl: true })
       app.mockInput.pressKey(",")
-      await app.waitForFrame((frame) => frame.includes("Appearance"))
+      // The settings page lowercases its tab strip, so the marker is its lowercase tab, not a title.
+      await app.waitForFrame((frame) => frame.includes("settings") && frame.includes("appearance"))
       release.resolve()
       await Bun.sleep(100)
       await app.renderOnce()
-      expect(app.captureCharFrame()).toContain("Appearance")
+      expect(app.captureCharFrame()).toContain("settings")
       expect(app.captureCharFrame()).not.toContain("Stale side answer")
       app.mockInput.pressEscape()
       await app.waitForFrame(

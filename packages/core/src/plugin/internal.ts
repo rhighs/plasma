@@ -69,7 +69,9 @@ import { ShellSelect } from "../shell/select.js"
 import { Snapshot } from "../snapshot.js"
 import { Skill } from "../skill.js"
 import { SkillDiscovery } from "../skill/discovery.js"
+import { SkillUsage } from "../skill/usage.js"
 import { Watcher } from "../filesystem/watcher.js"
+import { Watch } from "../watch.js"
 import { PatchTool } from "../tool/plugin/patch.js"
 import { EditTool } from "../tool/plugin/edit.js"
 import { GlobTool } from "../tool/plugin/glob.js"
@@ -90,6 +92,7 @@ import { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
 import { WebFetchTool } from "../tool/plugin/webfetch.js"
 import { WebSearchTool } from "../tool/plugin/websearch.js"
+import { WatchTool } from "../tool/plugin/watch.js"
 import { WellKnown } from "../wellknown.js"
 import { WriteTool } from "../tool/plugin/write.js"
 import { AgentPlugin } from "./agent.js"
@@ -157,8 +160,10 @@ const services = [
   Snapshot.Service,
   Skill.Service,
   SkillDiscovery.Service,
+  SkillUsage.Service,
   Tool.Service,
   ToolOutput.Service,
+  Watch.Service,
   Watcher.Service,
   WellKnown.Service,
   Workflow.Service,
@@ -215,8 +220,10 @@ export const requirements = LayerNode.group([
   Snapshot.node,
   Skill.node,
   SkillDiscovery.node,
+  SkillUsage.node,
   Tool.node,
   ToolOutput.node,
+  Watch.node,
   Watcher.node,
   WellKnown.node,
   Workflow.node,
@@ -255,6 +262,7 @@ const pre = [
   QuestionTool.Plugin,
   ReadTool.Plugin,
   ShellTool.Plugin,
+  WatchTool.Plugin,
   SkillTool.Plugin,
   SubagentTool.Plugin,
   OrchestrationTools.Plugin,

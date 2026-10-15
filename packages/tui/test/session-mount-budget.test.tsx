@@ -21,7 +21,7 @@ test("an expanded group spends the mounting budget that older rows used", async 
     time: { created: 0, updated: 0 },
   }
   const model = { providerID: "fixture", id: "fixture" }
-  // 30 plain turns (3 rows each), then one turn whose single step makes 100 reads.
+  // 30 plain turns (a prompt and its answer, no footer row), then one turn whose single step makes 100 reads.
   const messages: SessionMessageInfo[] = [
     ...Array.from({ length: 30 }, (_, index) => [
       { type: "user" as const, id: `user-${index}`, text: `Turn ${index}`, time: { created: index * 10 } },
@@ -95,9 +95,9 @@ test("an expanded group spends the mounting budget that older rows used", async 
     if (!scroll) throw new Error("Missing transcript scrollbox")
     // Booleans keep a failure message from serializing the renderable graph.
     const mounted = (id: string) => scroll.getRenderable(id) !== undefined
-    // Collapsed: 40 rows, the same as the former row budget. Turn 18 onward is mounted.
-    expect(mounted("user-18")).toBe(true)
-    expect(mounted("user-17")).toBe(false)
+    // Collapsed: 40 rows, the same as the former row budget. Turn 11 onward is mounted.
+    expect(mounted("user-11")).toBe(true)
+    expect(mounted("user-10")).toBe(false)
 
     const header = setup
       .captureCharFrame()
@@ -125,8 +125,8 @@ test("an expanded group spends the mounting budget that older rows used", async 
     setup.mockInput.pressKey("l", { ctrl: true, shift: true })
     await setup.waitForFrame((frame) => !frame.includes("Read 99.ts") && frame.includes("Read 0.ts, 1.ts, 2.ts +97"))
     await setup.waitForVisualIdle({ quietFrames: 3 })
-    expect(mounted("user-18")).toBe(true)
-    expect(mounted("user-17")).toBe(false)
+    expect(mounted("user-11")).toBe(true)
+    expect(mounted("user-10")).toBe(false)
   } finally {
     setup.renderer.destroy()
     await task

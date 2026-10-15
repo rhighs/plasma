@@ -1674,7 +1674,7 @@ describe("SessionRestart background recovery", () => {
 })
 
 describe("SessionExecution interrupt continuation", () => {
-  it.effect("resumes only steering input after an interrupt with continue", () =>
+  it.effect("resumes with the input scope when a queued prompt waits behind a steer", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const sessionID = Session.ID.make("ses_continue_steer")
@@ -1699,15 +1699,16 @@ describe("SessionExecution interrupt continuation", () => {
       yield* execution.interrupt(sessionID, { resume: true })
       yield* execution.awaitIdle(sessionID)
 
-      // The successor drain is steer-scoped: queued next-turn work stays parked.
+      // The queued prompt resumes with the input scope: the runner still promotes the
+      // steer first, then delivers the queued prompt at the boundary the steer leaves.
       expect(drains).toEqual([
         { force: true, promotable: "input" },
-        { force: false, promotable: "steer" },
+        { force: false, promotable: "input" },
       ])
     }),
   )
 
-  it.effect("stays parked after an interrupt with continue when only queued work remains", () =>
+  it.effect("resumes a queued prompt after an interrupt with continue", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const sessionID = Session.ID.make("ses_continue_parked")
@@ -1721,6 +1722,7 @@ describe("SessionExecution interrupt continuation", () => {
       const context = yield* buildExecution(scope, (input) =>
         Effect.suspend(() => {
           drains.push(input.promotable)
+          if (drains.length > 1) return Effect.void
           return Deferred.succeed(draining, undefined).pipe(Effect.andThen(Effect.never))
         }),
       )
@@ -1731,7 +1733,46 @@ describe("SessionExecution interrupt continuation", () => {
       yield* execution.interrupt(sessionID, { resume: true })
       yield* execution.awaitIdle(sessionID)
 
-      expect(drains).toEqual(["input"])
+      // The successor drain carries the input scope, so the queued prompt is promoted
+      // instead of staying parked in the dock.
+      expect(drains).toEqual(["input", "input"])
+      expect(yield* execution.active).toEqual(new Set())
+    }),
+  )
+
+  it.effect("re-arms the queued prompt on a second interrupt with continue", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const sessionID = Session.ID.make("ses_continue_repeat")
+      yield* seedSessions(database, [sessionID])
+      yield* seedInbox(database, sessionID, ["queue"])
+
+      const draining = yield* Deferred.make<void>()
+      const resumed = yield* Deferred.make<void>()
+      const drains: Array<SessionInbox.Promotable | undefined> = []
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const context = yield* buildExecution(scope, (input) =>
+        Effect.suspend(() => {
+          drains.push(input.promotable)
+          if (drains.length === 1)
+            return Deferred.succeed(draining, undefined).pipe(Effect.andThen(Effect.never))
+          if (drains.length === 2) return Deferred.succeed(resumed, undefined).pipe(Effect.andThen(Effect.never))
+          return Effect.void
+        }),
+      )
+      const execution = Context.get(context, SessionExecution.Service)
+      yield* execution.resume(sessionID).pipe(Effect.forkScoped)
+      yield* Deferred.await(draining)
+
+      // The first interrupt starts the input-scoped successor; while it runs, a second
+      // interrupt re-arms the same queued row rather than dropping it.
+      yield* execution.interrupt(sessionID, { resume: true })
+      yield* Deferred.await(resumed)
+      yield* execution.interrupt(sessionID, { resume: true })
+      yield* execution.awaitIdle(sessionID)
+
+      expect(drains).toEqual(["input", "input", "input"])
       expect(yield* execution.active).toEqual(new Set())
     }),
   )
@@ -1791,7 +1832,7 @@ describe("SessionExecution interrupt continuation", () => {
     }),
   )
 
-  it.effect("keeps a control item parked behind a queued prompt on continue", () =>
+  it.effect("resumes the queued prompt ahead of a control item on continue", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const sessionID = Session.ID.make("ses_continue_control_behind")
@@ -1809,8 +1850,34 @@ describe("SessionExecution interrupt continuation", () => {
       yield* execution.interrupt(sessionID, { resume: true })
       yield* execution.awaitIdle(sessionID)
 
-      // The queued prompt is next in line; the compaction behind it waits its turn.
-      expect(drains).toEqual([])
+      // The queued prompt is next in line, so it resumes; the compaction behind it
+      // stays queued and runs at the boundary after the promoted turn.
+      expect(drains).toEqual([{ force: false, promotable: "input" }])
+    }),
+  )
+
+  it.effect("skips a queued control when resuming the prompt behind it", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const sessionID = Session.ID.make("ses_continue_control_ahead")
+      yield* seedSessions(database, [sessionID])
+      yield* seedInbox(database, sessionID, [{ delivery: "queue", type: "compaction" }, "queue"])
+
+      const drains: Array<{ force: boolean; promotable?: SessionInbox.Promotable }> = []
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const context = yield* buildExecution(scope, (input) =>
+        Effect.sync(() => void drains.push({ force: input.force, promotable: input.promotable })),
+      )
+      const execution = Context.get(context, SessionExecution.Service)
+
+      yield* execution.interrupt(sessionID, { resume: true })
+      yield* execution.awaitIdle(sessionID)
+
+      // A control item is housekeeping and never counts as the queued prompt: the prompt
+      // behind it resumes with the input scope, so the runner runs the control at the
+      // boundary and then promotes the prompt.
+      expect(drains).toEqual([{ force: false, promotable: "input" }])
     }),
   )
 })

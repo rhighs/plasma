@@ -11,34 +11,53 @@ export { normalizePromptContent } from "./prompt/content"
 
 type EditorStdio = "inherit" | "pipe" | "ignore" | number | Stream
 
+function runEditor(input: {
+  command: string
+  args: readonly string[]
+  renderer: CliRenderer
+  cwd?: string
+  stdin?: EditorStdio
+}) {
+  const parts = input.command.split(" ")
+  input.renderer.suspend()
+  input.renderer.currentRenderBuffer.clear()
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(parts[0]!, [...parts.slice(1), ...input.args], {
+      cwd: input.cwd && existsSync(input.cwd) ? input.cwd : process.cwd(),
+      stdio: [input.stdin ?? "inherit", "inherit", "inherit"],
+      shell: process.platform === "win32",
+    })
+    child.on("error", reject)
+    child.on("exit", (code, signal) => {
+      if (code === 0) return resolve()
+      reject(new Error(`Editor exited with ${signal ? `signal ${signal}` : `code ${code}`}`))
+    })
+  }).finally(() => {
+    input.renderer.currentRenderBuffer.clear()
+    input.renderer.resume()
+    input.renderer.requestRender()
+  })
+}
+
 export async function openEditor(input: { value: string; renderer: CliRenderer; cwd?: string; stdin?: EditorStdio }) {
   const editor = process.env.VISUAL || process.env.EDITOR
   if (!editor) return
   const file = path.join(os.tmpdir(), `${Date.now()}.md`)
   await writeFile(file, input.value)
-  input.renderer.suspend()
-  input.renderer.currentRenderBuffer.clear()
   try {
-    await new Promise<void>((resolve, reject) => {
-      const parts = editor.split(" ")
-      const child = spawn(parts[0]!, [...parts.slice(1), file], {
-        cwd: input.cwd && existsSync(input.cwd) ? input.cwd : process.cwd(),
-        stdio: [input.stdin ?? "inherit", "inherit", "inherit"],
-        shell: process.platform === "win32",
-      })
-      child.on("error", reject)
-      child.on("exit", (code, signal) => {
-        if (code === 0) return resolve()
-        reject(new Error(`Editor exited with ${signal ? `signal ${signal}` : `code ${code}`}`))
-      })
-    })
+    await runEditor({ command: editor, args: [file], renderer: input.renderer, cwd: input.cwd, stdin: input.stdin })
     return (await readFile(file, "utf8")) || undefined
   } finally {
     await rm(file, { force: true }).catch(() => {})
-    input.renderer.currentRenderBuffer.clear()
-    input.renderer.resume()
-    input.renderer.requestRender()
   }
+}
+
+/** Opens a file or directory in the configured editor; false when none is configured. */
+export async function openInEditor(input: { path: string; renderer: CliRenderer; cwd?: string }) {
+  const editor = process.env.VISUAL || process.env.EDITOR
+  if (!editor) return false
+  await runEditor({ command: editor, args: [input.path], renderer: input.renderer, cwd: input.cwd })
+  return true
 }
 
 export function discoverEditorConnection(directory: string) {

@@ -8,7 +8,7 @@ export const SkillGroup = HttpApiGroup.make("server.skill")
   .add(
     HttpApiEndpoint.get("skill.list", "/api/skill", {
       query: LocationQuery,
-      success: Location.response(Schema.Array(Skill.Info)),
+      success: Location.response(Schema.Array(Skill.ListEntry)),
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(

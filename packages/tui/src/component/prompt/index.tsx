@@ -32,7 +32,6 @@ import { stringWidth } from "../../util/string-width"
 import { createStore, produce, unwrap } from "solid-js/store"
 import { emptyPrompt, usePromptHistory, type PromptInfo, type PromptPartRef } from "../../prompt/history"
 import { saveDraft, takeDraft } from "./draft-stash"
-import { Skill } from "@supercode/schema/skill"
 import { computePromptTraits } from "../../prompt/traits"
 import { expandPastedTextPlaceholders, expandTrackedPastedText } from "../../prompt/part"
 import { usePromptStash } from "../../prompt/stash"
@@ -47,7 +46,7 @@ import { DialogCommandHelp } from "../../ui/dialog-help"
 import { useConnected } from "../use-connected"
 import { useToast } from "../../ui/toast"
 import { createFadeIn } from "../../util/signal"
-import { DialogSkill } from "../dialog-skill"
+import { DialogSkills } from "../dialog-skills"
 import { useConfig } from "../../config"
 import { usePromptMove } from "./move"
 import { resolvePastedAttachments } from "./local-attachment"
@@ -71,7 +70,7 @@ import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { slashNames, slashToken } from "./slash"
 import { promptStatus, type PromptStatusTone } from "./status"
 import { turnTokensPerSecond } from "../../routes/session/rows"
-import { contextUsage } from "../../util/session"
+import { contextUsage, hasQueuedPrompt } from "../../util/session"
 import { useTuiStartup } from "../../context/runtime"
 
 export type PromptProps = {
@@ -579,8 +578,13 @@ export function Prompt(props: PromptProps) {
           if (!props.sessionID) return
           // One press interrupts; repeated presses resend the idempotent request.
           setStore("interrupt", store.interrupt + 1)
+          // A queued prompt survives the stop: the session resumes on the first one,
+          // and the rest keep their order behind it.
           client.api.session
-            .interrupt({ sessionID: props.sessionID, resume: false })
+            .interrupt({
+              sessionID: props.sessionID,
+              resume: hasQueuedPrompt(data.session.pending.list(props.sessionID)),
+            })
             .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
           dialog.clear()
         },
@@ -622,36 +626,7 @@ export function Prompt(props: PromptProps) {
         category: "Prompt",
         slash: { name: "skills" },
         run: () => {
-          dialog.replace(() => (
-            <DialogSkill
-              location={currentLocation.ref}
-              onSelect={(skill) => {
-                if (store.prompt.skills?.some((item) => item.id === skill)) return
-                const text = `@${skill}`
-                const start = input.cursorOffset
-                input.insertText(text + " ")
-                const extmarkId = input.extmarks.create({
-                  start,
-                  end: start + promptOffsetWidth(text),
-                  virtual: true,
-                  styleId: skillStyleId,
-                  typeId: promptPartTypeId,
-                })
-                setStore(
-                  produce((draft) => {
-                    draft.prompt.text = input.plainText
-                    const skills = (draft.prompt.skills ??= [])
-                    const index = skills.length
-                    skills.push({
-                      id: Skill.ID.make(skill),
-                      mention: { start, end: start + promptOffsetWidth(text), text },
-                    })
-                    draft.extmarkToPart.set(extmarkId, { type: "skill", index })
-                  }),
-                )
-              }}
-            />
-          ))
+          dialog.replace(() => <DialogSkills />)
         },
       },
       {
@@ -1745,7 +1720,7 @@ export function Prompt(props: PromptProps) {
     return { input, output, cache: input ? Math.round((tokens.cache.read / input) * 100) : undefined }
   })
   const tps = createMemo(() => {
-    if (!props.sessionID || !running()) return
+    if (!props.sessionID || !running() || !config.session.tps) return
     const messages = data.session.message.list(props.sessionID)
     const last = messages.findLast(
       (item): item is SessionMessageAssistant => item.type === "assistant" && item.time.streamed !== undefined,

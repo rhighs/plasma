@@ -32,6 +32,7 @@ import { LocationServiceMap } from "@supercode/core/location-service-map"
 import { LocationActivity } from "@supercode/core/location-activity"
 import { ModelsDev } from "@supercode/core/models-dev"
 import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { SkillUsage } from "@supercode/core/skill/usage"
 import { PluginUpdate } from "@supercode/core/plugin/update"
 import { SdkPlugins } from "@supercode/core/plugin/sdk"
 import { WellKnown } from "@supercode/core/wellknown"
@@ -76,6 +77,7 @@ const applicationServiceNodes = [
   LocationServiceMap.node,
   LocationActivity.node,
   SessionRestart.node,
+  SkillUsage.node,
   Workspace.node,
   Task.node,
   Mailbox.node,
@@ -176,6 +178,7 @@ function makeRoutes<AuthError, AuthServices>(
             PermissionSaved.Service,
             PluginUpdate.Service,
             Project.Service,
+            SkillUsage.Service,
             WellKnown.Service,
           )(context),
         ),

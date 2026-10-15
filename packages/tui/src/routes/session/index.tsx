@@ -105,8 +105,6 @@ import {
   messageBoundaryIDs,
   resolvePart,
   sessionRowID,
-  turnDuration,
-  turnTokensPerSecond,
   type CacheUsage,
   type PartRef,
   type SessionRow,
@@ -2034,9 +2032,16 @@ function SessionMessageView(props: { message: SessionMessageInfo }) {
       <Match
         when={props.message.type === "system" || props.message.type === "synthetic" || props.message.type === "skill"}
       >
-        <Show when={props.message.type === "skill"} fallback={<SessionNoticeMessageV2 message={props.message} />}>
-          <SessionSkillMessage message={props.message as Extract<SessionMessageInfo, { type: "skill" }>} />
-        </Show>
+        <Switch fallback={<SessionNoticeMessageV2 message={props.message} />}>
+          <Match when={props.message.type === "skill"}>
+            <SessionSkillMessage message={props.message as Extract<SessionMessageInfo, { type: "skill" }>} />
+          </Match>
+          {/* A hook re-entry is the one lifecycle-hook effect that reaches the transcript as a
+              message; it carries the hook event name in metadata.hook. */}
+          <Match when={hookNotice(props.message)}>
+            <SessionHookMessage message={props.message as Extract<SessionMessageInfo, { type: "synthetic" }>} />
+          </Match>
+        </Switch>
       </Match>
       <Match when={props.message.type === "compaction"}>
         <CompactionMessage message={props.message as Extract<SessionMessageInfo, { type: "compaction" }>} />
@@ -2083,61 +2088,17 @@ function SessionPartView(props: {
   )
 }
 
+// The run's failures and retries, and nothing on a clean finish: the prompt status line already
+// carries the model, and a finished turn reads as done when its last row is its last row.
 function AssistantFooter(props: { message: SessionMessageAssistant }) {
-  const ctx = use()
-  const config = useConfig()
-  const data = useData()
-  const local = useLocal()
   const theme = useTheme()
-  const model = createMemo(
-    () =>
-      ctx
-        .models()
-        .find((model) => model.providerID === props.message.model.providerID && model.id === props.message.model.id)
-        ?.name ?? `${props.message.model.providerID}/${props.message.model.id}`,
-  )
-  const messages = createMemo(() => data.session.message.list(ctx.sessionID))
-  const duration = createMemo(() =>
-    turnDuration(props.message, messages(), ctx.messageIndex(props.message.id), ctx.legacyTurns()),
-  )
-  const tokensPerSecond = createMemo(() =>
-    turnTokensPerSecond(props.message, messages(), ctx.messageIndex(props.message.id), ctx.legacyTurns()),
-  )
-  const interrupted = createMemo(() => props.message.error?.message === "Step interrupted")
-  const agent = createMemo(() =>
-    props.message.agent === (local.agent.list()[0]?.id ?? "build") ? "" : props.message.agent,
-  )
   return (
-    <>
-      <Show when={props.message.error && !interrupted() && !props.message.retry}>
-        <box>
-          <text fg={theme.text.feedback.error.base}>Error: {errorMessage(props.message.error)}</text>
-        </box>
+    <box marginTop={1} flexDirection="column">
+      <Show when={props.message.error && !props.message.retry}>
+        <text fg={theme.text.feedback.error.base}>Error: {errorMessage(props.message.error)}</text>
       </Show>
       <AssistantRetry retry={props.message.retry} />
-      <box marginTop={props.message.retry || (props.message.error && !interrupted()) ? 1 : 0}>
-        <text fg={theme.text.muted}>
-          <Show when={agent()}>
-            <span style={{ fg: props.message.error ? theme.text.muted : theme.text.base }}>
-              {Locale.titlecase(agent())}
-            </span>
-          </Show>
-          <span style={{ fg: theme.text.muted }}>
-            {[
-              agent() ? "" : undefined,
-              ctx.terminal.width >= 28 ? model() : undefined,
-              duration() && (ctx.terminal.width < 28 || ctx.terminal.width >= 36)
-                ? Locale.duration(duration())
-                : undefined,
-              config.data.session.tps && tokensPerSecond() ? `${tokensPerSecond()!.toFixed(1)} tok/s` : undefined,
-              interrupted() ? "interrupted" : undefined,
-            ]
-              .filter((val) => val !== undefined)
-              .join(" · ")}
-          </span>
-        </text>
-      </box>
-    </>
+    </box>
   )
 }
 
@@ -2228,8 +2189,10 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
         </Show>
       }
     >
+      {/* A completion notice arrives in history order, whenever the background shell or
+          delegation ends; the row above it is whatever the agent was doing by then. It is a
+          top-level transcript row, not a child of that row, so it keeps the gutter. */}
       <box
-        marginLeft={3}
         onMouseOver={() => childID() && setHover(true)}
         onMouseOut={() => setHover(false)}
         onMouseUp={() => {
@@ -2273,11 +2236,165 @@ function MailboxResult(props: { title: string; text: string }) {
 }
 
 function SessionSkillMessage(props: { message: Extract<SessionMessageInfo, { type: "skill" }> }) {
+  const ctx = use()
+  const data = useData()
   const theme = useTheme()
+  const renderer = useRenderer()
+  const pathFormatter = usePathFormatter()
+  const [expanded, setExpanded] = createSignal(false)
+  const [hover, setHover] = createSignal(false)
+  // The message carries the skill id, its name and the instructions it injected. The source is
+  // not on the message; it comes from the location's skill list, keyed by the same id.
+  const source = createMemo(() => {
+    const location = data.session.get(ctx.sessionID)?.location
+    const path = data.location.skill.list(location)?.find((skill) => skill.id === props.message.skill)?.path
+    return path ? pathFormatter.format(path) : undefined
+  })
+  const instructions = createMemo(() => props.message.text.trim())
+  const lines = createMemo(() => (instructions() ? instructions().split("\n") : []))
+  const heading = () => `Skill "${props.message.name}"`
+  const suffix = () => {
+    const value = source()
+    if (!value) return ""
+    return Locale.truncateWidth(` · ${value}`, Math.max(0, ctx.width - 3 - stringWidth(heading())))
+  }
   return (
-    <InlineToolRow icon="→" color={theme.text.muted} pending="Skill" complete={true}>
-      Skill {props.message.name}
-    </InlineToolRow>
+    <box>
+      <box
+        onMouseOver={() => setHover(true)}
+        onMouseOut={() => setHover(false)}
+        onMouseUp={() => {
+          if (renderer.getSelection()?.getSelectedText()) return
+          setExpanded((value) => !value)
+        }}
+      >
+        <InlineToolRow
+          icon="→"
+          color={hover() ? theme.text.base : theme.text.muted}
+          pending="Skill"
+          complete={true}
+        >
+          <span>{heading()}</span>
+          <span style={{ fg: theme.text.muted }}>{suffix()}</span>
+        </InlineToolRow>
+      </box>
+      <Show when={expanded()}>
+        <box>
+          <Show when={source()}>
+            {(value) => (
+              <box flexDirection="row">
+                <text flexShrink={0} fg={theme.text.muted}>
+                  source:{" "}
+                </text>
+                <text flexGrow={1} wrapMode="word" fg={theme.text.base}>
+                  {value()}
+                </text>
+              </box>
+            )}
+          </Show>
+          <box flexDirection="row">
+            <text flexShrink={0} fg={theme.text.muted}>
+              id:{" "}
+            </text>
+            <text flexGrow={1} fg={theme.text.base}>
+              {props.message.skill}
+            </text>
+          </box>
+          <box flexDirection="row">
+            <text flexShrink={0} fg={theme.text.muted}>
+              instructions:{" "}
+            </text>
+            <text flexGrow={1} fg={theme.text.base}>
+              {`${Locale.number(lines().length)} lines loaded`}
+            </text>
+          </box>
+        </box>
+      </Show>
+    </box>
+  )
+}
+
+/** Trigger point of each configured lifecycle-hook event, for the rows a hook effect reaches. */
+const HOOK_TRIGGERS: Record<string, string> = {
+  WorkflowStart: "when a workflow started",
+  WorkflowStop: "when a workflow stopped",
+  TaskCreated: "when a task was created",
+  TaskStarted: "when a task started",
+  TaskCompleted: "when a task completed",
+  TaskFailed: "when a task failed",
+  BeforeTool: "before a tool call",
+  AfterTool: "after a tool call",
+  ToolFailed: "after a failed tool call",
+  BeforeModel: "before a model request",
+  AfterModel: "after a model request",
+  BeforeCompact: "before compaction",
+  AfterCompact: "after compaction",
+  AgentIdle: "when the session went idle",
+}
+
+function hookNotice(message: SessionMessageInfo) {
+  return message.type === "synthetic" && stringValue(message.metadata?.hook) !== undefined
+}
+
+// Today only an AgentIdle re-entry reaches the transcript as a synthetic message carrying
+// metadata.hook; the other lifecycle-hook effects are not observable from the TUI.
+function SessionHookMessage(props: { message: Extract<SessionMessageInfo, { type: "synthetic" }> }) {
+  const ctx = use()
+  const theme = useTheme()
+  const renderer = useRenderer()
+  const [expanded, setExpanded] = createSignal(false)
+  const [hover, setHover] = createSignal(false)
+  const name = () => stringValue(props.message.metadata?.hook) ?? "Hook"
+  const trigger = () => HOOK_TRIGGERS[name()] ?? "during the session"
+  const effect = () => {
+    const first = props.message.text
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean)
+    if (!first) return props.message.description ?? ""
+    // AgentIdle's text opens with "An AgentIdle hook sent you back to work:"; the row already
+    // names the hook, so it drops the repeated prefix.
+    const prefix = `An ${name()} hook `
+    return (first.startsWith(prefix) ? first.slice(prefix.length) : first).replace(/:$/, "")
+  }
+  const heading = () => `Hook ${name()} · ${trigger()}`
+  const suffix = () => Locale.truncateWidth(` · ${effect()}`, Math.max(0, ctx.width - 3 - stringWidth(heading())))
+  return (
+    <box>
+      <box
+        onMouseOver={() => setHover(true)}
+        onMouseOut={() => setHover(false)}
+        onMouseUp={() => {
+          if (renderer.getSelection()?.getSelectedText()) return
+          setExpanded((value) => !value)
+        }}
+      >
+        <InlineToolRow
+          icon="·"
+          color={hover() ? theme.text.base : theme.text.feedback.info.base}
+          pending="Hook"
+          complete={true}
+        >
+          <span>Hook {name()}</span>
+          <span style={{ fg: theme.text.muted }}>{` · ${trigger()}`}</span>
+          <span style={{ fg: theme.text.muted }}>{suffix()}</span>
+        </InlineToolRow>
+      </box>
+      <Show when={expanded()}>
+        <box>
+          <Show when={props.message.description}>
+            {(value) => (
+              <text fg={theme.text.muted} wrapMode="word">
+                {value()}
+              </text>
+            )}
+          </Show>
+          <text fg={theme.text.base} wrapMode="word">
+            {props.message.text.trim()}
+          </text>
+        </box>
+      </Show>
+    </box>
   )
 }
 
@@ -2531,7 +2648,10 @@ function UserMessage(props: { message: SessionMessageUser }) {
             }}
             flexShrink={0}
           >
-            <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
+            <text
+              fg={delivery() ? theme.text.muted : theme.text.base}
+              attributes={delivery() ? undefined : TextAttributes.BOLD}
+            >
               {props.message.text}
             </text>
             <Show when={skills().length}>
@@ -3256,6 +3376,7 @@ function Write(props: ToolProps) {
             fg={theme.text.base}
             filetype={filetype(stringValue(props.input.path))}
             syntaxStyle={syntax()}
+            wrapMode="none"
             content={expanded() ? code() : lines().slice(0, INLINE_PREVIEW_LINES).join("\n")}
           />
           <PreviewLimit
@@ -3752,12 +3873,61 @@ function Question(props: ToolProps) {
   )
 }
 
+/** Instruction files the skill tool listed under <skill_files> in its model output. */
+function skillInstructionFiles(output: string | undefined) {
+  if (!output) return []
+  return [...output.matchAll(/<file>(.+?)<\/file>/g)].map((match) => match[1])
+}
+
 function Skill(props: ToolProps) {
+  const theme = useTheme()
+  const pathFormatter = usePathFormatter()
+  const [expanded, setExpanded] = createSignal(false)
   const name = createMemo(() => stringValue(props.metadata.name) ?? stringValue(props.input.id))
+  const directory = createMemo(() => stringValue(props.metadata.directory))
+  const source = createMemo(() => (directory() ? pathFormatter.format(directory()) : undefined))
+  const files = createMemo(() => skillInstructionFiles(props.output))
   return (
-    <InlineTool icon="→" pending="Loading skill…" complete={name()} part={props.part}>
-      Skill "{name()}"
-    </InlineTool>
+    <>
+      <InlineTool
+        icon="→"
+        pending="Loading skill…"
+        complete={name()}
+        part={props.part}
+        onClick={files().length > 0 ? () => setExpanded((value) => !value) : undefined}
+      >
+        Skill "{name()}"
+        <Show when={source()}>
+          {(value) => <span style={{ fg: theme.text.muted }}>{` · ${value()}`}</span>}
+        </Show>
+      </InlineTool>
+      <Show when={expanded()}>
+        <box>
+          <Show when={directory()}>
+            {(value) => (
+              <box flexDirection="row">
+                <text flexShrink={0} fg={theme.text.muted}>
+                  source:{" "}
+                </text>
+                <text flexGrow={1} wrapMode="word" fg={theme.text.base}>
+                  {value()}
+                </text>
+              </box>
+            )}
+          </Show>
+          <box flexDirection="row">
+            <text flexShrink={0} fg={theme.text.muted}>
+              {`instruction files (${files().length}): `}
+            </text>
+            <text flexGrow={1} wrapMode="word" fg={theme.text.base}>
+              {files()
+                .map((file) => pathFormatter.format(file))
+                .join(", ")}
+            </text>
+          </box>
+        </box>
+      </Show>
+    </>
   )
 }
 

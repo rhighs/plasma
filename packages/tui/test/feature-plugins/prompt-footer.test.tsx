@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { testRender } from "@opentui/solid"
+import type { SessionMessageInfo } from "@supercode/client"
 import type { Context } from "@supercode/plugin/tui/context"
 import { createSignal } from "solid-js"
 import { PromptFooter } from "../../src/feature-plugins/prompt/footer"
@@ -16,6 +17,7 @@ function makeContext(input: {
   metadata?: () => Record<string, unknown>
   parentID?: () => string | undefined
   dispatched?: string[]
+  messages?: SessionMessageInfo[]
 }) {
   return {
     location: { directory: "/workspace" },
@@ -36,7 +38,7 @@ function makeContext(input: {
           parentID: input.parentID?.(),
         }),
         cost: () => 1,
-        message: { list: () => [] },
+        message: { list: () => input.messages ?? [] },
       },
       shell: {
         list: () => Array.from({ length: input.shells ?? 0 }, () => ({ metadata: { sessionID: "session" } })),
@@ -113,6 +115,29 @@ test("prompt footer shows the session goal and its status", async () => {
     setMetadata({ goal: { text: "Ship the parser", status: "completed" } })
     await app.renderOnce()
     expect(app.captureCharFrame().trim()).toBe("")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("prompt footer's goal clock counts running time from the transcript", async () => {
+  const [metadata] = createSignal<Record<string, unknown>>({
+    goal: { text: "Ship the parser", status: "active" },
+  })
+  const started = Date.now() - 120_000
+  const messages: SessionMessageInfo[] = [
+    { type: "user", id: "goal-start", text: "Go", time: { created: started } },
+  ]
+  const app = await testRender(
+    () => (
+      <PromptFooter context={makeContext({ metadata, messages })} sessionID="session" mode="normal" showDetails={true} />
+    ),
+    { width: 80, height: 1 },
+  )
+  try {
+    await app.renderOnce()
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toMatch(/◎ goal: Ship the parser · 2m\d{0,2}/)
   } finally {
     app.renderer.destroy()
   }

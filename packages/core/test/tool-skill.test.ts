@@ -1,13 +1,14 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { DateTime, Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { LayerNode } from "@supercode/util/effect/layer-node"
 import { Permission } from "@supercode/core/permission"
 import { AbsolutePath } from "@supercode/core/schema"
 import { Session } from "@supercode/core/session"
 import { Skill } from "@supercode/core/skill"
+import { SkillUsage } from "@supercode/core/skill/usage"
 import { SkillTool } from "@supercode/core/tool/plugin/skill"
 import { Tool } from "@supercode/core/tool"
 import { tmpdir } from "./fixture/tmpdir"
@@ -22,10 +23,11 @@ import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "
 const skillToolNode = makeLocationNode({
   name: "test/skill-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(SkillTool.Plugin)),
-  deps: [Tool.node, FSUtil.node, Skill.node, Permission.node],
+  deps: [Tool.node, FSUtil.node, Skill.node, Permission.node, SkillUsage.node],
 })
 
 const sessionID = Session.ID.make("ses_skill_tool_test")
+const otherSessionID = Session.ID.make("ses_skill_tool_test_other")
 
 describe("SkillTool", () => {
   it.live("lists available skills, authorizes the selected ID, and loads model-facing content", () =>
@@ -73,7 +75,7 @@ describe("SkillTool", () => {
             get: (id) => Effect.succeed(current.find((skill) => skill.id === id)),
             list: () => Effect.succeed(current),
           })
-          const skillToolLayer = AppNodeBuilder.build(LayerNode.group([Tool.node, skillToolNode]), [
+          const skillToolLayer = AppNodeBuilder.build(LayerNode.group([Tool.node, SkillUsage.node, skillToolNode]), [
             Permission.node.replace(permission),
             Skill.node.replace(skills),
             Image.node.replace(imagePassthrough),
@@ -81,6 +83,7 @@ describe("SkillTool", () => {
 
           return yield* Effect.gen(function* () {
             const registry = yield* Tool.Service
+            const usage = yield* SkillUsage.Service
             expect((yield* toolDefinitions(registry))[0]).toMatchObject({
               name: "skill",
               description: SkillTool.description,
@@ -112,6 +115,12 @@ describe("SkillTool", () => {
               { sessionID, action: "skill", resources: ["effect"], save: ["effect"] },
               { sessionID, action: "skill", resources: ["effect"], save: ["effect"] },
             ])
+            expect((yield* usage.list([info]))[0].usage).toMatchObject({
+              loads: 2,
+              lastCaller: "tool",
+              lastSessionID: sessionID,
+            })
+            expect(DateTime.toEpochMillis((yield* usage.list([info]))[0].usage.lastUsedAt!)).toBeGreaterThan(0)
             expect(
               yield* executeTool(registry, {
                 sessionID,
@@ -133,7 +142,22 @@ describe("SkillTool", () => {
               status: "error",
               error: { type: "permission.rejected", message: "Permission denied: skill" },
             })
+            // Neither a missing nor a denied skill is a load.
+            expect((yield* usage.list([info]))[0].usage).toMatchObject({ loads: 2 })
             deny = false
+            expect(
+              yield* executeTool(registry, {
+                sessionID: otherSessionID,
+                ...toolIdentity,
+                call: { type: "tool-call", id: "call-skill-other-session", name: "skill", input: { id: "effect" } },
+              }),
+            ).toMatchObject({ status: "completed" })
+            // Loads from different Sessions each count and move the last-used Session.
+            expect((yield* usage.list([info]))[0].usage).toMatchObject({
+              loads: 3,
+              lastCaller: "tool",
+              lastSessionID: otherSessionID,
+            })
             const flat = Skill.Info.make({
               id: Skill.ID.make("public"),
               name: Skill.Name.make("Public"),
@@ -148,6 +172,8 @@ describe("SkillTool", () => {
               ]),
             )
             current = [flat]
+            // A skill that never loaded reports zero loads, not a missing usage object.
+            expect((yield* usage.list([flat]))[0].usage).toEqual({ loads: 0 })
             expect(
               yield* executeTool(registry, {
                 sessionID,
@@ -157,6 +183,11 @@ describe("SkillTool", () => {
             ).toMatchObject({
               status: "completed",
               content: [{ type: "text", text: Skill.toModelOutput(flat, []) }],
+            })
+            expect((yield* usage.list([flat]))[0].usage).toMatchObject({
+              loads: 1,
+              lastCaller: "tool",
+              lastSessionID: sessionID,
             })
           }).pipe(Effect.provide(skillToolLayer))
         }),
