@@ -129,13 +129,29 @@ export const read = (options: Options): Effect.Effect<Snapshot, SnapshotError> =
           }),
         ),
       )
-      const response = (await client.session.list({
-        limit: options.sessionLimit ?? 100,
-        order: "desc",
-      })) as unknown as { data: ReadonlyArray<SessionWire> }
+      // The session list is location-scoped and defaults to the server
+      // process's working directory, so asking once returns whatever that
+      // directory happens to hold — usually nothing. The machine's sessions are
+      // the union across its projects, so each is asked for by name.
+      const limit = options.sessionLimit ?? 100
+      const perProject = await Promise.all(
+        projects.map(async (project) => {
+          const response = (await client.session.list({
+            directory: project.canonical,
+            limit,
+            order: "desc",
+          })) as unknown as { data: ReadonlyArray<SessionWire> }
+          return response.data
+        }),
+      )
+      const byId = new Map<string, SessionWire>()
+      for (const list of perProject) for (const session of list) byId.set(session.id, session)
+      const sessions = Array.from(byId.values())
+        .sort((left, right) => right.time.updated - left.time.updated)
+        .slice(0, limit)
 
       const workspaces = workspacesFrom(projects, worktrees)
-      return { workspaces, sessions: sessionsFrom(response.data, directoryIndex(workspaces)) } satisfies Snapshot
+      return { workspaces, sessions: sessionsFrom(sessions, directoryIndex(workspaces)) } satisfies Snapshot
     },
     catch: (cause) => new SnapshotError({ message: "Could not read the local server", cause }),
   })
