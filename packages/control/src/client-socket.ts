@@ -28,8 +28,14 @@ export interface ClientData {
   lastPong: number
   /** Consecutive frames the runtime refused to buffer. */
   dropped: number
-  /** True once this burst's hole has been put on the wire, so it is announced at most once. */
-  announced: boolean
+  /**
+   * Subscription keys with a hole the client has not been told about yet.
+   *
+   * A hole belongs to a subscription, not to a connection: refusing one
+   * session's frame says nothing about the machine list the same socket is
+   * also watching, so the notices are tracked per key and one is sent for each.
+   */
+  holes: Set<string>
   heartbeat: ReturnType<typeof setInterval> | undefined
 }
 
@@ -92,7 +98,23 @@ const ticketTTLSeconds = 60
 /** Consecutive frames the runtime refused to buffer before the client is closed. */
 export const dropBudget = 8
 
+/**
+ * A hole in the whole socket rather than in one subscription. Every subscriber
+ * heals it the same way — by refetching from its own anchor — so the notice
+ * carries no session.
+ */
+export const socketWideHole = "*"
+
 export const sessionKey = (machineID: string, sessionID: string) => `${machineID}/${sessionID}`
+
+/** The session a subscription key names, or undefined for a machine-scoped one. */
+export function sessionOfKey(key: string): string | undefined {
+  if (key === socketWideHole) return undefined
+  const separator = key.lastIndexOf("/")
+  if (separator === -1) return undefined
+  const session = key.slice(separator + 1)
+  return session === "*" ? undefined : session
+}
 export const machineKey = (machineID: string) => `${machineID}/*`
 
 const randomTicket = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url")
@@ -120,6 +142,7 @@ export function make(): Effect.Effect<Interface, never> {
       Effect.sync(() => {
         socket.data.subscriptions.delete(key)
         socket.data.anchors.delete(key)
+        socket.data.holes.delete(key)
       })
 
     const setAnchor: Interface["setAnchor"] = (socket, key, anchor) =>
@@ -149,28 +172,41 @@ export function make(): Effect.Effect<Interface, never> {
         } satisfies RemoteFrame.ResyncRequired),
       ) >= 0
 
-    const deliver = (socket: Bun.ServerWebSocket<ClientData>, frame: RemoteFrame.ToClient, sessionID?: string) => {
+    /**
+     * Announces every hole this socket has not been told about yet, and forgets
+     * the ones that got through. The queue that refused a frame can refuse the
+     * notice too, so a notice that does not land stays queued for the next
+     * chance rather than being lost.
+     */
+    const flushHoles = (socket: Bun.ServerWebSocket<ClientData>) => {
+      for (const holed of Array.from(socket.data.holes)) {
+        if (notice(socket, sessionOfKey(holed))) socket.data.holes.delete(holed)
+      }
+    }
+
+    const deliver = (socket: Bun.ServerWebSocket<ClientData>, frame: RemoteFrame.ToClient, keys: ReadonlyArray<string>) => {
       if (socket.data.dropped >= dropBudget) return false
       const status = socket.sendText(JSON.stringify(frame))
       if (status >= 0) {
-        // The queue has room again. If the burst left a hole nobody was told
-        // about, this is the moment to tell them, because the next frame will
-        // look like a continuous stream.
-        if (socket.data.dropped > 0 && !socket.data.announced) socket.data.announced = notice(socket, sessionID)
+        // The queue has room again. Anything that was refused while it was full
+        // is announced now, because the next frame will look continuous.
+        flushHoles(socket)
         socket.data.dropped = 0
-        socket.data.announced = false
         return true
       }
       socket.data.dropped += 1
-      if (!socket.data.announced) socket.data.announced = notice(socket, sessionID)
+      // A frame with no subscription behind it — a presence change, say — is a
+      // hole in the whole socket, which every subscriber heals by refetching.
+      if (keys.length === 0) socket.data.holes.add(socketWideHole)
+      for (const key of keys) socket.data.holes.add(key)
+      flushHoles(socket)
       if (socket.data.dropped >= dropBudget) socket.close(1013, "too many undelivered frames")
       return false
     }
 
     const send: Interface["send"] = (socket, frame) =>
       Effect.sync(() => {
-        const sessionID = "session_id" in frame && typeof frame.session_id === "string" ? frame.session_id : undefined
-        deliver(socket, frame, sessionID)
+        deliver(socket, frame, [])
       })
 
     const publish: Interface["publish"] = (machineID, sessionID, frame) =>
@@ -178,8 +214,9 @@ export function make(): Effect.Effect<Interface, never> {
         const keys = [machineKey(machineID), ...(sessionID === undefined ? [] : [sessionKey(machineID, sessionID)])]
         let delivered = 0
         for (const socket of connections) {
-          if (!keys.some((key) => socket.data.subscriptions.has(key))) continue
-          if (deliver(socket, frame, sessionID)) delivered += 1
+          const matched = keys.filter((key) => socket.data.subscriptions.has(key))
+          if (matched.length === 0) continue
+          if (deliver(socket, frame, matched)) delivered += 1
         }
         return delivered
       })
@@ -195,13 +232,16 @@ export function make(): Effect.Effect<Interface, never> {
         const prefix = `${machineID}/`
         let delivered = 0
         for (const socket of connections) {
-          const watches =
-            socket.data.subscriptions.has(machineKey(machineID)) ||
-            (sessionID === undefined
-              ? Array.from(socket.data.subscriptions).some((key) => key.startsWith(prefix))
-              : socket.data.subscriptions.has(sessionKey(machineID, sessionID)))
-          if (!watches) continue
-          if (deliver(socket, frame, sessionID)) delivered += 1
+          // A resync that names no session is machine-scoped, so every
+          // subscription on that machine is affected; each matched key is
+          // recorded, and one notice is then sent per subscription that missed it.
+          const matched = Array.from(socket.data.subscriptions).filter((key) =>
+            sessionID === undefined
+              ? key === machineKey(machineID) || key.startsWith(prefix)
+              : key === machineKey(machineID) || key === sessionKey(machineID, sessionID),
+          )
+          if (matched.length === 0) continue
+          if (deliver(socket, frame, matched)) delivered += 1
         }
         return delivered
       })

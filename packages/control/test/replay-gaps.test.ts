@@ -6,6 +6,9 @@ import { MachineSocket } from "@supercode/control/socket"
 import { Registry } from "@supercode/control/registry"
 import { Relay } from "@supercode/control/relay"
 import { Replay } from "@supercode/control/replay"
+
+const windowLimitForTest = 200
+const maxPagesForTest = 25
 import { makeAppLayer } from "@supercode/control/server"
 import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { describe, expect, test } from "bun:test"
@@ -47,7 +50,7 @@ const fake = (options: { refuse?: number } = {}): Fake => {
       anchors: new Map<string, string>(),
       lastPong: Date.now(),
       dropped: 0,
-      announced: false,
+      holes: new Set<string>(),
       heartbeat: undefined,
     } satisfies ClientSocket.ClientData,
     sendText: (text: string) => {
@@ -87,11 +90,19 @@ const harness = async (answer: (input: Replay.RequestInput) => Answer) => {
   return { clients, replay, requests }
 }
 
-const live = (seq: number): RemoteFrame.Event => ({
+const live = (seq: number): RemoteFrame.Event => liveIn(sessionID, seq)
+
+const liveIn = (session: string, seq: number): RemoteFrame.Event => ({
   t: "evt",
-  session_id: sessionID,
+  session_id: session,
   event_seq: seq,
   event: { type: "session.message", seq },
+})
+
+/** A page of named messages ending at `end`, as the local server would page them. */
+const page = (end: number, size: number) => ({
+  messages: Array.from({ length: size }, (_, index) => ({ id: `msg_${end - size + index + 1}` })),
+  anchor: `msg_${end}`,
 })
 
 /** Attaches and subscribes, which is what the socket handlers do on open and `sub`. */
@@ -399,4 +410,66 @@ describe("machine boot identity", () => {
       )
     },
   )
+
+  test("a hole larger than one page is replayed page by page, not truncated", async () => {
+    // Three pages behind the anchor: 200, 200, then a short one that ends it.
+    const pages = [page(200, windowLimitForTest), page(400, windowLimitForTest), page(450, 50)]
+    let served = 0
+    const { clients, replay, requests } = await harness(() => {
+      const next = pages[served]
+      served += 1
+      return { ok: true, data: next }
+    })
+    const watcher = fake()
+    await subscribe(clients, watcher, "msg_0")
+
+    await run(replay.open(watcher.socket, { t: "sub", machine_id: machineID, session_id: sessionID, anchor: "msg_0" }))
+
+    // One request per page, each continuing from where the last one stopped.
+    expect(requests.map((request) => request.params.anchor)).toEqual(["msg_0", "msg_200", "msg_400"])
+    const windows = transcript(watcher).filter((entry) => entry.startsWith("window:"))
+    expect(windows.map((entry) => entry.split(",").length)).toEqual([windowLimitForTest, windowLimitForTest, 50])
+    expect(windows[2]?.endsWith("msg_450")).toBe(true)
+
+    // The resumable point is the end of the hole, so a later live frame is continuous.
+    const watchers = await run(clients.watchers(machineID, sessionID))
+    expect(watchers[0]?.anchor).toBe("msg_450")
+  })
+
+  test("a hole beyond the replay budget is announced, not silently cut short", async () => {
+    // Every page full and advancing, so the walk only stops at the budget.
+    const { clients, replay, requests } = await harness((input) => {
+      const from = Number(String(input.params.anchor).replace("msg_", ""))
+      return { ok: true, data: page(from + windowLimitForTest, windowLimitForTest) }
+    })
+    const watcher = fake()
+    await subscribe(clients, watcher, "msg_0")
+
+    await run(replay.open(watcher.socket, { t: "sub", machine_id: machineID, session_id: sessionID, anchor: "msg_0" }))
+
+    expect(requests).toHaveLength(maxPagesForTest)
+    const resync = watcher.frames.find((frame) => frame.t === "resync_required")
+    expect(resync).toMatchObject({ reason: "anchor_unavailable" })
+    // Nothing is resumable, so the next live frame cannot look continuous.
+    expect((await run(clients.watchers(machineID, sessionID)))[0]?.anchor).toBeUndefined()
+  })
+
+  test("a hole is announced for the subscription that lost the frame", async () => {
+    const other = "sc_2"
+    const { clients } = await harness(() => ({ ok: true, data: { messages: [], anchor: undefined } }))
+    const watcher = fake()
+    await watch(clients, watcher, key, "msg_0")
+    await watch(clients, watcher, ClientSocket.sessionKey(machineID, other), "msg_0")
+
+    // The first session's frame is refused; the second session's frame drains the queue.
+    watcher.refuseNext(1)
+    await run(clients.publish(machineID, sessionID, liveIn(sessionID, 5)))
+    await run(clients.publish(machineID, other, liveIn(other, 5)))
+
+    const notices = watcher.frames.filter((frame) => frame.t === "resync_required")
+    // The notice must name the session whose frame was lost. Naming the session
+    // that happened to drain the queue leaves the first one silently holed.
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({ session_id: sessionID, reason: "queue_overflow" })
+  })
 })

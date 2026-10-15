@@ -35,6 +35,13 @@ export type Request = (input: RequestInput) => Effect.Effect<RemoteFrame.Respons
 export const windowMethod = "session.messages"
 /** The local server caps one page at 200; asking for the cap keeps refetches one round trip. */
 export const windowLimit = 200
+/**
+ * How many pages a single refetch will walk before giving up and telling the
+ * client to start over. A hole is normally a handful of messages; this bounds
+ * the work a very long outage can ask for, and the bound is announced rather
+ * than applied silently.
+ */
+export const maxPages = 25
 
 /** What a machine's answer means for the client that is waiting. */
 export type Plan =
@@ -111,39 +118,71 @@ export function make(options: {
           }),
         )
 
-    const forward = (socket: Bun.ServerWebSocket<ClientSocket.ClientData>, machineID: string, sessionID: string, anchor: string) =>
+    /**
+     * Replays forward from an anchor, one page at a time.
+     *
+     * A full page means there is more behind it, so the next request continues
+     * from where this one stopped. Stopping after a single page would move the
+     * resumable point past messages nobody fetched and then publish the next
+     * live frame as continuous — a hole in the transcript that never closes.
+     */
+    const forward = (
+      socket: Bun.ServerWebSocket<ClientSocket.ClientData>,
+      machineID: string,
+      sessionID: string,
+      anchor: string,
+    ) =>
       Effect.gen(function* () {
-        const answer = yield* fetchWindow(machineID, sessionID, anchor)
-        if (answer.kind === "skip") {
-          yield* Effect.logDebug("Replay window skipped", { machine: machineID, session: sessionID, why: answer.why })
-          return
-        }
         const key = ClientSocket.sessionKey(machineID, sessionID)
-        if (answer.kind === "resync") {
-          yield* options.clients.send(socket, {
-            t: "resync_required",
-            machine_id: machineID,
-            session_id: sessionID,
-            reason: answer.reason,
-          })
-          // The anchor is spent: unless the client sends a new one, there is
-          // nothing left to resume from, so a later gap is not retried against it.
-          yield* options.clients.setAnchor(socket, key, undefined)
-          return
+        let cursor: string | undefined = anchor
+        for (let page = 0; page < maxPages && cursor !== undefined; page++) {
+          const answer: Plan = yield* fetchWindow(machineID, sessionID, cursor)
+          if (answer.kind === "skip") {
+            yield* Effect.logDebug("Replay window skipped", { machine: machineID, session: sessionID, why: answer.why })
+            return
+          }
+          if (answer.kind === "resync") {
+            yield* options.clients.send(socket, {
+              t: "resync_required",
+              machine_id: machineID,
+              session_id: sessionID,
+              reason: answer.reason,
+            })
+            // The anchor is spent: unless the client sends a new one, there is
+            // nothing left to resume from, so a later gap is not retried against it.
+            yield* options.clients.setAnchor(socket, key, undefined)
+            return
+          }
+          if (answer.messages.length > 0)
+            yield* options.clients.send(socket, {
+              t: "evt",
+              session_id: sessionID,
+              event: {
+                type: "replay.window",
+                messages: answer.messages,
+                ...(answer.anchor === undefined ? {} : { anchor: answer.anchor }),
+              },
+            })
+          if (answer.anchor === undefined) return
+          cursor = answer.anchor
+          // A short page is the end of the hole: the client holds every message
+          // up to here, so this is the point it can safely resume from.
+          if (answer.messages.length < windowLimit) {
+            yield* options.clients.setAnchor(socket, key, cursor)
+            return
+          }
         }
-        if (answer.messages.length > 0)
-          yield* options.clients.send(socket, {
-            t: "evt",
-            session_id: sessionID,
-            event: {
-              type: "replay.window",
-              messages: answer.messages,
-              ...(answer.anchor === undefined ? {} : { anchor: answer.anchor }),
-            },
-          })
-        // The window moves the resumable point forward; a client that already
-        // applied some of it discards the rest by message identity.
-        if (answer.anchor !== undefined) yield* options.clients.setAnchor(socket, key, answer.anchor)
+        if (cursor === undefined) return
+        // The hole is larger than we will replay in one go, so the client is
+        // told to start over from the session rather than handed a truncated
+        // window that would look continuous from here on.
+        yield* options.clients.send(socket, {
+          t: "resync_required",
+          machine_id: machineID,
+          session_id: sessionID,
+          reason: "anchor_unavailable",
+        })
+        yield* options.clients.setAnchor(socket, key, undefined)
       })
 
     const refetch = (machineID: string, sessionID: string) =>
