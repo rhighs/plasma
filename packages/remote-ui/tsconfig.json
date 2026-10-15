@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "@tsconfig/bun/tsconfig.json",
+  "compilerOptions": {
+    // The DOM lib is loaded because this package typechecks the source of
+    // `@supercode/remote-client` along with its own, and React Native's own
+    // globals disagree with that transport's use of `URL` and `WebSocket`
+    // (`URL.protocol` becomes read-only, and the `addEventListener` signatures
+    // intersect). Expo's base config — what the app that renders these screens
+    // really uses — loads the DOM lib too, so this is that environment.
+    // Runtime neutrality is still enforced: the bundling test rejects any
+    // emitted platform global, so a `document` reference fails there.
+    "lib": ["ESNext", "DOM"],
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["src", "test"]
+}

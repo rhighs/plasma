@@ -1,0 +1,65 @@
+topic: "UI and UX references for building a web client and an installable mobile client for Supercode remote control (2026)"
+items:
+  - name: claude-code-remote-control
+    category: Direct interaction reference
+    description: >
+      Claude Code Remote Control on the web (claude.ai/code) and in the Claude
+      app for iOS and Android. This is the closest existing product to what we
+      are building and the interaction model we are measured against. Establish
+      the screen inventory and navigation, how a session is started and resumed,
+      how live output and subagent/workflow activity are presented, how
+      permission prompts and AskUserQuestion are forwarded and answered, how the
+      diff pane works, what the push notification model is (including what a
+      notification payload may reveal and how a tap routes into a session, and
+      how suppression when the user is already at the terminal works), how a
+      dropped or sleeping link is surfaced, and how multiple machines appear in
+      one account. Note what the phone experience does that the browser one does
+      not, and vice versa.
+  - name: linear-cross-platform
+    category: Cross-platform product craft
+    description: >
+      Linear on web, iOS and Android: the reference for a dense, fast product
+      application that feels native on a phone and keyboard-driven on a desktop
+      from one team. Establish how the same product is expressed differently per
+      platform rather than scaled, the navigation model (list, inbox,
+      detail), how it handles offline and optimistic updates, how it uses the
+      system share sheet and contextual actions, how notifications are scoped
+      and routed, its command menu and keyboard shortcuts on web, and how its
+      visual system stays consistent across form factors. Include anything
+      publicly documented about how the mobile apps are built.
+  - name: github-mobile-and-web-review
+    category: Review and approval on a phone
+    description: >
+      GitHub's mobile apps and web review surface, as the mature reference for
+      reviewing a change and answering a review request on a phone. Establish
+      how a diff is presented on a small screen (split vs unified, file tree,
+      collapsing, large-file handling), how review comments and suggestions are
+      composed and submitted, how a review request reaches the user as a
+      notification and where it lands, how CI status and checks are summarised,
+      how it handles a change that is still being updated by someone else, and
+      what it deliberately refuses to do on mobile.
+  - name: agent-chat-mobile-ux
+    category: Streaming transcript and control
+    description: >
+      The consumer AI-app transcript as a UX form, using the Claude mobile and
+      desktop apps and ChatGPT's mobile app as the primary references.
+      Establish how a long streaming answer is rendered and kept stable while it
+      arrives (scroll anchoring, incremental layout, code blocks, tables), how
+      an in-progress tool call or background task is represented, how the user
+      interrupts and what the transcript shows afterwards, how a conversation is
+      left and resumed later, how attachments and images are handled from a
+      phone, and how the same transcript is presented on web versus a phone.
+  - name: expo-universal-ui-constraints
+    category: Implementation reference for one shared UI
+    description: >
+      The practical constraints of shipping one shared React UI to web, iOS and
+      Android, since that is the stack this plan chose: Expo Router with
+      react-native-web and a platform-neutral shared layer. Establish which UI
+      patterns survive the crossing and which do not (CSS grid, hover and focus,
+      text selection, virtualized long lists, keyboard shortcuts, file pickers,
+      context menus, safe areas), how Expo's own docs recommend splitting
+      platform-specific files, what Expo Router's web output actually supports
+      for an authenticated single-page app with dynamic routes, how deep links
+      and universal links are configured for notification routing, and what
+      teams report about the point at which a universal app stops being the
+      right answer.

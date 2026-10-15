@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "private": true,
+  "name": "@supercode/remote-app",
+  "version": "2.0.18",
+  "type": "module",
+  "license": "MIT",
+  "main": "expo-router/entry",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "bun test --only-failures",
+    "typecheck": "tsgo --noEmit",
+    "export:web": "expo export --platform web",
+    "start:web": "expo start --web --port 8080"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "catalog:",
+    "@react-native-async-storage/async-storage": "catalog:",
+    "@supercode/remote-client": "workspace:*",
+    "@supercode/remote-ui": "workspace:*",
+    "@supercode/schema": "workspace:*",
+    "effect": "catalog:",
+    "expo": "catalog:",
+    "expo-constants": "catalog:",
+    "expo-linking": "catalog:",
+    "expo-notifications": "catalog:",
+    "expo-router": "catalog:",
+    "expo-secure-store": "catalog:",
+    "expo-splash-screen": "catalog:",
+    "expo-status-bar": "catalog:",
+    "expo-system-ui": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-native": "catalog:",
+    "react-native-gesture-handler": "catalog:",
+    "react-native-safe-area-context": "catalog:",
+    "react-native-screens": "catalog:",
+    "react-native-web": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@typescript/native-preview": "catalog:"
+  }
+}
