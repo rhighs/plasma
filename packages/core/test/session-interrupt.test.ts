@@ -141,7 +141,8 @@ const harness = (permissions?: Permission.Ruleset, init?: (dir: string) => Promi
       idle,
       requests: test.requests().pipe(Effect.map((requests) => requests.length)),
       prompt: (text: string) => sessions.prompt({ sessionID: session.id, text }),
-      interrupt: (sessionID = session.id) => sessions.interrupt(sessionID, { resume: false }),
+      interrupt: (sessionID = session.id, options?: { readonly resume?: boolean }) =>
+        sessions.interrupt(sessionID, { resume: options?.resume ?? false }),
       local: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(location)),
       assistants: (sessionID = session.id) =>
         sessions
@@ -374,6 +375,89 @@ describe("Session interrupt", () => {
       expect(second && texts(second, "user")).toEqual(["First prompt", "Second prompt"])
       // The stopped step's visible text survives; its unfinished reasoning must not become text.
       expect(second && texts(second, "assistant")).toEqual(["partial answer"])
+    }),
+  )
+
+  it.live("promotes queued prompts in order, one per turn, when an interrupt continues", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* h.test.push(partialStream("first"), TestLLM.text("answer one", "queued-one"), TestLLM.text("answer two", "queued-two"))
+      const streamed = yield* h.observe(h.bus.subscribe(SessionEvent.Text.Delta), forSession(h.session.id))
+      yield* h.prompt("Start")
+      yield* Fiber.join(streamed)
+      yield* h.sessions.prompt({ sessionID: h.session.id, text: "Queued one", delivery: "queue", resume: false })
+      yield* h.sessions.prompt({ sessionID: h.session.id, text: "Queued two", delivery: "queue", resume: false })
+
+      expect(yield* h.interrupt(h.session.id, { resume: true })).toBe(true)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "succeeded" })
+
+      const requests = yield* h.test.requests()
+      expect(requests).toHaveLength(3)
+      // Exactly one queued prompt per turn, in the order they were typed: the interrupt
+      // delivered the first without another key press and the second followed as its turn ended.
+      expect(texts(requests[1]!, "user")).toEqual(["Start", "Queued one"])
+      expect(texts(requests[2]!, "user")).toEqual(["Start", "Queued one", "Queued two"])
+      expect(yield* h.sessions.inbox(h.session.id)).toEqual([])
+    }),
+  )
+
+  it.live("re-arms the next queued prompt on a repeated interrupt without losing or doubling one", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* h.test.push(partialStream("first"), partialStream("answer one"), TestLLM.text("answer two", "queued-two"))
+      const streamed = yield* h.observe(h.bus.subscribe(SessionEvent.Text.Delta), forSession(h.session.id))
+      yield* h.prompt("Start")
+      yield* Fiber.join(streamed)
+      yield* h.sessions.prompt({ sessionID: h.session.id, text: "Queued one", delivery: "queue", resume: false })
+      yield* h.sessions.prompt({ sessionID: h.session.id, text: "Queued two", delivery: "queue", resume: false })
+
+      // The first interrupt makes "Queued one" the running turn; a second interrupt while
+      // that turn streams moves on to "Queued two" instead of dropping or repeating one.
+      expect(yield* h.interrupt(h.session.id, { resume: true })).toBe(true)
+      yield* h.test.wait(2)
+      expect(yield* h.interrupt(h.session.id, { resume: true })).toBe(true)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "succeeded" })
+
+      const requests = yield* h.test.requests()
+      expect(requests).toHaveLength(3)
+      expect(texts(requests[1]!, "user")).toEqual(["Start", "Queued one"])
+      expect(texts(requests[2]!, "user")).toEqual(["Start", "Queued one", "Queued two"])
+      const userTexts = (yield* h.sessions.context(h.session.id)).flatMap((message) =>
+        message.type === "user" ? [message.text] : [],
+      )
+      expect(userTexts).toEqual(["Start", "Queued one", "Queued two"])
+      expect(yield* h.sessions.inbox(h.session.id)).toEqual([])
+    }),
+  )
+
+  it.live("runs a queued control before the prompt it precedes, never as the queued prompt", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      yield* h.test.push(
+        partialStream("first"),
+        [LLMEvent.textDelta({ id: "summary", text: "## Objective\n- durable summary" })],
+        TestLLM.text("answer after control", "after-control"),
+      )
+      const streamed = yield* h.observe(h.bus.subscribe(SessionEvent.Text.Delta), forSession(h.session.id))
+      yield* h.prompt("Start")
+      yield* Fiber.join(streamed)
+      const compaction = yield* h.sessions.compact({ sessionID: h.session.id, delivery: "queue" })
+      yield* h.sessions.prompt({ sessionID: h.session.id, text: "After the control", delivery: "queue", resume: false })
+
+      expect(yield* h.interrupt(h.session.id, { resume: true })).toBe(true)
+      expect(yield* h.idle(h.session.id)).toEqual({ claimed: false, outcome: "succeeded" })
+
+      const requests = yield* h.test.requests()
+      expect(requests).toHaveLength(3)
+      // The control is housekeeping: it is consumed as a compaction at the boundary and
+      // never promoted as the user's queued prompt, which becomes the successor turn.
+      expect(texts(requests[0]!, "user")).toEqual(["Start"])
+      expect(texts(requests[2]!, "user")).toContain("After the control")
+      expect(yield* h.sessions.message({ sessionID: h.session.id, messageID: compaction.id })).toMatchObject({
+        type: "compaction",
+        status: "completed",
+      })
+      expect(yield* h.sessions.inbox(h.session.id)).toEqual([])
     }),
   )
 

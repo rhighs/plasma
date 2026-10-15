@@ -1106,7 +1106,7 @@ test("classifies live tool rows independently of their call ID", async () => {
   }
 })
 
-test("live steps keep one tool run and one footer per run", async () => {
+test("live steps keep one tool run and settle it on the terminal step", async () => {
   const events = createEventStream()
   const sessionID = "session-live-run"
   const calls = createFetch((url) => {
@@ -1173,9 +1173,12 @@ test("live steps keep one tool run and one footer per run", async () => {
     await wait(() => client.connection.status() === "connected")
     step(1, "message-1", "call-1")
     step(3, "message-2", "call-2")
-    await wait(() => rows.some((row) => row.type === "assistant-footer" && row.messageID === "message-2"))
+    await wait(() => {
+      const group = rows[0]
+      return group?.type === "group" && group.size === 2 && group.completed
+    })
 
-    // The second step joins the run behind the first step's footer and replaces it.
+    // The second step joins the run; the terminal step settles the single row, with no footer.
     expect(rows).toEqual([
       {
         type: "group",
@@ -1188,7 +1191,6 @@ test("live steps keep one tool run and one footer per run", async () => {
           { type: "entry", entry: { type: "part", ref: { messageID: "message-2", partID: "call-2" } }, size: 1 },
         ],
       },
-      { type: "assistant-footer", messageID: "message-2" },
     ])
   } finally {
     app.renderer.destroy()

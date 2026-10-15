@@ -793,7 +793,7 @@ export const makeSessionGroup = <
             identifier: "session.interrupt",
             summary: "Interrupt session execution",
             description:
-              "Interrupt active execution owned by this Supercode process. Returns interrupted=true when an active execution was interrupted and false for the idle no-op. When resume=true, execution resumes pending steering input and next-in-line control items (manual compaction, moves) while queued prompts remain parked.",
+              "Interrupt active execution owned by this Supercode process. Returns interrupted=true when an active execution was interrupted and false for the idle no-op. When resume=true, execution resumes pending steering input, next-in-line control items (manual compaction, moves), and the first queued prompt, which becomes the successor turn. Queued prompts keep their order; a control item never counts as the queued prompt.",
           }),
         ),
     )

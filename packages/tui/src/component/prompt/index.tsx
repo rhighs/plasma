@@ -71,7 +71,7 @@ import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { slashNames, slashToken } from "./slash"
 import { promptStatus, type PromptStatusTone } from "./status"
 import { turnTokensPerSecond } from "../../routes/session/rows"
-import { contextUsage } from "../../util/session"
+import { contextUsage, hasQueuedPrompt } from "../../util/session"
 import { useTuiStartup } from "../../context/runtime"
 
 export type PromptProps = {
@@ -579,8 +579,13 @@ export function Prompt(props: PromptProps) {
           if (!props.sessionID) return
           // One press interrupts; repeated presses resend the idempotent request.
           setStore("interrupt", store.interrupt + 1)
+          // A queued prompt survives the stop: the session resumes on the first one,
+          // and the rest keep their order behind it.
           client.api.session
-            .interrupt({ sessionID: props.sessionID, resume: false })
+            .interrupt({
+              sessionID: props.sessionID,
+              resume: hasQueuedPrompt(data.session.pending.list(props.sessionID)),
+            })
             .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
           dialog.clear()
         },
@@ -1745,7 +1750,7 @@ export function Prompt(props: PromptProps) {
     return { input, output, cache: input ? Math.round((tokens.cache.read / input) * 100) : undefined }
   })
   const tps = createMemo(() => {
-    if (!props.sessionID || !running()) return
+    if (!props.sessionID || !running() || !config.session.tps) return
     const messages = data.session.message.list(props.sessionID)
     const last = messages.findLast(
       (item): item is SessionMessageAssistant => item.type === "assistant" && item.time.streamed !== undefined,

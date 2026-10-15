@@ -229,7 +229,7 @@ test("resets the cross-turn cache baseline after compaction", () => {
   ])
 })
 
-test("closes turn usage on the idle marker so steered steps share one footer", () => {
+test("closes turn usage on the idle marker so steered steps share one usage row", () => {
   const step = (id: string, read: number) => ({
     ...assistant(id, []),
     finish: "stop" as const,
@@ -255,14 +255,10 @@ test("closes turn usage on the idle marker so steered steps share one footer", (
 
   expect(reduceSessionRows(messages, new Set(), true)).toEqual([
     { type: "message", messageID: "user-1" },
-    { type: "assistant-footer", messageID: "assistant-1" },
     { type: "message", messageID: "steer" },
-    { type: "assistant-footer", messageID: "assistant-2" },
     { type: "turn-usage", messageIDs: ["assistant-1", "assistant-2"] },
     { type: "message", messageID: "user-2" },
-    { type: "assistant-footer", messageID: "assistant-3" },
     { type: "message", messageID: "steer-2" },
-    { type: "assistant-footer", messageID: "assistant-4" },
   ])
   expect(
     reduceSessionRows([...messages, idle("idle-2", 6)], new Set(), true).filter((row) => row.type === "turn-usage"),
@@ -514,7 +510,6 @@ test("completes tool groups when another row follows", () => {
       size: 1,
       children: [partChild("assistant-2", "grep-1")],
     },
-    { type: "assistant-footer", messageID: "assistant-2" },
   ])
 })
 
@@ -604,6 +599,20 @@ test("renders a footer for a pre-output retry assistant after replay", () => {
   }
 
   expect(reduceSessionRows([message])).toEqual([{ type: "assistant-footer", messageID: "assistant-retry" }])
+})
+
+test("keeps a failed step's footer and drops an interrupted or clean finish", () => {
+  const failed = assistant("assistant-failed", [])
+  failed.error = { type: "provider.transport", message: "Disconnected" }
+  expect(reduceSessionRows([failed])).toEqual([{ type: "assistant-footer", messageID: "assistant-failed" }])
+
+  const interrupted = assistant("assistant-interrupted", [])
+  interrupted.error = { type: "aborted", message: "Step interrupted" }
+  expect(reduceSessionRows([interrupted])).toEqual([])
+
+  const clean = assistant("assistant-clean", [])
+  clean.finish = "stop"
+  expect(reduceSessionRows([clean])).toEqual([])
 })
 
 test("places a running compaction barrier before every queued user message", () => {

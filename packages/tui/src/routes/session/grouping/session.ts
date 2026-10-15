@@ -51,6 +51,8 @@ export type ProjectionEntry = {
   part?: AppendPart
   path?: readonly GroupKind[]
   closesPrevious?: boolean
+  /** A terminal step's part closes its own run even when nothing follows it. */
+  closesRun?: boolean
 }
 
 /** Hydrate a fresh history batch in one pass rather than merging one leaf at a time. */
@@ -61,6 +63,7 @@ export function projectEntries(entries: ProjectionEntry[]): SessionRow[] {
     const next = nodes[index + 1]
     const completed =
       (next !== undefined && (next.type === "group" || next.entry.closesPrevious !== false)) ||
+      closesRun(node) ||
       (node.kind === "reasoning" &&
         node.children.every(
           (child) =>
@@ -70,6 +73,13 @@ export function projectEntries(entries: ProjectionEntry[]): SessionRow[] {
         ))
     return sessionGroup({ ...node, children: node.children.map(unwrap) }, completed)
   })
+}
+
+/** Whether the run's last leaf belongs to a step that finished the turn. */
+function closesRun(node: Extract<GroupNode<ProjectionEntry, GroupKind>, { type: "group" }>): boolean {
+  const last = node.children.at(-1)
+  if (!last) return false
+  return last.type === "group" ? closesRun(last) : last.entry.closesRun === true
 }
 
 function sessionGroup(node: Extract<SessionNode, { type: "group" }>, completed: boolean): SessionGroup {
@@ -173,8 +183,9 @@ export function append(
     if (merged.type !== "group") throw new Error("Expected merged session group")
     previous.children = merged.children
     previous.size = merged.size
-    if (start < index) previous.completed = false
-    if (part.type === "reasoning") previous.completed &&= part.time?.completed !== undefined
+    // A part that joins a settled run reopens it: the trailing footer that used to be the marker
+    // is gone for a clean finish, so the completed flag itself is the marker.
+    if (start < index || previous.completed) previous.completed = false
     return
   }
   completePrevious(rows, index)

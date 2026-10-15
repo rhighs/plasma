@@ -435,7 +435,7 @@ Agents can also be Markdown files in `agent(s)/*.md` inside any config directory
 | `session.thinking` | `hide` | Show or hide reasoning blocks. |
 | `session.grouping` | `auto` | Group consecutive search and read calls into one cell. |
 | `session.markdown` | `rendered` | `rendered` or `source`. |
-| `session.tps` | `true` | Tokens per second in the status line and reply footers. |
+| `session.tps` | `true` | Tokens per second in the status line while the model responds. |
 | `session.scrollbar`, `session.image_preview` | `false` | Transcript scrollbar and inline images. |
 | `session.new_location` | `launch` | New sessions start in the launch directory, or `inherit` the current one. |
 | `tabs.mode` | `auto` | `auto`, `on` or `off`. `auto` turns tabs off when `HERDR_ENV=1`. |

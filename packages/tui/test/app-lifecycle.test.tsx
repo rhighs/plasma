@@ -586,7 +586,7 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
     },
   })
   const frame = await setup.waitForFrame(
-    (frame) => frame.includes("MARKDOWN_END") && frame.includes("initial final") && frame.includes("2ms"),
+    (frame) => frame.includes("MARKDOWN_END") && frame.includes("initial final"),
   )
   expect(frame).toContain("DiagramStart")
   expect(frame).toContain("DiagramEnd")
@@ -599,7 +599,7 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
   expect(frame).not.toContain("```")
 })
 
-test("keeps assistant footer metrics current after prepend, same-length refresh, and revert", async () => {
+test("a finished turn shows no footer metrics after prepend, same-length refresh, and revert", async () => {
   await using state = await tmpdir()
   const session = {
     id: "ses_footer",
@@ -617,7 +617,7 @@ test("keeps assistant footer metrics current after prepend, same-length refresh,
     width: 100,
     height: 40,
     state: state.path,
-    config: { animations: false, tabs: { mode: "off" }, session: { tps: true } },
+    config: { animations: false, tabs: { mode: "off" } },
     args: { sessionID: session.id },
     fetch: (url) => {
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
@@ -679,10 +679,11 @@ test("keeps assistant footer metrics current after prepend, same-length refresh,
     },
   })
 
-  const initial = await setup.waitForFrame((frame) => frame.includes("Original answer") && frame.includes("20.0 tok/s"))
+  const initial = await setup.waitForFrame((frame) => frame.includes("Original answer"))
   expect(initial).toContain("Current input")
-  expect(initial).toContain("4.0s \u00b7 20.0 tok/s")
   expect(initial).not.toContain("Prepended input")
+  expect(initial).not.toContain("tok/s")
+  expect(initial).not.toContain("4.0s")
 
   setup.mockInput.pressKey("g", { ctrl: true })
   const prepended = await setup.waitForFrame(
@@ -690,12 +691,12 @@ test("keeps assistant footer metrics current after prepend, same-length refresh,
       frame.includes("Prepended input") &&
       frame.includes("Prepended instructions") &&
       frame.includes("Original answer") &&
-      frame.includes("20.0 tok/s") &&
       !frame.includes("Loading session history…"),
   )
   expect(prepended).toContain("Current input")
   expect(prepended).toContain("Original answer")
-  expect(prepended).toContain("4.0s \u00b7 20.0 tok/s")
+  expect(prepended).not.toContain("tok/s")
+  expect(prepended).not.toContain("4.0s")
 
   // Refresh the latest page: length stays four, but the retained assistant moves from index three to one.
   refresh = true
@@ -710,8 +711,8 @@ test("keeps assistant footer metrics current after prepend, same-length refresh,
   )
   expect(refreshed).toContain("Current input")
   expect(refreshed).toContain("Original answer")
-  expect(refreshed).toContain("4.0s \u00b7 20.0 tok/s")
-  expect(refreshed).toContain("3.0s \u00b7 50.0 tok/s")
+  expect(refreshed).not.toContain("tok/s")
+  expect(refreshed).not.toContain("4.0s")
 
   setup.events.emit({
     id: "evt_footer_reverted",
@@ -724,8 +725,8 @@ test("keeps assistant footer metrics current after prepend, same-length refresh,
     (frame) => frame.includes("Original answer") && !frame.includes("Later input") && !frame.includes("Later answer"),
   )
   expect(reverted).toContain("Current input")
-  expect(reverted).toContain("4.0s \u00b7 20.0 tok/s")
-  expect(reverted).not.toContain("50.0 tok/s")
+  expect(reverted).not.toContain("tok/s")
+  expect(reverted).not.toContain("4.0s")
 })
 
 test("session startup prompt is submitted exactly once", async () => {

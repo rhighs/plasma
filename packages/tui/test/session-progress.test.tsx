@@ -69,6 +69,7 @@ async function render(
   history: SessionMessageInfo[],
   ready: (frame: string) => boolean,
   verify: (frame: string) => void,
+  config: Record<string, unknown> = {},
 ) {
   await using state = await tmpdir()
   const setup = await createTestRenderer({ width, height: 44, useThread: false, kittyKeyboard: true })
@@ -96,7 +97,7 @@ async function render(
     run({
       app: { name: "test", version: "test", channel: "test" },
       server: { endpoint: { url: server.url.toString() } },
-      config: { get: async () => ({ animations: false, tabs: { enabled: false } }), update: async () => ({}) },
+      config: { get: async () => ({ animations: false, tabs: { enabled: false }, ...config }), update: async () => ({}) },
       packages: { prepare: async () => ({ directory: "" }) },
       args: { sessionID: session.id },
       terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
@@ -139,12 +140,53 @@ test("finished tools read as one-line cells and the running turn shows one live 
     // the meta strip instead of repeating the verb.
     expect(liveLine(frame)).toContain("↓3.1k · $1.23 · ctrl+c interrupt")
     expect(liveLine(frame)).not.toContain("editing")
-    expect(frame).toContain("Plan · fixture/fixture")
+    // A finished turn leaves no footer line: the model, duration and tok/s are gone from it for good.
+    expect(frame).not.toContain("Plan · fixture/fixture")
+    expect(frame).not.toContain("fixture/fixture")
     expect(frame).not.toContain("Build ·")
     expect(frame).not.toContain("--- a/")
   }
   await render(120, messages, ready, verify)
   await render(80, messages, ready, verify)
+}, 60_000)
+
+// The removed footer carried the model, the elapsed time and tok/s. The live line keeps its own
+// elapsed clock and output count while the turn runs, and session.tps still gates the status speed.
+test("the live line keeps elapsed and tokens while running and tps gates the status speed", async () => {
+  const started = Date.now() - 62_000
+  const streaming: SessionMessageInfo[] = [
+    { type: "user", id: "msg_stream_u", text: "keep going", time: { created: started } },
+    {
+      type: "assistant",
+      id: "msg_stream_a",
+      agent: "build",
+      model,
+      time: { created: started, streamed: started + 30_000 },
+      tokens: { input: 0, output: 3_000, reasoning: 100, cache: { read: 0, write: 0 } },
+      content: [{ type: "text", text: "Streaming the answer." }],
+    },
+  ]
+  const ready = (frame: string) => frame.includes("ctrl+c interrupt") && frame.includes("Streaming the answer.")
+  await render(
+    120,
+    streaming,
+    ready,
+    (frame) => {
+      expect(liveLine(frame)).toMatch(/↓3\.1k · \$1\.23 · 1m\d\d · ctrl\+c interrupt/)
+      expect(frame).toContain("103 tok/s")
+    },
+    { animations: true },
+  )
+  await render(
+    120,
+    streaming,
+    ready,
+    (frame) => {
+      expect(liveLine(frame)).toMatch(/↓3\.1k · \$1\.23 · 1m\d\d · ctrl\+c interrupt/)
+      expect(frame).not.toContain("tok/s")
+    },
+    { animations: true, session: { tps: false } },
+  )
 }, 60_000)
 
 test("a thinking turn shows its Thinking row and no activity on the live line", async () => {

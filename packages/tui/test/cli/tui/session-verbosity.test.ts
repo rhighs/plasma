@@ -141,7 +141,6 @@ test("low hydration nests subgroups inside one activity group per run", () => {
     "message",
     "activity:6",
     "part",
-    "assistant-footer",
   ])
   const activity = rows[1]
   if (activity.type !== "group") throw new Error("Expected activity")

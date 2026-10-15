@@ -14,6 +14,7 @@ import { Location } from "./location.js"
 import { SessionMessage } from "./session-message.js"
 import { Revert } from "./session-revert.js"
 import { Shell as ShellSchema } from "./shell.js"
+import { Watch as WatchSchema } from "./watch.js"
 import { SessionError } from "./session-error.js"
 import { Instruction } from "./instruction.js"
 import { InstructionEntry } from "./instruction-entry.js"
@@ -377,6 +378,26 @@ export namespace Shell {
   export type Ended = typeof Ended.Type
 }
 
+export namespace Watch {
+  export const Started = Event.ephemeral({
+    type: "session.watch.started",
+    schema: {
+      ...Base,
+      watch: WatchSchema.Info,
+    },
+  })
+  export type Started = typeof Started.Type
+
+  export const Updated = Event.ephemeral({
+    type: "session.watch.updated",
+    schema: {
+      ...Base,
+      watch: WatchSchema.Info,
+    },
+  })
+  export type Updated = typeof Updated.Type
+}
+
 export namespace Step {
   export const Started = Event.durable({
     type: "session.step.started",
@@ -732,6 +753,8 @@ export const Definitions = Event.inventory(
   Skill.Activated,
   Shell.Started,
   Shell.Ended,
+  Watch.Started,
+  Watch.Updated,
   Step.Started,
   Step.Streamed,
   Step.Ended,

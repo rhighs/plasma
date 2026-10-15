@@ -1,5 +1,14 @@
-import type { ModelInfo, SessionMessageAssistant, SessionMessageInfo } from "@supercode/client"
+import type { ModelInfo, SessionInboxInfo, SessionMessageAssistant, SessionMessageInfo } from "@supercode/client"
 import { Locale } from "./locale"
+
+/**
+ * Whether an interrupt should resume: a queued prompt survives the stop, and the first
+ * one becomes the successor turn. Steered input and control items are not queued prompts,
+ * so on their own they keep the full stop.
+ */
+export function hasQueuedPrompt(pending: readonly SessionInboxInfo[]) {
+  return pending.some((item) => item.type === "user" && item.delivery === "queue")
+}
 
 type SessionNode = {
   id: string

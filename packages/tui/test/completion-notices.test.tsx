@@ -3,7 +3,7 @@ import { type Renderable, ScrollBoxRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import { Effect, FileSystem } from "effect"
 import { Global } from "@supercode/util/global"
-import { createEventStream, createFetch, directory, json } from "./fixture/tui-client"
+import { createEventStream, createFetch, directory, json, worktree } from "./fixture/tui-client"
 import { tmpdir } from "./fixture/fixture"
 
 test.each([40, 120])("shell completion notices do not navigate at width %s", async (width) => {
@@ -246,6 +246,209 @@ test("channel pushes render as the post text without its envelope", async () => 
     const frame = setup.captureCharFrame()
     expect(frame).toContain("@ses_channel check <schema> drift")
     expect(frame).not.toContain("<post")
+  } finally {
+    setup.renderer.destroy()
+    await task
+    await server.stop()
+  }
+})
+
+test("skill rows show the skill name, its source and its instructions", async () => {
+  await using state = await tmpdir()
+  const setup = await createTestRenderer({ width: 120, height: 30, useThread: false, kittyKeyboard: true })
+  setup.renderer.start()
+  const session = {
+    id: "ses_skills",
+    title: "Skill loads",
+    projectID: "project",
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+  }
+  const skillOutput = [
+    '<skill_content name="Burst">',
+    "# Skill: Burst",
+    "",
+    "Write the burst test first.",
+    "",
+    "Base directory for this skill: /tmp/skills/burst",
+    "",
+    "<skill_files>",
+    "<file>/tmp/skills/burst/reference.md</file>",
+    "<file>/tmp/skills/burst/scripts/run.md</file>",
+    "</skill_files>",
+    "</skill_content>",
+  ].join("\n")
+  const messages = [
+    { id: "user-0", type: "user", text: "Load the skills", time: { created: 0 } },
+    {
+      id: "skill-message",
+      type: "skill",
+      skill: "effect",
+      name: "Effect",
+      text: "# Use Effect\n\nAlways check the types.\nPrefer Effect.gen in workflows.",
+      time: { created: 1 },
+    },
+    {
+      id: "assistant-0",
+      type: "assistant",
+      agent: "build",
+      model: { providerID: "test", id: "test" },
+      content: [
+        {
+          type: "tool",
+          id: "skill-call",
+          name: "skill",
+          state: {
+            status: "completed",
+            input: { id: "burst" },
+            content: [{ type: "text", text: skillOutput }],
+            metadata: { name: "Burst", directory: "/tmp/skills/burst" },
+          },
+          time: { created: 2, completed: 3 },
+        },
+      ],
+      time: { created: 2, completed: 3 },
+    },
+  ]
+  const calls = createFetch((url) => {
+    if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+    if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+    if (url.pathname === `/api/session/${session.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+    if (url.pathname === "/api/skill")
+      return json({
+        location: { directory, project: { id: "proj_test", directory: worktree, canonical: worktree } },
+        data: [
+          {
+            id: "effect",
+            name: "Effect",
+            description: "Effect guidance",
+            path: "/tmp/skills/effect/SKILL.md",
+            content: "# Use Effect",
+          },
+        ],
+      })
+    if (url.pathname.endsWith("/inbox") || url.pathname.endsWith("/permission")) return json({ data: [] })
+    return undefined
+  }, createEventStream())
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const { run } = await import("../src/app")
+  const task = Effect.runPromise(
+    run({
+      app: { name: "test", version: "test", channel: "test" },
+      server: { endpoint: { url: server.url.toString() } },
+      config: {
+        get: async () => ({ animations: false, tabs: { mode: "off" } }),
+        update: async () => ({}),
+      },
+      packages: { prepare: async () => ({ directory: "" }) },
+      args: { sessionID: session.id },
+      terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
+      log: () => {},
+    }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
+  )
+  try {
+    await setup.waitForFrame((frame) => frame.includes('Skill "Effect"'))
+    await setup.waitForVisualIdle()
+    const frame = setup.captureCharFrame()
+    // One line per load: the name a person reads, with the source path beside it.
+    expect(frame).toContain('Skill "Effect"')
+    expect(frame).toContain("/tmp/skills/effect/SKILL.md")
+    expect(frame).toContain('Skill "Burst"')
+    expect(frame).toContain("/tmp/skills/burst")
+    // Detail sits behind a click.
+    expect(frame).not.toContain("instructions:")
+    expect(frame).not.toContain("instruction files")
+
+    const lines = frame.split("\n")
+    const skillRow = lines.findIndex((line) => line.includes('Skill "Effect"'))
+    await setup.mockMouse.click(lines[skillRow].indexOf('Skill "Effect"') + 1, skillRow)
+    await setup.waitForVisualIdle()
+    const expanded = setup.captureCharFrame()
+    expect(expanded).toContain("source:")
+    expect(expanded).toContain("/tmp/skills/effect/SKILL.md")
+    expect(expanded).toContain("id:")
+    expect(expanded).toContain("effect")
+    expect(expanded).toContain("instructions:")
+    expect(expanded).toContain("4 lines loaded")
+
+    const toolRow = expanded.split("\n").findIndex((line) => line.includes('Skill "Burst"'))
+    await setup.mockMouse.click(expanded.split("\n")[toolRow].indexOf('Skill "Burst"') + 1, toolRow)
+    await setup.waitForVisualIdle()
+    const files = setup.captureCharFrame()
+    expect(files).toContain("instruction files (2):")
+    expect(files).toContain("/tmp/skills/burst/reference.md")
+    expect(files).toContain("/tmp/skills/burst/scripts/run.md")
+  } finally {
+    setup.renderer.destroy()
+    await task
+    await server.stop()
+  }
+})
+
+test("a hook re-entry notice names the hook, its trigger and its effect", async () => {
+  await using state = await tmpdir()
+  const setup = await createTestRenderer({ width: 100, height: 20, useThread: false, kittyKeyboard: true })
+  setup.renderer.start()
+  const session = {
+    id: "ses_hook",
+    title: "Hook re-entry",
+    projectID: "project",
+    location: { directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+  }
+  const messages = [
+    { id: "user-0", type: "user", text: "Run the checks", time: { created: 0 } },
+    {
+      id: "hook-0",
+      type: "synthetic",
+      text: "An AgentIdle hook sent you back to work:\nKeep going with the failing test.",
+      description: "AgentIdle hook (1/3)",
+      metadata: { hook: "AgentIdle" },
+      time: { created: 1 },
+    },
+  ]
+  const calls = createFetch((url) => {
+    if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+    if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+    if (url.pathname === `/api/session/${session.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+    if (url.pathname.endsWith("/inbox") || url.pathname.endsWith("/permission")) return json({ data: [] })
+    return undefined
+  }, createEventStream())
+  const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
+  const { run } = await import("../src/app")
+  const task = Effect.runPromise(
+    run({
+      app: { name: "test", version: "test", channel: "test" },
+      server: { endpoint: { url: server.url.toString() } },
+      config: {
+        get: async () => ({ animations: false, tabs: { mode: "off" } }),
+        update: async () => ({}),
+      },
+      packages: { prepare: async () => ({ directory: "" }) },
+      args: { sessionID: session.id },
+      terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),
+      log: () => {},
+    }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
+  )
+  try {
+    await setup.waitForFrame((frame) => frame.includes("Hook AgentIdle"))
+    await setup.waitForVisualIdle()
+    const frame = setup.captureCharFrame()
+    expect(frame).toContain("Hook AgentIdle · when the session went idle · sent you back to work")
+    // The hook's reason stays behind the row.
+    expect(frame).not.toContain("Keep going with the failing test.")
+
+    const lines = frame.split("\n")
+    const y = lines.findIndex((line) => line.includes("Hook AgentIdle"))
+    await setup.mockMouse.click(lines[y].indexOf("Hook AgentIdle") + 1, y)
+    await setup.waitForVisualIdle()
+    const expanded = setup.captureCharFrame()
+    expect(expanded).toContain("AgentIdle hook (1/3)")
+    expect(expanded).toContain("Keep going with the failing test.")
   } finally {
     setup.renderer.destroy()
     await task
