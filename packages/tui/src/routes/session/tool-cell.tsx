@@ -3,7 +3,7 @@ import { useRenderer, type JSX } from "@opentui/solid"
 import { createMemo, createSignal, Show } from "solid-js"
 import { clock, GLYPH, SEP } from "../../component/progress/format"
 import { accent } from "../../component/progress/pipeline-view"
-import { pulseAt, seconds, useNow } from "../../component/progress/pulse"
+import { seconds, spinAt, useNow } from "../../component/progress/pulse"
 import { changes, outcome, running, target, toolMeta, verb } from "../../component/progress/verb"
 import { useTheme } from "../../context/theme"
 import { canonicalToolName, finiteNumber } from "../../util/tool-display"
@@ -91,7 +91,7 @@ export function ToolCell(props: { part: SessionMessageAssistantTool; detail: () 
   const busy = createMemo(() => running(props.part))
   const animate = () => ctx.config.animations ?? true
   const now = useNow(() => busy() && animate())
-  const pulse = () => pulseAt(now(), busy() && animate())
+  const pulse = () => spinAt(now(), busy() && animate())
   const failed = createMemo(() => cellFailed(props.part))
   const label = createMemo(() => cellLabel(props.part, ctx.formatPath ?? ((p) => p), animate() ? now() : undefined))
   const fg = () => (failed() ? theme.text.feedback.error.base : hover() ? theme.text.base : theme.text.activity)

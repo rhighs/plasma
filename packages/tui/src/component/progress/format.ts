@@ -4,6 +4,9 @@ export const GLYPH: Record<Mark, string> = { pending: "○", active: "◐", done
 
 export const PULSE = ["·", "•", "◐", "•"] as const
 
+/** The in-flight spinner: a half circle turning clockwise, one frame per tick. */
+export const SPIN = ["◐", "◓", "◑", "◒"] as const
+
 export const SEP = " · "
 
 const pad = (n: number) => String(n).padStart(2, "0")

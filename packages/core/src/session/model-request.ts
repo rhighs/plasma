@@ -49,6 +49,8 @@ const GENERATION_KEYS = new Set(Object.keys(GenerationOptions.fields))
 const OUTPUT_TOKEN_FALLBACK = 32_000
 // A summary never needs more, and a request asking for more cannot be shrunk to fit a window the catalog overstates.
 const SUMMARY_OUTPUT_MAX = 32_000
+/** A next-prompt suggestion is a prompt, not an essay; the user asked for a 25-token cap. */
+const SUGGESTION_OUTPUT_MAX = 25
 // Prompt text is estimated at about 4 characters per token, which can run low on dense text such as code.
 const ESTIMATE_ERROR = 0.15
 // Never ask for less; only reachable with automatic compaction off, since it keeps the window from filling this far.
@@ -256,7 +258,9 @@ export const layer = Layer.effect(
           options:
             kind === "primary" || kind === "compaction"
               ? { maxTokens: outputLimit(model.limit, kind, input.inputTokens) }
-              : {},
+              : kind === "suggestion"
+                ? { maxTokens: SUGGESTION_OUTPUT_MAX }
+                : {},
         },
         Object.fromEntries(Array.from(given, ([d, t]) => [t.name, d])),
       )

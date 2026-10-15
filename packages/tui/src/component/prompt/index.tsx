@@ -2000,9 +2000,7 @@ export function Prompt(props: PromptProps) {
                 truncate
                 flexShrink={0}
                 fg={running() ? theme.decrease(theme.text.muted) : theme.text.muted}
-                onMouseUp={() => keymap.dispatch("prompt.suggestion.accept")}
               >
-                <span style={{ fg: running() ? theme.decrease(theme.text.activity) : theme.text.activity }}>→ </span>
                 {suggestion()}
               </text>
             </Show>

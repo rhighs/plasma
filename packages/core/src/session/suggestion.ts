@@ -16,10 +16,13 @@ import { SessionUsage } from "./usage.js"
 
 const MAX_CONTEXT_LENGTH = 8_000
 const MAX_SUGGESTION_LENGTH = 200
+/** The suggestion is a prompt, not an essay: at most 25 output tokens. */
+const MAX_SUGGESTION_TOKENS = 25
 const SYSTEM = [
   "You suggest the user's next prompt in a coding session.",
   "Read the conversation and reply with only the next user message: one short, concrete, actionable sentence.",
   "Never answer the assistant, explain, or add quotes, labels, or prefixes.",
+  `Keep it under ${MAX_SUGGESTION_TOKENS} tokens: a prompt the user could send as-is, not an explanation.`,
 ].join(" ")
 
 export interface Interface {

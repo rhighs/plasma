@@ -1,7 +1,7 @@
 import type { SessionMessageInfo } from "@supercode/client"
 import { createMemo, Show } from "solid-js"
 import { LiveLine } from "../../component/progress/live-line"
-import { pulseAt, seconds, useNow } from "../../component/progress/pulse"
+import { seconds, spinAt, useNow } from "../../component/progress/pulse"
 import { outputTokens, retryActivity } from "../../component/progress/verb"
 import { useConfig } from "../../config"
 import { useData } from "../../context/data"
@@ -47,7 +47,7 @@ export function SessionLiveLine(props: { sessionID: string }) {
     <Show when={busy() || retryText()}>
       <LiveLine
         theme={theme}
-        pulse={pulseAt(now(), animate())}
+        pulse={spinAt(now(), animate())}
         activity={retryText()}
         cost={data.session.cost(props.sessionID)}
         elapsed={elapsed()}
