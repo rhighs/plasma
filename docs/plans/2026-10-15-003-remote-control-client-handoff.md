@@ -15,9 +15,12 @@ adds what the plan could not know: what is now built, where each remaining unit
 plugs in, what this run learned, and what cannot be verified without equipment
 this environment does not have.
 
-Branch `remote-control-plane`, tip `5beb63f714`. The working tree carries
-additional uncommitted work, described below; the units that remain are U7, U8,
-U9, U10, U11, U12, U13, U14, U16 and U19.
+Branch `remote-control-plane`. This document was authored while the work it
+describes was still uncommitted; that work has since landed as `4e8a1c7c41`,
+`0308e2887c` and the commit carrying this file, on top of `5beb63f714`. Read the
+sections below as a description of the tree, not of the working state, and take
+the commit list from `git log` rather than from here. The units that remain are
+U7, U8, U9, U10, U11, U12, U13, U14, U16 and U19.
 
 ## Why these units were not built here
 

@@ -74,7 +74,11 @@ export function make(): Effect.Effect<Interface, never, Database.Service> {
         }
         connections.set(socket.data.machineID, socket)
         yield* markStatus(socket.data.machineID, "online")
-        yield* Effect.logInfo(`Machine connected: ${socket.data.name} (${socket.data.machineID})`)
+        // The machine chooses its own name, so it is never interpolated into a
+        // log line — the field allowlist exists to keep machine-supplied text
+        // out of the control plane's stdout, and a template string walks
+        // straight past it.
+        yield* Effect.logInfo(`Machine connected: ${socket.data.machineID}`)
       })
 
     const detach: Interface["detach"] = (machineID) =>
