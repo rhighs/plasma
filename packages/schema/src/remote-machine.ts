@@ -47,6 +47,12 @@ export const Info = Schema.Struct({
   version: optional(Schema.String),
   generation: NonNegativeInt,
   status: Status,
+  /**
+   * The account restricted this machine to metadata-only relaying.
+   * Content-bearing methods are refused by the control plane, and clients
+   * render the policy state instead of an empty transcript.
+   */
+  metadata_only: Schema.Boolean,
   last_seen: optional(DateTimeUtcFromMillis),
   created: DateTimeUtcFromMillis,
 }).annotate({ identifier: "RemoteMachine.Info" })

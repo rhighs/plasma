@@ -76,6 +76,9 @@ interface AnyFrame {
   readonly ok?: boolean
   readonly status?: string
   readonly data?: unknown
+  readonly event?: unknown
+  readonly reason?: string
+  readonly session_id?: string
   readonly error?: { code?: string }
 }
 
@@ -87,15 +90,18 @@ function openSocket(url: string) {
     readonly send: (frame: unknown) => void
     readonly find: (predicate: (frame: AnyFrame) => boolean) => AnyFrame | undefined
     readonly waitFor: (predicate: (frame: AnyFrame) => boolean, timeoutMs?: number) => Promise<void>
+    readonly closeInfo: () => { readonly code: number; readonly reason: string } | undefined
   }>((resolve) => {
     const frames: AnyFrame[] = []
     const socket = new WebSocket(url)
+    let closeInfo: { code: number; reason: string } | undefined
     const settle = (opened: boolean) =>
       resolve({
         opened,
         frames,
         send: (frame) => socket.send(JSON.stringify(frame)),
         find: (predicate) => frames.find(predicate),
+        closeInfo: () => closeInfo,
         waitFor: (predicate, timeoutMs = 5_000) =>
           new Promise<void>((done, fail) => {
             const deadline = Date.now() + timeoutMs
@@ -112,9 +118,30 @@ function openSocket(url: string) {
       frames.push(frame)
       if (frame.t === "ping") socket.send(JSON.stringify({ t: "pong" }))
     })
+    socket.addEventListener("close", (event) => void (closeInfo = { code: event.code, reason: event.reason ?? "" }))
     socket.addEventListener("open", () => settle(true))
     socket.addEventListener("error", () => settle(false))
   })
+}
+
+/**
+ * What the smoke machine serves: a session list echo, the replay read for one
+ * anchor, and a refusal for everything else.
+ */
+const smokeAnswer = (frame: { readonly id: string; readonly method: string; readonly params: Record<string, unknown> }) => {
+  if (frame.method === "session.list")
+    return { t: "res", id: frame.id, ok: true, data: { echoed: frame.method } } as const
+  if (frame.method !== "session.messages")
+    return {
+      t: "res",
+      id: frame.id,
+      ok: false,
+      error: { code: "unsupported", message: "the connector does not serve this method" },
+    } as const
+  // One anchor resolves; every other is outside this made-up session's history.
+  if (frame.params["anchor"] === "msg_1")
+    return { t: "res", id: frame.id, ok: true, data: { messages: [{ id: "msg_2" }], anchor: "msg_2" } } as const
+  return { t: "res", id: frame.id, ok: false, error: { code: "anchor_unavailable" } } as const
 }
 
 const program = Effect.gen(function* () {
@@ -248,17 +275,7 @@ const program = Effect.gen(function* () {
           }),
         onConnected: (frame) => Effect.sync(() => void (welcome = frame)),
         handlers: {
-          onRequest: (frame) =>
-            Effect.succeed(
-              frame.method === "session.list"
-                ? ({ t: "res", id: frame.id, ok: true, data: { echoed: frame.method } } as const)
-                : ({
-                    t: "res",
-                    id: frame.id,
-                    ok: false,
-                    error: { code: "unsupported", message: "the connector serves only session.list" },
-                  } as const),
-            ),
+          onRequest: (frame) => Effect.succeed(smokeAnswer(frame)),
         },
       }).pipe(
         Effect.ensuring(Effect.sync(() => void (stopped = true))),
@@ -359,6 +376,30 @@ const program = Effect.gen(function* () {
         denied?.error?.code === "method_not_allowed",
       )
 
+      // --- replay from an anchor -------------------------------------------
+      // A subscription carries the last message the client holds, and the
+      // control plane asks the machine for the window that follows it.
+      client.send({ t: "sub", machine_id: enrollment.machineID, session_id: "sc_1", anchor: "msg_1" })
+      yield* Effect.promise(() => client.waitFor((frame) => frame.t === "evt", 8_000)).pipe(
+        Effect.catchCause(() => Effect.void),
+      )
+      const windowFrame = client.find((frame) => frame.t === "evt")
+      check(
+        "a subscription with an anchor is served the forward window",
+        JSON.stringify(windowFrame?.event) ===
+          JSON.stringify({ type: "replay.window", messages: [{ id: "msg_2" }], anchor: "msg_2" }),
+      )
+
+      client.send({ t: "sub", machine_id: enrollment.machineID, session_id: "sc_2", anchor: "msg_gone" })
+      yield* Effect.promise(() => client.waitFor((frame) => frame.t === "resync_required", 8_000)).pipe(
+        Effect.catchCause(() => Effect.void),
+      )
+      const resync = client.find((frame) => frame.t === "resync_required")
+      check(
+        "an anchor the machine cannot serve is an explicit resync",
+        resync?.reason === "anchor_unavailable" && resync?.session_id === "sc_2",
+      )
+
       // A subscription is a read of the machine, so it takes the ownership check.
       client.send({ t: "sub", machine_id: "mch_not_mine" })
       yield* Effect.sleep(80)
@@ -374,13 +415,13 @@ const program = Effect.gen(function* () {
       yield* waitFor(() => stopped, 5_000, "the connector to stop after revocation")
       check("revocation stops the connector instead of retrying", stopped)
 
-      // Fan-out: the subscriber learns its machine went offline through the
-      // same publish path a session event uses.
-      yield* Effect.promise(() => client.waitFor((frame) => frame.t === "presence", 8_000)).pipe(
-        Effect.catchCause(() => Effect.void),
+      // Every client stream for an unpaired machine ends at the same moment:
+      // a subscriber is not left watching a machine that is no longer there.
+      yield* waitFor(() => client.closeInfo() !== undefined, 5_000, "the client stream to close")
+      check(
+        "unpairing closes the client stream with the revoked close code",
+        client.closeInfo()?.code === RemoteFrame.closeCodes.revoked,
       )
-      const presence = client.find((frame) => frame.t === "presence")
-      check("a subscribed client learns the machine went offline", presence?.status === "offline")
 
       const reused = yield* Effect.promise(() =>
         new Promise<number>((resolve) => {

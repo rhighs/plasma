@@ -3,6 +3,7 @@ export * as MachineSocket from "./socket.js"
 import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Database } from "./db.js"
+import { SecurityLog } from "./security/log.js"
 import { Machines } from "./machines.js"
 import { Registry } from "./registry.js"
 
@@ -31,6 +32,14 @@ export interface Interface {
   readonly send: (machineID: string, frame: RemoteFrame.ToMachine) => Effect.Effect<boolean>
   /** Sends a revocation notice and closes, so the machine stops reconnecting. */
   readonly disconnect: (machineID: string, reason: string) => Effect.Effect<void>
+  /**
+   * Records the connector process identity. True when this machine was last
+   * seen running a different boot: a reconnect with a new boot is a restart,
+   * and the in-memory state built under the old one — replay windows, replies
+   * still in flight — is gone. The previous boot is kept across disconnects so
+   * a restart that happened while the machine was offline is still a restart.
+   */
+  readonly noteBoot: (machineID: string, boot: string) => Effect.Effect<boolean>
   readonly online: Effect.Effect<ReadonlyArray<string>>
   readonly isOnline: (machineID: string) => Effect.Effect<boolean>
 }
@@ -98,11 +107,20 @@ export function make(): Effect.Effect<Interface, never, Database.Service> {
         yield* detach(machineID)
       })
 
+    const boots = new Map<string, string>()
+    const noteBoot: Interface["noteBoot"] = (machineID, boot) =>
+      Effect.sync(() => {
+        const previous = boots.get(machineID)
+        boots.set(machineID, boot)
+        return previous !== undefined && previous !== boot
+      })
+
     return {
       attach,
       detach,
       send,
       disconnect,
+      noteBoot,
       online: Effect.sync(() => Array.from(connections.keys())),
       isOnline: (machineID) => Effect.sync(() => connections.has(machineID)),
     } satisfies Interface
@@ -121,6 +139,10 @@ export interface Wiring {
   readonly onResponse?: (machineID: string, response: RemoteFrame.Response) => Effect.Effect<void>
   /** A machine's session event, fanned out to subscribed clients. */
   readonly onEvent?: (machineID: string, event: RemoteFrame.Event) => Effect.Effect<void>
+  /** A machine restarted: the state a client could resume against is gone. */
+  readonly onRestart?: (machineID: string) => Effect.Effect<void>
+  /** The machine itself says frames were dropped from its buffer. */
+  readonly onResync?: (machineID: string, frame: RemoteFrame.ResyncRequired) => Effect.Effect<void>
   /** A machine left. Everything in flight for it has an unknown outcome. */
   readonly onGone?: (machineID: string) => Effect.Effect<void>
 }
@@ -159,7 +181,7 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
           generation: 0,
         } satisfies RemoteFrame.Welcome),
       )
-      void Effect.runPromise(wiring.sockets.attach(socket)).catch(() => socket.close(1011, "internal error"))
+      void SecurityLog.runIsolated(wiring.sockets.attach(socket)).catch(() => socket.close(1011, "internal error"))
     },
 
     async message(socket, raw) {
@@ -185,23 +207,37 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
             socket.close(RemoteFrame.closeCodes.unauthorized, "machine id does not match the connection")
             return
           }
+          if (value.boot !== undefined) {
+            const restarted = await SecurityLog.runIsolated(wiring.sockets.noteBoot(socket.data.machineID, value.boot))
+            if (restarted && wiring.onRestart !== undefined)
+              await SecurityLog.runIsolated(wiring.onRestart(socket.data.machineID)).catch((cause) =>
+                SecurityLog.runIsolated(Effect.logWarning("Machine restart handling failed", { cause })),
+              )
+          }
           return
         }
         case "snapshot": {
-          await Effect.runPromise(
+          await SecurityLog.runIsolated(
             value.kind === "workspaces"
               ? wiring.registry.replaceWorkspaces(socket.data.machineID, value.revision, value.data)
               : wiring.registry.replaceSessions(socket.data.machineID, value.revision, value.data),
-          ).catch((cause) => Effect.runPromise(Effect.logWarning("Snapshot rejected", { cause })))
+          ).catch((cause) => SecurityLog.runIsolated(Effect.logWarning("Snapshot rejected", { cause })))
           return
         }
         case "res": {
           if (wiring.onResponse !== undefined)
-            await Effect.runPromise(wiring.onResponse(socket.data.machineID, value))
+            await SecurityLog.runIsolated(wiring.onResponse(socket.data.machineID, value))
+          return
+        }
+        case "resync_required": {
+          if (wiring.onResync !== undefined)
+            await SecurityLog.runIsolated(wiring.onResync(socket.data.machineID, value)).catch((cause) =>
+              SecurityLog.runIsolated(Effect.logWarning("Machine resync marker failed", { cause })),
+            )
           return
         }
         case "evt": {
-          if (wiring.onEvent !== undefined) await Effect.runPromise(wiring.onEvent(socket.data.machineID, value))
+          if (wiring.onEvent !== undefined) await SecurityLog.runIsolated(wiring.onEvent(socket.data.machineID, value))
           return
         }
       }
@@ -209,7 +245,7 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
 
     close(socket) {
       if (socket.data.heartbeat !== undefined) clearInterval(socket.data.heartbeat)
-      void Effect.runPromise(
+      void SecurityLog.runIsolated(
         wiring.sockets
           .detach(socket.data.machineID)
           .pipe(Effect.andThen(wiring.onGone?.(socket.data.machineID) ?? Effect.void)),

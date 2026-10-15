@@ -43,6 +43,14 @@ export const closeCodes = {
 export const Hello = tagged("hello", {
   v: ProtocolVersion,
   machine_id: Schema.String,
+  /**
+   * Identifies the process behind the connection. It changes when the
+   * connector restarts, which is the one fact the control plane cannot infer
+   * from a reconnect: a laptop that lost its network comes back with its
+   * in-memory replay windows intact, a restarted connector does not. Optional
+   * so a connector that predates this field is still admitted.
+   */
+  boot: Schema.optional(Schema.String),
 }).annotate({ identifier: "RemoteFrame.Machine.Hello" })
 export interface Hello extends Schema.Schema.Type<typeof Hello> {}
 
@@ -130,12 +138,33 @@ export const Event = tagged("evt", {
   session_id: Schema.String,
   event_seq: Schema.optional(NonNegativeInt),
   ephemeral: Schema.optional(Schema.Boolean),
+  /**
+   * The machine's own event payload, opaque to the control plane.
+   *
+   * One shape is reserved for the control plane and never produced by the
+   * machine: a replay window, `{ type: "replay.window", messages, anchor }`,
+   * sent when the control plane answers a subscription's anchor with the
+   * messages it missed. It travels as an `evt` frame so a window and live
+   * events share one ordered channel and the client applies both by message
+   * identity.
+   */
   event: Schema.Unknown,
 }).annotate({ identifier: "RemoteFrame.Machine.Event" })
 export interface Event extends Schema.Schema.Type<typeof Event> {}
 
-/** Sent to a client whose cursor the machine can no longer serve. */
+/**
+ * A client's live window is no longer serviceable, in either direction.
+ *
+ * The machine sends it to the control plane when its own buffer for the link
+ * dropped frames (`queue_overflow`); the control plane sends it to a client and
+ * the reason says which kind of hole the client must refetch across:
+ *
+ * - `anchor_unavailable`  the machine cannot resolve the client's last message
+ * - `queue_overflow`      frames were dropped from a full outbound queue
+ * - `machine_restarted`   the connector restarted; its in-memory state is gone
+ */
 export const ResyncRequired = tagged("resync_required", {
+  machine_id: Schema.optional(Schema.String),
   session_id: Schema.optional(Schema.String),
   reason: Schema.Literals(["anchor_unavailable", "queue_overflow", "machine_restarted"]),
 }).annotate({ identifier: "RemoteFrame.Machine.ResyncRequired" })
@@ -167,7 +196,7 @@ export const Presence = tagged("presence", {
 export interface Presence extends Schema.Schema.Type<typeof Presence> {}
 
 /** Frames a machine sends. */
-export const FromMachine = Schema.Union([Hello, Pong, Snapshot, Response, Event]).annotate({
+export const FromMachine = Schema.Union([Hello, Pong, Snapshot, Response, Event, ResyncRequired]).annotate({
   identifier: "RemoteFrame.FromMachine",
 })
 export type FromMachine = typeof FromMachine.Type

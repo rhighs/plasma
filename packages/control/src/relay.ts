@@ -2,6 +2,8 @@ export * as Relay from "./relay.js"
 
 import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Context, Deferred, Effect, Layer, Schema } from "effect"
+import { Machines } from "./machines.js"
+import { ContentPolicy } from "./security/content.js"
 import { MachineSocket } from "./socket.js"
 
 /**
@@ -37,7 +39,13 @@ export const allowedMethods: ReadonlySet<string> = new Set([
   "workflow.list",
 ])
 
-export const relayErrorCodes = ["method_not_allowed", "machine_offline", "timeout", "machine_gone"] as const
+export const relayErrorCodes = [
+  "method_not_allowed",
+  "metadata_only",
+  "machine_offline",
+  "timeout",
+  "machine_gone",
+] as const
 export type RelayErrorCode = (typeof relayErrorCodes)[number]
 
 export class RelayError extends Schema.TaggedError<RelayError>()("ControlRelayError", {
@@ -65,6 +73,12 @@ export const defaultTimeoutMs = 30_000
 
 export function make(options: {
   readonly sockets: MachineSocket.Interface
+  /**
+   * The machine's content policy. Checked here rather than at any caller
+   * because the relay is the one choke point every request crosses — a client
+   * command, a replay window, and whatever is added next.
+   */
+  readonly metadataOnly: (machineID: string) => Effect.Effect<boolean>
   readonly timeoutMs?: number
 }): Effect.Effect<Interface> {
   return Effect.sync(() => {
@@ -82,6 +96,14 @@ export function make(options: {
             new RelayError({
               code: "method_not_allowed",
               message: `${input.method} is not in the relay allowlist`,
+            }),
+          )
+
+        if (ContentPolicy.isContentBearing(input.method) && (yield* options.metadataOnly(input.machineID)))
+          return yield* Effect.fail(
+            new RelayError({
+              code: ContentPolicy.metadataOnlyCode,
+              message: "This machine is restricted to metadata-only relaying",
             }),
           )
 
@@ -154,6 +176,10 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const sockets = yield* MachineSocket.Service
-    return yield* make({ sockets })
+    const machines = yield* Machines.Service
+    return yield* make({
+      sockets,
+      metadataOnly: (machineID) => machines.metadataOnly(machineID as never),
+    })
   }),
 )

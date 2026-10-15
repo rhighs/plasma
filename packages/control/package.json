@@ -10,6 +10,7 @@
   },
   "scripts": {
     "start": "bun run src/index.ts",
+    "migrate": "bun run script/migrate.ts",
     "test": "bun test --only-failures",
     "typecheck": "tsgo --noEmit",
     "smoke": "bun run script/smoke.ts"

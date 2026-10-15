@@ -31,6 +31,7 @@ export interface Interface {
 
 const journalTable = "control_migration"
 const advisoryLockKey = "supercode_control_migration"
+const knownMigrations = new Set(migrations.map((migration) => migration.id))
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/control/Database") {}
 
@@ -65,6 +66,17 @@ export function make(url: string): Effect.Effect<Interface, DbError, Scope.Scope
           const applied = new Map<string, string>(
             (existing as ReadonlyArray<{ id: string; checksum: string }>).map((row) => [row.id, row.checksum]),
           )
+
+          // A migration this image does not ship was applied by a newer release:
+          // rolling this image onto that schema would run code that does not
+          // know the columns it is looking at. Refusing here is what makes a
+          // rollback safe, and it holds on every boot rather than only during a
+          // deployment because it lives in the migration path both use.
+          const unknown = [...applied.keys()].filter((id) => !knownMigrations.has(id)).sort()
+          if (unknown.length > 0)
+            throw new Error(
+              `The database records migrations this image does not ship (${unknown.join(", ")}); it was migrated by a newer release. Deploy that release or newer, or restore a backup taken before it.`,
+            )
 
           const appliedNow: string[] = []
           // Ids are ordered prefixes. Sorting is what guarantees the order, so a
@@ -105,12 +117,19 @@ export function make(url: string): Effect.Effect<Interface, DbError, Scope.Scope
     const probe = Effect.tryPromise({
       try: async (): Promise<Probe> => {
         try {
-          const rows = (await connection.unsafe(
-            `SELECT count(*)::int AS applied FROM ${journalTable}`,
-          )) as ReadonlyArray<{ applied: number }>
-          const schemaVersion = rows[0]?.applied ?? 0
-          return { connected: true, schemaVersion, current: schemaVersion >= migrations.length }
-        } catch {
+          const rows = (await connection.unsafe(`SELECT id FROM ${journalTable}`)) as ReadonlyArray<{ id: string }>
+          return {
+            connected: true,
+            schemaVersion: rows.length,
+            // Readiness means "the recorded schema is exactly this image's":
+            // behind is still migrating, ahead was written by a newer release
+            // whose migrations this image does not understand.
+            current: rows.length === migrations.length && rows.every((row) => knownMigrations.has(row.id)),
+          }
+        } catch (cause) {
+          // The journal table missing means an unmigrated database, which is
+          // reachable; only a real connection failure is unreachable.
+          if (isMissingJournal(cause)) return { connected: true, schemaVersion: 0, current: false }
           return { connected: false, schemaVersion: 0, current: false }
         }
       },
@@ -128,6 +147,15 @@ export function make(url: string): Effect.Effect<Interface, DbError, Scope.Scope
 
 export function layer(url: string) {
   return Layer.effect(Service, make(url))
+}
+
+/**
+ * Postgres error 42P01 (`undefined_table`) on the journal is an unmigrated
+ * database, not an unreachable one. Bun's SQL client surfaces the SQLSTATE as
+ * `errno` on the driver error.
+ */
+function isMissingJournal(cause: unknown) {
+  return typeof cause === "object" && cause !== null && (cause as { errno?: unknown }).errno === "42P01"
 }
 
 /**

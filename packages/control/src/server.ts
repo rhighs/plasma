@@ -2,10 +2,11 @@ export * as ControlServer from "./server.js"
 
 import { RemoteApi } from "@supercode/protocol/remote/api"
 import { RemoteFrame } from "@supercode/schema/remote-frame"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Logger } from "effect"
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Accounts, layer as accountsLayer } from "./accounts.js"
+import { Audit, layer as auditLayer } from "./audit/audit.js"
 import { ControlConfig } from "./config.js"
 import { Database } from "./db.js"
 import { handlers, RuntimeInfo } from "./handlers.js"
@@ -13,9 +14,11 @@ import { Identity, layer as identityLayer } from "./identity.js"
 import { Machines, layer as machinesLayer } from "./machines.js"
 import { Pairing, layer as pairingLayer } from "./pairing.js"
 import { Registry, layer as registryLayer } from "./registry.js"
+import { SecurityLog } from "./security/log.js"
 import { MachineSocket, handlers as socketHandlers, layer as socketLayer } from "./socket.js"
 import { ClientSocket, handlers as clientHandlers, layer as clientLayer } from "./client-socket.js"
 import { Relay, layer as relayLayer } from "./relay.js"
+import { Replay } from "./replay.js"
 import { Status } from "./status.js"
 
 /** The routed application, before any platform services are attached. */
@@ -54,25 +57,33 @@ function version() {
 export function makeAppLayer(settings: ControlConfig.Info) {
   const database = Database.layer(settings.databaseUrl)
   const identity = identityLayer.pipe(Layer.provide(database))
+  const audit = auditLayer.pipe(Layer.provide(database))
   // Built once and shared: two `socketLayer.pipe(...)` values would be two
   // service instances, and the relay would then hold an empty connection map.
   const sockets = socketLayer.pipe(Layer.provide(database))
+  // The relay consults the machine record for its content policy, so it takes
+  // the same Machines service the read API uses.
+  const machines = machinesLayer(settings).pipe(Layer.provide(database), Layer.provide(identity), Layer.provide(audit))
   return Layer.mergeAll(
     database,
     ControlConfig.layer(settings),
     Status.layer,
     Layer.succeed(RuntimeInfo, RuntimeInfo.of({ version: version(), started: Date.now() })),
     identity,
-    accountsLayer(settings).pipe(Layer.provide(database)),
+    audit,
+    accountsLayer(settings).pipe(Layer.provide(database), Layer.provide(audit)),
     registryLayer.pipe(Layer.provide(database)),
     sockets,
     clientLayer,
     // The relay sends on the machine side. The client side is handed to it at
     // the call site rather than through a layer, which keeps the two sockets
     // from depending on each other.
-    relayLayer.pipe(Layer.provide(sockets)),
-    machinesLayer(settings).pipe(Layer.provide(database), Layer.provide(identity)),
-    pairingLayer(settings).pipe(Layer.provide(database), Layer.provide(identity)),
+    relayLayer.pipe(Layer.provide(sockets), Layer.provide(machines)),
+    machines,
+    pairingLayer(settings).pipe(Layer.provide(database), Layer.provide(identity), Layer.provide(audit)),
+    // The process's only logger: structured, with a field allowlist, because a
+    // trusted relay must not be able to write content to a log line.
+    Logger.layer([SecurityLog.logger]),
   )
 }
 
@@ -94,7 +105,14 @@ export const serve = Effect.fnUntraced(function* (
   const registry = yield* Registry.Service
   const sockets = yield* MachineSocket.Service
   const clients = yield* ClientSocket.Service
+  const audit = yield* Audit.Service
   const relay = yield* Relay.Service
+  const replay = yield* Replay.make({
+    clients,
+    // The relay refuses methods outside the allowlist before anything reaches a
+    // machine, and `session.messages` is in it.
+    request: relay.request,
+  })
 
   const applied = yield* db.migrate
   if (applied.applied.length > 0) yield* Effect.logInfo(`Applied migrations: ${applied.applied.join(", ")}`)
@@ -126,7 +144,7 @@ export const serve = Effect.fnUntraced(function* (
     if (nonceID === null || signature === null)
       return new Response("a nonce and signature are required", { status: 401 })
 
-    const verified = await Effect.runPromise(
+    const verified = await SecurityLog.runIsolated(
       machines.completeChallenge({ nonceID, signature }).pipe(Effect.option),
     )
     if (verified._tag === "None") return new Response("unauthorized", { status: 401 })
@@ -153,7 +171,7 @@ export const serve = Effect.fnUntraced(function* (
   const upgradeClient = async (request: Request, runtime: Bun.Server<unknown>, url: URL) => {
     const ticket = url.searchParams.get(RemoteFrame.ticketQuery)
     if (ticket === null) return new Response("a ticket is required", { status: 401 })
-    const claimed = await Effect.runPromise(clients.consumeTicket(ticket))
+    const claimed = await SecurityLog.runIsolated(clients.consumeTicket(ticket))
     if (claimed === undefined) return new Response("unauthorized", { status: 401 })
     const upgraded = runtime.upgrade(request, {
       data: {
@@ -162,8 +180,10 @@ export const serve = Effect.fnUntraced(function* (
         loginSessionID: claimed.loginSessionID,
         label: undefined,
         subscriptions: new Set<string>(),
+        anchors: new Map<string, string>(),
         lastPong: Date.now(),
         dropped: 0,
+        announced: false,
         heartbeat: undefined,
       },
     })
@@ -176,8 +196,9 @@ export const serve = Effect.fnUntraced(function* (
     machines,
     registry,
     onResponse: (machineID, response) => relay.complete(machineID, response),
-    onEvent: (machineID, event) =>
-      clients.publish(machineID, event.session_id, event).pipe(Effect.asVoid),
+    onEvent: (machineID, event) => replay.event(machineID, event).pipe(Effect.asVoid),
+    onRestart: (machineID) => replay.restart(machineID),
+    onResync: (machineID, frame) => replay.marker(machineID, frame).pipe(Effect.asVoid),
     onGone: (machineID) =>
       Effect.all([relay.failMachine(machineID, "machine_gone"), clients.presence(machineID, "offline")], {
         discard: true,
@@ -202,6 +223,17 @@ export const serve = Effect.fnUntraced(function* (
         // machine is indistinguishable from one that does not exist.
         const owned = yield* machines.get(socket.data.accountID as never, machine as never).pipe(Effect.option)
         if (owned._tag === "None") {
+          // A probe of another account's machine is exactly the event an audit
+          // trail exists for. The record names the target but carries nothing
+          // the caller sent.
+          yield* audit.record({
+            accountID: socket.data.accountID,
+            machineID: machine,
+            actor: "client",
+            action: frame.method,
+            target: machine,
+            result: "machine_not_found",
+          })
           yield* clients.send(socket, {
             t: "res",
             id: frame.id,
@@ -212,8 +244,9 @@ export const serve = Effect.fnUntraced(function* (
         }
         const { machine_id: _machine, ...params } = frame.params
         // The relay's own failure code is carried through: a method the
-        // allowlist refused and a machine that did not answer are different
-        // facts, and a client that cannot tell them apart cannot act on either.
+        // allowlist refused, a policy refusal, and a machine that did not
+        // answer are different facts, and a client that cannot tell them apart
+        // cannot act on either.
         const response = yield* relay
           .request({ machineID: machine, method: frame.method, params, idem: frame.idem })
           .pipe(
@@ -228,15 +261,26 @@ export const serve = Effect.fnUntraced(function* (
                 }) satisfies RemoteFrame.Response,
             }),
           )
+        const session = params["sessionID"]
+        yield* audit.record({
+          accountID: socket.data.accountID,
+          machineID: machine,
+          actor: "client",
+          action: frame.method,
+          target: typeof session === "string" ? session : machine,
+          result: response.ok ? "ok" : response.error.code,
+        })
         yield* clients.send(socket, response)
       }),
     onSubscribe: ({ socket, frame }) =>
       // A subscription is a read of the machine, so it takes the same ownership
-      // check as the HTTP reads.
+      // check as the HTTP reads. Once it passes, the anchor it carries is served
+      // with the messages that follow it.
       machines
         .get(socket.data.accountID as never, frame.machine_id as never)
         .pipe(
           Effect.asVoid,
+          Effect.andThen(replay.open(socket, frame)),
           // A subscription to someone else's machine is simply not honoured; it
           // is not an error worth closing anything over.
           Effect.catchCause((cause) => Effect.logDebug("Subscription to an unowned machine", { cause })),
@@ -260,9 +304,18 @@ export const serve = Effect.fnUntraced(function* (
       data: {} as Record<string, unknown>,
       open(socket) {
         if (isClient(socket.data)) return clientLink.open?.(socket as never)
-        // A machine coming online is presence, not a request to answer.
-        void Effect.runPromise(clients.presence((socket.data as unknown as { machineID: string }).machineID, "online"))
-        return machineLink.open?.(socket as never)
+        // Attach before the follow-up work: `attach` registers the connection
+        // synchronously, so the window refetch below can actually reach it.
+        const attached = machineLink.open?.(socket as never)
+        // A machine coming online is presence, and the moment to serve the
+        // windows that subscriptions asked for while it was away.
+        const machineID = (socket.data as unknown as { machineID: string }).machineID
+        void SecurityLog.runIsolated(
+          Effect.all([clients.presence(machineID, "online"), replay.machineOnline(machineID)], { discard: true }).pipe(
+            Effect.catchCause((cause) => Effect.logWarning("Machine online handling failed", { cause })),
+          ),
+        ).catch(() => undefined)
+        return attached
       },
       message(socket, message) {
         if (isClient(socket.data)) return clientLink.message(socket as never, message)

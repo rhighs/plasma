@@ -116,6 +116,7 @@ const AccountHandler = HttpApiBuilder.group(RemoteApi, "remote.account", (handle
 const AccountSessionHandler = HttpApiBuilder.group(RemoteApi, "remote.account.session", (handlers) =>
   Effect.gen(function* () {
     const accounts = yield* Accounts.Service
+    const clients = yield* ClientSocket.Service
     return handlers
       .handle(
         "account.me",
@@ -136,6 +137,10 @@ const AccountSessionHandler = HttpApiBuilder.group(RemoteApi, "remote.account.se
         Effect.fn(function* (ctx) {
           const principal = yield* authorize
           yield* accounts.revokeSession(principal.accountID, ctx.params.id)
+          // A revoked device must not keep its stream. This is deliberately
+          // best-effort in the other direction: closing sockets even when the
+          // session was already revoked costs nothing.
+          yield* clients.revokeSession(ctx.params.id, "device revoked")
         }),
       )
       .handle(
@@ -143,6 +148,7 @@ const AccountSessionHandler = HttpApiBuilder.group(RemoteApi, "remote.account.se
         Effect.fn(function* () {
           const principal = yield* authorize
           yield* accounts.logout(principal.loginSessionID)
+          yield* clients.revokeSession(principal.loginSessionID, "signed out")
         }),
       )
   }),
@@ -197,6 +203,7 @@ const MachineHandler = HttpApiBuilder.group(RemoteApi, "remote.machine", (handle
   Effect.gen(function* () {
     const machines = yield* Machines.Service
     const sockets = yield* MachineSocket.Service
+    const clients = yield* ClientSocket.Service
     const registry = yield* Registry.Service
     return handlers
       .handle(
@@ -251,10 +258,11 @@ const MachineHandler = HttpApiBuilder.group(RemoteApi, "remote.machine", (handle
         Effect.fn(function* (ctx) {
           const principal = yield* authorize
           yield* machines.revoke(principal.accountID, ctx.params.id)
-          // Revoking the credential is only half of unpairing: the live socket
-          // has to go, and the index it published has to stop being served as
-          // if it were current.
+          // Revoking the credential is only half of unpairing: the live machine
+          // socket has to go, every client stream for it has to end, and the
+          // index it published has to stop being served as if it were current.
           yield* sockets.disconnect(ctx.params.id, "machine unpaired")
+          yield* clients.revokeMachine(ctx.params.id, "machine unpaired")
           yield* registry.forget(ctx.params.id)
         }),
       )

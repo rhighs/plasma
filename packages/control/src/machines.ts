@@ -3,6 +3,7 @@ export * as Machines from "./machines.js"
 import { MachineNotFoundError } from "@supercode/protocol/remote/errors"
 import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { Context, DateTime, Effect, Layer } from "effect"
+import { Audit } from "./audit/audit.js"
 import type { ControlConfig } from "./config.js"
 import { Database, ms } from "./db.js"
 import { Identity } from "./identity.js"
@@ -17,6 +18,7 @@ interface MachineRow {
   readonly version: string | null
   readonly generation: number
   readonly status: string
+  readonly metadata_only: boolean
   readonly last_seen_at: unknown
   readonly created_at: unknown
   readonly revoked_at: unknown
@@ -55,6 +57,13 @@ export interface Interface {
     name: string,
   ) => Effect.Effect<RemoteMachine.Info, MachineNotFoundError>
   readonly revoke: (accountID: string, machineID: RemoteMachine.ID) => Effect.Effect<void, MachineNotFoundError>
+  /**
+   * Whether the account restricted this machine to metadata-only relaying.
+   * The relay consults this on every content-bearing request rather than
+   * trusting a cached copy: the flag is a policy the account can change while
+   * a socket is live.
+   */
+  readonly metadataOnly: (machineID: RemoteMachine.ID) => Effect.Effect<boolean>
   readonly keys: (machineID: RemoteMachine.ID) => Effect.Effect<ReadonlyArray<RemoteMachine.KeyInfo>>
   /** Issues a single-use nonce bound to a registered key. */
   readonly challenge: (
@@ -80,11 +89,14 @@ const nonceTTLSeconds = 120
 /** Machines whose key was issued a nonce keep it here until it is consumed or expires. */
 const pendingChallenges = new Map<string, { readonly keyID: string; readonly nonce: string }>()
 
-export function make(config: ControlConfig.Info): Effect.Effect<Interface, never, Database.Service | Identity.Service> {
+export function make(
+  config: ControlConfig.Info,
+): Effect.Effect<Interface, never, Database.Service | Identity.Service | Audit.Service> {
   void config
   return Effect.gen(function* () {
     const db = yield* Database.Service
     const identity = yield* Identity.Service
+    const audit = yield* Audit.Service
     const at = (millis: number) => DateTime.makeUnsafe(millis)
 
     const toInfo = (row: MachineRow): RemoteMachine.Info => ({
@@ -96,6 +108,7 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
       ...(row.version === null ? {} : { version: row.version }),
       generation: row.generation,
       status: row.revoked_at !== null ? "revoked" : (row.status as RemoteMachine.Status),
+      metadata_only: row.metadata_only,
       ...(row.last_seen_at === null ? {} : { last_seen: at(ms(row.last_seen_at)) }),
       created: at(ms(row.created_at)),
     })
@@ -159,6 +172,24 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
         yield* Effect.promise(
           () => db.sql`UPDATE machine_key SET revoked_at = ${timestamp} WHERE machine_id = ${machineID} AND revoked_at IS NULL`,
         ).pipe(Effect.orDie)
+        yield* audit.record({
+          accountID,
+          machineID,
+          actor: "account",
+          action: "machine.revoke",
+          target: machineID,
+          result: "ok",
+        })
+      })
+
+    const metadataOnly: Interface["metadataOnly"] = (machineID) =>
+      Effect.gen(function* () {
+        const rows = (yield* Effect.promise(
+          () => db.sql`SELECT metadata_only FROM machine WHERE id = ${machineID} LIMIT 1` as Promise<
+            ReadonlyArray<{ metadata_only: boolean }>
+          >,
+        ).pipe(Effect.orDie)) as ReadonlyArray<{ metadata_only: boolean }>
+        return rows[0]?.metadata_only === true
       })
 
     const keys: Interface["keys"] = (machineID) =>
@@ -268,7 +299,7 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
         } satisfies VerifiedMachine
       })
 
-    return { list, get, rename, revoke, keys, challenge, completeChallenge } satisfies Interface
+    return { list, get, rename, revoke, metadataOnly, keys, challenge, completeChallenge } satisfies Interface
   })
 }
 

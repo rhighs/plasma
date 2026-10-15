@@ -24,6 +24,20 @@ export const pairingStart: Budget = { limit: 60, windowSeconds: 600 }
 export const pairingPoll: Budget = { limit: 300, windowSeconds: 600 }
 export const challenge: Budget = { limit: 120, windowSeconds: 600 }
 
+/**
+ * Every bucket in one place. The handlers take from these budgets and the
+ * trip/reset tests iterate this record, so a new bucket cannot be added to the
+ * code without a case in the table.
+ */
+export const budgets = {
+  loginByAddress,
+  loginByEmail,
+  register,
+  pairingStart,
+  pairingPoll,
+  challenge,
+} as const
+
 export const take = (
   db: Database.Interface,
   bucket: string,

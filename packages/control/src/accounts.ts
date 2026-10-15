@@ -3,6 +3,7 @@ export * as Accounts from "./accounts.js"
 import { ConflictError, UnauthorizedError } from "@supercode/protocol/errors"
 import { RemoteAccount } from "@supercode/schema/remote-account"
 import { Context, DateTime, Effect, Layer } from "effect"
+import { Audit } from "./audit/audit.js"
 import type { ControlConfig } from "./config.js"
 import { Database, ms } from "./db.js"
 import { Tokens } from "./tokens.js"
@@ -62,9 +63,12 @@ export class Service extends Context.Service<Service, Interface>()("@supercode/c
 
 const unauthorized = (message: string) => new UnauthorizedError({ message })
 
-export function make(config: ControlConfig.Info): Effect.Effect<Interface, never, Database.Service> {
+export function make(
+  config: ControlConfig.Info,
+): Effect.Effect<Interface, never, Database.Service | Audit.Service> {
   return Effect.gen(function* () {
     const db = yield* Database.Service
+    const audit = yield* Audit.Service
     const now = () => Date.now()
     // Schema timestamps decode to DateTime.Utc; the wire form is epoch millis.
     const at = (millis: number) => DateTime.makeUnsafe(millis)
@@ -141,7 +145,15 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
         // The unique index, not the earlier read, is what decides a race.
         if (row === undefined)
           return yield* Effect.fail(new ConflictError({ message: "An account with that email already exists" }))
-        return yield* openSession(toInfo(row), input.device)
+        const issued = yield* openSession(toInfo(row), input.device)
+        yield* audit.record({
+          accountID: issued.account.id,
+          actor: "account",
+          action: "account.register",
+          target: issued.account.id,
+          result: "ok",
+        })
+        return issued
       })
 
     const login: Interface["login"] = (input) =>
@@ -157,7 +169,15 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
         }).pipe(Effect.orDie)
         if (!verified || row === undefined)
           return yield* Effect.fail(unauthorized("Incorrect email or password"))
-        return yield* openSession(toInfo(row), input.device)
+        const issued = yield* openSession(toInfo(row), input.device)
+        yield* audit.record({
+          accountID: issued.account.id,
+          actor: "account",
+          action: "login_session.create",
+          target: issued.loginSessionID,
+          result: "ok",
+        })
+        return issued
       })
 
     const loadSession = (sessionID: string) =>
@@ -207,6 +227,13 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
           yield* Effect.promise(
             () => db.sql`UPDATE login_session SET revoked_at = ${now()} WHERE id = ${row.id} AND revoked_at IS NULL`,
           ).pipe(Effect.orDie)
+          yield* audit.record({
+            accountID: row.account_id,
+            actor: "account",
+            action: "login_session.replay_revoked",
+            target: row.id,
+            result: "revoked",
+          })
           return yield* Effect.fail(unauthorized("This refresh token was already used; the device was signed out"))
         }
         const account = yield* rotate(row)
@@ -226,6 +253,13 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
           refresh: next.token,
           refresh_expires_at: at(ms(row.expires_at)),
         }
+        yield* audit.record({
+          accountID: account.id,
+          actor: "account",
+          action: "login_session.rotate",
+          target: sessionID,
+          result: "ok",
+        })
         return { account, tokens, loginSessionID: sessionID }
       })
 
@@ -261,15 +295,47 @@ export function make(config: ControlConfig.Info): Effect.Effect<Interface, never
       })
 
     const revokeSession: Interface["revokeSession"] = (accountID, sessionID) =>
-      Effect.promise(
-        () =>
-          db.sql`UPDATE login_session SET revoked_at = ${now()} WHERE id = ${sessionID} AND account_id = ${accountID} AND revoked_at IS NULL`,
-      ).pipe(Effect.orDie, Effect.asVoid)
+      Effect.gen(function* () {
+        const revoked = (yield* Effect.promise(
+          () =>
+            db.sql`
+              UPDATE login_session SET revoked_at = ${now()}
+              WHERE id = ${sessionID} AND account_id = ${accountID} AND revoked_at IS NULL
+              RETURNING id
+            ` as Promise<ReadonlyArray<{ id: string }>>,
+        ).pipe(Effect.orDie)) as ReadonlyArray<{ id: string }>
+        // Only a session that actually changed state is an audit fact; a
+        // repeated revoke is a no-op, not a second event.
+        if (revoked[0] === undefined) return
+        yield* audit.record({
+          accountID,
+          actor: "account",
+          action: "login_session.revoke",
+          target: sessionID,
+          result: "ok",
+        })
+      })
 
     const logout: Interface["logout"] = (sessionID) =>
-      Effect.promise(
-        () => db.sql`UPDATE login_session SET revoked_at = ${now()} WHERE id = ${sessionID} AND revoked_at IS NULL`,
-      ).pipe(Effect.orDie, Effect.asVoid)
+      Effect.gen(function* () {
+        const revoked = (yield* Effect.promise(
+          () =>
+            db.sql`
+              UPDATE login_session SET revoked_at = ${now()}
+              WHERE id = ${sessionID} AND revoked_at IS NULL
+              RETURNING account_id
+            ` as Promise<ReadonlyArray<{ account_id: string }>>,
+        ).pipe(Effect.orDie)) as ReadonlyArray<{ account_id: string }>
+        const row = revoked[0]
+        if (row === undefined) return
+        yield* audit.record({
+          accountID: row.account_id,
+          actor: "account",
+          action: "login_session.logout",
+          target: sessionID,
+          result: "ok",
+        })
+      })
 
     return {
       register,

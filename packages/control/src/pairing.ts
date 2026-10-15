@@ -4,6 +4,7 @@ import { PairingOwnershipError, PairingRequestNotFoundError } from "@supercode/p
 import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { RemotePairing, userCodeAlphabet } from "@supercode/schema/remote-pairing"
 import { Context, DateTime, Effect, Layer } from "effect"
+import { Audit } from "./audit/audit.js"
 import type { ControlConfig } from "./config.js"
 import { Database, ms } from "./db.js"
 import { Identity } from "./identity.js"
@@ -51,10 +52,11 @@ function freshUserCode() {
 
 export function make(
   config: ControlConfig.Info,
-): Effect.Effect<Interface, never, Database.Service | Identity.Service> {
+): Effect.Effect<Interface, never, Database.Service | Identity.Service | Audit.Service> {
   return Effect.gen(function* () {
     const db = yield* Database.Service
     const identity = yield* Identity.Service
+    const audit = yield* Audit.Service
     const at = (millis: number) => DateTime.makeUnsafe(millis)
 
     const byUserCode = (userCode: string) =>
@@ -219,6 +221,13 @@ export function make(
           yield* Effect.promise(
             () => db.sql`UPDATE pairing_request SET denied_at = ${timestamp} WHERE id = ${row.id} AND denied_at IS NULL`,
           ).pipe(Effect.orDie)
+          yield* audit.record({
+            accountID,
+            actor: "account",
+            action: "machine.pair",
+            target: row.id,
+            result: "denied",
+          })
           return previewOf({ ...row, denied_at: timestamp })
         }
 
@@ -246,13 +255,14 @@ export function make(
               WHERE id = ${row.id} AND approved_by IS NULL
             `,
         ).pipe(Effect.orDie)
-        yield* Effect.promise(
-          () =>
-            db.sql`
-              INSERT INTO audit_event (id, account_id, machine_id, actor, action, target, result, created_at)
-              VALUES (${"aud_" + crypto.randomUUID()}, ${accountID}, ${machineID}, 'account', 'machine.pair', ${machineID}, 'ok', ${timestamp})
-            `,
-        ).pipe(Effect.orDie)
+        yield* audit.record({
+          accountID,
+          machineID,
+          actor: "account",
+          action: "machine.pair",
+          target: machineID,
+          result: "ok",
+        })
 
         return previewOf({ ...row, approved_by: accountID, machine_id: machineID })
       })

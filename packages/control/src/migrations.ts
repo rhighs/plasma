@@ -160,4 +160,10 @@ export const migrations: ReadonlyArray<Migration> = [
       CREATE INDEX session_index_machine_activity_idx ON session_index (machine_id, last_activity_at DESC);
     `,
   },
+  {
+    id: "0003_machine_metadata_only",
+    sql: `
+      ALTER TABLE machine ADD COLUMN metadata_only boolean NOT NULL DEFAULT false;
+    `,
+  },
 ]

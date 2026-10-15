@@ -2,6 +2,7 @@ export * as ClientSocket from "./client-socket.js"
 
 import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Context, Effect, Layer, Schema } from "effect"
+import { SecurityLog } from "./security/log.js"
 
 /**
  * Live client connections.
@@ -9,6 +10,11 @@ import { Context, Effect, Layer, Schema } from "effect"
  * A client subscribes to a machine (its session list) or to one session (its
  * live transcript). Subscriptions are the fan-out key, so a machine's events
  * reach only the clients that asked for them.
+ *
+ * A subscription also carries the last message the client holds — its replay
+ * anchor — and this service is where that anchor lives for as long as the
+ * subscription does. The anchor is not a second cursor format: it is the
+ * client's own message id, stored so a refetch can name where to resume from.
  */
 export interface ClientData {
   /** Bun allows one websocket handler per server, so both kinds declare which they are. */
@@ -17,9 +23,13 @@ export interface ClientData {
   readonly loginSessionID: string
   readonly label: string | undefined
   subscriptions: Set<string>
+  /** The last message each subscription holds, keyed like `subscriptions`. */
+  anchors: Map<string, string>
   lastPong: number
   /** Consecutive frames the runtime refused to buffer. */
   dropped: number
+  /** True once this burst's hole has been put on the wire, so it is announced at most once. */
+  announced: boolean
   heartbeat: ReturnType<typeof setInterval> | undefined
 }
 
@@ -29,15 +39,44 @@ export interface Ticket {
   readonly expiresAt: number
 }
 
+/** One live subscription, with the anchor its client holds for it. */
+export interface Watcher {
+  readonly socket: Bun.ServerWebSocket<ClientData>
+  readonly sessionID: string
+  readonly anchor: string | undefined
+}
+
 export interface Interface {
   readonly attach: (socket: Bun.ServerWebSocket<ClientData>) => Effect.Effect<void>
   readonly detach: (socket: Bun.ServerWebSocket<ClientData>) => Effect.Effect<void>
-  readonly subscribe: (socket: Bun.ServerWebSocket<ClientData>, key: string) => Effect.Effect<void>
+  readonly subscribe: (socket: Bun.ServerWebSocket<ClientData>, key: string, anchor?: string) => Effect.Effect<void>
   readonly unsubscribe: (socket: Bun.ServerWebSocket<ClientData>, key: string) => Effect.Effect<void>
+  /** Advances the anchor a subscription resumes from. `undefined` forgets it. */
+  readonly setAnchor: (
+    socket: Bun.ServerWebSocket<ClientData>,
+    key: string,
+    anchor: string | undefined,
+  ) => Effect.Effect<void>
+  /** Every session subscription for a machine, optionally narrowed to one session. */
+  readonly watchers: (machineID: string, sessionID?: string) => Effect.Effect<ReadonlyArray<Watcher>>
   readonly send: (socket: Bun.ServerWebSocket<ClientData>, frame: RemoteFrame.ToClient) => Effect.Effect<void>
   /** Fan-out to the clients watching one machine, optionally narrowed to a session. */
   readonly publish: (machineID: string, sessionID: string | undefined, frame: RemoteFrame.ToClient) => Effect.Effect<number>
+  /** Tells the clients watching a machine that their window must be refetched. */
+  readonly resync: (
+    machineID: string,
+    reason: RemoteFrame.ResyncRequired["reason"],
+    sessionID?: string,
+  ) => Effect.Effect<number>
   readonly presence: (machineID: string, status: RemoteFrame.Presence["status"]) => Effect.Effect<void>
+  /**
+   * Closes every socket opened by one login session, so revoking a device
+   * stops its stream now rather than at token expiry. The close code says the
+   * credential is gone; the reason says which credential.
+   */
+  readonly revokeSession: (loginSessionID: string, reason: string) => Effect.Effect<number>
+  /** Closes every socket subscribed to a machine, for unpairing. */
+  readonly revokeMachine: (machineID: string, reason: string) => Effect.Effect<number>
   readonly issueTicket: (input: { readonly accountID: string; readonly loginSessionID: string }) => Effect.Effect<{
     readonly ticket: string
     readonly expires_in: number
@@ -50,7 +89,7 @@ export class Service extends Context.Service<Service, Interface>()("@supercode/c
 
 export const heartbeatMs = 15_000
 const ticketTTLSeconds = 60
-/** Frames the runtime refused to buffer before the client is told to resync. */
+/** Consecutive frames the runtime refused to buffer before the client is closed. */
 export const dropBudget = 8
 
 export const sessionKey = (machineID: string, sessionID: string) => `${machineID}/${sessionID}`
@@ -71,61 +110,141 @@ export function make(): Effect.Effect<Interface, never> {
         connections.delete(socket)
       })
 
-    const subscribe: Interface["subscribe"] = (socket, key) =>
-      Effect.sync(() => void socket.data.subscriptions.add(key))
+    const subscribe: Interface["subscribe"] = (socket, key, anchor) =>
+      Effect.sync(() => {
+        socket.data.subscriptions.add(key)
+        if (anchor !== undefined) socket.data.anchors.set(key, anchor)
+      })
 
     const unsubscribe: Interface["unsubscribe"] = (socket, key) =>
-      Effect.sync(() => void socket.data.subscriptions.delete(key))
+      Effect.sync(() => {
+        socket.data.subscriptions.delete(key)
+        socket.data.anchors.delete(key)
+      })
+
+    const setAnchor: Interface["setAnchor"] = (socket, key, anchor) =>
+      Effect.sync(() => {
+        if (anchor === undefined) socket.data.anchors.delete(key)
+        else socket.data.anchors.set(key, anchor)
+      })
 
     /**
-     * Sends, and treats the runtime's own backpressure signal as the bound.
-     * `sendText` reports a negative status when the frame could not be buffered;
-     * a client that keeps missing frames is told to resync rather than being
-     * left with a silently incomplete view.
+     * Sends one frame, and treats the runtime's own backpressure signal as the
+     * bound. `sendText` reports a negative status when the frame could not be
+     * buffered, and a frame that was not buffered will never reach the client:
+     * from that moment its view has a hole, so the hole is announced with
+     * `resync_required` and a client that keeps missing frames is closed rather
+     * than fed a stream it is silently not receiving.
+     *
+     * The announcement is retried rather than assumed — the queue that refused
+     * a frame can refuse the notice too — and it is made once per burst, not
+     * once per dropped frame.
      */
+    const notice = (socket: Bun.ServerWebSocket<ClientData>, sessionID?: string) =>
+      socket.sendText(
+        JSON.stringify({
+          t: "resync_required",
+          ...(sessionID === undefined ? {} : { session_id: sessionID }),
+          reason: "queue_overflow",
+        } satisfies RemoteFrame.ResyncRequired),
+      ) >= 0
+
+    const deliver = (socket: Bun.ServerWebSocket<ClientData>, frame: RemoteFrame.ToClient, sessionID?: string) => {
+      if (socket.data.dropped >= dropBudget) return false
+      const status = socket.sendText(JSON.stringify(frame))
+      if (status >= 0) {
+        // The queue has room again. If the burst left a hole nobody was told
+        // about, this is the moment to tell them, because the next frame will
+        // look like a continuous stream.
+        if (socket.data.dropped > 0 && !socket.data.announced) socket.data.announced = notice(socket, sessionID)
+        socket.data.dropped = 0
+        socket.data.announced = false
+        return true
+      }
+      socket.data.dropped += 1
+      if (!socket.data.announced) socket.data.announced = notice(socket, sessionID)
+      if (socket.data.dropped >= dropBudget) socket.close(1013, "too many undelivered frames")
+      return false
+    }
+
     const send: Interface["send"] = (socket, frame) =>
       Effect.sync(() => {
-        const status = socket.sendText(JSON.stringify(frame))
-        if (status < 0) {
-          socket.data.dropped += 1
-          if (socket.data.dropped >= dropBudget) {
-            socket.sendText(
-              JSON.stringify({ t: "resync_required", reason: "queue_overflow" } satisfies RemoteFrame.ResyncRequired),
-            )
-            socket.close(1013, "too many undelivered frames")
-          }
-          return
-        }
-        socket.data.dropped = 0
+        const sessionID = "session_id" in frame && typeof frame.session_id === "string" ? frame.session_id : undefined
+        deliver(socket, frame, sessionID)
       })
 
     const publish: Interface["publish"] = (machineID, sessionID, frame) =>
       Effect.sync(() => {
-
         const keys = [machineKey(machineID), ...(sessionID === undefined ? [] : [sessionKey(machineID, sessionID)])]
         let delivered = 0
         for (const socket of connections) {
           if (!keys.some((key) => socket.data.subscriptions.has(key))) continue
-          const status = socket.sendText(JSON.stringify(frame))
-          if (status < 0) {
-            socket.data.dropped += 1
-            if (socket.data.dropped >= dropBudget) {
-              socket.sendText(
-                JSON.stringify({ t: "resync_required", reason: "queue_overflow" } satisfies RemoteFrame.ResyncRequired),
-              )
-              socket.close(1013, "too many undelivered frames")
-              continue
-            }
-          } else {
-            socket.data.dropped = 0
-          }
-          delivered += 1
+          if (deliver(socket, frame, sessionID)) delivered += 1
         }
         return delivered
       })
 
+    const resync: Interface["resync"] = (machineID, reason, sessionID) =>
+      Effect.sync(() => {
+        const frame = {
+          t: "resync_required",
+          machine_id: machineID,
+          ...(sessionID === undefined ? {} : { session_id: sessionID }),
+          reason,
+        } satisfies RemoteFrame.ResyncRequired
+        const prefix = `${machineID}/`
+        let delivered = 0
+        for (const socket of connections) {
+          const watches =
+            socket.data.subscriptions.has(machineKey(machineID)) ||
+            (sessionID === undefined
+              ? Array.from(socket.data.subscriptions).some((key) => key.startsWith(prefix))
+              : socket.data.subscriptions.has(sessionKey(machineID, sessionID)))
+          if (!watches) continue
+          if (deliver(socket, frame, sessionID)) delivered += 1
+        }
+        return delivered
+      })
+
+    const watchers: Interface["watchers"] = (machineID, sessionID) =>
+      Effect.sync(() => {
+        const found: Watcher[] = []
+        const prefix = `${machineID}/`
+        for (const socket of connections) {
+          for (const key of socket.data.subscriptions) {
+            if (!key.startsWith(prefix)) continue
+            const watched = key.slice(prefix.length)
+            // A machine-wide subscription lists sessions; it holds no anchor.
+            if (watched === "*") continue
+            if (sessionID !== undefined && watched !== sessionID) continue
+            found.push({ socket, sessionID: watched, anchor: socket.data.anchors.get(key) })
+          }
+        }
+        return found
+      })
+
     const presence: Interface["presence"] = (machineID, status) =>
-      publish(machineID, undefined, { t: "presence", machine_id: machineID, status })
+      publish(machineID, undefined, { t: "presence", machine_id: machineID, status }).pipe(Effect.asVoid)
+
+    const closeMatching = (predicate: (socket: Bun.ServerWebSocket<ClientData>) => boolean, reason: string) =>
+      Effect.sync(() => {
+        let closed = 0
+        for (const socket of connections) {
+          if (!predicate(socket)) continue
+          socket.close(RemoteFrame.closeCodes.revoked, reason)
+          closed += 1
+        }
+        return closed
+      })
+
+    const revokeSession: Interface["revokeSession"] = (loginSessionID, reason) =>
+      closeMatching((socket) => socket.data.loginSessionID === loginSessionID, reason)
+
+    const revokeMachine: Interface["revokeMachine"] = (machineID, reason) =>
+      closeMatching(
+        (socket) => Array.from(socket.data.subscriptions).some((key) => key.startsWith(`${machineID}/`)),
+        reason,
+      )
 
     const issueTicket: Interface["issueTicket"] = (input) =>
       Effect.sync(() => {
@@ -151,9 +270,14 @@ export function make(): Effect.Effect<Interface, never> {
       detach,
       subscribe,
       unsubscribe,
+      setAnchor,
+      watchers,
       send,
       publish,
+      resync,
       presence,
+      revokeSession,
+      revokeMachine,
       issueTicket,
       consumeTicket,
       count: Effect.sync(() => connections.size),
@@ -174,9 +298,9 @@ const decodeFromClient = Schema.decodeUnknownOption(RemoteFrame.FromClient)
  * bad frame, not a broken session.
  */
 const keepAlive = (effect: Effect.Effect<unknown, unknown>) =>
-  Effect.runPromise(effect.pipe(Effect.catchCause((cause) => Effect.logWarning("Client frame failed", { cause })))).catch(
-    () => undefined,
-  )
+  SecurityLog.runIsolated(
+    effect.pipe(Effect.catchCause((cause) => Effect.logWarning("Client frame failed", { cause }))),
+  ).catch(() => undefined)
 
 export interface Wiring {
   readonly clients: Interface
@@ -215,7 +339,7 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
         } satisfies RemoteFrame.Welcome),
       )
       socket.data.heartbeat = setInterval(() => beat(socket), interval)
-      void Effect.runPromise(wiring.clients.attach(socket)).catch(() => socket.close(1011, "internal error"))
+      void SecurityLog.runIsolated(wiring.clients.attach(socket)).catch(() => socket.close(1011, "internal error"))
     },
 
     async message(socket, raw) {
@@ -235,14 +359,11 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
           socket.data.lastPong = Date.now()
           return
         case "sub": {
-          await keepAlive(
-            wiring.clients.subscribe(
-              socket,
-              frame.session_id === undefined
-                ? machineKey(frame.machine_id)
-                : sessionKey(frame.machine_id, frame.session_id),
-            ),
-          )
+          const key =
+            frame.session_id === undefined
+              ? machineKey(frame.machine_id)
+              : sessionKey(frame.machine_id, frame.session_id)
+          await keepAlive(wiring.clients.subscribe(socket, key, frame.anchor))
           if (wiring.onSubscribe !== undefined) await keepAlive(wiring.onSubscribe({ socket, frame }))
           return
         }
@@ -265,7 +386,7 @@ export function handlers(wiring: Wiring, options: { heartbeatMs?: number } = {})
     },
 
     close(socket) {
-      void Effect.runPromise(wiring.clients.detach(socket)).catch(() => undefined)
+      void SecurityLog.runIsolated(wiring.clients.detach(socket)).catch(() => undefined)
     },
   }
 }
