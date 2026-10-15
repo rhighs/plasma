@@ -60,7 +60,7 @@ export function InterruptStatus(props: {
 export function LiveLine(props: {
   theme: ResolvedTheme
   pulse: string
-  activity: string
+  activity?: string
   cost?: number
   elapsed?: number
   tokens?: number
@@ -90,7 +90,7 @@ export function LiveLine(props: {
         <text wrapMode="none" flexShrink={0} fg={t().text.base}>
           <span style={{ fg: accent(t()) }}>{props.pulse}</span>
         </text>
-        <Show when={props.activity.toLowerCase() === "working" ? "" : props.activity}>
+        <Show when={props.activity}>
           {(value) => (
             <text wrapMode="none" truncate flexShrink={1} minWidth={0} fg={t().text.base}>
               {" "}

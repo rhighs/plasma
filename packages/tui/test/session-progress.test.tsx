@@ -64,7 +64,12 @@ const messages: SessionMessageInfo[] = [
   },
 ]
 
-async function render(width: number) {
+async function render(
+  width: number,
+  history: SessionMessageInfo[],
+  ready: (frame: string) => boolean,
+  verify: (frame: string) => void,
+) {
   await using state = await tmpdir()
   const setup = await createTestRenderer({ width, height: 44, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
@@ -81,7 +86,7 @@ async function render(width: number) {
     if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
     if (url.pathname === "/api/session/active") return json({ data: { [session.id]: {} } })
     if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-    if (url.pathname === `/api/session/${session.id}/message`) return json({ data: messages.toReversed(), cursor: {} })
+    if (url.pathname === `/api/session/${session.id}/message`) return json({ data: history.toReversed(), cursor: {} })
     if (url.pathname === `/api/session/${session.id}/inbox` || url.pathname === `/api/session/${session.id}/permission`)
       return json({ data: [] })
   }, createEventStream())
@@ -99,15 +104,9 @@ async function render(width: number) {
     }).pipe(Effect.provide(Global.layerWith({ state: state.path })), Effect.provide(FileSystem.layerNoop({}))),
   )
   try {
-    const frame = await setup.waitForFrame((frame) => frame.includes("ctrl+c interrupt") && frame.includes("Looks fine."))
+    const frame = await setup.waitForFrame(ready)
     console.log(`--- session @${width}\n${frame}`)
-    expect(frame).toContain('Read a.ts, b.ts · Searched "retry" · 14 hits')
-    expect(frame).toContain("× 3 tools · 2 commands, 1 edit")
-    expect(frame).toContain("◐ editing src/auth.ts")
-    expect(frame).toContain("◐ editing src/auth.ts · ↓3.1k · $1.23 · ctrl+c interrupt")
-    expect(frame).toContain("Plan · fixture/fixture")
-    expect(frame).not.toContain("Build ·")
-    expect(frame).not.toContain("--- a/")
+    verify(frame)
   } finally {
     setup.renderer.destroy()
     await task
@@ -115,7 +114,47 @@ async function render(width: number) {
   }
 }
 
+/** A turn whose only visible step is the reasoning row: the transcript shows "Thinking". */
+const thinking: SessionMessageInfo[] = [
+  { type: "user", id: "msg_u4", text: "weigh it", time: { created: 6 } },
+  {
+    type: "assistant",
+    id: "msg_a4",
+    agent: "build",
+    model,
+    time: { created: 7 },
+    content: [{ type: "reasoning", text: "weighing the options", time: { created: 7 } }],
+  },
+]
+
+const liveLine = (frame: string) => frame.split("\n").find((line) => line.includes("ctrl+c interrupt"))!
+
 test("finished tools read as one-line cells and the running turn shows one live line", async () => {
-  await render(120)
-  await render(80)
+  const ready = (frame: string) => frame.includes("ctrl+c interrupt") && frame.includes("Looks fine.")
+  const verify = (frame: string) => {
+    expect(frame).toContain('Read a.ts, b.ts · Searched "retry" · 14 hits')
+    expect(frame).toContain("× 3 tools · 2 commands, 1 edit")
+    expect(frame).toContain("◐ editing src/auth.ts")
+    // The transcript's running tool row already says what the step is doing; the live line keeps to
+    // the meta strip instead of repeating the verb.
+    expect(liveLine(frame)).toContain("↓3.1k · $1.23 · ctrl+c interrupt")
+    expect(liveLine(frame)).not.toContain("editing")
+    expect(frame).toContain("Plan · fixture/fixture")
+    expect(frame).not.toContain("Build ·")
+    expect(frame).not.toContain("--- a/")
+  }
+  await render(120, messages, ready, verify)
+  await render(80, messages, ready, verify)
+}, 60_000)
+
+test("a thinking turn shows its Thinking row and no activity on the live line", async () => {
+  await render(
+    120,
+    thinking,
+    (frame) => frame.includes("ctrl+c interrupt") && frame.includes("Thinking"),
+    (frame) => {
+      expect(frame).toContain("⋯ Thinking")
+      expect(liveLine(frame)).not.toContain("thinking")
+    },
+  )
 }, 60_000)

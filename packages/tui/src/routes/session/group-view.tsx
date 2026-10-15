@@ -31,8 +31,9 @@ const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: Par
 
 /**
  * One summary line for a tool run. A pure exploration run keeps the detailed
- * label ("Read a.ts, b.ts · Searched ..."); anything mixed counts by category,
- * e.g. "1 read, 2 edits, 1 command".
+ * label ("Read a.ts, b.ts · Searched ..."); every other run counts by category,
+ * e.g. "1 read, 2 edits, 1 command" or "3 delegations". Agent names belong to
+ * the roster, not to the transcript.
  */
 /** Friendly plural for a tool name: "3 commands" beats "3 shells" or "shell ×3". */
 const NOUNS: Record<string, [string, string]> = {
@@ -173,7 +174,8 @@ function GroupContent(props: GroupProps) {
   const children = (mode: "normal" | "thought" | "tool") => (
     <Children {...props} nodes={props.node.children} mode={mode} />
   )
-  // A lone write, edit or command reads better as its own row; a lone read keeps its summary.
+  // A lone write, edit, command or delegation reads better as its own row: it names the file,
+  // the command or the agent, which the roster may not be showing. A lone read keeps its summary.
   const summarized = () =>
     props.node.kind !== "tools" ||
     tools().length > 1 ||

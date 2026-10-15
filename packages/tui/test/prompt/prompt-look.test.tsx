@@ -2,8 +2,15 @@ import { expect, test } from "bun:test"
 import { directory, json } from "../fixture/tui-client"
 import { tmpdir } from "../fixture/fixture"
 import { createAppFixture } from "../fixture/app"
+import { ULTRACODE_GLOW_INTERVAL } from "../../src/prompt/ultracode"
 
-async function setupApp(width: number, dir: string, agents = ["build", "plan"], metadata: Record<string, unknown> = {}) {
+async function setupApp(
+  width: number,
+  dir: string,
+  agents = ["build", "plan"],
+  metadata: Record<string, unknown> = {},
+  animations = false,
+) {
   const location = { directory, project: { id: "project", directory, canonical: directory } }
   const session = {
     id: `ses_${crypto.randomUUID()}`,
@@ -21,7 +28,7 @@ async function setupApp(width: number, dir: string, agents = ["build", "plan"], 
     width,
     height: 24,
     state: dir,
-    config: { animations: false, keybinds: { "agent.cycle": "f6" } },
+    config: { animations, keybinds: { "agent.cycle": "f6" } },
     args: { sessionID: session.id },
     fetch: async (url) => {
       if (url.pathname === "/api/location") return json(location)
@@ -81,6 +88,34 @@ async function setupApp(width: number, dir: string, agents = ["build", "plan"], 
 
 function lastLines(frame: string, n: number) {
   return frame.trimEnd().split("\n").slice(-n).join("\n")
+}
+
+// The prompt paints the keyword with one extmark per character, so its row
+// holds single-character spans. Read the colour at a character offset rather
+// than looking for one span that contains the whole word: the only such span is
+// the status line's keyword label, which is not the glow.
+async function promptKeywordColours(setup: Awaited<ReturnType<typeof setupApp>>) {
+  const keyword = "ultracode"
+  await setup.renderOnce()
+  const line = setup
+    .captureSpans()
+    .lines.find((item) => item.spans.map((span) => span.text).join("").includes("ultracode build this"))
+  if (!line) throw new Error("the prompt row with the ultracode keyword is not on screen")
+  const text = line.spans.map((span) => span.text).join("")
+  const offset = text.indexOf(keyword)
+  const colourAt = (position: number) => {
+    let cursor = 0
+    for (const span of line.spans) {
+      const start = cursor
+      cursor += span.text.length
+      if (position >= start && position < cursor) return span.fg.toInts().join(",")
+    }
+    return undefined
+  }
+  return {
+    keyword: Array.from({ length: keyword.length }, (_, index) => colourAt(offset + index)),
+    plain: colourAt(text.indexOf("build")),
+  }
 }
 
 for (const width of [80, 120]) {
@@ -238,4 +273,48 @@ test("session ultracode keeps its surface in the footer, not the status line", a
   const frame = await setup.waitForFrame((f) => f.includes("ultracode build this"), { maxPasses: 200 })
   expect(frame).toContain("ultracode on (/effort)")
   expect(frame).not.toContain("alt+u to ignore")
+}, 15_000)
+
+test("the ultracode keyword paints a rainbow in the prompt frame", async () => {
+  await using state = await tmpdir()
+  await using setup = await setupApp(80, state.path)
+  await setup.ready
+  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
+
+  await setup.mockInput.typeText("ultracode build this")
+  await setup.waitForFrame((f) => f.includes("ultracode build this"), { maxPasses: 200 })
+
+  const { keyword, plain } = await promptKeywordColours(setup)
+  expect(keyword.filter((colour) => colour !== undefined)).toHaveLength("ultracode".length)
+  // The glow paints one hue per character, so the word must not come out one colour.
+  expect(new Set(keyword).size).toBeGreaterThan(1)
+  // ...and it is not left in the plain prompt-text colour the rest of the row uses.
+  expect(plain).toBeDefined()
+  expect(keyword).not.toContain(plain)
+  // Animations are off here: the rainbow is static and never sweeps.
+  await Bun.sleep(600)
+  expect((await promptKeywordColours(setup)).keyword).toEqual(keyword)
+}, 15_000)
+
+test("the ultracode shimmer advances while the keyword is on screen", async () => {
+  await using state = await tmpdir()
+  await using setup = await setupApp(80, state.path, ["build", "plan"], {}, true)
+  await setup.ready
+  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
+
+  await setup.mockInput.typeText("ultracode build this")
+  await setup.waitForFrame((f) => f.includes("ultracode build this"), { maxPasses: 200 })
+
+  const first = (await promptKeywordColours(setup)).keyword
+  let swept = first
+  // The sweep is off the word between passes, so allow a full cycle for it to
+  // travel across and repaint the row.
+  for (let attempt = 0; attempt < 60 && swept.join() === first.join(); attempt++) {
+    await Bun.sleep(ULTRACODE_GLOW_INTERVAL)
+    swept = (await promptKeywordColours(setup)).keyword
+  }
+  // The highlight travels across the word: the frame repaints with new colours.
+  expect(swept.join()).not.toBe(first.join())
+  // The rainbow stays underneath the sweep.
+  expect(new Set(swept).size).toBeGreaterThan(1)
 }, 15_000)

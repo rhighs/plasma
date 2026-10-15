@@ -2228,8 +2228,10 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
         </Show>
       }
     >
+      {/* A completion notice arrives in history order, whenever the background shell or
+          delegation ends; the row above it is whatever the agent was doing by then. It is a
+          top-level transcript row, not a child of that row, so it keeps the gutter. */}
       <box
-        marginLeft={3}
         onMouseOver={() => childID() && setHover(true)}
         onMouseOut={() => setHover(false)}
         onMouseUp={() => {

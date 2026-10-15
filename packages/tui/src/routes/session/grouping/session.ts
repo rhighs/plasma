@@ -82,13 +82,14 @@ function unwrap(node: GroupNode<ProjectionEntry, GroupKind>): GroupNode<SessionE
   return { ...node, children: node.children.map(unwrap) }
 }
 
-export type ToolCategory = "exploration" | "write" | "edit" | "command"
+export type ToolCategory = "exploration" | "write" | "edit" | "command" | "delegation"
 
 const toolCategories: ReadonlyArray<[ToolCategory, ReadonlySet<string>]> = [
   ["exploration", new Set(["read", "glob", "grep", "webfetch", "websearch"])],
   ["write", new Set(["write"])],
   ["edit", new Set(["edit", "patch"])],
   ["command", new Set(["shell"])],
+  ["delegation", new Set(["subagent"])],
 ]
 
 /** The summary category a tool joins, by canonical name; tools without one stand alone. */
@@ -103,10 +104,10 @@ const carriesPending = (row: SessionGroup): row is SessionGroup & { pending: Par
 
 /**
  * Grouping path for an assistant part. Adjacent thoughts group, and every summarizable
- * tool — reads and searches, writes, edits and patches, shell commands — joins one
- * tools run, so mixed sequences collapse into a single summary. Low wraps every run of
- * tools and thoughts in one activity summary. Hidden reasoning nests inside the run it
- * separates: a settled thought renders no row, so it must not end the run. Shown
+ * tool — reads and searches, writes, edits and patches, shell commands, delegations —
+ * joins one tools run, so mixed sequences collapse into a single summary. Low wraps every
+ * run of tools and thoughts in one activity summary. Hidden reasoning nests inside the run
+ * it separates: a settled thought renders no row, so it must not end the run. Shown
  * reasoning keeps a sibling row and does end it. Questions and tools without a summary
  * stand alone.
  */
