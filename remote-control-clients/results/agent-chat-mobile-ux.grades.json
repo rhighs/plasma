@@ -1,0 +1,78 @@
+{
+  "item": "agent-chat-mobile-ux",
+  "fields": {
+    "platforms": {
+      "confidence": "high",
+      "basis": "Surfaces come from current first-party records (App Store listings dated 13 Oct and 6 Oct 2026, Play listings updated 15 and 11 Oct 2026, OpenAI release note for the Linux desktop preview) and the stack half is quoted from Anthropic's own iOS and Android job listings for the Claude mobile team.",
+      "conflicts": []
+    },
+    "screen_inventory": {
+      "confidence": "high",
+      "basis": "Every named screen traces to a first-party page read on 15 Oct 2026 (Cowork get-started and surfaces docs, artifacts doc, ChatGPT iOS FAQ, the 26 Mar 2026 mobile sidebar release note, and OpenAI's Codex Remote blog); the one soft spot is 'app > Home > session', where 'Home' is documented explicitly only for the web.",
+      "conflicts": []
+    },
+    "live_activity": {
+      "confidence": "high",
+      "basis": "Each dated behaviour is quoted from a first-party entry (ChatGPT release notes for progressive rendering, paginated web loading, Android auto-scroll, deep research mid-run adjustment and the 'update' interrupt; the agent post for narration, pause and partial results; the Remote blog for Queue/Steer, queued prompts and the context indicator; Cowork docs plus context compaction for Claude's progress, steering and long tasks).",
+      "conflicts": []
+    },
+    "approvals_and_control": {
+      "confidence": "medium",
+      "basis": "The permission matrices, deletion prompt, notification-on-approval, Watch Mode, Work browser confirmation, plugin permission default and Remote approval scopes are all quoted from current first-party docs, but the value presents Claude's three approval modes as the current set while the same help page notes the new unified experience offers only Auto and Manual (default).",
+      "conflicts": [
+        "One Claude help page documents the Cowork modes as Manual/Auto/Skip in its table, then notes that in the new unified experience the message-box permission setting offers only Auto and Manual (default); the value states three modes without that qualification."
+      ]
+    },
+    "diff_review": {
+      "confidence": "high",
+      "basis": "The substance is verbatim from first-party sources - the artifacts doc for Claude's edit-in-place and branch-by-editing model, OpenAI's Remote blog for changed-file summary, per-file diffs, wrapped lines, syntax highlighting, inline comments and /review, and the 29 Sept 2026 release note that Codex pull-request review is available on desktop and web experiences.",
+      "conflicts": []
+    },
+    "notifications_and_routing": {
+      "confidence": "medium",
+      "basis": "Triggers, toggles and the one-tap notification-to-chat route are documented first-party (Cowork and Dispatch docs, Claude in Chrome, Scheduled tasks article, agent post, 31 Aug 2026 Live Activities note), but the field's real questions are explicitly unanswered and its single concrete payload example rests on a source not listed in _sources.",
+      "conflicts": []
+    },
+    "reconnect_and_suspension": {
+      "confidence": "high",
+      "basis": "Claude's continuation and failure modes are stated in current Cowork and surfaces docs ('keeps working when you close your laptop', 'the session may have ended' for local tasks, and what a cloud session cannot reach when the desktop app is closed), and ChatGPT's behaviours are dated first-party entries (21 Aug 2026 connection status, 7 Aug 2026 no-replay resume, 29 Sept 2026 Codex Cloud), with the mid-stream gap stated as a gap.",
+      "conflicts": []
+    },
+    "multi_device_handoff": {
+      "confidence": "high",
+      "basis": "Quoted first-party statements - Claude's 'go where you go, on any device' with shared memory, OpenAI's history-sync listing and the 20 Aug 2026 pinned-chat sync note with its Android exclusion, and the Remote blog's 'your phone is the control plane' framing.",
+      "conflicts": []
+    },
+    "notable_details": {
+      "confidence": "high",
+      "basis": "Every detail is checkable: the Remote blog supplies the Queue/Steer and command-palette quotes plus Face ID, prompt editing and diff-line wrapping; release notes supply the iOS photo press-and-hold (21 Aug 2026), Android long-press model pick (June 2026) and keyboard focus (14 Aug 2026); the iOS FAQ supplies the haptics rule; the plugin UI guidelines supply the shimmer and snippet behaviours; Cowork docs supply the Claude-side copy.",
+      "conflicts": []
+    },
+    "design_system": {
+      "confidence": "medium",
+      "basis": "The OpenAI half is a real, fetched first-party design guidance page (display modes, @openai/apps-sdk-ui, Figma library, system fonts, WCAG AA), but the field's headline - that neither vendor publishes a design system for its own consumer apps - is an absence claim that one reading pass cannot corroborate.",
+      "conflicts": []
+    },
+    "shared_code_approach": {
+      "confidence": "medium",
+      "basis": "The only concrete evidence is a weak signal (job requirements imply two native codebases, which is a hiring requirement rather than an architecture statement) plus the honest finding that no engineering writing exists; the 'not UI code' clause is inference, and one listed OS integration is misattributed.",
+      "conflicts": []
+    },
+    "accessibility_and_input": {
+      "confidence": "high",
+      "basis": "Specific and directly verifiable in current first-party docs: Claude's artifact keyboard and screen-reader section (F6/Shift+F6, slide arrow keys, the VoiceOver gap in Chrome 150-152 and Desktop), Claude's iOS entry-point article titles, OpenAI's Remote iPad shortcut list and the 14 Aug 2026 Android keyboard-focus note.",
+      "conflicts": []
+    },
+    "sources": {
+      "confidence": "high",
+      "basis": "All 19 listed sources are real, first-party and were fetched on 15 Oct 2026 (help centers, release notes, a developer blog, launch posts, App Store and Play listings, Anthropic job listings); the only caveat is one value claim that leans on a page not in the list.",
+      "conflicts": []
+    }
+  },
+  "unsupported_claims": [
+    "diff_review: the sentence attributes edit/discard/turn-into-PR to 'Codex app, macOS 2 Feb 2026, Windows 4 Mar 2026', but the 2 Feb 2026 macOS entry describes running tasks and reviewing clean diffs; the editable/discardable/PR wording belongs only to the 4 Mar 2026 Windows entry.",
+    "notifications_and_routing: the login-verification push example ('Yes, it's me' / 'No, deny access') has no matching entry in _sources and was seen only as a search-result excerpt of an OpenAI help article, not fetched.",
+    "shared_code_approach: 'iOS widgets and App Intents' are attributed to what OpenAI documents as native integrations; no cited OpenAI source documents App Intents for ChatGPT (the App Intents article located is Anthropic's Claude for iOS one, and only the iOS widget is supported by the ChatGPT release notes)."
+  ],
+  "notes": "Evidence quality is high for a competitor UX review: both vendors document their apps' behaviour in current help centers, dated release notes and one unusually detailed OpenAI developer blog, so nine of thirteen fields are directly quotable and current as of 15 Oct 2026. The weaker fields sit where the products are silent or moving - notification payload and suppression, code sharing, and consumer design systems - and the value mostly says so rather than guessing, with only three small claims outrunning its cited sources."
+}

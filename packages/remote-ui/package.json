@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "private": true,
+  "name": "@supercode/remote-ui",
+  "version": "2.0.18",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./components": "./src/components/index.ts",
+    "./data": "./src/data/index.ts",
+    "./paths": "./src/paths.ts",
+    "./remote": "./src/remote/index.ts",
+    "./screens": "./src/screens/index.ts",
+    "./theme": "./src/theme/index.ts"
+  },
+  "scripts": {
+    "test": "bun test --only-failures",
+    "typecheck": "tsgo --noEmit"
+  },
+  "dependencies": {
+    "@supercode/remote-client": "workspace:*",
+    "@supercode/schema": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:",
+    "react-native": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@typescript/native-preview": "catalog:"
+  }
+}

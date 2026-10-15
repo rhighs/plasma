@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Supercode Remote",
+    "slug": "supercode-remote",
+    "version": "2.0.18",
+    "orientation": "portrait",
+    "scheme": "supercode",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.supercode.remote"
+    },
+    "android": {
+      "package": "dev.supercode.remote",
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0f1213"
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}

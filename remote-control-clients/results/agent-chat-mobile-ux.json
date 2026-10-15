@@ -1,0 +1,147 @@
+{
+  "_meta": {
+    "item": "agent-chat-mobile-ux",
+    "researched": "2026-10-15",
+    "product_state_at_research": "Claude app iOS version 1.261013.20 (App Store, 13 Oct 2026) and Claude for Android updated 15 Oct 2026, with chat and Claude Cowork unified and Cowork running in the cloud on Pro/Max since 6 Oct 2026; ChatGPT app iOS version 1.2026.272 (6 Oct 2026) and ChatGPT for Android updated 11 Oct 2026, with GPT-6 and Intelligent UI rolling out from 7 Oct 2026 and Codex Remote work on mobile documented in an OpenAI developer blog.",
+    "note": "Everything recorded here is stated by a first-party source (Anthropic help center, Claude release notes, OpenAI help center, OpenAI release notes, OpenAI developer blog, OpenAI launch posts, App Store and Google Play listings, Anthropic job listings). Where a UX detail is undocumented, the value says so instead of inferring it. Screenshots in help articles were not treated as evidence beyond their captions."
+  },
+  "product_ux": {
+    "platforms": "Claude ships as web (claude.ai), one app for iOS (iPhone and iPad; iOS 18+) and Android, and Claude Desktop for macOS, Windows and Linux (Linux in beta). ChatGPT ships on the same four surfaces (iPhone, iPad and an iMessage extension on iOS; desktop on macOS, Windows and Linux, the last in public preview). Neither vendor publishes how its mobile UI is built, and Anthropic recruits the Claude mobile team as separate iOS (Swift, UIKit, SwiftUI) and Android (Kotlin, Jetpack Compose) roles, so the phone apps are not obviously one shared codebase with the web client.",
+    "screen_inventory": "Claude: chat and agent tasks share one home and one message box (a Chat/Cowork selector in the older layout, no selector in the unified one), with attachments, memory and the permission mode in or near the composer; a sidebar lists chats, tasks and Scheduled; artifacts open in their own window beside the conversation and collect in an Artifacts tab; Projects group related work. On a phone the path is app > Home > session, with finished outputs reachable again from the Artifacts tab. ChatGPT: Chat, Work and Codex are separate experiences; the sidebar (a hamburger, top left, on iOS) holds Recents, Pinned and Projects, and since 26 Mar 2026 the mobile sidebar shows plan- and usage-based experiences (Images, Codex, Pulse, Apps) in a horizontal bar above those lists; a Scheduled page manages tasks; the Codex Remote flow in the phone app adds a host and workspace (plus branch or worktree) picker before the first prompt, a chat list you pin, rename and archive, and a changed-files and diff view opened from a completed turn.",
+    "live_activity": "ChatGPT streams text and, since 7 Oct 2026 (GPT-6), can begin answering while it continues to think or use tools, adding findings without another prompt; interactive content now appears progressively rather than waiting until it is fully built, and on the web long conversations load in smaller sections instead of fetching the whole conversation (both 21 Aug 2026). On Android an existing conversation opens automatically scrolled to the latest message (27 Feb 2026), after the Nov 2024 web change where a new conversation stopped auto-scrolling to the bottom while the message was generating. Long-running work gets its own affordances: deep research has a fullscreen report view where the plan can be edited before it runs and direction adjusted mid-run (10 Feb 2026); any long-running query can be interrupted by clicking 'update' in the sidebar and sending new information without losing progress (5 Nov 2025); and agent mode provides an on-screen narration of exactly what the agent is doing, with pause, progress summary and partial results on stop (17 Jul 2025). In the phone app's Codex Remote, a follow-up is either Queue (waits for the current turn) or Steer (injects guidance into the running turn), with a settable default; queued prompts stay visible while the model runs; /status shows session, workspace, context usage and rate limits; and an optional context indicator sits in the composer. Claude's task surfaces report per-step progress indicators, surface the plan and reasoning, may coordinate several sub-agents in parallel, and accept mid-task steering; long tasks run without conversation timeouts because earlier messages are summarized when a chat approaches its context limit (context compaction, 24 Nov 2025). Dispatch, the phone-to-desktop thread, deliberately does not stream every step: 'Claude messages you the outcome ... rather than showing you every step of the process'.",
+    "approvals_and_control": "Claude puts the approval policy in the composer: three modes (Manual, the default, where 'Claude pauses and asks for approval for actions. You review each request and choose Allow or Deny'; Auto, where Claude reviews each action for safety, blocks unsafe ones, asks when it cannot find a safe path, and falls back to asking every step if it hits repeated blocks; and Skip, which neither asks nor checks), combined with a per-connector setting of Always allow, Needs approval or Blocked, documented as a matrix. Permanently deleting files always requires an explicit Allow, and Auto is documented as consuming more of the usage limit than the other modes. Approvals reach a phone as a notification when Claude needs your go-ahead, and Claude in Chrome can be told to execute an approved plan 'without asking for permission until it's done'. ChatGPT's agent mode 'requests permission before taking actions of consequence' and can be interrupted, taken over, paused or stopped at any point; certain critical tasks such as sending emails require Watch Mode active supervision; ChatGPT Work's cloud browser 'will always ask for confirmation before consequential actions, such as completing a reservation or payment'; plugin permissions default to 'Allow low-risk actions' with sensitive actions asking; and scheduled or event-triggered tasks pause until an approval is reviewed. In the phone app's Codex Remote an approval can be scoped once, to the current chat, or more broadly, with OpenAI advising the narrowest scope that keeps work moving. Neither vendor documents the tap cost of an approval, and both push some control elsewhere: Claude artifact sharing settings are web/desktop only, and Codex pull-request review is offered on supported desktop and web experiences, not on the phone.",
+    "diff_review": "Neither consumer chat transcript has a diff screen of its own. Claude treats generated files as artifacts to edit in place (a doc, deck, design or dashboard opens beside the conversation, and highlighting text and choosing 'Edit with Claude' applies a change where marked); a chat is branched by editing an earlier message into a different version with its own artifacts, not by comparing revisions; and while a Claude Code artifact can be a pull-request walkthrough with annotated diffs, that belongs to the Claude Code surface rather than the consumer chat. The nearest phone-native diff review sits in the ChatGPT app's Codex Remote, described first-party by OpenAI: a completed turn can show a summary of changed files; from there you open the diff, inspect individual files, expand or collapse sections, wrap long lines, open a source file with syntax highlighting, attach inline comments to lines and send that review context back to the agent, run /review against local changes or a branch, and link a file back into the chat; OpenAI's framing is that a phone does not replace a large monitor for deep code reading but many reviews are blocked on one or two decisions. On the desktop, Codex reviewable diffs can be edited, discarded, or turned into a pull request (Codex app, macOS 2 Feb 2026, Windows 4 Mar 2026). Deliberately not on a phone: Codex pull-request review with the Code Review plugin is available on supported desktop and web experiences (29 Sept 2026), and a shared Codex chat snapshot excludes tool calls and shell input and output (20 Aug 2026).",
+    "notifications_and_routing": "Claude sends a push notification when a task finishes or when Claude needs input or your go-ahead (stated for the phone in the Cowork and Dispatch docs), and Claude in Chrome notifies you when Claude requires permission or completes a task. ChatGPT controls notifications under Settings > Notifications with Push and/or Email; mobile push for scheduled tasks requires the task to have been created in a supported mobile app with notification permission granted; agent mode notifies you when a task is done, and a completion notification opens the relevant Codex chat directly, making 'agent finished' to 'human reviews' one tap; on iOS, Live Activities can show live voice content on the Lock Screen and in the Dynamic Island (31 Aug 2026). The only documented actionable payload is the login-verification push, which offers 'Yes, it's me' and 'No, deny access'. What a notification may reveal beyond that, how a tap routes in general, and suppression when the user is already viewing the session are not documented by either vendor.",
+    "reconnect_and_suspension": "Claude's cloud model is the strong one: a cloud task 'keeps working when you close your laptop or step away', an active internet connection is required throughout the session, and the same session can be opened on any surface to check progress, answer a question or redirect work. A task started locally before 6 Oct 2026 may end if the desktop app was closed or the computer slept, and if the desktop app is shut a cloud session keeps running but can no longer reach local files, local connectors, the browser or computer use. On ChatGPT, iOS 'now tells you when it is waiting for an internet connection' (21 Aug 2026) and, since 7 Aug 2026, completed answers appear without slowly replaying as though they were still generating when you return to a conversation; Codex Cloud tasks continue while your computer is asleep (29 Sept 2026); and background Voice conversations are checked for liveness and ended if you do not respond. Neither vendor documents what happens to a partially streamed answer when the connection drops mid-generation.",
+    "multi_device_handoff": "Claude states it directly: sessions and files live with the account and 'go where you go, on any device', so you can start on one surface, steer or answer questions from another, and collect the finished output anywhere, with memory shared between chat and tasks. ChatGPT syncs history across devices and keeps pinned chats in sync between the desktop app and iOS (20 Aug 2026, Android explicitly not included in that release), and the phone app's Codex Remote is framed as a control plane: the code runs on the machine, the phone makes the decisions.",
+    "notable_details": "OpenAI's field guide is the densest source of copyable detail: Queue versus Steer as a per-chat default ('accidental mid-turn redirection is usually more expensive than waiting'); side chats opened with /side or by selecting transcript text and choosing 'Ask in side chat', so the selected passage becomes the starting context; a completion notification that opens the chat; a Face ID or device-passcode app lock; editing the latest sent prompt instead of adding a correction turn; wrapping long diff lines on a narrow screen; capturing a photo straight into a prompt; and the / command palette, which OpenAI calls the product's real conceptual model ('Plan, pursue, branch, review, inspect, and recover'). From the release notes: press and hold the + button to open recent photos (iOS, 21 Aug 2026), long-press send to pick a model for one message only (Android, June 2026), a connected keyboard keeps the Android composer focused (14 Aug 2026), and haptics switch off automatically in Low Power Mode or below 20% battery. OpenAI's plugin UI guidelines add two fluid details worth stealing: the composer 'shimmers' while a response streams, and when the answer completes a truncated snippet appears above the composer and opens into a chat sheet. On Claude's side: the loading copy 'Setting up Claude's workspace' is documented as expected rather than an error, a task that must run on your own computer is labelled with a banner saying so, and Auto approval is explicitly documented as using more of your usage limit."
+  },
+  "implementation": {
+    "design_system": "Neither vendor publishes a design system for its own consumer apps. OpenAI publishes the nearest thing for UI rendered inside ChatGPT: the @openai/apps-sdk-ui component library (Tailwind plus CSS-variable design tokens) with a companion Figma library, and written UI guidelines defining four display modes (inline cards, inline carousels, fullscreen, picture-in-picture), system colours that partners must not override, platform-native system fonts (SF Pro on iOS, a sans-serif on Android) that partners must inherit, system grid spacing and corner radii, and accessibility rules (WCAG AA contrast, alt text, text resizing). Anthropic publishes no equivalent; in Claude's docs 'design system' means the user's own colours, fonts and components that Claude Design can follow, not Anthropic's UI kit.",
+    "shared_code_approach": "Undocumented in both directions: no first-party engineering writing was found on how the ChatGPT app or the Claude app relates to its web client. The closest first-party evidence is hiring. Anthropic's 'Staff Software Engineer, iOS' on the Claude mobile product team requires 'Expertise in Swift, UIKit, SwiftUI, and iOS frameworks', and its Android role requires 'Kotlin, Jetpack Compose, Android SDK', which points to two native codebases rather than one shared UI; what Claude does share across surfaces is account state (sessions, files, memory, connectors), not UI code. OpenAI publishes no stack detail for the ChatGPT app; the deep OS integrations it does document (iMessage extension, Live Activities and Dynamic Island, CarPlay, iOS widgets and App Intents, Spotlight and Shortcuts) are all native platform surfaces.",
+    "accessibility_and_input": "Claude documents keyboard and screen-reader operation of its artifact editors (F6/Shift+F6 between editor areas, arrow keys between slides, with a known VoiceOver gap in Chrome 150-152 and in Claude Desktop) and OS-level entry points on iOS (Lock Screen, Control Center, Action button, App Intents, Shortcuts, widgets). OpenAI documents iPad keyboard shortcuts in the phone app's Remote (new chat, move between chats, open changed files, pin, rename, archive) and that a connected keyboard keeps the Android composer focused; one-handed-use decisions are not documented by either vendor.",
+    "sources": "Primary sources, all read on 15 Oct 2026: OpenAI's ChatGPT release notes (updated 9 Oct 2026) for platform-specific UI changes, streaming, scroll and connection copy; OpenAI's developer blog 'Mastering remote engineering work from your phone' for the ChatGPT mobile Remote loop (queue/steer, side chats, review, approvals, notifications, shortcuts); OpenAI's ChatGPT agent launch post (17 Jul 2025) for narration, takeover, Watch Mode and confirmation of consequential actions; OpenAI's Scheduled tasks help article for notification settings and approval pauses; OpenAI's plugin UI guidelines for display modes, tokens and fonts; Anthropic's Claude Help Center (Cowork on web/desktop/mobile, Get started with Cowork, Dispatch, artifacts, Claude in Chrome) for surface tables, progress presentation, permission modes, cloud continuation and notifications; Anthropic's Claude release notes plus App Store and Google Play listings for dates, versions and platform support; and Anthropic's iOS and Android job listings for the Claude mobile stack. Full URLs with what each supports are in _sources."
+  },
+  "_sources": [
+    {
+      "url": "https://help.openai.com/en/articles/6825453-chatgpt-release-notes",
+      "title": "ChatGPT release notes (OpenAI Help Center, updated 9 Oct 2026)",
+      "what_it_supports": "Platform-specific UI changes for iOS, Android and web: progressive rendering of interactive content and paginated loading of long web conversations (21 Aug 2026), iOS connection-status messages and press-and-hold recent photos (21 Aug 2026), iOS 'completed answers appear without slowly replaying' (7 Aug 2026), Android automatic scroll to latest message (27 Feb 2026) and simplified mobile sidebar (26 Mar 2026), long-press send model choice (June 2026), physical keyboard focus on Android (14 Aug 2026), Live Activities on Lock Screen and Dynamic Island (31 Aug 2026), CarPlay (2 Apr 2026), GPT-6 starting to answer while still thinking (7 Oct 2026), interrupt of long-running queries (5 Nov 2025), deep research fullscreen report and mid-run adjustment (10 Feb 2026), agent mode tasks continuing while a computer is asleep (29 Sept 2026), Codex reviewable diffs (Feb/Mar 2026).",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://developers.openai.com/blog/mastering-codex-remote-for-engineering.md",
+      "title": "Mastering remote engineering work from your phone (OpenAI developer blog)",
+      "what_it_supports": "The ChatGPT mobile Remote loop: phone as control plane, host/workspace/branch/worktree picker, Queue versus Steer with a default setting, /side and 'Ask in side chat', /goal and Plan mode, changed-file summary and inline diff review with wrapped lines and syntax highlighting, approval scopes (once, chat, broader), /status, /compact, /fork, context indicator, notifications opening the chat directly, Face ID lock, iPad keyboard shortcuts, archived chats.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://openai.com/index/introducing-chatgpt-agent/",
+      "title": "Introducing ChatGPT agent: bridging research and action (OpenAI, 17 Jul 2025)",
+      "what_it_supports": "Agent mode behaviour in the transcript: on-screen narration, interrupt and steer without losing progress, pause and progress summary, stop with partial results, permission requests before consequential actions, Watch Mode for critical tasks such as sending emails, secure browser takeover, and a phone notification when the task is done.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt",
+      "title": "Scheduled tasks in ChatGPT (OpenAI Help Center)",
+      "what_it_supports": "Notification model for tasks: Settings > Notifications with Push and/or Email, mobile push requiring the task to be created in a supported mobile app with permission granted, the Scheduled page and task panel, monitoring tasks, and tasks pausing until an approval is reviewed.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://developers.openai.com/plugins/concepts/ui-guidelines.md",
+      "title": "UI guidelines (OpenAI Plugins documentation)",
+      "what_it_supports": "ChatGPT's published UI conventions for content rendered in the transcript: inline cards and carousels, fullscreen and picture-in-picture display modes, the @openai/apps-sdk-ui component library and Figma library, system colours, platform-native system fonts, spacing, icons, WCAG AA contrast, and the composer 'shimmers' / truncated snippet interaction while streaming.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://help.openai.com/en/articles/7885016-chatgpt-ios-app-faq",
+      "title": "ChatGPT iOS App FAQ (OpenAI Help Center)",
+      "what_it_supports": "Mobile navigation detail (sidebar opened by the hamburger menu at top left, chats under Recents), haptic feedback setting and its automatic off behaviour in Low Power Mode or below 20% battery, and device-level data behaviour.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://support.claude.com/en/articles/13345190-get-started-with-claude-cowork",
+      "title": "Get started with Claude Cowork (Claude Help Center)",
+      "what_it_supports": "What a running task shows and does: progress indicators, surfaced reasoning, mid-task steering, parallel sub-agents, long-running tasks without conversation timeouts, the manual/auto/skip permission modes, explicit permission before permanent deletion, cloud sessions continuing when the computer is closed, the local-session failure mode, and the 'Setting up Claude's workspace' message.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://support.claude.com/en/articles/15520349-use-claude-cowork-on-web-desktop-and-mobile",
+      "title": "Use Claude Cowork on web, desktop, and mobile (Claude Help Center)",
+      "what_it_supports": "Surface-by-surface feature table (including that artifacts are desktop and web only), cloud sessions keeping work running and following the account, moving between surfaces mid-task, notifications when a task finishes or needs input, and what requires the desktop app (local files, local connectors, browser use, computer use).",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://support.claude.com/en/articles/13947068-assign-tasks-from-anywhere-in-claude-cowork",
+      "title": "Assign tasks from anywhere in Claude Cowork (Dispatch, Claude Help Center)",
+      "what_it_supports": "The phone-to-desktop persistent thread: messaging from the phone, outcomes delivered rather than every step shown, push notifications when a task is done or Claude needs your go-ahead, requirement that the desktop is awake and the app open, and the safety framing of phone instructions triggering desktop actions.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://support.claude.com/en/articles/17153992",
+      "title": "What are artifacts and how do I use them? (Claude Help Center)",
+      "what_it_supports": "How generated files are reviewed and edited instead of diffed: artifacts open beside the conversation, 'Edit with Claude' on highlighted text, edit an earlier message to branch a version, exports (Docs, Slides, Design, Dashboards), the mobile Artifacts tab, and that sharing settings require web or desktop.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome",
+      "title": "Get started with Claude in Chrome (Claude Help Center)",
+      "what_it_supports": "Background workflows continuing while tabs are switched, notifications when Claude requires permission or completes a task, the side panel starting in automatically-approve mode, and sessions moving with the account across surfaces.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://support.claude.com/en/articles/12138966-release-notes",
+      "title": "Release notes (Claude Help Center, Anthropic)",
+      "what_it_supports": "Dated product changes used here: context compaction for infinite-length conversations (24 Nov 2025), approving a Claude in Chrome plan and letting it run without further prompts (Nov 2025), custom visuals inline in chat (12 Mar 2026), interactive connectors rendered in the mobile conversation (25 Mar 2026), persistent Cowork thread from phone or desktop (17 Mar 2026), Cowork on web and mobile with cloud sessions following the account (7 Jul 2026), unified chat and Cowork (16 Sept 2026).",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://support.claude.com/en/collections/9387080-claude-mobile-apps",
+      "title": "Claude Mobile apps (Claude Help Center collection)",
+      "what_it_supports": "That Anthropic maintains separate iOS and Android documentation collections plus the OS-integration articles (App Intents, widgets, Lock Screen and Control Center) used for the platform and accessibility fields.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://apps.apple.com/us/app/claude/id6473753684",
+      "title": "Claude by Anthropic (App Store listing)",
+      "what_it_supports": "Platforms (iPhone, iPad), iOS 18+ requirement, version and date (1.261013.20, 13 Oct 2026), 34 languages, and the vendor's own current feature description.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://apps.apple.com/us/app/chatgpt/id6448311069",
+      "title": "ChatGPT (App Store listing)",
+      "what_it_supports": "Platforms (iPhone, iPad and an iMessage extension), iOS 18+ requirement, version and date (1.2026.272, 6 Oct 2026), and the vendor's statement that history syncs across devices.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://play.google.com/store/apps/details?id=com.anthropic.claude",
+      "title": "Claude by Anthropic (Google Play listing)",
+      "what_it_supports": "Android shipping and scale (50M+ downloads, updated 15 Oct 2026) and the vendor's current Android feature description.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://play.google.com/store/apps/details?id=com.openai.chatgpt",
+      "title": "ChatGPT (Google Play listing)",
+      "what_it_supports": "Android shipping and scale (1B+ downloads, updated 11 Oct 2026), the vendor's description including screen share with accessibility services, and history sync across devices.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://job-boards.greenhouse.io/anthropic/jobs/4572744008",
+      "title": "Staff Software Engineer, iOS (Anthropic)",
+      "what_it_supports": "First-party evidence on the Claude mobile stack: the role sits on the Claude mobile product team and requires 'Expertise in Swift, UIKit, SwiftUI, and iOS frameworks'.",
+      "accessed": "2026-10-15"
+    },
+    {
+      "url": "https://job-boards.greenhouse.io/anthropic/jobs/4899511008",
+      "title": "Staff Software Engineer, Android (Anthropic)",
+      "what_it_supports": "First-party evidence on the Claude mobile stack: the role sits on the Claude mobile team and requires 'Expertise in Kotlin, Jetpack Compose, Android SDK and the broader Android ecosystem'.",
+      "accessed": "2026-10-15"
+    }
+  ],
+  "_gaps": [
+    "Push payload contents, tap routing and suppression when the user is already viewing the session are not documented by either vendor; the only documented actionable payload is ChatGPT's login-verification push ('Yes, it's me' / 'No, deny access').",
+    "No first-party statement on how either mobile app shares code with its web client; Anthropic's iOS and Android job listings imply two native codebases, but that is a hiring requirement, not an architecture statement, and OpenAI publishes nothing about the ChatGPT app stack.",
+    "Streaming render internals are undocumented: scroll anchoring rules, incremental layout of long code blocks and wide tables, and what happens to a partially streamed answer if the connection drops mid-generation; the closest first-party evidence is ChatGPT's release notes on progressive rendering, paginated loading, resuming completed answers, and connection-status messages, and Claude's cloud-session model.",
+    "Claude's app-level release notes are not published per version and the App Store and Google Play 'What's new' text is generic, so recent mobile-only Claude UI changes cannot be dated or enumerated."
+  ]
+}
