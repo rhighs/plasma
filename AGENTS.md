@@ -3,6 +3,7 @@ This repository is a lean, TUI-first fork of OpenCode v2 (see `docs/upstream.md`
 - After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client`. Do not edit generated client files directly.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server. The TUI talks to the server only through Client.
 - Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, `packages/tui` and related generated client surfaces when required.
+- User-facing plugins live in `plugins/*` as workspace packages (for example `plugins/browser`).
 - The default branch is `main`. The `upstream` remote tracks anomalyco/opencode `v2`; see `docs/upstream.md` before pulling upstream changes.
 - Never add runtime calls to Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update endpoints). Provider integrations run only when the user configures them.
 - Upstream still uses `opencode` names. Run upstream changes through `script/rename.ts` before merging (see `docs/upstream.md`); when a name belongs to an outside service (models.dev IDs, gateway headers, OAuth identifiers, the `@opencode-ai/pty` binary), keep it and add it to the script's `keep` list.
@@ -165,7 +166,7 @@ const table = sqliteTable("session", {
 
 ## Checks
 
-- Run `bun run check` from the repository root as the canonical full lint and type-check verification.
+- Run `bun run check` from the repository root as the canonical full lint and type-check verification. It now also runs Biome over `plugins/**` (`bun run check:plugins`; `bun run fix:plugins` writes fixes).
 - During focused iteration, run `bun typecheck` from the affected package directory (for example, `packages/core`). Never run `tsc` directly.
 
 ## V2 Session Core
