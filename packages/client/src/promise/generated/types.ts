@@ -333,16 +333,28 @@ export type FileSystemWrite = { path: string }
 
 export type CommandInfo = { name: string; description?: string }
 
-export type SkillInfo = {
-  id: string
-  name: string
-  description?: string
-  autoinvoke?: boolean
-  path: string
-  content: string
-}
+export type SkillUsage = { loads: number; lastUsedAt?: number; lastSessionID?: string; lastCaller?: "tool" | "user" }
 
 export type RpcOutput = { output?: any }
+
+export type WatchInfo = {
+  id: string
+  sessionID: string
+  command: string
+  cwd: string
+  pattern?: string
+  state: "running" | "paused" | "stopped"
+  reason?: string
+  idleTimeoutMs: number
+  maxRuntimeMs: number
+  restarts: number
+  injections: number
+  matched: number
+  suppressed: number
+  lastLine?: string
+  spool?: string
+  started: number
+}
 
 export type PermissionReply = "once" | "always" | "reject"
 
@@ -1766,6 +1778,34 @@ export type PermissionAsked = {
   }
 }
 
+export type SkillListEntry = {
+  id: string
+  name: string
+  description?: string
+  autoinvoke?: boolean
+  path: string
+  content: string
+  usage: SkillUsage
+}
+
+export type SessionWatchStarted = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.watch.started"
+  location?: LocationRef
+  data: { sessionID: string; watch: WatchInfo }
+}
+
+export type SessionWatchUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.watch.updated"
+  location?: LocationRef
+  data: { sessionID: string; watch: WatchInfo }
+}
+
 export type PermissionReplied = {
   id: string
   created: number
@@ -2825,6 +2865,8 @@ export type V2Event =
   | SessionSkillActivated
   | SessionShellStarted
   | SessionShellEnded
+  | SessionWatchStarted
+  | SessionWatchUpdated
   | SessionStepStarted
   | SessionStepStreamed
   | SessionStepEnded
@@ -6483,7 +6525,7 @@ export type SkillListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
 }
 
-export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillInfo> }
+export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillListEntry> }
 
 export type RpcCallInput = {
   readonly rpcID: { readonly rpcID: string; readonly method: string }["rpcID"]

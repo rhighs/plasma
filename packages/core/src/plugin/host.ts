@@ -27,6 +27,7 @@ import { Reference } from "../reference.js"
 import { Rpc } from "../rpc.js"
 import { AbsolutePath, type DeepMutable } from "../schema.js"
 import { Skill } from "../skill.js"
+import { SkillUsage } from "../skill/usage.js"
 import { Tool } from "../tool.js"
 import { TaskRunner } from "../task/runner.js"
 import { Workspace } from "../workspace.js"
@@ -65,6 +66,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
   const reference = yield* Reference.Service
   const rpc = yield* Rpc.Service
   const skill = yield* Skill.Service
+  const skillUsage = yield* SkillUsage.Service
   const tools = yield* Tool.Service
   const vcs = yield* Vcs.Service
   const websearch = yield* WebSearch.Service
@@ -522,7 +524,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
         }),
     },
     skill: {
-      list: () => response(skill.list()),
+      list: () => response(skill.list().pipe(Effect.flatMap((skills) => skillUsage.list(skills)))),
       reload: skill.reload,
       transform: (callback) =>
         skill.transform((editor) => {
@@ -672,6 +674,7 @@ export const requirements = LayerNode.group([
   Reference.node,
   Rpc.node,
   Skill.node,
+  SkillUsage.node,
   Tool.node,
   Vcs.node,
   WebSearch.node,

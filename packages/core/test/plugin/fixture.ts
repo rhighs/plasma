@@ -35,6 +35,7 @@ import { Reference } from "@supercode/core/reference"
 import { Rpc } from "@supercode/core/rpc"
 import { Skill } from "@supercode/core/skill"
 import { SkillDiscovery } from "@supercode/core/skill/discovery"
+import { SkillUsage } from "@supercode/core/skill/usage"
 import { Watcher } from "@supercode/core/filesystem/watcher"
 import { Tool } from "@supercode/core/tool"
 import { Vcs } from "@supercode/core/vcs"
@@ -102,6 +103,7 @@ export const pluginTestLayer = (replacements: LayerNode.Replacements = []) =>
       Rpc.node,
       Skill.node,
       SkillDiscovery.node,
+      SkillUsage.node,
       Tool.node,
       Vcs.node,
       Watcher.node,

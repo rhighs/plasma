@@ -20,7 +20,7 @@ import type {
   SessionMessageInfo,
   SessionInboxInfo,
   ShellInfo,
-  SkillInfo,
+  SkillListEntry,
   TeamInfo,
   VcsInfo,
 } from "@supercode/client"
@@ -144,7 +144,7 @@ export interface Data {
     readonly model: LocationCollection<ModelInfo>
     readonly provider: LocationCollection<ProviderInfo>
     readonly reference: LocationCollection<ReferenceInfo>
-    readonly skill: LocationCollection<SkillInfo>
+    readonly skill: LocationCollection<SkillListEntry>
   }
 }
 

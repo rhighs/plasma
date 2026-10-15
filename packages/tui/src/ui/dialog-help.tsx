@@ -62,7 +62,7 @@ export function helpSections(shortcuts: ShortcutLookup, commands: readonly HelpC
       title: "skills",
       rows: [
         ["supercode skills install <src>", "add a skill from a path or repository"],
-        ["/skills", "list installed skills"],
+        ["/skills", "browse and manage installed skills"],
       ],
     },
     {

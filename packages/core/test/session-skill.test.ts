@@ -22,6 +22,7 @@ import { SessionProjector } from "@supercode/core/session/projector"
 import { SessionStore } from "@supercode/core/session/store"
 import { SessionInbox } from "@supercode/core/session/inbox"
 import { Skill } from "@supercode/core/skill"
+import { SkillUsage } from "@supercode/core/skill/usage"
 import { Event } from "@supercode/schema/event"
 import { testEffect } from "./lib/effect"
 import { globalProjectNode } from "./lib/project"
@@ -56,7 +57,7 @@ const locations = makeGlobalNode({
 })
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, SessionProjector.node, SessionStore.node, Session.node]),
+    LayerNode.group([Database.node, Bus.node, SessionProjector.node, SessionStore.node, Session.node, SkillUsage.node]),
     [
       LocationServiceMap.node.replace(locations),
       Project.node.replace(globalProjectNode),
@@ -107,6 +108,13 @@ describe("Session.skill", () => {
           ],
         }),
       ])
+      // The delivered message repeats the skill; one delivery is one load.
+      const usage = yield* SkillUsage.Service
+      expect((yield* usage.list([info]))[0].usage).toMatchObject({
+        loads: 1,
+        lastCaller: "user",
+        lastSessionID: session.id,
+      })
     }),
   )
 
@@ -186,6 +194,12 @@ describe("Session.skill", () => {
         expect.objectContaining({ id, type: "skill", skill: "effect", name: "Effect", text: info.content }),
       ])
       expect(yield* sessions.inbox(session.id)).toEqual([])
+      const usage = yield* SkillUsage.Service
+      expect((yield* usage.list([info]))[0].usage).toMatchObject({
+        loads: 1,
+        lastCaller: "user",
+        lastSessionID: session.id,
+      })
     }),
   )
 })

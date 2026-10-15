@@ -10,9 +10,10 @@ import { serverSetting, tuiSetting, type Tab } from "../../src/component/setting
 import { ClientProvider } from "../../src/context/client"
 import { DataProvider } from "../../src/context/data"
 import { Keymap } from "../../src/context/keymap"
+import { LocationProvider } from "../../src/context/location"
 import { RouteProvider, useRoute, type Route } from "../../src/context/route"
 import { ThemeProvider } from "../../src/context/theme"
-import { DialogProvider } from "../../src/ui/dialog"
+import { DialogProvider, DialogSheet } from "../../src/ui/dialog"
 import { ToastProvider } from "../../src/ui/toast"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { createAppFixture } from "../fixture/app"
@@ -85,6 +86,28 @@ async function setup(opts: Options = {}) {
   const api = createApi(
     createFetch(async (url, req) => {
       if (url.pathname === "/api/config") return json(opts.entries ?? [])
+      if (url.pathname === "/api/location")
+        return json({
+          directory: temporary.path,
+          project: { id: "proj_test", directory: temporary.path, canonical: temporary.path },
+        })
+      if (url.pathname === "/api/skill")
+        return json({
+          location: {
+            directory: temporary.path,
+            project: { id: "proj_test", directory: temporary.path, canonical: temporary.path },
+          },
+          data: [
+            {
+              id: "effect",
+              name: "Effect",
+              description: "Effect guidance",
+              path: `${temporary.path}/.supercode/skills/effect/SKILL.md`,
+              content: "# Effect",
+              usage: { loads: 3, lastUsedAt: Date.now() - 5 * 60 * 1000, lastCaller: "tool" },
+            },
+          ],
+        })
       if (url.pathname === "/api/experimental/config/global") {
         if (opts.globalError)
           return json(
@@ -117,14 +140,17 @@ async function setup(opts: Options = {}) {
   function Screen() {
     const route = useRoute()
     return (
-      <Switch>
-        <Match when={route.data.type === "settings"}>
-          <SettingsPage tabs={opts.tabs ?? tabs} />
-        </Match>
-        <Match when={route.data.type === "home"}>
-          <text>HOME ROUTE</text>
-        </Match>
-      </Switch>
+      <box flexGrow={1} flexDirection="column">
+        <Switch>
+          <Match when={route.data.type === "settings"}>
+            <SettingsPage tabs={opts.tabs ?? tabs} />
+          </Match>
+          <Match when={route.data.type === "home"}>
+            <text>HOME ROUTE</text>
+          </Match>
+        </Switch>
+        <DialogSheet />
+      </box>
     )
   }
 
@@ -136,15 +162,17 @@ async function setup(opts: Options = {}) {
           <RouteProvider initialRoute={initial}>
             <ClientProvider api={api}>
               <DataProvider directory={temporary.path}>
-                <ThemeProvider source={emptyThemeSource}>
-                  <Keymap.Provider>
-                    <ToastProvider>
-                      <DialogProvider>
-                        <Screen />
-                      </DialogProvider>
-                    </ToastProvider>
-                  </Keymap.Provider>
-                </ThemeProvider>
+                <LocationProvider>
+                  <ThemeProvider source={emptyThemeSource}>
+                    <Keymap.Provider>
+                      <ToastProvider>
+                        <DialogProvider>
+                          <Screen />
+                        </DialogProvider>
+                      </ToastProvider>
+                    </Keymap.Provider>
+                  </ThemeProvider>
+                </LocationProvider>
               </DataProvider>
             </ClientProvider>
           </RouteProvider>
@@ -345,6 +373,15 @@ test("a long choice opens a sub-list and Enter writes the chosen value", async (
   app.mockInput.pressEnter()
   await app.until(() => app.line("Accent").includes("yellow"))
   expect(app.cli.writes.at(-1)).toEqual({ accent: "yellow" })
+})
+
+test("the Skills row opens the skills manager with usage", async () => {
+  await using app = await setup({ focus: "skills" })
+  await app.until(() => app.line("Skills").includes("▸"))
+  app.mockInput.pressEnter()
+  await app.until((f) => f.includes("Effect") && f.includes("3 loads") && f.includes("project · "))
+  app.mockInput.pressEscape()
+  await app.until((f) => f.includes("type to search"))
 })
 
 test("/settings opens the page and a command palette setting deep-links to its row", async () => {

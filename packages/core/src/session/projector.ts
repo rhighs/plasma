@@ -15,6 +15,7 @@ import { SessionInbox } from "./inbox.js"
 import { SessionHistory } from "./history.js"
 import { Workspace } from "@supercode/schema/workspace"
 import { InstructionState } from "./instruction-state.js"
+import { SkillUsage } from "../skill/usage.js"
 import { SessionInboxTable, SessionMessageTable, SessionTable } from "./sql.js"
 import { InstructionEntry } from "./instruction-entry.js"
 import { Slug } from "../util/slug.js"
@@ -481,6 +482,7 @@ const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const db = (yield* Database.Service).db
+    const usage = yield* SkillUsage.Service
     yield* bus.project(SessionEvent.Created, (event) =>
       Effect.gen(function* () {
         const stored = yield* db
@@ -695,6 +697,14 @@ const layer = Layer.effectDiscard(
                 time: { created: DateTime.makeUnsafe(event.created) },
               },
         )
+        // The skill instructions reach the transcript here, so a queued prompt that was
+        // never delivered never counts as a load.
+        if (input.type === "user" && input.payload.skills)
+          yield* Effect.forEach(
+            [...new Set(input.payload.skills.map((skill) => skill.id))],
+            (skill) => usage.record({ skill, sessionID: event.data.sessionID, caller: "user" }),
+            { discard: true },
+          )
       }),
     )
     yield* bus.project(SessionEvent.InboxEnqueued, (event) =>
@@ -737,7 +747,12 @@ const layer = Layer.effectDiscard(
       }),
     )
     yield* bus.project(SessionEvent.Synthetic, (event) => run(db, event))
-    yield* bus.project(SessionEvent.Skill.Activated, (event) => run(db, event))
+    yield* bus.project(SessionEvent.Skill.Activated, (event) =>
+      Effect.gen(function* () {
+        yield* run(db, event)
+        yield* usage.record({ skill: event.data.id, sessionID: event.data.sessionID, caller: "user" })
+      }),
+    )
     yield* bus.project(SessionEvent.Shell.Started, (event) => run(db, event))
     yield* bus.project(SessionEvent.Shell.Ended, (event) => run(db, event))
     yield* bus.project(SessionEvent.Step.Started, (event) => run(db, event))
@@ -846,4 +861,8 @@ const layer = Layer.effectDiscard(
   }),
 )
 
-export const node = makeGlobalNode({ name: "session-projector", layer, deps: [Bus.node, Database.node] })
+export const node = makeGlobalNode({
+  name: "session-projector",
+  layer,
+  deps: [Bus.node, Database.node, SkillUsage.node],
+})

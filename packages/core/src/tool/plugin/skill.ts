@@ -5,6 +5,7 @@ import { ToolFailure } from "@supercode/ai"
 import { Effect, Schema } from "effect"
 import { FSUtil } from "@supercode/util/fs-util"
 import { Skill } from "../../skill.js"
+import { SkillUsage } from "../../skill/usage.js"
 import { Permission } from "../../permission.js"
 
 export const name = "skill"
@@ -35,6 +36,7 @@ export const Plugin = {
     const fs = yield* FSUtil.Service
     const skills = yield* Skill.Service
     const permission = yield* Permission.Service
+    const usage = yield* SkillUsage.Service
     yield* ctx.tool
       .transform((editor) =>
         editor.add({
@@ -56,7 +58,9 @@ export const Plugin = {
                   agent: context.agent,
                   source: { type: "tool", messageID: context.messageID, id: context.id },
                 })
-                return { name: skill.name, ...(yield* Skill.prepare(fs, skill)) }
+                const prepared = yield* Skill.prepare(fs, skill)
+                yield* usage.record({ skill: skill.id, sessionID: context.sessionID, caller: "tool" })
+                return { name: skill.name, ...prepared }
               }).pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
             }).pipe(
               Effect.map((output) => ({

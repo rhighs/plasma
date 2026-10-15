@@ -282,6 +282,15 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`skill_usage\` (
+          \`skill_id\` text PRIMARY KEY,
+          \`loads\` integer DEFAULT 0 NOT NULL,
+          \`last_used_at\` integer NOT NULL,
+          \`last_session_id\` text NOT NULL,
+          \`last_caller\` text NOT NULL
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`task\` (
           \`id\` text PRIMARY KEY,
           \`parent_id\` text NOT NULL,
