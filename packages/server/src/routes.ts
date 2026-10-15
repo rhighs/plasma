@@ -13,6 +13,7 @@ import { Config } from "@supercode/core/config"
 import { PermissionSaved } from "@supercode/core/permission/saved"
 import { PtyTicket } from "@supercode/core/pty/ticket"
 import { PersistentPty } from "@supercode/core/persistent-pty"
+import { Watch } from "@supercode/core/watch"
 import { Project } from "@supercode/core/project"
 import { Worktree } from "@supercode/core/worktree"
 import { Session } from "@supercode/core/session"
@@ -71,6 +72,7 @@ const applicationServiceNodes = [
   PermissionSaved.node,
   PtyTicket.node,
   PersistentPty.node,
+  Watch.node,
   Credential.node,
   WellKnown.node,
   PtyEnvironment.node,

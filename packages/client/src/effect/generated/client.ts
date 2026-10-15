@@ -190,6 +190,12 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  WatchListInput,
+  WatchListOutput,
+  WatchStartInput,
+  WatchStartOutput,
+  WatchStopInput,
+  WatchStopOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeOutput,
@@ -1237,6 +1243,45 @@ const EndpointSkillList = (raw: RawClient["server.skill"]) => (input?: SkillList
 
 const adaptGroupSkill = (raw: RawClient["server.skill"]) => ({ list: EndpointSkillList(raw) })
 
+const EndpointWatchList = (raw: RawClient["server.watch"]) => (input?: WatchListInput) =>
+  preserveEffect<WatchListOutput>()(
+    raw["watch.list"]({ query: { sessionID: input?.["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointWatchStart = (raw: RawClient["server.watch"]) => (input: WatchStartInput) =>
+  preserveEffect<WatchStartOutput>()(
+    raw["watch.start"]({
+      payload: {
+        sessionID: input["sessionID"],
+        command: input["command"],
+        cwd: input["cwd"],
+        pattern: input["pattern"],
+        idleTimeoutMs: input["idleTimeoutMs"],
+        maxRuntimeMs: input["maxRuntimeMs"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointWatchStop = (raw: RawClient["server.watch"]) => (input: WatchStopInput) =>
+  preserveEffect<WatchStopOutput>()(
+    raw["watch.stop"]({ params: { watchID: input["watchID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupWatch = (raw: RawClient["server.watch"]) => ({
+  list: EndpointWatchList(raw),
+  start: EndpointWatchStart(raw),
+  stop: EndpointWatchStop(raw),
+})
+
 const EndpointRpcCall = (raw: RawClient["server.rpc"]) => (input: RpcCallInput) =>
   preserveEffect<RpcCallOutput>()(
     raw["rpc.call"]({
@@ -1853,6 +1898,7 @@ const adaptClient = (raw: RawClient) => ({
   file: adaptGroupFile(raw["server.fs"]),
   command: adaptGroupCommand(raw["server.command"]),
   skill: adaptGroupSkill(raw["server.skill"]),
+  watch: adaptGroupWatch(raw["server.watch"]),
   rpc: adaptGroupRpc(raw["server.rpc"]),
   event: adaptGroupEvent(raw["server.event"]),
   pty: adaptGroupPty(raw["server.pty"]),

@@ -469,6 +469,58 @@ export default Plugin.define({
               },
             },
             {
+              id: "session.watch",
+              title: "Watch a command",
+              description:
+                "Supervise a long-running command and queue its matching output into this session; list and stop with /watch list and /watch stop",
+              group: "Session",
+              palette: true,
+              slash: { name: "watch", arguments: true, aliases: ["watchers"] },
+              async run(input) {
+                const id = sessionID()
+                if (!id) return toast("Open a session first", "warning")
+                const args = (input ?? "").trim()
+                if (!args || args === "list") {
+                  const watches = await context.client.watch.list({ sessionID: id }).catch(() => [])
+                  const live = watches.filter((watch) => watch.state !== "stopped")
+                  if (live.length === 0) return toast("No watchers in this session", "info")
+                  return toast(
+                    live
+                      .map((watch) => `${watch.id} · ${watch.state} · ${watch.matched} lines · ${watch.command}`)
+                      .join("\n"),
+                    "info",
+                  )
+                }
+                if (args === "stop" || args.startsWith("stop ")) {
+                  const target = args.slice(4).trim()
+                  const watches = await context.client.watch.list({ sessionID: id }).catch(() => [])
+                  const live = watches.filter((watch) => watch.state !== "stopped")
+                  const picked = target
+                    ? live.find((watch) => watch.id === target || watch.id.startsWith(target))
+                    : live.at(-1)
+                  if (!picked) return toast("No watcher to stop", "warning")
+                  const stopped = await context.client.watch
+                    .stop({ watchID: picked.id })
+                    .catch((error: unknown) => toast(message(error), "error"))
+                  if (stopped) toast(`Stopped watch ${stopped.id}`, "info")
+                  return
+                }
+                // "/watch --pattern <re> -- <command>" narrows the lines that reach the session.
+                const matched = args.match(/^--pattern(?:\s+|=)(\S+)\s+(?:--\s+)?(.+)$/s)
+                const command = (matched?.[2] ?? args).trim()
+                const started = await context.client.watch
+                  .start({
+                    sessionID: id,
+                    command,
+                    ...(matched?.[1] ? { pattern: matched[1] } : {}),
+                  })
+                  .catch((error: unknown) => toast(message(error), "error"))
+                if (!started) return
+                upsertWatch(started)
+                toast(`Watching ${started.command}`, "info")
+              },
+            },
+            {
               id: "ultracode.toggle",
               title: "Ultracode",
               description: "Toggle ultracode for this session: plan a dynamic workflow for every substantive task",

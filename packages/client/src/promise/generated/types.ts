@@ -335,8 +335,6 @@ export type CommandInfo = { name: string; description?: string }
 
 export type SkillUsage = { loads: number; lastUsedAt?: number; lastSessionID?: string; lastCaller?: "tool" | "user" }
 
-export type RpcOutput = { output?: any }
-
 export type WatchInfo = {
   id: string
   sessionID: string
@@ -355,6 +353,8 @@ export type WatchInfo = {
   spool?: string
   started: number
 }
+
+export type RpcOutput = { output?: any }
 
 export type PermissionReply = "once" | "always" | "reject"
 
@@ -6526,6 +6526,67 @@ export type SkillListInput = {
 }
 
 export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillListEntry> }
+
+export type WatchListInput = { readonly sessionID?: { readonly sessionID?: string | undefined }["sessionID"] }
+
+export type WatchListOutput = { data: Array<WatchInfo> }["data"]
+
+export type WatchStartInput = {
+  readonly sessionID: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+  }["sessionID"]
+  readonly command: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+  }["command"]
+  readonly cwd?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+  }["cwd"]
+  readonly pattern?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+  }["pattern"]
+  readonly idleTimeoutMs?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+  }["idleTimeoutMs"]
+  readonly maxRuntimeMs?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+  }["maxRuntimeMs"]
+}
+
+export type WatchStartOutput = { data: WatchInfo }["data"]
+
+export type WatchStopInput = { readonly watchID: { readonly watchID: string }["watchID"] }
+
+export type WatchStopOutput = { data: WatchInfo | null }["data"]
 
 export type RpcCallInput = {
   readonly rpcID: { readonly rpcID: string; readonly method: string }["rpcID"]

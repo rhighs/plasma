@@ -2140,10 +2140,15 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
   const [hover, setHover] = createSignal(false)
   const metadata = () => (props.message.type === "synthetic" ? props.message.metadata : undefined)
   const source = () => stringValue(metadata()?.source)
-  const completion = () => source() === "subagent" || source() === "shell"
+  const completion = () => source() === "subagent" || source() === "shell" || source() === "watch"
   const childID = () => (source() === "subagent" ? stringValue(metadata()?.childID) : undefined)
   const state = () => stringValue(metadata()?.state)
-  const actor = () => (source() === "shell" ? "Shell" : Locale.titlecase(stringValue(metadata()?.agent) ?? "Subagent"))
+  const actor = () =>
+    source() === "shell"
+      ? "Shell"
+      : source() === "watch"
+        ? "Watch"
+        : Locale.titlecase(stringValue(metadata()?.agent) ?? "Subagent")
   const result = () =>
     props.message.type === "synthetic" &&
     ((source() === "mailbox" && stringValue(metadata()?.kind) === "result") || source() === "channel")
@@ -2154,13 +2159,20 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
     if (props.message.type === "synthetic") return props.message.description ?? ""
     return ""
   }
-  const description = () => (source() === "shell" ? text().replace(/\s+/g, " ").trim() : text())
+  const description = () => {
+    if (source() === "shell") return text().replace(/\s+/g, " ").trim()
+    // A watcher batch says how many lines it queued and which command produced them.
+    if (source() === "watch") return stringValue(metadata()?.command) ?? text()
+    return text()
+  }
   const status = () => {
+    const lines = metadata()?.lines
+    if (source() === "watch") return typeof lines === "number" ? `${lines} ${lines === 1 ? "line" : "lines"}` : "batch"
     if (state() === "completed") return "finished"
     if (state() === "error") return "failed"
     return state() ?? "finished"
   }
-  const heading = () => `${state() === "completed" ? "↳" : "!"} ${actor()} ${status()}`
+  const heading = () => `${state() === "completed" || source() === "watch" ? "↳" : "!"} ${actor()} ${status()}`
   const suffix = () => Locale.truncateWidth(` · ${description()}`, Math.max(0, ctx.width - 3 - stringWidth(heading())))
   const color = () => {
     if (state() === "error") return theme.text.feedback.error.base

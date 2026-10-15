@@ -187,6 +187,12 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  WatchListInput,
+  WatchListOutput,
+  WatchStartInput,
+  WatchStartOutput,
+  WatchStopInput,
+  WatchStopOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeOutput,
@@ -1744,6 +1750,50 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+    },
+    watch: {
+      list: (input?: WatchListInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: WatchListOutput }>(
+          {
+            method: "GET",
+            path: `/api/watch`,
+            query: { sessionID: input?.["sessionID"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      start: (input: WatchStartInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: WatchStartOutput }>(
+          {
+            method: "POST",
+            path: `/api/watch`,
+            body: {
+              sessionID: input["sessionID"],
+              command: input["command"],
+              cwd: input["cwd"],
+              pattern: input["pattern"],
+              idleTimeoutMs: input["idleTimeoutMs"],
+              maxRuntimeMs: input["maxRuntimeMs"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      stop: (input: WatchStopInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: WatchStopOutput }>(
+          {
+            method: "POST",
+            path: `/api/watch/${encodeURIComponent(input.watchID)}/stop`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
     },
     rpc: {
       call: (input: RpcCallInput, requestOptions?: RequestOptions) =>

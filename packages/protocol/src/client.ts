@@ -52,6 +52,7 @@ export const groupNames = {
   "server.fs": "file",
   "server.command": "command",
   "server.skill": "skill",
+  "server.watch": "watch",
   "server.rpc": "rpc",
   "server.event": "event",
   "server.pty": "pty",

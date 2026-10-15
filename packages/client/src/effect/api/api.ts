@@ -1026,6 +1026,82 @@ export interface SkillApi<E = never> {
   readonly list: SkillListOperation<E>
 }
 
+export type WatchListInput = { readonly sessionID?: Session.ID | undefined }
+export type WatchListOutput = ReadonlyArray<{
+  readonly id: string & Brand.Brand<"Watch.ID">
+  readonly sessionID: Session.ID
+  readonly command: string
+  readonly cwd: string
+  readonly pattern?: string | undefined
+  readonly state: "running" | "paused" | "stopped"
+  readonly reason?: string | undefined
+  readonly idleTimeoutMs: number
+  readonly maxRuntimeMs: number
+  readonly restarts: number
+  readonly injections: number
+  readonly matched: number
+  readonly suppressed: number
+  readonly lastLine?: string | undefined
+  readonly spool?: string | undefined
+  readonly started: number
+}>
+export type WatchListOperation<E = never> = (input?: WatchListInput) => Effect.Effect<WatchListOutput, E>
+
+export type WatchStartInput = {
+  readonly sessionID: Session.ID
+  readonly command: string
+  readonly cwd?: string | undefined
+  readonly pattern?: string | undefined
+  readonly idleTimeoutMs?: number | undefined
+  readonly maxRuntimeMs?: number | undefined
+}
+export type WatchStartOutput = {
+  readonly id: string & Brand.Brand<"Watch.ID">
+  readonly sessionID: Session.ID
+  readonly command: string
+  readonly cwd: string
+  readonly pattern?: string | undefined
+  readonly state: "running" | "paused" | "stopped"
+  readonly reason?: string | undefined
+  readonly idleTimeoutMs: number
+  readonly maxRuntimeMs: number
+  readonly restarts: number
+  readonly injections: number
+  readonly matched: number
+  readonly suppressed: number
+  readonly lastLine?: string | undefined
+  readonly spool?: string | undefined
+  readonly started: number
+}
+export type WatchStartOperation<E = never> = (input: WatchStartInput) => Effect.Effect<WatchStartOutput, E>
+
+export type WatchStopInput = { readonly watchID: string & Brand.Brand<"Watch.ID"> }
+export type WatchStopOutput = {
+  readonly id: string & Brand.Brand<"Watch.ID">
+  readonly sessionID: Session.ID
+  readonly command: string
+  readonly cwd: string
+  readonly pattern?: string | undefined
+  readonly state: "running" | "paused" | "stopped"
+  readonly reason?: string | undefined
+  readonly idleTimeoutMs: number
+  readonly maxRuntimeMs: number
+  readonly restarts: number
+  readonly injections: number
+  readonly matched: number
+  readonly suppressed: number
+  readonly lastLine?: string | undefined
+  readonly spool?: string | undefined
+  readonly started: number
+} | null
+export type WatchStopOperation<E = never> = (input: WatchStopInput) => Effect.Effect<WatchStopOutput, E>
+
+export interface WatchApi<E = never> {
+  readonly list: WatchListOperation<E>
+  readonly start: WatchStartOperation<E>
+  readonly stop: WatchStopOperation<E>
+}
+
 export type RpcCallInput = {
   readonly rpcID: string
   readonly method: string
@@ -2248,6 +2324,7 @@ export interface AppApi<E = never> {
   readonly file: FileApi<E>
   readonly command: CommandApi<E>
   readonly skill: SkillApi<E>
+  readonly watch: WatchApi<E>
   readonly rpc: RpcApi<E>
   readonly event: EventApi<E>
   readonly pty: PtyApi<E>
