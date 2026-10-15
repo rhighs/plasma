@@ -4,6 +4,7 @@ import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Context, Deferred, Effect, Layer, Schema } from "effect"
 import { Machines } from "./machines.js"
 import { ContentPolicy } from "./security/content.js"
+import { Methods } from "./methods.js"
 import { MachineSocket } from "./socket.js"
 
 /**
@@ -19,26 +20,7 @@ import { MachineSocket } from "./socket.js"
  * Every entry is a real endpoint id, and adding one is a security decision
  * rather than a convenience.
  */
-export const allowedMethods: ReadonlySet<string> = new Set([
-  "session.list",
-  "session.get",
-  "session.create",
-  "session.prompt",
-  "session.active",
-  "session.messages",
-  "session.interrupt",
-  "session.diff",
-  "session.inbox.list",
-  "session.inbox.cancel",
-  "session.permission.list",
-  "session.permission.reply",
-  "project.list",
-  "location.get",
-  "worktree.list",
-  "task.list",
-  "workflow.list",
-])
-
+export const allowedMethods: ReadonlySet<string> = new Set(Object.keys(Methods.relayMethods))
 export const relayErrorCodes = [
   "method_not_allowed",
   "metadata_only",

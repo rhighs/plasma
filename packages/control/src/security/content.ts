@@ -1,5 +1,7 @@
 export * as ContentPolicy from "./content.js"
 
+import { Methods } from "../methods.js"
+
 /**
  * Which relayed methods carry content, for the per-machine `metadata_only`
  * switch.
@@ -14,15 +16,13 @@ export * as ContentPolicy from "./content.js"
  * Adding a method to the relay allowlist is a security decision; deciding
  * whether it carries content is the second half of that decision.
  */
-export const contentBearingMethods: ReadonlySet<string> = new Set([
-  "session.prompt",
-  "session.messages",
-  "session.diff",
-  "session.inbox.list",
-  "session.permission.list",
-])
+export const contentBearingMethods: ReadonlySet<string> = new Set(
+  Object.entries(Methods.relayMethods)
+    .filter(([, policy]) => policy === "content")
+    .map(([method]) => method),
+)
 
-export const isContentBearing = (method: string): boolean => contentBearingMethods.has(method)
+export const isContentBearing = (method: string): boolean => Methods.relayMethods[method] === "content"
 
 /** The refusal code a client sees when policy, not the machine, declined the request. */
 export const metadataOnlyCode = "metadata_only"

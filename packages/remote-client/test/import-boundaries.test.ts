@@ -22,6 +22,17 @@ describe("platform neutrality", () => {
       expect(build.inputs.some((input) => input.endsWith(module))).toBe(true)
     }
 
+    // An emptied module still registers as an input, so the check above passes
+    // for a file that contributes nothing. The emitted surface is inspected
+    // too: each namespace has to exist and export something.
+    const surface = (await import(
+      `data:text/javascript;base64,${Buffer.from(build.code).toString("base64")}`
+    )) as Record<string, Record<string, unknown>>
+    for (const name of ["AnchorStore", "Connection", "Http", "Lifecycle"]) {
+      expect(surface[name]).toBeDefined()
+      expect(Object.keys(surface[name] ?? {}).length).toBeGreaterThan(0)
+    }
+
     // The local runtime must not be reachable: the control plane is a different
     // service, and a client that could reach the agent runtime or a machine's
     // filesystem would be a remote shell rather than a remote control.

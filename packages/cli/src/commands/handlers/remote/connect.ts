@@ -1,6 +1,7 @@
 import { CommandLog } from "@supercode/remote/command-log"
 import { Enrollment } from "@supercode/remote/enrollment"
 import { Identity } from "@supercode/remote/identity"
+import { ConnectorLease } from "@supercode/remote/lease"
 import { Link } from "@supercode/remote/link"
 import { LocalServer } from "@supercode/remote/local-server"
 import { Outbox } from "@supercode/remote/outbox"
@@ -45,16 +46,24 @@ const handler = Effect.fn("cli.remote.connect")(function* (
   process.stdout.write(`Connected to ${enrollment.serverURL} as ${enrollment.name}${EOL}`)
   process.stdout.write(`Serving ${server.endpoint.url}; press ctrl+c to stop${EOL}`)
 
-  yield* Link.run({
-    serverURL: enrollment.serverURL,
-    key,
-    enrollment,
-    snapshot: () => LocalServer.read(local),
-    outbox,
-    handlers: { onRequest: executor.handle },
-    onConnected: (welcome) => Effect.logDebug(`Machine link up (heartbeat ${welcome.heartbeat_ms}ms)`),
-    onDisconnected: (close) => Effect.logDebug(`Machine link closed (${close.code})`),
-  }).pipe(
+  // Held for the whole run: a second connector for this machine would share its
+  // outbox and trade the socket back and forth, so it is refused instead.
+  yield* Effect.acquireRelease(ConnectorLease.acquire(Identity.directory), (held) =>
+    Effect.promise(() => held.release()),
+  ).pipe(
+    Effect.andThen(
+      Link.run({
+        serverURL: enrollment.serverURL,
+      key,
+      enrollment,
+      snapshot: () => LocalServer.read(local),
+      outbox,
+      handlers: { onRequest: executor.handle },
+      onConnected: (welcome) => Effect.logDebug(`Machine link up (heartbeat ${welcome.heartbeat_ms}ms)`),
+        onDisconnected: (close) => Effect.logDebug(`Machine link closed (${close.code})`),
+      }),
+    ),
+    Effect.scoped,
     Effect.ensuring(outbox.close),
     Effect.ensuring(log.close),
     Effect.ensuring(Effect.sync(() => process.stdout.write(`${EOL}Disconnected${EOL}`))),
