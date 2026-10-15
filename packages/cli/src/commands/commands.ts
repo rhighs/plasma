@@ -492,6 +492,10 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
           },
         }),
         Spec.make("status", { description: "Show this machine's pairing state" }),
+        Spec.make("connect", {
+          description: "Keep this machine reachable from the control plane",
+          params: ServerParams,
+        }),
         Spec.make("unpair", { description: "Forget this machine's pairing" }),
       ],
     }),

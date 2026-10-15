@@ -78,6 +78,7 @@ const Handlers = Runtime.handlers(Commands, {
   serve: () => import("./commands/handlers/serve"),
   remote: {
     pair: () => import("./commands/handlers/remote/pair"),
+    connect: () => import("./commands/handlers/remote/connect"),
     status: () => import("./commands/handlers/remote/status"),
     unpair: () => import("./commands/handlers/remote/unpair"),
   },
