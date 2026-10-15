@@ -1,0 +1,147 @@
+# Coolify deployment of the remote control plane (Docker Compose application,
+# git source, Compose build pack).
+#
+# Coolify parses this file, injects the container names, labels, volumes,
+# networks and proxy configuration it needs, and creates an editable environment
+# variable for every ${VAR} it finds. Do not add proxy labels here: this is the
+# default (non-Raw) Compose deployment mode, where Coolify generates routing
+# from the domains configured in the UI.
+#
+# Coolify configuration:
+#   Base Directory          /
+#   Docker Compose Location /deploy/coolify/docker-compose.yaml
+#
+#   control domain          https://<host>:3000   (the port is the *internal*
+#                           container port; Coolify forwards to it and serves
+#                           the public request on 443)
+#
+# Services are reachable from each other by service name and internal port on
+# the resource-specific network, which is why nothing here publishes a port.
+#
+# Values that are not Coolify magic variables live in the resource's Environment
+# Variables UI; deploy/coolify/.env.example documents them and is not consumed
+# by the deployment. Deployment steps, verification and the rollback procedure
+# are in docs/deployment.md.
+
+services:
+  postgres:
+    # Pinned to the same major version the test suite runs against; a dump
+    # restored into a different major version is not a supported restore.
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SERVICE_USER_POSTGRES}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_64_POSTGRES}
+      POSTGRES_DB: supercode_remote
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # The migrate service and the control plane both wait on this, so it must
+      # not report healthy while the entrypoint is still initializing the data
+      # directory.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d supercode_remote"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    cpus: 1
+    mem_limit: 1g
+
+  migrate:
+    # One-shot. Migrations are not run from Coolify's pre-deployment command
+    # (it runs in the old container, which cannot know what schema the incoming
+    # image expects) nor from the post-deployment command (a failure there does
+    # not fail the deployment). They run here, under the advisory lock the
+    # migration runner takes, and control does not start until this exits 0.
+    build:
+      context: ../..
+      dockerfile: deploy/coolify/Dockerfile.control
+    command: ["bun", "migrate.mjs"]
+    restart: "no"
+    # Coolify-specific: a one-shot service must not determine application health.
+    exclude_from_hc: true
+    environment:
+      # The same full environment the control plane gets, because the migration
+      # entry loads and validates the control-plane configuration: a missing
+      # variable fails the deployment here rather than in the running service.
+      DATABASE_URL: postgres://${SERVICE_USER_POSTGRES}:${SERVICE_PASSWORD_64_POSTGRES}@postgres:5432/supercode_remote
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?}
+      SESSION_SECRET: ${SERVICE_REALBASE64_64_CONTROL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  control:
+    build:
+      context: ../..
+      dockerfile: deploy/coolify/Dockerfile.control
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${SERVICE_USER_POSTGRES}:${SERVICE_PASSWORD_64_POSTGRES}@postgres:5432/supercode_remote
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?}
+      SESSION_SECRET: ${SERVICE_REALBASE64_64_CONTROL}
+      # The service defaults to 127.0.0.1:3000, which is right for a developer
+      # machine and wrong in a container the proxy has to reach. PORT is also
+      # what the domain entry in the Coolify UI must point at.
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      PAIRING_TTL_SECONDS: ${PAIRING_TTL_SECONDS:-600}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      # Coolify substitutes the deployed commit here so /healthz reports the
+      # running revision; without it the version reads "dev".
+      SUPERCODE_VERSION: ${SOURCE_COMMIT:-unknown}
+      # Declaring the magic FQDN variable is what makes Coolify attach the
+      # configured domain to this service. The runtime value is the hostname,
+      # which the service does not read: absolute URLs are built from
+      # PUBLIC_BASE_URL.
+      SERVICE_FQDN_CONTROL: ${SERVICE_FQDN_CONTROL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # /readyz answers 200 with a body describing state, so the check reads the
+      # state rather than the status code: only "ready" means the database is
+      # reachable and the recorded schema is exactly this image's.
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "const body = await fetch('http://127.0.0.1:3000/readyz').then((res) => res.json()).catch(() => undefined); process.exit(body?.status === 'ready' ? 0 : 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    cpus: 1
+    mem_limit: 1g
+
+  # Placeholder for the web app (U7-U9). It is not built yet, and a Compose
+  # service whose image does not exist would fail the whole deployment, so it
+  # stays commented out rather than behind a Compose profile.
+  #
+  # When the web build exists, add:
+  #
+  #   web:
+  #     build:
+  #       context: ../..
+  #       dockerfile: deploy/coolify/Dockerfile.web
+  #     restart: unless-stopped
+  #     environment:
+  #       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?}
+  #       SERVICE_FQDN_WEB: ${SERVICE_FQDN_WEB}
+  #     depends_on:
+  #       control:
+  #         condition: service_healthy
+  #
+  # and configure its domain in the Coolify UI. The web build receives only
+  # PUBLIC_BASE_URL: nothing secret is compiled into it.
+
+volumes:
+  postgres-data:
+    # Named, so Coolify owns it and recreating a container never takes the
+    # database with it. This is also the volume Coolify's scheduled database
+    # backup reads; see docs/deployment.md.
