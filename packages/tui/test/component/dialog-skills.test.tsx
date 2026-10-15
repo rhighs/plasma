@@ -195,7 +195,7 @@ test("opens from the command palette", async () => {
     },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
 
   setup.mockInput.pressKey("p", { ctrl: true })
   await setup.waitForFrame((frame) => frame.includes("commands"))

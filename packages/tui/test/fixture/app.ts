@@ -6,6 +6,19 @@ import type { TuiInput } from "../../src/app"
 import type { Config } from "../../src/config"
 import { createEventStream, createFetch, type FetchHandler } from "./tui-client"
 import { takeDraft } from "../../src/component/prompt/draft-stash"
+import { SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH } from "../../src/component/session-tree"
+
+/**
+ * The terminal width that leaves `content` columns beside the session sidebar. Below the
+ * sidebar's minimum width the sidebar steps aside and the content gets the whole terminal.
+ */
+export const terminalFor = (content: number) => (content >= SIDEBAR_MIN_WIDTH ? content + SIDEBAR_WIDTH : content)
+
+/**
+ * A frame row as the content area sees it: the session sidebar's columns come off the front.
+ * A row without the sidebar's right border in the last of those columns is returned untouched.
+ */
+export const contentRow = (line: string) => (line[SIDEBAR_WIDTH - 1] === "│" ? line.slice(SIDEBAR_WIDTH) : line)
 
 export async function createAppFixture(
   input: {

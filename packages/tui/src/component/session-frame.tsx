@@ -35,7 +35,8 @@ export function SessionFrame(props: { sessionID: string }) {
   const dimensions = useTerminalDimensions()
   const panels = usePanel()
   const dialog = useDialog()
-  const availableWidth = () => Math.max(0, dimensions().width)
+  // The columns the frame can use: the sidebar takes its own before the frame is laid out.
+  const availableWidth = () => Math.max(0, panels.width())
   const defaultPaneWidth = () => Math.max(1, Math.floor(panels.width() / 2))
   const [layout, updateLayout] = useStorage().store<{ paneWidth?: number; terminalWidth?: number }>("layout", {
     initial: {},

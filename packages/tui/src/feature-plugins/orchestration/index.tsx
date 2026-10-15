@@ -1,5 +1,6 @@
 import type { TaskInfo, WorkflowStep } from "@supercode/client"
 import { Plugin } from "@supercode/plugin/tui"
+import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 import {
   currentRun,
@@ -14,6 +15,7 @@ import {
 import { useConfig } from "../../config"
 import { agentTree } from "../../component/progress/agent-tree"
 import { clock } from "../../component/progress/format"
+import { SIDEBAR_MIN_WIDTH } from "../../component/session-tree"
 import { Progress, ROUTE, WorkflowPage } from "./view"
 import { UnreadHint } from "./channel"
 import { CONVERSATIONS_ROUTE, ConversationsPage } from "./conversations"
@@ -296,16 +298,43 @@ export default Plugin.define({
       append: "session.composer.top",
       render: (props) => {
         const config = useConfig()
+        const dims = useTerminalDimensions()
+        const inSidebar = () => config.data.session.agents === "tree" && dims().width >= SIDEBAR_MIN_WIDTH
         return (
-          <Progress
-            context={context}
-            sessionID={root(props.sessionID)}
-            current={props.sessionID}
-            style={config.data.session.agents}
-            focused={agentsFocused()}
-            onBlur={() => setAgentsFocused(false)}
-            onOpenRun={() => view(root(props.sessionID))}
-          />
+          <Show when={!inSidebar()}>
+            <Progress
+              context={context}
+              sessionID={root(props.sessionID)}
+              current={props.sessionID}
+              style={config.data.session.agents}
+              focused={agentsFocused()}
+              onBlur={() => setAgentsFocused(false)}
+              onOpenRun={() => view(root(props.sessionID))}
+            />
+          </Show>
+        )
+      },
+    })
+
+    // The sidebar hosts the tree style: one tree on screen, not the same rows twice.
+    context.ui.slot({
+      append: "session.tree",
+      render: (props) => {
+        const config = useConfig()
+        const dims = useTerminalDimensions()
+        const inSidebar = () => config.data.session.agents === "tree" && dims().width >= SIDEBAR_MIN_WIDTH
+        return (
+          <Show when={inSidebar()}>
+            <Progress
+              context={context}
+              sessionID={root(props.sessionID)}
+              current={props.sessionID}
+              style="tree"
+              focused={agentsFocused()}
+              onBlur={() => setAgentsFocused(false)}
+              onOpenRun={() => view(root(props.sessionID))}
+            />
+          </Show>
         )
       },
     })
@@ -315,16 +344,20 @@ export default Plugin.define({
       append: "session.child.top",
       render: (props) => {
         const config = useConfig()
+        const dims = useTerminalDimensions()
+        const inSidebar = () => config.data.session.agents === "tree" && dims().width >= SIDEBAR_MIN_WIDTH
         return (
-          <Progress
-            context={context}
-            sessionID={root(props.sessionID)}
-            current={props.sessionID}
-            style={config.data.session.agents}
-            focused={agentsFocused()}
-            onBlur={() => setAgentsFocused(false)}
-            onOpenRun={() => view(root(props.sessionID))}
-          />
+          <Show when={!inSidebar()}>
+            <Progress
+              context={context}
+              sessionID={root(props.sessionID)}
+              current={props.sessionID}
+              style={config.data.session.agents}
+              focused={agentsFocused()}
+              onBlur={() => setAgentsFocused(false)}
+              onOpenRun={() => view(root(props.sessionID))}
+            />
+          </Show>
         )
       },
     })

@@ -4,11 +4,12 @@ import { createTestRenderer } from "@opentui/core/testing"
 import { Effect, FileSystem } from "effect"
 import { Global } from "@supercode/util/global"
 import { createEventStream, createFetch, directory, json, worktree } from "./fixture/tui-client"
+import { terminalFor } from "./fixture/app"
 import { tmpdir } from "./fixture/fixture"
 
 test.each([40, 120])("shell completion notices do not navigate at width %s", async (width) => {
   await using state = await tmpdir()
-  const setup = await createTestRenderer({ width, height: 36, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: terminalFor(width), height: 36, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const session = {
     id: "ses_notices",
@@ -129,7 +130,7 @@ test.each([40, 120])("shell completion notices do not navigate at width %s", asy
 
 test.each([40, 120])("subagent completion notices navigate to the child session at width %s", async (width) => {
   await using state = await tmpdir()
-  const setup = await createTestRenderer({ width, height: 20, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: terminalFor(width), height: 20, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const parent = {
     id: "ses_parent",
@@ -196,7 +197,7 @@ test.each([40, 120])("subagent completion notices navigate to the child session 
 
 test("channel pushes render as the post text without its envelope", async () => {
   await using state = await tmpdir()
-  const setup = await createTestRenderer({ width: 80, height: 20, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: terminalFor(80), height: 20, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const session = {
     id: "ses_channel",
@@ -255,7 +256,7 @@ test("channel pushes render as the post text without its envelope", async () => 
 
 test("skill rows show the skill name, its source and its instructions", async () => {
   await using state = await tmpdir()
-  const setup = await createTestRenderer({ width: 120, height: 30, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: terminalFor(120), height: 30, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const session = {
     id: "ses_skills",
@@ -389,7 +390,7 @@ test("skill rows show the skill name, its source and its instructions", async ()
 
 test("a hook re-entry notice names the hook, its trigger and its effect", async () => {
   await using state = await tmpdir()
-  const setup = await createTestRenderer({ width: 100, height: 20, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: terminalFor(100), height: 20, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const session = {
     id: "ses_hook",

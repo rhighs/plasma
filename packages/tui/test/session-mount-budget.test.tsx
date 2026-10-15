@@ -5,11 +5,12 @@ import { Effect, FileSystem } from "effect"
 import { Global } from "@supercode/util/global"
 import type { SessionMessageInfo } from "@supercode/client"
 import { createEventStream, createFetch, directory, json } from "./fixture/tui-client"
+import { terminalFor } from "./fixture/app"
 import { tmpdir } from "./fixture/fixture"
 
 test("an expanded group spends the mounting budget that older rows used", async () => {
   await using state = await tmpdir()
-  const setup = await createTestRenderer({ width: 100, height: 30, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: terminalFor(100), height: 30, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const session = {
     id: "ses_budget",
@@ -103,7 +104,8 @@ test("an expanded group spends the mounting budget that older rows used", async 
       .captureCharFrame()
       .split("\n")
       .findIndex((line) => line.includes("Read 0.ts, 1.ts, 2.ts +97"))
-    await setup.mockMouse.click(6, header)
+    // The session sidebar owns the left columns, so the transcript row starts after it.
+    await setup.mockMouse.click(scroll.viewport.x + 6, header)
     await setup.waitForFrame((frame) => frame.includes("Read 99.ts"))
     await setup.waitForVisualIdle({ quietFrames: 3 })
     // Expanded: the group's 101 rendered entries exceed the 40-entry tail on their own.
@@ -115,7 +117,7 @@ test("an expanded group spends the mounting budget that older rows used", async 
     await setup.waitForFrame((frame) => frame.includes("Read 0.ts, 1.ts, 2.ts +97"))
     await setup.waitForVisualIdle({ quietFrames: 3 })
     await setup.mockMouse.click(
-      6,
+      scroll.viewport.x + 6,
       setup
         .captureCharFrame()
         .split("\n")

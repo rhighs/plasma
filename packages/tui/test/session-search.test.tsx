@@ -5,15 +5,16 @@ import { Effect, FileSystem } from "effect"
 import type { SessionMessageInfo } from "@supercode/client"
 import { Global } from "@supercode/util/global"
 import { createEventStream, createFetch } from "./fixture/tui-client"
+import { contentRow, terminalFor } from "./fixture/app"
 import { tmpdir } from "./fixture/fixture"
 import { longSession, longSessionFetch, longSessionMessages } from "./fixture/long-session"
 
 const marked = (frame: string, text: string) =>
-  frame.split("\n").some((line) => line.startsWith("  ┃") && line.includes(text))
+  frame.split("\n").some((line) => contentRow(line).startsWith("  ┃") && line.includes(text))
 
 async function open(messages: SessionMessageInfo[]) {
   const state = await tmpdir()
-  const setup = await createTestRenderer({ width: 100, height: 30, useThread: false, kittyKeyboard: true })
+  const setup = await createTestRenderer({ width: terminalFor(100), height: 30, useThread: false, kittyKeyboard: true })
   setup.renderer.start()
   const calls = createFetch(longSessionFetch(messages, []), createEventStream())
   const server = Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
@@ -160,7 +161,7 @@ test("stepping away from a match keeps the matched tool row expanded", async () 
   await setup.waitForVisualIdle({ quietFrames: 3 })
 
   const lines = setup.captureCharFrame().split("\n")
-  const row = lines.findIndex((line) => line.startsWith("  ┃") && line.includes("publish"))
+  const row = lines.findIndex((line) => contentRow(line).startsWith("  ┃") && line.includes("publish"))
   await setup.mockMouse.click(lines[row].indexOf("publish"), row)
   await setup.waitForFrame((frame) => marked(frame, "publish") && frame.includes("needle-in-publish-output"), {
     maxPasses: 100,

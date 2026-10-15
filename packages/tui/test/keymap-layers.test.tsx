@@ -106,7 +106,7 @@ test(
 
     await setup.ready
     // The Review command lives in a builtin plugin, so its layer exists only after plugin activation.
-    await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+    await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
 
     const graph = Keymap.graph({ includeTargets: false })
     const active = graph.bindings.filter((binding) => binding.active)

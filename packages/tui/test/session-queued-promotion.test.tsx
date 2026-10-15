@@ -69,7 +69,7 @@ test("interrupting a run with a queued prompt asks to resume and the promotion b
     data: { sessionID: session.id, inboxID: queuedPrompt.id },
   })
   const frame = await setup.waitForFrame(
-    (text) => !text.includes("1 queued") && /^\s*› Queued follow-up/m.test(text),
+    (text) => !text.includes("1 queued") && /^(?:\s*│)?\s*› Queued follow-up/m.test(text),
     { maxPasses: 100 },
   )
   expect(frame).not.toContain("1 queued")

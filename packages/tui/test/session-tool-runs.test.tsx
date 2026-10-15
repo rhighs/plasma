@@ -3,7 +3,7 @@ import type { SessionMessageAssistant, SessionMessageAssistantTool, SessionMessa
 import type { Config } from "../src/config"
 import { append, type SessionRow } from "../src/routes/session/grouping/session"
 import { reduceSessionRows } from "../src/routes/session/rows"
-import { createAppFixture } from "./fixture/app"
+import { contentRow, createAppFixture, terminalFor } from "./fixture/app"
 import { directory, json } from "./fixture/tui-client"
 
 const model = { id: "fixture", providerID: "fixture" }
@@ -320,7 +320,7 @@ async function render(
   const history = options.history ?? messages
   const children = options.children ?? []
   await using app = await createAppFixture({
-    width: options.width ?? 100,
+    width: terminalFor(options.width ?? 100),
     height: 40,
     config,
     args: { sessionID: session.id },
@@ -457,7 +457,7 @@ test("consecutive small tool runs render one summary row, not one row per step",
   )
 
   // All eleven tools read as one run: one row, counted once, in one format.
-  const lines = frame.split("\n").map((line) => line.trim())
+  const lines = frame.split("\n").map((line) => contentRow(line).trim())
   expect(lines.filter((line) => /^\d+ tools · /.test(line))).toEqual([
     "11 tools · 4 reads, 4 commands, 2 edits, 1 write",
   ])
@@ -487,7 +487,7 @@ test("the frame's four stacked summaries merge into one counted row", async () =
     },
   )
 
-  const lines = frame.split("\n").map((line) => line.trim())
+  const lines = frame.split("\n").map((line) => contentRow(line).trim())
   expect(lines.filter((line) => /^\d+ tools · /.test(line))).toEqual([
     "8 tools · 4 commands, 2 edits, 1 read, 1 write",
   ])
@@ -568,7 +568,7 @@ test("three reads of the same file in one run render one row", async () => {
     },
   )
 
-  const lines = frame.split("\n").map((line) => line.trim())
+  const lines = frame.split("\n").map((line) => contentRow(line).trim())
   expect(lines.filter((line) => line.startsWith("Read engine.ts"))).toEqual(["Read engine.ts"])
   expect(lines.filter((line) => /^\d+ (reads?|tools · )/.test(line))).toEqual([])
 }, 60_000)
@@ -593,7 +593,7 @@ test("a shell completion notice keeps the gutter, not a fake nesting", async () 
 
   const lines = frame.split("\n")
   const notices = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.includes("↳ Shell finished"))
-  const indent = (line: string) => line.length - line.trimStart().length
+  const indent = (line: string) => contentRow(line).length - contentRow(line).trimStart().length
   const exitAt = lines.findIndex((line) => line.includes("exit 0 · 0s"))
   const readAt = lines.findIndex((line) => line.includes("Read engine.ts"))
   expect(notices).toHaveLength(2)
@@ -604,7 +604,7 @@ test("a shell completion notice keeps the gutter, not a fake nesting", async () 
   expect(notices[1]!.index).toBeGreaterThan(readAt)
   for (const { line } of notices) {
     // The notice starts in the same column as a plain transcript row, not inside the row above it.
-    expect(line.trimStart().startsWith("↳ Shell finished")).toBe(true)
+    expect(contentRow(line).trimStart().startsWith("↳ Shell finished")).toBe(true)
     expect(indent(line)).toBe(indent(lines[readAt]!))
   }
 }, 60_000)
@@ -625,7 +625,7 @@ test("a live shell completion notice is a top-level row between run rows", async
   }
   const history = [user("u0", "Do the work", 0)]
   await using app = await createAppFixture({
-    width: 100,
+    width: terminalFor(100),
     height: 40,
     config: { animations: false, tabs: { enabled: false } },
     args: { sessionID },
@@ -737,7 +737,7 @@ test("a live shell completion notice is a top-level row between run rows", async
     { maxPasses: 200 },
   )
   const lines = frame.split("\n")
-  const indent = (line: string) => line.length - line.trimStart().length
+  const indent = (line: string) => contentRow(line).length - contentRow(line).trimStart().length
   const noticeAt = lines.findIndex((line) => line.includes("↳ Shell finished"))
   const beforeAt = lines.findIndex((line) => line.includes("3 tools · 2 commands, 1 read"))
   const afterAt = lines.findIndex((line) => line.includes("3 tools · 2 reads, 1 write"))
@@ -749,7 +749,7 @@ test("a live shell completion notice is a top-level row between run rows", async
   expect(lines.filter((line) => line.includes("↳ Shell finished"))).toHaveLength(1)
   expect(indent(lines[noticeAt]!)).toBe(indent(lines[beforeAt]!))
   expect(indent(lines[noticeAt]!)).toBe(indent(lines[afterAt]!))
-  expect(lines[noticeAt]!.trimStart().startsWith("↳ Shell finished · cd apps/ui && pnpm build")).toBe(true)
+  expect(contentRow(lines[noticeAt]!).trimStart().startsWith("↳ Shell finished · cd apps/ui && pnpm build")).toBe(true)
 }, 60_000)
 
 // The frame's shape streamed the way a live turn arrives: each step opens and its tools
@@ -767,7 +767,7 @@ test("live tool steps with nothing between them stay one run row", async () => {
   }
   const history = [user("u0", "Do the work", 0)]
   await using app = await createAppFixture({
-    width: 100,
+    width: terminalFor(100),
     height: 40,
     config: { animations: false, tabs: { enabled: false } },
     args: { sessionID },
@@ -850,7 +850,7 @@ test("live tool steps with nothing between them stay one run row", async () => {
   const summaries = (frame: string) =>
     frame
       .split("\n")
-      .map((line) => line.trim())
+      .map((line) => contentRow(line).trim())
       .filter((line) => /^\d+ (tools · |[a-z]+s?$)/.test(line))
 
   step("live1", [["l1", "shell", { command: "ls" }], ["l2", "shell", { command: "pwd" }]], "tool-calls")

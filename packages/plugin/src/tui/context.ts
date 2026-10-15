@@ -218,6 +218,8 @@ export interface SlotMap {
   readonly "session.composer.top": { readonly sessionID: string }
   /** Above the child session status line; child sessions render no composer. */
   readonly "session.child.top": { readonly sessionID: string }
+  /** The session sidebar's agent tree, shown while the sidebar has the columns for it. */
+  readonly "session.tree": { readonly sessionID: string }
   readonly "session.panel": PanelInput
 }
 export type SlotPath = keyof SlotMap

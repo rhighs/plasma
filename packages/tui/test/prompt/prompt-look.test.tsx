@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { directory, json } from "../fixture/tui-client"
 import { tmpdir } from "../fixture/fixture"
 import { createAppFixture } from "../fixture/app"
+import { terminalFor } from "../fixture/app"
 import { ULTRACODE_GLOW_INTERVAL } from "../../src/prompt/ultracode"
 
 async function setupApp(
@@ -86,6 +87,9 @@ async function setupApp(
   return setup
 }
 
+/** A row inside the content area: the session sidebar's border is left of everything else. */
+const inside = (line: string | undefined) => (line ?? "").slice((line ?? "").indexOf("│") + 1)
+
 function lastLines(frame: string, n: number) {
   return frame.trimEnd().split("\n").slice(-n).join("\n")
 }
@@ -121,7 +125,7 @@ async function promptKeywordColours(setup: Awaited<ReturnType<typeof setupApp>>)
 for (const width of [80, 120]) {
   test(`prompt is a bare line between rules with one status line at ${width} columns`, async () => {
     await using state = await tmpdir()
-    await using setup = await setupApp(width, state.path)
+    await using setup = await setupApp(terminalFor(width), state.path)
     await setup.ready
     const frame = await setup.waitForFrame((f) => f.includes("opus-4 · Demo │ ctx"), { maxPasses: 400 })
     if (process.env.PROMPT_FRAMES) console.log(`--- ${width} idle ---\n${lastLines(frame, 6)}`)
@@ -131,17 +135,17 @@ for (const width of [80, 120]) {
     expect(line.trimEnd().endsWith("packages/tui main")).toBe(true)
     const lines = frame.split("\n")
     const idx = lines.indexOf(line)
-    expect(lines[idx - 1]).toMatch(/^\s*─{20,}\s*$/)
+    expect(lines[idx - 1]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
     // No deterministic placeholder: the prompt stays blank until a suggestion arrives.
-    expect(lines[idx - 2]).toMatch(/^\s*›\s*$/)
-    expect(lines[idx - 3]).toMatch(/^\s*─{20,}\s*$/)
+    expect(lines[idx - 2]).toMatch(/^(?:\s*│)?\s*›\s*$/)
+    expect(lines[idx - 3]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
     // Nothing renders under the status line: no command hints, no failure rows.
-    expect(lines[idx + 1]?.trim() ?? "").toBe("")
+    expect(inside(lines[idx + 1]).trim()).toBe("")
     expect(frame).not.toContain("ctrl+p commands")
     expect(frame).not.toContain("mcp servers")
     expect(frame).not.toContain("┃")
     expect(frame).not.toContain("▀")
-    expect(line.length).toBeLessThanOrEqual(width)
+    expect(line.length).toBeLessThanOrEqual(terminalFor(width))
 
     setup.mockInput.pressKey("F6")
     const plan = await setup.waitForFrame((f) => f.includes("Plan"), { maxPasses: 200 })
@@ -153,7 +157,7 @@ test("prompt highlights a known slash command and flags an unknown one", async (
   await using state = await tmpdir()
   await using setup = await setupApp(100, state.path)
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^(?:\s*│)?\s*› /m.test(f), { maxPasses: 400 })
 
   await setup.mockInput.typeText("/")
   const popup = await setup.waitForFrame((f) => f.includes("/agents") && f.includes("harness"), { maxPasses: 200 })
@@ -193,7 +197,7 @@ test("prompt highlights a known slash command and flags an unknown one", async (
 
 test("prompt puts the ultracode keyword on the status line", async () => {
   await using state = await tmpdir()
-  await using setup = await setupApp(120, state.path)
+  await using setup = await setupApp(terminalFor(120), state.path)
   await setup.ready
   await setup.waitForFrame((f) => f.includes("opus-4 · Demo │ ctx"), { maxPasses: 400 })
 
@@ -205,7 +209,7 @@ test("prompt puts the ultracode keyword on the status line", async () => {
   // The keyword rides the status line: the prompt block keeps its three rows.
   const lines = frame.split("\n")
   const prompt = lines.findIndex((line) => line.includes("ultracode build this"))
-  expect(lines[prompt + 1]).toMatch(/^\s*─{20,}\s*$/)
+  expect(lines[prompt + 1]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
   expect(lines[prompt + 2]).toContain("ultracode · alt+u to ignore")
 
   const keyword = "ultracode"
@@ -241,7 +245,7 @@ test("prompt puts the ultracode keyword on the status line", async () => {
   expect(ignored).toContain("ultracode build this")
   const ignoredLines = ignored.split("\n")
   const ignoredPrompt = ignoredLines.findIndex((line) => line.includes("ultracode build this"))
-  expect(ignoredLines[ignoredPrompt + 1]).toMatch(/^\s*─{20,}\s*$/)
+  expect(ignoredLines[ignoredPrompt + 1]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
   expect(ignoredLines[ignoredPrompt + 2]).toContain("ultracode ignored · alt+u to undo")
 }, 15_000)
 
@@ -256,7 +260,7 @@ test("prompt drops the keyword segment at 80 columns and never grows a row", asy
   if (process.env.PROMPT_FRAMES) console.log(`--- ultracode 80 ---\n${lastLines(frame, 6)}`)
   const lines = frame.split("\n")
   const prompt = lines.findIndex((line) => line.includes("ultracode build this"))
-  expect(lines[prompt + 1]).toMatch(/^\s*─{20,}\s*$/)
+  expect(lines[prompt + 1]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
   // At 80 columns the width order gives up the keyword segment before it gives
   // up the data segments; the prompt still never grows a row.
   expect(frame).not.toContain("alt+u to ignore")
@@ -265,7 +269,7 @@ test("prompt drops the keyword segment at 80 columns and never grows a row", asy
 
 test("session ultracode keeps its surface in the footer, not the status line", async () => {
   await using state = await tmpdir()
-  await using setup = await setupApp(120, state.path, ["build", "plan"], { ultracode: true })
+  await using setup = await setupApp(terminalFor(120), state.path, ["build", "plan"], { ultracode: true })
   await setup.ready
   await setup.waitForFrame((f) => f.includes("ultracode on (/effort)"), { maxPasses: 400 })
 
@@ -279,7 +283,7 @@ test("the ultracode keyword paints a rainbow in the prompt frame", async () => {
   await using state = await tmpdir()
   await using setup = await setupApp(80, state.path)
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^(?:\s*│)?\s*› /m.test(f), { maxPasses: 400 })
 
   await setup.mockInput.typeText("ultracode build this")
   await setup.waitForFrame((f) => f.includes("ultracode build this"), { maxPasses: 200 })
@@ -300,7 +304,7 @@ test("the ultracode shimmer advances while the keyword is on screen", async () =
   await using state = await tmpdir()
   await using setup = await setupApp(80, state.path, ["build", "plan"], {}, true)
   await setup.ready
-  await setup.waitForFrame((f) => /^\s*› /m.test(f), { maxPasses: 400 })
+  await setup.waitForFrame((f) => /^(?:\s*│)?\s*› /m.test(f), { maxPasses: 400 })
 
   await setup.mockInput.typeText("ultracode build this")
   await setup.waitForFrame((f) => f.includes("ultracode build this"), { maxPasses: 200 })

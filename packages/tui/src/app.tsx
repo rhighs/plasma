@@ -70,7 +70,7 @@ import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "./component/dialog-agent"
 import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
-import { SessionTabs } from "./component/session-tabs"
+import { SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, SessionTree } from "./component/session-tree"
 import { ThemeErrorToast } from "./component/theme-error-toast"
 import { TmuxEscapeToast } from "./component/tmux-escape-toast"
 import { createThemeSource, ThemeProvider, useTheme } from "./context/theme"
@@ -651,19 +651,12 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
   }
   const terminalTitleEnabled = () => config.data.terminal?.title ?? true
   const pasteSummaryEnabled = () => config.data.prompt?.paste !== "full"
-  const tabsAvailable = () =>
-    sessionTabs.enabled() &&
-    sessionTabs.tabs().length > 0 &&
-    route.data.type !== "plugin" &&
-    route.data.type !== "settings"
-  const fullscreenPanel = () =>
-    route.data.type === "session" &&
-    panels.current()?.sessionID === route.data.sessionID &&
-    panels.presentation() === "fullscreen"
-  const tabsVisible = () => tabsAvailable() && !fullscreenPanel()
+  // The session tree takes its columns where they fit and steps aside where they do not.
+  const treeWidth = () => (dimensions().width >= SIDEBAR_MIN_WIDTH ? SIDEBAR_WIDTH : 0)
 
-  // Measure the prospective split layout, even while full-screen hides the tabs.
-  createEffect(() => panels.setWidth(dimensions().width))
+  // Measure the prospective split layout, even while full-screen hides the tree.
+  // Panes measure the content column, not the terminal: the sidebar's columns are not theirs.
+  createEffect(() => panels.setWidth(dimensions().width - treeWidth()))
   createEffect(() => {
     const current = panels.current()
     if (!current || (route.data.type === "session" && route.data.sessionID === current.sessionID)) return
@@ -1385,12 +1378,16 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
       }
     >
       <box flexGrow={1} minHeight={0} flexDirection="row" position="relative">
-        <box flexGrow={1} minWidth={0} flexDirection="column">
+        <box flexGrow={1} minWidth={0} flexDirection="row">
+          <Show when={treeWidth() > 0 && (route.data.type === "session" || route.data.type === "home")}>
+            <SessionTree
+              sessionID={route.data.type === "session" ? route.data.sessionID : undefined}
+              width={treeWidth()}
+            />
+          </Show>
+          <box flexGrow={1} minWidth={0} flexDirection="column">
           <Show when={plugins.ready()}>
             <box flexGrow={1} minHeight={0} flexDirection="column">
-              <Show when={tabsVisible()}>
-                <SessionTabs />
-              </Show>
               <Switch>
                 <Match when={route.data.type === "home"}>
                   <Home />
@@ -1419,6 +1416,7 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
               <DialogSheet />
             </Show>
           </Show>
+          </box>
         </box>
       </box>
       <Show when={devtools()}>

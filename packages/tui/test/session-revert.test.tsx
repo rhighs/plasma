@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { directory, json } from "./fixture/tui-client"
 import { tmpdir } from "./fixture/fixture"
-import { createAppFixture } from "./fixture/app"
+import { createAppFixture, terminalFor } from "./fixture/app"
 
 const session = {
   id: "ses_revert",
@@ -35,7 +35,7 @@ async function render(
 ) {
   const state = await tmpdir()
   const setup = await createAppFixture({
-    width: 100,
+    width: terminalFor(100),
     height: 40,
     state: state.path,
     config: { animations: false, tabs: { mode: "off" } },

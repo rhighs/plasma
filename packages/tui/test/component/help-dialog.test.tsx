@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test"
 import { Keymap } from "../../src/context/keymap"
 import { LeaderDefault } from "../../src/config/keybind"
-import { createAppFixture } from "../fixture/app"
+import { contentRow, createAppFixture, terminalFor } from "../fixture/app"
 import { tmpdir } from "../fixture/fixture"
 import { directory, json } from "../fixture/tui-client"
 
@@ -23,7 +23,7 @@ const session = {
 test("F1 help lists every leader command from the live keymap", async () => {
   await using state = await tmpdir()
   await using setup = await createAppFixture({
-    width: 100,
+    width: terminalFor(100),
     height: 40,
     state: state.path,
     config: { animations: false, tabs: { enabled: false } },
@@ -45,7 +45,7 @@ test("F1 help lists every leader command from the live keymap", async () => {
     },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
 
   // Every leader binding the keymap holds, taken before the dialog opens: the sheet has to name
   // each one, including commands the open modal makes temporarily unreachable.
@@ -59,7 +59,8 @@ test("F1 help lists every leader command from the live keymap", async () => {
 
   const rows = new Set<string>()
   for (let step = 0; step < 90; step++) {
-    for (const line of setup.captureCharFrame().split("\n")) if (line.includes("ctrl+x")) rows.add(line.trim())
+    for (const line of setup.captureCharFrame().split("\n"))
+      if (line.includes("ctrl+x")) rows.add(contentRow(line).trim())
     setup.mockInput.pressArrow("down")
     await setup.renderOnce()
   }

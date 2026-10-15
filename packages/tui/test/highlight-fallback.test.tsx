@@ -137,7 +137,7 @@ test("streaming reasoning text is visible before any highlight arrives", async (
 test("the app bounds the shared highlighter", async () => {
   await using state = await tmpdir()
   await using app = await createAppFixture({ state: state.path })
-  await app.waitForFrame((frame) => /^\s*› /m.test(frame))
+  await app.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
   const started = performance.now()
   expect(await getTreeSitterClient().highlightOnce("# heading\n\n**bold**\n".repeat(5_000), "markdown")).toEqual({
     highlights: [],

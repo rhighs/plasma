@@ -7,7 +7,7 @@ import { Global } from "@supercode/util/global"
 import path from "node:path"
 import { createEventStream, createFetch, directory, json } from "./fixture/tui-client"
 import { tmpdir } from "./fixture/fixture"
-import { createAppFixture } from "./fixture/app"
+import { createAppFixture, terminalFor } from "./fixture/app"
 import type { PluginInfo } from "@supercode/client"
 
 test.each([100, 44])("Ctrl-O is immediate, dismissible, and prunes cached deletions at width %s", async (width) => {
@@ -44,7 +44,7 @@ test.each([100, 44])("Ctrl-O is immediate, dismissible, and prunes cached deleti
   })
   try {
     await setup.ready
-    await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+    await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
     setup.mockInput.pressKey("o", { ctrl: true })
     await requested.promise
     await setup.renderOnce()
@@ -167,7 +167,7 @@ test.each(["dismissed", "refreshing"])(
     })
     try {
       await setup.ready
-      await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+      await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
       setup.mockInput.pressKey("o", { ctrl: true })
       await setup.waitForFrame((frame) => frame.includes(cached.title) && !frame.includes("Refreshing"))
       setup.mockInput.pressEscape()
@@ -899,7 +899,7 @@ test("error investigations repeatedly seed editable home drafts without creating
       return undefined
     },
   })
-  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
 
   setup.mockInput.pressKey("F6")
   await setup.waitForFrame((frame) => frame.includes("mcp servers") && frame.includes("alpha"))
@@ -1178,7 +1178,7 @@ test("configured app binding opens settings", async () => {
     config: { animations: false, keybinds: { "supercode.settings": "f6" } },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
 
   setup.mockInput.pressKey("F6")
   await setup.waitForFrame((frame) => frame.includes("settings") && frame.includes("Verbosity"))
@@ -1191,7 +1191,7 @@ test("configured app binding opens settings", async () => {
 test("ctrl+c dismisses autocomplete and shell mode before exiting", async () => {
   await using setup = await createAppFixture()
   await setup.ready
-  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
   await setup.mockInput.typeText("/theme")
   await setup.waitForFrame((frame) => frame.includes("Switch theme"))
 
@@ -1209,7 +1209,7 @@ test("ctrl+c dismisses autocomplete and shell mode before exiting", async () => 
 test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
   "selection copy and pane management respect %s mode in the prompt and terminal pane",
   async (copy) => {
-    const setup = await createTestRenderer({ width: 100, height: 30, useThread: false, kittyKeyboard: true })
+    const setup = await createTestRenderer({ width: terminalFor(100), height: 30, useThread: false, kittyKeyboard: true })
     setup.renderer.start()
     const ready = Promise.withResolvers<void>()
     const session = {
@@ -1295,7 +1295,8 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       )
 
       await ready.promise
-      await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+      await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
+
       await setup.mockInput.typeText("selection audit draft")
       setup.mockInput.pressKey("a", { ctrl: true, shift: true })
       expect(setup.renderer.getSelection()?.getSelectedText()).toBe("selection audit draft")
@@ -1311,10 +1312,14 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       expect(setup.renderer.isDestroyed).toBeFalse()
 
       await setup.mockInput.typeText("/terminal")
-      await setup.waitForFrame((frame) => frame.includes("New terminal"))
+      // The popup row can lose its description to a narrow content area, so wait on the row's
+      // own columns: the command name and the source label.
+      await setup.waitForFrame(
+        (frame) => frame.split("\n").some((line) => line.includes("/terminal") && line.includes("harness")),
+      )
       setup.mockInput.pressEnter()
       await setup.waitForFrame((frame) => frame.includes("alpha beta gamma"))
-      setup.mockInput.pressKey("x", { ctrl: true })
+            setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("right")
       const terminal = setup.renderer.currentFocusedRenderable
       if (!(terminal instanceof EmbeddedTerminalRenderable)) throw new Error("Terminal was not focused")
@@ -1337,14 +1342,14 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       expect(setup.renderer.hasSelection).toBeFalse()
       expect(setup.renderer.isDestroyed).toBeFalse()
 
-      setup.mockInput.pressKey("x", { ctrl: true })
+            setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("up")
       await setup.waitFor(() => terminal.isDestroyed)
-      expect(setup.renderer.currentFocusedEditor?.plainText).toBe("")
+            expect(setup.renderer.currentFocusedEditor?.plainText).toBe("")
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressKey("t")
       await setup.waitForFrame((frame) => frame.includes("alpha beta gamma"))
-      expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(EmbeddedTerminalRenderable)
+            expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(EmbeddedTerminalRenderable)
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("down")
       await setup.waitForFrame((frame) => frame.includes("shell  terminals"))
@@ -1387,7 +1392,7 @@ test.each([100, 44])(
       },
     })
     await setup.ready
-    await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+    await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
     setup.mockInput.pressKey("u", { ctrl: true })
     await setup.mockInput.typeText("Keep this draft")
     await setup.waitForFrame((frame) => frame.includes("Keep this draft"))
@@ -1446,7 +1451,7 @@ test.each([
     },
   })
   await setup.ready
-  await setup.waitForFrame((frame) => /^\s*› /m.test(frame))
+  await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
   if (!initial) {
     expect(setup.captureCharFrame()).not.toContain("Plugin failed")
     inventory = inventory.map((plugin) => (plugin.id === "broken" ? { ...plugin, state: failure } : plugin))
