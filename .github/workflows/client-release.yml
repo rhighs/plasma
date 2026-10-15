@@ -1,0 +1,88 @@
+name: client-release
+
+# Builds the two client artifacts and attaches them to a GitHub release.
+#
+# The Android build is DEBUG-signed, which is what can be produced without
+# anyone's keystore: the Android Gradle plugin generates a debug keystore on the
+# runner, and the resulting APK installs on a device by sideloading. A
+# store-signed release needs the owner's keystore and is documented, not done,
+# in docs/deployment.md.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  web:
+    name: web bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-bun
+      - run: bun install
+      - name: Export the web app
+        run: cd packages/remote-app && bun x expo export --platform web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-app-web
+          path: packages/remote-app/dist
+          if-no-files-found: error
+
+  android:
+    name: android apk (debug-signed)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-bun
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install the SDK pieces the Expo Android build needs
+        run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - run: bun install
+      - name: Generate the native project
+        run: cd packages/remote-app && bun x expo prebuild --platform android --no-install
+      - name: Assemble the APK
+        run: cd packages/remote-app/android && ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-app-android
+          path: packages/remote-app/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  release:
+    name: attach to a release
+    needs: [web, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            # A manual run still has to name a tag; the commit SHA is pinned so
+            # the artifacts match the tree they were built from.
+            tag="clients-${GITHUB_RUN_NUMBER}"
+          fi
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" \
+            --target "${GITHUB_SHA}" \
+            --title "Remote control clients ${tag}" \
+            --notes "Web bundle and a debug-signed Android APK built from ${GITHUB_SHA}."
+          gh release upload "$tag" --clobber $(find artifacts -type f \( -name '*.apk' \) ) 
+          (cd artifacts/remote-app-web && zip -qr ../remote-app-web.zip .)
+          gh release upload "$tag" --clobber artifacts/remote-app-web.zip
