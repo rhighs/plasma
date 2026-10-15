@@ -2,7 +2,7 @@ export * as RelayExecutor from "./relay.js"
 
 import { Supercode } from "@supercode/client"
 import type { RemoteFrame } from "@supercode/schema/remote-frame"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { CommandLog } from "./command-log.js"
 
 /**
@@ -23,6 +23,12 @@ export interface LocalCalls {
     readonly active: () => Promise<unknown>
     readonly interrupt: (input: { readonly sessionID: string }) => Promise<unknown>
     readonly prompt: (input: unknown) => Promise<unknown>
+    readonly messages: (input: {
+      readonly sessionID: string
+      readonly limit?: number
+      readonly order?: "asc" | "desc"
+      readonly cursor?: string
+    }) => Promise<unknown>
   }
   readonly project: {
     readonly list: () => Promise<unknown>
@@ -92,6 +98,14 @@ export const execute = (
         if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         return yield* call(() => client.session.get({ sessionID }))
       }
+      case "session.messages": {
+        const sessionID = requireString(frame, "sessionID")
+        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        const anchor = requireString(frame, "anchor")
+        // Without an anchor this is the plain paginated read, relayed as given.
+        if (anchor === undefined) return yield* call(() => client.session.messages({ sessionID, ...readParams(frame) }))
+        return yield* forwardWindow(client, frame, sessionID, anchor)
+      }
       case "session.interrupt": {
         const sessionID = requireString(frame, "sessionID")
         if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
@@ -134,6 +148,108 @@ export const execute = (
         })
     }
   })
+
+/**
+ * The local server's continuation for "the page after this message".
+ *
+ * The server resolves the message id to a sequence position itself
+ * (`SessionStore.messages`), so what the connector hands over is the same
+ * opaque cursor the server would return as `cursor.next`, rebuilt from the one
+ * field a remote client holds. This is the only place that format is touched,
+ * and it is the server's format rather than a second one.
+ */
+export const cursorAfter = (messageID: string): string =>
+  Buffer.from(JSON.stringify({ id: messageID, order: "asc", direction: "next" })).toString("base64url")
+
+/** The plain read parameters a relayed `session.messages` passes through. */
+const readParams = (frame: RemoteFrame.Request): {
+  readonly limit?: number
+  readonly order?: "asc" | "desc"
+  readonly cursor?: string
+} => {
+  const limit = frame.params["limit"]
+  const order = frame.params["order"]
+  const cursor = frame.params["cursor"]
+  return {
+    ...(typeof limit === "number" ? { limit } : {}),
+    ...(order === "asc" || order === "desc" ? { order } : {}),
+    ...(typeof cursor === "string" ? { cursor } : {}),
+  }
+}
+
+/**
+ * Serves the messages after a client's anchor, oldest first.
+ *
+ * An anchor the server cannot resolve yields an empty page, which is also the
+ * honest answer when the anchor is the newest message — so the head is read to
+ * tell the two apart, and a missing anchor is reported as `anchor_unavailable`
+ * rather than as an empty window a client would trust.
+ */
+const forwardWindow = (
+  client: LocalCalls,
+  frame: RemoteFrame.Request,
+  sessionID: string,
+  anchor: string,
+): Effect.Effect<RemoteFrame.Response> =>
+  Effect.gen(function* () {
+    const limit = typeof frame.params["limit"] === "number" ? frame.params["limit"] : undefined
+    const page = yield* Effect.result(
+      Effect.tryPromise({
+        try: () =>
+          client.session.messages({
+            sessionID,
+            ...(limit === undefined ? {} : { limit }),
+            cursor: cursorAfter(anchor),
+          }),
+        catch: (cause) => cause,
+      }),
+    )
+    if (Result.isFailure(page)) return failure(frame, page.failure)
+
+    const messages = messagesOf(page.success)
+    if (messages === undefined)
+      return result(frame, false, { code: "local_error", message: "the local server returned an unreadable message page" })
+    if (messages.length > 0) {
+      const id = idOf(messages[messages.length - 1])
+      return result(frame, true, { data: { messages, ...(id === undefined ? {} : { anchor: id }) } })
+    }
+
+    const head = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => client.session.messages({ sessionID, order: "desc", limit: 1 }),
+        catch: (cause) => cause,
+      }),
+    )
+    if (Result.isFailure(head)) return failure(frame, head.failure)
+    const newest = messagesOf(head.success)?.[0]
+    // Empty because the anchor is the head is a window with nothing in it;
+    // empty because the anchor is gone is a window the client cannot trust.
+    if (newest !== undefined && idOf(newest) === anchor)
+      return result(frame, true, { data: { messages: [], anchor } })
+    return result(frame, false, { code: "anchor_unavailable", message: "the anchor is no longer in this session" })
+  })
+
+const failure = (frame: RemoteFrame.Request, cause: unknown): RemoteFrame.Response => {
+  const name = typeof cause === "object" && cause !== null ? (cause as { name?: unknown }).name : undefined
+  if (name === "SessionNotFoundError")
+    return result(frame, false, { code: "session_not_found", message: "the session is gone from this machine" })
+  return result(frame, false, {
+    code: "local_error",
+    message: cause instanceof Error ? cause.message : "the local server refused",
+  })
+}
+
+const messagesOf = (page: unknown): ReadonlyArray<unknown> | undefined => {
+  if (typeof page !== "object" || page === null) return undefined
+  const data = (page as { data?: unknown }).data
+  return Array.isArray(data) ? data : undefined
+}
+
+const idOf = (message: unknown): string | undefined => {
+  if (typeof message !== "object" || message === null) return undefined
+  const id = (message as { id?: unknown }).id
+  return typeof id === "string" ? id : undefined
+}
 
 /** Binds the executor to one local server. */
 export const make = (options: {

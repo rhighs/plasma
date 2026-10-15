@@ -3,6 +3,7 @@ import { Enrollment } from "@supercode/remote/enrollment"
 import { Identity } from "@supercode/remote/identity"
 import { Link } from "@supercode/remote/link"
 import { LocalServer } from "@supercode/remote/local-server"
+import { Outbox } from "@supercode/remote/outbox"
 import { RelayExecutor } from "@supercode/remote/relay"
 import { Service } from "@supercode/client/effect/service"
 import { Effect, Option } from "effect"
@@ -37,6 +38,7 @@ const handler = Effect.fn("cli.remote.connect")(function* (
 
   // The log lives beside the machine key: same directory, same lifetime.
   const log = yield* CommandLog.make(join(Identity.directory, "commands.db"))
+  const outbox = yield* Outbox.make(join(Identity.directory, "outbox.db"))
   const executor = RelayExecutor.make({ ...local, log })
   const key = yield* Identity.loadOrCreate
 
@@ -48,10 +50,15 @@ const handler = Effect.fn("cli.remote.connect")(function* (
     key,
     enrollment,
     snapshot: () => LocalServer.read(local),
+    outbox,
     handlers: { onRequest: executor.handle },
     onConnected: (welcome) => Effect.logDebug(`Machine link up (heartbeat ${welcome.heartbeat_ms}ms)`),
     onDisconnected: (close) => Effect.logDebug(`Machine link closed (${close.code})`),
-  }).pipe(Effect.ensuring(log.close), Effect.ensuring(Effect.sync(() => process.stdout.write(`${EOL}Disconnected${EOL}`))))
+  }).pipe(
+    Effect.ensuring(outbox.close),
+    Effect.ensuring(log.close),
+    Effect.ensuring(Effect.sync(() => process.stdout.write(`${EOL}Disconnected${EOL}`))),
+  )
 })
 
 export default Runtime.handler(Commands.commands.remote.commands.connect, (input) =>

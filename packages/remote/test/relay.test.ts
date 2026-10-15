@@ -39,6 +39,10 @@ function calls(overrides: Partial<Record<string, () => Promise<unknown>>> = {}) 
         seen.push(`prompt:${JSON.stringify(input)}`)
         return overrides.prompt?.() ?? Promise.resolve({ inbox: "queued" })
       },
+      messages: (input: unknown) => {
+        seen.push(`messages:${JSON.stringify(input)}`)
+        return overrides.messages?.() ?? Promise.resolve({ data: [], cursor: {} })
+      },
     },
     project: {
       list: () => {

@@ -5,6 +5,7 @@ import { Deferred, Effect, Option, Queue, Schema, Scope } from "effect"
 import { RemoteClient, TransportError } from "./client.js"
 import type { Enrollment } from "./enrollment.js"
 import { Identity } from "./identity.js"
+import { Outbox } from "./outbox.js"
 
 /**
  * The machine end of the link.
@@ -47,6 +48,13 @@ export interface Options {
   readonly enrollment: Enrollment.Info
   /** Rebuilt on every connect: a reconnected machine republishes rather than reconciles. */
   readonly snapshot?: () => Effect.Effect<Snapshot, unknown>
+  /** Events buffered while the link was down; handed over on every fresh connection. */
+  readonly outbox?: Outbox.Interface
+  /**
+   * The process identity reported in `hello`. One per run by default, so a
+   * reconnect after a network blip keeps it and a restart changes it.
+   */
+  readonly boot?: string
   readonly handlers?: Handlers
   readonly onConnected?: (welcome: RemoteFrame.Welcome) => Effect.Effect<void>
   readonly onDisconnected?: (close: CloseInfo) => Effect.Effect<void>
@@ -162,10 +170,13 @@ export const connect = (
 export const run = (options: Options): Effect.Effect<void, never, Scope.Scope> =>
   Effect.gen(function* () {
     const sleep = options.sleep ?? ((millis: number) => Effect.sleep(millis))
+    // One identity per process. A reconnect reuses it; a restart cannot, which
+    // is exactly what the control plane needs to tell the two apart.
+    const connecting = { ...options, boot: options.boot ?? crypto.randomUUID() }
     let attempt = 0
 
     while (true) {
-      const outcome = yield* session(options).pipe(Effect.scoped, Effect.option)
+      const outcome = yield* session(connecting).pipe(Effect.scoped, Effect.option)
 
       if (Option.isNone(outcome)) {
         attempt += 1
@@ -195,7 +206,12 @@ const session = (options: Options): Effect.Effect<SessionOutcome, unknown, Scope
     const link = yield* connect(options)
     if (options.onConnected !== undefined) yield* options.onConnected(link.welcome)
 
-    yield* link.send({ t: "hello", v: RemoteFrame.Version, machine_id: options.enrollment.machineID })
+    yield* link.send({
+      t: "hello",
+      v: RemoteFrame.Version,
+      machine_id: options.enrollment.machineID,
+      ...(options.boot === undefined ? {} : { boot: options.boot }),
+    })
 
     if (options.snapshot !== undefined) {
       const snapshot = yield* options.snapshot().pipe(
@@ -210,6 +226,16 @@ const session = (options: Options): Effect.Effect<SessionOutcome, unknown, Scope
       yield* link.send({ t: "snapshot", kind: "sessions", revision, data: snapshot.sessions })
     }
 
+    if (options.outbox !== undefined) {
+      // Buffered activity is handed over after the index, so a client sees the
+      // session list before the events that moved it.
+      yield* drainOutbox(options.outbox, link.send).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not hand over the outbox; it stays for the next connection", { cause }),
+        ),
+      )
+    }
+
     // Serve frames until the socket closes, whichever happens first.
     yield* Effect.raceFirst(
       Queue.take(link.incoming).pipe(Effect.flatMap((frame) => serve(frame, link, options)), Effect.forever),
@@ -218,6 +244,36 @@ const session = (options: Options): Effect.Effect<SessionOutcome, unknown, Scope
 
     const close = yield* link.closed
     return { established: true, code: close.code, reason: close.reason }
+  })
+
+/** How many buffered frames one handover sends before the next connection picks the rest up. */
+export const outboxBatch = 256
+
+/**
+ * Hands the frames produced while the link was down to the control plane,
+ * oldest first, with the drop marker ahead of them: a client told to resync may
+ * resync twice, but it must not splice a transcript around a hole.
+ *
+ * A frame is acknowledged once it is on the wire, not once a client applied it.
+ * That is a deliberate bound: the durable transcript is the machine's message
+ * projection, so a frame lost to a socket that died mid-flush costs live
+ * activity, never history.
+ */
+export const drainOutbox = (
+  outbox: Outbox.Interface,
+  send: (frame: RemoteFrame.FromMachine) => Effect.Effect<void>,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    while (true) {
+      const batch = yield* outbox.read(outboxBatch)
+      if (batch.resync) {
+        yield* send({ t: "resync_required", reason: "queue_overflow" })
+        yield* outbox.resyncReported
+      }
+      if (batch.frames.length === 0) return
+      for (const entry of batch.frames) yield* send(entry.frame)
+      yield* outbox.ack(batch.frames.map((entry) => entry.seq))
+    }
   })
 
 const serve = (
