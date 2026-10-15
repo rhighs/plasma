@@ -25,6 +25,8 @@ const FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
 type Control = (typeof CONTROL)[number]
 
+import { liveWatchers, upsertWatch } from "../../context/watch"
+
 const TERMINAL = new Set<TaskInfo["status"]>(["completed", "failed", "cancelled", "timed_out"])
 
 export const glyph = (status: TaskInfo["status"]) =>
@@ -85,6 +87,8 @@ export default Plugin.define({
 
     const disposers = [
       context.data.on("task.updated", (event) => upsertTask(event.data.task)),
+      context.data.on("session.watch.started", (event) => upsertWatch(event.data.watch)),
+      context.data.on("session.watch.updated", (event) => upsertWatch(event.data.watch)),
       context.data.on("workflow.step.updated", (event) => upsertStep(event.data.step)),
       context.data.on("workflow.run.updated", (event) => {
         const run = event.data.run
@@ -270,6 +274,11 @@ export default Plugin.define({
     context.ui.slot({
       append: "app",
       render: () => <WorkflowPanelControl context={context} onSync={(sessionID) => refresh(sessionID)} />,
+    })
+
+    context.ui.slot({
+      append: "session.composer.top",
+      render: (props) => <WatcherLine context={context} sessionID={root(props.sessionID)} />,
     })
 
     context.ui.slot({
@@ -546,6 +555,21 @@ export default Plugin.define({
   },
 })
 
+
+/** One muted line while watchers are live: what is watching and how much it has fed in. */
+function WatcherLine(props: { context: Plugin.Context; sessionID: string }) {
+  const theme = props.context.theme
+  const live = createMemo(() => liveWatchers(props.sessionID))
+  return (
+    <Show when={live().length > 0}>
+      <text fg={theme.text.muted} wrapMode="none" truncate>
+        {live()
+          .map((watch) => `${watch.state === "paused" ? "paused" : "watching"} ${watch.command.split("\n")[0]} · ${watch.injections}`)
+          .join(" · ")}
+      </text>
+    </Show>
+  )
+}
 
 function message(error: unknown) {
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string")
