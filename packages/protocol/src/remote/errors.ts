@@ -37,3 +37,10 @@ export class PairingOwnershipError extends Schema.TaggedError<PairingOwnershipEr
   { message: Schema.String },
   { httpApiStatus: 403 },
 ) {}
+
+/** Raised when a deployment has no Google client credentials; sign-in is then off. */
+export class GoogleSignInDisabledError extends Schema.TaggedError<GoogleSignInDisabledError>()(
+  "GoogleSignInDisabledError",
+  { message: Schema.String },
+  { httpApiStatus: 503 },
+) {}

@@ -2,11 +2,17 @@ name: client-release
 
 # Builds the two client artifacts and attaches them to a GitHub release.
 #
-# The Android build is DEBUG-signed, which is what can be produced without
-# anyone's keystore: the Android Gradle plugin generates a debug keystore on the
-# runner, and the resulting APK installs on a device by sideloading. A
-# store-signed release needs the owner's keystore and is documented, not done,
-# in docs/deployment.md.
+# The Android artifact is a RELEASE build signed with the template's debug
+# keystore, which is what can be produced without anyone's secrets: the Expo
+# bare template ships android/app/debug.keystore and points the release build
+# type at it, so assembleRelease needs no credentials and the APK bundles its
+# own JS. A debug-variant APK would be useless here — it loads its bundle from
+# Metro at runtime rather than containing one.
+#
+# The limits are real and worth stating: Play rejects a debug-signed upload, it
+# can never update an install signed by another key, and the debug key is not a
+# security boundary. A store-bound build needs the owner's keystore, which
+# docs/deployment.md describes rather than invents.
 on:
   push:
     tags: ["v*"]
@@ -32,7 +38,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: android apk (debug-signed)
+    name: android apk (release, debug-signed)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -51,11 +57,16 @@ jobs:
       - name: Generate the native project
         run: cd packages/remote-app && bun x expo prebuild --platform android --no-install
       - name: Assemble the APK
-        run: cd packages/remote-app/android && ./gradlew assembleDebug --no-daemon
+        run: cd packages/remote-app/android && ./gradlew assembleRelease --no-daemon
+        env:
+          # Inlined into the JS bundle by Metro at export:embed time. Without
+          # it the app compiles in the local default, which a device cannot
+          # reach and Android blocks as cleartext.
+          EXPO_PUBLIC_CONTROL_URL: ${{ vars.CONTROL_PUBLIC_URL }}
       - uses: actions/upload-artifact@v4
         with:
           name: remote-app-android
-          path: packages/remote-app/android/app/build/outputs/apk/debug/*.apk
+          path: packages/remote-app/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
   release:

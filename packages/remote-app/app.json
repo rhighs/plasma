@@ -21,10 +21,12 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/with-cleartext-traffic.cjs",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0f1213"
+          "backgroundColor": "#0f1213",
+          "image": "./assets/splash.png"
         }
       ],
       "expo-secure-store"

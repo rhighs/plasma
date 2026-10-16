@@ -28,6 +28,22 @@ export interface LocalCalls {
       readonly limit?: number
       readonly order?: "asc" | "desc"
       readonly cursor?: string
+      readonly type?: string
+    }) => Promise<unknown>
+    readonly diff: (input: {
+      readonly sessionID: string
+      readonly from?: string
+      readonly to?: string
+      readonly context?: number
+    }) => Promise<unknown>
+  }
+  readonly permission: {
+    readonly list: (input: { readonly sessionID: string }) => Promise<unknown>
+    readonly reply: (input: {
+      readonly sessionID: string
+      readonly requestID: string
+      readonly decision: "once" | "always" | "reject"
+      readonly message?: string
     }) => Promise<unknown>
   }
   readonly project: {
@@ -45,7 +61,10 @@ const result = (
   payload: { readonly data?: unknown; readonly code?: string; readonly message?: string },
 ): RemoteFrame.Response =>
   ok
-    ? ({ t: "res", id: frame.id, ok: true, data: payload.data } as RemoteFrame.Response)
+    ? // `data` is normalised to null rather than omitted: the frame schema
+      // requires the field, and a void method's answer would otherwise fail to
+      // decode at the control plane and be dropped as if it had never arrived.
+      ({ t: "res", id: frame.id, ok: true, data: payload.data ?? null } as RemoteFrame.Response)
     : ({
         t: "res",
         id: frame.id,
@@ -65,7 +84,8 @@ const requireString = (frame: RemoteFrame.Request, key: string) => {
  * inbox item id whether the item is pending or already delivered, so a retried
  * prompt cannot admit a second one even without the log. The log covers the
  * gap the log is for — knowing whether a command whose outcome we never saw
- * actually ran.
+ * actually ran — which is also why a permission reply, a command that can only
+ * settle once, goes through it when the frame carries an idempotency key.
  */
 export const execute = (
   client: LocalCalls,
@@ -106,6 +126,51 @@ export const execute = (
         if (anchor === undefined) return yield* call(() => client.session.messages({ sessionID, ...readParams(frame) }))
         return yield* forwardWindow(client, frame, sessionID, anchor)
       }
+      case "session.diff": {
+        const sessionID = requireString(frame, "sessionID")
+        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        const range = diffRange(frame)
+        if (range === undefined)
+          return result(frame, false, {
+            code: "invalid_request",
+            message: "from and to must be message ids, and context a non-negative integer",
+          })
+        return yield* call(() => client.session.diff({ sessionID, ...range }))
+      }
+      case "session.permission.list": {
+        const sessionID = requireString(frame, "sessionID")
+        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        return yield* call(() => client.permission.list({ sessionID }))
+      }
+      case "session.permission.reply": {
+        const sessionID = requireString(frame, "sessionID")
+        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        const requestID = requireString(frame, "requestID")
+        if (requestID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "requestID is required" })
+        const decision = frame.params["decision"]
+        if (decision !== "once" && decision !== "always" && decision !== "reject")
+          return result(frame, false, {
+            code: "invalid_request",
+            message: "decision must be once, always or reject",
+          })
+        const message = frame.params["message"]
+        if (message !== undefined && typeof message !== "string")
+          return result(frame, false, { code: "invalid_request", message: "message must be a string" })
+        const run = call(() =>
+          client.permission.reply({
+            sessionID,
+            requestID,
+            decision,
+            ...(message === undefined ? {} : { message }),
+          }),
+        )
+        // A reply settles a request exactly once — the local permission store
+        // refuses a second answer — so a retry whose outcome was never seen has
+        // to replay the recorded one instead of asking again.
+        if (options.log === undefined || frame.idem === undefined) return yield* run
+        return yield* logged(frame, options.log, { idem: frame.idem, sessionID }, run)
+      }
       case "session.interrupt": {
         const sessionID = requireString(frame, "sessionID")
         if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
@@ -127,19 +192,7 @@ export const execute = (
           })
 
         if (options.log === undefined || id === undefined) return yield* call(send)
-
-        const replayed = yield* options.log
-          .claim({ idem: id, method: frame.method, sessionID })
-          .pipe(Effect.map((claim) => claim as { readonly fresh: boolean; readonly entry: { readonly result?: string } }))
-        if (!replayed.fresh)
-          return result(frame, true, {
-            data: replayed.entry.result === undefined ? null : (JSON.parse(replayed.entry.result) as unknown),
-          })
-
-        const answered = yield* call(send)
-        if (answered.ok) yield* options.log.complete(id, JSON.stringify(answered.data ?? null))
-        else yield* options.log.abandon(id)
-        return answered
+        return yield* logged(frame, options.log, { idem: id, sessionID }, call(send))
       }
       default:
         return result(frame, false, {
@@ -166,16 +219,79 @@ const readParams = (frame: RemoteFrame.Request): {
   readonly limit?: number
   readonly order?: "asc" | "desc"
   readonly cursor?: string
+  readonly type?: string
 } => {
   const limit = frame.params["limit"]
   const order = frame.params["order"]
   const cursor = frame.params["cursor"]
+  const type = frame.params["type"]
   return {
     ...(typeof limit === "number" ? { limit } : {}),
     ...(order === "asc" || order === "desc" ? { order } : {}),
     ...(typeof cursor === "string" ? { cursor } : {}),
+    // The filter is the server's to validate; a dropped `type` would answer a
+    // different question than the one asked, so only a string travels.
+    ...(typeof type === "string" ? { type } : {}),
   }
 }
+
+/**
+ * The turn range a relayed `session.diff` passes through, in the shape the
+ * local endpoint declares: message ids for the boundaries and a non-negative
+ * integer for the context width. A boundary of the wrong kind is refused
+ * rather than dropped — a dropped `from` asks for a different range, not for
+ * no range.
+ */
+const diffRange = (
+  frame: RemoteFrame.Request,
+): { readonly from?: string; readonly to?: string; readonly context?: number } | undefined => {
+  const from = frame.params["from"]
+  const to = frame.params["to"]
+  const context = frame.params["context"]
+  if (from !== undefined && typeof from !== "string") return undefined
+  if (to !== undefined && typeof to !== "string") return undefined
+  if (context !== undefined && (typeof context !== "number" || !Number.isInteger(context) || context < 0)) return undefined
+  return {
+    ...(from === undefined ? {} : { from }),
+    ...(to === undefined ? {} : { to }),
+    ...(context === undefined ? {} : { context }),
+  }
+}
+
+/**
+ * Runs one command under the command log.
+ *
+ * A claim that is not fresh returns the recorded outcome instead of running
+ * anything again; a call whose outcome was never observed is left `unknown`
+ * for the caller to reconcile rather than recorded as a failure. The recorded
+ * outcome is only an answer when it belongs to the same method: an idempotency
+ * key reused across commands is a client defect, and replaying the other
+ * command's outcome for it would be a lie.
+ */
+const logged = (
+  frame: RemoteFrame.Request,
+  log: CommandLog.Interface,
+  input: { readonly idem: string; readonly sessionID: string },
+  run: Effect.Effect<RemoteFrame.Response>,
+): Effect.Effect<RemoteFrame.Response> =>
+  Effect.gen(function* () {
+    const claim = yield* log.claim({ idem: input.idem, method: frame.method, sessionID: input.sessionID })
+    if (!claim.fresh) {
+      if (claim.entry.method !== frame.method)
+        return result(frame, false, {
+          code: "invalid_request",
+          message: `the idempotency key ${input.idem} was used for ${claim.entry.method}`,
+        })
+      return result(frame, true, {
+        data: claim.entry.result === undefined ? null : (JSON.parse(claim.entry.result) as unknown),
+      })
+    }
+
+    const answered = yield* run
+    if (answered.ok) yield* log.complete(input.idem, JSON.stringify(answered.data ?? null))
+    else yield* log.abandon(input.idem)
+    return answered
+  })
 
 /**
  * Serves the messages after a client's anchor, oldest first.

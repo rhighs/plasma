@@ -7,9 +7,10 @@ import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/unsta
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Accounts, layer as accountsLayer } from "./accounts.js"
 import { Audit, layer as auditLayer } from "./audit/audit.js"
-import { ControlConfig } from "./config.js"
+import { ControlConfig, googleCallbackPath } from "./config.js"
 import { Database } from "./db.js"
-import { handlers, RuntimeInfo } from "./handlers.js"
+import { Google, layer as googleLayer } from "./google.js"
+import { forwardedAddress, handlers, RuntimeInfo } from "./handlers.js"
 import { Identity, layer as identityLayer } from "./identity.js"
 import { Machines, layer as machinesLayer } from "./machines.js"
 import { Pairing, layer as pairingLayer } from "./pairing.js"
@@ -53,11 +54,25 @@ function version() {
   return process.env.SOURCE_COMMIT ?? process.env.SUPERCODE_VERSION ?? "dev"
 }
 
-/** Builds the full service graph for one configuration. */
-export function makeAppLayer(settings: ControlConfig.Info) {
+/**
+ * Builds the full service graph for one configuration.
+ *
+ * `dependencies` exists for tests: the Google verifier is the one seam that
+ * would otherwise make every flow test call Google.
+ */
+export interface AppDependencies {
+  readonly googleVerify?: Google.Verifier
+}
+
+export function makeAppLayer(settings: ControlConfig.Info, dependencies: AppDependencies = {}) {
   const database = Database.layer(settings.databaseUrl)
   const identity = identityLayer.pipe(Layer.provide(database))
   const audit = auditLayer.pipe(Layer.provide(database))
+  const accounts = accountsLayer(settings).pipe(Layer.provide(database), Layer.provide(audit))
+  const google = googleLayer(settings.google, { verify: dependencies.googleVerify }).pipe(
+    Layer.provide(database),
+    Layer.provide(accounts),
+  )
   // Built once and shared: two `socketLayer.pipe(...)` values would be two
   // service instances, and the relay would then hold an empty connection map.
   const sockets = socketLayer.pipe(Layer.provide(database))
@@ -71,7 +86,8 @@ export function makeAppLayer(settings: ControlConfig.Info) {
     Layer.succeed(RuntimeInfo, RuntimeInfo.of({ version: version(), started: Date.now() })),
     identity,
     audit,
-    accountsLayer(settings).pipe(Layer.provide(database), Layer.provide(audit)),
+    accounts,
+    google,
     registryLayer.pipe(Layer.provide(database)),
     sockets,
     clientLayer,
@@ -107,6 +123,7 @@ export const serve = Effect.fnUntraced(function* (
   const clients = yield* ClientSocket.Service
   const audit = yield* Audit.Service
   const relay = yield* Relay.Service
+  const google = yield* Google.Service
   const replay = yield* Replay.make({
     clients,
     // The relay refuses methods outside the allowlist before anything reaches a
@@ -287,6 +304,16 @@ export const serve = Effect.fnUntraced(function* (
         ),
   })
 
+  /**
+   * The browser leg of Google sign-in. It answers with a redirect into the
+   * app's custom scheme, so it is served here beside the socket upgrades
+   * rather than through the JSON api router.
+   */
+  const googleCallback = (request: Request) =>
+    SecurityLog.runIsolated(
+      google.callback(new URL(request.url), forwardedAddress(request.headers.get("x-forwarded-for") ?? undefined)),
+    )
+
   const server = Bun.serve({
     hostname: settings.hostname,
     port: settings.port,
@@ -296,6 +323,7 @@ export const serve = Effect.fnUntraced(function* (
       const url = new URL(request.url)
       if (url.pathname === RemoteFrame.machineSocketPath) return upgradeMachine(request, runtime, url)
       if (url.pathname === RemoteFrame.clientSocketPath) return upgradeClient(request, runtime, url)
+      if (url.pathname === googleCallbackPath) return googleCallback(request)
       return fetch(request)
     },
     // Bun allows one websocket handler set per server, so the two kinds of

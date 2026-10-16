@@ -1,28 +1,36 @@
-import type { RemoteAccount } from "@supercode/schema/remote-account"
+import { Schema } from "effect"
+import { RemoteAccount } from "@supercode/schema/remote-account"
 
 /**
- * The browser holds no token: the control plane sets httpOnly cookies and the
- * client sends them with `credentials: "include"`, so nothing about the session
- * is reachable from JavaScript. This module exists so the shared provider can
- * treat both platforms the same way, and every function is a deliberate no-op.
- */
-/**
- * Which credential this platform uses. Declared as the union in both
- * implementations, not inferred from the value: a literal type makes the
- * other platform's branch provably dead to the type checker, and the code
- * that consumes it has to handle whichever one it was built against.
+ * Where the browser keeps its credential.
+ *
+ * In memory, and only in memory: the control plane does not yet set an
+ * httpOnly cookie on sign-in, so there is nothing for the browser to carry and
+ * nothing safe to persist. A refresh therefore costs one sign-in — which is the
+ * honest behaviour for a credential the server is not yet issuing, rather than
+ * writing a bearer token somewhere a script can read it.
+ *
+ * When the control plane sets and clears the cookie, this becomes the credential
+ * of record and nothing in the page holds a token at all.
  */
 export type Mode = "bearer" | "cookie"
-export const mode: Mode = "cookie"
+export const mode: Mode = "bearer"
+
+let held: RemoteAccount.Tokens | undefined
+
+const decode = Schema.decodeUnknownOption(RemoteAccount.Tokens)
 
 export async function load(): Promise<RemoteAccount.Tokens | undefined> {
-  return undefined
+  return held
 }
 
-export async function save(_tokens: RemoteAccount.Tokens): Promise<void> {
-  return undefined
+export async function save(tokens: RemoteAccount.Tokens): Promise<void> {
+  // Round-tripped through the schema so a shape the client does not understand
+  // fails here rather than somewhere far from the cause.
+  const decoded = decode(tokens)
+  held = decoded._tag === "None" ? undefined : decoded.value
 }
 
 export async function clear(): Promise<void> {
-  return undefined
+  held = undefined
 }

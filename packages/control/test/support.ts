@@ -1,5 +1,6 @@
 import { ControlConfig } from "@supercode/control/config"
 import { Database, DbError } from "@supercode/control/db"
+import { Google } from "@supercode/control/google"
 import { makeAppLayer, serve } from "@supercode/control/server"
 import { Identity } from "@supercode/remote/identity"
 import { Link } from "@supercode/remote/link"
@@ -43,17 +44,47 @@ export interface Harness {
   readonly stop: () => Promise<void>
 }
 
+export interface ControlPlaneOptions {
+  /**
+   * Enables Google sign-in for this harness. The verifier is injected so no
+   * flow test leaves the process; the real verifier is covered on its own.
+   */
+  readonly google?: {
+    readonly verify: Google.Verifier
+    readonly allowedDomains?: ReadonlyArray<string>
+    readonly flowTtlSeconds?: number
+    readonly appRedirectURI?: string
+  }
+}
+
 /**
  * Boots one control plane for the lifetime of a test file. Migrations and
  * readiness are complete before the promise resolves: `serve` sets the URL
  * only after it binds, and it binds only after migrating.
  */
-export const startControlPlane = async (): Promise<Harness> => {
+export const startControlPlane = async (options: ControlPlaneOptions = {}): Promise<Harness> => {
+  const google: ControlConfig.GoogleConfig | undefined =
+    options.google === undefined
+      ? undefined
+      : {
+          clientID: "test-google-client",
+          clientSecret: "test-google-secret",
+          allowedDomains: options.google.allowedDomains ?? ["example.test"],
+          flowTtlSeconds: options.google.flowTtlSeconds ?? 600,
+          appRedirectURI: options.google.appRedirectURI ?? "supercode://remote/google",
+          callbackURI: `${settings.publicBaseUrl}/api/remote/account/google/callback`,
+        }
+  const configured = { ...settings, ...(google === undefined ? {} : { google }) }
   let base = ""
   const program = Effect.gen(function* () {
-    yield* serve(settings, (url) => Effect.sync(() => void (base = url)))
+    yield* serve(configured, (url) => Effect.sync(() => void (base = url)))
   }) as Effect.Effect<void, DbError>
-  const fiber = Effect.runFork(program.pipe(Effect.provide(makeAppLayer(settings)), Effect.scoped))
+  const fiber = Effect.runFork(
+    program.pipe(
+      Effect.provide(makeAppLayer(configured, { googleVerify: options.google?.verify })),
+      Effect.scoped,
+    ),
+  )
   const deadline = Date.now() + 10_000
   while (base === "" && Date.now() < deadline) await Bun.sleep(25)
   if (base === "") {

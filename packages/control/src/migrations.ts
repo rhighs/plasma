@@ -166,4 +166,39 @@ export const migrations: ReadonlyArray<Migration> = [
       ALTER TABLE machine ADD COLUMN metadata_only boolean NOT NULL DEFAULT false;
     `,
   },
+  {
+    id: "0004_google_identity",
+    sql: `
+      -- A Google account has no password. NULL is the honest representation of
+      -- that: a placeholder hash would claim a password exists and would keep
+      -- password login in a comparison it can never win.
+      ALTER TABLE account ALTER COLUMN password_hash DROP NOT NULL;
+
+      -- The stable Google subject (the ID token's "sub"), one per account. A
+      -- plain unique index already treats NULLs as distinct, so accounts
+      -- without Google sign-in are unaffected.
+      ALTER TABLE account ADD COLUMN google_subject text;
+      CREATE UNIQUE INDEX account_google_subject_idx ON account (google_subject);
+
+      -- One row per started Google sign-in. The state is single-use and
+      -- expires; the callback fills in the verified identity and the hashed
+      -- handoff code the app redeems with its PKCE verifier.
+      CREATE TABLE google_flow (
+        state              text PRIMARY KEY,
+        nonce              text NOT NULL,
+        code_challenge     text NOT NULL,
+        redirect_uri       text NOT NULL,
+        device_label       text,
+        device_platform    text,
+        created_at         bigint NOT NULL,
+        expires_at         bigint NOT NULL,
+        callback_at        bigint,
+        consumed_at        bigint,
+        exchange_code_hash text,
+        google_subject     text,
+        google_email       text
+      );
+      CREATE INDEX google_flow_expires_idx ON google_flow (expires_at);
+    `,
+  },
 ]

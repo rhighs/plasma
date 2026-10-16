@@ -18,7 +18,9 @@ const decoy = () => (decoyHash ??= Bun.password.hash("decoy-password-placeholder
 interface AccountRow {
   readonly id: string
   readonly email: string
-  readonly password_hash: string
+  /** NULL for an account that signs in with Google only. */
+  readonly password_hash: string | null
+  readonly google_subject: string | null
   readonly created_at: unknown
 }
 
@@ -41,11 +43,30 @@ export interface Issued {
   readonly loginSessionID: RemoteAccount.LoginSessionID
 }
 
+/**
+ * A Google identity the sign-in flow has already admitted: a stable subject
+ * and a verified email address. Admission — signature, issuer, audience,
+ * `email_verified` and the domain allowlist — happens where Google's answer
+ * enters the control plane, before anything reaches this row layer.
+ */
+export interface GoogleIdentity {
+  readonly subject: string
+  readonly email: string
+}
+
 export interface Interface {
   readonly register: (
     input: RemoteAccount.RegisterInput,
   ) => Effect.Effect<Issued, ConflictError>
   readonly login: (input: RemoteAccount.LoginInput) => Effect.Effect<Issued, UnauthorizedError>
+  /**
+   * Opens a login session for an admitted Google identity, adopting the
+   * account with the same verified email when one exists.
+   */
+  readonly loginWithGoogle: (
+    identity: GoogleIdentity,
+    device: RemoteAccount.Device | undefined,
+  ) => Effect.Effect<Issued, ConflictError>
   readonly refresh: (input: RemoteAccount.RefreshInput) => Effect.Effect<Issued, UnauthorizedError>
   readonly me: (accountID: RemoteAccount.ID) => Effect.Effect<RemoteAccount.Info, UnauthorizedError>
   readonly sessions: (accountID: RemoteAccount.ID) => Effect.Effect<ReadonlyArray<RemoteAccount.LoginSessionInfo>>
@@ -114,7 +135,15 @@ export function make(
     const selectAccountByEmail = (emailLower: string) =>
       Effect.promise(
         () =>
-          db.sql`SELECT id, email, password_hash, created_at FROM account WHERE email_lower = ${emailLower} LIMIT 1` as Promise<
+          db.sql`SELECT id, email, password_hash, google_subject, created_at FROM account WHERE email_lower = ${emailLower} LIMIT 1` as Promise<
+            ReadonlyArray<AccountRow>
+          >,
+      ).pipe(Effect.orDie)
+
+    const selectAccountByGoogleSubject = (subject: string) =>
+      Effect.promise(
+        () =>
+          db.sql`SELECT id, email, password_hash, google_subject, created_at FROM account WHERE google_subject = ${subject} LIMIT 1` as Promise<
             ReadonlyArray<AccountRow>
           >,
       ).pipe(Effect.orDie)
@@ -138,7 +167,7 @@ export function make(
               INSERT INTO account (id, email, email_lower, password_hash, created_at)
               VALUES (${id}, ${input.email}, ${emailLower}, ${hash}, ${created})
               ON CONFLICT (email_lower) DO NOTHING
-              RETURNING id, email, password_hash, created_at
+              RETURNING id, email, password_hash, google_subject, created_at
             ` as Promise<ReadonlyArray<AccountRow>>,
         ).pipe(Effect.orDie)
         const row = inserted[0]
@@ -161,7 +190,10 @@ export function make(
         const rows = yield* selectAccountByEmail(input.email.toLowerCase())
         const row = rows[0]
         const verified = yield* Effect.promise(async () => {
-          if (row === undefined) {
+          // A Google-only account has no password to verify; it still spends
+          // the decoy hash so its latency is indistinguishable from any other
+          // account, and it can never match because nothing is compared.
+          if (row === undefined || row.password_hash === null) {
             await Bun.password.verify(input.password, await decoy())
             return false
           }
@@ -170,6 +202,101 @@ export function make(
         if (!verified || row === undefined)
           return yield* Effect.fail(unauthorized("Incorrect email or password"))
         const issued = yield* openSession(toInfo(row), input.device)
+        yield* audit.record({
+          accountID: issued.account.id,
+          actor: "account",
+          action: "login_session.create",
+          target: issued.loginSessionID,
+          result: "ok",
+        })
+        return issued
+      })
+
+    /**
+     * Adopts or creates the account a Google identity signs in as.
+     *
+     * One account per normalized email, as for password sign-in: an identity
+     * whose verified address already exists links to that row, which is how
+     * someone registered before Google sign-in keeps their machines and
+     * sessions. A new address creates the row. The unique indexes decide the
+     * races; the reads only name the loser.
+     */
+    const adoptGoogleIdentity = (
+      identity: GoogleIdentity,
+      emailLower: string,
+    ): Effect.Effect<AccountRow, ConflictError> =>
+      Effect.gen(function* () {
+        if ((yield* selectAccountByEmail(emailLower)).length === 0) {
+          const id = RemoteAccount.ID.create()
+          const inserted = (yield* Effect.promise(
+            () =>
+              db.sql`
+                INSERT INTO account (id, email, email_lower, password_hash, google_subject, created_at)
+                VALUES (${id}, ${identity.email}, ${emailLower}, NULL, ${identity.subject}, ${now()})
+                ON CONFLICT (email_lower) DO NOTHING
+                RETURNING id, email, password_hash, google_subject, created_at
+              ` as Promise<ReadonlyArray<AccountRow>>,
+          ).pipe(Effect.orDie)) as ReadonlyArray<AccountRow>
+          const created = inserted[0]
+          if (created !== undefined) {
+            yield* audit.record({
+              accountID: created.id,
+              actor: "account",
+              action: "account.register",
+              target: created.id,
+              result: "ok",
+            })
+            return created
+          }
+          // A concurrent sign-in created the row between the read and the
+          // insert; fall through and link against whatever won.
+        }
+
+        const existing = (yield* selectAccountByEmail(emailLower))[0]
+        if (existing === undefined)
+          return yield* Effect.fail(
+            new ConflictError({ message: "The account for this email could not be read back" }),
+          )
+        if (existing.google_subject === identity.subject) return existing
+        if (existing.google_subject !== null)
+          return yield* Effect.fail(
+            new ConflictError({ message: "That account is already linked to a different Google identity" }),
+          )
+
+        const linked = (yield* Effect.promise(
+          () =>
+            db.sql`
+              UPDATE account SET google_subject = ${identity.subject}
+              WHERE id = ${existing.id} AND google_subject IS NULL
+              RETURNING id, email, password_hash, google_subject, created_at
+            ` as Promise<ReadonlyArray<AccountRow>>,
+        ).pipe(Effect.orDie)) as ReadonlyArray<AccountRow>
+        const row = linked[0]
+        if (row === undefined) {
+          // Another request linked this account first. Only the same identity
+          // may continue to it; anything else is a conflict, not a takeover.
+          const owner = (yield* selectAccountByGoogleSubject(identity.subject))[0]
+          if (owner !== undefined && owner.id === existing.id) return owner
+          return yield* Effect.fail(
+            new ConflictError({ message: "That account is already linked to a different Google identity" }),
+          )
+        }
+        yield* audit.record({
+          accountID: row.id,
+          actor: "account",
+          action: "account.google_link",
+          target: row.id,
+          result: "ok",
+        })
+        return row
+      })
+
+    const loginWithGoogle: Interface["loginWithGoogle"] = (identity, device) =>
+      Effect.gen(function* () {
+        const linked = (yield* selectAccountByGoogleSubject(identity.subject))[0]
+        const row =
+          linked === undefined ? yield* adoptGoogleIdentity(identity, identity.email.toLowerCase()) : linked
+        const issued = yield* openSession(toInfo(row), device)
         yield* audit.record({
           accountID: issued.account.id,
           actor: "account",
@@ -199,7 +326,7 @@ export function make(
       Effect.gen(function* () {
         const rows = (yield* Effect.promise(
           () =>
-            db.sql`SELECT id, email, password_hash, created_at, disabled_at FROM account WHERE id = ${accountID} LIMIT 1` as Promise<
+            db.sql`SELECT id, email, password_hash, google_subject, created_at, disabled_at FROM account WHERE id = ${accountID} LIMIT 1` as Promise<
               ReadonlyArray<AccountRow & { disabled_at: unknown }>
             >,
         ).pipe(Effect.orDie)) as ReadonlyArray<AccountRow & { disabled_at: unknown }>
@@ -340,6 +467,7 @@ export function make(
     return {
       register,
       login,
+      loginWithGoogle,
       refresh,
       me,
       sessions,
