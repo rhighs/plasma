@@ -63,7 +63,7 @@ export function sessionStateLabel(state: SessionState): string {
 export function sessionStateColor(theme: Theme, state: SessionState): string {
   if (state === "running") return theme.status.working
   if (state === "awaiting-approval") return theme.status.needsInput
-  if (state === "failed") return theme.feedback.danger.text
+  if (state === "failed") return theme.status.failed
   if (state === "interrupted") return theme.feedback.warning.text
   if (state === "done") return theme.status.done
   return theme.status.idle
@@ -198,7 +198,7 @@ export function SessionRow(props: SessionRowProps) {
   const fill = (pressed: boolean) => (props.selected === true ? theme.selection.default : pressed ? theme.selection.hover : "transparent")
   // Labels sit tight — the reference's only custom leading token — so a row
   // that carries three lines still reads as one entry.
-  const label = { fontSize: theme.type.size.xs, lineHeight: theme.type.size.xs * theme.type.lineHeight.tight }
+  const label = { fontSize: theme.type.size.xs, lineHeight: theme.type.size.xs * theme.type.lineHeight.label }
   // A row says which machine it runs on and, when that machine is away, that it
   // is away: the same work reads differently on a machine that will answer.
   const machine =

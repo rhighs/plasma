@@ -9,6 +9,8 @@ import type {
   DiffTokens,
   FeedbackTokens,
   FormFieldTokens,
+  GlassTokens,
+  ModeTokens,
   Scheme,
   SelectionTokens,
   StatusTokens,
@@ -25,6 +27,9 @@ import type {
  * hexes below are that mix computed against `background.canvas` (`#ebebeb` on
  * `#171717` when dark, `#2e2e2e` on `#f7f7f7` when light) and the roles that
  * have to layer over an unknown surface stay `rgba()` of the same content ink.
+ * The mode pills are the exception in the other direction: they are the
+ * reference's own hues, mixed at the alpha its pills use because a pill lands on
+ * the composer's surface, which is not the canvas.
  *
  * Contrast is aimed at WCAG AA for body text: `text.primary` and
  * `text.secondary` on `background.canvas` and `background.surface`, and the
@@ -41,8 +46,11 @@ export interface Palette {
   readonly formfield: FormFieldTokens
   readonly feedback: FeedbackTokens
   readonly status: StatusTokens
+  readonly mode: ModeTokens
   /** The default diff palette; the alternates below swap just these roles. */
   readonly diff: DiffTokens
+  /** The window-chrome tint: the reference's glass, which both clients paint opaque. */
+  readonly glass: GlassTokens
 }
 
 export const light: Palette = {
@@ -65,6 +73,9 @@ export const light: Palette = {
     raised: "#ebebeb",
     inset: "#f1f1f1",
     inverse: "#2e2e2e",
+    // The light ladder is gentler, but the reader's own message is the one
+    // fill the reference holds at 10% in both schemes.
+    bubble: "#e3e3e3",
   },
   border: {
     subtle: "rgba(46, 46, 46, 0.07)",
@@ -108,11 +119,25 @@ export const light: Palette = {
     needsInput: "#b45309",
     working: "#0863c4",
     done: "#047857",
+    // One step darker than the reference's light ink, the way every dark-first
+    // tone in this palette is: its red-400 has no contrast on a light page.
+    failed: "#be123c",
     draft: "#888888",
     idle: "#9d9d9d",
     // Deeper than `feedback.danger` (#be123c) rather than brighter: on a light
     // page a revoke is a standing state, and only the alert red should shout.
     refused: "#9f1239",
+  },
+  mode: {
+    // The reference's pills: yellow-700 on yellow-300/12, sky-700 on
+    // sky-500/15, fuchsia-700 on fuchsia-500/15, and the neutral Draft. Plan
+    // is one step down its own ramp (yellow-800) so its label clears the
+    // contrast its neighbours clear; Draft keeps the content/70 the reference
+    // gives it, which is the ink every secondary label already uses.
+    plan: { text: "#854d0e", background: "rgba(253, 224, 71, 0.12)" },
+    operator: { text: "#0369a1", background: "rgba(14, 165, 233, 0.15)" },
+    orchestrator: { text: "#a21caf", background: "rgba(217, 70, 239, 0.15)" },
+    draft: { text: "#6a6a6a", background: "rgba(46, 46, 46, 0.05)" },
   },
   diff: {
     added: {
@@ -128,6 +153,9 @@ export const light: Palette = {
       gutter: "rgba(244, 63, 94, 0.25)",
     },
   },
+  // The reference only tints its dark glass, so a light window's chrome is the
+  // page itself, painted opaque.
+  glass: { background: "#f7f7f7", opacity: 0.85, blur: 24 },
 }
 
 export const dark: Palette = {
@@ -145,9 +173,15 @@ export const dark: Palette = {
   background: {
     canvas: "#171717",
     surface: "#171717",
-    raised: "#242424",
+    // The reference's raised fill is the base step of its selection ladder —
+    // content at 10% over the canvas — which is also the fill of its user
+    // bubble. Light reaches the same step at 6%, because its ladder is gentler.
+    raised: "#2c2c2c",
     inset: "#1d1d1d",
     inverse: "#ebebeb",
+    // Content at 10%, the same step as a lifted card, which is what the
+    // reference's user bubble paints with until an accent replaces it.
+    bubble: "#2c2c2c",
   },
   border: {
     subtle: "rgba(235, 235, 235, 0.07)",
@@ -191,11 +225,22 @@ export const dark: Palette = {
     needsInput: "#fcd34d",
     working: "#459bf7",
     done: "#34d399",
+    // The reference's failure tone, red-400, which is the same red its alert
+    // feedback uses: a failed session is the alert.
+    failed: "#f87171",
     draft: "#8c8c8c",
     idle: "#767676",
     // Dimmer than `feedback.danger` (#f87171), not lighter: on a dark page a
     // brighter red would out-shout the alert, and the diff's pale pink is taken.
     refused: "#e07a7a",
+  },
+  mode: {
+    // The reference's pills, with its 90%-opacity text mixed against the
+    // canvas so the palette stays in solid hexes like every other text role.
+    plan: { text: "#e7da7f", background: "rgba(253, 224, 71, 0.12)" },
+    operator: { text: "#aad1e6", background: "rgba(56, 189, 248, 0.10)" },
+    orchestrator: { text: "#dfbee7", background: "rgba(232, 121, 249, 0.10)" },
+    draft: { text: "#ababab", background: "rgba(235, 235, 235, 0.05)" },
   },
   diff: {
     added: {
@@ -211,6 +256,9 @@ export const dark: Palette = {
       gutter: "rgba(244, 63, 94, 0.25)",
     },
   },
+  // The reference's dark glass: its background mixed 90% of the way to black,
+  // the tint the native host applies at `opacity` with a `blur` radius.
+  glass: { background: "#151515", opacity: 0.85, blur: 24 },
 }
 
 /**
@@ -293,4 +341,26 @@ export const accentPresets: readonly string[] = [
   "#ef4444",
   "#f59e0b",
   "#10b981",
+]
+
+/**
+ * The reference's identity colours for a project, one of which its tab-group
+ * hash paints a project with. The order is the reference's own: index 0 is the
+ * neutral that means "no project", and `projectColor` only ever returns the
+ * saturated eight after it.
+ *
+ * The reference stores these as HSL and uses them in both schemes unchanged;
+ * they are hexes here so the palette stays one colour grammar, and they are
+ * identical in light and dark for the same reason.
+ */
+export const projectColors: readonly string[] = [
+  "#8b949c",
+  "#459bf7",
+  "#ea603e",
+  "#f4c025",
+  "#39c66d",
+  "#e25a9e",
+  "#b069d3",
+  "#37beb3",
+  "#ef8539",
 ]

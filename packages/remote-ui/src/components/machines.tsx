@@ -112,7 +112,7 @@ function MachineRow(props: {
     props.selected ? theme.selection.default : pressed ? theme.selection.hover : "transparent"
   // Labels sit tight — the reference's only custom leading token — so a row
   // that carries three lines still reads as one entry.
-  const label = { fontSize: theme.type.size.xs, lineHeight: theme.type.size.xs * theme.type.lineHeight.tight }
+  const label = { fontSize: theme.type.size.xs, lineHeight: theme.type.size.xs * theme.type.lineHeight.label }
 
   const content = (
     <>

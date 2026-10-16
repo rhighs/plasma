@@ -9,8 +9,8 @@
  * The roles keep this repository's names (text, background, border, action,
  * feedback, formfield) and carry MonoCode's values and vocabulary (MIT, see the
  * repository NOTICE): one background with every neutral mixed out of its content
- * colour, a single hairline for structure, flat surfaces, and the status, diff,
- * selection and type ladders the reference uses for agent work.
+ * colour, a single hairline for structure, flat surfaces, and the status, mode,
+ * diff, selection, project and type ladders the reference uses for agent work.
  */
 export type Scheme = "light" | "dark"
 
@@ -53,6 +53,13 @@ export interface BackgroundTokens {
   readonly inset: string
   /** The opposite of the canvas, for a strip that must stand out. */
   readonly inverse: string
+  /**
+   * The reader's own message. The reference paints it with its content ink at
+   * 10% — the same step as a lifted card — and with the reader's accent at 24%
+   * when appearance settings hold one, so the reader's words read as theirs
+   * and not the agent's. `resolve` switches it when a custom accent arrives.
+   */
+  readonly bubble: string
 }
 
 /**
@@ -137,6 +144,11 @@ export interface FeedbackTokens {
 /**
  * The session-status vocabulary, in the reference's own colours: what a machine
  * or session row paints its dot and label with.
+ *
+ * Every state a session or a machine can be in has a role here, including the
+ * failed one. A status is still a status when its tone happens to be the red
+ * the feedback family uses for an alert: the role names the state, so a screen
+ * never has to reach into another family to say what happened.
  */
 export interface StatusTokens {
   /** Blocked on a person: an approval or a question. */
@@ -145,6 +157,8 @@ export interface StatusTokens {
   readonly working: string
   /** Settled and finished. */
   readonly done: string
+  /** A run that ended unsuccessfully. */
+  readonly failed: string
   /** Written but not started. */
   readonly draft: string
   /** Nothing has happened yet. */
@@ -155,6 +169,34 @@ export interface StatusTokens {
    * a standing state rather than an alert fired at the reader.
    */
   readonly refused: string
+}
+
+/** One leading-token mode: the pill the composer shows while the mode is on. */
+export interface ModeTone {
+  /** The pill's label and icon. */
+  readonly text: string
+  /**
+   * The pill's fill. It stays an ink mix because a pill sits on the composer's
+   * own surface rather than on the canvas.
+   */
+  readonly background: string
+}
+
+/**
+ * The mode vocabulary from the reference's composer: `/plan`, `/operator`,
+ * `/orchestrator` and `/draft`, each with its own hue so two modes are legible
+ * as two different things at a glance. A client shows only the modes its
+ * machine advertises; the roles stay here because the vocabulary is the
+ * machine's, not the transport's.
+ *
+ * The reference also marks Draft as the one mode that is not running, with a
+ * dashed outline; the outline is a control style, so a screen draws it.
+ */
+export interface ModeTokens {
+  readonly plan: ModeTone
+  readonly operator: ModeTone
+  readonly orchestrator: ModeTone
+  readonly draft: ModeTone
 }
 
 /** One side of a diff: the added or the removed lines. */
@@ -172,6 +214,17 @@ export interface DiffSideTokens {
 export interface DiffTokens {
   readonly added: DiffSideTokens
   readonly removed: DiffSideTokens
+}
+
+/**
+ * The identity colour of a project: the reference's tab-group palette, hashed
+ * from the project's path so one project keeps one colour. It is deliberately
+ * scheme-independent — a project's colour does not change when the page flips,
+ * the way a browser tab group's does not — and index 0 of the palette is the
+ * neutral reserved for a caller with no project to paint.
+ */
+export interface ProjectTokens {
+  readonly palette: readonly string[]
 }
 
 /** One shadow recipe, in the shape React Native can apply on every target. */
@@ -197,13 +250,45 @@ export interface ElevationTokens {
   readonly floating: ShadowTokens
 }
 
+/**
+ * The tint behind a window's chrome — the reference's sidebar glass.
+ *
+ * Both clients paint it opaque, because backdrop blur over a live agent
+ * transcript is a compositing cost on a phone and a no-op on most web
+ * engines. `background` is what the reference's own blend produces, so a client
+ * that cannot blur still gets the value the blend was making; `opacity` and
+ * `blur` are the settings a native host takes when it can composite it.
+ */
+export interface GlassTokens {
+  readonly background: string
+  /** The share of the tint the reference keeps when the host supplies it (0.85). */
+  readonly opacity: number
+  /** The blur radius, in points: the default of the reference's 1-64 range (24). */
+  readonly blur: number
+}
+
 export interface SpaceTokens {
   /** The micro step: a gap inside a chip, a hairline nudge. */
   readonly xxs: number
   readonly xs: number
+  /**
+   * The half step above `xs`: the reference's 6, which is where a composer's
+   * outer frame and a tool detail's top margin sit.
+   */
+  readonly xsMid: number
   readonly sm: number
+  /**
+   * The half step above `sm`: the reference's 10, the inset of a tool detail's
+   * own text.
+   */
+  readonly smMid: number
   readonly md: number
   readonly lg: number
+  /**
+   * The half step above `lg`: the reference's 20, the inline padding of a
+   * settings block.
+   */
+  readonly lgMid: number
   readonly xl: number
   readonly xxl: number
   /** The largest step: the padding under a settled turn, a section break. */
@@ -258,8 +343,10 @@ export interface TypeTokens {
   readonly lineHeight: {
     /** A compact label; the reference's only custom leading token. */
     readonly label: number
-    readonly tight: number
+    /** Tool rows and the composer field: the reference's leading-5 and -5.5. */
     readonly normal: number
+    /** Agent prose and the user's own message: the reference's leading-6. */
+    readonly prose: number
   }
 }
 
@@ -274,8 +361,11 @@ export interface Theme {
   readonly formfield: FormFieldTokens
   readonly feedback: FeedbackTokens
   readonly status: StatusTokens
+  readonly mode: ModeTokens
   readonly diff: DiffTokens
+  readonly project: ProjectTokens
   readonly elevation: ElevationTokens
+  readonly glass: GlassTokens
   readonly space: SpaceTokens
   readonly radius: RadiusTokens
   readonly type: TypeTokens
@@ -301,15 +391,26 @@ export interface ThemeOverride {
     readonly danger?: Partial<FeedbackState>
   }
   readonly status?: Partial<StatusTokens>
+  readonly mode?: {
+    readonly plan?: Partial<ModeTone>
+    readonly operator?: Partial<ModeTone>
+    readonly orchestrator?: Partial<ModeTone>
+    readonly draft?: Partial<ModeTone>
+  }
   readonly diff?: {
     readonly added?: Partial<DiffSideTokens>
     readonly removed?: Partial<DiffSideTokens>
+  }
+  /** A caller that wants its own project colours replaces the whole palette. */
+  readonly project?: {
+    readonly palette?: readonly string[]
   }
   readonly elevation?: {
     readonly flat?: Partial<ShadowTokens>
     readonly raised?: Partial<ShadowTokens>
     readonly floating?: Partial<ShadowTokens>
   }
+  readonly glass?: Partial<GlassTokens>
   readonly space?: Partial<SpaceTokens>
   readonly radius?: Partial<RadiusTokens>
   readonly type?: {

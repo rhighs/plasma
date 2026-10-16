@@ -10,10 +10,10 @@ the layout and interaction patterns they follow were ported from MonoCode
 (https://github.com/hardbeat920/monocode), version 0.13.0, which is licensed
 under the MIT License. What was taken is the design system and the information
 architecture: the token model (the colour roles, the content-mix ladder, the
-type, spacing, radius and depth scales, the status, selection and diff
-vocabularies) and the interface patterns they express. The MonoCode name, logo,
-mascot artwork, MONOCOIN and sparkle visuals, and the provider marks below are
-not part of this port.
+type, spacing, radius and depth scales, and the status, mode, diff, selection
+and project vocabularies) and the interface patterns they express. The MonoCode
+name, logo, mascot artwork, MONOCOIN and sparkle visuals, and the provider
+marks below are not part of this port.
 
 The MIT License applies to that material as it does to the original:
 

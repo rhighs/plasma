@@ -1,8 +1,9 @@
 export * as Resolve from "./resolve.js"
 
-import { dark, diffAlternates, light, type Palette } from "./palettes.js"
+import { dark, diffAlternates, light, projectColors, type Palette } from "./palettes.js"
 import type {
   AccentTokens,
+  BackgroundTokens,
   DiffPaletteName,
   DiffTokens,
   ElevationTokens,
@@ -24,19 +25,34 @@ import type {
  * two ways to spell the same value.
  *
  * The values are MonoCode's (MIT; see the repository NOTICE): a 4-point rhythm
- * with a 2-point micro step, the seven radii up to a 16-point floating card, and
- * the nine sizes the reference uses between a diff line number and a markdown h1.
- * The reference's 10px `micro` is a desktop measure — a screen at thumb density
- * steps up to `xs`.
+ * with a 2-point micro step and the half steps its grid still reaches, the seven
+ * radii up to a 16-point floating card, and the nine sizes the reference uses
+ * between a diff line number and a markdown h1. The reference's 10px `micro` is
+ * a desktop measure — a screen at thumb density steps up to `xs`.
  */
-const space: SpaceTokens = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 }
+const space: SpaceTokens = {
+  xxs: 2,
+  xs: 4,
+  xsMid: 6,
+  sm: 8,
+  smMid: 10,
+  md: 12,
+  lg: 16,
+  lgMid: 20,
+  xl: 24,
+  xxl: 32,
+  xxxl: 48,
+}
 
 const radius: RadiusTokens = { xs: 4, sm: 6, md: 8, lg: 10, xl: 12, xxl: 16, pill: 9999 }
 
 const type: TypeTokens = {
   size: { micro: 10, xs: 11, sm: 12, md: 13, lg: 14, xl: 16, heading: 18, title: 22, emoji: 60 },
   weight: { regular: "400", medium: "500", semibold: "600", bold: "700" },
-  lineHeight: { label: 1.4, tight: 1.35, normal: 1.55 },
+  // The reference's own leadings: 1.4 for its compact labels, leading-5/5.5
+  // (20 on 13, 22 on 14) for tool rows and the composer field, and leading-6
+  // (24 on 14) for prose and the reader's own message.
+  lineHeight: { label: 1.4, normal: 1.55, prose: 1.71 },
 }
 
 /** Nothing is drawn: the default, and the value a screen resets an elevation to. */
@@ -79,7 +95,7 @@ export function resolve(scheme: Scheme, options: ResolveOptions = {}): Theme {
   const theme: Theme = {
     scheme,
     text: palette.text,
-    background: palette.background,
+    background: backgroundTokens(options.accent, palette),
     border: palette.border,
     selection: palette.selection,
     action: palette.action,
@@ -87,13 +103,46 @@ export function resolve(scheme: Scheme, options: ResolveOptions = {}): Theme {
     formfield: palette.formfield,
     feedback: palette.feedback,
     status: palette.status,
+    mode: palette.mode,
     diff: diffTokens(options.diff, scheme, palette),
+    project: { palette: projectColors },
     elevation: elevation[scheme],
+    glass: palette.glass,
     space,
     radius,
     type,
   }
   return apply(theme, options.overrides)
+}
+
+/**
+ * The background roles for a scheme, with the one role a user accent owns.
+ *
+ * The reference tints the reader's own message with the accent they chose — a
+ * quarter of it over the canvas — so the reader's words stay theirs in either
+ * scheme. A value that is not a six-digit hex, or that is the palette's own
+ * accent, is not a chosen one: the role keeps the neutral the palette paints it
+ * with, and an explicitly-passed default stays indistinguishable from none.
+ */
+function backgroundTokens(accent: string | null | undefined, palette: Palette): BackgroundTokens {
+  if (accent == null || accent.toLowerCase() === palette.accent.color || parseHex(accent) === null) {
+    return palette.background
+  }
+  return { ...palette.background, bubble: mix(accent, palette.background.canvas, 0.24) }
+}
+
+/**
+ * The reference's project colour: a hash of the project's own path into the
+ * palette, skipping its neutral so a project is always painted with a hue. The
+ * same path keeps the same colour wherever it is painted, which is the whole
+ * point of the role.
+ */
+export function projectColor(project: string): string {
+  // Indexed rather than spread: the reference hashes UTF-16 code units, and a
+  // code-point walk would paint a path with an emoji differently.
+  let hash = 0
+  for (let index = 0; index < project.length; index++) hash = (hash * 31 + project.charCodeAt(index)) >>> 0
+  return projectColors[(hash % (projectColors.length - 1)) + 1]
 }
 
 /**
@@ -152,15 +201,25 @@ function apply(theme: Theme, overrides: ThemeOverride | undefined): Theme {
       danger: merge(theme.feedback.danger, overrides.feedback?.danger),
     },
     status: merge(theme.status, overrides.status),
+    mode: {
+      plan: merge(theme.mode.plan, overrides.mode?.plan),
+      operator: merge(theme.mode.operator, overrides.mode?.operator),
+      orchestrator: merge(theme.mode.orchestrator, overrides.mode?.orchestrator),
+      draft: merge(theme.mode.draft, overrides.mode?.draft),
+    },
     diff: {
       added: merge(theme.diff.added, overrides.diff?.added),
       removed: merge(theme.diff.removed, overrides.diff?.removed),
+    },
+    project: {
+      palette: overrides.project?.palette ?? theme.project.palette,
     },
     elevation: {
       flat: merge(theme.elevation.flat, overrides.elevation?.flat),
       raised: merge(theme.elevation.raised, overrides.elevation?.raised),
       floating: merge(theme.elevation.floating, overrides.elevation?.floating),
     },
+    glass: merge(theme.glass, overrides.glass),
     space: merge(theme.space, overrides.space),
     radius: merge(theme.radius, overrides.radius),
     type: {

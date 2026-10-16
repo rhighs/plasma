@@ -838,7 +838,7 @@ function PromptBubble(props: { readonly row: PromptRow }) {
     <View style={{ alignItems: "flex-end" }}>
       <View
         style={{
-          backgroundColor: theme.background.raised,
+          backgroundColor: theme.background.bubble,
           borderRadius: theme.radius.xl,
           maxWidth: "85%",
           paddingHorizontal: theme.space.md,
@@ -850,7 +850,9 @@ function PromptBubble(props: { readonly row: PromptRow }) {
           style={{
             color: theme.text.primary,
             fontSize: theme.type.size.lg,
-            lineHeight: theme.type.size.lg * theme.type.lineHeight.normal,
+            // The reader's own message is set as prose, the way the reference
+            // sets it, rather than at the tighter leading of a tool row.
+            lineHeight: theme.type.size.lg * theme.type.lineHeight.prose,
           }}
         >
           {props.row.text}
@@ -877,7 +879,7 @@ function ReplyBlock(props: { readonly row: ReplyRow }) {
           color: theme.text.primary,
           flexShrink: 1,
           fontSize: theme.type.size.lg,
-          lineHeight: theme.type.size.lg * theme.type.lineHeight.normal,
+          lineHeight: theme.type.size.lg * theme.type.lineHeight.prose,
         }}
       >
         {props.row.text}
@@ -1013,7 +1015,10 @@ function ToolLine(props: { readonly row: ToolRow; readonly onOpenFile?: (file: s
               color: theme.text.secondary,
               fontSize: theme.type.size.sm,
               lineHeight: theme.type.size.sm * theme.type.lineHeight.normal,
-              padding: theme.space.sm,
+              // The reference's tool detail inset: a tighter vertical step
+              // than its horizontal one.
+              paddingHorizontal: theme.space.smMid,
+              paddingVertical: theme.space.sm,
             }}
           >
             {row.detail}
