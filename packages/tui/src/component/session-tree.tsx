@@ -1,5 +1,6 @@
-import { createMemo, For, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { useConfig } from "../config"
+import { useClient } from "../context/client"
 import { useData } from "../context/data"
 import { currentRun, orchestration } from "../context/orchestration"
 import { useRoute } from "../context/route"
@@ -7,6 +8,10 @@ import { useSessionTabs } from "../context/session-tabs"
 import { useTheme } from "../context/theme"
 import { liveWatchers } from "../context/watch"
 import { Slot } from "../plugin/render"
+import { useToast } from "../ui/toast"
+import { Locale } from "../util/locale"
+import { errorMessage } from "../util/error"
+import { stringWidth } from "../util/string-width"
 import { count, GLYPH, SEP, type Mark } from "./progress/format"
 import { live, stages } from "./progress/pipeline"
 import { tone } from "./progress/pipeline-view"
@@ -37,6 +42,8 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
   const data = useData()
   const theme = useTheme()
   const route = useRoute()
+  const client = useClient()
+  const toast = useToast()
   const tabs = useSessionTabs()
   const config = useConfig()
   const animate = () => config.data.animations ?? true
@@ -63,19 +70,34 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
   const markFor = (id: string): Mark => (data.session.status(id) === "running" ? "active" : "pending")
   // The home route is a pending session: it shows where the next one will sit.
   const pending = createMemo(() => props.sessionID === undefined && tabs.newTab())
+  // Titles read from the start and give up their tail: a middle ellipsis hides what a session is.
+  const fits = (text: string, room: number) => Locale.truncateWidth(text, Math.max(4, room))
+  const [confirming, setConfirming] = createSignal(false)
+  const remove = () => {
+    const id = props.sessionID
+    if (id === undefined) return
+    if (!confirming()) return setConfirming(true)
+    setConfirming(false)
+    void client.api.session.remove({ sessionID: id }).catch((error: unknown) => {
+      toast.show({ message: `Failed to delete the session: ${errorMessage(error)}`, variant: "error" })
+    })
+  }
   const meta = createMemo(() => {
     const item = session()
     if (!item) return ""
     const tokens = item.tokens.input + item.tokens.output + item.tokens.reasoning
     return [item.cost ? `$${item.cost.toFixed(2)}` : "", tokens ? count(tokens) : ""].filter(Boolean).join(SEP)
   })
-  // One tree, roots at the top level: the session on screen first, then the other open sessions.
+  // One tree, roots at the top level. The order is the order the sessions were opened in: where you
+  // are is a selection, not a move.
   const sessions = createMemo(() => {
     const current = root()
     const titles = new Map(tabs.tabs().map((tab) => [tab.sessionID, tab.title]))
-    const open = tabs.tabs().map((tab) => tab.sessionID)
-    const listed = open.filter((id) => data.session.root(id) !== current)
-    return (current === undefined ? listed : [current, ...listed]).map((id) => ({
+    const open = tabs.tabs()
+      .map((tab) => tab.sessionID)
+      .filter((id) => data.session.root(id) !== current)
+    const ids = current !== undefined && !open.includes(current) ? [...open, current] : open
+    return ids.map((id) => ({
       id,
       current: id === current,
       title: data.session.get(id)?.title ?? titles.get(id) ?? "session",
@@ -92,7 +114,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
     route.navigate({ type: "session", sessionID })
   }
   const childRow = (title: string, mark: Mark, sessionID?: string) => (
-    <box flexDirection="row" gap={1} marginLeft={2} onMouseUp={() => open(sessionID)}>
+    <box height={1} flexDirection="row" gap={1} marginLeft={2} onMouseUp={() => open(sessionID)}>
       <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
         {"└──"}
       </text>
@@ -100,7 +122,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
         {markOf(mark)}
       </text>
       <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
-        {title}
+        {fits(title, props.width - 12)}
       </text>
     </box>
   )
@@ -132,7 +154,14 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       <For each={sessions()}>
         {(item) => (
           <>
-            <box flexDirection="row" gap={1} onMouseUp={() => open(item.id)}>
+            <box height={1} flexDirection="row" gap={1} onMouseUp={() => open(item.id)}>
+              <text
+                wrapMode="none"
+                flexShrink={0}
+                fg={item.current ? theme.text.formfield.selected : theme.text.muted}
+              >
+                {item.current ? "▸" : " "}
+              </text>
               <text wrapMode="none" flexShrink={0} fg={tone(theme, markFor(item.id))}>
                 {markOf(markFor(item.id))}
               </text>
@@ -143,7 +172,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
                 minWidth={0}
                 fg={item.current ? theme.text.base : theme.text.muted}
               >
-                {item.title}
+                {fits(item.title, props.width - 7 - (item.current && meta() ? stringWidth(meta()) + 1 : 0))}
               </text>
               <Show when={item.current && meta()}>
                 <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
@@ -204,6 +233,31 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
           </>
         )}
       </For>
+
+      <box marginTop={1}>
+        <box height={1} flexDirection="row" gap={1} onMouseUp={() => tabs.add()}>
+          <text wrapMode="none" flexShrink={0} fg={theme.text.formfield.selected}>
+            +
+          </text>
+          <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+            new session
+          </text>
+          <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+            /new
+          </text>
+        </box>
+        <Show when={props.sessionID}>
+          <box height={1} flexDirection="row" gap={1} onMouseUp={remove}>
+            <text wrapMode="none" flexShrink={0} fg={theme.text.feedback.error.base}>
+              ✕
+            </text>
+            <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+              {confirming() ? "press again to confirm" : "delete session"}
+            </text>
+          </box>
+        </Show>
+      </box>
+
     </box>
   )
 }

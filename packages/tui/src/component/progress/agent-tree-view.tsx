@@ -16,7 +16,8 @@ export function AgentTreeView(props: {
 }) {
   const t = () => props.theme
   const nameWidth = () => Math.max(0, ...props.rows.map((row) => stringWidth(row.prefix + row.name)))
-  const marker = (row: AgentTreeRow) => (row.cursor ? "▸" : " ")
+  // The cursor is where the roster's focus is; `here` is the session on screen. Both are selections.
+  const marker = (row: AgentTreeRow) => (row.cursor || row.here ? "▸" : " ")
   return (
     <Show when={props.rows.length > 0}>
       <box flexDirection="column" flexShrink={0}>
@@ -37,7 +38,15 @@ export function AgentTreeView(props: {
               >
                 <text wrapMode="none" flexShrink={0}>
                   <span> </span>
-                  <span style={{ fg: row().cursor ? t().text.action.primary.focused : t().text.muted }}>
+                  <span
+                    style={{
+                      fg: row().cursor
+                        ? t().text.action.primary.focused
+                        : row().here
+                          ? t().text.formfield.selected
+                          : t().text.muted,
+                    }}
+                  >
                     {marker(row())}
                   </span>
                   <span style={{ fg: t().text.muted }}>{row().prefix}</span>
@@ -46,7 +55,13 @@ export function AgentTreeView(props: {
                   </span>
                   <span
                     style={{
-                      fg: row().cursor ? t().text.action.primary.focused : finished() ? t().text.muted : t().text.base,
+                      fg: row().cursor
+                        ? t().text.action.primary.focused
+                        : row().here
+                          ? t().text.formfield.selected
+                          : finished()
+                            ? t().text.muted
+                            : t().text.base,
                     }}
                   >
                     {row().name}
