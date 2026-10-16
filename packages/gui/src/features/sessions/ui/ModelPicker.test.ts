@@ -129,6 +129,44 @@ function inputText(input: HTMLInputElement, value: string) {
 
 describe("model picker", () => {
   it("shows the model name and effort in the combined picker", () => {
+    setHarnessModels("claude", [
+      {
+        id: "claude:sonnet-5",
+        harness: "claude",
+        name: "Sonnet 5",
+        nativeId: "sonnet-5",
+        settings: [
+          {
+            id: "effort",
+            label: "Reasoning",
+            kind: "select",
+            value: "high",
+            options: [
+              { value: "xhigh", label: "Extra High" },
+              { value: "high", label: "High" },
+              { value: "medium", label: "Medium" },
+              { value: "low", label: "Low" },
+            ],
+          },
+          {
+            id: "fast",
+            label: "Fast",
+            kind: "toggle",
+            value: "false",
+            options: [
+              { value: "true", label: "On" },
+              { value: "false", label: "Off" },
+            ],
+          },
+        ],
+      },
+      {
+        id: "claude:opus-5",
+        harness: "claude",
+        name: "Opus 5",
+        nativeId: "opus-5",
+      },
+    ]);
     const onChange = vi.fn();
     const onSettingsChange = vi.fn();
     act(() =>
@@ -146,9 +184,9 @@ describe("model picker", () => {
     const trigger = container.querySelector<HTMLButtonElement>(
       'button[aria-haspopup="menu"]',
     )!;
-    expect(trigger.textContent).toBe("Grok 4.6High");
+    expect(trigger.textContent).toBe("Sonnet 5High");
     expect(trigger.getAttribute("aria-label")).toBe(
-      "Grok Build Grok 4.6, effort High",
+      "Claude Code Sonnet 5, effort High",
     );
     expect(trigger.querySelector(".text-content\\/50")?.textContent).toBe(
       "High",
@@ -159,16 +197,18 @@ describe("model picker", () => {
     const modelRow = [
       ...container.querySelectorAll<HTMLButtonElement>("button"),
     ].find((button) => button.textContent?.startsWith("Model"))!;
-    expect(modelRow.textContent).toContain("Grok 4.6");
-    expect(modelRow.querySelectorAll("svg")).toHaveLength(2);
+    expect(modelRow.textContent).toContain("Sonnet 5");
+    // Claude's mark is an image; the chevron is the row's only svg.
+    expect(modelRow.querySelector("img")).not.toBeNull();
+    expect(modelRow.querySelectorAll("svg")).toHaveLength(1);
 
     hover(modelRow);
     const modelFlyout = container.querySelector<HTMLElement>(
       '[role="dialog"][aria-label="Models"]',
     )!;
-    expect(modelFlyout.style.height).toBe("440px");
-    expect(modelFlyout.dataset.minHeight).toBe("442");
-    expect(modelFlyout.dataset.maxHeight).toBe("442");
+    expect(modelFlyout.style.height).toBe("152px");
+    expect(modelFlyout.dataset.minHeight).toBe("154");
+    expect(modelFlyout.dataset.maxHeight).toBe("154");
     expect(
       container.querySelector('[role="tablist"][aria-orientation="vertical"]'),
     ).not.toBeNull();
@@ -176,18 +216,18 @@ describe("model picker", () => {
       container.querySelector('[role="tab"][aria-label="Favorites"]'),
     ).not.toBeNull();
     expect(
-      container.querySelector('[role="tab"][aria-label="Antigravity"]'),
+      container.querySelector('[role="tab"][aria-label="Codex"]'),
     ).not.toBeNull();
-    const grokTab = container.querySelector<HTMLButtonElement>(
-      '[role="tab"][aria-label="Grok Build"]',
+    const claudeTab = container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Claude Code"]',
     )!;
-    expect(grokTab.className).toContain("rounded-md");
-    expect(grokTab.className).not.toContain("transition");
-    hover(grokTab);
-    expect(grokTab.getAttribute("aria-selected")).toBe("true");
+    expect(claudeTab.className).toContain("rounded-md");
+    expect(claudeTab.className).not.toContain("transition");
+    hover(claudeTab);
+    expect(claudeTab.getAttribute("aria-selected")).toBe("true");
     expect(
       [...container.querySelectorAll('[role="option"]')].some(
-        (option) => option.textContent === "Grok 4.6",
+        (option) => option.textContent === "Sonnet 5",
       ),
     ).toBe(true);
     const selectedOption = container.querySelector<HTMLButtonElement>(
@@ -341,25 +381,25 @@ describe("model picker", () => {
     expect(rows.some((row) => row.startsWith("Fast"))).toBe(true);
   });
 
-  it("groups OpenCode models by provider and searches provider names", () => {
-    setHarnessModels("opencode", [
+  it("groups provider-scoped models by provider and searches provider names", () => {
+    setHarnessModels("supercode", [
       {
-        id: "opencode:opencode-go/gpt-5.6-luna",
-        harness: "opencode",
+        id: "supercode:opencode-go/gpt-5.6-luna",
+        harness: "supercode",
         name: "GPT-5.6 Luna",
         nativeId: "opencode-go/gpt-5.6-luna",
         provider: { id: "opencode-go", name: "OpenCode Go" },
       },
       {
-        id: "opencode:openai/gpt-5.6-luna",
-        harness: "opencode",
+        id: "supercode:openai/gpt-5.6-luna",
+        harness: "supercode",
         name: "GPT-5.6 Luna",
         nativeId: "openai/gpt-5.6-luna",
         provider: { id: "openai", name: "OpenAI" },
       },
       {
-        id: "opencode:openai/gpt-5.6-luna-fast",
-        harness: "opencode",
+        id: "supercode:openai/gpt-5.6-luna-fast",
+        harness: "supercode",
         name: "GPT-5.6 Luna Fast",
         nativeId: "openai/gpt-5.6-luna-fast",
         provider: { id: "openai", name: "OpenAI" },
@@ -369,8 +409,8 @@ describe("model picker", () => {
     act(() =>
       root.render(
         createElement(ModelPicker, {
-          harness: "opencode",
-          model: "opencode:opencode-go/gpt-5.6-luna",
+          harness: "supercode",
+          model: "supercode:opencode-go/gpt-5.6-luna",
           values: {},
           onChange: vi.fn(),
           onSettingsChange: vi.fn(),
@@ -382,7 +422,7 @@ describe("model picker", () => {
       'button[aria-haspopup="menu"]',
     )!;
     expect(trigger.getAttribute("aria-label")).toBe(
-      "OpenCode, OpenCode Go, GPT-5.6 Luna",
+      "Supercode, OpenCode Go, GPT-5.6 Luna",
     );
     act(() => trigger.click());
     const modelRow = [
@@ -423,26 +463,26 @@ describe("model picker", () => {
     expect(container.querySelectorAll('[role="option"]')).toHaveLength(2);
   });
 
-  it("groups omp models by provider in keyboard order", () => {
-    // omp sorts by model name, so providers arrive interleaved.
-    setHarnessModels("omp", [
+  it("groups provider-scoped models by provider in keyboard order", () => {
+    // The catalog sorts by model name, so providers arrive interleaved.
+    setHarnessModels("supercode", [
       {
-        id: "omp:anthropic/claude-sonnet-5",
-        harness: "omp",
+        id: "supercode:anthropic/claude-sonnet-5",
+        harness: "supercode",
         name: "Claude Sonnet 5",
         nativeId: "anthropic/claude-sonnet-5",
         provider: { id: "anthropic", name: "Anthropic" },
       },
       {
-        id: "omp:github-copilot/claude-sonnet-5",
-        harness: "omp",
+        id: "supercode:github-copilot/claude-sonnet-5",
+        harness: "supercode",
         name: "Claude Sonnet 5",
         nativeId: "github-copilot/claude-sonnet-5",
         provider: { id: "github-copilot", name: "GitHub Copilot" },
       },
       {
-        id: "omp:anthropic/claude-opus-5",
-        harness: "omp",
+        id: "supercode:anthropic/claude-opus-5",
+        harness: "supercode",
         name: "Claude Opus 5",
         nativeId: "anthropic/claude-opus-5",
         provider: { id: "anthropic", name: "Anthropic" },
@@ -453,8 +493,8 @@ describe("model picker", () => {
     act(() =>
       root.render(
         createElement(ModelPicker, {
-          harness: "omp",
-          model: "omp:anthropic/claude-sonnet-5",
+          harness: "supercode",
+          model: "supercode:anthropic/claude-sonnet-5",
           values: {},
           hideSettings: true,
           onChange,
@@ -487,39 +527,42 @@ describe("model picker", () => {
     options[0].focus();
     keyDown(options[0], "ArrowDown");
     keyDown(options[0], "Enter");
-    expect(onChange).toHaveBeenCalledWith("omp", "omp:anthropic/claude-opus-5");
+    expect(onChange).toHaveBeenCalledWith(
+      "supercode",
+      "supercode:anthropic/claude-opus-5",
+    );
   });
 
   it("names the source of same-name favorites from different providers", () => {
-    setHarnessModels("cursor", [
+    setHarnessModels("claude", [
       {
-        id: "cursor:auto",
+        id: "claude:auto",
         harness: "claude",
         name: "Auto",
         nativeId: "auto",
       },
       {
-        id: "cursor:muse-spark-1.3",
+        id: "claude:muse-spark-1.3",
         harness: "claude",
         name: "Muse Spark 1.3",
         nativeId: "muse-spark-1.3",
       },
     ]);
-    setHarnessModels("opencode", [
+    setHarnessModels("supercode", [
       {
-        id: "opencode:opencode-go/muse-spark-1.3",
-        harness: "opencode",
+        id: "supercode:acme/muse-spark-1.3",
+        harness: "supercode",
         name: "Muse Spark 1.3",
-        nativeId: "opencode-go/muse-spark-1.3",
-        provider: { id: "opencode-go", name: "OpenCode Go" },
+        nativeId: "acme/muse-spark-1.3",
+        provider: { id: "acme", name: "Acme Cloud" },
       },
     ]);
     localStorage.setItem(
       "monocode.favoriteModels",
       JSON.stringify([
-        "cursor:auto",
-        "cursor:muse-spark-1.3",
-        "opencode:opencode-go/muse-spark-1.3",
+        "claude:auto",
+        "claude:muse-spark-1.3",
+        "supercode:acme/muse-spark-1.3",
       ]),
     );
 
@@ -527,7 +570,7 @@ describe("model picker", () => {
       root.render(
         createElement(ModelPicker, {
           harness: "claude",
-          model: "cursor:auto",
+          model: "claude:auto",
           values: {},
           onChange: vi.fn(),
           onSettingsChange: vi.fn(),
@@ -552,13 +595,35 @@ describe("model picker", () => {
       (option) => option.getAttribute("aria-label"),
     );
     expect(options).toEqual([
-      "Auto, Cursor",
-      "Muse Spark 1.3, Cursor",
-      "Muse Spark 1.3, OpenCode Go",
+      "Auto, Claude Code",
+      "Muse Spark 1.3, Claude Code",
+      "Muse Spark 1.3, Acme Cloud",
     ]);
   });
 
   it("can move effort into a dedicated composer control", () => {
+    setHarnessModels("claude", [
+      {
+        id: "claude:sonnet-5",
+        harness: "claude",
+        name: "Sonnet 5",
+        nativeId: "sonnet-5",
+        settings: [
+          {
+            id: "effort",
+            label: "Reasoning",
+            kind: "select",
+            value: "high",
+            options: [
+              { value: "xhigh", label: "Extra High" },
+              { value: "high", label: "High" },
+              { value: "medium", label: "Medium" },
+              { value: "low", label: "Low" },
+            ],
+          },
+        ],
+      },
+    ]);
     const onSettingsChange = vi.fn();
     act(() =>
       root.render(
@@ -584,9 +649,9 @@ describe("model picker", () => {
     );
 
     const modelTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Grok Build Grok 4.6"]',
+      'button[aria-label="Claude Code Sonnet 5"]',
     )!;
-    expect(modelTrigger.textContent).toBe("Grok 4.6");
+    expect(modelTrigger.textContent).toBe("Sonnet 5");
     act(() => modelTrigger.click());
     expect(
       [...container.querySelectorAll<HTMLButtonElement>("button")].some(
@@ -610,12 +675,12 @@ describe("model picker", () => {
   });
 
   it("opens the model list with no intermediate menu when settings live beside the picker", () => {
-    setHarnessModels("cursor", [
+    setHarnessModels("claude", [
       {
         id: "claude:sonnet-5",
         harness: "claude",
-        name: "Composer 2.5",
-        nativeId: "composer-2.5",
+        name: "Sonnet 5",
+        nativeId: "sonnet-5",
         settings: [
           {
             id: "fast",
@@ -672,12 +737,12 @@ describe("model picker", () => {
   });
 
   it("focuses the model search when the models submenu opens", async () => {
-    setHarnessModels("cursor", [
+    setHarnessModels("claude", [
       {
         id: "claude:sonnet-5",
         harness: "claude",
-        name: "Composer 2.5",
-        nativeId: "composer-2.5",
+        name: "Sonnet 5",
+        nativeId: "sonnet-5",
         settings: [],
       },
     ]);
@@ -711,11 +776,11 @@ describe("model picker", () => {
     expect(document.activeElement).toBe(search);
   });
 
-  it("renders the OpenCode variant as a beside-picker pill", () => {
-    setHarnessModels("opencode", [
+  it("renders a variant effort setting as a beside-picker pill", () => {
+    setHarnessModels("supercode", [
       {
-        id: "opencode:some-cloud/spark-1",
-        harness: "opencode",
+        id: "supercode:some-cloud/spark-1",
+        harness: "supercode",
         name: "Spark 1",
         nativeId: "some-cloud/spark-1",
         provider: { id: "some-cloud", name: "Some Cloud" },
@@ -738,8 +803,8 @@ describe("model picker", () => {
     act(() =>
       root.render(
         createElement(ModelControlPills, {
-          harness: "opencode",
-          model: "opencode:some-cloud/spark-1",
+          harness: "supercode",
+          model: "supercode:some-cloud/spark-1",
           values: { variant: "high" },
           onSettingsChange: vi.fn(),
         }),
@@ -756,7 +821,7 @@ describe("model picker", () => {
     ).not.toBeNull();
   });
 
-  it.each(["pi", "omp"] as const)(
+  it.each(["supercode", "codex"] as const)(
     "shows an effort icon for %s thinking levels",
     (harness) => {
       const model = `${harness}:gpt-5.4-mini`;
@@ -849,8 +914,8 @@ describe("model picker", () => {
       values: { reasoningEffort: "high" },
     },
     {
-      harness: "opencode" as const,
-      modelId: "opencode:spark/spark-1",
+      harness: "supercode" as const,
+      modelId: "supercode:spark/spark-1",
       settingId: "variant",
       settingLabel: "Variant",
       values: { variant: "high" },
@@ -858,13 +923,6 @@ describe("model picker", () => {
     {
       harness: "claude" as const,
       modelId: "claude:opus",
-      settingId: "effort",
-      settingLabel: "Effort",
-      values: { effort: "high" },
-    },
-    {
-      harness: "claude" as const,
-      modelId: "cursor:gpt-5",
       settingId: "effort",
       settingLabel: "Effort",
       values: { effort: "high" },
@@ -1095,12 +1153,12 @@ describe("model picker", () => {
   });
 
   it("opens the model list directly when settings live beside the picker", async () => {
-    setHarnessModels("cursor", [
+    setHarnessModels("claude", [
       {
         id: "claude:sonnet-5",
         harness: "claude",
-        name: "Composer 2.5",
-        nativeId: "composer-2.5",
+        name: "Sonnet 5",
+        nativeId: "sonnet-5",
         settings: [
           {
             id: "fast",
@@ -1138,7 +1196,7 @@ describe("model picker", () => {
       '[role="dialog"][aria-label="Models"]',
     )!;
     expect(flyout).not.toBeNull();
-    expect(flyout.textContent).toContain("Composer 2.5");
+    expect(flyout.textContent).toContain("Sonnet 5");
 
     // Search takes focus once the flyout is on screen.
     await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
@@ -1150,19 +1208,19 @@ describe("model picker", () => {
       '[role="option"][aria-selected="true"]',
     )!;
     act(() => selected.click());
-    expect(onChange).toHaveBeenCalledWith("cursor", "claude:sonnet-5");
+    expect(onChange).toHaveBeenCalledWith("claude", "claude:sonnet-5");
   });
 
   it("picks the highlighted model on Enter even when focus sits on another row", () => {
-    setHarnessModels("cursor", [
+    setHarnessModels("claude", [
       {
-        id: "cursor:first",
+        id: "claude:first",
         harness: "claude",
         name: "First",
         nativeId: "first",
       },
       {
-        id: "cursor:second",
+        id: "claude:second",
         harness: "claude",
         name: "Second",
         nativeId: "second",
@@ -1173,7 +1231,7 @@ describe("model picker", () => {
       root.render(
         createElement(ModelPicker, {
           harness: "claude",
-          model: "cursor:first",
+          model: "claude:first",
           values: {},
           hideSettings: true,
           onChange,
@@ -1195,19 +1253,19 @@ describe("model picker", () => {
     keyDown(options[0], "ArrowDown");
     keyDown(options[0], "Enter");
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith("cursor", "cursor:second");
+    expect(onChange).toHaveBeenCalledWith("claude", "claude:second");
   });
 
   it("leaves favorite toggles to native activation on Enter", () => {
-    setHarnessModels("cursor", [
+    setHarnessModels("claude", [
       {
-        id: "cursor:first",
+        id: "claude:first",
         harness: "claude",
         name: "First",
         nativeId: "first",
       },
       {
-        id: "cursor:second",
+        id: "claude:second",
         harness: "claude",
         name: "Second",
         nativeId: "second",
@@ -1218,7 +1276,7 @@ describe("model picker", () => {
       root.render(
         createElement(ModelPicker, {
           harness: "claude",
-          model: "cursor:first",
+          model: "claude:first",
           values: {},
           hideSettings: true,
           onChange,
@@ -1262,11 +1320,11 @@ describe("model picker", () => {
     ].find((button) => button.textContent?.startsWith("Model"))!;
     hover(modelRow);
 
-    const openCodeTab = container.querySelector<HTMLButtonElement>(
-      '[role="tab"][aria-label="OpenCode"]',
+    const codexTab = container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Codex"]',
     )!;
-    hover(openCodeTab);
-    expect(openCodeTab.getAttribute("aria-selected")).toBe("true");
+    hover(codexTab);
+    expect(codexTab.getAttribute("aria-selected")).toBe("true");
 
     act(() => trigger.click());
     act(() => trigger.click());
@@ -1277,14 +1335,22 @@ describe("model picker", () => {
 
     expect(
       container
-        .querySelector('[role="tab"][aria-label="Grok Build"]')
+        .querySelector('[role="tab"][aria-label="Claude Code"]')
         ?.getAttribute("aria-selected"),
     ).toBe("true");
   });
 
   it("quick-switches between recently used models on right-click", () => {
+    setHarnessModels("codex", [
+      {
+        id: "codex:gpt-5.6-sol",
+        harness: "codex",
+        name: "GPT-5.6 Sol",
+        nativeId: "gpt-5.6-sol",
+      },
+    ]);
     saveRecentModelChoice("claude", "claude:opus-5");
-    saveRecentModelChoice("cursor", "claude:sonnet-5");
+    saveRecentModelChoice("codex", "codex:gpt-5.6-sol");
     const onChange = vi.fn();
     act(() =>
       root.render(
@@ -1315,31 +1381,31 @@ describe("model picker", () => {
       ),
     ];
     expect(recentItems).toHaveLength(3);
-    const grokModel = recentItems.find((item) =>
-      item.textContent?.includes("Grok 4.6"),
+    const codexModel = recentItems.find((item) =>
+      item.textContent?.includes("GPT-5.6"),
     )!;
     const claudeModel = recentItems.find((item) =>
       item.textContent?.includes("Opus 5"),
     )!;
-    const cursorModel = recentItems.find((item) =>
-      item.textContent?.includes("Composer 2.5"),
+    const currentModel = recentItems.find((item) =>
+      item.textContent?.includes("Sonnet 5"),
     )!;
-    expect(cursorModel.textContent).toContain("Cursor");
-    expect(cursorModel.querySelector("svg")).not.toBeNull();
+    expect(codexModel.textContent).toContain("Codex");
+    expect(codexModel.querySelector("img")).not.toBeNull();
 
     // The composer can retain focus after opening its toolbar menu. Recent
     // model navigation still needs to own these keys in that state.
     trigger.focus();
-    expect(grokModel.className).toContain("bg-selection");
+    expect(currentModel.className).toContain("bg-selection");
     keyDown(trigger, "ArrowUp");
     expect(claudeModel.className).toContain("bg-selection");
     keyDown(trigger, "ArrowDown");
-    expect(grokModel.className).toContain("bg-selection");
+    expect(currentModel.className).toContain("bg-selection");
     keyDown(trigger, "ArrowDown");
-    expect(cursorModel.className).toContain("bg-selection");
+    expect(codexModel.className).toContain("bg-selection");
 
     keyDown(trigger, "Enter");
-    expect(onChange).toHaveBeenCalledWith("cursor", "claude:sonnet-5");
+    expect(onChange).toHaveBeenCalledWith("codex", "codex:gpt-5.6-sol");
     expect(
       container.querySelector(
         '[role="menu"][aria-label="Recently used models"]',

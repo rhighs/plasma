@@ -37,7 +37,7 @@ describe("newSessionForProject", () => {
     setProjectProviderHidden("/repo/a", "claude", true);
     const seed = newSession("claude", "/repo/a", "claude:opus-5");
     const session = newSessionForProject(seed, "/repo/a");
-    expect(session.harness).toBe("codex");
+    expect(session.harness).toBe("supercode");
     expect(session.cwd).toBe("/repo/a");
   });
 
@@ -49,11 +49,11 @@ describe("newSessionForProject", () => {
   });
 
   it("uses the project default provider even when the seed one is allowed", () => {
-    setProjectDefaultProvider("/repo/a", "cursor", "claude:sonnet-5");
+    setProjectDefaultProvider("/repo/a", "codex", "codex:gpt-5.6-sol");
     const seed = newSession("claude", "/repo/a", "claude:opus-5");
     const session = newSessionForProject(seed, "/repo/a");
-    expect(session.harness).toBe("cursor");
-    expect(session.model).toBe("claude:sonnet-5");
+    expect(session.harness).toBe("codex");
+    expect(session.model).toBe("codex:gpt-5.6-sol");
   });
 
   it("applies a project model override to the carried provider", () => {
@@ -81,13 +81,13 @@ describe("retargetSessionToProject", () => {
   });
 
   it("adopts the project defaults while keeping the session identity", () => {
-    setProjectDefaultProvider("/repo/a", "cursor", "claude:sonnet-5");
+    setProjectDefaultProvider("/repo/a", "codex", "codex:gpt-5.6-sol");
     const blank = newSession("claude", "~", "claude:opus-5");
     const retargeted = retargetSessionToProject(blank, "/repo/a");
     expect(retargeted.id).toBe(blank.id);
     expect(retargeted.cwd).toBe("/repo/a");
-    expect(retargeted.harness).toBe("cursor");
-    expect(retargeted.model).toBe("claude:sonnet-5");
+    expect(retargeted.harness).toBe("codex");
+    expect(retargeted.model).toBe("codex:gpt-5.6-sol");
   });
 
   it("keeps the session's provider when the project has no defaults", () => {
@@ -98,14 +98,14 @@ describe("retargetSessionToProject", () => {
   });
 
   it("drops provider-bound fields when retargeting changes the harness", () => {
-    setProjectDefaultProvider("/repo/a", "cursor", "claude:sonnet-5");
+    setProjectDefaultProvider("/repo/a", "codex", "codex:gpt-5.6-sol");
     const blank: Session = {
       ...newSession("claude", "~", "claude:opus-5"),
       providerSessionId: "claude-session",
       providerAccountId: "claude-account",
     };
     const retargeted = retargetSessionToProject(blank, "/repo/a");
-    expect(retargeted.harness).toBe("cursor");
+    expect(retargeted.harness).toBe("codex");
     expect(retargeted.providerSessionId).toBeUndefined();
     expect(retargeted.providerAccountId).toBeUndefined();
   });

@@ -652,13 +652,13 @@ describe("sanitizeSessionForPersist", () => {
         id: "h1",
         role: "handoff",
         text: "",
-        handoff: { from: "cursor", to: "claude", status: "preparing" },
+        handoff: { from: "claude", to: "codex", status: "preparing" },
       },
     ];
     const persisted = sanitizeSessionForPersist(session);
     expect(persisted.blocks[1]).toMatchObject({
       role: "handoff",
-      handoff: { from: "cursor", to: "claude", status: "ready", pending: true },
+      handoff: { from: "claude", to: "codex", status: "ready", pending: true },
     });
   });
 

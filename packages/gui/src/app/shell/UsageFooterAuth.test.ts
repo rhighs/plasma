@@ -112,13 +112,13 @@ describe("UsageFooter provider authentication", () => {
     expect(rateLimitsFetch.fetchCodexRateLimits).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a healthy Grok provider label non-interactive", () => {
+  it("keeps a healthy Claude provider label non-interactive", () => {
     act(() =>
       root.render(
         createElement(UsageFooter, {
           providers: [],
           session: {
-            id: "grok-session",
+            id: "claude-session",
             harness: "claude",
             authRequired: false,
           },
@@ -126,13 +126,13 @@ describe("UsageFooter provider authentication", () => {
       ),
     );
 
-    expect(container.textContent).toContain("grok");
+    expect(container.textContent).toContain("claude");
     expect(container.textContent).not.toContain("sign in");
     expect(container.querySelector("button")).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("opens Grok sign-in from its footer provider popover", async () => {
+  it("opens Claude sign-in from its footer provider popover", async () => {
     let finishLogin: (() => void) | undefined;
     auth.loginHarness.mockImplementation(
       () =>
@@ -145,7 +145,7 @@ describe("UsageFooter provider authentication", () => {
         createElement(UsageFooter, {
           providers: [],
           session: {
-            id: "grok-session",
+            id: "claude-session",
             harness: "claude",
             authRequired: true,
           },
@@ -153,16 +153,16 @@ describe("UsageFooter provider authentication", () => {
       ),
     );
 
-    expect(container.textContent).toContain("grok");
+    expect(container.textContent).toContain("claude");
     expect(container.textContent).toContain("sign in");
-    act(() => button("Grok Build sign-in required").click());
+    act(() => button("Claude Code sign-in required").click());
 
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain("Authentication required");
     expect(dialog?.querySelector(".size-9")).not.toBeNull();
 
-    act(() => button("Sign in to Grok Build").click());
-    expect(auth.loginHarness).toHaveBeenCalledWith("grok");
+    act(() => button("Sign in to Claude Code").click());
+    expect(auth.loginHarness).toHaveBeenCalledWith("claude");
     expect(dialog?.textContent).toContain("Waiting for browser…");
 
     await act(async () => finishLogin?.());

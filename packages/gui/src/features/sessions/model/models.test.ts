@@ -185,10 +185,10 @@ describe("model settings memory", () => {
     ).toEqual({ effort: "xhigh", fast: "true" });
   });
 
-  it("treats OpenCode variant as the effort setting", () => {
+  it("treats a variant setting as the effort setting", () => {
     const model: AgentModel = {
-      id: "opencode:some-cloud/spark-1",
-      harness: "opencode",
+      id: "claude:some-cloud/spark-1",
+      harness: "claude",
       name: "Spark 1",
       nativeId: "some-cloud/spark-1",
       settings: [
@@ -224,28 +224,28 @@ describe("provider defaults", () => {
   });
 
   it("remembers a model per provider without changing the default provider", () => {
-    saveLastModelChoice("claude", "cursor:grok-4.6");
+    saveLastModelChoice("codex", "codex:gpt-5.6-sol");
     saveDefaultModel("claude", "claude:opus-5");
-    saveDefaultModel("opencode", "opencode:glm-5");
+    saveDefaultModel("supercode", "supercode:default");
     expect(loadLastModelChoice()).toEqual({
-      harness: "claude",
-      model: "cursor:grok-4.6",
+      harness: "codex",
+      model: "codex:gpt-5.6-sol",
     });
     expect(loadDefaultModels()).toEqual({
-      cursor: "cursor:grok-4.6",
+      codex: "codex:gpt-5.6-sol",
       claude: "claude:opus-5",
-      opencode: "opencode:glm-5",
+      supercode: "supercode:default",
     });
     expect(preferredModelId("claude")).toBe("claude:opus-5");
-    expect(preferredModelId("cursor")).toBe("cursor:grok-4.6");
+    expect(preferredModelId("codex")).toBe("codex:gpt-5.6-sol");
   });
 
   it("falls back to lastModel for the default provider when no map exists", () => {
     localStorage.setItem(
       "monocode.lastModel",
-      JSON.stringify({ harness: "claude", model: "cursor:grok-4.6" }),
+      JSON.stringify({ harness: "codex", model: "codex:gpt-5.6-sol" }),
     );
-    expect(preferredModelId("cursor")).toBe("cursor:grok-4.6");
+    expect(preferredModelId("codex")).toBe("codex:gpt-5.6-sol");
     expect(preferredModelId("claude")).toBe(defaultModelId("claude"));
   });
 
@@ -260,7 +260,7 @@ describe("provider defaults", () => {
   it("keeps catalog defaults when nothing is saved", () => {
     expect(defaultSessionChoice()).toEqual({
       harness: "claude",
-      model: defaultModelId("cursor"),
+      model: defaultModelId("claude"),
     });
   });
 
@@ -268,8 +268,8 @@ describe("provider defaults", () => {
     saveLastModelChoice("claude", "claude:opus-5");
     setProjectProviderHidden("/repo/a", "claude", true);
     expect(defaultSessionChoice("/repo/a")).toEqual({
-      harness: "codex",
-      model: defaultModelId("codex"),
+      harness: "supercode",
+      model: defaultModelId("supercode"),
     });
     expect(defaultSessionChoice("/repo/b")).toEqual({
       harness: "claude",
@@ -279,10 +279,10 @@ describe("provider defaults", () => {
 
   it("uses a project's own provider and model when set", () => {
     saveLastModelChoice("claude", "claude:opus-5");
-    setProjectDefaultProvider("/repo/a", "cursor", "claude:sonnet-5");
+    setProjectDefaultProvider("/repo/a", "codex", "codex:gpt-5.6-sol");
     expect(defaultSessionChoice("/repo/a")).toEqual({
-      harness: "claude",
-      model: "claude:sonnet-5",
+      harness: "codex",
+      model: "codex:gpt-5.6-sol",
     });
     expect(defaultSessionChoice("/repo/b")).toEqual({
       harness: "claude",
@@ -291,60 +291,63 @@ describe("provider defaults", () => {
   });
 
   it("keeps a provider the project still allows", () => {
-    setProjectProviderHidden("/repo/a", "cursor", true);
+    setProjectProviderHidden("/repo/a", "codex", true);
     expect(firstEnabledHarness("/repo/a", "claude")).toBe("claude");
-    expect(firstEnabledHarness("/repo/a", "cursor")).toBe("claude");
+    expect(firstEnabledHarness("/repo/a", "codex")).toBe("supercode");
+    expect(firstEnabledHarness("/repo/b", "codex")).toBe("codex");
   });
 
   it("keeps the six most recently used unique models", () => {
     saveRecentModelChoice("claude", "claude:opus-5");
-    saveRecentModelChoice("cursor", "claude:sonnet-5");
-    saveRecentModelChoice("grok", "claude:sonnet-5");
-    saveRecentModelChoice("opencode", "opencode:glm-5");
-    saveRecentModelChoice("pi", "pi:default");
-    saveRecentModelChoice("omp", "omp:default");
-    saveRecentModelChoice("fx", "fx:zai/glm-5.2-fast");
-    saveRecentModelChoice("cursor", "claude:sonnet-5");
+    saveRecentModelChoice("codex", "codex:gpt-5.6-sol");
+    saveRecentModelChoice("supercode", "supercode:default");
+    saveRecentModelChoice("claude", "claude:sonnet-5");
+    saveRecentModelChoice("codex", "codex:gpt-5.5");
+    saveRecentModelChoice("supercode", "supercode:fast");
+    saveRecentModelChoice("claude", "claude:opus-5");
 
     expect(loadRecentModelChoices()).toEqual([
+      { harness: "claude", model: "claude:opus-5" },
+      { harness: "supercode", model: "supercode:fast" },
+      { harness: "codex", model: "codex:gpt-5.5" },
       { harness: "claude", model: "claude:sonnet-5" },
-      { harness: "fx", model: "fx:zai/glm-5.2-fast" },
-      { harness: "omp", model: "omp:default" },
-      { harness: "codex", model: "pi:default" },
-      { harness: "opencode", model: "opencode:glm-5" },
-      { harness: "claude", model: "claude:sonnet-5" },
+      { harness: "supercode", model: "supercode:default" },
+      { harness: "codex", model: "codex:gpt-5.6-sol" },
     ]);
   });
 });
 
 describe("model picker tabs", () => {
   const available = (id: HarnessId) =>
-    id === "claude" || id === "fx" || id === "cursor";
+    id === "supercode" || id === "claude" || id === "codex";
 
   it("starts with favorites then installed providers", () => {
     expect(modelPickerTabs(available)).toEqual([
       "favorites",
+      "supercode",
       "claude",
-      "cursor",
-      "fx",
+      "codex",
     ]);
   });
 
   it("wraps left and right across favorites and providers", () => {
-    expect(stepModelPickerTab("favorites", 1, available)).toBe("claude");
-    expect(stepModelPickerTab("claude", 1, available)).toBe("cursor");
-    expect(stepModelPickerTab("fx", 1, available)).toBe("favorites");
-    expect(stepModelPickerTab("favorites", -1, available)).toBe("fx");
+    expect(stepModelPickerTab("favorites", 1, available)).toBe("supercode");
+    expect(stepModelPickerTab("supercode", 1, available)).toBe("claude");
+    expect(stepModelPickerTab("codex", 1, available)).toBe("favorites");
+    expect(stepModelPickerTab("favorites", -1, available)).toBe("codex");
   });
 
   it("treats an unavailable current tab as the start of the list", () => {
-    expect(stepModelPickerTab("pi", 1, available)).toBe("claude");
+    expect(stepModelPickerTab("supercode", 1, (id) => id === "claude")).toBe(
+      "claude",
+    );
   });
 
   it("falls back to favorites when the current tab is hidden", () => {
-    expect(coerceModelPickerTab("pi", available)).toBe("favorites");
-    expect(coerceModelPickerTab("cursor", available)).toBe("cursor");
-    expect(coerceModelPickerTab("favorites", available)).toBe("favorites");
+    const visible = (id: HarnessId) => id === "claude" || id === "codex";
+    expect(coerceModelPickerTab("supercode", visible)).toBe("favorites");
+    expect(coerceModelPickerTab("claude", visible)).toBe("claude");
+    expect(coerceModelPickerTab("favorites", visible)).toBe("favorites");
   });
 });
 
@@ -354,28 +357,28 @@ describe("picker provider visibility", () => {
 
   it("shows every provider until the user hides one", () => {
     expect(loadHiddenPickerProviders()).toEqual([]);
-    expect(isPickerProviderVisible("pi")).toBe(true);
-    savePickerProviderVisible("pi", false);
-    savePickerProviderVisible("omp", false);
-    expect(isPickerProviderVisible("pi")).toBe(false);
-    expect(isPickerProviderVisible("omp")).toBe(false);
+    expect(isPickerProviderVisible("codex")).toBe(true);
+    savePickerProviderVisible("codex", false);
+    savePickerProviderVisible("supercode", false);
+    expect(isPickerProviderVisible("codex")).toBe(false);
+    expect(isPickerProviderVisible("supercode")).toBe(false);
     expect(isPickerProviderVisible("claude")).toBe(true);
-    expect(loadHiddenPickerProviders()).toEqual(["pi", "omp"]);
-    savePickerProviderVisible("pi", true);
-    expect(isPickerProviderVisible("pi")).toBe(true);
-    expect(loadHiddenPickerProviders()).toEqual(["omp"]);
+    expect(loadHiddenPickerProviders()).toEqual(["codex", "supercode"]);
+    savePickerProviderVisible("codex", true);
+    expect(isPickerProviderVisible("codex")).toBe(true);
+    expect(loadHiddenPickerProviders()).toEqual(["supercode"]);
   });
 
   it("omits hidden providers even before an install probe", () => {
-    savePickerProviderVisible("fx", false);
-    expect(showProviderInModelPicker("fx", true, false)).toBe(false);
+    savePickerProviderVisible("codex", false);
+    expect(showProviderInModelPicker("codex", true, false)).toBe(false);
     expect(showProviderInModelPicker("claude", true, false)).toBe(true);
   });
 
   it("omits uninstalled providers after the probe, keeps them before", () => {
-    expect(showProviderInModelPicker("pi", false, false)).toBe(true);
-    expect(showProviderInModelPicker("pi", false, true)).toBe(false);
-    expect(showProviderInModelPicker("pi", true, true)).toBe(true);
+    expect(showProviderInModelPicker("supercode", false, false)).toBe(true);
+    expect(showProviderInModelPicker("supercode", false, true)).toBe(false);
+    expect(showProviderInModelPicker("supercode", true, true)).toBe(true);
   });
 });
 
@@ -406,18 +409,18 @@ describe("live catalog overlays", () => {
     });
   });
 
-  it("is empty until a CLI catalog replaces the fallback list", () => {
-    expect(hasLiveCatalog("pi")).toBe(false);
-    setHarnessModels("pi", [
+  it("is empty until a managed provider catalog replaces the fallback list", () => {
+    expect(hasLiveCatalog("supercode")).toBe(false);
+    setHarnessModels("supercode", [
       {
-        id: "pi:opus",
-        harness: "codex",
-        name: "Opus",
-        nativeId: "anthropic/opus",
+        id: "supercode:server-model",
+        harness: "supercode",
+        name: "Server Model",
+        nativeId: "server-model",
       },
     ]);
-    expect(hasLiveCatalog("pi")).toBe(true);
-    expect(hasLiveCatalog("omp")).toBe(false);
+    expect(hasLiveCatalog("supercode")).toBe(true);
+    expect(hasLiveCatalog("codex")).toBe(false);
   });
 
   it("keeps saved Claude versions distinct from a live alias", () => {

@@ -40,34 +40,34 @@ describe("project provider settings", () => {
   });
 
   it("stores per-provider models and hidden providers", () => {
-    setProjectDefaultModel("/repo/a", "cursor", "cursor:composer-2.5");
-    setProjectProviderHidden("/repo/a", "grok", true);
-    setProjectProviderHidden("/repo/a", "omp", true);
-    setProjectProviderHidden("/repo/a", "grok", false);
+    setProjectDefaultModel("/repo/a", "codex", "codex:gpt-5.6-luna");
+    setProjectProviderHidden("/repo/a", "claude", true);
+    setProjectProviderHidden("/repo/a", "codex", true);
+    setProjectProviderHidden("/repo/a", "claude", false);
     expect(loadProjectProviderSettings("/repo/a")).toEqual({
-      models: { cursor: "cursor:composer-2.5" },
-      hidden: ["omp"],
+      models: { codex: "codex:gpt-5.6-luna" },
+      hidden: ["codex"],
     });
   });
 
   it("scopes settings to the project path", () => {
-    setProjectProviderHidden("/repo/a", "cursor", true);
+    setProjectProviderHidden("/repo/a", "claude", true);
     expect(loadProjectProviderSettings("/repo/b")).toEqual({});
   });
 
   it("treats trailing slashes as the same project", () => {
-    setProjectProviderHidden("/repo/a/", "cursor", true);
-    expect(loadProjectProviderSettings("/repo/a").hidden).toEqual(["cursor"]);
+    setProjectProviderHidden("/repo/a/", "claude", true);
+    expect(loadProjectProviderSettings("/repo/a").hidden).toEqual(["claude"]);
   });
 
   it("drops the project entry once nothing is overridden", () => {
-    setProjectProviderHidden("/repo/a", "cursor", true);
-    setProjectProviderHidden("/repo/a", "cursor", false);
+    setProjectProviderHidden("/repo/a", "claude", true);
+    setProjectProviderHidden("/repo/a", "claude", false);
     expect(storage.get("monocode.projectProviderSettings.v1")).toBe("{}");
   });
 
   it("clears and rebases project entries", () => {
-    setProjectProviderHidden("/repo/a", "cursor", true);
+    setProjectProviderHidden("/repo/a", "claude", true);
     clearProjectProviders("/repo/a");
     expect(loadProjectProviderSettings("/repo/a")).toEqual({});
 
@@ -79,6 +79,25 @@ describe("project provider settings", () => {
     ]);
   });
 
+  it("drops provider ids this build no longer ships", () => {
+    storage.set(
+      "monocode.projectProviderSettings.v1",
+      JSON.stringify({
+        "/repo/a": {
+          defaultHarness: "cursor",
+          defaultModel: "claude:opus-5",
+          models: { cursor: "cursor:composer-2.5", codex: "codex:gpt-5.6-luna" },
+          hidden: ["grok", "claude"],
+        },
+      }),
+    );
+    expect(loadProjectProviderSettings("/repo/a")).toEqual({
+      defaultModel: "claude:opus-5",
+      models: { codex: "codex:gpt-5.6-luna" },
+      hidden: ["claude"],
+    });
+  });
+
   it("ignores malformed storage", () => {
     storage.set("monocode.projectProviderSettings.v1", "{not json");
     expect(loadProjectProviderSettings("/repo/a")).toEqual({});
@@ -88,7 +107,7 @@ describe("project provider settings", () => {
 
   it("bumps the revision on writes", () => {
     const before = projectProvidersRevision();
-    setProjectProviderHidden("/repo/a", "cursor", true);
+    setProjectProviderHidden("/repo/a", "claude", true);
     expect(projectProvidersRevision()).toBeGreaterThan(before);
   });
 });

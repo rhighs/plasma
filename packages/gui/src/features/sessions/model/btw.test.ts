@@ -43,15 +43,13 @@ function thread(overrides: Partial<BtwThread> = {}): BtwThread {
 
 describe("supportsBtwHarness", () => {
   it("allows harnesses with an isolated text runner", () => {
+    expect(supportsBtwHarness("supercode")).toBe(true);
     expect(supportsBtwHarness("claude")).toBe(true);
-    expect(supportsBtwHarness("codex")).toBe(true);
-    expect(supportsBtwHarness("opencode")).toBe(true);
     expect(supportsBtwHarness("codex")).toBe(true);
   });
 
-  it("rejects unsupported and missing harnesses", () => {
-    expect(supportsBtwHarness("claude")).toBe(true);
-            expect(supportsBtwHarness(undefined)).toBe(false);
+  it("rejects a missing harness", () => {
+    expect(supportsBtwHarness(undefined)).toBe(false);
   });
 });
 
@@ -131,16 +129,16 @@ describe("btwTurnHarness", () => {
         id: "h",
         role: "handoff" as const,
         text: "",
-        handoff: { from: "claude", to: "opencode", status: "ready" as const },
+        handoff: { from: "claude", to: "supercode", status: "ready" as const },
       },
       { id: "u2", role: "user" as const, text: "second", durationMs: 900 },
     ];
-    expect(btwTurnHarness(blocks, first, "fx")).toBe("claude");
+    expect(btwTurnHarness(blocks, first, "supercode")).toBe("claude");
   });
 });
 
 describe("sessionHasBtwEligibleTurn", () => {
-  it("returns true when only an earlier turn can accept BTW", () => {
+  it("returns true for a turn after a handoff to another retained harness", () => {
     const blocks = [
       { id: "u1", role: "user" as const, text: "first", durationMs: 1000 },
       { id: "a1", role: "assistant" as const, text: "done" },
@@ -148,18 +146,18 @@ describe("sessionHasBtwEligibleTurn", () => {
         id: "h",
         role: "handoff" as const,
         text: "",
-        handoff: { from: "claude", to: "opencode", status: "ready" as const },
+        handoff: { from: "claude", to: "supercode", status: "ready" as const },
       },
       { id: "u2", role: "user" as const, text: "second", durationMs: 900 },
       { id: "a2", role: "assistant" as const, text: "done" },
     ];
-    expect(sessionHasBtwEligibleTurn(blocks, "fx")).toBe(true);
+    expect(sessionHasBtwEligibleTurn(blocks, "supercode")).toBe(true);
   });
 });
 
 describe("resolveBtwHarness", () => {
   it("falls back to a stored thread harness after a handoff", () => {
-    expect(resolveBtwHarness("fx", [thread({ harness: "claude" })])).toBe(
+    expect(resolveBtwHarness(undefined, [thread({ harness: "claude" })])).toBe(
       "claude",
     );
   });

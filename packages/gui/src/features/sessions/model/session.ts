@@ -15,9 +15,9 @@ import {
 } from "./models";
 import { loadProjectProviderSettings } from "./projectProviders";
 
-export type HarnessId = "supercode" | "claude" | "codex";
+import type { HarnessId } from "./harnessIds";
 
-export const HARNESSES: HarnessId[] = ["supercode", "claude", "codex"];
+export { HARNESSES, type HarnessId } from "./harnessIds";
 
 export type BlockRole =
   | "user"

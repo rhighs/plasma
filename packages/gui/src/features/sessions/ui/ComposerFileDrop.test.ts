@@ -227,8 +227,10 @@ describe("Composer image drops", () => {
   });
 
   it("uses current attachment capabilities without replacing the listener", async () => {
-    const session = await render();
-    await render({ harness: "fx" });
+    const session = await render({
+      remoteSession: true,
+      remoteFeatures: { attachments: false, plan: true, draft: true },
+    });
     act(() => domDrag(session, "dragover"));
     await nativeDrop(["/project/image.png"]);
 
@@ -236,9 +238,13 @@ describe("Composer image drops", () => {
     expect(container.textContent).not.toContain("Drop files to attach");
     expect(attachmentCount()).toBe(0);
 
-    await render({ harness: "codex" });
+    await render({
+      remoteSession: true,
+      remoteFeatures: { attachments: true, plan: true, draft: true },
+    });
     await nativeDrop(["/project/image.png"]);
     expect(attachmentCount()).toBe(1);
+    expect(listen).toHaveBeenCalledTimes(1);
   });
 
   it("ignores a native listener whose registration finishes after disabling", async () => {

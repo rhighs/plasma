@@ -113,16 +113,7 @@ describe("turn extracts", () => {
 });
 
 describe("secondOpinionTargets", () => {
-  const all: HarnessId[] = [
-    "claude",
-    "codex",
-    "cursor",
-    "opencode",
-    "pi",
-    "omp",
-    "fx",
-    "grok",
-  ];
+  const all: HarnessId[] = ["supercode", "claude", "codex"];
   const installed = (id: HarnessId) => id === "claude" || id === "codex";
   const visible = (id: HarnessId) => all.includes(id);
 
@@ -150,10 +141,10 @@ describe("secondOpinionTargets", () => {
     expect(
       secondOpinionTargets("claude", {
         installed: () => false,
-        visible: (id) => id === "codex" || id === "cursor",
+        visible: (id) => id === "codex" || id === "supercode",
         probed: false,
       }),
-    ).toEqual(["codex", "cursor"]);
+    ).toEqual(["supercode", "codex"]);
   });
 
   it("can include the current provider for choosing another model", () => {
@@ -217,12 +208,12 @@ describe("buildSecondOpinionCard", () => {
   it("omits empty request and file fields", () => {
     expect(
       buildSecondOpinionCard({
-        from: "cursor",
-        to: "pi",
+        from: "claude",
+        to: "codex",
         userRequest: "   ",
         files: [],
       }),
-    ).toEqual({ from: "cursor", to: "pi" });
+    ).toEqual({ from: "claude", to: "codex" });
   });
 
   it("marks a split-pane continue as a handoff", () => {

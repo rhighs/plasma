@@ -99,11 +99,11 @@ const gpt: AgentModel = {
   nativeId: "gpt-test",
   settings: [effort("reasoningEffort", "medium")],
 };
-const cursor: AgentModel = {
-  id: "cursor:composer-test",
-  harness: "cursor",
-  name: "Composer Test",
-  nativeId: "composer-test",
+const sonnet: AgentModel = {
+  id: "claude:sonnet-5",
+  harness: "claude",
+  name: "Sonnet Test",
+  nativeId: "claude-sonnet-5",
   settings: [],
 };
 
@@ -583,22 +583,22 @@ it("creates the host session with the chosen settings on the first message", asy
 });
 
 it("keeps a new session on its selected remote provider", async () => {
-  providers = ["codex", "cursor"];
+  providers = ["codex", "claude"];
   catalog = {
-    models: { codex: [gpt], cursor: [cursor] },
+    models: { codex: [gpt], claude: [sonnet] },
     errors: {},
   };
   await render({
     ...shell(),
-    harness: "cursor",
-    model: cursor.id,
+    harness: "claude",
+    model: sonnet.id,
     modelSettings: {},
   });
-  await send("Use Cursor remotely");
+  await send("Use Claude remotely");
   expect(commands[0]).toMatchObject({
     type: "create",
-    harness: "cursor",
-    model: cursor.id,
+    harness: "claude",
+    model: sonnet.id,
   });
 });
 

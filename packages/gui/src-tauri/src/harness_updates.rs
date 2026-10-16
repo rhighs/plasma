@@ -122,13 +122,13 @@ mod tests {
     #[test]
     fn maps_only_npm_published_harnesses() {
         assert_eq!(npm_package("claude"), Some("@anthropic-ai/claude-code"));
-assert_eq!(npm_package("cursor"), None);
+        assert_eq!(npm_package("cursor"), None);
         assert_eq!(npm_package("../../evil"), None);
     }
 
     #[test]
     fn updates_only_through_each_cli_own_updater() {
-assert_eq!(update_args("opencode"), Some(&["upgrade"][..]));
+        assert_eq!(update_args("opencode"), Some(&["upgrade"][..]));
         assert_eq!(update_args("cursor"), None);
     }
 

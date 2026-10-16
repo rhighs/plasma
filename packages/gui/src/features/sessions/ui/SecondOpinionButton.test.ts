@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { DEFAULT_AVAILABLE } = vi.hoisted(() => ({
-  DEFAULT_AVAILABLE: (harness: string) => harness === "grok",
+  DEFAULT_AVAILABLE: (harness: string) => harness === "claude",
 }));
 
 vi.mock("../../../integrations/harness/core/availability", () => ({
@@ -28,9 +28,9 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  setHarnessModels("grok", [
+  setHarnessModels("claude", [
     {
-      id: "grok:review",
+      id: "claude:review",
       harness: "claude",
       name: "Review Model",
       settings: [
@@ -48,7 +48,7 @@ beforeEach(() => {
       ],
     },
     {
-      id: "grok:quick",
+      id: "claude:quick",
       harness: "claude",
       name: "Quick Model",
     },
@@ -78,7 +78,7 @@ describe("secondary model target picker", () => {
     act(() =>
       root.render(
         createElement(SecondOpinionButton, {
-          from: "cursor",
+          from: "codex",
           onPick,
         }),
       ),
@@ -90,12 +90,12 @@ describe("secondary model target picker", () => {
         .click(),
     );
     const provider = [...document.querySelectorAll('[role="menuitem"]')].find(
-      (row) => row.textContent?.includes("Grok Build"),
+      (row) => row.textContent?.includes("Claude Code"),
     )!;
     hover(provider);
 
     const modelMenu = document.querySelector(
-      '[role="menu"][aria-label="Grok Build models"]',
+      '[role="menu"][aria-label="Claude Code models"]',
     )!;
     const model = [...modelMenu.querySelectorAll('[role="menuitem"]')].find(
       (row) => row.textContent?.includes("Review Model"),
@@ -116,7 +116,7 @@ describe("secondary model target picker", () => {
 
     expect(onPick).toHaveBeenCalledWith({
       harness: "claude",
-      model: "grok:review",
+      model: "claude:review",
       modelSettings: { effort: "xhigh" },
     });
   });
@@ -126,7 +126,7 @@ describe("secondary model target picker", () => {
     act(() =>
       root.render(
         createElement(SecondOpinionButton, {
-          from: "cursor",
+          from: "codex",
           onPick,
         }),
       ),
@@ -138,19 +138,19 @@ describe("secondary model target picker", () => {
         .click(),
     );
     const provider = [...document.querySelectorAll('[role="menuitem"]')].find(
-      (row) => row.textContent?.includes("Grok Build"),
+      (row) => row.textContent?.includes("Claude Code"),
     )!;
     hover(provider);
     const quick = [
       ...document.querySelectorAll<HTMLButtonElement>(
-        '[role="menu"][aria-label="Grok Build models"] [role="menuitem"]',
+        '[role="menu"][aria-label="Claude Code models"] [role="menuitem"]',
       ),
     ].find((row) => row.textContent?.includes("Quick Model"))!;
     act(() => quick.click());
 
     expect(onPick).toHaveBeenCalledWith({
       harness: "claude",
-      model: "grok:quick",
+      model: "claude:quick",
       modelSettings: {},
     });
   });
@@ -160,8 +160,8 @@ describe("secondary model target picker", () => {
     act(() =>
       root.render(
         createElement(SecondOpinionButton, {
-          from: "grok",
-          fromModel: "grok:review",
+          from: "claude",
+          fromModel: "claude:review",
           onPick,
           includeCurrent: true,
           excludeFromModel: true,
@@ -175,13 +175,13 @@ describe("secondary model target picker", () => {
         .click(),
     );
     const provider = [...document.querySelectorAll('[role="menuitem"]')].find(
-      (row) => row.textContent?.includes("Grok Build"),
+      (row) => row.textContent?.includes("Claude Code"),
     )!;
     hover(provider);
 
     const modelLabels = [
       ...document.querySelectorAll(
-        '[role="menu"][aria-label="Grok Build models"] [role="menuitem"]',
+        '[role="menu"][aria-label="Claude Code models"] [role="menuitem"]',
       ),
     ].map((row) => row.textContent);
     expect(modelLabels.some((text) => text?.includes("Review Model"))).toBe(
@@ -193,15 +193,15 @@ describe("secondary model target picker", () => {
   });
 
   it("disables the second-opinion button once the current model is the only one left", () => {
-    setHarnessModels("grok", [
-      { id: "grok:review", harness: "claude", name: "Review Model" },
+    setHarnessModels("claude", [
+      { id: "claude:review", harness: "claude", name: "Review Model" },
     ]);
     const onPick = vi.fn();
     act(() =>
       root.render(
         createElement(SecondOpinionButton, {
-          from: "grok",
-          fromModel: "grok:review",
+          from: "claude",
+          fromModel: "claude:review",
           onPick,
           includeCurrent: true,
           excludeFromModel: true,
@@ -229,8 +229,8 @@ describe("secondary model target picker", () => {
     act(() =>
       root.render(
         createElement(SecondOpinionButton, {
-          from: "cursor",
-          fromModel: "cursor:main",
+          from: "claude",
+          fromModel: "claude:main",
           onPick,
           includeCurrent: true,
           excludeFromModel: true,

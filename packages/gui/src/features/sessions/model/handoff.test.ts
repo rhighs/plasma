@@ -33,9 +33,9 @@ function sessionWith(
 
 describe("planComposerSwitch", () => {
   it("only updates the composer on an empty session", () => {
-    expect(planComposerSwitch(newSession("claude", "/tmp"), "claude")).toEqual({
+    expect(planComposerSwitch(newSession("claude", "/tmp"), "codex")).toEqual({
       kind: "empty",
-      forget: "cursor",
+      forget: "claude",
     });
   });
 
@@ -44,10 +44,10 @@ describe("planComposerSwitch", () => {
       [{ id: "u1", role: "user", text: "hey" }],
       { providerSessionId: "acp-1" },
     );
-    expect(planComposerSwitch(session, "fx")).toEqual({
+    expect(planComposerSwitch(session, "codex")).toEqual({
       kind: "arm",
       pending: {
-        from: "cursor",
+        from: "claude",
         fromModel: session.model,
         fromSettings: session.modelSettings,
         fromProviderSessionId: "acp-1",
@@ -57,32 +57,32 @@ describe("planComposerSwitch", () => {
 
   it("keeps the original provider when retargeting before send", () => {
     const session = sessionWith([{ id: "u1", role: "user", text: "hey" }], {
-      harness: "fx",
+      harness: "codex",
       pendingSwitch: {
-        from: "cursor",
-        fromModel: "cursor:composer-2",
+        from: "claude",
+        fromModel: "claude:opus-5",
         fromSettings: {},
         fromProviderSessionId: "acp-1",
       },
     });
-    const plan = planComposerSwitch(session, "claude");
+    const plan = planComposerSwitch(session, "supercode");
     expect(plan).toMatchObject({
       kind: "arm",
-      pending: { from: "cursor", fromProviderSessionId: "acp-1" },
+      pending: { from: "claude", fromProviderSessionId: "acp-1" },
     });
   });
 
   it("reverts to the original provider if the user switches back", () => {
     const session = sessionWith([{ id: "u1", role: "user", text: "hey" }], {
-      harness: "fx",
+      harness: "codex",
       pendingSwitch: {
-        from: "cursor",
-        fromModel: "cursor:composer-2",
+        from: "claude",
+        fromModel: "claude:opus-5",
         fromSettings: {},
         fromProviderSessionId: "acp-1",
       },
     });
-    expect(planComposerSwitch(session, "cursor")).toEqual({
+    expect(planComposerSwitch(session, "claude")).toEqual({
       kind: "revert",
       restoreProviderSessionId: "acp-1",
     });
@@ -186,7 +186,7 @@ describe("deterministic handoff", () => {
       shouldAskOutgoingAgent({
         ...session,
         pendingSwitch: {
-          from: "cursor",
+          from: "codex",
           fromModel: session.model,
           fromSettings: {},
           fromProviderSessionId: "acp-1",
@@ -214,8 +214,8 @@ describe("handoff block lifecycle", () => {
   it("keeps the inject pending until the incoming harness accepts a turn", () => {
     let session = appendPreparingHandoff(
       sessionWith([{ id: "u1", role: "user", text: "go" }]),
-      "cursor",
       "claude",
+      "codex",
     );
     session = completeHandoff(session, "Left: tests");
     expect(pendingHandoff(session)?.text).toContain("Left: tests");
@@ -226,13 +226,13 @@ describe("handoff block lifecycle", () => {
   it("keeps a ready divider pending so a failed first turn can retry the wrap", () => {
     const session = appendReadyHandoff(
       sessionWith([{ id: "u1", role: "user", text: "go" }]),
-      "cursor",
-      "fx",
+      "claude",
+      "codex",
       "Session so far: go",
     );
     expect(pendingHandoff(session)).toEqual({
-      from: "cursor",
-      to: "fx",
+      from: "claude",
+      to: "codex",
       text: "Session so far: go",
     });
     const afterFailedSend = {
@@ -240,10 +240,10 @@ describe("handoff block lifecycle", () => {
       blocks: [
         ...session.blocks,
         { id: "u2", role: "user", text: "hey what is this" },
-        { id: "e1", role: "system", text: "fx did not start. fx exited" },
+        { id: "e1", role: "system", text: "codex did not start. codex exited" },
       ],
     };
-    expect(pendingHandoff(afterFailedSend)?.from).toBe("cursor");
+    expect(pendingHandoff(afterFailedSend)?.from).toBe("claude");
     expect(userMessagesAfterHandoff(afterFailedSend)).toEqual([
       "hey what is this",
     ]);
@@ -253,24 +253,24 @@ describe("handoff block lifecycle", () => {
     const armed = sessionWith([{ id: "u1", role: "user", text: "go" }], {
       harness: "claude",
       pendingSwitch: {
-        from: "cursor",
-        fromModel: "cursor:composer-2",
+        from: "codex",
+        fromModel: "codex:gpt-5.6-sol",
         fromSettings: {},
       },
     });
-    expect(sessionChildHarnesses(armed).sort()).toEqual(["claude", "cursor"]);
+    expect(sessionChildHarnesses(armed).sort()).toEqual(["claude", "codex"]);
 
     const preparing = {
       ...appendPreparingHandoff(
         sessionWith([{ id: "u1", role: "user", text: "go" }]),
-        "cursor",
+        "codex",
         "claude",
       ),
       harness: "claude" as const,
     };
     expect(sessionChildHarnesses(preparing).sort()).toEqual([
       "claude",
-      "cursor",
+      "codex",
     ]);
   });
 });
@@ -318,14 +318,14 @@ describe("handoff composer card", () => {
     expect(
       handoffTurnCard(
         buildHandoffComposerCard({
-          from: "cursor",
-          to: "pi",
+          from: "claude",
+          to: "codex",
           brief: "hello",
           userRequest: "   ",
           files: [],
         }),
       ),
-    ).toEqual({ from: "cursor", to: "pi", kind: "handoff" });
+    ).toEqual({ from: "claude", to: "codex", kind: "handoff" });
   });
 });
 
@@ -333,12 +333,12 @@ describe("wrapHandoffPrompt", () => {
   it("leads with the user request and says this is not a new session", () => {
     const prompt = wrapHandoffPrompt(
       "Session so far: hello",
-      "cursor",
+      "claude",
       "do the sidebar",
     );
     expect(prompt).toContain("not a new session");
     expect(prompt).toContain("do the sidebar");
-    expect(prompt).toContain("Cursor");
+    expect(prompt).toContain("Claude Code");
     expect(prompt.indexOf("do the sidebar")).toBeLessThan(
       prompt.indexOf("Session so far"),
     );
@@ -347,7 +347,7 @@ describe("wrapHandoffPrompt", () => {
   it("does not forward a Goal heading in the recap", () => {
     const prompt = wrapHandoffPrompt(
       "## Goal\nhey whats happening\n\n## Session so far\nUser: hey",
-      "cursor",
+      "claude",
       "hey whats happening",
     );
     expect(prompt).toContain("hey whats happening");
@@ -358,7 +358,7 @@ describe("wrapHandoffPrompt", () => {
   it("includes user messages sent after the switch when retrying", () => {
     const prompt = wrapHandoffPrompt(
       "## Session so far\nhey what is this",
-      "cursor",
+      "claude",
       "hello",
       ["hey what is this"],
     );

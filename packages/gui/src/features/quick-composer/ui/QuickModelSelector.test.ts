@@ -41,10 +41,10 @@ const claude: AgentModel = {
     },
   ],
 };
-const grok: AgentModel = {
-  id: "test-grok",
-  name: "Test Grok",
-  harness: "claude",
+const codex: AgentModel = {
+  id: "test-codex",
+  name: "Test Codex",
+  harness: "codex",
 };
 let container: HTMLDivElement;
 let root: Root;
@@ -57,7 +57,7 @@ beforeEach(() => {
   localStorage.clear();
   resetHarnessModelOverlays();
   setHarnessModels("claude", [claude]);
-  setHarnessModels("grok", [grok]);
+  setHarnessModels("codex", [codex]);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -66,7 +66,7 @@ beforeEach(() => {
       createElement(QuickModelSelector, {
         model: claude,
         values: { effort: "low" },
-        availableHarnesses: ["claude", "grok"],
+        availableHarnesses: ["claude", "codex"],
         onChange,
         onSettingsChange,
         onClose,
@@ -92,12 +92,12 @@ it("browses one provider at a time and selects a model without closing settings"
   act(() =>
     container
       .querySelector<HTMLButtonElement>(
-        '[role="tab"][aria-label="Grok Build"]',
+        '[role="tab"][aria-label="Codex"]',
       )!
       .click(),
   );
   expect(container.querySelector('[role="listbox"]')?.textContent).toContain(
-    "Test Grok",
+    "Test Codex",
   );
   expect(
     container.querySelector('[role="listbox"]')?.textContent,
@@ -105,7 +105,7 @@ it("browses one provider at a time and selects a model without closing settings"
   act(() =>
     container.querySelector<HTMLButtonElement>('[role="option"]')!.click(),
   );
-  expect(onChange).toHaveBeenCalledWith(grok);
+  expect(onChange).toHaveBeenCalledWith(codex);
   expect(onClose).not.toHaveBeenCalled();
 });
 
@@ -172,7 +172,7 @@ it("resets reasoning and fast mode to saved user defaults", () => {
       createElement(QuickModelSelector, {
         model: claude,
         values: { effort: "low", fast: "true", context: "256k" },
-        availableHarnesses: ["claude", "grok"],
+        availableHarnesses: ["claude", "codex"],
         onChange,
         onSettingsChange,
         onClose,

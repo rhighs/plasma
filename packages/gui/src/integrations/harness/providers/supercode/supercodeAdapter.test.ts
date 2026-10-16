@@ -120,6 +120,56 @@ describe("supercode adapter", () => {
     (transport as unknown as { settle(sessionID: string): void }).settle("sc_1");
     await sending;
   });
+
+  it("runs a side question in a fresh server session and returns its text", async () => {
+    const createSession = vi.fn(async () => ({ id: "sc_btw" }));
+    const prompt = vi.fn(async () => undefined);
+    const transport = stubTransport({ createSession, prompt });
+    const adapter = createSupercodeAdapter(transport);
+    const emit = (transport as unknown as { emit(sessionID: string, event: HarnessEvent): void }).emit;
+    const settle = (transport as unknown as { settle(sessionID: string): void }).settle;
+
+    const run = adapter.runTextPrompt;
+    if (!run) throw new Error("runTextPrompt is not implemented");
+    const onThreadId = vi.fn();
+    const running = run({ cwd: "/repo", prompt: "why is the sky blue?", onThreadId });
+
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalled());
+    expect(createSession).toHaveBeenCalledWith({
+      title: "why is the sky blue?",
+      directory: "/repo",
+      model: undefined,
+    });
+    expect(onThreadId).toHaveBeenCalledWith("sc_btw");
+
+    emit("sc_btw", { type: "message.delta", text: "Because of " });
+    emit("sc_btw", { type: "message.delta", text: "Rayleigh scattering." });
+    settle("sc_btw");
+
+    await expect(running).resolves.toBe("Because of Rayleigh scattering.");
+  });
+
+  it("continues an existing side-question thread instead of creating a session", async () => {
+    const createSession = vi.fn(async () => ({ id: "sc_new" }));
+    const prompt = vi.fn(async () => undefined);
+    const transport = stubTransport({ createSession, prompt });
+    const adapter = createSupercodeAdapter(transport);
+    const emit = (transport as unknown as { emit(sessionID: string, event: HarnessEvent): void }).emit;
+    const settle = (transport as unknown as { settle(sessionID: string): void }).settle;
+
+    const run = adapter.runTextPrompt;
+    if (!run) throw new Error("runTextPrompt is not implemented");
+    const running = run({ cwd: "/repo", prompt: "and again?", threadId: "sc_btw" });
+
+    await vi.waitFor(() =>
+      expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_btw", text: "and again?" }),
+    );
+    expect(createSession).not.toHaveBeenCalled();
+
+    emit("sc_btw", { type: "message.delta", text: "ok" });
+    settle("sc_btw");
+    await expect(running).resolves.toBe("ok");
+  });
 });
 
 describe("supercode catalog", () => {

@@ -140,7 +140,7 @@ it("shows configured rows while Claude health is still pending", async () => {
   expect(container.textContent).toContain("Needs authentication");
 });
 
-it("adds a standard mcpServers entry to the selected provider and project", async () => {
+it("adds a standard mcpServers entry at project scope", async () => {
   await act(async () =>
     root.render(
       createElement(McpSettings, {
@@ -156,14 +156,14 @@ it("adds a standard mcpServers entry to the selected provider and project", asyn
       .click(),
   );
   expect(document.body.textContent).toContain("Add MCP server");
-  const provider = document.body.querySelector<HTMLButtonElement>(
-    '[aria-label="Provider: Claude Code"]',
+  const scope = document.body.querySelector<HTMLButtonElement>(
+    '[aria-label="Scope: Local"]',
   )!;
-  await act(async () => provider.click());
-  const cursor = [
+  await act(async () => scope.click());
+  const project = [
     ...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-  ].find((button) => button.textContent === "Cursor")!;
-  await act(async () => cursor.click());
+  ].find((button) => button.textContent === "Project")!;
+  await act(async () => project.click());
   const config = document.body.querySelector<HTMLTextAreaElement>("textarea")!;
   const json =
     '{"mcpServers":{"new-server":{"command":"npx","args":["example"]}}}';
@@ -181,7 +181,7 @@ it("adds a standard mcpServers entry to the selected provider and project", asyn
   );
   expect(invoke).toHaveBeenCalledWith("mcp_add", {
     cwd: "/other",
-    provider: "cursor",
+    provider: "claude",
     name: "",
     config: json,
     scope: "project",
@@ -254,13 +254,13 @@ it("shows only configured provider chips until the filter button reveals all", a
     '[aria-label="Filter MCP servers by provider"]',
   )!;
   expect(chips.textContent).toContain("Codex");
-  expect(chips.textContent).not.toContain("Cursor");
+  expect(chips.textContent).not.toContain("Claude Desktop");
   await act(async () =>
     container
       .querySelector<HTMLButtonElement>('[aria-label="Show all providers"]')!
       .click(),
   );
-  expect(chips.textContent).toContain("Cursor");
+  expect(chips.textContent).toContain("Claude Desktop");
   await act(async () =>
     container
       .querySelector<HTMLButtonElement>(
@@ -268,7 +268,7 @@ it("shows only configured provider chips until the filter button reveals all", a
       )!
       .click(),
   );
-  expect(chips.textContent).not.toContain("Cursor");
+  expect(chips.textContent).not.toContain("Claude Desktop");
 });
 
 it("ignores discovery from a previous project after cwd changes", async () => {
@@ -281,10 +281,10 @@ it("ignores discovery from a previous project after cwd changes", async () => {
       });
     return Promise.resolve([
       {
-        provider: "cursor",
+        provider: "codex",
         name: "new-project",
         scope: "project",
-        configPath: "/new/.cursor/mcp.json",
+        configPath: "/new/.codex/mcp.json",
         transport: "stdio",
       },
     ]);
@@ -299,10 +299,10 @@ it("ignores discovery from a previous project after cwd changes", async () => {
   await act(async () =>
     resolveOld([
       {
-        provider: "cursor",
+        provider: "codex",
         name: "old-project",
         scope: "project",
-        configPath: "/old/.cursor/mcp.json",
+        configPath: "/old/.codex/mcp.json",
         transport: "stdio",
       },
     ]),
@@ -326,10 +326,10 @@ it("reuses the loaded list when returning to the page and reloads on Refresh", a
     command === "mcp_discover"
       ? [
           {
-            provider: "cursor",
+            provider: "codex",
             name: "updated",
             scope: "project",
-            configPath: "/repo/.cursor/mcp.json",
+            configPath: "/repo/.codex/mcp.json",
             transport: "stdio",
           },
         ]
@@ -423,10 +423,10 @@ it("uses the shared project picker and caches each project's list", async () => 
     command === "mcp_discover"
       ? [
           {
-            provider: "cursor",
+            provider: "codex",
             name: `${args.cwd.slice(1)}-server`,
             scope: "project",
-            configPath: `${args.cwd}/.cursor/mcp.json`,
+            configPath: `${args.cwd}/.codex/mcp.json`,
             transport: "stdio",
           },
         ]

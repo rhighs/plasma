@@ -14,7 +14,7 @@ import {
 import { newSession, type Block } from "./session";
 
 function chat(blocks: Block[]) {
-  return { ...newSession("opencode", "/tmp"), blocks };
+  return { ...newSession("codex", "/tmp"), blocks };
 }
 
 describe("editLastTurn", () => {
@@ -49,7 +49,12 @@ describe("editLastTurn", () => {
 
   it("ignores draft user blocks when selecting the editable turn", () => {
     const blocks: Block[] = [
-      { id: "submitted", role: "user", text: "keep this" },
+      {
+        id: "submitted",
+        role: "user",
+        text: "keep this",
+        providerTurnId: "turn-1",
+      },
       { id: "reply", role: "assistant", text: "answer" },
       { id: "draft", role: "user", text: "saved draft", draft: true },
     ];
@@ -65,7 +70,12 @@ describe("editLastTurn", () => {
 
   it("ignores internal user turns when selecting the editable turn", () => {
     const blocks: Block[] = [
-      { id: "visible", role: "user", text: "keep this" },
+      {
+        id: "visible",
+        role: "user",
+        text: "keep this",
+        providerTurnId: "turn-1",
+      },
       { id: "reply", role: "assistant", text: "answer" },
       {
         id: "internal",
@@ -106,7 +116,12 @@ describe("editLastTurn", () => {
 
   it("allows edit on idle codex sessions without queued follow-ups", () => {
     const session = chat([
-      { id: "u1", role: "user", text: "hello" },
+      {
+        id: "u1",
+        role: "user",
+        text: "hello",
+        providerTurnId: "turn-1",
+      },
       { id: "a1", role: "assistant", text: "hi" },
     ]);
     expect(canEditLastTurn(session)).toBe(true);
@@ -150,7 +165,12 @@ describe("editLastTurn", () => {
 
   it("restores edit mode when the provider never rewound", () => {
     const session = chat([
-      { id: "u1", role: "user", text: "hello" },
+      {
+        id: "u1",
+        role: "user",
+        text: "hello",
+        providerTurnId: "turn-1",
+      },
       { id: "a1", role: "assistant", text: "hi" },
     ]);
     const rejected = vi.fn();
@@ -168,7 +188,12 @@ describe("editLastTurn", () => {
     const session = chat([
       { id: "u1", role: "user", text: "first" },
       { id: "a1", role: "assistant", text: "done" },
-      { id: "u2", role: "user", text: "replace me" },
+      {
+        id: "u2",
+        role: "user",
+        text: "replace me",
+        providerTurnId: "turn-2",
+      },
       { id: "a2", role: "assistant", text: "old answer" },
     ]);
     const rejected = vi.fn();
@@ -184,7 +209,12 @@ describe("editLastTurn", () => {
 
   it("does not reject or roll back a replacement accepted by the provider", () => {
     const session = chat([
-      { id: "u1", role: "user", text: "hello" },
+      {
+        id: "u1",
+        role: "user",
+        text: "hello",
+        providerTurnId: "turn-1",
+      },
       { id: "a1", role: "assistant", text: "hi" },
     ]);
     const rejected = vi.fn();
@@ -211,20 +241,14 @@ describe("editLastTurn", () => {
     expect(coordinator.start("one")).toBe(true);
   });
 
-  it("allows edit on idle OpenCode sessions", () => {
-    const session = {
-      ...chat([
-        { id: "u1", role: "user", text: "hello" },
-        { id: "a1", role: "assistant", text: "hi" },
-      ]),
-      harness: "opencode" as const,
-    };
-    expect(canEditLastTurn(session)).toBe(true);
-  });
-
   it("blocks edit while busy, queued, or on unsupported harnesses", () => {
     const base = chat([
-      { id: "u1", role: "user", text: "hello" },
+      {
+        id: "u1",
+        role: "user",
+        text: "hello",
+        providerTurnId: "turn-1",
+      },
       { id: "a1", role: "assistant", text: "hi" },
     ]);
     expect(canEditLastTurn({ ...base, busy: true })).toBe(false);

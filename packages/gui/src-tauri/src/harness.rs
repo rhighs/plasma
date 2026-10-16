@@ -1292,8 +1292,7 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
     let matches = |a: &&[&str]| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| x == y);
     EXEC_ALLOWED_ARGS.iter().any(matches)
         || (binary_provider == Some("opencode") && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
-        || (binary_provider == Some("opencode")
-            && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
+        || (binary_provider == Some("opencode") && OPENCODE_EXEC_ALLOWED_ARGS.iter().any(matches))
 }
 
 /// Must be a path a resolver would hand back, not an arbitrary binary
@@ -1668,11 +1667,7 @@ fn is_harness_argv_token(part: &str) -> bool {
         .unwrap_or(part);
     matches!(
         name,
-        "claude"
-            | "codex"
-            | "opencode"
-            | "worker-server"
-            | "app-server"
+        "claude" | "codex" | "opencode" | "worker-server" | "app-server"
     )
 }
 

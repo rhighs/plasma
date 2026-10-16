@@ -244,7 +244,7 @@ describe("closing a busy window", () => {
     try {
       await closeBusyWindow();
       expect(ask).toHaveBeenCalled();
-      expect(forgetHarnessSession).toHaveBeenCalledWith("cursor", session.id);
+      expect(forgetHarnessSession).toHaveBeenCalledWith("claude", session.id);
       expect(killAllChildren).not.toHaveBeenCalled();
       expect(invoke).toHaveBeenCalledWith("destroy_window");
       expect(

@@ -138,8 +138,63 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       if (!bound.sessionId) return;
       await transport.prompt({ sessionID: bound.sessionId, text: "/compact" });
     },
-    async runTextPrompt(_input: TextPromptInput): Promise<string> {
-      throw new Error("supercode text prompts are not wired yet");
+    /**
+     * An isolated side-question thread. The session is real and resumable:
+     * asking again in the same thread continues the same server conversation.
+     */
+    async runTextPrompt(input: TextPromptInput): Promise<string> {
+      const status = await transport.connect();
+      if (status !== "connected") throw new Error("No Supercode server is connected");
+
+      const sessionID =
+        input.threadId && input.threadId.length > 0
+          ? input.threadId
+          : (
+              await transport.createSession({
+                title: input.prompt.slice(0, 60),
+                directory: input.cwd,
+                model: modelRef(input.model),
+              })
+            ).id;
+      if (!input.threadId) input.onThreadId?.(sessionID);
+
+      const abort = new AbortController();
+      const onAbort = () => abort.abort();
+      input.signal?.addEventListener("abort", onAbort, { once: true });
+
+      let text = "";
+      let done = false;
+      let settle: () => void = () => undefined;
+      const settled = new Promise<void>((resolve) => {
+        settle = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+      });
+      const follower = transport
+        .follow(
+          sessionID,
+          abort.signal,
+          (event) => {
+            if (event.type === "message.delta") text += event.text;
+            input.onEvent?.(event);
+          },
+          settle,
+        )
+        .catch(() => undefined);
+
+      try {
+        await transport.prompt({ sessionID, text: input.prompt });
+        await (input.timeoutMs === undefined
+          ? settled
+          : Promise.race([settled, new Promise<void>((resolve) => setTimeout(resolve, input.timeoutMs))]));
+        return text;
+      } finally {
+        abort.abort();
+        input.signal?.removeEventListener("abort", onAbort);
+        void follower;
+      }
     },
   };
 }

@@ -10,6 +10,22 @@ origin: docs/brainstorms/2026-10-16-supercode-gui-requirements.md
 
 **Target repo:** this repository (`supercode`). Paths prefixed `monocode:` are relative to the Monocode upstream repository, which is not vendored here; all other paths are relative to this repository.
 
+## Status (2026-10-16, first landing on `gui-monocode-import`)
+
+| Unit | State |
+|---|---|
+| U1 — import and land the fork | **Landed.** Upstream tree at `3e37ad3c0`; provenance and divergence ledger in `packages/gui/UPSTREAM.md`; repo gates wired (oxlint, Biome, turbo typecheck, the package's Vitest script); policy documents amended. The web build and the debug desktop binary both build. |
+| U2 — trim to the preserve-set | **Partly landed, deliberately.** The nine non-retained providers are gone (registry closed over `supercode`/`claude`/`codex`), `host/**` is gone apart from the one Windows ACL script the restored SSH code compiles against, and Monocode's remote-access documentation is gone. The SSH remote *client* feature is retained and its Rust side restored, so the retained surface is coherent rather than a dead path. The extras — Monos, inbox, notes, orchestration, quick composer, `/operator`, usage chips — are **deferred**: removing them is a refactor of a 13.5k-line `App.tsx`, three automated attempts failed on it, and it has to be done one feature at a time with the compiler as the guide. |
+| U3 — Supercode harness entry | **Landed.** Adapter, transport, catalog and endpoint resolution behind the retained `HarnessAdapter` contract; server-owned turns, approvals and control; runtime provider/model catalog; side-question text prompts (`runTextPrompt`); native service discovery (`supercode_service_endpoint`); adapter unit tests; `scripts/probe-supercode-server.ts` proves connect → catalog → create a session → visible → cleanup against a live server. |
+| U4 — session, activity and approval surfaces | **Deferred.** The upstream surfaces drive the adapter; none of it has been verified in a running app. |
+| U5 — reconnect and resync | **Deferred.** The transport carries connection status and detach semantics; the durable-projection resync model is not implemented. |
+| U6 — stacked multi-file diffs | **Deferred** (the stacked presentation of changed files). |
+| U7 — MCP management panel | **Deferred.** The server's `mcp.*` surface is reachable and probed (servers, scope, status); the fork's own MCP UI still points at Monocode's configuration. |
+| U8 — context servers (CSP) and the inspector | **Deferred.** |
+| U9 — remote control subset | **Deferred**, and partly covered by the remote-clients work already on `main`. |
+| U10 — acceptance | **Partly.** Gate runs, both builds and the transport probe are recorded in `packages/gui/UPSTREAM.md`; interactive drills need a running desktop app and a person driving it. |
+
+
 ## Summary
 
 Import Monocode into this monorepo as `packages/gui`, trim it to the pinned preserve-set, and replace its agent surface with one that talks to the Supercode server through `@supercode/client` — so the desktop workspace drives real Supercode sessions with live activity, approvals and honest reconnect. Tool and context management land as panels over existing runtime capability, the diff view gains stacked multi-file presentation, and the web/mobile control subset is extended on the remote clients that already consume the same state. The plan sequences this as five phases over ten units, landing each behind the repository's existing gates.

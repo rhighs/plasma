@@ -48,7 +48,7 @@ describe("ProviderSignInDialog", () => {
     act(() =>
       root.render(
         createElement(ProviderSignInDialog, {
-          harness: "grok",
+          harness: "claude",
           onClose: close,
         }),
       ),
@@ -56,12 +56,12 @@ describe("ProviderSignInDialog", () => {
 
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain("Authentication required");
-    expect(dialog?.textContent).toContain("Sign in to Grok Build");
+    expect(dialog?.textContent).toContain("Sign in to Claude Code");
     expect(dialog?.querySelector(".size-9")).not.toBeNull();
 
-    await act(async () => button("Sign in to Grok Build").click());
-    expect(auth.loginHarness).toHaveBeenCalledWith("grok");
-    expect(dialog?.textContent).toContain("Signed in to Grok Build");
+    await act(async () => button("Sign in to Claude Code").click());
+    expect(auth.loginHarness).toHaveBeenCalledWith("claude");
+    expect(dialog?.textContent).toContain("Signed in to Claude Code");
 
     act(() => button("Continue").click());
     expect(close).toHaveBeenCalledOnce();
