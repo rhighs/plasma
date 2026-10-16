@@ -188,7 +188,7 @@ export const dark: Palette = {
     danger: { text: "#f87171", background: "rgba(248, 113, 113, 0.15)", border: "rgba(248, 113, 113, 0.35)" },
   },
   status: {
-    needsInput: "#fbbf24",
+    needsInput: "#fcd34d",
     working: "#459bf7",
     done: "#34d399",
     draft: "#8c8c8c",
