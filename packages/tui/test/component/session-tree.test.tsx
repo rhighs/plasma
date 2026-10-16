@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
+import type { WorkflowStep } from "@supercode/client"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { contentRow, createAppFixture, terminalFor } from "../fixture/app"
+
 import { tmpdir } from "../fixture/fixture"
 import { directory, json } from "../fixture/tui-client"
 
@@ -136,6 +138,71 @@ test("the sidebar offers a new session and deletes the one on screen after a sec
     // The new-session row is its own button: it lands on the pending session.
     await setup.mockMouse.click(4, at("new session"))
     await setup.waitForFrame((candidate) => candidate.includes("New session"))
+  } finally {
+    await setup[Symbol.asyncDispose]()
+    await state[Symbol.asyncDispose]()
+  }
+})
+
+test("a live run is a tree: the run expands into phases, a phase into its steps", async () => {
+  const { setup, state } = await render(terminalFor(100))
+  try {
+    // Wait until the app is on the session route: the tree marks the row it is inside.
+    await setup.waitForFrame((candidate) => candidate.includes("▸ ○ Supercode Remote"))
+    // Runs and steps arrive as events, the way the plugin hears about them.
+    const run = {
+      id: "wfr_tree",
+      sessionID: parent.id,
+      workflow: "ultra",
+      source: "builtin" as const,
+      status: "running" as const,
+      time: { created: 1, updated: 2 },
+    }
+    setup.events.emit({
+      id: "evt_run",
+      created: 1,
+      type: "workflow.run.updated",
+      data: { run },
+    })
+    const step = (id: string, kind: WorkflowStep["kind"], title: string, state: WorkflowStep["state"], created: number) => ({
+      runID: run.id,
+      id,
+      kind,
+      title,
+      state,
+      attempt: 1,
+      time: { created, updated: created + 1 },
+    })
+    for (const [index, unit] of [
+      step("phase#1", "phase", "Plan", "completed", 1),
+      step("plan", "task", "Sketch the tree", "completed", 1),
+      step("phase#2", "phase", "Implement", "running", 2),
+      step("impl", "task", "Wire the edges", "running", 2),
+    ].entries()) {
+      setup.events.emit({
+        id: `evt_step_${index}`,
+        created: 10 + index,
+        type: "workflow.step.updated",
+        data: { step: unit },
+      })
+    }
+    const tree = await setup.waitForFrame((candidate) => candidate.includes("ultra") && candidate.includes("1 plan"))
+    // The run is a node with its own arrow, mark and phase count; phases hang under it.
+    expect(tree).toContain("▾ ◐ ultra")
+    expect(tree).toContain("▸ ✓ 1 plan")
+    expect(tree).toContain("▸ ◐ 2 implement")
+    // A phase's steps stay out of the way until the phase opens.
+    expect(tree).not.toContain("Sketch the tree")
+
+    const at = (text: string) => setup.captureCharFrame().split("\n").findIndex((line) => line.includes(text))
+    await setup.mockMouse.click(6, at("1 plan"))
+    const open = await setup.waitForFrame((candidate) => candidate.includes("Sketch the tree"))
+    expect(open).toContain("✓ Sketch the tree")
+    expect(open).not.toContain("Wire the edges")
+
+    // ...and the run folds back into one row.
+    await setup.mockMouse.click(4, at("ultra"))
+    await setup.waitForFrame((candidate) => !candidate.includes("1 plan"))
   } finally {
     await setup[Symbol.asyncDispose]()
     await state[Symbol.asyncDispose]()

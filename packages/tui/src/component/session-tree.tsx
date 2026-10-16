@@ -5,6 +5,7 @@ import { useData } from "../context/data"
 import { currentRun, orchestration } from "../context/orchestration"
 import { useRoute } from "../context/route"
 import { useSessionTabs } from "../context/session-tabs"
+import { useStorage } from "../context/storage"
 import { useTheme } from "../context/theme"
 import { liveWatchers } from "../context/watch"
 import { Slot } from "../plugin/render"
@@ -13,7 +14,7 @@ import { Locale } from "../util/locale"
 import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
 import { count, GLYPH, SEP, type Mark } from "./progress/format"
-import { live, stages } from "./progress/pipeline"
+import { live, stages, type Stage } from "./progress/pipeline"
 import { tone } from "./progress/pipeline-view"
 import { spinAt, useNow } from "./progress/pulse"
 
@@ -66,8 +67,26 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       (root() !== undefined && data.session.status(root()!) === "running"),
   )
   const now = useNow(ticking)
+  const [layout, updateLayout] = useStorage().store<{ tree?: Record<string, boolean> }>("layout", { initial: {} })
+  const isOpen = (key: string, fallback: boolean) => layout.tree?.[key] ?? fallback
+  const toggle = (key: string, fallback: boolean) =>
+    void updateLayout((draft) => {
+      draft.tree = { ...(draft.tree ?? {}), [key]: !isOpen(key, fallback) }
+    })
+  const stepMark = (state: Stage["units"][number]["state"]): Mark => {
+    if (state === "running" || state === "waiting") return "active"
+    if (state === "completed") return "done"
+    if (state === "failed" || state === "cancelled" || state === "interrupted") return "failed"
+    return "pending"
+  }
   const markOf = (mark: Mark) => (mark === "active" ? spinAt(now(), animate()) : GLYPH[mark])
   const markFor = (id: string): Mark => (data.session.status(id) === "running" ? "active" : "pending")
+  const phaseMark = (): Mark => {
+    const list = phases()
+    if (list.some((stage) => stage.mark === "active")) return "active"
+    if (list.some((stage) => stage.mark === "failed")) return "failed"
+    return list.length > 0 && list.every((stage) => stage.mark === "done") ? "done" : "pending"
+  }
   // The home route is a pending session: it shows where the next one will sit.
   const pending = createMemo(() => props.sessionID === undefined && tabs.newTab())
   // Titles read from the start and give up their tail: a middle ellipsis hides what a session is.
@@ -184,26 +203,74 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
             <Show when={item.current}>
               {/* The session on screen expands: its agents, its run's phases, its watchers. */}
               <Slot path="session.tree" input={{ sessionID: item.id }} />
-              <For each={phases()}>
-                {(stage, index) => (
-                  <box flexDirection="row" gap={1} marginLeft={2}>
-                    <text wrapMode="none" flexShrink={0} fg={tone(theme, stage.mark)}>
-                      {markOf(stage.mark)}
+              <Show when={run()}>
+                {(item) => (
+                  <box
+                    height={1}
+                    flexDirection="row"
+                    gap={1}
+                    marginLeft={2}
+                    onMouseUp={() => toggle(`run:${item().id}`, true)}
+                  >
+                    <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+                      {isOpen(`run:${item().id}`, true) ? "▾" : "▸"}
+                    </text>
+                    <text wrapMode="none" flexShrink={0} fg={tone(theme, phaseMark())}>
+                      {markOf(phaseMark())}
+                    </text>
+                    <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.base}>
+                      {item().workflow}
                     </text>
                     <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                      {String(index() + 1)}
+                      {`${phases().filter((stage) => stage.mark === "done").length}/${phases().length}`}
                     </text>
-                    <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
-                      {stage.name}
-                    </text>
-                    <Show when={stage.total > 1}>
-                      <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                        {`${stage.done}/${stage.total}`}
-                      </text>
-                    </Show>
                   </box>
                 )}
-              </For>
+              </Show>
+              <Show when={run() === undefined || isOpen(`run:${run()!.id}`, true)}>
+                <For each={phases()}>
+                  {(stage, index) => (
+                    <>
+                      <box
+                        height={1}
+                        flexDirection="row"
+                        gap={1}
+                        marginLeft={4}
+                        onMouseUp={() => toggle(`phase:${stage.key}`, false)}
+                      >
+                        <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+                          {isOpen(`phase:${stage.key}`, false) ? "▾" : "▸"}
+                        </text>
+                        <text wrapMode="none" flexShrink={0} fg={tone(theme, stage.mark)}>
+                          {markOf(stage.mark)}
+                        </text>
+                        <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+                          {`${index() + 1} ${stage.name}`}
+                        </text>
+                        <Show when={stage.total >= 1}>
+                          <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+                            {`${stage.done}/${stage.total}`}
+                          </text>
+                        </Show>
+                      </box>
+                      <Show when={isOpen(`phase:${stage.key}`, false)}>
+                        <For each={stage.units}>
+                          {(unit) => (
+                            <box height={1} flexDirection="row" gap={1} marginLeft={6}>
+                              <text wrapMode="none" flexShrink={0} fg={tone(theme, stepMark(unit.state))}>
+                                {markOf(stepMark(unit.state))}
+                              </text>
+                              <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+                                {fits(unit.title, props.width - 12)}
+                              </text>
+                            </box>
+                          )}
+                        </For>
+                      </Show>
+                    </>
+                  )}
+                </For>
+              </Show>
               <For each={watching()}>
                 {(watch) => (
                   <box flexDirection="row" gap={1} marginLeft={2}>
