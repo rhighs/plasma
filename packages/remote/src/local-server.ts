@@ -115,6 +115,26 @@ export interface Options {
   readonly sessionLimit?: number
 }
 
+/**
+ * The local server's live event stream.
+ *
+ * Volatile by contract: the endpoint has no cursor, a slow consumer overflows
+ * and fails the stream, and events published while nobody is subscribed are
+ * gone. The connector's pump is built around exactly that; this is only the
+ * subscription, kept separately so the pump can be tested without a server.
+ */
+export interface Events {
+  readonly subscribe: (options: {
+    readonly signal: AbortSignal
+    readonly onOversized: () => void
+  }) => AsyncIterable<unknown>
+}
+
+export const events = (options: Options): Events => {
+  const client = Supercode.make({ baseUrl: options.baseUrl, headers: options.headers })
+  return { subscribe: (subscription) => client.event.subscribe(subscription) }
+}
+
 /** Fetches and maps one snapshot. A failure here is reported, not thrown over. */
 export const read = (options: Options): Effect.Effect<Snapshot, SnapshotError> =>
   Effect.tryPromise({

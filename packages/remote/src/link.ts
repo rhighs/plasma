@@ -40,6 +40,17 @@ export interface Handlers {
   readonly onRequest?: (frame: RemoteFrame.Request) => Effect.Effect<RemoteFrame.Response>
   /** The control plane cannot serve a client's cursor any more. */
   readonly onResync?: (frame: RemoteFrame.ResyncRequired) => Effect.Effect<void>
+  /**
+   * Attaches the machine's producers for the life of a connection.
+   *
+   * It runs after hello, the snapshot and the outbox have gone out: a live
+   * frame must not overtake the index a client reads first, or the buffered
+   * activity that fills the gap it arrived across. The scope is the
+   * connection's, so an ended connection detaches whatever it attached. The
+   * effect is called inline, so it registers and returns rather than running
+   * for the connection's lifetime.
+   */
+  readonly onEstablished?: (connection: Connection) => Effect.Effect<void, never, Scope.Scope>
 }
 
 export interface Options {
@@ -235,6 +246,11 @@ const session = (options: Options): Effect.Effect<SessionOutcome, unknown, Scope
         ),
       )
     }
+
+    // Producers attach only now: not before hello and the snapshot, so their
+    // frames cannot overtake the index, and not before the outbox, so a live
+    // frame cannot be mistaken for the one that follows the buffered activity.
+    if (options.handlers?.onEstablished !== undefined) yield* options.handlers.onEstablished(link)
 
     // Serve frames until the socket closes, whichever happens first.
     yield* Effect.raceFirst(

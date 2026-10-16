@@ -43,6 +43,20 @@ function calls(overrides: Partial<Record<string, () => Promise<unknown>>> = {}) 
         seen.push(`messages:${JSON.stringify(input)}`)
         return overrides.messages?.() ?? Promise.resolve({ data: [], cursor: {} })
       },
+      diff: (input: unknown) => {
+        seen.push(`diff:${JSON.stringify(input)}`)
+        return overrides.diff?.() ?? Promise.resolve([{ file: "src/a.ts", additions: 1, deletions: 0, status: "modified" }])
+      },
+    },
+    permission: {
+      list: (input: unknown) => {
+        seen.push(`permission.list:${JSON.stringify(input)}`)
+        return overrides["permission.list"]?.() ?? Promise.resolve([{ id: "per_1", sessionID: "sc_1" }])
+      },
+      reply: (input: unknown) => {
+        seen.push(`permission.reply:${JSON.stringify(input)}`)
+        return overrides["permission.reply"]?.() ?? Promise.resolve(undefined)
+      },
     },
     project: {
       list: () => {
@@ -67,13 +81,13 @@ describe("relay executor", () => {
   test("an unimplemented method is refused rather than guessed at", async () => {
     const { client } = calls()
     const answer = await Effect.runPromise(
-      RelayExecutor.execute(client, frame({ method: "session.diff", params: { machine_id: "mch_1" } })),
+      RelayExecutor.execute(client, frame({ method: "session.create", params: { machine_id: "mch_1" } })),
     )
     expect(answer).toEqual({
       t: "res",
       id: "rq_1",
       ok: false,
-      error: { code: "unsupported", message: "session.diff is not served by this connector yet" },
+      error: { code: "unsupported", message: "session.create is not served by this connector yet" },
     })
   })
 
@@ -144,5 +158,157 @@ describe("relay executor", () => {
     const { client } = calls({ list: () => Promise.reject(new Error("session not found")) })
     const answer = await Effect.runPromise(RelayExecutor.execute(client, frame({ method: "session.list" })))
     expect(answer).toMatchObject({ ok: false, error: { code: "local_error", message: "session not found" } })
+  })
+})
+
+describe("relay executor: the transcript, diff and approval reads", () => {
+  test("a diff read maps its turn range onto the local endpoint's own parameters", async () => {
+    const { client, seen } = calls()
+    const answer = await Effect.runPromise(
+      RelayExecutor.execute(
+        client,
+        frame({ method: "session.diff", params: { sessionID: "sc_1", from: "msg_1", to: "msg_9", context: 3 } }),
+      ),
+    )
+
+    expect(seen).toEqual(['diff:{"sessionID":"sc_1","from":"msg_1","to":"msg_9","context":3}'])
+    expect(answer).toMatchObject({ ok: true, data: [{ file: "src/a.ts" }] })
+  })
+
+  test("a diff boundary of the wrong kind is refused, not dropped", async () => {
+    const { client, seen } = calls()
+    const answer = await Effect.runPromise(
+      RelayExecutor.execute(client, frame({ method: "session.diff", params: { sessionID: "sc_1", from: 42 } })),
+    )
+
+    expect((answer as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+    expect(seen).toEqual([])
+  })
+
+  test("the messages read passes the whole filter through, including its type", async () => {
+    const { client, seen } = calls()
+    await Effect.runPromise(
+      RelayExecutor.execute(
+        client,
+        frame({ method: "session.messages", params: { sessionID: "sc_1", order: "desc", type: "user", limit: 20 } }),
+      ),
+    )
+
+    expect(seen).toEqual(['messages:{"sessionID":"sc_1","limit":20,"order":"desc","type":"user"}'])
+  })
+
+  test("a pending approval is read for the session it belongs to", async () => {
+    const { client, seen } = calls()
+    const answer = await Effect.runPromise(
+      RelayExecutor.execute(client, frame({ method: "session.permission.list", params: { sessionID: "sc_1" } })),
+    )
+
+    expect(seen).toEqual(['permission.list:{"sessionID":"sc_1"}'])
+    expect(answer).toMatchObject({ ok: true, data: [{ id: "per_1" }] })
+  })
+
+  test("a reply carries a decision, and a void result is null rather than missing", async () => {
+    const { client, seen } = calls()
+    const answer = await Effect.runPromise(
+      RelayExecutor.execute(
+        client,
+        frame({
+          method: "session.permission.reply",
+          params: { sessionID: "sc_1", requestID: "per_1", decision: "once" },
+        }),
+      ),
+    )
+
+    // The local payload field is `decision`, and the frame must carry `data`
+    // for the control plane's frame schema to admit it.
+    expect(seen).toEqual(['permission.reply:{"sessionID":"sc_1","requestID":"per_1","decision":"once"}'])
+    expect(answer).toEqual({ t: "res", id: "rq_1", ok: true, data: null })
+  })
+
+  test("a reply with free text passes it through", async () => {
+    const { client, seen } = calls()
+    await Effect.runPromise(
+      RelayExecutor.execute(
+        client,
+        frame({
+          method: "session.permission.reply",
+          params: { sessionID: "sc_1", requestID: "per_1", decision: "reject", message: "not this file" },
+        }),
+      ),
+    )
+
+    expect(seen).toEqual(['permission.reply:{"sessionID":"sc_1","requestID":"per_1","decision":"reject","message":"not this file"}'])
+  })
+
+  test("a reply that is not a decision is refused before anything runs", async () => {
+    const { client, seen } = calls()
+    for (const decision of [undefined, "yes", "reply"]) {
+      const answer = await Effect.runPromise(
+        RelayExecutor.execute(
+          client,
+          frame({ method: "session.permission.reply", params: { sessionID: "sc_1", requestID: "per_1", decision } }),
+        ),
+      )
+      expect((answer as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+    }
+    // Free text of the wrong kind is refused too: dropping it would silently
+    // drop the user's words from the decision.
+    const text = await Effect.runPromise(
+      RelayExecutor.execute(
+        client,
+        frame({
+          method: "session.permission.reply",
+          params: { sessionID: "sc_1", requestID: "per_1", decision: "reject", message: 42 },
+        }),
+      ),
+    )
+    expect((text as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+    expect(seen).toEqual([])
+  })
+
+  test("a retried reply replays the recorded outcome instead of settling twice", async () => {
+    const log = await Effect.runPromise(
+      CommandLog.make(join(mkdtempSync(join(tmpdir(), "supercode-remote-relay-")), "commands.db")),
+    )
+    const { client, seen } = calls()
+    const reply = frame({
+      method: "session.permission.reply",
+      idem: "cmd_1",
+      params: { sessionID: "sc_1", requestID: "per_1", decision: "always" },
+    })
+
+    const first = await Effect.runPromise(RelayExecutor.execute(client, reply, { log }))
+    const second = await Effect.runPromise(RelayExecutor.execute(client, reply, { log }))
+
+    // The local permission store refuses a second answer to one request, so a
+    // retry must not reach it at all.
+    expect(seen.filter((entry) => entry.startsWith("permission.reply:"))).toHaveLength(1)
+    expect(second).toEqual(first)
+    expect((await Effect.runPromise(log.get("cmd_1")))?.status).toBe("done")
+    await Effect.runPromise(log.close)
+  })
+
+  test("an idempotency key reused across commands is refused, not answered with the other command's outcome", async () => {
+    const log = await Effect.runPromise(
+      CommandLog.make(join(mkdtempSync(join(tmpdir(), "supercode-remote-relay-")), "commands.db")),
+    )
+    const { client, seen } = calls()
+    const prompt = frame({
+      method: "session.prompt",
+      idem: "cmd_1",
+      params: { sessionID: "sc_1", text: "hello" },
+    })
+    await Effect.runPromise(RelayExecutor.execute(client, prompt, { log }))
+
+    const reply = frame({
+      method: "session.permission.reply",
+      idem: "cmd_1",
+      params: { sessionID: "sc_1", requestID: "per_1", decision: "once" },
+    })
+    const answer = await Effect.runPromise(RelayExecutor.execute(client, reply, { log }))
+
+    expect((answer as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+    expect(seen.filter((entry) => entry.startsWith("permission.reply:"))).toHaveLength(0)
+    await Effect.runPromise(log.close)
   })
 })

@@ -5,6 +5,7 @@ import { ConnectorLease } from "@supercode/remote/lease"
 import { Link } from "@supercode/remote/link"
 import { LocalServer } from "@supercode/remote/local-server"
 import { Outbox } from "@supercode/remote/outbox"
+import { Pump } from "@supercode/remote/pump"
 import { RelayExecutor } from "@supercode/remote/relay"
 import { Service } from "@supercode/client/effect/service"
 import { Effect, Option } from "effect"
@@ -41,6 +42,7 @@ const handler = Effect.fn("cli.remote.connect")(function* (
   const log = yield* CommandLog.make(join(Identity.directory, "commands.db"))
   const outbox = yield* Outbox.make(join(Identity.directory, "outbox.db"))
   const executor = RelayExecutor.make({ ...local, log })
+  const pump = yield* Pump.make({ source: LocalServer.events(local), outbox })
   const key = yield* Identity.loadOrCreate
 
   process.stdout.write(`Connected to ${enrollment.serverURL} as ${enrollment.name}${EOL}`)
@@ -52,15 +54,25 @@ const handler = Effect.fn("cli.remote.connect")(function* (
     Effect.promise(() => held.release()),
   ).pipe(
     Effect.andThen(
-      Link.run({
-        serverURL: enrollment.serverURL,
-      key,
-      enrollment,
-      snapshot: () => LocalServer.read(local),
-      outbox,
-      handlers: { onRequest: executor.handle },
-      onConnected: (welcome) => Effect.logDebug(`Machine link up (heartbeat ${welcome.heartbeat_ms}ms)`),
-        onDisconnected: (close) => Effect.logDebug(`Machine link closed (${close.code})`),
+      Effect.gen(function* () {
+        // The pump runs for the whole connector, not for one connection: that
+        // is what gives the outbox its producer while the control plane is
+        // unreachable and what keeps the local subscription alive across a
+        // reconnect that only concerns the link.
+        yield* Effect.forkScoped(pump.run, { startImmediately: true })
+        yield* Link.run({
+          serverURL: enrollment.serverURL,
+          key,
+          enrollment,
+          snapshot: () => LocalServer.read(local),
+          outbox,
+          handlers: {
+            onRequest: executor.handle,
+            onEstablished: (connection) => pump.attach(connection.send),
+          },
+          onConnected: (welcome) => Effect.logDebug(`Machine link up (heartbeat ${welcome.heartbeat_ms}ms)`),
+          onDisconnected: (close) => Effect.logDebug(`Machine link closed (${close.code})`),
+        })
       }),
     ),
     Effect.scoped,
