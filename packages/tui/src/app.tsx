@@ -70,7 +70,12 @@ import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "./component/dialog-agent"
 import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
-import { SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, SessionTree } from "./component/session-tree"
+import {
+  clampSidebarWidth,
+  SIDEBAR_MIN_WIDTH,
+  SIDEBAR_WIDTH,
+  SessionTree,
+} from "./component/session-tree"
 import { ThemeErrorToast } from "./component/theme-error-toast"
 import { TmuxEscapeToast } from "./component/tmux-escape-toast"
 import { createThemeSource, ThemeProvider, useTheme } from "./context/theme"
@@ -88,6 +93,8 @@ import { newSessionLocation } from "./config/new-session-location"
 import { PluginProvider, usePlugin, type PackageSource } from "./plugin/context"
 import { localPluginDirectories } from "./plugin/discovery"
 import { PluginRoute, Slot } from "./plugin/render"
+import { PaneResizeHandle } from "./ui/pane-resize-handle"
+import { createPaneResize } from "./ui/pane-resize"
 import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
@@ -95,7 +102,7 @@ import { DialogEffort } from "./component/dialog-effort"
 import { applyKittyKeyboard, destroyRenderer, kittyKeyboardOptions } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
-import { StorageProvider } from "./context/storage"
+import { StorageProvider, useStorage } from "./context/storage"
 import { SessionTerminalsProvider } from "./context/session-terminals"
 import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
@@ -651,8 +658,34 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
   }
   const terminalTitleEnabled = () => config.data.terminal?.title ?? true
   const pasteSummaryEnabled = () => config.data.prompt?.paste !== "full"
-  // The session tree takes its columns where they fit and steps aside where they do not.
-  const treeWidth = () => (dimensions().width >= SIDEBAR_MIN_WIDTH ? SIDEBAR_WIDTH : 0)
+  // The session tree takes its columns where they fit and steps aside where they do not; a drag on
+  // its edge keeps whatever the user chose, remembered with the pane layout.
+  const [treeLayout, updateLayout] = useStorage().store<{ sidebarWidth?: number; paneWidth?: number }>("layout", {
+    initial: {},
+  })
+  const treeWidth = () =>
+    dimensions().width >= SIDEBAR_MIN_WIDTH ? (treeLayout.sidebarWidth ?? SIDEBAR_WIDTH) : 0
+  const treeResize = createPaneResize({
+    value: () => treeWidth(),
+    defaultValue: () => SIDEBAR_WIDTH,
+    clamp: (width) => clampSidebarWidth(width, dimensions().width),
+    fromMouse: (event) => event.x + 1,
+    contains: (event, width) => event.x >= width - 2 && event.x <= width - 1,
+    onCommit: (width) =>
+      void updateLayout((draft) => {
+        draft.sidebarWidth = width
+      }).catch((error) => console.error("Failed to persist the TUI layout", error)),
+  })
+  let treeRelease = false
+  const finishTreeResize = (event: Parameters<typeof treeResize.onMouseUp>[0]) => {
+    if (treeResize.resizing()) {
+      treeRelease = true
+      queueMicrotask(() => {
+        treeRelease = false
+      })
+    }
+    treeResize.onMouseUp(event)
+  }
 
   // Measure the prospective split layout, even while full-screen hides the tree.
   // Panes measure the content column, not the terminal: the sidebar's columns are not theirs.
@@ -1377,13 +1410,24 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
         copyOnSelectEnabled() ? (event) => Selection.copyOnSelectRelease(event, renderer, toast, clipboard) : undefined
       }
     >
-      <box flexGrow={1} minHeight={0} flexDirection="row" position="relative">
+      <box
+        flexGrow={1}
+        minHeight={0}
+        flexDirection="row"
+        position="relative"
+        onMouseDrag={treeResize.onMouseDrag}
+        onMouseDragEnd={finishTreeResize}
+        onMouseUp={finishTreeResize}
+      >
         <box flexGrow={1} minWidth={0} flexDirection="row">
           <Show when={treeWidth() > 0 && (route.data.type === "session" || route.data.type === "home")}>
             <SessionTree
               sessionID={route.data.type === "session" ? route.data.sessionID : undefined}
               width={treeWidth()}
+              resizing={() => treeResize.resizing()}
             />
+            {/* The bar paints inside the edge, so the sidebar's own border keeps its column. */}
+            <PaneResizeHandle resize={treeResize} left={treeWidth() - 2} highlight="left" />
           </Show>
           <box flexGrow={1} minWidth={0} flexDirection="column">
           <Show when={plugins.ready()}>

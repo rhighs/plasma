@@ -20,11 +20,11 @@ const parent = session("ses_parent", "Parent work")
 const child = session("ses_child", "Child work", parent.id)
 const other = session("ses_other", "Other work")
 
-async function render(width: number) {
-  const state = await tmpdir()
-  await mkdir(path.join(state.path, "test", "tui"), { recursive: true })
+async function render(width: number, existing?: Awaited<ReturnType<typeof tmpdir>>) {
+  const resolved = existing ?? (await tmpdir())
+  await mkdir(path.join(resolved.path, "test", "tui"), { recursive: true })
   await Bun.write(
-    path.join(state.path, "test", "tui", "tabs.json"),
+    path.join(resolved.path, "test", "tui", "tabs.json"),
     JSON.stringify({
       global: { tabs: [], unread: {} },
       cwd: { [process.cwd()]: { tabs: [{ sessionID: parent.id }, { sessionID: other.id }], unread: {} } },
@@ -32,7 +32,7 @@ async function render(width: number) {
   )
   const setup = await createAppFixture({
     width,
-    state: state.path,
+    state: resolved.path,
     args: { sessionID: parent.id },
     config: { animations: false, tabs: { mode: "on" } },
     fetch: (url) => {
@@ -48,26 +48,54 @@ async function render(width: number) {
     },
   })
   await setup.ready
-  return { setup, state }
+  return { setup, state: resolved }
 }
 
-test("the sidebar is the only tree: the session, its agents, and the other open sessions", async () => {
+/** The column the sidebar's right edge sits in. */
+const edge = (frame: string) => frame.split("\n").find((line) => line.includes("│"))?.indexOf("│") ?? -1
+
+test("the sidebar is one tree: the session expands into its agents, other sessions sit beside it", async () => {
   const { setup, state } = await render(terminalFor(100))
   try {
     const frame = await setup.waitForFrame(
       (candidate) => candidate.includes("Child work") && candidate.includes("Other work"),
     )
     expect(frame).toContain("sessions")
-    // The session is the tree's root, and the running child hangs under it with its own mark.
     expect(frame).toContain("Parent work")
     expect(frame).toMatch(/└── . Child work/)
+    // Other sessions are roots in the same tree, not a section of their own.
+    expect(frame).not.toContain("other sessions")
+    const lines = frame.split("\n")
+    expect(lines.findIndex((line) => line.includes("Other work"))).toBeGreaterThan(
+      lines.findIndex((line) => line.includes("Parent work")),
+    )
     // The roster reports each agent once: the sidebar holds the tree, the composer holds none.
-    expect(frame.split("\n").filter((line) => line.includes("Child work"))).toHaveLength(1)
-    expect(frame).toContain("other sessions")
-    // The tree lives in the sidebar's own columns: the content area repeats none of it.
-    expect(frame.split("\n").map(contentRow).join("\n")).not.toContain("Parent work")
+    expect(lines.filter((line) => line.includes("Child work"))).toHaveLength(1)
+    expect(lines.map(contentRow).join("\n")).not.toContain("Parent work")
   } finally {
     await setup[Symbol.asyncDispose]()
+    await state[Symbol.asyncDispose]()
+  }
+})
+
+test("dragging the sidebar edge resizes it and the next run opens at that width", async () => {
+  const state = await tmpdir()
+  const first = await render(terminalFor(100), state)
+  const before = edge(await first.setup.waitForFrame((frame) => frame.includes("Parent work")))
+  try {
+    await first.setup.mockMouse.drag(before, 6, before + 10, 6)
+    const dragged = await first.setup.waitForFrame((frame) => edge(frame) > before)
+    // The edge follows the mouse: one column per column dragged.
+    expect(edge(dragged)).toBe(before + 10)
+  } finally {
+    await first.setup[Symbol.asyncDispose]()
+  }
+  const second = await render(terminalFor(100), state)
+  try {
+    const frame = await second.setup.waitForFrame((candidate) => candidate.includes("Parent work"))
+    expect(edge(frame)).toBe(before + 10)
+  } finally {
+    await second.setup[Symbol.asyncDispose]()
     await state[Symbol.asyncDispose]()
   }
 })

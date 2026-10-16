@@ -157,11 +157,12 @@ test
     setup.mockInput.pressKey("x", { ctrl: true })
     setup.mockInput.pressArrow("right")
     await setup.waitForVisualIdle()
-    const findHandle = (root: Renderable): BoxRenderable | undefined =>
+    // Both the session sidebar and the pane draw a 2-column drag edge; the pane's is the right one.
+    const handles = (root: Renderable): BoxRenderable[] =>
       root instanceof BoxRenderable && root.zIndex === 10 && root.width === 2
-        ? root
-        : root.getChildren().map(findHandle).find(Boolean)
-    const handle = findHandle(setup.renderer.root)
+        ? [root, ...root.getChildren().flatMap(handles)]
+        : root.getChildren().flatMap(handles)
+    const handle = handles(setup.renderer.root).sort((a, b) => b.x - a.x)[0]
     if (!handle) throw new Error("Separator handle not found")
     const start = handle.x
     await setup.mockMouse.drag(start, 10, start + 4, 10)

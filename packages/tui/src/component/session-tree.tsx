@@ -15,22 +15,31 @@ import { spinAt, useNow } from "./progress/pulse"
 /** Below this width the sidebar has no columns to spend; the agent roster stays above the composer. */
 export const SIDEBAR_MIN_WIDTH = 100
 
-/** The columns the sidebar takes when it is shown. */
+/** The columns the sidebar takes before anyone drags it. */
 export const SIDEBAR_WIDTH = 34
 
+/** A drag can make the sidebar narrow, but not narrower than its glyphs and titles read. */
+export const SIDEBAR_MIN_COLUMNS = 22
+
+/** Columns the transcript keeps whatever the sidebar asks for. */
+export const SIDEBAR_CONTENT_RESERVE = 48
+
+export const clampSidebarWidth = (width: number, total: number) =>
+  Math.max(SIDEBAR_MIN_COLUMNS, Math.min(width, Math.max(SIDEBAR_MIN_COLUMNS, total - SIDEBAR_CONTENT_RESERVE)))
+
 /**
- * The left tree: this session, its agents (through the `session.tree` slot), the live run's
- * phases, live watchers, and the other open sessions. It replaces the tab strip, so the top row
- * belongs to the transcript, and it is where a session's title lives now that no strip shows it.
+ * The left tree: every open session, the session on screen expanded into its agents, its live run's
+ * phases and its watchers, and the other sessions with their running children. It replaces the tab
+ * strip, so the top row belongs to the transcript, and it is where a session's title lives now that
+ * no strip shows it.
  */
-export function SessionTree(props: { sessionID?: string; width: number }) {
+export function SessionTree(props: { sessionID?: string; width: number; resizing?: () => boolean }) {
   const data = useData()
   const theme = useTheme()
   const route = useRoute()
   const tabs = useSessionTabs()
   const config = useConfig()
   const animate = () => config.data.animations ?? true
-  // The home route shows no session of its own, so the tree is just the open sessions there.
   const root = createMemo(() => (props.sessionID === undefined ? undefined : data.session.root(props.sessionID)))
   const session = createMemo(() => (root() === undefined ? undefined : data.session.get(root()!)))
   const tasks = createMemo(() => (root() === undefined ? [] : (orchestration.tasks[root()!] ?? [])))
@@ -51,136 +60,151 @@ export function SessionTree(props: { sessionID?: string; width: number }) {
   )
   const now = useNow(ticking)
   const markOf = (mark: Mark) => (mark === "active" ? spinAt(now(), animate()) : GLYPH[mark])
+  const markFor = (id: string): Mark => (data.session.status(id) === "running" ? "active" : "pending")
   // The home route is a pending session: it shows where the next one will sit.
   const pending = createMemo(() => props.sessionID === undefined && tabs.newTab())
-  const rootMark = (): Mark =>
-    root() !== undefined && data.session.status(root()!) === "running" ? "active" : "pending"
-  const others = createMemo(() => tabs.tabs().filter((tab) => tab.sessionID !== root()))
   const meta = createMemo(() => {
     const item = session()
     if (!item) return ""
     const tokens = item.tokens.input + item.tokens.output + item.tokens.reasoning
     return [item.cost ? `$${item.cost.toFixed(2)}` : "", tokens ? count(tokens) : ""].filter(Boolean).join(SEP)
   })
+  // One tree, roots at the top level: the session on screen first, then the other open sessions.
+  const sessions = createMemo(() => {
+    const current = root()
+    const titles = new Map(tabs.tabs().map((tab) => [tab.sessionID, tab.title]))
+    const open = tabs.tabs().map((tab) => tab.sessionID)
+    const listed = open.filter((id) => data.session.root(id) !== current)
+    return (current === undefined ? listed : [current, ...listed]).map((id) => ({
+      id,
+      current: id === current,
+      title: data.session.get(id)?.title ?? titles.get(id) ?? "session",
+    }))
+  })
+  const children = (id: string) =>
+    data.session
+      .family(id)
+      .filter((child) => child !== id && data.session.status(child) === "running")
+      .map((child) => ({ id: child, title: data.session.get(child)?.title ?? "session" }))
   const open = (sessionID: string | undefined) => {
-    if (sessionID !== undefined) route.navigate({ type: "session", sessionID })
+    // A drag that ends over a row must resize, not navigate.
+    if (props.resizing?.() || sessionID === undefined) return
+    route.navigate({ type: "session", sessionID })
   }
+  const childRow = (title: string, mark: Mark, sessionID?: string) => (
+    <box flexDirection="row" gap={1} marginLeft={2} onMouseUp={() => open(sessionID)}>
+      <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+        {"└──"}
+      </text>
+      <text wrapMode="none" flexShrink={0} fg={tone(theme, mark)}>
+        {markOf(mark)}
+      </text>
+      <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+        {title}
+      </text>
+    </box>
+  )
 
   return (
-    <>
-      <box
-        width={props.width}
-        height="100%"
-        flexShrink={0}
-        flexDirection="column"
-        border={["right"]}
-        borderColor={theme.border.base}
-        paddingLeft={1}
-        paddingRight={1}
-      >
-        <text wrapMode="none" fg={theme.text.muted}>
-          sessions
-        </text>
-        <Show when={pending()}>
-          <box flexDirection="row" gap={1}>
-            <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-              {GLYPH.pending}
-            </text>
-            <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.base}>
-              New session
-            </text>
-          </box>
-        </Show>
-        <Show when={session()}>
-          <box flexDirection="row" gap={1} onMouseUp={() => open(root())}>
-            <text wrapMode="none" flexShrink={0} fg={tone(theme, rootMark())}>
-              {markOf(rootMark())}
-            </text>
-            <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.base}>
-              {session()?.title ?? "session"}
-            </text>
-            <Show when={meta()}>
-              <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                {meta()}
+    <box
+      width={props.width}
+      height="100%"
+      flexShrink={0}
+      flexDirection="column"
+      border={["right"]}
+      borderColor={theme.border.base}
+      paddingLeft={1}
+      paddingRight={1}
+    >
+      <text wrapMode="none" fg={theme.text.muted}>
+        sessions
+      </text>
+      <Show when={pending()}>
+        <box flexDirection="row" gap={1}>
+          <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+            {GLYPH.pending}
+          </text>
+          <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.base}>
+            New session
+          </text>
+        </box>
+      </Show>
+      <For each={sessions()}>
+        {(item) => (
+          <>
+            <box flexDirection="row" gap={1} onMouseUp={() => open(item.id)}>
+              <text wrapMode="none" flexShrink={0} fg={tone(theme, markFor(item.id))}>
+                {markOf(markFor(item.id))}
               </text>
-            </Show>
-          </box>
-        </Show>
-
-        <Show when={props.sessionID}>
-          {(sessionID) => <Slot path="session.tree" input={{ sessionID: sessionID() }} />}
-        </Show>
-
-        <Show when={phases().length > 0}>
-          <box marginTop={1}>
-            <text wrapMode="none" fg={theme.text.muted}>
-              workflow · {run()!.workflow}
-            </text>
-          </box>
-          <For each={phases()}>
-            {(stage, index) => (
-              <box flexDirection="row" gap={1}>
-                <text wrapMode="none" flexShrink={0} fg={tone(theme, stage.mark)}>
-                  {markOf(stage.mark)}
-                </text>
+              <text
+                wrapMode="none"
+                truncate
+                flexGrow={1}
+                minWidth={0}
+                fg={item.current ? theme.text.base : theme.text.muted}
+              >
+                {item.title}
+              </text>
+              <Show when={item.current && meta()}>
                 <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                  {String(index() + 1)}
+                  {meta()}
                 </text>
-                <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.base}>
-                  {stage.name}
-                </text>
-                <Show when={stage.total > 1}>
-                  <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                    {`${stage.done}/${stage.total}`}
-                  </text>
-                </Show>
-              </box>
-            )}
-          </For>
-        </Show>
+              </Show>
+            </box>
 
-        <Show when={watching().length > 0}>
-          <box marginTop={1}>
-            <text wrapMode="none" fg={theme.text.muted}>
-              watching
-            </text>
-          </box>
-          <For each={watching()}>
-            {(watch) => (
-              <box flexDirection="row" gap={1}>
-                <text wrapMode="none" flexShrink={0} fg={tone(theme, watch.state === "running" ? "active" : "pending")}>
-                  {markOf(watch.state === "running" ? "active" : "pending")}
-                </text>
-                <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.base}>
-                  {watch.command.split("\n")[0]}
-                </text>
-                <Show when={watch.injections > 0}>
-                  <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                    {String(watch.injections)}
-                  </text>
-                </Show>
-              </box>
-            )}
-          </For>
-        </Show>
+            <Show when={item.current}>
+              {/* The session on screen expands: its agents, its run's phases, its watchers. */}
+              <Slot path="session.tree" input={{ sessionID: item.id }} />
+              <For each={phases()}>
+                {(stage, index) => (
+                  <box flexDirection="row" gap={1} marginLeft={2}>
+                    <text wrapMode="none" flexShrink={0} fg={tone(theme, stage.mark)}>
+                      {markOf(stage.mark)}
+                    </text>
+                    <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+                      {String(index() + 1)}
+                    </text>
+                    <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+                      {stage.name}
+                    </text>
+                    <Show when={stage.total > 1}>
+                      <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+                        {`${stage.done}/${stage.total}`}
+                      </text>
+                    </Show>
+                  </box>
+                )}
+              </For>
+              <For each={watching()}>
+                {(watch) => (
+                  <box flexDirection="row" gap={1} marginLeft={2}>
+                    <text
+                      wrapMode="none"
+                      flexShrink={0}
+                      fg={tone(theme, watch.state === "running" ? "active" : "pending")}
+                    >
+                      {markOf(watch.state === "running" ? "active" : "pending")}
+                    </text>
+                    <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+                      {watch.command.split("\n")[0]}
+                    </text>
+                    <Show when={watch.injections > 0}>
+                      <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+                        {String(watch.injections)}
+                      </text>
+                    </Show>
+                  </box>
+                )}
+              </For>
+            </Show>
 
-        <Show when={others().length > 0}>
-          <box marginTop={1}>
-            <text wrapMode="none" fg={theme.text.muted}>
-              other sessions
-            </text>
-          </box>
-          <For each={others()}>
-            {(tab) => (
-              <box onMouseUp={() => open(tab.sessionID)}>
-                <text wrapMode="none" truncate fg={theme.text.muted}>
-                  {tab.title ?? tab.sessionID}
-                </text>
-              </box>
-            )}
-          </For>
-        </Show>
-      </box>
-    </>
+            <Show when={!item.current}>
+              <For each={children(item.id)}>{(child) => childRow(child.title, "active", child.id)}</For>
+            </Show>
+          </>
+        )}
+      </For>
+    </box>
   )
 }
+
