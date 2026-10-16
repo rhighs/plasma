@@ -306,6 +306,6 @@ The first landing left a red suite, a stub text-prompt path and no native discov
 | Rust hygiene | `cargo fmt` applied; `cargo fmt --check` clean | `cargo fmt --check` exit 0 |
 | SSH remote client | Rust side restored so the retained `connections/**` surface is not a dead path: `remote.rs`, `remote_ssh.rs`, `ssh_askpass.rs`, the bootstrap scripts, `host/windows-acl.ps1` and the `lib.rs`/`main.rs` registrations | `cargo test` 596/0; `src/features/connections` 80 tests |
 | Builds | Web (`vite build`) and the debug desktop binary (`tauri build --debug --no-bundle` → `target/debug/monocode`) both build | build output |
-| End-to-end | `scripts/probe-supercode-server.ts` drives the adapter's own transport against a live server: connect → catalog (1 provider, 41 models) → MCP list (4 servers) → create a session → visible on the server → removed | probe output recorded in the landing report |
+| End-to-end | `scripts/probe-supercode-server.ts` drives the adapter's own transport against a live server: connect → catalog (1 provider, 41 models) → MCP list (4 servers) → create a session → visible on the server → removed | probe run 2026-10-16: session `sc_eba162b4bffe2MJrtQjEmp7jfz` created, listed as visible, then removed |
 
 Still open after this pass: `generateTitle` (sessions are named from the first prompt), the extended activity mapping (tool rows), the extras/connections trim (see the U2 ledger), and plan units U4–U10.
