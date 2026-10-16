@@ -65,6 +65,11 @@ async function render(
 /** The column the sidebar's right edge sits in. */
 const edge = (frame: string) => frame.split("\n").find((line) => line.includes("│"))?.indexOf("│") ?? -1
 
+/** Frames the app has to draw before its session route, fetches and keymap have settled. */
+async function draw(setup: Awaited<ReturnType<typeof createAppFixture>>, passes = 40) {
+  for (let pass = 0; pass < passes; pass++) await setup.renderOnce()
+}
+
 /** The sidebar's own columns, so a row can be read without the transcript beside it. */
 const sidebarRow = (line: string) => line.slice(0, SIDEBAR_WIDTH)
 
@@ -164,6 +169,7 @@ test("a live run is a tree: the run expands into phases, a phase into its steps"
   const { setup, state } = await render(terminalFor(100))
   try {
     // Wait until the app is on the session route: the tree marks the row it is inside.
+    await draw(setup)
     await setup.waitForFrame((candidate) => candidate.includes("▸ ○ Supercode Remote"), { maxPasses: 80 })
     // Runs and steps arrive as events, the way the plugin hears about them.
     const run = {
