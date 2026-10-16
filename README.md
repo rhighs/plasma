@@ -1103,7 +1103,7 @@ The catalog is a bundled snapshot. Set `SUPERCODE_MODELS_FETCH=1` to refresh it 
 
 ## Development
 
-supercode is a lean fork of [OpenCode v2](https://github.com/anomalyco/opencode): the runtime, local server and TUI, with the desktop and web apps, hosted services and distribution removed. [`docs/upstream.md`](docs/upstream.md) lists what changed and how upstream changes are brought in.
+supercode is a lean fork of [OpenCode v2](https://github.com/anomalyco/opencode): the runtime, local server and TUI, with upstream's desktop and web apps, hosted services and distribution removed. The TUI is the reference client; `packages/gui` is a supported desktop client forked from [Monocode](https://github.com/hardbeat920/monocode) (see [`packages/gui/UPSTREAM.md`](packages/gui/UPSTREAM.md)). [`docs/upstream.md`](docs/upstream.md) lists what changed and how upstream changes are brought in.
 
 ```sh
 bun install

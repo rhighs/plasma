@@ -14,6 +14,11 @@ dist
 ts-dist
 .turbo
 .typecheck-profiles
+packages/gui/dist
+packages/gui/build
+packages/gui/target
+packages/gui/playwright-report
+packages/gui/test-results
 **/.serena
 .serena/
 **/.omo

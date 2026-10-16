@@ -57,7 +57,7 @@ The gap is not capability. It is identity (no accounts, no machines, no tenants)
 
 - R9. The first release ships a web app and an installable mobile app (iOS and Android) that use the same deployed backend.
 - R10. Mobile handles app suspension, network switching, secure credential storage, and push notifications for approvals and completion; opening a notification routes to the relevant session; notification payloads carry no session content by default.
-- R11. Desktop-native and TUI clients are out of scope for this release.
+- R11. Desktop-native and TUI clients are out of scope for this release. (A desktop client is planned separately in `docs/plans/2026-10-16-001-feat-supercode-gui-monocode-fork-plan.md`; that work does not change this plan's scope.)
 - R12. The backend deploys on Coolify as a single-host Docker Compose application with Postgres, HTTPS, migrations, backups, a tested restore, health checks, and a rollback path.
 - R13. Account and tenant isolation is enforced from the first migration even though the first deployment is small.
 

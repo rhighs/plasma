@@ -28,6 +28,10 @@ These were deleted on purpose. Upstream changes that only touch them can be igno
 | Repository automation | most of `.github/workflows`, issue/PR bots, `.husky`, editor settings, `.opencode` maintenance agents |
 | Anomaly services | Console provider (`opencode.ai/console`), `models.opencode.ai` catalog fetch (opt-in only), MCP OAuth client metadata hosted on `opencode.ai`, update checks |
 
+## Forked clients
+
+`packages/gui` is a supported desktop client forked from Monocode (MIT), not an OpenCode surface. Its pinned upstream commit, license and divergence ledger live in `packages/gui/UPSTREAM.md`. Changes there are evaluated against that ledger, not against the table above.
+
 ## Intentional divergences
 
 - The project is renamed from `opencode` to `supercode`: the binary, the `@supercode/*` workspace packages, project config (`supercode.json`, `.supercode/`), global data/config under `supercode` XDG directories, `SUPERCODE_*` environment variables, database and log file names, built-in plugin and keybind IDs (`supercode.*`), the default theme and the wordmarks. An installed upstream `opencode` never shares config or a database with it. Names that outside services or packages define keep their upstream spelling: the models.dev provider IDs `opencode` / `opencode-go` and `OPENCODE_API_KEY`, the OpenCode Zen gateway headers, the Codex `originator`, the xAI, Cerebras, Tavily and GitLab OAuth identifiers, the MCP `ai.opencode/` metadata key, the `@opencode-ai/pty` binary and its `OPENCODE_PTY_RUNTIME_DIR`, and upstream's legacy files that are only read (`opencode-next.db`, `.git/opencode`, `/.well-known/opencode`). `script/rename.ts` holds the full list.

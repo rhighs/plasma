@@ -1,8 +1,8 @@
-This repository is a lean, TUI-first fork of OpenCode v2 (see `docs/upstream.md`). It ships one interface — the TUI — backed by a local server and the core runtime. Desktop, web, hosted-service, npm/Homebrew/Nix distribution and localization were removed on purpose; do not reintroduce them.
+This repository is a lean, TUI-first fork of OpenCode v2 (see `docs/upstream.md`). The TUI stays the reference interface, backed by a local server and the core runtime; `packages/gui` is a supported desktop client forked from Monocode, recorded in `packages/gui/UPSTREAM.md`. Upstream's desktop and web apps, hosted-service, npm/Homebrew/Nix distribution and localization were removed on purpose; do not reintroduce those surfaces.
 
 - After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client`. Do not edit generated client files directly.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server. The TUI talks to the server only through Client.
-- Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, `packages/tui` and related generated client surfaces when required.
+- Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, `packages/tui`, `packages/gui` (the desktop client; see its README for its dependency boundary) and related generated client surfaces when required.
 - User-facing plugins live in `plugins/*` as workspace packages (for example `plugins/browser`).
 - The default branch is `main`. The `upstream` remote tracks anomalyco/opencode `v2`; see `docs/upstream.md` before pulling upstream changes.
 - Never add runtime calls to Anomaly/OpenCode-operated services (opencode.ai, models.opencode.ai, console, update endpoints). Provider integrations run only when the user configures them.

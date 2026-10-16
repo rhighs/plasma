@@ -1,0 +1,167 @@
+import { registerHarness, type HarnessAdapter, type TextPromptInput } from "../../core/registry";
+import type { ApprovalDecision, HarnessEvent, SendTurnInput, SteerTurnInput } from "../../core/types";
+import { refreshSupercodeCatalog } from "./supercodeCatalog";
+import { createSupercodeTransport, type SupercodeTransport } from "./supercodeTransport";
+
+type BoundSession = {
+  /** Provider-side session id. */
+  sessionId: string;
+  cwd: string;
+  /** Local listener for this session; detaching aborts it, nothing else. */
+  abort: AbortController | null;
+  /** Callback that releases a pending `sendTurn` when the turn settles. */
+  settled: (() => void) | null;
+};
+
+/**
+ * The Supercode adapter: the GUI's agent surface. The server owns sessions,
+ * approvals and execution; this adapter only translates GUI turns into server
+ * commands and server activity into harness events.
+ */
+export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAdapter {
+  const sessions = new Map<string, BoundSession>();
+
+  const binding = (threadId: string): BoundSession => {
+    const current = sessions.get(threadId);
+    if (current) return current;
+    const created: BoundSession = { sessionId: "", cwd: "~", abort: null, settled: null };
+    sessions.set(threadId, created);
+    return created;
+  };
+
+  const ensureSession = async (input: SendTurnInput): Promise<string> => {
+    const bound = binding(input.sessionId);
+    bound.cwd = input.cwd;
+    if (bound.sessionId) return bound.sessionId;
+    const created = await transport.createSession({
+      title: input.text.slice(0, 60),
+      directory: input.cwd,
+      model: modelRef(input.model),
+    });
+    bound.sessionId = created.id;
+    // The GUI persists provider session ids from this event; without it a
+    // restart would start a second server-side conversation.
+    input.onEvent({ type: "session.providerBound", providerSessionId: created.id });
+    return created.id;
+  };
+
+  const forward = (
+    threadId: string,
+    sessionID: string,
+    onEvent: (event: HarnessEvent) => void,
+    onSettled?: () => void,
+  ) => {
+    const bound = binding(threadId);
+    const abort = new AbortController();
+    bound.abort = abort;
+    void transport.follow(sessionID, abort.signal, onEvent, onSettled).catch(() => undefined);
+  };
+
+  return {
+    id: "supercode",
+    live: true,
+    /**
+     * Admits the prompt, then stays pending until the server reports the turn
+     * settled. The registry parks children and the UI clears `busy` when this
+     * resolves, so returning at admission would interrupt live work.
+     */
+    async sendTurn(input: SendTurnInput) {
+      const status = await transport.connect();
+      if (status !== "connected") throw new Error("No Supercode server is connected");
+      const sessionID = await ensureSession(input);
+      const bound = binding(input.sessionId);
+      const settled = new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        bound.settled = finish;
+      });
+      forward(input.sessionId, sessionID, input.onEvent, () => bound.settled?.());
+      try {
+        await transport.prompt({ sessionID, text: input.text, id: undefined });
+        input.onAccepted?.();
+        await settled;
+      } finally {
+        bound.settled = null;
+      }
+    },
+    async steerTurn(input: SteerTurnInput) {
+      const bound = binding(input.sessionId);
+      if (!bound.sessionId) return;
+      await transport.prompt({ sessionID: bound.sessionId, text: input.text });
+    },
+    /** The user asked to stop the turn; the server owns when that lands. */
+    async cancelTurn(threadId: string) {
+      const bound = sessions.get(threadId);
+      if (!bound?.sessionId) return;
+      await transport.interrupt(bound.sessionId);
+    },
+    /**
+     * Detach locally only. The server owns execution, so parking or closing the
+     * GUI must never interrupt a running session (R6: the GUI never owns one).
+     */
+    async stopSession(threadId: string) {
+      const bound = sessions.get(threadId);
+      if (!bound) return;
+      bound.abort?.abort();
+      bound.abort = null;
+      bound.settled?.();
+    },
+    async forgetSession(threadId: string) {
+      const bound = sessions.get(threadId);
+      if (!bound) return;
+      bound.abort?.abort();
+      bound.settled?.();
+      sessions.delete(threadId);
+    },
+    bindSession(threadId: string, providerSessionId: string, cwd: string) {
+      const bound = binding(threadId);
+      bound.sessionId = providerSessionId;
+      bound.cwd = cwd;
+    },
+    respondApproval(sessionId: string, requestId: number, decision: ApprovalDecision) {
+      const bound = sessions.get(sessionId);
+      if (!bound?.sessionId) return;
+      const reply = decision === "allow" ? "once" : "reject";
+      void transport
+        .reply({ sessionID: bound.sessionId, requestID: String(requestId), decision: reply })
+        .catch(() => undefined);
+    },
+    async refreshCatalog() {
+      await refreshSupercodeCatalog(transport);
+    },
+    async compactContext(input) {
+      const bound = binding(input.sessionId);
+      if (!bound.sessionId) return;
+      await transport.prompt({ sessionID: bound.sessionId, text: "/compact" });
+    },
+    async runTextPrompt(_input: TextPromptInput): Promise<string> {
+      throw new Error("supercode text prompts are not wired yet");
+    },
+  };
+}
+
+/** `supercode:provider/model` (or the fallback id) → the server's model ref. */
+export function modelRef(model: string | undefined): { id: string; providerID: string } | undefined {
+  if (!model) return undefined;
+  const value = model.startsWith("supercode:") ? model.slice("supercode:".length) : model;
+  if (value === "default" || value.length === 0) return undefined;
+  const slash = value.indexOf("/");
+  if (slash < 0) return { id: value, providerID: "" };
+  return { id: value.slice(slash + 1), providerID: value.slice(0, slash) };
+}
+
+export const defaultSupercodeAdapter = () =>
+  createSupercodeAdapter(createSupercodeTransport());
+
+let registered = false;
+
+/** Registers the Supercode entry. Idempotent, like the other adapters. */
+export function ensureSupercodeRegistered(): void {
+  if (registered) return;
+  registerHarness(defaultSupercodeAdapter());
+  registered = true;
+}
