@@ -20,6 +20,20 @@ export function clock(ms: number): string {
   return m % 60 ? `${h}h${pad(m % 60)}` : `${h}h`
 }
 
+/** How long ago something happened, in the shortest unit that still reads: `now`, `12m`, `3h`, `2d`. */
+export function ago(timestamp: number, now = Date.now()): string {
+  const minutes = Math.floor((now - timestamp) / 60_000)
+  if (minutes < 1) return "now"
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d`
+  const months = Math.floor(days / 30)
+  if (months < 12) return `${months}mo`
+  return `${Math.floor(days / 365)}y`
+}
+
 const short = (x: number) => (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ""))
 
 export function count(n: number): string {

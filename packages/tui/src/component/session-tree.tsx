@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import { useConfig } from "../config"
 import { useClient } from "../context/client"
 import { useData } from "../context/data"
+import { Keymap } from "../context/keymap"
 import { currentRun, orchestration } from "../context/orchestration"
 import { useRoute } from "../context/route"
 import { useSessionTabs } from "../context/session-tabs"
@@ -9,11 +10,12 @@ import { useStorage } from "../context/storage"
 import { useTheme } from "../context/theme"
 import { liveWatchers } from "../context/watch"
 import { Slot } from "../plugin/render"
+import { EmptyBorder } from "../ui/border"
 import { useToast } from "../ui/toast"
 import { Locale } from "../util/locale"
 import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
-import { count, GLYPH, SEP, type Mark } from "./progress/format"
+import { ago, count, GLYPH, SEP, type Mark } from "./progress/format"
 import { live, stages, type Stage } from "./progress/pipeline"
 import { tone } from "./progress/pipeline-view"
 import { spinAt, useNow } from "./progress/pulse"
@@ -38,6 +40,9 @@ export const clampSidebarWidth = (width: number, total: number) =>
  * phases and its watchers, and the other sessions with their running children. It replaces the tab
  * strip, so the top row belongs to the transcript, and it is where a session's title lives now that
  * no strip shows it.
+ *
+ * Every row reports its own state instead of only marking the one on screen: the glyph is the last
+ * outcome, and the right column says how long ago the session last moved and what it has spent.
  */
 export function SessionTree(props: { sessionID?: string; width: number; resizing?: () => boolean }) {
   const data = useData()
@@ -47,6 +52,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
   const toast = useToast()
   const tabs = useSessionTabs()
   const config = useConfig()
+  const shortcuts = Keymap.useShortcuts()
   const animate = () => config.data.animations ?? true
   const root = createMemo(() => (props.sessionID === undefined ? undefined : data.session.root(props.sessionID)))
   const session = createMemo(() => (root() === undefined ? undefined : data.session.get(root()!)))
@@ -60,13 +66,6 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
     const item = run()
     return item ? stages(item, orchestration.steps[item.id] ?? [], tasks()) : []
   })
-  const ticking = createMemo(
-    () =>
-      watching().length > 0 ||
-      run() !== undefined ||
-      (root() !== undefined && data.session.status(root()!) === "running"),
-  )
-  const now = useNow(ticking)
   const [layout, updateLayout] = useStorage().store<{ tree?: Record<string, boolean> }>("layout", { initial: {} })
   const isOpen = (key: string, fallback: boolean) => layout.tree?.[key] ?? fallback
   const toggle = (key: string, fallback: boolean) =>
@@ -80,7 +79,15 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
     return "pending"
   }
   const markOf = (mark: Mark) => (mark === "active" ? spinAt(now(), animate()) : GLYPH[mark])
-  const markFor = (id: string): Mark => (data.session.status(id) === "running" ? "active" : "pending")
+  // A row reports what the session last did: running now, or how its last run ended. A session that
+  // has not finished a run yet has nothing to report and stays pending.
+  const markFor = (id: string): Mark => {
+    if (data.session.status(id) === "running") return "active"
+    const outcome = data.session.get(id)?.outcome
+    if (outcome === "succeeded") return "done"
+    if (outcome === "failed" || outcome === "interrupted") return "failed"
+    return "pending"
+  }
   const phaseMark = (): Mark => {
     const list = phases()
     if (list.some((stage) => stage.mark === "active")) return "active"
@@ -101,12 +108,6 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       toast.show({ message: `Failed to delete the session: ${errorMessage(error)}`, variant: "error" })
     })
   }
-  const meta = createMemo(() => {
-    const item = session()
-    if (!item) return ""
-    const tokens = item.tokens.input + item.tokens.output + item.tokens.reasoning
-    return [item.cost ? `$${item.cost.toFixed(2)}` : "", tokens ? count(tokens) : ""].filter(Boolean).join(SEP)
-  })
   // One tree, roots at the top level. The order is the order the sessions were opened in: where you
   // are is a selection, not a move.
   const sessions = createMemo(() => {
@@ -122,6 +123,32 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       title: data.session.get(id)?.title ?? titles.get(id) ?? "session",
     }))
   })
+  /** Every session the tree is responsible for: the open ones and the agents under them. */
+  const family = createMemo(() => {
+    const ids = new Set<string>()
+    for (const item of sessions()) for (const id of data.session.family(item.id)) ids.add(id)
+    return [...ids]
+  })
+  const running = createMemo(() => family().filter((id) => data.session.status(id) === "running").length)
+  // Anything running needs the clock: a spinner frame, an agent's elapsed, how long ago a row moved.
+  const now = useNow(() => running() > 0 || run() !== undefined || watching().length > 0)
+  const counts = createMemo(() =>
+    [sessions().length === 0 ? "" : `${sessions().length} open`, running() > 0 ? `${running()} running` : ""]
+      .filter(Boolean)
+      .join(SEP),
+  )
+  // What the tree has cost and spent. Zero shows nothing: a cost nobody computed is not a $0.00.
+  const totals = createMemo(() => {
+    let tokens = 0
+    let cost = 0
+    for (const id of family()) {
+      const info = data.session.get(id)
+      if (!info) continue
+      tokens += info.tokens.input + info.tokens.output + info.tokens.reasoning
+      cost += info.cost
+    }
+    return [tokens ? count(tokens) : "", cost ? `$${cost.toFixed(2)}` : ""].filter(Boolean).join(SEP)
+  })
   const children = (id: string) =>
     data.session
       .family(id)
@@ -132,18 +159,18 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
     if (props.resizing?.() || sessionID === undefined) return
     route.navigate({ type: "session", sessionID })
   }
-  const childRow = (title: string, mark: Mark, sessionID?: string) => (
-    <box height={1} flexDirection="row" gap={1} marginLeft={2} onMouseUp={() => open(sessionID)}>
-      <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-        {"└──"}
-      </text>
-      <text wrapMode="none" flexShrink={0} fg={tone(theme, mark)}>
-        {markOf(mark)}
-      </text>
-      <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
-        {fits(title, props.width - 12)}
-      </text>
-    </box>
+  // The sidebar's own actions carry the keys that do the same thing from the keyboard, so the tree
+  // and the keyboard are one surface rather than two.
+  const keyFor = (id: string, fallback: string) => shortcuts.get(id) ?? fallback
+  const rule = (
+    <box
+      height={1}
+      flexShrink={0}
+      marginTop={1}
+      border={["top"]}
+      borderColor={theme.border.base}
+      customBorderChars={{ ...EmptyBorder, horizontal: "─" }}
+    />
   )
 
   return (
@@ -157,9 +184,17 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       paddingLeft={1}
       paddingRight={1}
     >
-      <text wrapMode="none" fg={theme.text.muted}>
-        sessions
-      </text>
+      <box height={1} flexDirection="row" gap={1}>
+        <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+          sessions
+        </text>
+        <box flexGrow={1} minWidth={0} />
+        <Show when={counts()}>
+          <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+            {counts()}
+          </text>
+        </Show>
+      </box>
       <Show when={pending()}>
         <box flexDirection="row" gap={1}>
           <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
@@ -173,32 +208,16 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       <For each={sessions()}>
         {(item) => (
           <>
-            <box height={1} flexDirection="row" gap={1} onMouseUp={() => open(item.id)}>
-              <text
-                wrapMode="none"
-                flexShrink={0}
-                fg={item.current ? theme.text.formfield.selected : theme.text.muted}
-              >
-                {item.current ? "▸" : " "}
-              </text>
-              <text wrapMode="none" flexShrink={0} fg={tone(theme, markFor(item.id))}>
-                {markOf(markFor(item.id))}
-              </text>
-              <text
-                wrapMode="none"
-                truncate
-                flexGrow={1}
-                minWidth={0}
-                fg={item.current ? theme.text.base : theme.text.muted}
-              >
-                {fits(item.title, props.width - 7 - (item.current && meta() ? stringWidth(meta()) + 1 : 0))}
-              </text>
-              <Show when={item.current && meta()}>
-                <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                  {meta()}
-                </text>
-              </Show>
-            </box>
+            <SessionRow
+              id={item.id}
+              current={item.current}
+              title={item.title}
+              width={props.width}
+              state={markFor(item.id)}
+              glyph={markOf(markFor(item.id))}
+              now={now}
+              onOpen={() => open(item.id)}
+            />
 
             <Show when={item.current}>
               {/* The session on screen expands: its agents, its run's phases, its watchers. */}
@@ -295,13 +314,40 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
             </Show>
 
             <Show when={!item.current}>
-              <For each={children(item.id)}>{(child) => childRow(child.title, "active", child.id)}</For>
+              <For each={children(item.id)}>
+                {(child, index) => (
+                  <ChildRow
+                    id={child.id}
+                    title={child.title}
+                    width={props.width}
+                    last={index() === children(item.id).length - 1}
+                    glyph={markOf("active")}
+                    now={now}
+                    onOpen={() => open(child.id)}
+                  />
+                )}
+              </For>
             </Show>
           </>
         )}
       </For>
 
-      <box marginTop={1}>
+      {/* The tree's own numbers and its two actions sit at the foot of the panel, where a sidebar
+          reads them as a status line rather than as more rows to scan. */}
+      <box flexGrow={1} minHeight={0} />
+      <box flexShrink={0} flexDirection="column">
+        {rule}
+        <Show when={totals()}>
+          <box height={1} flexDirection="row" gap={1}>
+            <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+              total
+            </text>
+            <box flexGrow={1} minWidth={0} />
+            <text wrapMode="none" flexShrink={0} fg={theme.text.base}>
+              {totals()}
+            </text>
+          </box>
+        </Show>
         <box height={1} flexDirection="row" gap={1} onMouseUp={() => tabs.add()}>
           <text wrapMode="none" flexShrink={0} fg={theme.text.formfield.selected}>
             +
@@ -310,7 +356,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
             new session
           </text>
           <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-            /new
+            {keyFor("session.new", "/new")}
           </text>
         </box>
         <Show when={props.sessionID}>
@@ -321,11 +367,100 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
             <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
               {confirming() ? "press again to confirm" : "delete session"}
             </text>
+            <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+              {keyFor("session.delete", "")}
+            </text>
           </box>
         </Show>
       </box>
-
     </box>
   )
 }
 
+/** One open session: its last outcome, its title, and what it last did and spent. */
+function SessionRow(props: {
+  id: string
+  current: boolean
+  title: string
+  width: number
+  state: Mark
+  glyph: string
+  now: () => number
+  onOpen: () => void
+}) {
+  const data = useData()
+  const theme = useTheme()
+  const meta = createMemo(() => usage(data.session.get(props.id), props.now()))
+  return (
+    <box height={1} flexDirection="row" gap={1} onMouseUp={props.onOpen}>
+      <text wrapMode="none" flexShrink={0} fg={props.current ? theme.text.formfield.selected : theme.text.muted}>
+        {props.current ? "▸" : " "}
+      </text>
+      <text wrapMode="none" flexShrink={0} fg={tone(theme, props.state)}>
+        {props.glyph}
+      </text>
+      <text
+        wrapMode="none"
+        truncate
+        flexGrow={1}
+        minWidth={0}
+        fg={props.current ? theme.text.base : theme.text.muted}
+      >
+        {Locale.truncateWidth(props.title, Math.max(4, props.width - 7 - (meta() ? stringWidth(meta()) + 1 : 0)))}
+      </text>
+      <Show when={meta()}>
+        <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+          {meta()}
+        </text>
+      </Show>
+    </box>
+  )
+}
+
+/** A running agent under another session: the same reading as the roster above the composer. */
+function ChildRow(props: {
+  id: string
+  title: string
+  width: number
+  last: boolean
+  glyph: string
+  now: () => number
+  onOpen: () => void
+}) {
+  const data = useData()
+  const theme = useTheme()
+  const meta = createMemo(() => usage(data.session.get(props.id), props.now()))
+  return (
+    <box height={1} flexDirection="row" gap={1} marginLeft={2} onMouseUp={props.onOpen}>
+      <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+        {props.last ? "└──" : "├──"}
+      </text>
+      <text wrapMode="none" flexShrink={0} fg={tone(theme, "active")}>
+        {props.glyph}
+      </text>
+      <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
+        {Locale.truncateWidth(props.title, Math.max(4, props.width - 11 - (meta() ? stringWidth(meta()) + 1 : 0)))}
+      </text>
+      <Show when={meta()}>
+        <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
+          {meta()}
+        </text>
+      </Show>
+    </box>
+  )
+}
+
+/** How long ago a session last moved and how much work it has behind it. */
+function usage(
+  info:
+    | {
+        tokens: { input: number; output: number; reasoning: number }
+        time: { updated: number }
+      }
+    | undefined,
+  now: number,
+) {
+  if (!info) return ""
+  const tokens = info.tokens.input + info.tokens.output + info.tokens.reasoning
+  return [ago(info.time.updated, now), tokens ? count(tokens) : ""].filter(Boolean).join(SEP)
+}

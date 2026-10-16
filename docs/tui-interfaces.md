@@ -34,7 +34,9 @@ The rule behind it: a surface earns its place, and when it does not, it goes rat
   the vertical tab rail are gone, along with `session.sidebar`, `tabs.layout`, `tabs.indicators`, the
   `sidebar.content` / `sidebar.footer` plugin slots and the `ctrl+x b` toggle. What it showed is still
   reachable: `/status` and `/context` for session facts, `ctrl+x shift+m` for MCP, `ctrl+x o` for agents,
-  `ctrl+x v` for channels, and the workflow panel (`ctrl+x p`) for runs and tasks.
+  `ctrl+x v` for channels, and the workflow panel (`ctrl+x p`) for runs and tasks. The left session tree
+  is the replacement for the tab strip, not for that pane: it holds open sessions and their agents, and
+  a session header row carries the actions (see below).
 - **Copy notices.** A confirmed clipboard write says nothing now. Only an unconfirmed OSC 52 write and a
   hard copy failure produce a notice.
 - **Unearned money.** The status line and the live line show a cost only once something was actually
@@ -45,6 +47,25 @@ The rule behind it: a surface earns its place, and when it does not, it goes rat
   to be. The running sweep, unread glow, hover marquee, shimmer and the always-numbers mode are gone.
 - **The vendored spinner.** `opentui-spinner` and its registered `<spinner>` intrinsic are gone, along
   with the unused knight-rider module. The house `Spinner` owns its own frame clock.
+
+## Added since the cut
+
+- **The left session tree.** Every open session is a root of one tree, the session on screen first and
+  expanded into its agents, its live run's phases and its watchers. Each row reports its own state
+  rather than only marking the session on screen: the glyph is how the last run ended (`◐` running,
+  `✓` succeeded, `×` failed or interrupted, `○` not yet run), and the right column says how long ago
+  the session last moved and how many tokens it used. The header counts what the tree holds
+  (`2 open · 1 running`) and the foot totals it once (`total 9.5k · $0.34`); money appears there and
+  not per row, so a row never claims a price nobody computed. The two actions at the foot carry the
+  key that does the same thing (`new session` `ctrl+x n`, `delete session`), so the tree and the
+  keyboard are one surface.
+- **The session header row.** The first row of the session pane names the session and carries the
+  actions a session screen is asked for most as buttons, each with its own key: `ctrl+x n new`,
+  `ctrl+p commands`, `ctrl+x l sessions`, `ctrl+x o agents`, `ctrl+x m models`, `ctrl+x d review`
+  (while a turn has changes) and `f1 help`. A button runs the command it names, so the row is a
+  working surface and not a legend. The buttons are the row's job: the title gives way first, then
+  the buttons drop from the tail as the pane narrows, and the row is reserved as soon as the pane is
+  wide enough so a later arrival never moves the transcript under the reader.
 
 ## Still noisy (next candidates)
 

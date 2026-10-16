@@ -40,3 +40,18 @@ export function resolveShortcutSurfaces(surfaces: readonly ShortcutSurface[], sh
     return key ? [{ id: surface.id, key, label: surface.label }] : []
   })
 }
+
+/**
+ * The surfaces the session header advertises as buttons: the actions a session screen is asked for
+ * most, in the order they give up their columns to a narrow pane. The help sheet keeps the longer
+ * catalogue; this row is the working set beside the transcript.
+ */
+export const PRIMARY_SURFACES: readonly ShortcutSurface[] = [
+  { id: "session.new", label: "new", always: true },
+  { id: "command.palette.show", label: "commands", always: true },
+  { id: "session.list", label: "sessions", always: true },
+  { id: "agents.focus", label: "agents", always: true },
+  { id: "model.list", label: "models", always: true },
+  { id: "review.open", label: "review" },
+  { id: "help.show", label: "help", always: true },
+]

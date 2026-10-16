@@ -135,14 +135,16 @@ for (const width of [80, 120]) {
     expect(line.trimEnd().endsWith("packages/tui main")).toBe(true)
     const lines = frame.split("\n")
     const idx = lines.indexOf(line)
-    expect(lines[idx - 1]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
+    // Read the prompt's own columns: the session sidebar draws its own footer rules beside them.
+    expect(inside(lines[idx - 1])).toMatch(/^\s*─{20,}\s*$/)
     // No deterministic placeholder: the prompt stays blank until a suggestion arrives.
-    expect(lines[idx - 2]).toMatch(/^(?:\s*│)?\s*›\s*$/)
-    expect(lines[idx - 3]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
-    // Nothing renders under the status line: no command hints, no failure rows.
+    expect(inside(lines[idx - 2])).toMatch(/^\s*›\s*$/)
+    expect(inside(lines[idx - 3])).toMatch(/^\s*─{20,}\s*$/)
+    // Nothing renders under the status line: no command hints, no failure rows. The header row at
+    // the top of the pane is where the session's actions show their keys; the prompt block stays bare.
     expect(inside(lines[idx + 1]).trim()).toBe("")
-    expect(frame).not.toContain("ctrl+p commands")
-    expect(frame).not.toContain("mcp servers")
+    expect(lastLines(frame, 6)).not.toContain("ctrl+p commands")
+    expect(lastLines(frame, 6)).not.toContain("mcp servers")
     expect(frame).not.toContain("┃")
     expect(frame).not.toContain("▀")
     expect(line.length).toBeLessThanOrEqual(terminalFor(width))
@@ -209,7 +211,7 @@ test("prompt puts the ultracode keyword on the status line", async () => {
   // The keyword rides the status line: the prompt block keeps its three rows.
   const lines = frame.split("\n")
   const prompt = lines.findIndex((line) => line.includes("ultracode build this"))
-  expect(lines[prompt + 1]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
+  expect(inside(lines[prompt + 1])).toMatch(/^\s*─{20,}\s*$/)
   expect(lines[prompt + 2]).toContain("ultracode · alt+u to ignore")
 
   const keyword = "ultracode"
@@ -245,7 +247,7 @@ test("prompt puts the ultracode keyword on the status line", async () => {
   expect(ignored).toContain("ultracode build this")
   const ignoredLines = ignored.split("\n")
   const ignoredPrompt = ignoredLines.findIndex((line) => line.includes("ultracode build this"))
-  expect(ignoredLines[ignoredPrompt + 1]).toMatch(/^(?:\s*│)?\s*─{20,}\s*$/)
+  expect(inside(ignoredLines[ignoredPrompt + 1])).toMatch(/^\s*─{20,}\s*$/)
   expect(ignoredLines[ignoredPrompt + 2]).toContain("ultracode ignored · alt+u to undo")
 }, 15_000)
 

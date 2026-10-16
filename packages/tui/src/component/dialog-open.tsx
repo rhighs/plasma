@@ -19,6 +19,7 @@ import { truncateFilePath } from "../ui/file-path"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
+import { ago } from "./progress/format"
 import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { Spinner } from "./spinner"
 import { projectName } from "../util/project"
@@ -193,7 +194,7 @@ export function DialogOpen(props: { sessions: SessionInfo[]; onLoad: (sessions: 
         searchText: `${session.id} ${session.location.directory}`,
         value: { type: "session", sessionID: session.id } as OpenTarget,
         category: "Sessions",
-        footer: `${running ? "running · " : ""}${tabs.has(session.id) ? "open · " : ""}${label ? `${Locale.truncate(label, 30)} · ` : ""}${timeAgo(session.time.updated)}`,
+        footer: `${running ? "running · " : ""}${tabs.has(session.id) ? "open · " : ""}${label ? `${Locale.truncate(label, 30)} · ` : ""}${ago(session.time.updated)}`,
         onSelect: () => location.set(session.location),
       }
     })
@@ -446,15 +447,3 @@ export function moveOpenSession(session: SessionInfo, event: Extract<SupercodeEv
   }
 }
 
-function timeAgo(timestamp: number) {
-  const minutes = Math.floor((Date.now() - timestamp) / 60_000)
-  if (minutes < 1) return "now"
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.floor(hours / 24)
-  if (days < 30) return `${days}d`
-  const months = Math.floor(days / 30)
-  if (months < 12) return `${months}mo`
-  return `${Math.floor(days / 365)}y`
-}

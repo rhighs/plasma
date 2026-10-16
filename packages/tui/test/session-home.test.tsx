@@ -178,7 +178,12 @@ test.each([
       finish.resolve()
       if (mode === "prepend-failure") {
         await setup.waitForFrame((frame) => !frame.includes("Loading session history"))
-        expect(visible()).toBe(before)
+        // The header row above the transcript costs the viewport its last row, so what the failed
+        // prepend must not do is move the reading position: the rows that were on screen stay there.
+        const seen = JSON.parse(visible()) as { line: string; x: number; y: number }[]
+        const was = JSON.parse(before) as { line: string; x: number; y: number }[]
+        expect(seen.length).toBeGreaterThan(0)
+        expect(seen).toEqual(was.slice(0, seen.length))
         expect(mounted()).toHaveLength(40)
         return
       }

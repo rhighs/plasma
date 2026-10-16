@@ -128,6 +128,7 @@ import { useEntryAnchor } from "./anchor-view"
 import { containsAnchor, createTimelineAnchors, groupPath } from "./anchors"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 import { SessionLiveLine } from "./live"
+import { ShortcutBar } from "../../component/shortcut-bar"
 import { compactCell, ToolCell } from "./tool-cell"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
@@ -1597,6 +1598,7 @@ export function Session(props: {
           paddingRight={dimensions().width < 44 ? 1 : 2}
         >
           <Show when={session()}>
+            <ShortcutBar sessionID={route.sessionID} width={contentWidth()} />
             <box flexGrow={1} minHeight={0} position="relative">
               <scrollbox
                 ref={(r) => {

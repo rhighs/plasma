@@ -3,18 +3,22 @@ import type { WorkflowStep } from "@supercode/client"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { contentRow, createAppFixture, terminalFor } from "../fixture/app"
+import { SIDEBAR_WIDTH } from "../../src/component/session-tree"
 
 import { tmpdir } from "../fixture/fixture"
 import { directory, json } from "../fixture/tui-client"
 
+const now = Date.now()
 const session = (id: string, title: string, parentID?: string) => ({
   id,
   projectID: "proj_test",
   location: { directory },
   title,
   cost: 0,
+  // JSON drops an undefined, so the row's outcome stays absent until a test asks for one.
+  outcome: undefined as "succeeded" | "failed" | "interrupted" | undefined,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-  time: { created: 1, updated: 1 },
+  time: { created: now - 1_800_000, updated: now - 240_000 },
   ...(parentID ? { parentID } : {}),
 })
 
@@ -22,8 +26,13 @@ const parent = session("ses_parent", "Supercode Remote Implementation plan")
 const child = session("ses_child", "Child work", parent.id)
 const other = session("ses_other", "Other work")
 
-async function render(width: number, existing?: Awaited<ReturnType<typeof tmpdir>>) {
+async function render(
+  width: number,
+  existing?: Awaited<ReturnType<typeof tmpdir>>,
+  facts: Record<string, Partial<ReturnType<typeof session>>> = {},
+) {
   const resolved = existing ?? (await tmpdir())
+  const everything = [parent, child, other].map((item) => ({ ...item, ...facts[item.id] }))
   await mkdir(path.join(resolved.path, "test", "tui"), { recursive: true })
   await Bun.write(
     path.join(resolved.path, "test", "tui", "tabs.json"),
@@ -38,10 +47,10 @@ async function render(width: number, existing?: Awaited<ReturnType<typeof tmpdir
     args: { sessionID: parent.id },
     config: { animations: false, tabs: { mode: "on" } },
     fetch: (url, request) => {
-      if (url.pathname === "/api/session") return json({ data: [parent, child, other], cursor: {} })
+      if (url.pathname === "/api/session") return json({ data: everything, cursor: {} })
       if (url.pathname === "/api/session/active") return json({ data: { [child.id]: { type: "running" } } })
       const id = url.pathname.match(/^\/api\/session\/([^/]+)(\/.*)?$/)
-      const found = [parent, child, other].find((item) => item.id === id?.[1])
+      const found = everything.find((item) => item.id === id?.[1])
       if (!found) return undefined
       if (id?.[2] === undefined) return request.method === "DELETE" ? new Response(null, { status: 204 }) : json({ data: found })
       if (id[2] === "/message") return json({ data: [], cursor: {} })
@@ -56,6 +65,9 @@ async function render(width: number, existing?: Awaited<ReturnType<typeof tmpdir
 /** The column the sidebar's right edge sits in. */
 const edge = (frame: string) => frame.split("\n").find((line) => line.includes("│"))?.indexOf("│") ?? -1
 
+/** The sidebar's own columns, so a row can be read without the transcript beside it. */
+const sidebarRow = (line: string) => line.slice(0, SIDEBAR_WIDTH)
+
 test("the sidebar is one tree: the session expands into its agents, other sessions sit beside it", async () => {
   const { setup, state } = await render(terminalFor(100))
   try {
@@ -64,14 +76,16 @@ test("the sidebar is one tree: the session expands into its agents, other sessio
     )
     expect(frame).toContain("sessions")
     // The title gives up its tail, never its middle: a middle ellipsis hides what a session is.
-    expect(frame).toContain("Supercode Remote")
-    expect(frame).toContain("…")
-    expect(frame).not.toMatch(/Remot…/)
-    expect(frame).toMatch(/└── . Child work/)
+    // Read the sidebar's own columns: the header row names the session on screen too.
+    const tree = frame.split("\n").map(sidebarRow).join("\n")
+    expect(tree).toContain("Supercode Remote")
+    expect(tree).toContain("…")
+    expect(tree).not.toMatch(/Remot…/)
+    expect(tree).toMatch(/└── . Child work/)
     // Other sessions are roots in the same tree, not a section of their own, and the session on
     // screen keeps its opened position instead of being hoisted to the top.
-    expect(frame).not.toContain("other sessions")
-    const lines = frame.split("\n")
+    expect(tree).not.toContain("other sessions")
+    const lines = tree.split("\n")
     expect(lines.findIndex((line) => line.includes("Other work"))).toBeLessThan(
       lines.findIndex((line) => line.includes("Supercode Remote")),
     )
@@ -81,7 +95,8 @@ test("the sidebar is one tree: the session expands into its agents, other sessio
     expect(selected[0]).toContain("Supercode Remote")
     // The roster reports each agent once: the sidebar holds the tree, the composer holds none.
     expect(lines.filter((line) => line.includes("Child work"))).toHaveLength(1)
-    expect(lines.map(contentRow).join("\n")).not.toContain("Supercode Remote")
+    // The header names the pane it belongs to, so the title is not a sidebar-only fact.
+    expect(frame.split("\n").map(contentRow).join("\n")).toContain("Supercode Remote Implementation plan")
   } finally {
     await setup[Symbol.asyncDispose]()
     await state[Symbol.asyncDispose]()
@@ -115,7 +130,8 @@ test("the sidebar offers a new session and deletes the one on screen after a sec
   try {
     const frame = await setup.waitForFrame((candidate) => candidate.includes("delete session"))
     expect(frame).toContain("new session")
-    expect(frame).toContain("/new")
+    // The row carries the key that does the same thing, not another name for it.
+    expect(frame).toContain("ctrl+x n")
     // The rows move as the sidebar changes, so read the row from the frame at click time.
     const at = (text: string) => setup.captureCharFrame().split("\n").findIndex((line) => line.includes(text))
 
@@ -148,7 +164,7 @@ test("a live run is a tree: the run expands into phases, a phase into its steps"
   const { setup, state } = await render(terminalFor(100))
   try {
     // Wait until the app is on the session route: the tree marks the row it is inside.
-    await setup.waitForFrame((candidate) => candidate.includes("▸ ○ Supercode Remote"))
+    await setup.waitForFrame((candidate) => candidate.includes("▸ ○ Supercode Remote"), { maxPasses: 80 })
     // Runs and steps arrive as events, the way the plugin hears about them.
     const run = {
       id: "wfr_tree",
@@ -203,6 +219,34 @@ test("a live run is a tree: the run expands into phases, a phase into its steps"
     // ...and the run folds back into one row.
     await setup.mockMouse.click(4, at("ultra"))
     await setup.waitForFrame((candidate) => !candidate.includes("1 plan"))
+  } finally {
+    await setup[Symbol.asyncDispose]()
+    await state[Symbol.asyncDispose]()
+  }
+})
+
+test("every row reports its session's outcome and use, and the foot totals the tree", async () => {
+  const { setup, state } = await render(terminalFor(100), undefined, {
+    ses_parent: {
+      outcome: "succeeded",
+      cost: 0.12,
+      tokens: { input: 1200, output: 300, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+    ses_other: {
+      cost: 0.22,
+      tokens: { input: 8000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+  })
+  try {
+    const frame = await setup.waitForFrame((candidate) => candidate.includes("Other work"))
+    // A row carries its own state: how the last run ended, how long ago it moved and what it used.
+    expect(frame).toContain("✓ Supercode")
+    expect(frame).toContain("1.5k")
+    expect(frame).toContain("8k")
+    // The head counts what the tree holds, not what is on screen.
+    expect(frame).toContain("2 open")
+    // The foot totals the tree once: the money is a tree-level fact, so it lives here and not in rows.
+    expect(frame).toMatch(/total\s+9\.5k · \$0\.34/)
   } finally {
     await setup[Symbol.asyncDispose]()
     await state[Symbol.asyncDispose]()

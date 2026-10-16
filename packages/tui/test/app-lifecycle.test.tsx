@@ -484,7 +484,8 @@ test("automatic rename refreshes the displayed title before settling, even witho
     session.title = "Simplify compiler parsing"
     response.resolve(new Response(null, { status: 204 }))
     // The roster shows the new title from the local store first; wait for the tab rail to catch up too.
-    await setup.waitForFrame((frame) => frame.includes(session.title) && !frame.includes("Compiler cleanup"), {
+    // The row's time column truncates a long title, so the prefix is what stands for it here.
+    await setup.waitForFrame((frame) => frame.includes("Simplify compiler") && !frame.includes("Compiler cleanup"), {
       maxPasses: 60,
     })
     expect(setup.captureCharFrame()).not.toContain("Compiler cleanup")
