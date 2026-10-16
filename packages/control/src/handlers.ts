@@ -8,6 +8,7 @@ import { Auth } from "./auth.js"
 import { ControlConfig } from "./config.js"
 import { Database } from "./db.js"
 import { ClientSocket } from "./client-socket.js"
+import { Google } from "./google.js"
 import { Machines } from "./machines.js"
 import { Pairing } from "./pairing.js"
 import { Registry } from "./registry.js"
@@ -35,11 +36,11 @@ const headersOf = Effect.gen(function* () {
  * signal — and a spoofed value only moves the caller between rate-limit
  * buckets, which is why trusting it is acceptable here.
  */
+export const forwardedAddress = (value: string | undefined) => value?.split(",")[0]?.trim() || "unknown"
+
 const clientAddress = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
-  const forwarded = request.headers["x-forwarded-for"]
-  if (forwarded === undefined) return "unknown"
-  return forwarded.split(",")[0]?.trim() || "unknown"
+  return forwardedAddress(request.headers["x-forwarded-for"])
 })
 
 /** Resolves the caller, or fails with the endpoint's declared UnauthorizedError. */
@@ -82,6 +83,7 @@ const HealthHandler = HttpApiBuilder.group(RemoteApi, "remote.health", (handlers
 const AccountHandler = HttpApiBuilder.group(RemoteApi, "remote.account", (handlers) =>
   Effect.gen(function* () {
     const accounts = yield* Accounts.Service
+    const google = yield* Google.Service
     const db = yield* Database.Service
     return handlers
       .handle(
@@ -108,6 +110,23 @@ const AccountHandler = HttpApiBuilder.group(RemoteApi, "remote.account", (handle
         Effect.fn(function* (ctx) {
           const issued = yield* accounts.refresh(ctx.payload)
           return { tokens: issued.tokens }
+        }),
+      )
+      .handle(
+        "account.google.start",
+        Effect.fn(function* (ctx) {
+          const address = yield* clientAddress
+          yield* RateLimit.take(db, "google:start", address, RateLimit.googleStart)
+          return yield* google.start(ctx.payload)
+        }),
+      )
+      .handle(
+        "account.google.exchange",
+        Effect.fn(function* (ctx) {
+          const address = yield* clientAddress
+          yield* RateLimit.take(db, "google:exchange", address, RateLimit.googleExchange)
+          const issued = yield* google.exchange(ctx.payload)
+          return { account: issued.account, tokens: issued.tokens }
         }),
       )
   }),

@@ -24,6 +24,9 @@ const cases = [
   { name: "pairingStart", bucket: "pairing:start", budget: RateLimit.pairingStart },
   { name: "pairingPoll", bucket: "pairing:poll", budget: RateLimit.pairingPoll },
   { name: "challenge", bucket: "machine:challenge", budget: RateLimit.challenge },
+  { name: "googleStart", bucket: "google:start", budget: RateLimit.googleStart },
+  { name: "googleCallback", bucket: "google:callback", budget: RateLimit.googleCallback },
+  { name: "googleExchange", bucket: "google:exchange", budget: RateLimit.googleExchange },
 ] as const
 
 /** Every budget the module defines is a case, and every case names one. */

@@ -91,6 +91,11 @@ same list with explanations is in `deploy/coolify/.env.example`.
 | `PAIRING_TTL_SECONDS` | no | `600` | Compose default, editable in the UI |
 | `ACCESS_TOKEN_TTL_SECONDS` | no | `900` | Compose default, editable in the UI |
 | `REFRESH_TOKEN_TTL_DAYS` | no | `30` | Compose default, editable in the UI |
+| `AUTH_GOOGLE_ID` | no | — | You, in the Environment Variables UI; Google sign-in is off unless both credentials are set, and setting only one is a boot error |
+| `AUTH_GOOGLE_SECRET` | no | — | You; never given to the app |
+| `GOOGLE_ALLOWED_DOMAINS` | no | empty (denies everyone) | You, in the Environment Variables UI |
+| `GOOGLE_APP_REDIRECT_URI` | no | `supercode://remote/google` | Compose default, editable in the UI |
+| `GOOGLE_FLOW_TTL_SECONDS` | no | `600` | Compose default, editable in the UI |
 | `SOURCE_COMMIT` / `SUPERCODE_VERSION` | no | `unknown` | Coolify substitutes the deployed commit into `SUPERCODE_VERSION` so `/healthz` reports the running revision **[verify]** |
 
 Secrets are runtime-only: nothing is compiled into the image, and the web build
@@ -101,6 +106,43 @@ out; it does not touch local sessions on machines.
 the plan's environment list but nothing in the current code reads them. Do not
 set them yet; they are reserved for the push-notification and observability
 work, and setting them now would only look like it had an effect.
+
+### Google sign-in
+
+Human sign-in can use a Google account instead of a password. It is configured
+with a Google OAuth client of type **Web application** (Google Cloud console →
+APIs & Services → Credentials):
+
+1. Set `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` — both, or the service refuses
+   to start. The secret stays in this container's environment and is never
+   given to the app.
+2. Register exactly one authorized redirect URI:
+   `https://<PUBLIC_BASE_URL host>/api/remote/account/google/callback`. It is
+   built from `PUBLIC_BASE_URL`, so a domain change means updating both the
+   environment and the Google console entry.
+3. Set `GOOGLE_ALLOWED_DOMAINS` to the domains that may sign in. Sign-in can
+   create accounts, so an empty value denies every Google account rather than
+   granting access to the internet.
+
+The app never talks to Google and never holds the client secret. It generates a
+PKCE verifier, asks `POST /api/remote/account/google/start` for an authorization
+URL, opens it in the **system browser** (RFC 8252: not an embedded webview),
+waits for the control plane to send the browser back to its custom scheme
+(`GOOGLE_APP_REDIRECT_URI`) with a single-use `code` or `?error=`, then redeems
+the code with `POST /api/remote/account/google/exchange` and the PKCE verifier.
+The result is the same token pair password sign-in returns: a short-lived
+access token, a rotating refresh token, and one revocable device row.
+
+The control plane verifies Google's ID token — signature against Google's
+published keys, issuer, audience, expiry and the flow's nonce — and requires a
+verified email. It links the identity to the account with the same email when
+one exists (so an account created before Google sign-in keeps its machines and
+sessions; the password keeps working), and an unverified Google email is
+refused outright: it can never link to, or take over, a password account. The
+state and the handoff code are each single-use, and both expire with
+`GOOGLE_FLOW_TTL_SECONDS`. **[verify]** — the full browser round trip has not
+been run against a real deployment yet; run it on a device before enabling
+Google sign-in for users, and record it in the checklist below.
 
 ## Domains, HTTPS and long-lived connections
 
@@ -400,3 +442,5 @@ table; keep the results with the instance.
 | 7 | `SOURCE_COMMIT` reaches the container | `GET /healthz` must report the deployed commit, not `unknown` or `dev`. | not yet checked |
 | 8 | `exclude_from_hc: true` is honoured | The `migrate` service must exit 0 without holding the application unhealthy. | not yet checked |
 | 9 | Restore drill | The drill above, recorded in the drill table, with a login against the restored database. | not yet performed |
+| 10 | Google sign-in end to end | With `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` set and the exact redirect URI registered in the Google console: sign in from the app on a real device. The browser must leave for `accounts.google.com` and return to `supercode://`; `/api/remote/account/me` must then work with the returned access token. | not yet performed |
+| 11 | Google refuses what it should | An identity from outside `GOOGLE_ALLOWED_DOMAINS`, and an unverified Google email against an existing password account, must both end at the app with a refusal (`?error=domain_not_allowed` / `?error=email_unverified`) and leave the account untouched. Covered by `packages/control/test/google.test.ts` (injected verifier); re-check against a real client id where staging allows it. | automated cases pass |

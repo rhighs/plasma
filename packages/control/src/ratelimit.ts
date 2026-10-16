@@ -23,6 +23,9 @@ export const register: Budget = { limit: 20, windowSeconds: 3600 }
 export const pairingStart: Budget = { limit: 60, windowSeconds: 600 }
 export const pairingPoll: Budget = { limit: 300, windowSeconds: 600 }
 export const challenge: Budget = { limit: 120, windowSeconds: 600 }
+export const googleStart: Budget = { limit: 30, windowSeconds: 600 }
+export const googleCallback: Budget = { limit: 120, windowSeconds: 600 }
+export const googleExchange: Budget = { limit: 60, windowSeconds: 600 }
 
 /**
  * Every bucket in one place. The handlers take from these budgets and the
@@ -36,6 +39,9 @@ export const budgets = {
   pairingStart,
   pairingPoll,
   challenge,
+  googleStart,
+  googleCallback,
+  googleExchange,
 } as const
 
 export const take = (

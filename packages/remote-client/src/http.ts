@@ -55,6 +55,11 @@ export interface Client {
     readonly register: Endpoint<"remote.account", "account.register">
     readonly login: Endpoint<"remote.account", "account.login">
     readonly refresh: Endpoint<"remote.account", "account.refresh">
+    /** Google sign-in: the app opens `start`'s URL in the system browser. */
+    readonly google: {
+      readonly start: Endpoint<"remote.account", "account.google.start">
+      readonly exchange: Endpoint<"remote.account", "account.google.exchange">
+    }
     readonly me: Endpoint<"remote.account.session", "account.me">
     readonly sessions: {
       readonly list: Endpoint<"remote.account.session", "account.session.list">
@@ -103,6 +108,12 @@ export function make(options: Options): Client {
       register: (request, requestOptions) => call(raw["remote.account"]["account.register"](request))(requestOptions),
       login: (request, requestOptions) => call(raw["remote.account"]["account.login"](request))(requestOptions),
       refresh: (request, requestOptions) => call(raw["remote.account"]["account.refresh"](request))(requestOptions),
+      google: {
+        start: (request, requestOptions) =>
+          call(raw["remote.account"]["account.google.start"](request))(requestOptions),
+        exchange: (request, requestOptions) =>
+          call(raw["remote.account"]["account.google.exchange"](request))(requestOptions),
+      },
       me: (request, requestOptions) => call(raw["remote.account.session"]["account.me"](request))(requestOptions),
       sessions: {
         list: (request, requestOptions) =>

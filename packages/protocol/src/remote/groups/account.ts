@@ -2,7 +2,7 @@ import { RemoteAccount } from "@supercode/schema/remote-account"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { ConflictError, UnauthorizedError } from "../../errors.js"
-import { RateLimitedError } from "../errors.js"
+import { GoogleSignInDisabledError, RateLimitedError } from "../errors.js"
 
 const LoginSessionList = Schema.Struct({ data: Schema.Array(RemoteAccount.LoginSessionInfo) }).annotate({
   identifier: "RemoteAccount.LoginSessionList",
@@ -52,6 +52,34 @@ export const AccountPublicGroup = HttpApiGroup.make("remote.account")
         summary: "Rotate a refresh token",
         description:
           "Consumes a refresh token and issues a new pair. Presenting an already-consumed token revokes the whole login session.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("account.google.start", "/api/remote/account/google/start", {
+      payload: RemoteAccount.GoogleStartInput,
+      success: RemoteAccount.GoogleStartResult,
+      error: [GoogleSignInDisabledError, RateLimitedError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "account.google.start",
+        summary: "Start Google sign-in",
+        description:
+          "Binds a PKCE challenge to a single-use state and returns the Google authorization URL to open in the system browser. The app watches for the returned redirect_uri on its custom scheme.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("account.google.exchange", "/api/remote/account/google/exchange", {
+      payload: RemoteAccount.GoogleExchangeInput,
+      success: RemoteAccount.RegisterResult,
+      error: [UnauthorizedError, ConflictError, GoogleSignInDisabledError, RateLimitedError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "account.google.exchange",
+        summary: "Redeem the Google sign-in handoff",
+        description:
+          "Verifies the PKCE verifier against the stored challenge and opens the same login session password sign-in opens. The state and the handoff code are each single-use; a mismatched verifier spends the code.",
       }),
     ),
   )
