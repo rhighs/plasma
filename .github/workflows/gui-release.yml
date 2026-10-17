@@ -1,0 +1,177 @@
+name: gui-release
+
+on:
+  push:
+    tags: ["gui-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GUI tag to build and publish (gui-vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gui-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check release source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Check tag and native versions
+        run: bun run --cwd packages/gui release:check "$RELEASE_TAG"
+      - run: bun run check
+      - name: Test the GUI
+        run: bun run --cwd packages/gui test
+      - name: Test desktop server access
+        working-directory: packages/server
+        run: bun test test/cors.test.ts test/fetch.test.ts --only-failures
+
+  desktop:
+    name: ${{ matrix.name }}
+    needs: check
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-2022
+            platform: windows-x64
+            script: build:windows
+          - name: macOS Apple Silicon
+            runner: macos-15
+            platform: macos-arm64
+            script: build:macos
+          - name: macOS Intel
+            runner: macos-15-intel
+            platform: macos-x64
+            script: build:macos
+          - name: Linux DEB and AppImage
+            runner: ubuntu-22.04
+            platform: linux-x64
+            script: build:linux
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: bash packages/gui/scripts/install-linux-deps-debian.sh --sources /etc/apt/sources.list
+      - uses: ./.github/actions/setup-bun
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: packages/gui -> target
+          key: ${{ matrix.platform }}
+      - name: Build desktop packages
+        run: bun run --cwd packages/gui "${{ matrix.script }}"
+      - name: Check native tests
+        working-directory: packages/gui
+        run: cargo test --release --locked
+      - name: Verify macOS architecture and ad-hoc signature
+        if: runner.os == 'macOS'
+        run: |
+          app="packages/gui/target/release/bundle/macos/Supercode.app"
+          binary="$app/Contents/MacOS/supercode-gui"
+          test "$(lipo -archs "$binary")" = "$(uname -m)"
+          codesign --verify --deep --strict "$app"
+      - name: Verify AppImage uses host libraries
+        if: runner.os == 'Linux'
+        run: bash packages/gui/scripts/assert-appimage-host-libs.sh
+      - name: Stage release files
+        run: bun run --cwd packages/gui release:stage "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gui-${{ matrix.platform }}
+          path: packages/gui/release-artifacts/*
+          if-no-files-found: error
+
+  rpm:
+    name: Linux RPM (Enterprise Linux 10)
+    needs: check
+    runs-on: ubuntu-24.04
+    container: almalinux:10
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install checkout and archive tools
+        run: dnf install -y git unzip tar gzip findutils
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Install native libraries
+        run: bash packages/gui/scripts/install-linux-deps-fedora.sh
+      - uses: ./.github/actions/setup-bun
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: packages/gui -> target
+          key: linux-rpm
+      - run: bun run --cwd packages/gui build:fedora
+      - name: Verify package installation
+        run: dnf install -y ./packages/gui/target/release/bundle/rpm/*.rpm
+      - run: bun run --cwd packages/gui release:stage linux-rpm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gui-linux-rpm
+          path: packages/gui/release-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish all desktop packages
+    needs: [desktop, rpm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: gui-*
+          merge-multiple: true
+          path: release-artifacts
+      - name: Include license and checksums
+        run: |
+          cp packages/gui/LICENSE release-artifacts/LICENSE.txt
+          cp packages/gui/NOTICE release-artifacts/NOTICE.txt
+          cd release-artifacts
+          sha256sum * > SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${RELEASE_TAG#gui-v}"
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease \
+              --title "Supercode GUI $version" --notes-file packages/gui/docs/release-notes.md
+          fi
+          gh release upload "$RELEASE_TAG" release-artifacts/* --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false \
+            --title "Supercode GUI $version" --notes-file packages/gui/docs/release-notes.md

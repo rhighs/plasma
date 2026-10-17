@@ -2492,51 +2492,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "monocode"
-version = "0.13.0"
-dependencies = [
- "arboard",
- "base64 0.22.1",
- "block2",
- "junction",
- "keyring",
- "libc",
- "notify-rust",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-quartz-core",
- "objc2-user-notifications",
- "open",
- "png 0.18.1",
- "portable-pty",
- "raw-window-handle",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-opener",
- "tauri-plugin-process",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tauri-plugin-window-state",
- "tauri-winrt-notification 0.8.1",
- "time",
- "toml 0.9.12+spec-1.1.0",
- "unicode-normalization",
- "ureq",
- "url",
- "uuid",
- "windows 0.62.2",
- "windows-sys 0.61.2",
- "zstd",
-]
-
-[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4241,6 +4196,51 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "supercode-gui"
+version = "2.0.18"
+dependencies = [
+ "arboard",
+ "base64 0.22.1",
+ "block2",
+ "junction",
+ "keyring",
+ "libc",
+ "notify-rust",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "objc2-user-notifications",
+ "open",
+ "png 0.18.1",
+ "portable-pty",
+ "raw-window-handle",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-opener",
+ "tauri-plugin-process",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tauri-plugin-window-state",
+ "tauri-winrt-notification 0.8.1",
+ "time",
+ "toml 0.9.12+spec-1.1.0",
+ "unicode-normalization",
+ "ureq",
+ "url",
+ "uuid",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+ "zstd",
+]
 
 [[package]]
 name = "swift-rs"

@@ -4,7 +4,7 @@ import type { HarnessId } from "../../sessions/model/session";
 import { compareSemver, parseVersion } from "../../../integrations/harness/core/semver";
 
 /**
- * Harnesses with an npm version feed and a self-updater MonoCode can run.
+ * Harnesses with an npm version feed and a self-updater Supercode can run.
  */
 export const UPDATABLE_HARNESSES: ReadonlySet<HarnessId> = new Set(["claude", "codex"]);
 

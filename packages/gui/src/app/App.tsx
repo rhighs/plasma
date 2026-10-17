@@ -1,19 +1,19 @@
 import { sessionConversationPage } from "../features/agent-app/model/sessionConversation";
-import { readMonoConversation } from "../features/monos/model/monoConversation";
+import { readAssistantConversation } from "../features/assistants/model/assistantConversation";
 import {
-  resumeMonoUsageLimit,
-  switchMonoUsageLimitAccount,
-} from "../features/monos/model/monoUsageLimit";
+  resumeAssistantUsageLimit,
+  switchAssistantUsageLimitAccount,
+} from "../features/assistants/model/assistantUsageLimit";
 import {
-  acknowledgeMonoMessage,
-  enqueueMonoMessage,
-} from "../features/monos/model/monoMessaging";
+  acknowledgeAssistantMessage,
+  enqueueAssistantMessage,
+} from "../features/assistants/model/assistantMessaging";
 import {
-  dismissQueuedMonoSessionCompletion,
-  enqueueMonoSessionCompletion,
-  monoSessionCompletionResult,
-  MonoSessionCompletionBatches,
-} from "../features/monos/model/monoSessionCompletion";
+  dismissQueuedAssistantSessionCompletion,
+  enqueueAssistantSessionCompletion,
+  assistantSessionCompletionResult,
+  AssistantSessionCompletionBatches,
+} from "../features/assistants/model/assistantSessionCompletion";
 import { acceptQuickLaunch } from "./model/quickLaunchSession";
 import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation";
 import { useIdleSessionDetach } from "./hooks/useIdleSessionDetach";
@@ -93,23 +93,23 @@ import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDial
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar";
 import { WindowControls } from "./shell/WindowControls";
 import {
-  MonoOverview,
-  type MonoOverviewTab,
-} from "../features/monos/ui/MonoOverview";
-import { MonoSettingsDialog } from "../features/monos/ui/MonoSettingsDialog";
-import { MonoActivityView } from "../features/monos/ui/MonoActivityView";
+  AssistantOverview,
+  type AssistantOverviewTab,
+} from "../features/assistants/ui/AssistantOverview";
+import { AssistantSettingsDialog } from "../features/assistants/ui/AssistantSettingsDialog";
+import { AssistantActivityView } from "../features/assistants/ui/AssistantActivityView";
 import {
   launchedSessionState,
-  monoSpawnedSessions,
-  recordMonoSpawnedSession,
+  assistantSpawnedSessions,
+  recordAssistantSpawnedSession,
   type LaunchedSessionState,
   type LaunchedSessionView,
-} from "../features/monos/model/monoSpawnedSessions";
-import { groupMonoTurns } from "../features/sessions/model/transcriptActivity";
+} from "../features/assistants/model/assistantSpawnedSessions";
+import { groupAssistantTurns } from "../features/sessions/model/transcriptActivity";
 import {
-  resolveMonoActivity,
-  type MonoActivitySelection,
-} from "../features/monos/model/monoActivity";
+  resolveAssistantActivity,
+  type AssistantActivitySelection,
+} from "../features/assistants/model/assistantActivity";
 import { MenuBar } from "./shell/MenuBar";
 import { FilePicker } from "../features/files/ui/FilePicker";
 import {
@@ -286,7 +286,7 @@ import {
   forgetHarnessSession,
   generateHarnessTitle,
   generateHarnessBranchName,
-  migrateMonoCodexSession,
+  migrateAssistantCodexSession,
   isLiveHarness,
   latestTurnNeedsHarnessLogin,
   probeHarnessAvailability,
@@ -469,7 +469,7 @@ import {
   type RuntimeMode,
   type PlanStatus,
   type SecondOpinionMeta,
-  type MonoSpawnedSession,
+  type AssistantSpawnedSession,
   type Session,
   type UsageLimit,
   type WorkspaceMode,
@@ -558,36 +558,36 @@ import {
   operatorEnabledInThread,
 } from "../features/sessions/model/operatorCommand";
 import {
-  createMono,
-  findMono,
-  isMonoSession,
-  listMonos,
-  loadOpenMono,
-  monoForSession,
-  monoLook,
-  monosSnapshot,
-  monoState,
-  removeMono,
-  saveOpenMono,
-  subscribeMonos,
-  type MonoState,
-} from "../features/monos/model/mono";
+  createAssistant,
+  findAssistant,
+  isAssistantSession,
+  listAssistants,
+  loadOpenAssistant,
+  assistantForSession,
+  assistantLook,
+  assistantsSnapshot,
+  assistantState,
+  removeAssistant,
+  saveOpenAssistant,
+  subscribeAssistants,
+  type AssistantState,
+} from "../features/assistants/model/assistant";
 import {
-  loadMonoFiles,
-  MONO_PROMPT_VERSION,
+  loadAssistantFiles,
+  ASSISTANT_PROMPT_VERSION,
   planAgentContext,
-  monoContext,
-  monoTurn,
+  assistantContext,
+  assistantTurn,
   readAgentFile,
   recordAgentContext,
   writeAgentFile,
-} from "../features/monos/model/monoFiles";
-import { useMonoHabits } from "./hooks/useMonoHabits";
-import { useFloatingMono } from "./hooks/useFloatingMono";
+} from "../features/assistants/model/assistantFiles";
+import { useAssistantHabits } from "./hooks/useAssistantHabits";
+import { useFloatingAssistant } from "./hooks/useFloatingAssistant";
 import {
   dropRelays,
   habitPostsContext,
-  habitRunMono,
+  habitRunAssistant,
   isHabitRun,
   noteHabitRunLaunch,
   relayApproval,
@@ -595,18 +595,18 @@ import {
   loadHabits,
   unseenHabitPosts,
   updateHabits,
-} from "../features/monos/model/monoHabits";
+} from "../features/assistants/model/assistantHabits";
 import {
-  loadMonoRotation,
+  loadAssistantRotation,
   planRotation,
   rotationReason,
-  saveMonoRotation,
-} from "../features/monos/model/monoRotation";
+  saveAssistantRotation,
+} from "../features/assistants/model/assistantRotation";
 import {
-  detachMonoTabs,
-  ensureMonoSession,
-  resetMonoSession,
-} from "../features/monos/model/monoWorkspace";
+  detachAssistantTabs,
+  ensureAssistantSession,
+  resetAssistantSession,
+} from "../features/assistants/model/assistantWorkspace";
 import {
   warmNativeSkills,
   isNativeCommandPrompt,
@@ -635,7 +635,7 @@ import {
   removeArtifactCard,
   ARTIFACT_DELETED_EVENT,
 } from "../features/artifacts/artifacts";
-import type { MonoChangesRequest } from "../features/monos/ui/MonoChangesView";
+import type { AssistantChangesRequest } from "../features/assistants/ui/AssistantChangesView";
 import {
   claimDueAutomations,
   listAutomations,
@@ -724,8 +724,8 @@ import {
   loadFileTabMode,
   loadLiveAgentsEnabled,
   loadNotesEnabled,
-  loadMonosEnabled,
-  subscribeMonosEnabled,
+  loadAssistantsEnabled,
+  subscribeAssistantsEnabled,
   loadDiffViewer,
   loadFollowUpBehavior,
   loadIdleAgentLimit,
@@ -850,7 +850,7 @@ type SubmitOptions = ComposerTurnOptions & {
   managed?: boolean;
   orchestrationRetry?: OrchestrationProposal;
   appRequestId?: string;
-  monoSessionCompletion?: Block["monoSessionCompletion"];
+  assistantSessionCompletion?: Block["assistantSessionCompletion"];
   onSettled?: (outcome: ControlOutcome) => void;
   /** Generate a fresh title even when this is not the session's first turn. */
   refreshTitle?: boolean;
@@ -990,12 +990,12 @@ function filesInWorkspaceTabs(tabs: readonly WorkspaceTab[]): FilePaneTab[] {
   ]);
 }
 
-/** Stable empty tab list for the title bar while a Mono is in full view. */
+/** Stable empty tab list for the title bar while an Assistant is in full view. */
 const NO_TITLE_TABS: [] = [];
 
 /** Native sheet. `window.confirm` is swallowed when a macOS menu accelerator fires. */
 function confirmDiscardUnsaved(message: string): Promise<boolean> {
-  return ask(message, { title: "MonoCode", kind: "warning" });
+  return ask(message, { title: "Supercode", kind: "warning" });
 }
 
 function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
@@ -1101,28 +1101,28 @@ function Workspace({
   const [activeTabId, setActiveTabIdState] = useState(
     () => windowTransfer?.activeTabId ?? resumed?.activeTabId ?? seed.tab.id,
   );
-  const [monoViewId, setMonoViewId] = useState<string | null>(null);
-  // A Mono opens with its overview beside the chat until it is hidden.
-  const [monoOverviewOpen, setMonoOverviewOpen] = useState(true);
-  const [monoOverviewTab, setMonoOverviewTab] =
-    useState<MonoOverviewTab>("sessions");
-  const monoOverviewOpenRef = useRef(monoOverviewOpen);
-  monoOverviewOpenRef.current = monoOverviewOpen;
-  const monoOverviewTabRef = useRef(monoOverviewTab);
-  monoOverviewTabRef.current = monoOverviewTab;
-  // The Mono whose settings dialog is open; another Mono's view closes it.
-  const [monoSettingsFor, setMonoSettingsFor] = useState<string | null>(null);
+  const [assistantViewId, setAssistantViewId] = useState<string | null>(null);
+  // An Assistant opens with its overview beside the chat until it is hidden.
+  const [assistantOverviewOpen, setAssistantOverviewOpen] = useState(true);
+  const [assistantOverviewTab, setAssistantOverviewTab] =
+    useState<AssistantOverviewTab>("sessions");
+  const assistantOverviewOpenRef = useRef(assistantOverviewOpen);
+  assistantOverviewOpenRef.current = assistantOverviewOpen;
+  const assistantOverviewTabRef = useRef(assistantOverviewTab);
+  assistantOverviewTabRef.current = assistantOverviewTab;
+  // The Assistant whose settings dialog is open; another Assistant's view closes it.
+  const [assistantSettingsFor, setAssistantSettingsFor] = useState<string | null>(null);
   // A document opened from the chat shows on the overview's Documents tab,
   // the same page the tab opens it on.
-  const onOpenMonoArtifact = useCallback((_sessionId: string, id: string) => {
-    setMonoShownSession(null);
-    setMonoOverviewDocument(id);
-    setMonoOverviewTab("documents");
-    setMonoOverviewOpen(true);
+  const onOpenAssistantArtifact = useCallback((_sessionId: string, id: string) => {
+    setAssistantShownSession(null);
+    setAssistantOverviewDocument(id);
+    setAssistantOverviewTab("documents");
+    setAssistantOverviewOpen(true);
   }, []);
   // What the overview's Changes tab was last asked to show.
-  const [monoChangesRequest, setMonoChangesRequest] =
-    useState<MonoChangesRequest>({});
+  const [assistantChangesRequest, setAssistantChangesRequest] =
+    useState<AssistantChangesRequest>({});
   useEffect(() => {
     const listening = listen<string>(
       ARTIFACT_DELETED_EVENT,
@@ -1135,45 +1135,45 @@ function Workspace({
           sessionsRef.current = updated;
           setSessions(updated);
         }
-        setMonoOverviewDocument((current) => (current === id ? null : current));
+        setAssistantOverviewDocument((current) => (current === id ? null : current));
       },
     );
     return () => {
       void listening.then((unlisten) => unlisten());
     };
   }, []);
-  const [monoActivity, setMonoActivity] =
-    useState<MonoActivitySelection | null>(null);
+  const [assistantActivity, setAssistantActivity] =
+    useState<AssistantActivitySelection | null>(null);
   // A launched session or a document open over the overview's list. Hiding
   // the overview leaves them, so it opens on its list again.
-  const [monoShownSession, setMonoShownSession] = useState<string | null>(null);
-  const [monoOverviewDocument, setMonoOverviewDocument] = useState<
+  const [assistantShownSession, setAssistantShownSession] = useState<string | null>(null);
+  const [assistantOverviewDocument, setAssistantOverviewDocument] = useState<
     string | null
   >(null);
   useEffect(() => {
-    if (monoOverviewOpen) return;
-    setMonoShownSession(null);
-    setMonoOverviewDocument(null);
-  }, [monoOverviewOpen]);
-  // Whether the shown session, rather than the Mono's chat, holds focus.
-  const [monoShownSessionFocused, setMonoShownSessionFocused] = useState(false);
-  const shownMonoSessionId =
-    monoViewId && monoOverviewOpen && monoShownSession
-      ? monoShownSession
+    if (assistantOverviewOpen) return;
+    setAssistantShownSession(null);
+    setAssistantOverviewDocument(null);
+  }, [assistantOverviewOpen]);
+  // Whether the shown session, rather than the Assistant's chat, holds focus.
+  const [assistantShownSessionFocused, setAssistantShownSessionFocused] = useState(false);
+  const shownAssistantSessionId =
+    assistantViewId && assistantOverviewOpen && assistantShownSession
+      ? assistantShownSession
       : undefined;
-  const shownMonoSessionIdRef = useRef(shownMonoSessionId);
-  shownMonoSessionIdRef.current = shownMonoSessionId;
+  const shownAssistantSessionIdRef = useRef(shownAssistantSessionId);
+  shownAssistantSessionIdRef.current = shownAssistantSessionId;
   // A turn's activity shows on the overview's Activity tab; picking the shown
   // one again clears it.
-  const onShowMonoActivity = useCallback(
+  const onShowAssistantActivity = useCallback(
     (sessionId: string, turnId: string, blocks: Block[]) => {
       const shown =
-        monoOverviewOpenRef.current && monoOverviewTabRef.current === "activity";
-      setMonoShownSession(null);
-      setMonoOverviewDocument(null);
-      setMonoOverviewTab("activity");
-      setMonoOverviewOpen(true);
-      setMonoActivity((previous) =>
+        assistantOverviewOpenRef.current && assistantOverviewTabRef.current === "activity";
+      setAssistantShownSession(null);
+      setAssistantOverviewDocument(null);
+      setAssistantOverviewTab("activity");
+      setAssistantOverviewOpen(true);
+      setAssistantActivity((previous) =>
         shown &&
         previous?.sessionId === sessionId &&
         previous.turnId === turnId
@@ -1183,15 +1183,15 @@ function Workspace({
     },
     [],
   );
-  const monoViewIdRef = useRef(monoViewId);
-  monoViewIdRef.current = monoViewId;
-  const monoViewRequest = useRef(0);
-  const closeMonoView = useCallback(() => {
-    monoViewRequest.current += 1;
-    monoViewIdRef.current = null;
-    saveOpenMono(undefined);
-    setMonoViewId(null);
-    setMonoActivity(null);
+  const assistantViewIdRef = useRef(assistantViewId);
+  assistantViewIdRef.current = assistantViewId;
+  const assistantViewRequest = useRef(0);
+  const closeAssistantView = useCallback(() => {
+    assistantViewRequest.current += 1;
+    assistantViewIdRef.current = null;
+    saveOpenAssistant(undefined);
+    setAssistantViewId(null);
+    setAssistantActivity(null);
   }, []);
   const [composerFocused, setComposerFocused] = useState(() => {
     if (windowTransfer) return true;
@@ -1275,16 +1275,16 @@ function Workspace({
   });
   const [updateNotice, setUpdateNotice] = useState(installedUpdate);
   const [whatsNewVersion, setWhatsNewVersion] = useState<string | null>(null);
-  const monosEnabled = useSyncExternalStore(
-    subscribeMonosEnabled,
-    loadMonosEnabled,
+  const assistantsEnabled = useSyncExternalStore(
+    subscribeAssistantsEnabled,
+    loadAssistantsEnabled,
     () => true,
   );
-  const monosSnap = useSyncExternalStore(subscribeMonos, monosSnapshot);
-  /** A Mono hides the terminal, so reaching for one leaves it. */
-  const leaveCoveringMono = useCallback(() => {
-    if (monoViewIdRef.current) closeMonoView();
-  }, [closeMonoView]);
+  const assistantsSnap = useSyncExternalStore(subscribeAssistants, assistantsSnapshot);
+  /** An Assistant hides the terminal, so reaching for one leaves it. */
+  const leaveCoveringAssistant = useCallback(() => {
+    if (assistantViewIdRef.current) closeAssistantView();
+  }, [closeAssistantView]);
   const [providerSignInRequest, setProviderSignInRequest] = useState<{
     key: string;
     sessionId: string;
@@ -1379,7 +1379,7 @@ function Workspace({
   activeTabIdRef.current = activeTabId;
 
   useLayoutEffect(() => {
-    const migration = detachMonoTabs(
+    const migration = detachAssistantTabs(
       tabs,
       sessions,
       activeTabId,
@@ -1393,8 +1393,8 @@ function Workspace({
     setSessions(sessionsRef.current);
     setActiveTabIdState(migration.activeTabId);
     if (migration.agentViewId) {
-      monoViewIdRef.current = migration.agentViewId;
-      setMonoViewId(migration.agentViewId);
+      assistantViewIdRef.current = migration.agentViewId;
+      setAssistantViewId(migration.agentViewId);
     }
   }, [tabs, sessions, activeTabId, projectCwd]);
 
@@ -1459,7 +1459,7 @@ function Workspace({
         activateTab(id, undefined, "workspace");
       } else {
         // A newly created tab has not rendered into tabsRef yet.
-        closeMonoView();
+        closeAssistantView();
         setActiveTabIdState(id);
         setComposerFocused(true);
       }
@@ -1471,10 +1471,10 @@ function Workspace({
   const setActiveTabId = useCallback(
     (id: string) => {
       workspaceNavigation.cancel();
-      closeMonoView();
+      closeAssistantView();
       setActiveTabIdState(id);
     },
-    [workspaceNavigation.cancel, closeMonoView],
+    [workspaceNavigation.cancel, closeAssistantView],
   );
 
   const projectCwdRef = useRef(projectCwd);
@@ -1486,7 +1486,7 @@ function Workspace({
   const foregroundSurfaceRef = useRef<{
     workspaceVisible: boolean;
     standaloneSessionId?: string;
-    /** A session shown beside the Mono's chat. */
+    /** A session shown beside the Assistant's chat. */
     sideSessionId?: string;
   }>({ workspaceVisible: true });
   foregroundSurfaceRef.current = {
@@ -1496,14 +1496,14 @@ function Workspace({
       !notesViewOpen &&
       !automationsViewOpen &&
       !settingsOpen &&
-      !monoViewId,
+      !assistantViewId,
     standaloneSessionId: inboxViewOpen
       ? inboxAskPortal?.sessionId
       : !searchViewOpen &&
           !notesViewOpen &&
           !automationsViewOpen &&
           !settingsOpen
-        ? (monoViewId ?? undefined)
+        ? (assistantViewId ?? undefined)
         : undefined,
     sideSessionId:
       !inboxViewOpen &&
@@ -1511,7 +1511,7 @@ function Workspace({
       !notesViewOpen &&
       !automationsViewOpen &&
       !settingsOpen
-        ? shownMonoSessionId
+        ? shownAssistantSessionId
         : undefined,
   };
   const notesViewOpenRef = useRef(notesViewOpen);
@@ -1743,16 +1743,16 @@ function Workspace({
 
   useEffect(() => {
     let cancelled = false;
-    // Retain known existing Mono threads before hiding their original entries.
+    // Retain known existing Assistant threads before hiding their original entries.
     // Sending a turn uses the same migration lock, so it can safely overlap.
     void (async () => {
-      for (const mono of listMonos()) {
+      for (const assistant of listAssistants()) {
         if (cancelled) return;
-        if (!mono.sessionId) continue;
+        if (!assistant.sessionId) continue;
         try {
           const session =
-            sessionsRef.current.find((s) => s.id === mono.sessionId) ??
-            (await getSession(mono.sessionId));
+            sessionsRef.current.find((s) => s.id === assistant.sessionId) ??
+            (await getSession(assistant.sessionId));
           if (
             !session ||
             cancelled ||
@@ -1775,7 +1775,7 @@ function Workspace({
           }
           for (const threadId of threadIds) {
             if (cancelled) return;
-            await migrateMonoCodexSession({
+            await migrateAssistantCodexSession({
               sessionId: session.id,
               threadId,
               cwd,
@@ -1784,14 +1784,14 @@ function Workspace({
           }
         } catch (error) {
           // Keep the original context intact; the next native operation retries.
-          console.warn("Could not migrate saved Mono Codex context", error);
+          console.warn("Could not migrate saved Assistant Codex context", error);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [monosSnap]);
+  }, [assistantsSnap]);
 
   useEffect(() => {
     void probeHarnessAvailability();
@@ -1827,10 +1827,10 @@ function Workspace({
     sessions.find(
       (session) => activeTab && leafIds(activeTab.layout).includes(session.id),
     );
-  const monoViewSession = monoViewId
-    ? sessions.find((session) => session.id === monoViewId)
+  const assistantViewSession = assistantViewId
+    ? sessions.find((session) => session.id === assistantViewId)
     : undefined;
-  const monoCovers = !!monoViewId;
+  const assistantCovers = !!assistantViewId;
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : [];
   const activeLinkedWorkItemPanel = activeTab
     ? (linkedWorkItemPanels.get(activeTab.focusedId) ??
@@ -1897,7 +1897,7 @@ function Workspace({
   }, [activeSkillCwd, active?.id, active?.harness]);
 
   const activeFile = activeTab ? focusedFileTab(activeTab) : undefined;
-  // A Mono belongs to no project, so its view keeps the project in place.
+  // An Assistant belongs to no project, so its view keeps the project in place.
   const sidebarCwd =
     activeFile?.projectCwd ?? activeFile?.cwd ?? active?.cwd ?? projectCwd;
   const sidebarCwdRef = useRef(sidebarCwd);
@@ -2107,14 +2107,14 @@ function Workspace({
 
   const activeSessionId = inboxViewOpen
     ? inboxAskPortal?.sessionId
-    : shownMonoSessionId && monoShownSessionFocused
-      ? shownMonoSessionId
-      : (monoViewSession?.id ?? active?.id);
+    : shownAssistantSessionId && assistantShownSessionFocused
+      ? shownAssistantSessionId
+      : (assistantViewSession?.id ?? active?.id);
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
 
   // Sessions that belong in the UI: a habit's hidden run is not one of them,
-  // and asks through its Mono's chat rather than on its own.
+  // and asks through its Assistant's chat rather than on its own.
   const promptableSessions = useMemo(
     () => sessions.filter((session) => !session.ephemeral),
     [sessions],
@@ -2130,17 +2130,17 @@ function Workspace({
     busySessionIds,
     activeSessionId,
   );
-  const monoSessionIds = useMemo(
+  const assistantSessionIds = useMemo(
     () =>
       new Set(
-        listMonos().flatMap((mono) => (mono.sessionId ? [mono.sessionId] : [])),
+        listAssistants().flatMap((assistant) => (assistant.sessionId ? [assistant.sessionId] : [])),
       ),
     // The roster is read through its snapshot.
-    [monosSnap],
+    [assistantsSnap],
   );
-  // How many replies each Mono has that the user has not read, for the rail.
-  const monoReplies = useUnseenReplyCounts(
-    monoSessionIds,
+  // How many replies each Assistant has that the user has not read, for the rail.
+  const assistantReplies = useUnseenReplyCounts(
+    assistantSessionIds,
     busySessionIds,
     activeSessionId,
   );
@@ -2152,13 +2152,13 @@ function Workspace({
             promptableSessions,
             unseenFinishedIds,
             new Set(
-              listMonos().flatMap((mono) =>
-                mono.sessionId ? [mono.sessionId] : [],
+              listAssistants().flatMap((assistant) =>
+                assistant.sessionId ? [assistant.sessionId] : [],
               ),
             ),
           )
         : [],
-    [liveAgentsEnabled, promptableSessions, unseenFinishedIds, monosSnap],
+    [liveAgentsEnabled, promptableSessions, unseenFinishedIds, assistantsSnap],
   );
   // Rebuilt for every streamed batch; identity only moves when a row does.
   const liveAgents = useStableValue(liveAgentRows);
@@ -2166,10 +2166,10 @@ function Workspace({
   const hiddenApprovalToasts = useMemo(
     () =>
       hiddenApprovalNotices(
-        monoViewId
-          ? promptableSessions.filter((session) => session.id !== monoViewId)
+        assistantViewId
+          ? promptableSessions.filter((session) => session.id !== assistantViewId)
           : promptableSessions,
-        monoCovers ? "" : activeTabId,
+        assistantCovers ? "" : activeTabId,
         tabs,
         composerFocused,
       ),
@@ -2178,8 +2178,8 @@ function Workspace({
       activeTabId,
       tabs,
       composerFocused,
-      monoViewId,
-      monoCovers,
+      assistantViewId,
+      assistantCovers,
     ],
   );
   const [reminderNoticesHeight, setReminderNoticesHeight] = useState(0);
@@ -2235,10 +2235,10 @@ function Workspace({
     flushForegroundHarnessEvents();
   }, [
     activeTabId,
-    monoViewId,
+    assistantViewId,
     inboxViewOpen,
     inboxAskPortal?.sessionId,
-    shownMonoSessionId,
+    shownAssistantSessionId,
     searchViewOpen,
     notesViewOpen,
     automationsViewOpen,
@@ -2266,7 +2266,7 @@ function Workspace({
         event.preventDefault();
         if (
           IS_MAC &&
-          (await invoke<boolean>("mono_chat_keep_alive").catch(() => false))
+          (await invoke<boolean>("assistant_chat_keep_alive").catch(() => false))
         ) {
           flushHarnessEvents();
           void persistLiveTranscripts(sessionsRef.current);
@@ -2563,7 +2563,7 @@ function Workspace({
       paneId?: string,
       reason: "session" | "workspace" = "session",
     ) => {
-      closeMonoView();
+      closeAssistantView();
       const tab = tabsRef.current.find((entry) => entry.id === id);
       const nextFocusedId =
         tab &&
@@ -2708,7 +2708,7 @@ function Workspace({
     if (!document) {
       void message(
         "Release notes for this version are not available in this build.",
-        { title: "MonoCode" },
+        { title: "Supercode" },
       );
       return;
     }
@@ -2919,7 +2919,7 @@ function Workspace({
 
   const onSplit = useCallback(
     (dir: SplitDir) => {
-      closeMonoView();
+      closeAssistantView();
       if (!activeTab) return;
       const session = newDefaultSession(
         sessionDefaults?.cwd ?? projectCwd,
@@ -3045,7 +3045,7 @@ function Workspace({
 
   const onToggleProjectTerminal = useCallback(() => {
     if (!isLocalProject(projectCwd)) return;
-    leaveCoveringMono();
+    leaveCoveringAssistant();
     const dock = findProjectTerminal(projectTerminalsRef.current, projectCwd);
     if (!dock) {
       openProjectTerminal(terminalCwd);
@@ -3062,7 +3062,7 @@ function Workspace({
   }, [
     terminalCwd,
     focusProjectTerminal,
-    leaveCoveringMono,
+    leaveCoveringAssistant,
     openProjectTerminal,
     projectCwd,
   ]);
@@ -3773,7 +3773,7 @@ function Workspace({
   );
 
   const onCloseAllTabs = useCallback(() => {
-    closeMonoView();
+    closeAssistantView();
     const tab = tabsRef.current.find(
       (entry) => entry.id === activeTabIdRef.current,
     );
@@ -3845,8 +3845,8 @@ function Workspace({
 
   const onClosePane = useCallback(
     (sessionId?: string) => {
-      if (monoViewIdRef.current) {
-        closeMonoView();
+      if (assistantViewIdRef.current) {
+        closeAssistantView();
         setComposerFocused(true);
         return;
       }
@@ -3898,7 +3898,7 @@ function Workspace({
     },
     [
       activeTab,
-      closeMonoView,
+      closeAssistantView,
       onCloseFile,
       onCloseTab,
       onClearTabSession,
@@ -3937,7 +3937,7 @@ function Workspace({
 
   const onCloseTitleTab = useCallback(
     (id: string) => {
-      closeMonoView();
+      closeAssistantView();
       const closePlan = planWorkspaceTabClose({
         tabs: tabsRef.current,
         sessions: sessionsRef.current,
@@ -3995,7 +3995,7 @@ function Workspace({
   ]);
 
   const onNext = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (assistantViewIdRef.current) {
       activateTab(activeTabId);
       return;
     }
@@ -4005,7 +4005,7 @@ function Workspace({
   }, [activateTab, activeTabId, deckProjectTabs]);
 
   const onPrev = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (assistantViewIdRef.current) {
       activateTab(activeTabId);
       return;
     }
@@ -4020,7 +4020,7 @@ function Workspace({
   }, [activateTab, activeTabId, deckProjectTabs]);
 
   const onVisitBack = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (assistantViewIdRef.current) {
       activateTab(activeTabIdRef.current);
       return;
     }
@@ -4038,7 +4038,7 @@ function Workspace({
   }, [activateTab, commitTabVisit]);
 
   const onVisitForward = useCallback(() => {
-    if (monoViewIdRef.current) {
+    if (assistantViewIdRef.current) {
       activateTab(activeTabIdRef.current);
       return;
     }
@@ -4068,27 +4068,27 @@ function Workspace({
 
   const onFocusPane = useCallback(
     (paneId: string) => {
-      if (paneId === monoViewIdRef.current) {
-        setMonoShownSessionFocused(false);
+      if (paneId === assistantViewIdRef.current) {
+        setAssistantShownSessionFocused(false);
         setProjectTerminalFocused(false);
         setComposerFocused(true);
         return;
       }
-      if (paneId === shownMonoSessionIdRef.current) {
-        setMonoShownSessionFocused(true);
+      if (paneId === shownAssistantSessionIdRef.current) {
+        setAssistantShownSessionFocused(true);
         setProjectTerminalFocused(false);
         setComposerFocused(true);
         return;
       }
-      // Over the Mono, only its sidebar holds panes outside the workspace: a
+      // Over the Assistant, only its sidebar holds panes outside the workspace: a
       // launched session sliding away as another opens. Its late focus must
-      // not close the Mono and send that session to its project.
+      // not close the Assistant and send that session to its project.
       if (
-        monoViewIdRef.current &&
+        assistantViewIdRef.current &&
         !tabsRef.current.some((tab) => leafIds(tab.layout).includes(paneId))
       )
         return;
-      closeMonoView();
+      closeAssistantView();
       if (
         tabsRef.current.find((tab) => tab.id === activeTabIdRef.current)
           ?.focusedId !== paneId
@@ -4110,7 +4110,7 @@ function Workspace({
         sessionsRef.current.some((session) => session.id === paneId),
       );
     },
-    [activeTabId, inboxAskPortal, closeMonoView],
+    [activeTabId, inboxAskPortal, closeAssistantView],
   );
 
   const onOpenDiff = useCallback(
@@ -4170,28 +4170,28 @@ function Workspace({
     [activeTabId],
   );
 
-  // A Mono view covers the workspace, so its session changes open on the
+  // An Assistant view covers the workspace, so its session changes open on the
   // overview's Changes tab instead of in a project tab hidden behind it.
-  const openMonoChanges = useCallback((request: MonoChangesRequest) => {
-    setMonoShownSession(null);
-    setMonoOverviewDocument(null);
-    setMonoChangesRequest(request);
-    setMonoOverviewTab("changes");
-    setMonoOverviewOpen(true);
+  const openAssistantChanges = useCallback((request: AssistantChangesRequest) => {
+    setAssistantShownSession(null);
+    setAssistantOverviewDocument(null);
+    setAssistantChangesRequest(request);
+    setAssistantOverviewTab("changes");
+    setAssistantOverviewOpen(true);
   }, []);
-  const onOpenMonoDiff = useCallback(
+  const onOpenAssistantDiff = useCallback(
     (path?: string, session?: { sessionId: string; cwd: string }) => {
       if (!session) {
         onOpenDiff(path);
         return;
       }
-      openMonoChanges({ path });
+      openAssistantChanges({ path });
     },
-    [onOpenDiff, openMonoChanges],
+    [onOpenDiff, openAssistantChanges],
   );
-  const onCommitMonoChanges = useCallback(
-    () => openMonoChanges({}),
-    [openMonoChanges],
+  const onCommitAssistantChanges = useCallback(
+    () => openAssistantChanges({}),
+    [openAssistantChanges],
   );
 
   const onOpenWorkingTreeDiff = useCallback(
@@ -4708,21 +4708,21 @@ function Workspace({
     setComposerFocused(true);
   }, [inboxAskPortal, inboxViewOpen]);
 
-  /** The last Mono opened, which the shortcut brings back. */
-  const lastMonoIdRef = useRef<string | undefined>(undefined);
+  /** The last Assistant opened, which the shortcut brings back. */
+  const lastAssistantIdRef = useRef<string | undefined>(undefined);
 
-  /** A Mono's conversation is a view over the existing workspace tabs. */
-  const onOpenMono = useCallback(
-    async (monoId: string) => {
-      setMonoActivity(null);
+  /** An Assistant's conversation is a view over the existing workspace tabs. */
+  const onOpenAssistant = useCallback(
+    async (assistantId: string) => {
+      setAssistantActivity(null);
       workspaceNavigation.cancel();
-      const request = ++monoViewRequest.current;
+      const request = ++assistantViewRequest.current;
       setSearchViewOpen(false);
       setInboxViewOpen(false);
       setNotesViewOpen(false);
       setAutomationsViewOpen(false);
-      lastMonoIdRef.current = monoId;
-      const session = await ensureMonoSession(monoId, {
+      lastAssistantIdRef.current = assistantId;
+      const session = await ensureAssistantSession(assistantId, {
         home: homeDir,
         load: ensureOpenSession,
         create: (path) => newDefaultSession(path),
@@ -4731,17 +4731,17 @@ function Workspace({
           setSessions(sessionsRef.current);
         },
       });
-      if (!session || request !== monoViewRequest.current) return;
-      // What the last Mono had open over its overview is its own; another
-      // Mono opens on its list.
-      if (monoViewIdRef.current !== session.id) {
-        setMonoShownSession(null);
-        setMonoShownSessionFocused(false);
-        setMonoOverviewDocument(null);
+      if (!session || request !== assistantViewRequest.current) return;
+      // What the last Assistant had open over its overview is its own; another
+      // Assistant opens on its list.
+      if (assistantViewIdRef.current !== session.id) {
+        setAssistantShownSession(null);
+        setAssistantShownSessionFocused(false);
+        setAssistantOverviewDocument(null);
       }
-      monoViewIdRef.current = session.id;
-      saveOpenMono(monoId);
-      setMonoViewId(session.id);
+      assistantViewIdRef.current = session.id;
+      saveOpenAssistant(assistantId);
+      setAssistantViewId(session.id);
       setProjectTerminalFocused(false);
       setComposerFocused(true);
       setComposerFocusToken((token) => token + 1);
@@ -4749,46 +4749,46 @@ function Workspace({
     [ensureOpenSession, workspaceNavigation.cancel],
   );
 
-  // A Mono open when the app last closed opens again; a moved window keeps
+  // An Assistant open when the app last closed opens again; a moved window keeps
   // what it carried.
-  const reopenedMono = useRef(false);
+  const reopenedAssistant = useRef(false);
   useEffect(() => {
-    if (reopenedMono.current) return;
-    reopenedMono.current = true;
-    if (windowTransfer || !monosEnabled) return;
-    const monoId = loadOpenMono();
-    if (monoId && findMono(monoId)) void onOpenMono(monoId);
-    else if (monoId) saveOpenMono(undefined);
-  }, [monosEnabled, onOpenMono, windowTransfer]);
+    if (reopenedAssistant.current) return;
+    reopenedAssistant.current = true;
+    if (windowTransfer || !assistantsEnabled) return;
+    const assistantId = loadOpenAssistant();
+    if (assistantId && findAssistant(assistantId)) void onOpenAssistant(assistantId);
+    else if (assistantId) saveOpenAssistant(undefined);
+  }, [assistantsEnabled, onOpenAssistant, windowTransfer]);
 
-  /** The shortcut opens the last Mono, or the first on the rail. */
-  const onToggleMono = useCallback(() => {
-    if (monoViewIdRef.current) {
-      closeMonoView();
+  /** The shortcut opens the last Assistant, or the first on the rail. */
+  const onToggleAssistant = useCallback(() => {
+    if (assistantViewIdRef.current) {
+      closeAssistantView();
       setComposerFocused(true);
       return;
     }
-    if (!monosEnabled) return;
-    const last = lastMonoIdRef.current;
-    const monoId =
-      (last && findMono(last) ? last : undefined) ?? listMonos()[0]?.id;
-    if (monoId) void onOpenMono(monoId);
-  }, [closeMonoView, monosEnabled, onOpenMono]);
+    if (!assistantsEnabled) return;
+    const last = lastAssistantIdRef.current;
+    const assistantId =
+      (last && findAssistant(last) ? last : undefined) ?? listAssistants()[0]?.id;
+    if (assistantId) void onOpenAssistant(assistantId);
+  }, [closeAssistantView, assistantsEnabled, onOpenAssistant]);
 
-  /** A new Mono opens straight away, ready to be told what it works on. */
-  const onCreateMono = useCallback(() => {
-    const monoId = createMono().id;
-    setMonoSettingsFor(monoId);
-    void onOpenMono(monoId);
-  }, [onOpenMono]);
+  /** A new Assistant opens straight away, ready to be told what it works on. */
+  const onCreateAssistant = useCallback(() => {
+    const assistantId = createAssistant().id;
+    setAssistantSettingsFor(assistantId);
+    void onOpenAssistant(assistantId);
+  }, [onOpenAssistant]);
 
-  const onResetMono = useCallback(
+  const onResetAssistant = useCallback(
     async (sessionId: string): Promise<void> => {
       const current = sessionsRef.current.find(
         (session) => session.id === sessionId,
       );
-      if (!current || !isMonoSession(sessionId))
-        throw new Error("This Mono's conversation is no longer available.");
+      if (!current || !isAssistantSession(sessionId))
+        throw new Error("This Assistant's conversation is no longer available.");
       if (removingSessionIds.current.has(sessionId))
         throw new Error("This conversation is already being reset.");
 
@@ -4796,7 +4796,7 @@ function Workspace({
       pendingPersist.current.delete(sessionId);
       invalidateLoadedSession(sessionId);
       try {
-        await resetMonoSession(current, {
+        await resetAssistantSession(current, {
           stop: async (id) => {
             const latest = (await stopSessionForRemoval(id)) ?? current;
             const stopped = {
@@ -4839,10 +4839,10 @@ function Workspace({
             setStoredLinkedSessions((history) =>
               history.filter((entry) => entry.id !== sessionId),
             );
-            if (monoViewIdRef.current === sessionId) {
-              monoViewRequest.current += 1;
-              monoViewIdRef.current = fresh.id;
-              setMonoViewId(fresh.id);
+            if (assistantViewIdRef.current === sessionId) {
+              assistantViewRequest.current += 1;
+              assistantViewIdRef.current = fresh.id;
+              setAssistantViewId(fresh.id);
               setComposerFocused(true);
               setComposerFocusToken((token) => token + 1);
             }
@@ -4860,9 +4860,9 @@ function Workspace({
       workspaceNavigation.cancel();
       let session = await ensureOpenSession(sessionId);
       if (!session || session.inboxAsk) return;
-      const mono = monoForSession(session.id);
-      if (mono) {
-        await onOpenMono(mono.id);
+      const assistant = assistantForSession(session.id);
+      if (assistant) {
+        await onOpenAssistant(assistant.id);
         return;
       }
       const parentId =
@@ -4893,60 +4893,60 @@ function Workspace({
     [
       appendTab,
       ensureOpenSession,
-      onOpenMono,
+      onOpenAssistant,
       focusOpenSession,
       replaceBlankPaneWithSession,
       revealLinkedSessionUpdate,
     ],
   );
 
-  const onOpenMonoLaunchedSession = useCallback(
+  const onOpenAssistantLaunchedSession = useCallback(
     async (sessionId: string) => {
       const session = await ensureOpenSession(sessionId);
       if (!session) throw new Error("This session is no longer available.");
-      closeMonoView();
+      closeAssistantView();
       setSidebarTab("sessions", session.cwd);
       await onSelectHistorySession(sessionId);
     },
-    [ensureOpenSession, closeMonoView, setSidebarTab, onSelectHistorySession],
+    [ensureOpenSession, closeAssistantView, setSidebarTab, onSelectHistorySession],
   );
 
   // A launched session opens over the overview, where it can be followed,
   // answered or stopped without leaving the chat. Back lands on every session
-  // the Mono started; opening the one already shown hides it again.
-  const showMonoLaunchedSession = useCallback(
-    async (monoSessionId: string, launchedId: string) => {
-      if (shownMonoSessionIdRef.current === launchedId) {
-        setMonoShownSession(null);
+  // the Assistant started; opening the one already shown hides it again.
+  const showAssistantLaunchedSession = useCallback(
+    async (assistantSessionId: string, launchedId: string) => {
+      if (shownAssistantSessionIdRef.current === launchedId) {
+        setAssistantShownSession(null);
         return;
       }
       // Load it first, then switch in one step: the overview goes straight
       // from what it shows to this session, never through the list.
       const session = await ensureOpenSession(launchedId).catch(() => null);
-      if (monoViewIdRef.current !== monoSessionId) return;
-      setMonoOverviewTab("sessions");
-      setMonoOverviewDocument(null);
-      setMonoOverviewOpen(true);
+      if (assistantViewIdRef.current !== assistantSessionId) return;
+      setAssistantOverviewTab("sessions");
+      setAssistantOverviewDocument(null);
+      setAssistantOverviewOpen(true);
       // One that is gone leaves the sessions list open, which says so.
       if (!session) {
-        setMonoShownSession(null);
+        setAssistantShownSession(null);
         return;
       }
-      setMonoShownSession(launchedId);
-      setMonoShownSessionFocused(true);
+      setAssistantShownSession(launchedId);
+      setAssistantShownSessionFocused(true);
       setProjectTerminalFocused(false);
       setComposerFocused(true);
     },
     [ensureOpenSession],
   );
-  const onOpenMonoSession = useCallback(
+  const onOpenAssistantSession = useCallback(
     (
-      monoSessionId: string,
+      assistantSessionId: string,
       _turnId: string,
       _blocks: Block[],
       launchedId: string,
-    ) => showMonoLaunchedSession(monoSessionId, launchedId),
-    [showMonoLaunchedSession],
+    ) => showAssistantLaunchedSession(assistantSessionId, launchedId),
+    [showAssistantLaunchedSession],
   );
 
   const openReminderSession = useCallback(
@@ -5490,7 +5490,7 @@ function Workspace({
           } catch (error) {
             void message(
               `The session was deleted. Its worktree was kept.\n\n${String(error)}\n\nYou can manage it in Settings → Worktrees.`,
-              { title: "MonoCode", kind: "warning" },
+              { title: "Supercode", kind: "warning" },
             );
           }
         }
@@ -5499,7 +5499,7 @@ function Workspace({
         if (origin === "cli") throw error;
         const detail = error instanceof Error ? error.message : String(error);
         void message(`Could not ${mode} this conversation.\n\n${detail}`, {
-          title: "MonoCode",
+          title: "Supercode",
           kind: "error",
         });
         return false;
@@ -5535,7 +5535,7 @@ function Workspace({
         void message(
           `Could not unarchive this conversation.\n\n${String(error)}`,
           {
-            title: "MonoCode",
+            title: "Supercode",
             kind: "error",
           },
         );
@@ -5555,7 +5555,7 @@ function Workspace({
           sessions: sessionsRef.current,
           projectTerminalFocused: projectTerminalFocusedRef.current,
           surfaceOpen: Boolean(
-            monoViewIdRef.current ||
+            assistantViewIdRef.current ||
             searchViewOpenRef.current ||
             inboxViewOpenRef.current ||
             notesViewOpenRef.current ||
@@ -5665,7 +5665,7 @@ function Workspace({
           void refreshHistory(sidebarCwd);
           void message(
             `Could not update this conversation's GitHub link.\n\n${String(error)}`,
-            { title: "MonoCode", kind: "error" },
+            { title: "Supercode", kind: "error" },
           );
         },
       );
@@ -5708,37 +5708,37 @@ function Workspace({
     [onRemoveHistorySession],
   );
 
-  /** Deletes the Mono's conversation, then the Mono. Its files stay on disk. */
-  const onDeleteMono = useCallback(
-    async (monoId: string) => {
-      const mono = findMono(monoId);
-      if (!mono) return;
-      const { name } = monoLook(mono);
+  /** Deletes the Assistant's conversation, then the Assistant. Its files stay on disk. */
+  const onDeleteAssistant = useCallback(
+    async (assistantId: string) => {
+      const assistant = findAssistant(assistantId);
+      if (!assistant) return;
+      const { name } = assistantLook(assistant);
       const confirmed = await ask(
         `Delete ${name}? Its conversation will be deleted and its habits stop. This can’t be undone.`,
-        { title: "MonoCode", kind: "warning" },
+        { title: "Supercode", kind: "warning" },
       );
       if (!confirmed) return;
-      if (mono.sessionId) {
-        if (monoViewIdRef.current === mono.sessionId) closeMonoView();
+      if (assistant.sessionId) {
+        if (assistantViewIdRef.current === assistant.sessionId) closeAssistantView();
         if (
           sessionsRef.current.some(
-            (session) => session.id === mono.sessionId,
+            (session) => session.id === assistant.sessionId,
           ) ||
-          history.some((entry) => entry.id === mono.sessionId)
+          history.some((entry) => entry.id === assistant.sessionId)
         ) {
           const removed = await onRemoveHistorySession(
-            mono.sessionId,
+            assistant.sessionId,
             "delete",
             true,
           );
           if (!removed) return;
         }
       }
-      removeMono(monoId);
-      if (lastMonoIdRef.current === monoId) lastMonoIdRef.current = undefined;
+      removeAssistant(assistantId);
+      if (lastAssistantIdRef.current === assistantId) lastAssistantIdRef.current = undefined;
     },
-    [closeMonoView, history, onRemoveHistorySession],
+    [closeAssistantView, history, onRemoveHistorySession],
   );
 
   const onDeleteHistorySessions = useCallback(
@@ -6100,11 +6100,11 @@ function Workspace({
 
   const onSelectWorkspace = useCallback(
     (focus?: WorktreeFocus) => {
-      closeMonoView();
+      closeAssistantView();
       setProjectCwd(sidebarCwdRef.current);
       workspaceNavigation.selectWorkspace(sidebarCwdRef.current, focus);
     },
-    [workspaceNavigation.selectWorkspace, closeMonoView],
+    [workspaceNavigation.selectWorkspace, closeAssistantView],
   );
 
   /**
@@ -6189,14 +6189,14 @@ function Workspace({
 
   const onSelectProject = useCallback(
     (path: string) => {
-      closeMonoView();
+      closeAssistantView();
       workspaceNavigation.cancel();
       openProjects([path]);
       workspaceNavigation.selectProject(path);
     },
     [
       openProjects,
-      closeMonoView,
+      closeAssistantView,
       workspaceNavigation.cancel,
       workspaceNavigation.selectProject,
     ],
@@ -6477,7 +6477,7 @@ function Workspace({
 
   const onOpenFile = useCallback<OpenFileFn>(
     (path, navigation, options) => {
-      closeMonoView();
+      closeAssistantView();
       void (async () => {
         const fileCwd = gitCwdRef.current;
         const fileProjectCwd = sidebarCwdRef.current;
@@ -6554,7 +6554,7 @@ function Workspace({
         setComposerFocused(false);
       })();
     },
-    [activateTab, insertBesideActive, closeMonoView],
+    [activateTab, insertBesideActive, closeAssistantView],
   );
 
   const onOpenPlan = useCallback(
@@ -6621,7 +6621,7 @@ function Workspace({
   );
 
   const onSelectFileSurface = useCallback((paneId: string, fileId: string) => {
-    closeMonoView();
+    closeAssistantView();
     setTabs((prev) =>
       prev.map((tab) => {
         const found = findSurfacePane(tab, paneId);
@@ -6681,8 +6681,8 @@ function Workspace({
             next = { ...next, pendingSwitch: undefined };
           }
           return recoverLimit
-            ? isMonoSession(sessionId)
-              ? resumeMonoUsageLimit(next)
+            ? isAssistantSession(sessionId)
+              ? resumeAssistantUsageLimit(next)
               : resumeUsageLimitedSession(next)
             : next;
         }),
@@ -6985,24 +6985,24 @@ function Workspace({
         flushHarnessEvents();
         return false;
       }
-      // The Mono has app access in every turn, without the command.
-      const mono = isMonoSession(sessionId);
-      const queuedMonoMessage =
-        mono && options?.queuedMessageId
+      // The Assistant has app access in every turn, without the command.
+      const assistant = isAssistantSession(sessionId);
+      const queuedAssistantMessage =
+        assistant && options?.queuedMessageId
           ? current.queuedMessages?.find(
               (message) => message.id === options.queuedMessageId,
             )
           : undefined;
       const operatorAccess =
         operatorCommand.matched ||
-        mono ||
+        assistant ||
         operatorEnabledInThread(current.blocks);
-      const monoFirstTurn =
-        mono &&
+      const assistantFirstTurn =
+        assistant &&
         !current.blocks.some((block) => block.role === "user" && !block.draft);
       const promptText = operatorCommand.matched
         ? operatorCommand.text.trim() ||
-          "Explain what you can do in MonoCode with the app CLI."
+          "Explain what you can do in Supercode with the app CLI."
         : submittedText;
       const rawCommand =
         !operatorCommand.matched &&
@@ -7014,16 +7014,16 @@ function Workspace({
 
       const pendingSwitch = pendingComposerSwitch(current);
 
-      // A Mono accepts consecutive messages before its provider is connected.
+      // An Assistant accepts consecutive messages before its provider is connected.
       // The pending head is delivered once ready; later messages cannot overtake it.
       if (
-        mono &&
+        assistant &&
         !options?.queuedMessageId &&
         (current.busy || current.queuedMessages?.length)
       ) {
         const next = sessionsRef.current.map((session) =>
           session.id === sessionId
-            ? enqueueMonoMessage(
+            ? enqueueAssistantMessage(
                 {
                   ...session,
                   inboxCard: rawCommand ? session.inboxCard : undefined,
@@ -7048,7 +7048,7 @@ function Workspace({
         return true;
       }
 
-      if (mono && current.busy && options?.queuedMessageId) {
+      if (assistant && current.busy && options?.queuedMessageId) {
         const message = current.queuedMessages?.find(
           (entry) => entry.id === options.queuedMessageId,
         );
@@ -7101,7 +7101,7 @@ function Workspace({
             }),
           delivered: () => {
             change((session) =>
-              acknowledgeMonoMessage(session, message, {
+              acknowledgeAssistantMessage(session, message, {
                 mode: "follow-up",
                 text: submittedText,
                 attachments: displayAttachments(attachments),
@@ -7149,9 +7149,9 @@ function Workspace({
               // behind it, so hand it to the agent now.
               current.backgroundTasks?.length
               ? "steer"
-              : // Messaging a Mono mid-reply is like texting a friend twice:
+              : // Messaging an Assistant mid-reply is like texting a friend twice:
                 // it reads the new message now, or right after if it can't.
-                mono
+                assistant
                 ? steerable
                   ? "steer"
                   : "queue"
@@ -7305,18 +7305,18 @@ function Workspace({
         });
       }
 
-      // A Mono's chat never ends, but the provider session behind it does:
+      // An Assistant's chat never ends, but the provider session behind it does:
       // once it fills most of the model's context window, this turn starts
       // a fresh one, briefed on where the conversation was.
-      const monoRotationReason =
-        mono && !pendingSwitch && !editedResend
+      const assistantRotationReason =
+        assistant && !pendingSwitch && !editedResend
           ? rotationReason(current)
           : undefined;
-      const monoRotation = monoRotationReason
+      const assistantRotation = assistantRotationReason
         ? planRotation(
             current.blocks,
-            loadMonoRotation(sessionId),
-            monoRotationReason,
+            loadAssistantRotation(sessionId),
+            assistantRotationReason,
             Date.now(),
           )
         : undefined;
@@ -7376,17 +7376,17 @@ function Workspace({
       const cards = {
         ...(rawCommand ? undefined : userTurnCards(noteCard, card)),
         ...(ciContext ? { ciContext } : {}),
-        ...(operatorCommand.matched ? { monocode: true } : {}),
+        ...(operatorCommand.matched ? { supercode: true } : {}),
         ...(intent === "plan" || intent === "orchestrate" ? { intent } : {}),
         ...(options?.appRequestId
           ? { appRequestId: options.appRequestId }
           : {}),
         // The orchestrator writes these turns, not the user; hide them.
-        ...(options?.managed || options?.monoSessionCompletion
+        ...(options?.managed || options?.assistantSessionCompletion
           ? { internal: true }
           : {}),
-        ...(options?.monoSessionCompletion
-          ? { monoSessionCompletion: options.monoSessionCompletion }
+        ...(options?.assistantSessionCompletion
+          ? { assistantSessionCompletion: options.assistantSessionCompletion }
           : {}),
       };
       const live = isLiveHarness(current.harness);
@@ -7459,7 +7459,7 @@ function Workspace({
                 busy: false,
                 blocks: [
                   ...next.blocks,
-                  ...(queuedMonoMessage?.blockId
+                  ...(queuedAssistantMessage?.blockId
                     ? []
                     : [
                         {
@@ -7492,8 +7492,8 @@ function Workspace({
                 pendingSwitch.from,
                 next.harness,
               );
-              return queuedMonoMessage
-                ? acknowledgeMonoMessage(prepared, queuedMonoMessage, {
+              return queuedAssistantMessage
+                ? acknowledgeAssistantMessage(prepared, queuedAssistantMessage, {
                     mode: "new-turn",
                     text: visibleText,
                     attachments: visible,
@@ -7501,10 +7501,10 @@ function Workspace({
                   })
                 : appendUser(prepared, visibleText, visible, cards);
             }
-            return queuedMonoMessage
-              ? acknowledgeMonoMessage(
+            return queuedAssistantMessage
+              ? acknowledgeAssistantMessage(
                   { ...next, title: titled },
-                  queuedMonoMessage,
+                  queuedAssistantMessage,
                   {
                     mode: "new-turn",
                     text: visibleText,
@@ -7884,7 +7884,7 @@ function Workspace({
                 providerAccountId,
                 runtimeMode: current.runtimeMode,
                 ephemeral: current.ephemeral === true,
-                codexStore: mono ? "mono" : undefined,
+                codexStore: assistant ? "assistant" : undefined,
                 controlsAgents:
                   operatorAccess ||
                   orchestrator.run(sessionId)?.status === "active",
@@ -7938,7 +7938,7 @@ function Workspace({
               providerAccountId,
               runtimeMode: current.runtimeMode,
               ephemeral: current.ephemeral === true,
-              codexStore: mono ? "mono" : undefined,
+              codexStore: assistant ? "assistant" : undefined,
               intent: intent === "orchestrate" ? "plan" : intent,
               // A /operator user turn enables app access for this thread;
               // orchestration leads retain their separate control access.
@@ -7965,9 +7965,9 @@ function Workspace({
                 : turnPrompt,
             ),
           );
-          if (monoRotation) {
+          if (assistantRotation) {
             if (current.harness === "codex" && current.providerSessionId) {
-              await migrateMonoCodexSession({
+              await migrateAssistantCodexSession({
                 sessionId,
                 threadId: current.providerSessionId,
                 cwd: workCwd,
@@ -7986,14 +7986,14 @@ function Workspace({
             current = fresh(current);
             sessionsRef.current = sessionsRef.current.map(fresh);
             setSessions((prev) => prev.map(fresh));
-            saveMonoRotation(sessionId, monoRotation.rotation);
+            saveAssistantRotation(sessionId, assistantRotation.rotation);
           }
           // The agent's soul and memory live in its folder. A native session
           // is handed them once, and memory again only when it changes.
-          const monoRecord = mono ? monoForSession(sessionId) : undefined;
-          const agentLook = monoRecord ? monoLook(monoRecord) : undefined;
-          const agentFiles = monoRecord
-            ? await loadMonoFiles(monoRecord.id).catch(() => undefined)
+          const assistantRecord = assistant ? assistantForSession(sessionId) : undefined;
+          const agentLook = assistantRecord ? assistantLook(assistantRecord) : undefined;
+          const agentFiles = assistantRecord
+            ? await loadAssistantFiles(assistantRecord.id).catch(() => undefined)
             : undefined;
           // Who it is counts as part of its soul: a rename or a change to its
           // projects is handed over too, and so is a change to the fixed rules.
@@ -8002,7 +8002,7 @@ function Workspace({
               ...agentFiles,
               soulHash: `${agentFiles.soulHash}:${agentLook.name}:${agentLook.projects
                 .map((project) => project.path)
-                .join("|")}:${MONO_PROMPT_VERSION}`,
+                .join("|")}:${ASSISTANT_PROMPT_VERSION}`,
             };
           const agentPlan = handedFiles
             ? planAgentContext(
@@ -8011,15 +8011,15 @@ function Workspace({
                 handedFiles,
               )
             : undefined;
-          const handAgent = agentPlan ? agentPlan.soul : monoFirstTurn;
+          const handAgent = agentPlan ? agentPlan.soul : assistantFirstTurn;
           // What the app adds to the user's message rather than them.
           const appContext: string[] = [];
-          if (monoRotation) {
-            appContext.push(monoRotation.brief(sessionId));
+          if (assistantRotation) {
+            appContext.push(assistantRotation.brief(sessionId));
           }
-          // Habit posts land in the chat outside any turn, so the Mono's
+          // Habit posts land in the chat outside any turn, so the Assistant's
           // session has not seen them; the next message carries them once.
-          const habitPosts = mono ? unseenHabitPosts(current.blocks) : [];
+          const habitPosts = assistant ? unseenHabitPosts(current.blocks) : [];
           if (habitPosts.length) {
             appContext.push(habitPostsContext(habitPosts));
           }
@@ -8029,17 +8029,17 @@ function Workspace({
             agentPlan &&
             (agentPlan.soul || agentPlan.memory)
           ) {
-            appContext.push(monoContext(agentLook, agentFiles, agentPlan));
+            appContext.push(assistantContext(agentLook, agentFiles, agentPlan));
           }
           if (operatorCommand.matched || handAgent) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             appContext.push(
-              `<monocode_app>\n${handAgent ? "App access is always enabled in this thread." : "The user's Operator command enables app access in this thread, including later turns without the command."} You can start session tabs or split session panes right or down, list and create project worktrees, choose a new session's checkout, read, continue, stop, archive or delete other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` when you need the exact commands and JSON fields. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</monocode_app>`,
+              `<supercode_app>\n${handAgent ? "App access is always enabled in this thread." : "The user's Operator command enables app access in this thread, including later turns without the command."} You can start session tabs or split session panes right or down, list and create project worktrees, choose a new session's checkout, read, continue, stop, archive or delete other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` when you need the exact commands and JSON fields. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</supercode_app>`,
             );
           }
-          // A Mono reads who it is ahead of the message, so it never takes it
+          // An Assistant reads who it is ahead of the message, so it never takes it
           // for something the user pasted. A command must stay first.
-          if (mono && !rawCommand) sendText = monoTurn(sendText, appContext);
+          if (assistant && !rawCommand) sendText = assistantTurn(sendText, appContext);
           else if (appContext.length)
             sendText += `\n\n${appContext.join("\n\n")}`;
           await sendTurn(sendText);
@@ -8193,7 +8193,7 @@ function Workspace({
               (s) => s.id === sessionId,
             );
             const visible = sessionId === activeSessionIdRef.current;
-            // A habit's hidden run speaks through its Mono's chat instead.
+            // A habit's hidden run speaks through its Assistant's chat instead.
             if (finished && !isHabitRun(sessionId))
               void announceSessionFinished(finished, visible);
           }, 0);
@@ -8273,44 +8273,44 @@ function Workspace({
   );
 
   // onApproval is created once; it reaches the current helper through this.
-  const decideMonoBlockRef = useRef<
+  const decideAssistantBlockRef = useRef<
     (
-      monoId: string,
+      assistantId: string,
       blockId: string,
       decided: "allow" | "deny" | "cancelled",
     ) => void
   >(() => {});
-  /** Adds a block to a Mono's chat outside any turn, once no reply is streaming. */
-  const appendToMono = (
-    monoId: string,
+  /** Adds a block to an Assistant's chat outside any turn, once no reply is streaming. */
+  const appendToAssistant = (
+    assistantId: string,
     block: Block,
-    then?: (mono: Session) => void,
+    then?: (assistant: Session) => void,
     attempt = 0,
   ) => {
-    const mono = sessionsRef.current.find((session) => session.id === monoId);
-    if (!mono) return;
-    if (mono.busy && attempt < 120) {
+    const assistant = sessionsRef.current.find((session) => session.id === assistantId);
+    if (!assistant) return;
+    if (assistant.busy && attempt < 120) {
       window.setTimeout(
-        () => appendToMono(monoId, block, then, attempt + 1),
+        () => appendToAssistant(assistantId, block, then, attempt + 1),
         5_000,
       );
       return;
     }
-    const next: Session = { ...mono, blocks: [...mono.blocks, block] };
+    const next: Session = { ...assistant, blocks: [...assistant.blocks, block] };
     sessionsRef.current = sessionsRef.current.map((session) =>
-      session.id === monoId ? next : session,
+      session.id === assistantId ? next : session,
     );
     setSessions(sessionsRef.current);
     persistSession(next);
     then?.(next);
   };
-  const decideMonoBlock = (
-    monoId: string,
+  const decideAssistantBlock = (
+    assistantId: string,
     blockId: string,
     decided: "allow" | "deny" | "cancelled",
   ) => {
     const decide = (session: Session) =>
-      session.id === monoId
+      session.id === assistantId
         ? {
             ...session,
             blocks: session.blocks.map((block) =>
@@ -8323,12 +8323,12 @@ function Workspace({
     sessionsRef.current = sessionsRef.current.map(decide);
     setSessions(sessionsRef.current);
     persistSession(
-      sessionsRef.current.find((session) => session.id === monoId),
+      sessionsRef.current.find((session) => session.id === assistantId),
     );
   };
-  decideMonoBlockRef.current = decideMonoBlock;
+  decideAssistantBlockRef.current = decideAssistantBlock;
 
-  useMonoHabits({
+  useAssistantHabits({
     sessions: () => sessionsRef.current,
     open: async (id) => (await ensureOpenSession(id)) ?? undefined,
     add: (session) => {
@@ -8357,47 +8357,47 @@ function Workspace({
       );
       setSessions(sessionsRef.current);
     },
-    post: (monoId, habit, text, name, artifacts, launches) =>
-      appendToMono(
-        monoId,
+    post: (assistantId, habit, text, name, artifacts, launches) =>
+      appendToAssistant(
+        assistantId,
         {
           id: crypto.randomUUID(),
           role: "assistant",
           text,
-          monoHabit: { id: habit.id, name: habit.name, at: Date.now() },
+          assistantHabit: { id: habit.id, name: habit.name, at: Date.now() },
           ...(artifacts?.length ? { artifactCards: artifacts } : {}),
-          ...(launches?.length ? { monoSpawnedSessions: launches } : {}),
+          ...(launches?.length ? { assistantSpawnedSessions: launches } : {}),
         },
         (posted) => {
-          monoReplies.noteReply(monoId);
+          assistantReplies.noteReply(assistantId);
           void announceSessionFinished(
             { ...posted, title: name },
-            monoId === activeSessionIdRef.current,
+            assistantId === activeSessionIdRef.current,
           );
         },
       ),
     // The chat shows it like any approval, and the usual approval banner
-    // fires for the Mono; the answer is routed back in onApproval.
-    askApproval: (monoId, habit, runId, block) => {
+    // fires for the Assistant; the answer is routed back in onApproval.
+    askApproval: (assistantId, habit, runId, block) => {
       const blockId = crypto.randomUUID();
       const requestId = relayApproval({
-        monoId,
+        assistantId,
         runId,
         requestId: block.approval!.requestId,
         blockId,
       });
-      appendToMono(monoId, {
+      appendToAssistant(assistantId, {
         id: blockId,
         role: "approval",
         text: block.text,
         ...(block.tool ? { tool: block.tool } : {}),
         approval: { requestId },
-        monoHabit: { id: habit.id, name: habit.name, at: Date.now() },
+        assistantHabit: { id: habit.id, name: habit.name, at: Date.now() },
       });
     },
     endApprovals: (runId) => {
       for (const relay of dropRelays(runId))
-        decideMonoBlock(relay.monoId, relay.blockId, "cancelled");
+        decideAssistantBlock(relay.assistantId, relay.blockId, "cancelled");
     },
   });
 
@@ -8557,25 +8557,25 @@ function Workspace({
     [appendTab, focusOpenSession, submitSession],
   );
 
-  const queueMonoSessionCompletion = useCallback(
+  const queueAssistantSessionCompletion = useCallback(
     async (
-      monoId: string,
+      assistantId: string,
       message: QueuedMessage,
       current: () => QueuedMessage | undefined = () => message,
     ) => {
-      if (!isMonoSession(monoId) || removingSessionIds.current.has(monoId))
+      if (!isAssistantSession(assistantId) || removingSessionIds.current.has(assistantId))
         return;
       if (
-        !(await ensureOpenSession(monoId)) ||
-        removingSessionIds.current.has(monoId)
+        !(await ensureOpenSession(assistantId)) ||
+        removingSessionIds.current.has(assistantId)
       )
         return;
       setSessions((previous) => {
         const latest = current();
         return latest
           ? previous.map((session) =>
-              session.id === monoId
-                ? enqueueMonoSessionCompletion(session, latest)
+              session.id === assistantId
+                ? enqueueAssistantSessionCompletion(session, latest)
                 : session,
             )
           : previous;
@@ -8583,21 +8583,21 @@ function Workspace({
     },
     [ensureOpenSession],
   );
-  const queueMonoSessionCompletionRef = useRef(queueMonoSessionCompletion);
-  queueMonoSessionCompletionRef.current = queueMonoSessionCompletion;
-  const monoCompletionBatches = useRef<MonoSessionCompletionBatches | null>(
+  const queueAssistantSessionCompletionRef = useRef(queueAssistantSessionCompletion);
+  queueAssistantSessionCompletionRef.current = queueAssistantSessionCompletion;
+  const assistantCompletionBatches = useRef<AssistantSessionCompletionBatches | null>(
     null,
   );
-  if (!monoCompletionBatches.current) {
-    monoCompletionBatches.current = new MonoSessionCompletionBatches(
-      (monoId, message, current) =>
-        queueMonoSessionCompletionRef.current(monoId, message, current),
+  if (!assistantCompletionBatches.current) {
+    assistantCompletionBatches.current = new AssistantSessionCompletionBatches(
+      (assistantId, message, current) =>
+        queueAssistantSessionCompletionRef.current(assistantId, message, current),
     );
   }
   useEffect(() => {
-    monoCompletionBatches.current!.closeInactive(({ monoId, turn }) => {
-      const mono = sessionsRef.current.find((session) => session.id === monoId);
-      return !!mono?.busy && turnGen.current.get(monoId) === turn;
+    assistantCompletionBatches.current!.closeInactive(({ assistantId, turn }) => {
+      const assistant = sessionsRef.current.find((session) => session.id === assistantId);
+      return !!assistant?.busy && turnGen.current.get(assistantId) === turn;
     });
   }, [sessions]);
 
@@ -8865,7 +8865,7 @@ function Workspace({
       if (
         !(
           canDispatchQueuedHead(session) ||
-          (monoForSession(session.id) &&
+          (assistantForSession(session.id) &&
             canSteerQueuedHead(session) &&
             canSteerHarness(session.harness) &&
             !consumeOperatorCommand(queued[0].text).matched)
@@ -8892,7 +8892,7 @@ function Workspace({
             head.id !== next.id ||
             !(
               canDispatchQueuedHead(latest) ||
-              (monoForSession(latest.id) &&
+              (assistantForSession(latest.id) &&
                 canSteerQueuedHead(latest) &&
                 canSteerHarness(latest.harness) &&
                 !consumeOperatorCommand(head.text).matched)
@@ -8921,16 +8921,16 @@ function Workspace({
                 noteCard: head.noteCard,
                 handoffCard: head.handoffCard,
                 intent: head.intent,
-                ...(head.monoSessionCompletion
+                ...(head.assistantSessionCompletion
                   ? {
-                      monoSessionCompletion: head.monoSessionCompletion,
+                      assistantSessionCompletion: head.assistantSessionCompletion,
                       appRequestId: head.id,
                     }
                   : {}),
               },
             );
             // A preflight rejection must not repeatedly retry or hide the message.
-            if (!accepted && monoForSession(session.id)) {
+            if (!accepted && assistantForSession(session.id)) {
               const current = sessionsRef.current.find(
                 (entry) => entry.id === session.id,
               );
@@ -9089,18 +9089,18 @@ function Workspace({
       );
       if (
         !session ||
-        (session.busy && !monoForSession(sessionId)) ||
+        (session.busy && !assistantForSession(sessionId)) ||
         session.queueStatus !== "paused" ||
         !session.queuedMessages?.length
       ) {
         return;
       }
-      if (monoForSession(sessionId)) {
+      if (assistantForSession(sessionId)) {
         setSessions((prev) =>
           prev.map((entry) =>
             entry.id === sessionId
               ? entry.usageLimit
-                ? resumeMonoUsageLimit(entry)
+                ? resumeAssistantUsageLimit(entry)
                 : {
                     ...entry,
                     queueStatus: "active",
@@ -9160,10 +9160,10 @@ function Workspace({
         (entry) => entry.id === sessionId,
       );
       if (!session?.usageLimit || session.busy) return;
-      if (isMonoSession(sessionId)) {
+      if (isAssistantSession(sessionId)) {
         setSessions((prev) =>
           prev.map((entry) =>
-            entry.id === sessionId ? resumeMonoUsageLimit(entry) : entry,
+            entry.id === sessionId ? resumeAssistantUsageLimit(entry) : entry,
           ),
         );
         return;
@@ -9181,7 +9181,7 @@ function Workspace({
       );
       if (
         !session ||
-        !isMonoSession(sessionId) ||
+        !isAssistantSession(sessionId) ||
         !supportsProviderAccounts(session.harness) ||
         !providerAccountExists(session.harness, accountId)
       )
@@ -9189,7 +9189,7 @@ function Workspace({
       setSessions((prev) =>
         prev.map((entry) =>
           entry.id === sessionId
-            ? switchMonoUsageLimitAccount(entry, accountId)
+            ? switchAssistantUsageLimitAccount(entry, accountId)
             : entry,
         ),
       );
@@ -9516,7 +9516,7 @@ function Workspace({
         model: model || undefined,
         modelSettings: input.thread.modelSettings ?? input.source.modelSettings,
         ephemeral: false,
-        codexStore: isMonoSession(input.source.id) ? "mono" : undefined,
+        codexStore: isAssistantSession(input.source.id) ? "assistant" : undefined,
         threadId: input.thread.providerThreadId,
         onThreadId: (providerThreadId) => {
           if (controller.signal.aborted) return;
@@ -10050,9 +10050,9 @@ function Workspace({
               : undefined,
             runtimeMode: current.runtimeMode,
             ephemeral: current.ephemeral === true,
-            codexStore: isMonoSession(sessionId) ? "mono" : undefined,
+            codexStore: isAssistantSession(sessionId) ? "assistant" : undefined,
             controlsAgents:
-              isMonoSession(sessionId) ||
+              isAssistantSession(sessionId) ||
               operatorEnabledInThread(current.blocks) ||
               orchestrator.run(sessionId)?.status === "active",
             onEvent: (event) => {
@@ -10152,7 +10152,7 @@ function Workspace({
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
       const focusedBusySessionId = () => {
-        const agentId = monoViewIdRef.current;
+        const agentId = assistantViewIdRef.current;
         if (agentId) {
           return sessionsRef.current.find((session) => session.id === agentId)
             ?.busy
@@ -10167,7 +10167,7 @@ function Workspace({
         );
       };
       const target = event.target instanceof Element ? event.target : null;
-      const inTerminal = Boolean(target?.closest(".monocode-terminal"));
+      const inTerminal = Boolean(target?.closest(".supercode-terminal"));
       const activeTabId = activeTabIdRef.current;
       const sessionId = focusedBusySessionId();
       if (
@@ -10203,10 +10203,10 @@ function Workspace({
       const session = sessionsRef.current.find((s) => s.id === sessionId);
       if (!session || session.worktreeRemoved) return;
       // An approval a habit's hidden run asked for, put to the user in the
-      // Mono's chat: answer the run, and settle the question in the chat.
-      if (isMonoSession(sessionId)) {
+      // Assistant's chat: answer the run, and settle the question in the chat.
+      if (isAssistantSession(sessionId)) {
         const asked = session.blocks.find(
-          (block) => block.monoHabit && block.approval?.requestId === requestId,
+          (block) => block.assistantHabit && block.approval?.requestId === requestId,
         );
         if (asked) {
           const relay = takeRelayedApproval(sessionId, requestId);
@@ -10220,7 +10220,7 @@ function Workspace({
               relay.requestId,
               decision,
             );
-          decideMonoBlockRef.current(
+          decideAssistantBlockRef.current(
             sessionId,
             asked.id,
             relay && run
@@ -10676,7 +10676,7 @@ function Workspace({
       requestId: string;
       action: string;
       input: Record<string, unknown>;
-    }>("monocode-control-request", ({ payload }) => {
+    }>("supercode-control-request", ({ payload }) => {
       const handle = async () => {
         if (payload.namespace === "control") {
           return orchestrator.handle(
@@ -10697,7 +10697,7 @@ function Workspace({
           source.orchestrationLeadId ||
           orchestrator.run(source.id)
         )
-          throw new Error("This session cannot use the MonoCode app CLI");
+          throw new Error("This session cannot use the Supercode app CLI");
         const key = `${source.id}:${payload.requestId}`;
         const signature = JSON.stringify([payload.action, payload.input]);
         const previous = appReceipts.current.get(key);
@@ -10706,18 +10706,18 @@ function Workspace({
             throw new Error("Request ID was already used with different input");
           return previous.promise;
         }
-        const sourceMono =
-          monoForSession(source.id) ?? findMono(habitRunMono(source.id) ?? "");
+        const sourceAssistant =
+          assistantForSession(source.id) ?? findAssistant(habitRunAssistant(source.id) ?? "");
         const canAccessProject = (cwd: string) =>
-          canAccessAgentAppProject(source, cwd, sourceMono?.projects);
+          canAccessAgentAppProject(source, cwd, sourceAssistant?.projects);
         const sourceTurn = turnGen.current.get(source.id) ?? 0;
-        const sourceTurns = isMonoSession(source.id)
-          ? groupMonoTurns(source.blocks)
+        const sourceTurns = isAssistantSession(source.id)
+          ? groupAssistantTurns(source.blocks)
           : [];
         const sourceTurnId = sourceTurns[sourceTurns.length - 1]?.[0]?.id;
-        const rememberSession = (entry: MonoSpawnedSession) => {
+        const rememberSession = (entry: AssistantSpawnedSession) => {
           // A habit run is thrown away when it ends; its launches go on the
-          // report it posts to the Mono's chat instead.
+          // report it posts to the Assistant's chat instead.
           if (isHabitRun(source.id)) {
             noteHabitRunLaunch(source.id, entry);
             return;
@@ -10725,7 +10725,7 @@ function Workspace({
           if (!sourceTurnId) return;
           const next = sessionsRef.current.map((session) =>
             session.id === source.id
-              ? recordMonoSpawnedSession(session, sourceTurnId, entry)
+              ? recordAssistantSpawnedSession(session, sourceTurnId, entry)
               : session,
           );
           if (
@@ -10738,14 +10738,14 @@ function Workspace({
           setSessions(next);
         };
         const monitorCompletion = (
-          monoId: string,
+          assistantId: string,
           sessionId: string,
           requestId: string,
           project: string,
           prompt: string,
         ) => {
-          const settle = monoCompletionBatches.current!.watch(
-            { monoId, turn: sourceTurn },
+          const settle = assistantCompletionBatches.current!.watch(
+            { assistantId, turn: sourceTurn },
             requestId,
             sessionId,
             { awaitAcceptance: true },
@@ -10753,7 +10753,7 @@ function Workspace({
           return Object.assign(
             (outcome: ControlOutcome) =>
               settle(
-                monoSessionCompletionResult({
+                assistantSessionCompletionResult({
                   requestId,
                   sessionId,
                   project,
@@ -10768,13 +10768,13 @@ function Workspace({
           );
         };
         const dismissCompletion = (sessionId: string) => {
-          if (!isMonoSession(source.id)) return;
-          monoCompletionBatches.current!.dismissSession(source.id, sessionId);
+          if (!isAssistantSession(source.id)) return;
+          assistantCompletionBatches.current!.dismissSession(source.id, sessionId);
           flushSync(() =>
             setSessions((previous) =>
               previous.map((session) =>
                 session.id === source.id
-                  ? dismissQueuedMonoSessionCompletion(session, sessionId)
+                  ? dismissQueuedAssistantSessionCompletion(session, sessionId)
                   : session,
               ),
             ),
@@ -10786,7 +10786,7 @@ function Workspace({
           payload.action,
           payload.input,
           {
-            start: async (launch, id, placement, notifyMonoId) => {
+            start: async (launch, id, placement, notifyAssistantId) => {
               const rememberLaunch = () => {
                 const created =
                   sessionsRef.current.find((session) => session.id === id) ??
@@ -10830,9 +10830,9 @@ function Workspace({
               }
               if (existing && sessionDraftBlock(existing))
                 throw new Error("Session ID already has a different draft");
-              const onSettled = notifyMonoId
+              const onSettled = notifyAssistantId
                 ? monitorCompletion(
-                    notifyMonoId,
+                    notifyAssistantId,
                     id,
                     id,
                     launch.cwd,
@@ -10840,14 +10840,14 @@ function Workspace({
                   )
                 : undefined;
               try {
-                // A Mono's sessions open from its chat, not as workspace
+                // An Assistant's sessions open from its chat, not as workspace
                 // tabs, unless it places one beside an open pane.
                 await launchQuickSessionRef.current(
                   launch,
                   id,
                   placement,
                   onSettled,
-                  !isMonoSession(source.id) || !!placement,
+                  !isAssistantSession(source.id) || !!placement,
                 );
                 rememberLaunch();
                 onSettled?.accept();
@@ -10901,10 +10901,10 @@ function Workspace({
                 : null;
             },
             readConversation: async (target, options) =>
-              isMonoSession(target.id)
-                ? readMonoConversation(target, options)
+              isAssistantSession(target.id)
+                ? readAssistantConversation(target, options)
                 : sessionConversationPage(target, options),
-            send: async (id, prompt, requestId, notifyMonoId) => {
+            send: async (id, prompt, requestId, notifyAssistantId) => {
               const target = await ensureOpenSessionRef.current(id);
               if (
                 !target ||
@@ -10944,9 +10944,9 @@ function Workspace({
                 throw new Error(
                   "Session already has a draft; send or remove it first",
                 );
-              const onSettled = notifyMonoId
+              const onSettled = notifyAssistantId
                 ? monitorCompletion(
-                    notifyMonoId,
+                    notifyAssistantId,
                     id,
                     requestId,
                     target.cwd,
@@ -11024,7 +11024,7 @@ function Workspace({
               if (
                 target.orchestrationLeadId ||
                 !canAccessProject(target.cwd) ||
-                isMonoSession(id) ||
+                isAssistantSession(id) ||
                 isHabitRun(id)
               )
                 throw new Error("Session is unavailable in this project");
@@ -11038,7 +11038,7 @@ function Workspace({
                 !target ||
                 target.orchestrationLeadId ||
                 !canAccessProject(target.cwd) ||
-                isMonoSession(id) ||
+                isAssistantSession(id) ||
                 isHabitRun(id)
               )
                 throw new Error("Session is unavailable in this project");
@@ -11092,22 +11092,22 @@ function Workspace({
               setSessions(sessionsRef.current);
               if (!isHabitRun(sessionId)) await upsertSession(updated);
             },
-            isMono: (id) => isMonoSession(id),
+            isAssistant: (id) => isAssistantSession(id),
             isHabitRun: (id) => isHabitRun(id),
-            monoOf: (id) => {
-              const mono =
-                monoForSession(id) ?? findMono(habitRunMono(id) ?? "");
+            assistantOf: (id) => {
+              const assistant =
+                assistantForSession(id) ?? findAssistant(habitRunAssistant(id) ?? "");
               return (
-                mono && {
-                  id: mono.id,
-                  projects: mono.projects,
+                assistant && {
+                  id: assistant.id,
+                  projects: assistant.projects,
                   showStartedSessionsInSidebar:
-                    mono.showStartedSessionsInSidebar,
-                  ...(mono.useSidebarFolders
+                    assistant.showStartedSessionsInSidebar,
+                  ...(assistant.useSidebarFolders
                     ? {
                         folder: {
-                          name: monoLook(mono).name,
-                          color: mono.color,
+                          name: assistantLook(assistant).name,
+                          color: assistant.color,
                         },
                       }
                     : {}),
@@ -11115,10 +11115,10 @@ function Workspace({
               );
             },
             habits: { load: loadHabits, update: updateHabits },
-            agentFiles: (monoId) => loadMonoFiles(monoId),
-            readAgentFile: (monoId, path) => readAgentFile(monoId, path),
-            writeAgentFile: (monoId, path, text, hash) =>
-              writeAgentFile(monoId, path, text, hash),
+            agentFiles: (assistantId) => loadAssistantFiles(assistantId),
+            readAgentFile: (assistantId, path) => readAgentFile(assistantId, path),
+            writeAgentFile: (assistantId, path, text, hash) =>
+              writeAgentFile(assistantId, path, text, hash),
           },
         );
         appReceipts.current.set(key, { signature, promise });
@@ -11760,9 +11760,9 @@ function Workspace({
 
   useEffect(() => {
     const onOpenMcp = () => openSettings("mcp");
-    window.addEventListener("monocode:open-mcp-settings", onOpenMcp);
+    window.addEventListener("supercode:open-mcp-settings", onOpenMcp);
     return () =>
-      window.removeEventListener("monocode:open-mcp-settings", onOpenMcp);
+      window.removeEventListener("supercode:open-mcp-settings", onOpenMcp);
   }, [openSettings]);
 
   const onOpenNotificationSettings = useCallback(
@@ -11822,8 +11822,8 @@ function Workspace({
       setAutomationsViewOpen(false);
       return;
     }
-    if (monoViewIdRef.current) {
-      closeMonoView();
+    if (assistantViewIdRef.current) {
+      closeAssistantView();
       setComposerFocused(true);
       return;
     }
@@ -11831,7 +11831,7 @@ function Workspace({
   }, [
     onCloseSettings,
     onVisitBack,
-    closeMonoView,
+    closeAssistantView,
     searchViewOpen,
     settingsOpen,
     inboxViewOpen,
@@ -11982,7 +11982,7 @@ function Workspace({
     onFocusDir,
     onToggleSidebar,
     onToggleSessionSidebar,
-    onToggleMono,
+    onToggleAssistant,
     onGoToFile,
     onOpenCommandPalette,
     onReload,
@@ -12014,7 +12014,7 @@ function Workspace({
     onFocusDir,
     onToggleSidebar,
     onToggleSessionSidebar,
-    onToggleMono,
+    onToggleAssistant,
     onGoToFile,
     onOpenCommandPalette,
     onReload,
@@ -12105,7 +12105,7 @@ function Workspace({
         if (listNavigation) {
           const blockedTarget = Boolean(
             target?.closest(
-              'input, textarea, select, [contenteditable="true"], .cm-editor, .monocode-terminal, [role="dialog"], [data-model-picker], [data-file-picker], [data-branch-picker], [data-skill-picker], [data-mention-picker], [data-app-search]',
+              'input, textarea, select, [contenteditable="true"], .cm-editor, .supercode-terminal, [role="dialog"], [data-model-picker], [data-file-picker], [data-branch-picker], [data-skill-picker], [data-mention-picker], [data-app-search]',
             ),
           );
           const emptyComposerTarget = Boolean(
@@ -12130,7 +12130,7 @@ function Workspace({
           }
         }
         if (
-          target?.closest(".monocode-terminal") &&
+          target?.closest(".supercode-terminal") &&
           e.ctrlKey &&
           !e.metaKey &&
           (cmd === "back" ||
@@ -12213,7 +12213,7 @@ function Workspace({
         if (
           shortcut === "App: Search" &&
           e.target instanceof Element &&
-          e.target.closest(".monocode-terminal") &&
+          e.target.closest(".supercode-terminal") &&
           e.ctrlKey &&
           !e.metaKey
         ) {
@@ -12230,8 +12230,8 @@ function Workspace({
           run("toggle_sidebar", a.onToggleSidebar);
         else if (shortcut === "App: Toggle Session Sidebar")
           run("toggle_session_sidebar", a.onToggleSessionSidebar);
-        else if (shortcut === "App: Toggle Mono")
-          run("toggle_mono", a.onToggleMono);
+        else if (shortcut === "App: Toggle Assistant")
+          run("toggle_assistant", a.onToggleAssistant);
         else if (shortcut === "App: Go to File")
           run("go_to_file", a.onGoToFile);
         else if (shortcut === "App: Command Palette")
@@ -12368,7 +12368,7 @@ function Workspace({
       projectCwdRef.current,
     );
     const el = dockGridRef.current;
-    if (!dock || !el || monoViewIdRef.current) return;
+    if (!dock || !el || assistantViewIdRef.current) return;
     dockDragSize.current = size;
     applyDockGridStyle(el, dock.side, size);
   }, []);
@@ -12380,18 +12380,18 @@ function Workspace({
     [onProjectTerminalSize],
   );
   useLayoutEffect(() => {
-    if (monoCovers) dockDragSize.current = null;
+    if (assistantCovers) dockDragSize.current = null;
     if (dockDragSize.current != null) return;
     const el = dockGridRef.current;
     if (!el) return;
     applyDockGridStyle(
       el,
-      dockVisible && !monoCovers && currentProjectDock
+      dockVisible && !assistantCovers && currentProjectDock
         ? currentProjectDock.side
         : null,
       currentProjectDock?.size ?? 0,
     );
-  }, [currentProjectDock, dockVisible, monoCovers]);
+  }, [currentProjectDock, dockVisible, assistantCovers]);
 
   const lastRemoteSnapshot = useRef(new Map<string, HostSession>());
   const onRemoteSnapshot = useCallback(
@@ -12434,9 +12434,9 @@ function Workspace({
     [openSettings],
   );
 
-  useFloatingMono(sessions, monosSnap, monosEnabled, {
-    open: (monoId) =>
-      ensureMonoSession(monoId, {
+  useFloatingAssistant(sessions, assistantsSnap, assistantsEnabled, {
+    open: (assistantId) =>
+      ensureAssistantSession(assistantId, {
         home: homeDir,
         load: ensureOpenSession,
         create: newDefaultSession,
@@ -12450,15 +12450,15 @@ function Workspace({
     approval: onApproval,
     question: onQuestionReply,
     questionInteraction: onQuestionInteraction,
-    reveal: onOpenMono,
-    openArtifact: async (monoId, id) => {
-      await onOpenMono(monoId);
-      const sessionId = findMono(monoId)?.sessionId;
-      if (sessionId) onOpenMonoArtifact(sessionId, id);
+    reveal: onOpenAssistant,
+    openArtifact: async (assistantId, id) => {
+      await onOpenAssistant(assistantId);
+      const sessionId = findAssistant(assistantId)?.sessionId;
+      if (sessionId) onOpenAssistantArtifact(sessionId, id);
     },
     openFile: onOpenFile,
     resume: onUsageLimitResume,
-    create: () => createMono().id,
+    create: () => createAssistant().id,
   });
 
   const sessionPaneProps = {
@@ -12519,62 +12519,62 @@ function Workspace({
   };
 
   // Renames, mascot picks and new projects show up on the rail.
-  const monoViewMono = monoViewId ? monoForSession(monoViewId) : undefined;
-  const selectedMonoActivity = resolveMonoActivity(
-    monoActivity,
-    monoViewSession,
+  const assistantViewAssistant = assistantViewId ? assistantForSession(assistantViewId) : undefined;
+  const selectedAssistantActivity = resolveAssistantActivity(
+    assistantActivity,
+    assistantViewSession,
   );
   // The chat marks the turn whose activity the overview is showing.
-  const monoActivityShownTurnId =
-    monoOverviewOpen && monoOverviewTab === "activity"
-      ? selectedMonoActivity?.turnId
+  const assistantActivityShownTurnId =
+    assistantOverviewOpen && assistantOverviewTab === "activity"
+      ? selectedAssistantActivity?.turnId
       : undefined;
-  const monoViewBlocks = monoViewSession?.blocks;
-  const monoViewBusy = !!monoViewSession?.busy;
-  const monoViewCwd = monoViewSession ? sessionWorkCwd(monoViewSession) : "";
-  const monoEditedPaths = useMemo(
+  const assistantViewBlocks = assistantViewSession?.blocks;
+  const assistantViewBusy = !!assistantViewSession?.busy;
+  const assistantViewCwd = assistantViewSession ? sessionWorkCwd(assistantViewSession) : "";
+  const assistantEditedPaths = useMemo(
     () =>
-      monoViewBlocks && !monoViewBusy
-        ? sessionEditPaths(monoViewBlocks)
+      assistantViewBlocks && !assistantViewBusy
+        ? sessionEditPaths(assistantViewBlocks)
         : undefined,
-    [monoViewBlocks, monoViewBusy],
+    [assistantViewBlocks, assistantViewBusy],
   );
   // The session's changes, on the overview's tab instead of under a message.
-  const monoChangeTotals = useSessionChangeTotals(
-    monoViewSession?.id ?? "",
-    monoViewCwd,
+  const assistantChangeTotals = useSessionChangeTotals(
+    assistantViewSession?.id ?? "",
+    assistantViewCwd,
     {
-      enabled: !monoViewSession?.worktreeRemoved,
-      busy: monoViewBusy,
-      editedPaths: monoEditedPaths,
+      enabled: !assistantViewSession?.worktreeRemoved,
+      busy: assistantViewBusy,
+      editedPaths: assistantEditedPaths,
     },
   );
-  const monoLaunches = useMemo(
-    () => (monoViewBlocks ? monoSpawnedSessions(monoViewBlocks) : []),
-    [monoViewBlocks],
+  const assistantLaunches = useMemo(
+    () => (assistantViewBlocks ? assistantSpawnedSessions(assistantViewBlocks) : []),
+    [assistantViewBlocks],
   );
-  const monoDocuments = useMemo(
-    () => (monoViewBlocks ? artifactCards(monoViewBlocks) : []),
-    [monoViewBlocks],
+  const assistantDocuments = useMemo(
+    () => (assistantViewBlocks ? artifactCards(assistantViewBlocks) : []),
+    [assistantViewBlocks],
   );
-  const monoActivityView =
-    monoViewSession && selectedMonoActivity ? (
-      <MonoActivityView
-        key={selectedMonoActivity.turnId}
-        blocks={selectedMonoActivity.blocks}
-        live={selectedMonoActivity.live}
-        cwd={sessionWorkCwd(monoViewSession)}
+  const assistantActivityView =
+    assistantViewSession && selectedAssistantActivity ? (
+      <AssistantActivityView
+        key={selectedAssistantActivity.turnId}
+        blocks={selectedAssistantActivity.blocks}
+        live={selectedAssistantActivity.live}
+        cwd={sessionWorkCwd(assistantViewSession)}
         onApproval={
-          monoViewSession.worktreeRemoved
+          assistantViewSession.worktreeRemoved
             ? undefined
             : (requestId, decision) =>
-                onApproval(monoViewSession.id, requestId, decision)
+                onApproval(assistantViewSession.id, requestId, decision)
         }
         onOpenFile={onOpenFile}
         onOpenDiff={onOpenDiff}
       />
     ) : null;
-  // Status for the cards of the sessions the open Mono launched, rebuilt only
+  // Status for the cards of the sessions the open Assistant launched, rebuilt only
   // when one changes state or title rather than on every streamed token. One
   // that is no longer open cannot be running, so it reads as done.
   // A card names its session as the sidebar does. One that is not open has
@@ -12584,7 +12584,7 @@ function Workspace({
     ReadonlyMap<string, string>
   >(() => new Map());
   const unopenedLaunchesKey = JSON.stringify(
-    monoLaunches.flatMap((launch) =>
+    assistantLaunches.flatMap((launch) =>
       storedLaunchTitles.has(launch.sessionId) ||
       sessions.some((entry) => entry.id === launch.sessionId)
         ? []
@@ -12611,8 +12611,8 @@ function Workspace({
       current = false;
     };
   }, [unopenedLaunchesKey]);
-  const monoLaunchesKey = JSON.stringify(
-    monoLaunches.map((launch) => {
+  const assistantLaunchesKey = JSON.stringify(
+    assistantLaunches.map((launch) => {
       const live = sessions.find((entry) => entry.id === launch.sessionId);
       return live
         ? [launch.sessionId, launchedSessionState(live), live.title]
@@ -12623,48 +12623,48 @@ function Workspace({
           ];
     }),
   );
-  const monoLaunchedSessions = useMemo(
+  const assistantLaunchedSessions = useMemo(
     () =>
       new Map<string, LaunchedSessionView>(
         (
-          JSON.parse(monoLaunchesKey) as [
+          JSON.parse(assistantLaunchesKey) as [
             string,
             LaunchedSessionState,
             string,
           ][]
         ).map(([id, state, title]) => [id, { state, title }]),
       ),
-    [monoLaunchesKey],
+    [assistantLaunchesKey],
   );
-  const monoShownSessionPane = shownMonoSessionId
-    ? sessions.find((session) => session.id === shownMonoSessionId)
+  const assistantShownSessionPane = shownAssistantSessionId
+    ? sessions.find((session) => session.id === shownAssistantSessionId)
     : undefined;
-  const monoShownSessionActive =
-    !!monoShownSessionPane && monoShownSessionFocused;
-  const monoShownSessionView = monoShownSessionPane
+  const assistantShownSessionActive =
+    !!assistantShownSessionPane && assistantShownSessionFocused;
+  const assistantShownSessionView = assistantShownSessionPane
     ? {
-        sessionId: monoShownSessionPane.id,
+        sessionId: assistantShownSessionPane.id,
         title: sessionDisplayTitle(
-          monoShownSessionPane.title,
-          monoShownSessionPane.harness,
+          assistantShownSessionPane.title,
+          assistantShownSessionPane.harness,
         ),
         pane: (
           <SessionPane
             {...sessionPaneProps}
-            session={monoShownSessionPane}
-            // The Mono view covers the workspace, so a review opens
+            session={assistantShownSessionPane}
+            // The Assistant view covers the workspace, so a review opens
             // beside the chat rather than in a hidden tab.
-            onOpenDiff={onOpenMonoDiff}
-            // The Mono runs this session; handing it off or asking for a
+            onOpenDiff={onOpenAssistantDiff}
+            // The Assistant runs this session; handing it off or asking for a
             // second opinion belongs in its own tab.
             onSecondOpinion={undefined}
             onHandoff={undefined}
-            visible={monoCovers}
-            focused={monoShownSessionActive && !projectTerminalFocused}
+            visible={assistantCovers}
+            focused={assistantShownSessionActive && !projectTerminalFocused}
             inSplit={false}
             addToChatTarget={false}
             composerFocused={
-              monoShownSessionActive &&
+              assistantShownSessionActive &&
               composerFocused &&
               !projectTerminalFocused
             }
@@ -12673,130 +12673,130 @@ function Workspace({
         ),
       }
     : undefined;
-  const monoOverviewPanel =
-    monoViewMono && monoViewSession ? (
-      <MonoOverview
-        key={monoViewMono.id}
-        open={monoOverviewOpen}
-        monoId={monoViewMono.id}
-        cwd={monoViewSession.cwd}
-        agent={monoLook(monoViewMono)}
-        state={monoState(monoViewSession)}
-        launches={monoLaunches}
+  const assistantOverviewPanel =
+    assistantViewAssistant && assistantViewSession ? (
+      <AssistantOverview
+        key={assistantViewAssistant.id}
+        open={assistantOverviewOpen}
+        assistantId={assistantViewAssistant.id}
+        cwd={assistantViewSession.cwd}
+        agent={assistantLook(assistantViewAssistant)}
+        state={assistantState(assistantViewSession)}
+        launches={assistantLaunches}
         sessions={sessions}
         history={history}
-        documents={monoDocuments}
-        activity={monoActivityView}
+        documents={assistantDocuments}
+        activity={assistantActivityView}
         changes={{
-          sessionId: monoViewSession.id,
-          cwd: monoViewCwd,
-          totals: monoChangeTotals,
-          request: monoChangesRequest,
-          textHarness: monoViewSession.harness,
-          projects: monoViewMono.projects,
+          sessionId: assistantViewSession.id,
+          cwd: assistantViewCwd,
+          totals: assistantChangeTotals,
+          request: assistantChangesRequest,
+          textHarness: assistantViewSession.harness,
+          projects: assistantViewAssistant.projects,
         }}
-        tab={monoOverviewTab}
-        onTabChange={setMonoOverviewTab}
+        tab={assistantOverviewTab}
+        onTabChange={setAssistantOverviewTab}
         onOpenSession={(sessionId) =>
-          showMonoLaunchedSession(monoViewSession.id, sessionId)
+          showAssistantLaunchedSession(assistantViewSession.id, sessionId)
         }
-        shownSession={monoShownSessionView}
+        shownSession={assistantShownSessionView}
         // Back lands on every session it started.
         onBackFromSession={() => {
-          setMonoShownSession(null);
-          setMonoShownSessionFocused(false);
+          setAssistantShownSession(null);
+          setAssistantShownSessionFocused(false);
         }}
-        onOpenSessionInWorkspace={onOpenMonoLaunchedSession}
+        onOpenSessionInWorkspace={onOpenAssistantLaunchedSession}
         onOpenDocument={(id) => {
-          setMonoShownSession(null);
-          setMonoOverviewDocument(id);
+          setAssistantShownSession(null);
+          setAssistantOverviewDocument(id);
         }}
-        shownDocumentId={monoOverviewDocument ?? undefined}
-        onBackFromDocument={() => setMonoOverviewDocument(null)}
+        shownDocumentId={assistantOverviewDocument ?? undefined}
+        onBackFromDocument={() => setAssistantOverviewDocument(null)}
         onOpenFile={onOpenFile}
-        onClose={() => setMonoOverviewOpen(false)}
-        windowControls={monoCovers && !IS_MAC ? <WindowControls /> : undefined}
+        onClose={() => setAssistantOverviewOpen(false)}
+        windowControls={assistantCovers && !IS_MAC ? <WindowControls /> : undefined}
       />
     ) : null;
-  const monoSettingsDialog =
-    monoCovers &&
-    monoViewMono &&
-    monoViewSession &&
-    monoSettingsFor === monoViewMono.id ? (
-      <MonoSettingsDialog
-        key={monoViewMono.id}
-        monoId={monoViewMono.id}
-        agent={monoLook(monoViewMono)}
-        status={monoState(monoViewSession).status}
-        cwd={monoViewSession.cwd}
-        harness={monoViewSession.harness}
-        model={monoViewSession.model}
-        modelSettings={monoViewSession.modelSettings}
-        runtimeMode={monoViewSession.runtimeMode}
-        busy={!!monoViewSession.busy}
+  const assistantSettingsDialog =
+    assistantCovers &&
+    assistantViewAssistant &&
+    assistantViewSession &&
+    assistantSettingsFor === assistantViewAssistant.id ? (
+      <AssistantSettingsDialog
+        key={assistantViewAssistant.id}
+        assistantId={assistantViewAssistant.id}
+        agent={assistantLook(assistantViewAssistant)}
+        status={assistantState(assistantViewSession).status}
+        cwd={assistantViewSession.cwd}
+        harness={assistantViewSession.harness}
+        model={assistantViewSession.model}
+        modelSettings={assistantViewSession.modelSettings}
+        runtimeMode={assistantViewSession.runtimeMode}
+        busy={!!assistantViewSession.busy}
         onModelChange={(harness, model) =>
-          onModelChange(monoViewSession.id, harness, model)
+          onModelChange(assistantViewSession.id, harness, model)
         }
         onModelSettingsChange={(settings) =>
-          onModelSettingsChange(monoViewSession.id, settings)
+          onModelSettingsChange(assistantViewSession.id, settings)
         }
         onRuntimeModeChange={(mode) =>
-          onRuntimeModeChange(monoViewSession.id, mode)
+          onRuntimeModeChange(assistantViewSession.id, mode)
         }
-        onReset={() => onResetMono(monoViewSession.id)}
-        onClose={() => setMonoSettingsFor(null)}
+        onReset={() => onResetAssistant(assistantViewSession.id)}
+        onClose={() => setAssistantSettingsFor(null)}
       />
     ) : null;
-  const monoRailState = useMemo(() => {
-    const states = new Map<string, MonoState>();
+  const assistantRailState = useMemo(() => {
+    const states = new Map<string, AssistantState>();
     const unseen = new Map<string, number>();
-    for (const mono of listMonos()) {
-      const session = mono.sessionId
-        ? sessions.find((entry) => entry.id === mono.sessionId)
+    for (const assistant of listAssistants()) {
+      const session = assistant.sessionId
+        ? sessions.find((entry) => entry.id === assistant.sessionId)
         : undefined;
-      if (session) states.set(mono.id, monoState(session));
-      const count = mono.sessionId
-        ? monoReplies.counts.get(mono.sessionId)
+      if (session) states.set(assistant.id, assistantState(session));
+      const count = assistant.sessionId
+        ? assistantReplies.counts.get(assistant.sessionId)
         : undefined;
-      if (count) unseen.set(mono.id, count);
+      if (count) unseen.set(assistant.id, count);
     }
     return { states, unseen };
     // The roster is read through its snapshot.
-  }, [monosSnap, sessions, monoReplies.counts]);
-  const monoRail = useStableValue(monoRailState);
+  }, [assistantsSnap, sessions, assistantReplies.counts]);
+  const assistantRail = useStableValue(assistantRailState);
   const busyProjectPaths = useStableValue(
     promptableSessions.flatMap((session) =>
       session.busy && session.cwd ? [session.cwd] : [],
     ),
   );
-  const onOpenRailMono = useCallback(
-    (monoId: string) => void onOpenMono(monoId),
-    [onOpenMono],
+  const onOpenRailAssistant = useCallback(
+    (assistantId: string) => void onOpenAssistant(assistantId),
+    [onOpenAssistant],
   );
-  const onDeleteRailMono = useCallback(
-    (monoId: string) => void onDeleteMono(monoId),
-    [onDeleteMono],
+  const onDeleteRailAssistant = useCallback(
+    (assistantId: string) => void onDeleteAssistant(assistantId),
+    [onDeleteAssistant],
   );
   // The memoized sidebar only skips a streamed batch if this keeps identity.
-  const sidebarMonos = useMemo(
+  const sidebarAssistants = useMemo(
     () =>
-      monosEnabled
+      assistantsEnabled
         ? {
-            activeId: monoViewMono?.id,
-            states: monoRail.states,
-            unseenCounts: monoRail.unseen,
-            onOpen: onOpenRailMono,
-            onCreate: onCreateMono,
-            onDelete: onDeleteRailMono,
+            activeId: assistantViewAssistant?.id,
+            states: assistantRail.states,
+            unseenCounts: assistantRail.unseen,
+            onOpen: onOpenRailAssistant,
+            onCreate: onCreateAssistant,
+            onDelete: onDeleteRailAssistant,
           }
         : undefined,
     [
-      monosEnabled,
-      monoViewMono?.id,
-      monoRail,
-      onOpenRailMono,
-      onCreateMono,
-      onDeleteRailMono,
+      assistantsEnabled,
+      assistantViewAssistant?.id,
+      assistantRail,
+      onOpenRailAssistant,
+      onCreateAssistant,
+      onDeleteRailAssistant,
     ],
   );
   const onDismissUpdate = useCallback(() => setUpdateNotice(null), []);
@@ -12811,34 +12811,34 @@ function Workspace({
   const compactRailActive = compactProjectRail && !projectRailOpen;
   const compactTitleNavigation =
     IS_MAC && compactRailActive && !chromeSurfaceOpen;
-  const compactTitleBar = compactTitleNavigation && !monoCovers;
+  const compactTitleBar = compactTitleNavigation && !assistantCovers;
   const workspaceTitleBar = (
     <TitleBar
-      // A Mono in full view stands apart from the project's tabs.
-      tabs={monoCovers ? NO_TITLE_TABS : titleTabs}
-      mono={
-        monoCovers && monoViewMono && monoViewSession
-          ? { look: monoLook(monoViewMono), state: monoState(monoViewSession) }
+      // An Assistant in full view stands apart from the project's tabs.
+      tabs={assistantCovers ? NO_TITLE_TABS : titleTabs}
+      assistant={
+        assistantCovers && assistantViewAssistant && assistantViewSession
+          ? { look: assistantLook(assistantViewAssistant), state: assistantState(assistantViewSession) }
           : undefined
       }
-      onToggleMonoOverview={
-        monoCovers
-          ? () => setMonoOverviewOpen(!monoOverviewOpen)
+      onToggleAssistantOverview={
+        assistantCovers
+          ? () => setAssistantOverviewOpen(!assistantOverviewOpen)
           : undefined
       }
-      monoOverviewOpen={monoOverviewOpen}
-      onOpenMonoSettings={
-        monoCovers && monoViewMono
-          ? () => setMonoSettingsFor(monoViewMono.id)
+      assistantOverviewOpen={assistantOverviewOpen}
+      onOpenAssistantSettings={
+        assistantCovers && assistantViewAssistant
+          ? () => setAssistantSettingsFor(assistantViewAssistant.id)
           : undefined
       }
-      hideWindowControls={monoCovers && monoOverviewOpen && !!monoOverviewPanel}
-      activeId={monoViewSession ? "" : activeTabId}
+      hideWindowControls={assistantCovers && assistantOverviewOpen && !!assistantOverviewPanel}
+      activeId={assistantViewSession ? "" : activeTabId}
       cwd={sidebarCwd}
       projectRailOpen={projectRailOpen}
       sessionSidebarOpen={sessionSidebarOpen}
       compactRail={compactTitleNavigation}
-      canGoBack={!!monoViewId || tabVisitNav.canBack}
+      canGoBack={!!assistantViewId || tabVisitNav.canBack}
       canGoForward={tabVisitNav.canForward}
       onGoBack={onRailBack}
       onGoForward={onRailForward}
@@ -12923,7 +12923,7 @@ function Workspace({
               onFileMoved={onFileMoved}
               onFileDeleted={onFileDeleted}
               canGoBack={
-                !!monoViewId ||
+                !!assistantViewId ||
                 tabVisitNav.canBack ||
                 searchViewOpen ||
                 settingsOpen ||
@@ -12954,8 +12954,8 @@ function Workspace({
               onSelectProject={onSelectProject}
               onOpenProject={pickProject}
               onRemoveProject={onRemoveProject}
-              monos={sidebarMonos}
-              monoViewActive={monoCovers}
+              assistants={sidebarAssistants}
+              assistantViewActive={assistantCovers}
               onNew={onNew}
               openSessions={openProjectSessions}
               onNewTerminal={onNewTerminal}
@@ -13060,7 +13060,7 @@ function Workspace({
                         {projectTerminals.map((dock) => {
                           const show =
                             dock.open &&
-                            !monoCovers &&
+                            !assistantCovers &&
                             sameProjectPath(dock.projectPath, projectCwd);
                           return (
                             <div
@@ -13102,10 +13102,10 @@ function Workspace({
                               <div
                                 key={tab.id}
                                 aria-hidden={
-                                  tab.id !== activeTabId || monoCovers
+                                  tab.id !== activeTabId || assistantCovers
                                 }
                                 className={
-                                  tab.id === activeTabId && !monoCovers
+                                  tab.id === activeTabId && !assistantCovers
                                     ? "absolute inset-0 flex h-full min-h-0 flex-col"
                                     : "hidden"
                                 }
@@ -13116,7 +13116,7 @@ function Workspace({
                                     visible={
                                       tab.id === activeTabId &&
                                       !inboxViewOpen &&
-                                      !monoCovers
+                                      !assistantCovers
                                     }
                                     layout={tab.layout}
                                     sessions={sessions}
@@ -13128,7 +13128,7 @@ function Workspace({
                                     fileErrorCounts={fileErrorCounts}
                                     focusedId={
                                       tab.id === activeTabId &&
-                                      !monoViewId &&
+                                      !assistantViewId &&
                                       !inboxViewOpen &&
                                       !tab.diffFocused &&
                                       !projectTerminalFocused
@@ -13143,7 +13143,7 @@ function Workspace({
                                     composerFocused={
                                       composerFocused &&
                                       !projectTerminalFocused &&
-                                      !monoViewId
+                                      !assistantViewId
                                     }
                                     composerFocusToken={composerFocusToken}
                                     onSelectFile={onSelectFileSurface}
@@ -13169,13 +13169,13 @@ function Workspace({
                               </div>
                             ))}
                             {sessions
-                              .filter((session) => isMonoSession(session.id))
+                              .filter((session) => isAssistantSession(session.id))
                               .map((session) => {
-                                const visible = monoViewId === session.id;
+                                const visible = assistantViewId === session.id;
                                 return (
                                   <div
                                     key={session.id}
-                                    data-mono-view={session.id}
+                                    data-assistant-view={session.id}
                                     aria-hidden={!visible}
                                     inert={!visible || undefined}
                                     className={
@@ -13191,7 +13191,7 @@ function Workspace({
                                       focused={
                                         visible &&
                                         !projectTerminalFocused &&
-                                        !monoShownSessionActive
+                                        !assistantShownSessionActive
                                       }
                                       inSplit={false}
                                       addToChatTarget={visible}
@@ -13199,23 +13199,23 @@ function Workspace({
                                         visible &&
                                         composerFocused &&
                                         !projectTerminalFocused &&
-                                        !monoShownSessionActive
+                                        !assistantShownSessionActive
                                       }
                                       composerFocusToken={composerFocusToken}
-                                      onShowMonoActivity={onShowMonoActivity}
-                                      onOpenArtifact={onOpenMonoArtifact}
-                                      onOpenDiff={onOpenMonoDiff}
-                                      onCommitChanges={onCommitMonoChanges}
-                                      monoActivityTurnId={
-                                        monoActivityShownTurnId
+                                      onShowAssistantActivity={onShowAssistantActivity}
+                                      onOpenArtifact={onOpenAssistantArtifact}
+                                      onOpenDiff={onOpenAssistantDiff}
+                                      onCommitChanges={onCommitAssistantChanges}
+                                      assistantActivityTurnId={
+                                        assistantActivityShownTurnId
                                       }
-                                      onOpenMonoSession={onOpenMonoSession}
-                                      monoLaunchedSessions={
+                                      onOpenAssistantSession={onOpenAssistantSession}
+                                      assistantLaunchedSessions={
                                         visible
-                                          ? monoLaunchedSessions
+                                          ? assistantLaunchedSessions
                                           : undefined
                                       }
-                                      openMonoSessionId={shownMonoSessionId}
+                                      openAssistantSessionId={shownAssistantSessionId}
                                     />
                                   </div>
                                 );
@@ -13241,7 +13241,7 @@ function Workspace({
                             !inboxViewOpen &&
                             !notesViewOpen &&
                             !automationsViewOpen &&
-                            !monoViewId &&
+                            !assistantViewId &&
                             activeLinkedWorkItemPanel?.sessionId ===
                               panel.sessionId
                           }
@@ -13252,8 +13252,8 @@ function Workspace({
                       ))}
                     </main>
                   </div>
-                  {monoCovers ? monoOverviewPanel : null}
-                  {monoSettingsDialog}
+                  {assistantCovers ? assistantOverviewPanel : null}
+                  {assistantSettingsDialog}
                 </div>
               </div>
               {searchViewOpen ? (
@@ -13377,7 +13377,7 @@ function Workspace({
               notesViewOpen ||
               automationsViewOpen ||
               settingsOpen ||
-              monoCovers ? null : (
+              assistantCovers ? null : (
                 <UsageFooter
                   providers={usageProviders}
                   session={usageSession}
@@ -13386,27 +13386,27 @@ function Workspace({
                   onManageAccounts={() =>
                     openSettings("providers", "provider-accounts")
                   }
-                  // A Mono in full view has no terminal of its own.
-                  terminals={monoCovers ? undefined : runningTerminals}
-                  terminalOpen={!monoCovers && runningTerminalOpen}
+                  // An Assistant in full view has no terminal of its own.
+                  terminals={assistantCovers ? undefined : runningTerminals}
+                  terminalOpen={!assistantCovers && runningTerminalOpen}
                   onToggleTerminal={onToggleRunningTerminal}
                   onNewTerminal={
-                    !monoCovers && isLocalProject(projectCwd)
+                    !assistantCovers && isLocalProject(projectCwd)
                       ? onNewTerminal
                       : undefined
                   }
                   onToggleProjectTerminal={
-                    !monoCovers && isLocalProject(projectCwd)
+                    !assistantCovers && isLocalProject(projectCwd)
                       ? onToggleProjectTerminal
                       : undefined
                   }
                   projectTerminalActive={
-                    !monoCovers &&
+                    !assistantCovers &&
                     !!currentProjectDock &&
                     currentProjectDock.pane.files.length > 0
                   }
                   projectTerminalOpen={
-                    !monoCovers && !!currentProjectDock?.open
+                    !assistantCovers && !!currentProjectDock?.open
                   }
                 />
               )}

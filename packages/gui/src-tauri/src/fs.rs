@@ -954,7 +954,7 @@ pub enum GitHubStarStatus {
     Unavailable,
 }
 
-const MONOCODE_STAR_ENDPOINT: &str = "/user/starred/hardbeat920/monocode";
+const SUPERCODE_STAR_ENDPOINT: &str = "/user/starred/superaligned-to/supercode";
 
 /// Whether the GitHub CLI is installed and has an active authenticated account.
 #[tauri::command]
@@ -991,18 +991,18 @@ fn git_github_status_for() -> GitHubStatus {
     }
 }
 
-/// Whether the active GitHub CLI account has starred the MonoCode repository.
+/// Whether the active GitHub CLI account has starred the Supercode repository.
 #[tauri::command]
-pub async fn github_monocode_star_status() -> Result<GitHubStarStatus, String> {
-    tauri::async_runtime::spawn_blocking(github_monocode_star_status_for)
+pub async fn github_supercode_star_status() -> Result<GitHubStarStatus, String> {
+    tauri::async_runtime::spawn_blocking(github_supercode_star_status_for)
         .await
         .map_err(|error| error.to_string())
 }
 
-fn github_monocode_star_status_for() -> GitHubStarStatus {
+fn github_supercode_star_status_for() -> GitHubStarStatus {
     let result = gh_run(
         Path::new("."),
-        &["api", "--silent", MONOCODE_STAR_ENDPOINT],
+        &["api", "--silent", SUPERCODE_STAR_ENDPOINT],
         true,
     );
     github_star_status_from_result(result)
@@ -1016,13 +1016,19 @@ fn github_star_status_from_result(result: Result<String, String>) -> GitHubStarS
     }
 }
 
-/// Star the MonoCode repository for the active GitHub CLI account.
+/// Star the Supercode repository for the active GitHub CLI account.
 #[tauri::command]
-pub async fn github_star_monocode() -> Result<(), String> {
+pub async fn github_star_supercode() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
         gh_run(
             Path::new("."),
-            &["api", "--silent", "--method", "PUT", MONOCODE_STAR_ENDPOINT],
+            &[
+                "api",
+                "--silent",
+                "--method",
+                "PUT",
+                SUPERCODE_STAR_ENDPOINT,
+            ],
             true,
         )
         .map(|_| ())
@@ -2494,7 +2500,8 @@ impl Drop for GitSelectionIndex {
 
 fn git_selected_context_for(root: &Path, paths: &[String]) -> Result<GitStagedContext, String> {
     let paths = git_selected_paths(root, paths)?;
-    let index_dir = std::env::temp_dir().join(format!("monocode-git-selection-{}", Uuid::new_v4()));
+    let index_dir =
+        std::env::temp_dir().join(format!("supercode-git-selection-{}", Uuid::new_v4()));
     let directory = std::fs::DirBuilder::new();
     #[cfg(unix)]
     let directory = {
@@ -2567,7 +2574,7 @@ fn with_signing_hint(error: String) -> String {
         return error;
     }
     format!(
-        "{error}\n\nGit couldn't sign this commit. MonoCode runs git without a terminal, \
+        "{error}\n\nGit couldn't sign this commit. Supercode runs git without a terminal, \
          so your signer needs a GUI passphrase prompt (e.g. pinentry-mac) or an unlocked agent."
     )
 }
@@ -3102,7 +3109,7 @@ fn with_temp_markdown(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("monocode-comment-{stamp}.md"));
+    let path = std::env::temp_dir().join(format!("supercode-comment-{stamp}.md"));
     std::fs::write(&path, body).map_err(|error| error.to_string())?;
     let path_str = path.to_string_lossy().into_owned();
     let result = run(&path_str);
@@ -4034,7 +4041,7 @@ fn git_pr_create_for(root: &Path, input: &GitPrCreateInput) -> Result<String, St
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let body_path = std::env::temp_dir().join(format!("monocode-pr-{stamp}.md"));
+    let body_path = std::env::temp_dir().join(format!("supercode-pr-{stamp}.md"));
     std::fs::write(&body_path, input.body.trim()).map_err(|e| e.to_string())?;
     let result = gh_checked(
         root,
@@ -5411,7 +5418,7 @@ fn write_attachment_sync(name: &str, data: &str) -> Result<String, String> {
             MAX_ATTACHMENT_EMBED_BYTES / 1024 / 1024
         ));
     }
-    let dir = std::env::temp_dir().join("monocode-attachments");
+    let dir = std::env::temp_dir().join("supercode-attachments");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -5628,7 +5635,7 @@ fn write_text_file_sync(path: &str, content: &str) -> Result<(), String> {
     let mut temporary = None;
     for attempt in 0..100 {
         let candidate = parent.join(format!(
-            ".{name}.monocode-{}-{stamp}-{attempt}.tmp",
+            ".{name}.supercode-{}-{stamp}-{attempt}.tmp",
             std::process::id()
         ));
         match std::fs::OpenOptions::new()
@@ -5758,7 +5765,7 @@ fn rename_path_sync(path: &str, name: &str) -> Result<String, String> {
             .unwrap_or_default()
             .as_nanos();
         let tmp = parent.join(format!(
-            ".{}.monocode-rename-{stamp}",
+            ".{}.supercode-rename-{stamp}",
             file_label(&from, "tmp")
         ));
         std::fs::rename(&from, &tmp).map_err(|e| e.to_string())?;
@@ -6137,8 +6144,8 @@ mod tests {
     #[test]
     fn project_location_follows_a_sibling_rename() {
         let parent = tmp("project-location-rename");
-        let original = parent.0.join("monocode");
-        let renamed = parent.0.join("monocode-personal");
+        let original = parent.0.join("supercode");
+        let renamed = parent.0.join("supercode-personal");
         std::fs::create_dir(&original).unwrap();
 
         let first = resolve_project_location_sync(&path_to_js(&original), None)
@@ -6173,7 +6180,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir =
-            std::env::temp_dir().join(format!("monocode-editor-{}-{stamp}", std::process::id()));
+            std::env::temp_dir().join(format!("supercode-editor-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("example.rs");
         std::fs::write(&path, "fn old() {}\n").unwrap();
@@ -6243,7 +6250,7 @@ mod tests {
                 .as_nanos();
             let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "monocode-{label}-{}-{stamp}-{seq}",
+                "supercode-{label}-{}-{stamp}-{seq}",
                 std::process::id()
             ));
             match std::fs::create_dir(&dir) {
@@ -6624,8 +6631,8 @@ mod tests {
                 return false;
             }
         }
-        git(dir, &["config", "user.name", "MonoCode"])
-            && git(dir, &["config", "user.email", "monocode@test"])
+        git(dir, &["config", "user.name", "Supercode"])
+            && git(dir, &["config", "user.email", "supercode@test"])
             && git(dir, &["config", "commit.gpgsign", "false"])
             && git(dir, &["config", "core.autocrlf", "false"])
     }
@@ -6663,18 +6670,18 @@ mod tests {
         Command::new("git")
             .args([
                 "-c",
-                "user.name=MonoCode",
+                "user.name=Supercode",
                 "-c",
-                "user.email=monocode@test",
+                "user.email=supercode@test",
                 "-c",
                 "commit.gpgsign=false",
             ])
             .args(args)
             .current_dir(dir)
-            .env("GIT_AUTHOR_NAME", "MonoCode")
-            .env("GIT_AUTHOR_EMAIL", "monocode@test")
-            .env("GIT_COMMITTER_NAME", "MonoCode")
-            .env("GIT_COMMITTER_EMAIL", "monocode@test")
+            .env("GIT_AUTHOR_NAME", "Supercode")
+            .env("GIT_AUTHOR_EMAIL", "supercode@test")
+            .env("GIT_COMMITTER_NAME", "Supercode")
+            .env("GIT_COMMITTER_EMAIL", "supercode@test")
             .status()
             .map(|status| status.success())
             .unwrap_or(false)
@@ -7849,8 +7856,8 @@ mod tests {
                 .status()
                 .map(|status| !status.success())
                 .unwrap_or(true)
-            || !git(&b.0, &["config", "user.name", "MonoCode"])
-            || !git(&b.0, &["config", "user.email", "monocode@test"])
+            || !git(&b.0, &["config", "user.name", "Supercode"])
+            || !git(&b.0, &["config", "user.email", "supercode@test"])
             || !git(&b.0, &["config", "commit.gpgsign", "false"])
             || !git(&b.0, &["config", "core.autocrlf", "false"])
             || !git(&b.0, &["checkout", "--", "."])
@@ -7896,35 +7903,35 @@ mod tests {
     #[test]
     fn pr_head_filter_qualifies_branch_with_repo_owner() {
         assert_eq!(
-            github_pr_head_filter("hardbeat920/monocode", "main").as_deref(),
-            Some("hardbeat920:main")
+            github_pr_head_filter("superaligned-to/supercode", "main").as_deref(),
+            Some("superaligned-to:main")
         );
     }
 
     #[test]
     fn parse_github_repositories_includes_a_forks_parent() {
         let json = r#"{
-            "nameWithOwner": "EricRasputin/monocode-eric",
+            "nameWithOwner": "EricRasputin/supercode-eric",
             "parent": {
-                "name": "monocode",
-                "owner": { "login": "hardbeat920" }
+                "name": "supercode",
+                "owner": { "login": "superaligned-to" }
             }
         }"#;
         assert_eq!(
             parse_github_repositories(json).unwrap(),
-            vec!["EricRasputin/monocode-eric", "hardbeat920/monocode"]
+            vec!["EricRasputin/supercode-eric", "superaligned-to/supercode"]
         );
     }
 
     #[test]
     fn parse_github_repositories_keeps_a_normal_repo_single() {
         let json = r#"{
-            "nameWithOwner": "hardbeat920/monocode",
+            "nameWithOwner": "superaligned-to/supercode",
             "parent": null
         }"#;
         assert_eq!(
             parse_github_repositories(json).unwrap(),
-            vec!["hardbeat920/monocode"]
+            vec!["superaligned-to/supercode"]
         );
     }
 
@@ -8065,10 +8072,10 @@ mod tests {
     #[test]
     fn split_github_repo_reads_owner_and_name() {
         assert_eq!(
-            split_github_repo(" hardbeat920/monocode ").unwrap(),
-            ("hardbeat920".into(), "monocode".into())
+            split_github_repo(" superaligned-to/supercode ").unwrap(),
+            ("superaligned-to".into(), "supercode".into())
         );
-        assert!(split_github_repo("monocode").is_err());
+        assert!(split_github_repo("supercode").is_err());
         assert!(split_github_repo("acme/web extra").is_err());
     }
 
@@ -8867,7 +8874,7 @@ mod tests {
         for args in [
             ["config", "commit.gpgsign", "true"],
             ["config", "gpg.format", "openpgp"],
-            ["config", "gpg.program", "/nonexistent/monocode-gpg"],
+            ["config", "gpg.program", "/nonexistent/supercode-gpg"],
         ] {
             assert!(git(&dir.0, &args));
         }

@@ -28,12 +28,12 @@ function edit(id: string, path = "src/App.tsx", status = "in_progress"): Block {
 }
 
 describe("liveAgentsFromSessions", () => {
-  it("excludes Mono activity while keeping regular working and finished sessions", () => {
+  it("excludes Assistant activity while keeping regular working and finished sessions", () => {
     const working = chat("/repo", { id: "working", busy: true });
     const done = chat("/repo", { id: "done" });
-    const monoWorking = chat("~", { id: "mono-working", busy: true });
-    const monoWaiting = chat("~", {
-      id: "mono-waiting",
+    const assistantWorking = chat("~", { id: "assistant-working", busy: true });
+    const assistantWaiting = chat("~", {
+      id: "assistant-waiting",
       blocks: [{
         id: "approval",
         role: "approval",
@@ -41,11 +41,11 @@ describe("liveAgentsFromSessions", () => {
         approval: { requestId: 1 },
       }],
     });
-    const monoDone = chat("~", { id: "mono-done" });
+    const assistantDone = chat("~", { id: "assistant-done" });
     const agents = liveAgentsFromSessions(
-      [monoWaiting, monoWorking, monoDone, done, working],
-      new Set([monoDone.id, done.id]),
-      new Set([monoWorking.id, monoWaiting.id, monoDone.id]),
+      [assistantWaiting, assistantWorking, assistantDone, done, working],
+      new Set([assistantDone.id, done.id]),
+      new Set([assistantWorking.id, assistantWaiting.id, assistantDone.id]),
     );
     expect(agents.map((agent) => agent.id)).toEqual([working.id, done.id]);
     expect(agents[1].done).toBe(true);

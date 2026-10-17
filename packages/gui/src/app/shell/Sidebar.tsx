@@ -179,23 +179,23 @@ import { SidebarUpdateFooter } from "./SidebarUpdate";
 import { SourceControl } from "../../features/source-control/ui/SourceControl";
 import { GithubStarPrompt } from "./GithubStarPrompt";
 import {
-  isMonoSession,
-  listMonos,
-  MONO_STATUS_LABEL,
-  monoLook,
-  monosSnapshot,
-  subscribeMonos,
-  type MonoStatus,
-} from "../../features/monos/model/mono";
-import { MonoRailMascot } from "../../features/monos/ui/MonoRailMascot";
-import { useRailMonosPinned } from "../../features/settings/model/displayPrefs";
-import type { PickerMonos } from "../../features/projects/ui/SearchableProjectPicker";
-import { isHabitRun } from "../../features/monos/model/monoHabits";
+  isAssistantSession,
+  listAssistants,
+  ASSISTANT_STATUS_LABEL,
+  assistantLook,
+  assistantsSnapshot,
+  subscribeAssistants,
+  type AssistantStatus,
+} from "../../features/assistants/model/assistant";
+import { AssistantRailMascot } from "../../features/assistants/ui/AssistantRailMascot";
+import { useRailAssistantsPinned } from "../../features/settings/model/displayPrefs";
+import type { PickerAssistants } from "../../features/projects/ui/SearchableProjectPicker";
+import { isHabitRun } from "../../features/assistants/model/assistantHabits";
 import {
   unreadBadge,
   unreadLabel,
-  type MonoRailProps,
-} from "./MonoRailSection";
+  type AssistantRailProps,
+} from "./AssistantRailSection";
 import {
   refreshRemoteProjectSessions,
   remoteRequest,
@@ -349,10 +349,10 @@ type Props = {
   updateNotice?: InstalledUpdate | null;
   onOpenWhatsNew?: (version: string) => void;
   onDismissUpdate?: () => void;
-  /** The Monos on the rail; absent while Monos are off. */
-  monos?: MonoRailProps;
-  /** A Mono fills the main area, which has no project sidebar. */
-  monoViewActive?: boolean;
+  /** The Assistants on the rail; absent while Assistants are off. */
+  assistants?: AssistantRailProps;
+  /** An Assistant fills the main area, which has no project sidebar. */
+  assistantViewActive?: boolean;
 };
 
 function SidebarComponent({
@@ -444,8 +444,8 @@ function SidebarComponent({
   updateNotice = null,
   onOpenWhatsNew,
   onDismissUpdate,
-  monos,
-  monoViewActive = false,
+  assistants,
+  assistantViewActive = false,
 }: Props) {
   const remoteProject = isRemoteProjectPath(cwd);
   const tab: SidebarTabId = requestedTab;
@@ -693,14 +693,14 @@ function SidebarComponent({
     : pending && sessions.length === 0;
   const worktreeFocus = useWorktreeFocus(cwd);
   const focusedWorktree = remoteProject ? undefined : worktreeFocus;
-  useSyncExternalStore(subscribeMonos, monosSnapshot);
+  useSyncExternalStore(subscribeAssistants, assistantsSnapshot);
   const listedSessions = mergeFolderSessionSummaries(
     projectSessions,
     remoteProject ? [] : openSessions,
     sessionFolders,
   ).filter(
     (session) =>
-      !isMonoSession(session.id) &&
+      !isAssistantSession(session.id) &&
       !session.sidebarHidden &&
       !("ephemeral" in session && session.ephemeral) &&
       !isHabitRun(session.id) &&
@@ -839,13 +839,13 @@ function SidebarComponent({
     notesActive ||
     automationsActive ||
     settingsOpen;
-  // A remembered Mono sits underneath these views; select it only while visible.
-  const railMonos = monos
-    ? { ...monos, activeId: otherViewActive ? undefined : monos.activeId }
+  // A remembered Assistant sits underneath these views; select it only while visible.
+  const railAssistants = assistants
+    ? { ...assistants, activeId: otherViewActive ? undefined : assistants.activeId }
     : undefined;
   // A blank session has no project to browse, so the shell stands alone until
   // one is picked — whether or not the rail is open.
-  const sidebarAvailable = !otherViewActive && !monoViewActive && inProject;
+  const sidebarAvailable = !otherViewActive && !assistantViewActive && inProject;
   const sidebarVisible = open && sidebarAvailable;
   // With the sidebar collapsed beside the compact rail, its tab shortcuts
   // open the sidebar temporarily until the user clicks away.
@@ -1213,8 +1213,8 @@ function SidebarComponent({
               },
               {
                 kind: "item" as const,
-                id: "copy-monocode-session-id",
-                label: "MonoCode session ID",
+                id: "copy-supercode-session-id",
+                label: "Supercode session ID",
               },
             ],
           },
@@ -1359,7 +1359,7 @@ function SidebarComponent({
       setRenamingSessionId(sessionId);
       return;
     }
-    if (id === "copy-harness-session-id" || id === "copy-monocode-session-id") {
+    if (id === "copy-harness-session-id" || id === "copy-supercode-session-id") {
       const value =
         id === "copy-harness-session-id" ? providerSessionId : sessionId;
       if (value) {
@@ -2333,8 +2333,8 @@ function SidebarComponent({
           onTogglePanel={onToggleProjectRail}
           onLeaveActive={onGoBack}
           titleBarAbove={titleBarAbove}
-          monos={railMonos}
-          monoViewActive={monoViewActive}
+          assistants={railAssistants}
+          assistantViewActive={assistantViewActive}
         />
       ) : null}
       {railMounted.current && onSelectProject && onOpenProject ? (
@@ -2373,7 +2373,7 @@ function SidebarComponent({
           updateNotice={updateNotice}
           onOpenWhatsNew={onOpenWhatsNew}
           onDismissUpdate={onDismissUpdate}
-          monos={railMonos}
+          assistants={railAssistants}
         />
       ) : null}
       {sidebarVisible ? sidebarContent : null}
@@ -2579,8 +2579,8 @@ function CompactProjectRail({
   onTogglePanel,
   onLeaveActive,
   titleBarAbove,
-  monos,
-  monoViewActive = false,
+  assistants,
+  assistantViewActive = false,
 }: {
   cwd: string;
   recents: RecentProject[];
@@ -2612,32 +2612,32 @@ function CompactProjectRail({
   onTogglePanel?: () => void;
   onLeaveActive?: () => void;
   titleBarAbove: boolean;
-  /** Monos have no row here, so the project button lists them too. */
-  monos?: MonoRailProps;
-  /** A Mono fills the main area: no workspace tab is the current one. */
-  monoViewActive?: boolean;
+  /** Assistants have no row here, so the project button lists them too. */
+  assistants?: AssistantRailProps;
+  /** An Assistant fills the main area: no workspace tab is the current one. */
+  assistantViewActive?: boolean;
 }) {
-  const monosSnap = useSyncExternalStore(subscribeMonos, monosSnapshot);
-  const monosPinned = useRailMonosPinned();
-  const monoItems = useMemo(() => {
-    if (!monos) return [];
-    return listMonos().map((mono) => ({
-      id: mono.id,
-      ...monoLook(mono),
-      status: monos.states.get(mono.id)?.status ?? "idle",
+  const assistantsSnap = useSyncExternalStore(subscribeAssistants, assistantsSnapshot);
+  const assistantsPinned = useRailAssistantsPinned();
+  const assistantItems = useMemo(() => {
+    if (!assistants) return [];
+    return listAssistants().map((assistant) => ({
+      id: assistant.id,
+      ...assistantLook(assistant),
+      status: assistants.states.get(assistant.id)?.status ?? "idle",
     }));
     // The roster is read through its snapshot.
-  }, [monos, monosSnap]);
-  const pickerMonos = useMemo((): PickerMonos | undefined => {
-    if (!monos) return undefined;
+  }, [assistants, assistantsSnap]);
+  const pickerAssistants = useMemo((): PickerAssistants | undefined => {
+    if (!assistants) return undefined;
     return {
-      // Pinned Monos have their own buttons; the picker keeps "New mono".
-      items: monosPinned ? [] : monoItems,
-      activeId: monos.activeId,
-      onOpen: monos.onOpen,
-      onCreate: monos.onCreate,
+      // Pinned Assistants have their own buttons; the picker keeps "New assistant".
+      items: assistantsPinned ? [] : assistantItems,
+      activeId: assistants.activeId,
+      onOpen: assistants.onOpen,
+      onCreate: assistants.onCreate,
     };
-  }, [monos, monoItems, monosPinned]);
+  }, [assistants, assistantItems, assistantsPinned]);
   const [inboxMenu, setInboxMenu] = useState<{ x: number; y: number } | null>(
     null,
   );
@@ -2649,7 +2649,7 @@ function CompactProjectRail({
     !inboxActive &&
     !notesActive &&
     !automationsActive &&
-    !monoViewActive;
+    !assistantViewActive;
   const openWorkspaceTab = (nextTab: SidebarTab) => {
     if (!workspaceActive) onLeaveActive?.();
     onTabChange(nextTab);
@@ -2686,34 +2686,34 @@ function CompactProjectRail({
           icon={PanelLeft}
           onClick={onTogglePanel}
         />
-        {monos && monosPinned && monoItems.length ? (
+        {assistants && assistantsPinned && assistantItems.length ? (
           <>
             <div
               role="group"
-              aria-label="Monos"
-              data-compact-rail-monos
+              aria-label="Assistants"
+              data-compact-rail-assistants
               className="flex flex-col items-center gap-1.5"
             >
-              {monoItems.map((mono) => (
-                <CompactRailMono
-                  key={mono.id}
-                  name={mono.name}
-                  mascot={mono.mascot}
-                  color={mono.color}
-                  status={mono.status}
-                  active={mono.id === monos.activeId}
+              {assistantItems.map((assistant) => (
+                <CompactRailAssistant
+                  key={assistant.id}
+                  name={assistant.name}
+                  mascot={assistant.mascot}
+                  color={assistant.color}
+                  status={assistant.status}
+                  active={assistant.id === assistants.activeId}
                   unseen={
-                    mono.id === monos.activeId
+                    assistant.id === assistants.activeId
                       ? 0
-                      : (monos.unseenCounts?.get(mono.id) ?? 0)
+                      : (assistants.unseenCounts?.get(assistant.id) ?? 0)
                   }
-                  onClick={() => monos.onOpen(mono.id)}
+                  onClick={() => assistants.onOpen(assistant.id)}
                 />
               ))}
             </div>
             <span
               aria-hidden
-              data-compact-rail-monos-divider
+              data-compact-rail-assistants-divider
               className="h-px w-6 shrink-0 bg-stroke"
             />
           </>
@@ -2729,7 +2729,7 @@ function CompactProjectRail({
             onOpenProject={onOpenProject}
             onRemoveProject={onRemoveProject}
             onOpenNotificationSettings={onOpenNotificationSettings}
-            monos={pickerMonos}
+            assistants={pickerAssistants}
           />
         ) : null}
         <div
@@ -2827,7 +2827,7 @@ function CompactProjectRail({
   );
 }
 
-function CompactRailMono({
+function CompactRailAssistant({
   name,
   mascot,
   color,
@@ -2839,25 +2839,25 @@ function CompactRailMono({
   name: string;
   mascot: string;
   color: string;
-  status: MonoStatus;
+  status: AssistantStatus;
   active: boolean;
   /** Replies the user has not read. */
   unseen: number;
   onClick: () => void;
 }) {
-  const label = `${name}, ${MONO_STATUS_LABEL[status]}`;
+  const label = `${name}, ${ASSISTANT_STATUS_LABEL[status]}`;
   return (
     <button
       type="button"
       data-rail-tip={name}
       data-rail-tip-detail={
         unseen
-          ? `${MONO_STATUS_LABEL[status]} · ${unreadLabel(unseen)}`
-          : MONO_STATUS_LABEL[status]
+          ? `${ASSISTANT_STATUS_LABEL[status]} · ${unreadLabel(unseen)}`
+          : ASSISTANT_STATUS_LABEL[status]
       }
       aria-label={unseen ? `${label}, ${unreadLabel(unseen)}` : label}
       aria-current={active ? "true" : undefined}
-      data-compact-rail-mono
+      data-compact-rail-assistant
       onClick={onClick}
       className={`relative grid size-8 shrink-0 place-items-center rounded-md active:scale-[0.97] ${
         active
@@ -2865,11 +2865,11 @@ function CompactRailMono({
           : "opacity-65 hover:bg-content/10 hover:opacity-100"
       }`}
     >
-      <MonoRailMascot name={mascot} color={color} status={status} />
+      <AssistantRailMascot name={mascot} color={color} status={status} />
       {unseen ? (
         <span
           aria-hidden
-          data-mono-unread={unseen}
+          data-assistant-unread={unseen}
           className="absolute -right-0.5 -top-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-background-base px-0.5 text-[9px] font-medium tabular-nums leading-none text-content/80 ring-1 ring-content/15"
         >
           {unreadBadge(unseen)}

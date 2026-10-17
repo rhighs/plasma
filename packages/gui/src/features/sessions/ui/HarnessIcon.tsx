@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import claude from "../../../assets/providers/claude.svg";
 import codex from "../../../assets/providers/codex.svg";
 import type { HarnessId } from "../model/session";
@@ -6,7 +5,7 @@ import type { HarnessId } from "../model/session";
 export const HARNESS_ICONS: Record<HarnessId, string> = {
   claude,
   codex,
-  supercode: codex,
+  supercode: "/supercode.svg",
 };
 
 /** White marks that must follow `currentColor` so they stay visible in light mode. */
@@ -15,30 +14,18 @@ export const MONOCHROME_HARNESSES = new Set<HarnessId>([]);
 /** Supercode's mark: a terminal prompt, drawn inline like the others. */
 export function SupercodeMark({ className = "size-3.5" }: { className?: string }) {
   return (
-    <MonoIcon className={className} viewBox="0 0 29 29">
-      <path d="M4 5.5 13.5 14.5 4 23.5 7.5 23.5 17 14.5 7.5 5.5Z" />
-      <path d="M15 21.5H25V24.5H15Z" />
-    </MonoIcon>
-  );
-}
-
-function MonoIcon({
-  className,
-  children,
-  viewBox = "-4 -4 37 37",
-}: {
-  className: string;
-  children: ReactNode;
-  viewBox?: string;
-}) {
-  return (
     <svg
-      viewBox={viewBox}
-      fill="currentColor"
+      viewBox="192 192 640 640"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="88"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden
       className={`block ${className}`}
     >
-      {children}
+      <path d="m300 310 224 202-224 202" />
+      <path d="M572 714h180" />
     </svg>
   );
 }

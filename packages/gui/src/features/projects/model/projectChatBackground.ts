@@ -11,10 +11,10 @@ import {
   type NewThreadBackgroundEffect,
 } from "../../settings/model/appearance";
 
-const KEY = "monocode:project-chat-backgrounds";
+const KEY = "supercode:project-chat-backgrounds";
 
 export const PROJECT_CHAT_BACKGROUND_CHANGED =
-  "monocode:project-chat-background-changed";
+  "supercode:project-chat-background-changed";
 
 export type ProjectChatBackground = {
   path: string;

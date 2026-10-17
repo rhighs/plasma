@@ -15,6 +15,7 @@ Made by Superaligned · Bun monorepo · TypeScript · macOS and Linux · `github
 
 - [Why supercode](#why-supercode)
 - [Quickstart (5 minutes)](#quickstart-5-minutes)
+- [Desktop GUI (Windows, macOS, Linux)](#desktop-gui-windows-macos-linux)
 - [How it works](#how-it-works)
 - [Concepts](#concepts)
 - [Configuration](#configuration)
@@ -157,6 +158,28 @@ Then give the session a goal:
 The agent records acceptance criteria and evidence with its `goal` tool; Ultra's last phase is an acceptance check. Once every criterion has met evidence, the agent ends its completion reply with `GOAL COMPLETE` and the harness completes the goal.
 
 </details>
+
+---
+
+## Desktop GUI (Windows, macOS, Linux)
+
+The desktop client lives in [`packages/gui`](packages/gui/README.md). Its [installation guide](packages/gui/README.md#install-the-prerequisites) covers platform prerequisites, dependency installation, development, and building/installing native Windows `.exe`, macOS `.app`/`.dmg`, and Linux packages.
+
+After installing the prerequisites, run from this repository's root:
+
+```sh
+bun install --frozen-lockfile
+bun run --cwd packages/gui tauri dev
+```
+
+For a Windows executable and installer:
+
+```powershell
+bun run --cwd packages/gui build:windows
+Start-Process -FilePath .\packages\gui\target\release\supercode-gui.exe
+```
+
+Download [desktop installers and packages](https://github.com/superaligned-to/supercode/releases/tag/gui-v2.0.18), or build from source above. To use the Supercode agent, start the local server separately with `bun run dev service start` and configure a provider as described above. See the [GUI README](packages/gui/README.md#status) for the current integration status. The TUI remains the reference interface.
 
 ---
 
@@ -1103,7 +1126,7 @@ The catalog is a bundled snapshot. Set `SUPERCODE_MODELS_FETCH=1` to refresh it 
 
 ## Development
 
-supercode is a lean fork of [OpenCode v2](https://github.com/anomalyco/opencode): the runtime, local server and TUI, with upstream's desktop and web apps, hosted services and distribution removed. The TUI is the reference client; `packages/gui` is a supported desktop client forked from [Monocode](https://github.com/hardbeat920/monocode) (see [`packages/gui/UPSTREAM.md`](packages/gui/UPSTREAM.md)). [`docs/upstream.md`](docs/upstream.md) lists what changed and how upstream changes are brought in.
+supercode is a lean fork of [OpenCode v2](https://github.com/anomalyco/opencode): the runtime, local server and TUI, with upstream's desktop and web apps, hosted services and distribution removed. The TUI is the reference client; `packages/gui` is the supported Supercode desktop client, with provenance recorded in [`packages/gui/UPSTREAM.md`](packages/gui/UPSTREAM.md). [`docs/upstream.md`](docs/upstream.md) lists what changed and how upstream changes are brought in.
 
 ```sh
 bun install

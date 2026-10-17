@@ -96,13 +96,13 @@ export const DEFAULT_MODEL_ID: Record<HarnessId, string> = {
   codex: "",
 };
 
-const FAVORITES_KEY = "monocode.favoriteModels";
-const MODEL_PICKER_TAB_KEY = "monocode.modelPickerTab";
-const HIDDEN_PICKER_PROVIDERS_KEY = "monocode.hiddenPickerProviders";
-const LAST_MODEL_KEY = "monocode.lastModel";
-const LAST_MODEL_SETTINGS_KEY = "monocode.lastModelSettings";
-const DEFAULT_MODELS_KEY = "monocode.defaultModels";
-const RECENT_MODELS_KEY = "monocode.recentModels";
+const FAVORITES_KEY = "supercode.favoriteModels";
+const MODEL_PICKER_TAB_KEY = "supercode.modelPickerTab";
+const HIDDEN_PICKER_PROVIDERS_KEY = "supercode.hiddenPickerProviders";
+const LAST_MODEL_KEY = "supercode.lastModel";
+const LAST_MODEL_SETTINGS_KEY = "supercode.lastModelSettings";
+const DEFAULT_MODELS_KEY = "supercode.defaultModels";
+const RECENT_MODELS_KEY = "supercode.recentModels";
 const RECENT_MODEL_LIMIT = 6;
 
 export type ModelPickerTab = "favorites" | HarnessId;

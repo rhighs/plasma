@@ -133,7 +133,7 @@ it.live("serves the HttpApi and enforces Basic auth like the Node server", () =>
       Effect.flatMap(Schema.decodeUnknownEffect(ServerInfo)),
     )
     expect(body.version).toBe("test-version")
-    expect(body.paths.tmp).toMatch(/\/supercode(-\d+)?$/)
+    expect(path.basename(body.paths.tmp)).toMatch(/^supercode(-\d+)?$/)
   }),
 )
 
@@ -177,7 +177,14 @@ it.live("applies custom CORS origins to HTTP responses and PTY ticket checks", (
       cors: ["http://192.168.1.10:3001"],
     })
     yield* Effect.forEach(
-      ["http://192.168.1.10:3001", "http://localhost:3000", "https://untrusted.example.com"],
+      [
+        "http://192.168.1.10:3001",
+        "http://localhost:3000",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "https://untrusted.example.com",
+      ],
       (origin) =>
         Effect.gen(function* () {
           const allowed = origin !== "https://untrusted.example.com"

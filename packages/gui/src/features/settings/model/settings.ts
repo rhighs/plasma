@@ -15,7 +15,7 @@ import {
 } from "../../quick-composer/model/quickComposerShortcut";
 import { readFlag, writeFlag } from "./storageFlags";
 
-const SECTION_KEY = "monocode.settingsSection";
+const SECTION_KEY = "supercode.settingsSection";
 
 export type SettingsSectionId =
   | "general"
@@ -26,7 +26,7 @@ export type SettingsSectionId =
   | "providers"
   | "mcp"
   | "skills"
-  | "monos"
+  | "assistants"
   | "inbox"
   | "worktrees"
   | "archive";
@@ -55,7 +55,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     group: "app",
     label: "General",
     description:
-      "The build you are running, how MonoCode reaches you, and the panels it shows.",
+      "The build you are running, how Supercode reaches you, and the panels it shows.",
     keywords: "version update sounds notifications notes rail",
   },
   {
@@ -96,7 +96,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     group: "agents",
     label: "Providers",
     description:
-      "Provider accounts, agent CLIs MonoCode can drive, and the model new sessions start with.",
+      "Provider accounts, agent CLIs Supercode can drive, and the model new sessions start with.",
     keywords:
       "account sign in login model harness claude codex gemini cli default hooks",
   },
@@ -118,12 +118,12 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: "skill instructions prompt",
   },
   {
-    id: "monos",
+    id: "assistants",
     group: "agents",
-    label: "Monos",
+    label: "Assistants",
     description:
       "The resident agent beside your tabs, and which projects have one.",
-    keywords: "mono resident agent mascot claim project title bar",
+    keywords: "assistant resident agent mascot claim project title bar",
   },
   {
     id: "inbox",
@@ -186,23 +186,23 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "claude tools connections oauth authenticate login add remove",
   },
   {
-    id: "monos-enabled",
-    section: "monos",
-    label: "Show monos",
-    keywords: "mono agent rail hide",
+    id: "assistants-enabled",
+    section: "assistants",
+    label: "Show assistants",
+    keywords: "assistant agent rail hide",
   },
   {
-    id: "rail-monos-pinned",
-    section: "monos",
-    label: "Pin monos to the icon rail",
-    keywords: "mono rail compact collapsed icons top divider project picker",
+    id: "rail-assistants-pinned",
+    section: "assistants",
+    label: "Pin assistants to the icon rail",
+    keywords: "assistant rail compact collapsed icons top divider project picker",
   },
   {
-    id: "mono-list",
-    section: "monos",
-    label: "Your monos",
+    id: "assistant-list",
+    section: "assistants",
+    label: "Your assistants",
     keywords:
-      "mono reset soul name projects sessions sidebar visibility hidden show",
+      "assistant reset soul name projects sessions sidebar visibility hidden show",
   },
   {
     id: "project-worktrees",
@@ -596,19 +596,19 @@ export function saveSettingsSection(id: SettingsSectionId) {
   }
 }
 
-const COMPOSER_RUNNER_KEY = "monocode.composerRunner";
+const COMPOSER_RUNNER_KEY = "supercode.composerRunner";
 
-const FOLLOW_UP_BEHAVIOR_KEY = "monocode.followUpBehavior";
+const FOLLOW_UP_BEHAVIOR_KEY = "supercode.followUpBehavior";
 
-const COMPOSER_EFFORT_VISIBLE_KEY = "monocode.composerEffortVisible";
+const COMPOSER_EFFORT_VISIBLE_KEY = "supercode.composerEffortVisible";
 
-const MODEL_CONTROLS_KEY = "monocode.modelControls";
+const MODEL_CONTROLS_KEY = "supercode.modelControls";
 
-const FILE_TAB_MODE_KEY = "monocode.fileTabMode";
+const FILE_TAB_MODE_KEY = "supercode.fileTabMode";
 
-const TAB_ANIMATIONS_ENABLED_KEY = "monocode.tabAnimationsEnabled";
+const TAB_ANIMATIONS_ENABLED_KEY = "supercode.tabAnimationsEnabled";
 
-const COLLAPSED_PROJECT_RAIL_MODE_KEY = "monocode.collapsedProjectRailMode";
+const COLLAPSED_PROJECT_RAIL_MODE_KEY = "supercode.collapsedProjectRailMode";
 
 export type FollowUpBehavior = "steer" | "queue";
 
@@ -671,7 +671,7 @@ export const COLLAPSED_PROJECT_RAIL_MODE_DEFAULT: CollapsedProjectRailMode =
   "compact";
 
 export const COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT =
-  "monocode:collapsed-project-rail-mode-change";
+  "supercode:collapsed-project-rail-mode-change";
 
 export function loadCollapsedProjectRailMode(): CollapsedProjectRailMode {
   try {
@@ -717,7 +717,7 @@ export type ModelControls = "menu" | "beside";
 export const MODEL_CONTROLS_DEFAULT: ModelControls = "menu";
 
 /** Fired on `window` when the composer model controls setting flips. */
-export const MODEL_CONTROLS_CHANGE_EVENT = "monocode:model-controls-change";
+export const MODEL_CONTROLS_CHANGE_EVENT = "supercode:model-controls-change";
 
 export function loadModelControls(): ModelControls {
   try {
@@ -758,7 +758,7 @@ export function subscribeModelControls(onStoreChange: () => void) {
 export const COMPOSER_RUNNER_DEFAULT = true;
 
 /** Fired on `window` when the composer mascot setting flips. */
-export const COMPOSER_RUNNER_CHANGE_EVENT = "monocode:composer-runner-change";
+export const COMPOSER_RUNNER_CHANGE_EVENT = "supercode:composer-runner-change";
 
 export function loadComposerRunner(): boolean {
   return readFlag(COMPOSER_RUNNER_KEY) ?? COMPOSER_RUNNER_DEFAULT;
@@ -772,12 +772,12 @@ export function saveComposerRunner(value: boolean) {
   );
 }
 
-const NOTES_ENABLED_KEY = "monocode.notesEnabled";
+const NOTES_ENABLED_KEY = "supercode.notesEnabled";
 
 export const NOTES_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when the Notes UI setting flips. */
-export const NOTES_ENABLED_CHANGE_EVENT = "monocode:notes-enabled-change";
+export const NOTES_ENABLED_CHANGE_EVENT = "supercode:notes-enabled-change";
 
 export function loadNotesEnabled(): boolean {
   return readFlag(NOTES_ENABLED_KEY) ?? NOTES_ENABLED_DEFAULT;
@@ -798,57 +798,57 @@ export function subscribeNotesEnabled(onStoreChange: () => void) {
     window.removeEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const MONOS_ENABLED_KEY = "monocode.monosEnabled";
+const ASSISTANTS_ENABLED_KEY = "supercode.assistantsEnabled";
 
-export const MONOS_ENABLED_DEFAULT = true;
+export const ASSISTANTS_ENABLED_DEFAULT = true;
 
-/** Fired on `window` when monos are shown or hidden. */
-export const MONOS_ENABLED_CHANGE_EVENT = "monocode:monos-enabled-change";
+/** Fired on `window` when assistants are shown or hidden. */
+export const ASSISTANTS_ENABLED_CHANGE_EVENT = "supercode:assistants-enabled-change";
 
-/** Whether monos show in the title bar at all, across every project. */
-export function loadMonosEnabled(): boolean {
-  return readFlag(MONOS_ENABLED_KEY) ?? MONOS_ENABLED_DEFAULT;
+/** Whether assistants show in the title bar at all, across every project. */
+export function loadAssistantsEnabled(): boolean {
+  return readFlag(ASSISTANTS_ENABLED_KEY) ?? ASSISTANTS_ENABLED_DEFAULT;
 }
 
-export function saveMonosEnabled(value: boolean) {
-  writeFlag(MONOS_ENABLED_KEY, value);
+export function saveAssistantsEnabled(value: boolean) {
+  writeFlag(ASSISTANTS_ENABLED_KEY, value);
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent<boolean>(MONOS_ENABLED_CHANGE_EVENT, { detail: value }),
+    new CustomEvent<boolean>(ASSISTANTS_ENABLED_CHANGE_EVENT, { detail: value }),
   );
 }
 
-export function subscribeMonosEnabled(onStoreChange: () => void) {
+export function subscribeAssistantsEnabled(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener(MONOS_ENABLED_CHANGE_EVENT, onStoreChange);
+  window.addEventListener(ASSISTANTS_ENABLED_CHANGE_EVENT, onStoreChange);
   return () =>
-    window.removeEventListener(MONOS_ENABLED_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener(ASSISTANTS_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const MONO_MENU_BAR_KEY = "monocode.monoMenuBarIcon";
+const ASSISTANT_MENU_BAR_KEY = "supercode.assistantMenuBarIcon";
 
 /** Fired on `window` when the menu bar icon is shown or hidden. */
-export const MONO_MENU_BAR_CHANGE_EVENT = "monocode:mono-menu-bar-change";
+export const ASSISTANT_MENU_BAR_CHANGE_EVENT = "supercode:assistant-menu-bar-change";
 
-export function loadMonoMenuBarIcon(): boolean {
-  return readFlag(MONO_MENU_BAR_KEY) ?? true;
+export function loadAssistantMenuBarIcon(): boolean {
+  return readFlag(ASSISTANT_MENU_BAR_KEY) ?? true;
 }
 
-export function saveMonoMenuBarIcon(value: boolean) {
-  writeFlag(MONO_MENU_BAR_KEY, value);
+export function saveAssistantMenuBarIcon(value: boolean) {
+  writeFlag(ASSISTANT_MENU_BAR_KEY, value);
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(MONO_MENU_BAR_CHANGE_EVENT));
+  window.dispatchEvent(new CustomEvent(ASSISTANT_MENU_BAR_CHANGE_EVENT));
 }
 
-export function subscribeMonoMenuBarIcon(onStoreChange: () => void) {
+export function subscribeAssistantMenuBarIcon(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
-  window.addEventListener(MONO_MENU_BAR_CHANGE_EVENT, onStoreChange);
+  window.addEventListener(ASSISTANT_MENU_BAR_CHANGE_EVENT, onStoreChange);
   return () =>
-    window.removeEventListener(MONO_MENU_BAR_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener(ASSISTANT_MENU_BAR_CHANGE_EVENT, onStoreChange);
 }
 
-const QUICK_COMPOSER_ENABLED_KEY = "monocode.quickComposerEnabled";
-const QUICK_COMPOSER_SHORTCUT_KEY = "monocode.quickComposerShortcut";
+const QUICK_COMPOSER_ENABLED_KEY = "supercode.quickComposerEnabled";
+const QUICK_COMPOSER_SHORTCUT_KEY = "supercode.quickComposerShortcut";
 
 export const QUICK_COMPOSER_ENABLED_DEFAULT = true;
 
@@ -883,13 +883,13 @@ export function saveQuickComposerShortcut(value: string) {
   }
 }
 
-const LIVE_AGENTS_ENABLED_KEY = "monocode.liveAgentsEnabled";
+const LIVE_AGENTS_ENABLED_KEY = "supercode.liveAgentsEnabled";
 
 export const LIVE_AGENTS_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when the working-agents rail card setting flips. */
 export const LIVE_AGENTS_ENABLED_CHANGE_EVENT =
-  "monocode:live-agents-enabled-change";
+  "supercode:live-agents-enabled-change";
 
 export function loadLiveAgentsEnabled(): boolean {
   return readFlag(LIVE_AGENTS_ENABLED_KEY) ?? LIVE_AGENTS_ENABLED_DEFAULT;
@@ -912,7 +912,7 @@ export function subscribeLiveAgentsEnabled(onStoreChange: () => void) {
     window.removeEventListener(LIVE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const CLOSE_TO_TRAY_KEY = "monocode.closeToTray";
+const CLOSE_TO_TRAY_KEY = "supercode.closeToTray";
 
 export const CLOSE_TO_TRAY_DEFAULT = true;
 
@@ -926,13 +926,13 @@ export function saveCloseToTray(value: boolean) {
   writeFlag(CLOSE_TO_TRAY_KEY, value);
 }
 
-const GRID_ARCADE_ENABLED_KEY = "monocode.gridArcadeEnabled";
+const GRID_ARCADE_ENABLED_KEY = "supercode.gridArcadeEnabled";
 
 export const GRID_ARCADE_ENABLED_DEFAULT = true;
 
 /** Fired on `window` when the empty-session games setting flips. */
 export const GRID_ARCADE_ENABLED_CHANGE_EVENT =
-  "monocode:grid-arcade-enabled-change";
+  "supercode:grid-arcade-enabled-change";
 
 export function loadGridArcadeEnabled(): boolean {
   return readFlag(GRID_ARCADE_ENABLED_KEY) ?? GRID_ARCADE_ENABLED_DEFAULT;
@@ -955,14 +955,14 @@ export function subscribeGridArcadeEnabled(onStoreChange: () => void) {
     window.removeEventListener(GRID_ARCADE_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
-const DIFF_VIEWER_KEY = "monocode.diffViewer";
+const DIFF_VIEWER_KEY = "supercode.diffViewer";
 
 export type DiffViewer = "editor" | "unified";
 
 export const DIFF_VIEWER_DEFAULT: DiffViewer = "editor";
 
 /** Fired on `window` when the working-tree diff layout flips. */
-export const DIFF_VIEWER_CHANGE_EVENT = "monocode:diff-viewer-change";
+export const DIFF_VIEWER_CHANGE_EVENT = "supercode:diff-viewer-change";
 
 function isDiffViewer(value: unknown): value is DiffViewer {
   return value === "editor" || value === "unified";
@@ -997,7 +997,7 @@ export function subscribeDiffViewer(onStoreChange: () => void) {
     window.removeEventListener(DIFF_VIEWER_CHANGE_EVENT, onStoreChange);
 }
 
-const FORMAT_ON_SAVE_KEY = "monocode.formatOnSave";
+const FORMAT_ON_SAVE_KEY = "supercode.formatOnSave";
 
 export const FORMAT_ON_SAVE_DEFAULT = true;
 
@@ -1009,8 +1009,8 @@ export function saveFormatOnSave(value: boolean) {
   writeFlag(FORMAT_ON_SAVE_KEY, value);
 }
 
-const AUTOSAVE_KEY = "monocode.autosave";
-const AUTOSAVE_CHANGE_EVENT = "monocode:autosave-change";
+const AUTOSAVE_KEY = "supercode.autosave";
+const AUTOSAVE_CHANGE_EVENT = "supercode:autosave-change";
 
 export const AUTOSAVE_DEFAULT = false;
 
@@ -1040,7 +1040,7 @@ export function subscribeAutosave(onStoreChange: () => void) {
   };
 }
 
-const CLAUDE_HOOKS_KEY = "monocode.claudeHooks";
+const CLAUDE_HOOKS_KEY = "supercode.claudeHooks";
 
 export const CLAUDE_HOOKS_DEFAULT = true;
 
@@ -1052,7 +1052,7 @@ export function saveClaudeHooks(value: boolean) {
   writeFlag(CLAUDE_HOOKS_KEY, value);
 }
 
-const IDLE_AGENT_LIMIT_KEY = "monocode.idleAgentLimit";
+const IDLE_AGENT_LIMIT_KEY = "supercode.idleAgentLimit";
 
 /** How many finished conversations keep their agent CLI warm. */
 export const IDLE_AGENT_LIMITS = [0, 1, 2, 3, 5] as const;
@@ -1117,7 +1117,7 @@ export const KEYBINDINGS: KeybindingRow[] = [
     when: "Always",
   },
   { command: "App: Switch Model", keys: `${MOD}.`, when: "Always" },
-  { command: "App: Toggle Mono", keys: `${MOD}I`, when: "Project with a mono" },
+  { command: "App: Toggle Assistant", keys: `${MOD}I`, when: "Project with an assistant" },
   {
     command: "Composer: Toggle Workspace",
     keys: `${MOD}${SHIFT}G`,
@@ -1201,8 +1201,8 @@ export const KEYBINDINGS: KeybindingRow[] = [
   { command: "Editor: Replace", keys: `${MOD}${ALT}F`, when: "editorFocus" },
 ];
 
-const KEYBINDING_OVERRIDES_KEY = "monocode.keybindingOverrides";
-const KEYBINDINGS_CHANGE_EVENT = "monocode:keybindings-change";
+const KEYBINDING_OVERRIDES_KEY = "supercode.keybindingOverrides";
+const KEYBINDINGS_CHANGE_EVENT = "supercode:keybindings-change";
 
 export type KeybindingOverride = {
   disabled?: boolean;

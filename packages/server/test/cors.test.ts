@@ -8,12 +8,19 @@ test("custom origins extend the defaults without allowing other origins", () => 
   expect(isAllowedCorsOrigin("https://example.com", options)).toBe(true)
   expect(isAllowedCorsOrigin("http://localhost:3001", options)).toBe(true)
   expect(isAllowedCorsOrigin("https://app.opencode.ai", options)).toBe(false)
-  expect(isAllowedCorsOrigin("tauri://localhost", options)).toBe(false)
   expect(isAllowedCorsOrigin(undefined, options)).toBe(true)
   expect(isAllowedCorsOrigin("http://192.168.1.10:3002", options)).toBe(false)
   expect(isAllowedCorsOrigin("https://example.com.evil.test", options)).toBe(false)
   expect(isAllowedCorsOrigin("http://example.com", options)).toBe(false)
   expect(isAllowedCorsOrigin("null", options)).toBe(false)
+})
+
+test("packaged desktop origins are allowed without trusting lookalike hosts", () => {
+  expect(isAllowedCorsOrigin("tauri://localhost")).toBe(true)
+  expect(isAllowedCorsOrigin("http://tauri.localhost")).toBe(true)
+  expect(isAllowedCorsOrigin("https://tauri.localhost")).toBe(true)
+  expect(isAllowedCorsOrigin("http://tauri.localhost.evil.test")).toBe(false)
+  expect(isAllowedCorsOrigin("tauri://localhost.evil.test")).toBe(false)
 })
 
 test("PTY origin checks use the same allowlist and retain same-host access", () => {

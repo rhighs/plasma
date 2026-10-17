@@ -16,24 +16,24 @@ const deleteGeneratedImages = vi.hoisted(() => vi.fn(async () => undefined));
 const spawnChild = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => undefined),
 );
-const restoreMonoCodexAgentState = vi.hoisted(() =>
+const restoreAssistantCodexAgentState = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => undefined),
 );
-const prepareCodexMonoContext = vi.hoisted(() =>
+const prepareCodexAssistantContext = vi.hoisted(() =>
   vi.fn(async (_input: unknown) => ({
     config: {
-      sqlite_home: "/private/mono",
+      sqlite_home: "/private/assistant",
       instructions: "Account instructions",
     },
     hasThread: true,
   })),
 );
-vi.mock("./codexStore", () => ({ prepareCodexMonoContext }));
+vi.mock("./codexStore", () => ({ prepareCodexAssistantContext }));
 
 vi.mock("../../core/child", () => ({
   resolveCodexBinary: async () => ({ path: "/fake/codex" }),
   spawnChild,
-  restoreMonoCodexAgentState,
+  restoreAssistantCodexAgentState,
   killChild: async () => undefined,
   unwatchChild: () => undefined,
   watchChild: (_id: string, line: (l: string) => void) => {
@@ -119,7 +119,7 @@ async function startTurn(
     onAccepted?: () => void;
     controlsAgents?: boolean;
     ephemeral?: boolean;
-    codexStore?: "mono";
+    codexStore?: "assistant";
   } = {},
 ) {
   const events: HarnessEvent[] = [];
@@ -183,8 +183,8 @@ describe("codex live turn sequence", () => {
     saveGeneratedImage.mockClear();
     deleteGeneratedImages.mockClear();
     spawnChild.mockClear();
-    restoreMonoCodexAgentState.mockClear();
-    prepareCodexMonoContext.mockClear();
+    restoreAssistantCodexAgentState.mockClear();
+    prepareCodexAssistantContext.mockClear();
   });
 
   afterEach(async () => {
@@ -316,21 +316,21 @@ describe("codex live turn sequence", () => {
     ).not.toHaveProperty("ephemeral");
     expect(hasLiveCodexSession("codex-live", false)).toBe(true);
     expect(hasLiveCodexSession("codex-live", true)).toBe(false);
-    expect(prepareCodexMonoContext).not.toHaveBeenCalled();
+    expect(prepareCodexAssistantContext).not.toHaveBeenCalled();
     expect(spawnChild.mock.calls[0][6]).toBeUndefined();
-    expect(restoreMonoCodexAgentState).not.toHaveBeenCalled();
+    expect(restoreAssistantCodexAgentState).not.toHaveBeenCalled();
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
     await turn;
   });
 
-  it("persists Monos privately and resumes the same native thread after parking", async () => {
-    const first = await startTurn("codex-live", { codexStore: "mono" });
-    expect(spawnChild.mock.calls[0][6]).toBe("mono");
+  it("persists Assistants privately and resumes the same native thread after parking", async () => {
+    const first = await startTurn("codex-live", { codexStore: "assistant" });
+    expect(spawnChild.mock.calls[0][6]).toBe("assistant");
     const params = parse().find((m) => m.method === "thread/start")?.params;
     expect(params).not.toHaveProperty("ephemeral");
     expect(params).toMatchObject({
       config: {
-        sqlite_home: "/private/mono",
+        sqlite_home: "/private/assistant",
         instructions: "Account instructions",
       },
     });
@@ -339,27 +339,27 @@ describe("codex live turn sequence", () => {
     await stopCodexSession("codex-live");
     sent.length = 0;
     const next = await startTurn("codex-live", {
-      codexStore: "mono",
+      codexStore: "assistant",
       expectResume: true,
     });
     expect(
       parse().find((m) => m.method === "thread/resume")?.params,
     ).toMatchObject({
       threadId: "thr_1",
-      config: { sqlite_home: "/private/mono" },
+      config: { sqlite_home: "/private/assistant" },
     });
     expect(parse().some((m) => m.method === "thread/start")).toBe(false);
-    expect(prepareCodexMonoContext).toHaveBeenLastCalledWith(
+    expect(prepareCodexAssistantContext).toHaveBeenLastCalledWith(
       expect.objectContaining({ threadId: "thr_1" }),
     );
-    expect(restoreMonoCodexAgentState).toHaveBeenCalledWith(undefined, "thr_1");
+    expect(restoreAssistantCodexAgentState).toHaveBeenCalledWith(undefined, "thr_1");
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
     await next.turn;
   });
 
-  it("resumes a saved Mono after restart without rebuilding its context", async () => {
+  it("resumes a saved Assistant after restart without rebuilding its context", async () => {
     const { turn } = await startTurn("codex-live", {
-      codexStore: "mono",
+      codexStore: "assistant",
       resume: true,
       providerAccountId: "work",
       resumeProviderAccountId: "work",
@@ -368,30 +368,30 @@ describe("codex live turn sequence", () => {
       parse().find((m) => m.method === "thread/resume")?.params,
     ).toMatchObject({
       threadId: "thr_1",
-      config: { sqlite_home: "/private/mono" },
+      config: { sqlite_home: "/private/assistant" },
     });
     expect(parse().some((m) => m.method === "thread/start")).toBe(false);
-    expect(restoreMonoCodexAgentState).toHaveBeenCalledWith("work", "thr_1");
-    expect(prepareCodexMonoContext).toHaveBeenCalledWith(
+    expect(restoreAssistantCodexAgentState).toHaveBeenCalledWith("work", "thr_1");
+    expect(prepareCodexAssistantContext).toHaveBeenCalledWith(
       expect.objectContaining({ providerAccountId: "work", threadId: "thr_1" }),
     );
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
     await turn;
   });
 
-  it("does not discard a retained private Mono when resume fails", async () => {
+  it("does not discard a retained private Assistant when resume fails", async () => {
     bindCodexSession("codex-live", "thr_1", "/repo");
     const turn = sendCodexTurn({
       sessionId: "codex-live",
       cwd: "/repo",
       model: "codex:gpt-5.4",
       runtimeMode: "supervised",
-      codexStore: "mono",
+      codexStore: "assistant",
       text: "Continue",
       onEvent: () => undefined,
     });
     const rejected = expect(turn).rejects.toThrow(
-      "saved Mono Codex context could not be resumed",
+      "saved Assistant Codex context could not be resumed",
     );
     await waitFor(
       () => parse().some((m) => m.method === "initialize"),

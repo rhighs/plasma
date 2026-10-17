@@ -2,11 +2,15 @@ use tauri::Manager;
 
 mod account_identity;
 mod artifacts;
+mod assistant;
+#[cfg(target_os = "macos")]
+mod assistant_chat;
+mod assistant_transcript;
 mod automations;
 mod azure_devops;
 mod chat_background;
 mod checkpoint;
-mod codex_mono_store;
+mod codex_assistant_store;
 mod control;
 pub mod control_cli;
 mod external_editor;
@@ -25,10 +29,6 @@ mod macos;
 mod macos_background;
 mod mcp;
 mod menu;
-mod mono;
-#[cfg(target_os = "macos")]
-mod mono_chat;
-mod mono_transcript;
 mod notes;
 mod notifications;
 mod pasteboard;
@@ -56,7 +56,7 @@ mod windows;
 mod worktree_lifecycle;
 mod worktrees;
 
-// Phase 1 seam: spawn / kill harness children per MonoCode thread.
+// Phase 1 seam: spawn / kill harness children per Supercode thread.
 // Adapters own the protocol; this host only supervises processes.
 
 /// Project directory for new sessions — prefer cwd, else home.
@@ -282,7 +282,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 quick_composer::init(app.handle())?;
-                mono_chat::init(app.handle())?;
+                assistant_chat::init(app.handle())?;
                 macos::install_dock_menu(app.handle());
                 if let Some(window) = app.get_webview_window("main") {
                     macos::install(&window);
@@ -375,8 +375,8 @@ pub fn run() {
             fs::git_pr_status,
             fs::git_pr_create,
             fs::git_github_status,
-            fs::github_monocode_star_status,
-            fs::github_star_monocode,
+            fs::github_supercode_star_status,
+            fs::github_star_supercode,
             fs::git_github_repo,
             fs::git_github_repositories,
             fs::git_github_work_item,
@@ -472,9 +472,9 @@ pub fn run() {
             harness::mcp_provider_login,
             harness::harness_free_port,
             harness::harness_spawn,
-            codex_mono_store::codex_mono_store_prepare,
-            codex_mono_store::codex_mono_store_copy,
-            codex_mono_store::codex_mono_store_restore_agent_state,
+            codex_assistant_store::codex_assistant_store_prepare,
+            codex_assistant_store::codex_assistant_store_copy,
+            codex_assistant_store::codex_assistant_store_restore_agent_state,
             harness::harness_write,
             harness::harness_kill,
             harness::harness_kill_all,
@@ -502,10 +502,10 @@ pub fn run() {
             session_store::session_search,
             session_store::cancel_session_search,
             session_store::session_get,
-            mono_transcript::mono_session_get,
-            mono_transcript::mono_session_page,
-            mono_transcript::mono_session_upsert,
-            mono_transcript::mono_session_find,
+            assistant_transcript::assistant_session_get,
+            assistant_transcript::assistant_session_page,
+            assistant_transcript::assistant_session_upsert,
+            assistant_transcript::assistant_session_find,
             session_store::session_delete,
             session_store::session_set_archived,
             session_store::session_set_pinned,
@@ -525,9 +525,9 @@ pub fn run() {
             notes::notes_delete,
             notes::notes_save_image,
             notes::notes_image_path,
-            mono::mono_load,
-            mono::mono_read,
-            mono::mono_save,
+            assistant::assistant_load,
+            assistant::assistant_read,
+            assistant::assistant_save,
             checkpoint::session_checkpoint_ensure,
             checkpoint::session_checkpoint_begin_turn,
             checkpoint::session_checkpoint_finish_turn,
@@ -582,27 +582,27 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             quick_composer::git_popup::quick_composer_dismiss,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_sync,
+            assistant_chat::assistant_chat_sync,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_publish,
+            assistant_chat::assistant_chat_publish,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_state,
+            assistant_chat::assistant_chat_state,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_ready,
+            assistant_chat::assistant_chat_ready,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_action,
+            assistant_chat::assistant_chat_action,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_take,
+            assistant_chat::assistant_chat_take,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_accept,
+            assistant_chat::assistant_chat_accept,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_reply,
+            assistant_chat::assistant_chat_reply,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_keep_alive,
+            assistant_chat::assistant_chat_keep_alive,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_chat_switch,
+            assistant_chat::assistant_chat_switch,
             #[cfg(target_os = "macos")]
-            mono_chat::mono_menu_bar_set_visible,
+            assistant_chat::assistant_menu_bar_set_visible,
             window_transfer::stage_window_transfer,
             window_transfer::take_window_transfer,
             chat_background::save_chat_background,
@@ -614,7 +614,7 @@ pub fn run() {
             project_logo::forget_logo_file,
         ])
         .build(context)
-        .expect("error while building MonoCode");
+        .expect("error while building Supercode");
 
     app.run(|handle, event| match event {
         #[cfg(target_os = "macos")]
@@ -649,7 +649,7 @@ pub fn run() {
                 .any(|window| window.label() != label);
             control::window_closed(handle, &label);
             #[cfg(target_os = "macos")]
-            mono_chat::window_closed(handle, &label);
+            assistant_chat::window_closed(handle, &label);
             if !other_window {
                 reap_harness_children(handle);
             }

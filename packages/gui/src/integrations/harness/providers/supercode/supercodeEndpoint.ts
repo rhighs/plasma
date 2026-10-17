@@ -19,8 +19,8 @@ export type SupercodeEndpointState = {
   error?: string;
 };
 
-export const SUPERCODE_URL_KEY = "monocode.supercodeServerUrl";
-export const SUPERCODE_PASSWORD_KEY = "monocode.supercodeServerPassword";
+export const SUPERCODE_URL_KEY = "supercode.supercodeServerUrl";
+export const SUPERCODE_PASSWORD_KEY = "supercode.supercodeServerPassword";
 
 /**
  * Resolve the server exactly the way every other client does: an explicit

@@ -34,20 +34,20 @@ export function readHarnessTextFile(path: string): Promise<string> {
   });
 }
 
-export function prepareMonoCodexStore(
+export function prepareAssistantCodexStore(
   providerAccountId?: string,
   threadId?: string,
 ): Promise<{ home: string; hasThread: boolean }> {
-  return invoke("codex_mono_store_prepare", { providerAccountId, threadId });
+  return invoke("codex_assistant_store_prepare", { providerAccountId, threadId });
 }
 
-export function copyMonoCodexThreads(
+export function copyAssistantCodexThreads(
   providerAccountId: string | undefined,
   threadId: string,
   paths: string[],
   sqliteHome?: string,
 ): Promise<void> {
-  return invoke("codex_mono_store_copy", {
+  return invoke("codex_assistant_store_copy", {
     providerAccountId,
     threadId,
     paths,
@@ -55,11 +55,11 @@ export function copyMonoCodexThreads(
   });
 }
 
-export function restoreMonoCodexAgentState(
+export function restoreAssistantCodexAgentState(
   providerAccountId: string | undefined,
   threadId: string,
 ): Promise<void> {
-  return invoke("codex_mono_store_restore_agent_state", {
+  return invoke("codex_assistant_store_restore_agent_state", {
     providerAccountId,
     threadId,
   });
@@ -338,7 +338,7 @@ export async function spawnChild(
   cwd: string,
   account?: { provider: "claude" | "codex"; id: string },
   binaryProvider?: ConfigurableBinaryProvider,
-  codexStore?: "mono",
+  codexStore?: "assistant",
 ): Promise<void> {
   livePid.delete(sessionId);
   pendingExit.delete(sessionId);
@@ -491,7 +491,7 @@ export function inspectHarnessBinary(
   });
 }
 
-/** Runs the CLI's own self-update against the binary MonoCode uses. */
+/** Runs the CLI's own self-update against the binary Supercode uses. */
 export async function updateHarnessCli(
   provider: ConfigurableBinaryProvider,
 ): Promise<void> {

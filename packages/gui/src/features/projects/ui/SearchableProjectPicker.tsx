@@ -29,24 +29,24 @@ import { Popover, type PopoverAnchor } from "../../../shared/ui/Popover";
 import { ProjectLogoIcon } from "./ProjectLogoIcon";
 import { ProjectMascot } from "./ProjectMascot";
 import { PixelMascot } from "./PixelMascot";
-import { MonoRailMascot } from "../../monos/ui/MonoRailMascot";
-import { MONO_STATUS_LABEL, type MonoStatus } from "../../monos/model/mono";
+import { AssistantRailMascot } from "../../assistants/ui/AssistantRailMascot";
+import { ASSISTANT_STATUS_LABEL, type AssistantStatus } from "../../assistants/model/assistant";
 
-/** A Mono the picker offers beside the projects. */
-export type PickerMono = {
+/** An Assistant the picker offers beside the projects. */
+export type PickerAssistant = {
   id: string;
   name: string;
   mascot: string;
   color: string;
-  status?: MonoStatus;
+  status?: AssistantStatus;
 };
 
-/** Monos listed above the projects; picking one opens it. */
-export type PickerMonos = {
-  items: readonly PickerMono[];
-  /** The Mono open in the main area; then no project is the current one. */
+/** Assistants listed above the projects; picking one opens it. */
+export type PickerAssistants = {
+  items: readonly PickerAssistant[];
+  /** The Assistant open in the main area; then no project is the current one. */
   activeId?: string;
-  onOpen: (monoId: string) => void;
+  onOpen: (assistantId: string) => void;
   onCreate?: () => void;
 };
 
@@ -72,8 +72,8 @@ type Props = {
   ) => void;
   /** Keeps the dropdown open while the project's context menu or its dialogs show. */
   projectMenuActive?: boolean;
-  /** Lists Monos first, for the compact rail where they have no row of their own. */
-  monos?: PickerMonos;
+  /** Lists Assistants first, for the compact rail where they have no row of their own. */
+  assistants?: PickerAssistants;
 };
 
 export function SearchableProjectPicker({
@@ -90,7 +90,7 @@ export function SearchableProjectPicker({
   onOpenProject,
   onProjectContextMenu,
   projectMenuActive = false,
-  monos,
+  assistants,
 }: Props) {
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -114,7 +114,7 @@ export function SearchableProjectPicker({
     ...projects.filter((item) => sameProjectPath(item.path, cwd)),
     ...projects.filter((item) => !sameProjectPath(item.path, cwd)),
   ];
-  const activeMono = monos?.items.find((mono) => mono.id === monos.activeId);
+  const activeAssistant = assistants?.items.find((assistant) => assistant.id === assistants.activeId);
   const closePicker = () => setOpen(false);
   const openPicker = () => setOpen(true);
 
@@ -132,8 +132,8 @@ export function SearchableProjectPicker({
         title={
           compact
             ? undefined
-            : activeMono
-              ? `${activeMono.name}\n${MONO_STATUS_LABEL[activeMono.status ?? "idle"]}`
+            : activeAssistant
+              ? `${activeAssistant.name}\n${ASSISTANT_STATUS_LABEL[activeAssistant.status ?? "idle"]}`
               : inProject
                 ? cwd
                 : undefined
@@ -141,17 +141,17 @@ export function SearchableProjectPicker({
         // The compact rail draws its own instant tooltip from these.
         data-rail-tip={
           compact
-            ? (activeMono?.name ?? (inProject ? label : action))
+            ? (activeAssistant?.name ?? (inProject ? label : action))
             : undefined
         }
         data-rail-tip-detail={
-          compact && activeMono
-            ? MONO_STATUS_LABEL[activeMono.status ?? "idle"]
+          compact && activeAssistant
+            ? ASSISTANT_STATUS_LABEL[activeAssistant.status ?? "idle"]
             : undefined
         }
         aria-label={
-          activeMono
-            ? `${action}, current mono ${activeMono.name}, ${MONO_STATUS_LABEL[activeMono.status ?? "idle"]}`
+          activeAssistant
+            ? `${action}, current assistant ${activeAssistant.name}, ${ASSISTANT_STATUS_LABEL[activeAssistant.status ?? "idle"]}`
             : inProject
               ? `${action}, current project ${label}`
               : "Choose project for note"
@@ -176,11 +176,11 @@ export function SearchableProjectPicker({
               : "text-content/50 hover:bg-content/5 hover:text-content"
         }${buttonClassName ? ` ${buttonClassName}` : ""}`}
       >
-        {activeMono ? (
-          <MonoRailMascot
-            name={activeMono.mascot}
-            color={activeMono.color}
-            status={activeMono.status}
+        {activeAssistant ? (
+          <AssistantRailMascot
+            name={activeAssistant.mascot}
+            color={activeAssistant.color}
+            status={activeAssistant.status}
             className={`${compact ? "size-4" : "size-3.5"} shrink-0`}
           />
         ) : !inProject ? null : logoPath ? (
@@ -201,7 +201,7 @@ export function SearchableProjectPicker({
         {compact ? null : (
           <>
             <span className="min-w-0 truncate font-medium text-content/90">
-              {activeMono?.name ?? label}
+              {activeAssistant?.name ?? label}
             </span>
             <ChevronDown
               className={`size-3 shrink-0 text-content/45 transition-transform ${
@@ -222,7 +222,7 @@ export function SearchableProjectPicker({
           onOpenProject={onOpenProject}
           onProjectContextMenu={onProjectContextMenu}
           projectMenuActive={projectMenuActive}
-          monos={monos}
+          assistants={assistants}
         />
       ) : null}
     </div>
@@ -235,7 +235,7 @@ type ProjectPickerPopoverProps = Pick<
   | "onOpenProject"
   | "onProjectContextMenu"
   | "projectMenuActive"
-  | "monos"
+  | "assistants"
 > & {
   anchor: PopoverAnchor;
   projects: readonly RecentProject[];
@@ -245,7 +245,7 @@ type ProjectPickerPopoverProps = Pick<
   emptyMessage?: string;
 };
 
-/** Shared searchable project menu for switching projects or adding them to a Mono. */
+/** Shared searchable project menu for switching projects or adding them to an Assistant. */
 export function ProjectPickerPopover({
   anchor,
   projects,
@@ -255,7 +255,7 @@ export function ProjectPickerPopover({
   onOpenProject,
   onProjectContextMenu,
   projectMenuActive = false,
-  monos,
+  assistants,
   label = "Project picker",
   emptyMessage = "No projects found",
 }: ProjectPickerPopoverProps) {
@@ -266,15 +266,15 @@ export function ProjectPickerPopover({
   const { groupLabels, groupColors, groupCustomColors, groupMascots } =
     useProjectAppearance();
   const groupLogos = useTabGroupLogos();
-  const activeMono = monos?.items.find((mono) => mono.id === monos.activeId);
-  // With a Mono open, no project is current: each one is a way back.
+  const activeAssistant = assistants?.items.find((assistant) => assistant.id === assistants.activeId);
+  // With an Assistant open, no project is current: each one is a way back.
   const isCurrent = (path: string) =>
-    !activeMono &&
+    !activeAssistant &&
     currentProject != null &&
     sameProjectPath(path, currentProject);
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const filteredMonos = (monos?.items ?? []).filter((mono) =>
-    mono.name.toLocaleLowerCase().includes(normalizedQuery),
+  const filteredAssistants = (assistants?.items ?? []).filter((assistant) =>
+    assistant.name.toLocaleLowerCase().includes(normalizedQuery),
   );
   const filteredProjects = normalizedQuery
     ? projects.filter((item) => {
@@ -303,17 +303,17 @@ export function ProjectPickerPopover({
     if (!isCurrent(path)) onSelectProject(path);
   };
 
-  const pickMono = (monoId: string) => {
+  const pickAssistant = (assistantId: string) => {
     onDismiss();
-    monos?.onOpen(monoId);
+    assistants?.onOpen(assistantId);
   };
 
-  /** Keyboard rows: the Monos, then the projects. */
-  const rowCount = filteredMonos.length + filteredProjects.length;
+  /** Keyboard rows: the Assistants, then the projects. */
+  const rowCount = filteredAssistants.length + filteredProjects.length;
   const pickRow = (index: number) => {
-    if (index < filteredMonos.length) pickMono(filteredMonos[index].id);
+    if (index < filteredAssistants.length) pickAssistant(filteredAssistants[index].id);
     else {
-      const project = filteredProjects[index - filteredMonos.length];
+      const project = filteredProjects[index - filteredAssistants.length];
       if (project) pickProject(project.path);
     }
   };
@@ -331,7 +331,7 @@ export function ProjectPickerPopover({
         target instanceof HTMLInputElement
           ? active
           : Array.prototype.indexOf.call(rows, target);
-      const project = filteredProjects[index - filteredMonos.length];
+      const project = filteredProjects[index - filteredAssistants.length];
       const row = rows[index];
       if (!project || !row) return;
       event.preventDefault();
@@ -388,8 +388,8 @@ export function ProjectPickerPopover({
             setActive(0);
           }}
           placeholder={
-            monos?.items.length
-              ? "Search monos and projects..."
+            assistants?.items.length
+              ? "Search assistants and projects..."
               : "Search projects..."
           }
           className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/35"
@@ -399,14 +399,14 @@ export function ProjectPickerPopover({
         ref={listRef}
         className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1.5"
       >
-        {filteredMonos.map((mono, index) => (
+        {filteredAssistants.map((assistant, index) => (
           <button
-            key={`mono:${mono.id}`}
+            key={`assistant:${assistant.id}`}
             type="button"
-            title={mono.name}
-            data-picker-mono={mono.id}
+            title={assistant.name}
+            data-picker-assistant={assistant.id}
             onMouseEnter={() => setActive(index)}
-            onClick={() => pickMono(mono.id)}
+            onClick={() => pickAssistant(assistant.id)}
             className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left ${
               active === index
                 ? "bg-selection text-content"
@@ -414,26 +414,26 @@ export function ProjectPickerPopover({
             }`}
           >
             <span className="grid size-4 shrink-0 place-items-center">
-              {mono.id === monos?.activeId ? (
+              {assistant.id === assistants?.activeId ? (
                 <Check className="size-3.5" strokeWidth={2} />
               ) : (
                 <PixelMascot
-                  name={mono.mascot}
-                  color={mono.color}
+                  name={assistant.mascot}
+                  color={assistant.color}
                   still
                   className="size-4"
                 />
               )}
             </span>
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-              {mono.name}
+              {assistant.name}
             </span>
-            <span className="shrink-0 text-[11px] text-content/40">Mono</span>
+            <span className="shrink-0 text-[11px] text-content/40">Assistant</span>
           </button>
         ))}
         {filteredProjects.length > 0 ? (
           filteredProjects.map((item, projectIndex) => {
-            const index = filteredMonos.length + projectIndex;
+            const index = filteredAssistants.length + projectIndex;
             const current = isCurrent(item.path);
             const itemKey = projectKey(item.path);
             const itemSeed = projectName(item.path);
@@ -503,25 +503,25 @@ export function ProjectPickerPopover({
               </button>
             );
           })
-        ) : filteredMonos.length ? null : (
+        ) : filteredAssistants.length ? null : (
           <p className="px-2.5 py-5 text-center text-[12px] text-content/45">
             {emptyMessage}
           </p>
         )}
       </div>
-      {onOpenProject || monos?.onCreate ? (
+      {onOpenProject || assistants?.onCreate ? (
         <div className="shrink-0 border-t border-stroke p-1.5">
-          {monos?.onCreate ? (
+          {assistants?.onCreate ? (
             <button
               type="button"
               onClick={() => {
                 onDismiss();
-                monos.onCreate?.();
+                assistants.onCreate?.();
               }}
               className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-content/75 hover:bg-content/8 hover:text-content"
             >
               <Plus className="size-4 shrink-0" strokeWidth={1.75} />
-              <span>New mono</span>
+              <span>New assistant</span>
             </button>
           ) : null}
           {onOpenProject ? (

@@ -195,7 +195,7 @@ describe("supercode endpoint", () => {
     const { resolveSupercodeEndpoint } = await import("./supercodeEndpoint");
     const state = await resolveSupercodeEndpoint({
       getItem: (key) =>
-        key === "monocode.supercodeServerUrl" ? "http://127.0.0.1:1234" : "secret",
+        key === "supercode.supercodeServerUrl" ? "http://127.0.0.1:1234" : "secret",
     });
     expect(state.source).toBe("explicit");
     expect(state.endpoint).toEqual({ url: "http://127.0.0.1:1234", password: "secret" });

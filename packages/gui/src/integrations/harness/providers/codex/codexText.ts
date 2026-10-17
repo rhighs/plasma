@@ -2,7 +2,7 @@ import { modelsFor } from "../../../../features/sessions/model/models";
 import {
   killChild,
   resolveCodexBinary,
-  restoreMonoCodexAgentState,
+  restoreAssistantCodexAgentState,
   spawnChild,
   unwatchChild,
   watchChild,
@@ -17,12 +17,12 @@ import {
 } from "./codexProtocol";
 import type { HarnessEvent } from "../../core/types";
 import { JsonRpcClient, type JsonRpcId } from "../../core/jsonRpc";
-import { prepareCodexMonoContext } from "./codexStore";
+import { prepareCodexAssistantContext } from "./codexStore";
 import type { TextPromptInput } from "../../core/registry";
 
 import { mergeStream, streamTextDelta } from "../../core/streamText";
 
-const TEXT_CHILD_ID = "monocode-codex-text";
+const TEXT_CHILD_ID = "supercode-codex-text";
 const INIT_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 45_000;
 const TEXT_RUNTIME_MODE = "supervised" as const;
@@ -35,7 +35,7 @@ type LiveText = {
   providerAccountId?: string;
   threadId: string;
   ephemeral: boolean;
-  codexStore?: "mono";
+  codexStore?: "assistant";
   storeConfig?: Record<string, unknown>;
   model: string;
   effort: string;
@@ -199,7 +199,7 @@ async function ensureLive(input: {
   model?: string;
   modelSettings?: Record<string, string>;
   ephemeral?: boolean;
-  codexStore?: "mono";
+  codexStore?: "assistant";
   threadId?: string;
   onThreadId?: (threadId: string) => void;
 }): Promise<LiveText> {
@@ -278,13 +278,13 @@ async function startLive(
   serviceTier?: string,
   requestedThreadId?: string,
   ephemeral = true,
-  codexStore?: "mono",
+  codexStore?: "assistant",
 ): Promise<LiveText> {
   await dropLive();
   const { path } = await resolveCodexBinary();
   const store =
-    codexStore === "mono"
-      ? await prepareCodexMonoContext({
+    codexStore === "assistant"
+      ? await prepareCodexAssistantContext({
           sessionId: TEXT_CHILD_ID,
           path,
           cwd,
@@ -355,8 +355,8 @@ async function startLive(
       "initialize",
       {
         clientInfo: {
-          name: "monocode-text",
-          title: "MonoCode",
+          name: "supercode-text",
+          title: "Supercode",
           version: "0.1.0",
         },
         capabilities: { experimentalApi: true },
@@ -381,15 +381,15 @@ async function openThread(
   cwd: string,
   requestedThreadId: string | undefined,
   ephemeral: boolean,
-  preparedStore?: Awaited<ReturnType<typeof prepareCodexMonoContext>>,
+  preparedStore?: Awaited<ReturnType<typeof prepareCodexAssistantContext>>,
 ): Promise<void> {
   let opened: { thread?: { id?: string } } | undefined;
   let hasSavedContext = false;
-  if (session.codexStore === "mono") {
+  if (session.codexStore === "assistant") {
     const { path } = await resolveCodexBinary();
     const store =
       preparedStore ??
-      (await prepareCodexMonoContext({
+      (await prepareCodexAssistantContext({
         sessionId: TEXT_CHILD_ID,
         path,
         cwd,
@@ -399,7 +399,7 @@ async function openThread(
     session.storeConfig = store.config;
     hasSavedContext = store.hasThread;
     if (requestedThreadId && hasSavedContext)
-      await restoreMonoCodexAgentState(
+      await restoreAssistantCodexAgentState(
         session.providerAccountId,
         requestedThreadId,
       );

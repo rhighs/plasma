@@ -14,14 +14,17 @@
     "test:watch": "vitest",
     "test:browser": "playwright test",
     "typecheck": "tsgo --noEmit",
-    "set-version": "node scripts/bump-version.mjs",
+    "set-version": "bun scripts/bump-version.mjs",
+    "release:check": "bun scripts/release.ts check",
+    "release:stage": "bun scripts/release.ts stage",
     "tauri": "tauri",
     "tauri:stable": "tauri dev --no-watch --config src-tauri/tauri.stable.conf.json",
     "setup:linux:deb": "bash scripts/install-linux-deps-debian.sh",
     "setup:linux:fedora": "bash scripts/install-linux-deps-fedora.sh",
+    "build:macos": "tauri build --bundles app,dmg",
     "build:linux": "tauri build --bundles deb,appimage && bash scripts/repack-appimage.sh",
     "build:fedora": "tauri build --bundles rpm",
-    "build:windows": "set \"RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc\" && tauri build --bundles nsis"
+    "build:windows": "tauri build --bundles nsis"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.3",

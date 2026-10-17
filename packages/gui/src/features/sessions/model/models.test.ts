@@ -242,7 +242,7 @@ describe("provider defaults", () => {
 
   it("falls back to lastModel for the default provider when no map exists", () => {
     localStorage.setItem(
-      "monocode.lastModel",
+      "supercode.lastModel",
       JSON.stringify({ harness: "codex", model: "codex:gpt-5.6-sol" }),
     );
     expect(preferredModelId("codex")).toBe("codex:gpt-5.6-sol");

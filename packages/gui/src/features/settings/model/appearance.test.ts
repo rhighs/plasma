@@ -45,17 +45,17 @@ import {
   isLightScheme,
 } from "./appearance";
 
-const KEY = "monocode.transcriptLayout";
-const ACCENT_COLOR_KEY = "monocode.accentColor";
-const SCHEME_KEY = "monocode.colorScheme";
-const ANCHOR_KEY = "monocode.transcriptAnchor";
-const SHOW_EXCLUDED_FILES_KEY = "monocode.showExcludedFiles";
-const CHAT_BACKGROUND_PATH_KEY = "monocode.chatBackgroundPath";
-const CHAT_BACKGROUND_OPACITY_KEY = "monocode.chatBackgroundOpacity";
-const CHAT_BACKGROUND_SCOPE_KEY = "monocode.chatBackgroundScope";
-const NEW_THREAD_BACKGROUND_EFFECT_KEY = "monocode.newThreadBackgroundEffect";
-const THEME_DARK_LIGHTNESS_KEY = "monocode.themeDarkLightness";
-const DIFF_PALETTE_KEY = "monocode.diffPalette";
+const KEY = "supercode.transcriptLayout";
+const ACCENT_COLOR_KEY = "supercode.accentColor";
+const SCHEME_KEY = "supercode.colorScheme";
+const ANCHOR_KEY = "supercode.transcriptAnchor";
+const SHOW_EXCLUDED_FILES_KEY = "supercode.showExcludedFiles";
+const CHAT_BACKGROUND_PATH_KEY = "supercode.chatBackgroundPath";
+const CHAT_BACKGROUND_OPACITY_KEY = "supercode.chatBackgroundOpacity";
+const CHAT_BACKGROUND_SCOPE_KEY = "supercode.chatBackgroundScope";
+const NEW_THREAD_BACKGROUND_EFFECT_KEY = "supercode.newThreadBackgroundEffect";
+const THEME_DARK_LIGHTNESS_KEY = "supercode.themeDarkLightness";
+const DIFF_PALETTE_KEY = "supercode.diffPalette";
 
 function mockLocalStorage() {
   const data = new Map<string, string>();

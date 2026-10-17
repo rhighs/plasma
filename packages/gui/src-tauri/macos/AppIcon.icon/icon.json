@@ -1,6 +1,6 @@
 {
   "fill" : {
-    "solid" : "extended-srgb:0.00000,0.00000,0.00000,1.00000"
+    "solid" : "extended-srgb:0.05098,0.06275,0.09804,1.00000"
   },
   "groups" : [
     {
@@ -11,7 +11,7 @@
           "glass" : false,
           "hidden" : false,
           "image-name" : "icon.png",
-          "name" : "icon",
+          "name" : "Supercode",
           "opacity" : 1,
           "position" : {
             "scale" : 1,

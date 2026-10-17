@@ -50,21 +50,21 @@ import {
 } from "./settings";
 import { IS_MAC, MOD, SHIFT } from "../../../platform/tauri/platform";
 
-const KEY = "monocode.composerRunner";
-const MODEL_CONTROLS_KEY = "monocode.modelControls";
-const LEGACY_EFFORT_VISIBLE_KEY = "monocode.composerEffortVisible";
-const NOTES_KEY = "monocode.notesEnabled";
-const KEYBINDING_OVERRIDES_KEY = "monocode.keybindingOverrides";
-const QUICK_COMPOSER_SHORTCUT_KEY = "monocode.quickComposerShortcut";
-const LIVE_AGENTS_KEY = "monocode.liveAgentsEnabled";
-const GRID_ARCADE_KEY = "monocode.gridArcadeEnabled";
-const DIFF_VIEWER_KEY = "monocode.diffViewer";
-const FORMAT_ON_SAVE_KEY = "monocode.formatOnSave";
-const AUTOSAVE_KEY = "monocode.autosave";
-const FILE_TAB_MODE_KEY = "monocode.fileTabMode";
-const FOLLOW_UP_BEHAVIOR_KEY = "monocode.followUpBehavior";
-const TAB_ANIMATIONS_KEY = "monocode.tabAnimationsEnabled";
-const COLLAPSED_PROJECT_RAIL_MODE_KEY = "monocode.collapsedProjectRailMode";
+const KEY = "supercode.composerRunner";
+const MODEL_CONTROLS_KEY = "supercode.modelControls";
+const LEGACY_EFFORT_VISIBLE_KEY = "supercode.composerEffortVisible";
+const NOTES_KEY = "supercode.notesEnabled";
+const KEYBINDING_OVERRIDES_KEY = "supercode.keybindingOverrides";
+const QUICK_COMPOSER_SHORTCUT_KEY = "supercode.quickComposerShortcut";
+const LIVE_AGENTS_KEY = "supercode.liveAgentsEnabled";
+const GRID_ARCADE_KEY = "supercode.gridArcadeEnabled";
+const DIFF_VIEWER_KEY = "supercode.diffViewer";
+const FORMAT_ON_SAVE_KEY = "supercode.formatOnSave";
+const AUTOSAVE_KEY = "supercode.autosave";
+const FILE_TAB_MODE_KEY = "supercode.fileTabMode";
+const FOLLOW_UP_BEHAVIOR_KEY = "supercode.followUpBehavior";
+const TAB_ANIMATIONS_KEY = "supercode.tabAnimationsEnabled";
+const COLLAPSED_PROJECT_RAIL_MODE_KEY = "supercode.collapsedProjectRailMode";
 
 describe("follow-up behavior setting", () => {
   beforeEach(mockLocalStorage);
@@ -626,7 +626,7 @@ describe("settings navigation", () => {
       "providers",
       "mcp",
       "skills",
-      "monos",
+      "assistants",
       "inbox",
       "archive",
       "worktrees",

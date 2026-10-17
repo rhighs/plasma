@@ -130,14 +130,14 @@ const result = (branch = "feature"): Worktrees => ({
 it("builds temporary and generated worktree branch names", () => {
   expect(
     temporaryWorktreeBranchName("12345678-90ab-cdef-1234-567890abcdef"),
-  ).toBe("mc/12345678");
+  ).toBe("sc/12345678");
   expect(namedWorktreeBranch("feature/faster-worktrees")).toBe(
-    "mc/feature/faster-worktrees",
+    "sc/feature/faster-worktrees",
   );
-  expect(namedWorktreeBranch("monocode/already-prefixed")).toBe(
-    "mc/already-prefixed",
+  expect(namedWorktreeBranch("supercode/already-prefixed")).toBe(
+    "sc/already-prefixed",
   );
-  expect(namedWorktreeBranch("mc/already-short")).toBe("mc/already-short");
+  expect(namedWorktreeBranch("sc/already-short")).toBe("sc/already-short");
   expect(namedWorktreeBranch("  ")).toBeNull();
 });
 

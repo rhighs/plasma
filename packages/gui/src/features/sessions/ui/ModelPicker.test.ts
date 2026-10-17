@@ -558,7 +558,7 @@ describe("model picker", () => {
       },
     ]);
     localStorage.setItem(
-      "monocode.favoriteModels",
+      "supercode.favoriteModels",
       JSON.stringify([
         "claude:auto",
         "claude:muse-spark-1.3",

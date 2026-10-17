@@ -1,4 +1,8 @@
-MonoCode is not affiliated with, endorsed by, or sponsored by the makers of the
-agent harnesses it can drive.
+Supercode GUI includes software Copyright (c) 2026 Nick under the MIT license.
+See LICENSE for the original license and UPSTREAM.md for source provenance.
 
-Provider marks that appear in the UI (including Claude, Codex, Cursor, GitHub, GitLab, Linear, Grok, OpenCode, Pi, omp, fx, Hermes, Nous Research, Devin, and Cognition) are trademarks of their respective owners and are used only to identify those products.
+Supercode is not affiliated with, endorsed by, or sponsored by the makers of
+the agent harnesses and services it can connect to.
+
+Provider marks that appear in the UI are trademarks of their respective owners
+and are used only to identify those products.

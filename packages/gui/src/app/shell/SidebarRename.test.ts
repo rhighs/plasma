@@ -12,9 +12,9 @@ import {
 import { useProjectDiffStats } from "../../features/source-control/hooks/useProjectDiffStats";
 import { copyText } from "../../platform/tauri/clipboard";
 import {
-  createMono,
-  saveMonoSessionId,
-} from "../../features/monos/model/mono";
+  createAssistant,
+  saveAssistantSessionId,
+} from "../../features/assistants/model/assistant";
 
 // Keep native services out of these menu/input interaction tests.
 vi.mock("../../features/source-control/hooks/useProjectDiffStats", () => ({
@@ -152,7 +152,7 @@ afterEach(() => {
 });
 
 it("leaves the resident agent and its description out of the session list", () => {
-  saveMonoSessionId(createMono(["/workspace/project"]).id, "resident");
+  saveAssistantSessionId(createAssistant(["/workspace/project"]).id, "resident");
   props.sessions = [
     ...props.sessions,
     {
@@ -164,15 +164,15 @@ it("leaves the resident agent and its description out of the session list", () =
   act(() => render());
   expect(card()).not.toBeNull();
   expect(container.querySelector('[data-session-card="resident"]')).toBeNull();
-  expect(container.querySelector("[data-mono]")).toBeNull();
+  expect(container.querySelector("[data-assistant]")).toBeNull();
   expect(container.textContent).not.toContain("Resident agent description");
 });
 
-it("omits hidden Mono launches from history, open sessions and folders", () => {
+it("omits hidden Assistant launches from history, open sessions and folders", () => {
   const hidden = {
     ...props.sessions[0],
     id: "hidden-launch",
-    title: "Mono background work",
+    title: "Assistant background work",
     sidebarHidden: true,
   };
   props.sessions = [...props.sessions, hidden];
@@ -265,23 +265,23 @@ describe("worktree explorer visibility", () => {
   });
 });
 
-describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
+describe.each([false, true])("Assistant rail selection (compact: %s)", (compact) => {
   it.each([
     ["Inbox", "inboxActive", "onOpenInbox"],
     ["Notes", "notesActive", "onOpenNotes"],
     ["Automations", "automationsActive", "onOpenAutomations"],
     ["Search", "searchActive", "onSearch"],
-  ] as const)("selects only %s while it covers a Mono", async (label, active, open) => {
-    const mono = createMono();
+  ] as const)("selects only %s while it covers an Assistant", async (label, active, open) => {
+    const assistant = createAssistant();
     props = {
       ...props,
       projectRailOpen: !compact,
       compactProjectRail: compact,
       onSelectProject: vi.fn(),
       onOpenProject: vi.fn(),
-      monoViewActive: true,
-      monos: {
-        activeId: mono.id,
+      assistantViewActive: true,
+      assistants: {
+        activeId: assistant.id,
         states: new Map(),
         onOpen: vi.fn(),
         onCreate: vi.fn(),
@@ -293,25 +293,25 @@ describe.each([false, true])("Mono rail selection (compact: %s)", (compact) => {
       },
     };
     await act(async () => render());
-    const monoSelected = () => compact
+    const assistantSelected = () => compact
       ? container.querySelector('[aria-label^="Switch project"]')!
-          .getAttribute("aria-label")!.includes("current mono")
-      : !!container.querySelector('[data-mono-rail] [aria-current="true"]');
-    expect(monoSelected()).toBe(true);
+          .getAttribute("aria-label")!.includes("current assistant")
+      : !!container.querySelector('[data-assistant-rail] [aria-current="true"]');
+    expect(assistantSelected()).toBe(true);
 
     await act(async () =>
       container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)!.click(),
     );
     expect(container.querySelector(`button[aria-label^="${label}"]`)!.classList)
       .toContain("bg-selection");
-    expect(monoSelected()).toBe(false);
-    expect(container.querySelector('[data-mono-rail] [data-selected="true"]')).toBeNull();
-    expect(props.monos?.activeId).toBe(mono.id);
+    expect(assistantSelected()).toBe(false);
+    expect(container.querySelector('[data-assistant-rail] [data-selected="true"]')).toBeNull();
+    expect(props.assistants?.activeId).toBe(assistant.id);
 
     // Back reveals the same conversation and restores its rail selection.
     props = { ...props, [active]: false };
     await act(async () => render());
-    expect(monoSelected()).toBe(true);
+    expect(assistantSelected()).toBe(true);
   });
 });
 
@@ -639,27 +639,27 @@ describe("sidebar session IDs", () => {
     await act(async () => copyHarnessId.click());
     expect(copyText).toHaveBeenNthCalledWith(1, "harness-session-2");
 
-    const monocodeMenu = openCopyIdMenu("session-2");
-    const copyMonoCodeId = Array.from(
-      monocodeMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    ).find((item) => item.textContent === "MonoCode session ID")!;
-    expect(copyMonoCodeId.disabled).toBe(false);
-    await act(async () => copyMonoCodeId.click());
+    const supercodeMenu = openCopyIdMenu("session-2");
+    const copySupercodeId = Array.from(
+      supercodeMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((item) => item.textContent === "Supercode session ID")!;
+    expect(copySupercodeId.disabled).toBe(false);
+    await act(async () => copySupercodeId.click());
     expect(copyText).toHaveBeenNthCalledWith(2, "session-2");
   });
 
-  it("keeps the MonoCode ID available before the harness supplies an ID", async () => {
+  it("keeps the Supercode ID available before the harness supplies an ID", async () => {
     act(() => render());
     const copyMenu = openCopyIdMenu("session-1");
     const copyHarnessId = Array.from(
       copyMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((item) => item.textContent === "Harness session ID")!;
-    const copyMonoCodeId = Array.from(
+    const copySupercodeId = Array.from(
       copyMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    ).find((item) => item.textContent === "MonoCode session ID")!;
+    ).find((item) => item.textContent === "Supercode session ID")!;
     expect(copyHarnessId.disabled).toBe(true);
-    expect(copyMonoCodeId.disabled).toBe(false);
-    await act(async () => copyMonoCodeId.click());
+    expect(copySupercodeId.disabled).toBe(false);
+    await act(async () => copySupercodeId.click());
     expect(copyText).toHaveBeenCalledExactlyOnceWith("session-1");
   });
 });
@@ -834,7 +834,7 @@ describe("sidebar reorder affordances", () => {
       },
     ];
     localStorage.setItem(
-      "monocode.sessionFolders",
+      "supercode.sessionFolders",
       JSON.stringify({
         "/workspace/project": [
           {
@@ -960,7 +960,7 @@ describe("sidebar pinned sessions", () => {
     expect(group.querySelector('[data-session-card="session-1"]')).toBeNull();
     expect(
       JSON.parse(
-        localStorage.getItem("monocode.pinnedSessionsCollapsed") ?? "{}",
+        localStorage.getItem("supercode.pinnedSessionsCollapsed") ?? "{}",
       ),
     ).toEqual({ "/workspace/project": true });
   });

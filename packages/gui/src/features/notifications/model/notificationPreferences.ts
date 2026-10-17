@@ -23,8 +23,8 @@ export type ProjectNotificationPreference = {
   enabledAfter?: Partial<Record<NotificationCategory, number>>;
 };
 type Preferences = Record<string, ProjectNotificationPreference>;
-const KEY = "monocode.projectNotifications.v1";
-const CHANGE = "monocode:project-notifications-change";
+const KEY = "supercode.projectNotifications.v1";
+const CHANGE = "supercode:project-notifications-change";
 
 /** `after` is the last suppressed millisecond, shared with native delivery. */
 export type ProjectNotificationRule = { enabled: boolean; after: number };

@@ -1,6 +1,6 @@
 # Upstream: Monocode
 
-This package is a fork of Monocode, imported into this monorepo as a snapshot. The checked-in tree is the upstream tree of the pinned commit plus the deviations in the ledger below, and nothing else.
+This package was imported from Monocode as a snapshot and is now branded and released as Supercode. This file retains historical names and paths for attribution and provenance; current build and installation instructions live in [README.md](README.md).
 
 | | |
 |---|---|
@@ -309,3 +309,21 @@ The first landing left a red suite, a stub text-prompt path and no native discov
 | End-to-end | `scripts/probe-supercode-server.ts` drives the adapter's own transport against a live server: connect → catalog (1 provider, 41 models) → MCP list (4 servers) → create a session → visible on the server → removed | probe run 2026-10-16: session `sc_eba162b4bffe2MJrtQjEmp7jfz` created, listed as visible, then removed |
 
 Still open after this pass: `generateTitle` (sessions are named from the first prompt), the extended activity mapping (tool rows), the extras/connections trim (see the U2 ledger), and plan units U4–U10.
+
+## Desktop rebrand and release setup (2026-10-17)
+
+This pass supersedes the earlier statements that upstream naming, README, workflow copies, and artwork are retained. Historical evidence above is unchanged.
+
+| Area | Change | Verification |
+|---|---|---|
+| Product identity | Desktop name `Supercode`, identifier `dev.supercode.gui`, native package/binary `supercode-gui`, library `supercode_gui_lib`; package, Cargo and Tauri versions aligned at `2.0.18` | release version check; Windows native build |
+| Runtime naming | Frontend/native events, storage keys, private databases, environment variables, commands, module names, and worktree prefixes rebranded; Mono/Monos feature renamed Assistant/Assistants across the IPC boundary | frontend suite and native release tests |
+| Storage | New app identifier and database filename isolate this app from upstream installations; no automatic data migration | native storage tests; separate Windows app identity |
+| Artwork | New Supercode SVG/PNG mark, native ICO/ICNS/PNG set, installer sidebar, and Icon Composer source; obsolete compiled `Assets.car` removed | small-icon/light/dark inspection, icon container checks |
+| Build hooks | Tauri invokes Bun, Windows build uses the installed MSVC toolchain, macOS build command added, unconfigured updater artifact generation disabled | Windows NSIS build; release config validation |
+| Legacy SSH host | Retained SSH client can start a manually provisioned compatible host; removed the attempt to download unavailable upstream host packages | native remote tests |
+| Documentation | GUI/root README now cover release installation and source setup on all desktop platforms; provider/build/security/contribution docs refer to this fork; original README/changelog remain available in git history | link and command review |
+| Release automation | Removed inert nested workflow copies and upstream R2 updater helpers; added root `gui-release.yml`, version check/bump/staging scripts, `gui-v*` tag namespace, five native build jobs, license files and SHA-256 checksums | actionlint; local version and package staging checks |
+| Attribution | Original MIT copyright/license preserved; NOTICE identifies third-party software; upstream names remain in provenance records only | source branding scan |
+
+Local validation: repository `bun run check`; complete native release suite on Windows (520 passed, 1 existing ignored SSH-fixture test). Platform build results are recorded by the root GUI release workflow, not inferred from the Windows build.

@@ -17,8 +17,8 @@ beforeEach(() => {
 afterEach(() => resetHarnessModelOverlays());
 
 it("uses the configured Codex default instead of the last quick-composer model", () => {
-  localStorage.setItem("monocode.quickComposerHarness", "claude");
-  localStorage.setItem("monocode.quickComposerModel", "claude:sonnet-5");
+  localStorage.setItem("supercode.quickComposerHarness", "claude");
+  localStorage.setItem("supercode.quickComposerModel", "claude:sonnet-5");
   saveLastModelChoice("codex", "codex:gpt-5.6-luna");
   expect(initialQuickChoice()).toEqual({
     harness: "codex",

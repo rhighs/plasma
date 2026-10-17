@@ -24,7 +24,7 @@ export {
   forgetCodexSession,
   bindCodexSession,
   hasLiveCodexSession,
-  migrateMonoCodexSession,
+  migrateAssistantCodexSession,
 } from "./providers/codex/codex";
 export {
   sendClaudeTurn,

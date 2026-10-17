@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { sameProjectPath } from "../../projects/model/recents";
 
-const KEY = "monocode.inboxSeen";
-const LEGACY_KEY = "monocode.inboxSeenAt";
+const KEY = "supercode.inboxSeen";
+const LEGACY_KEY = "supercode.inboxSeenAt";
 
 export type InboxSeenEntry = {
   key: string;
