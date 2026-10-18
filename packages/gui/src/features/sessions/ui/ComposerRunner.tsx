@@ -332,6 +332,7 @@ export function ComposerRunner({
         }
         if (t >= 1 && !finished) {
           finished = true;
+          parked = true;
           clearCoins();
           onExitedRef.current();
         }
