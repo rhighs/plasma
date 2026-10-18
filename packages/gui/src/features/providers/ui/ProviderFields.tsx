@@ -1,5 +1,6 @@
 import type { FormAnswer, FormField, FormValue } from "@supercode/client"
 import { openUrl } from "@tauri-apps/plugin-opener"
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
 import { providerFieldVisible } from "../model/supercodeProviders"
 
 export const PROVIDER_INPUT =
@@ -33,9 +34,10 @@ export function ProviderFields({
     }
     if (field.hidden || !providerFieldVisible(field, answer)) return null
     const value = answer[field.key]
+    const stringValue = typeof value === "string" ? value : ""
     return (
-      <label key={field.key} className="block space-y-1.5 text-[13px] text-content">
-        <span>
+      <div key={field.key} className="block space-y-1.5 text-[13px] text-content">
+        <span id={`provider-${field.key}-label`}>
           {field.title ?? field.key}
           {field.required ? " *" : ""}
         </span>
@@ -43,38 +45,29 @@ export function ProviderFields({
         {field.type === "boolean" ? (
           <input
             type="checkbox"
+            aria-labelledby={`provider-${field.key}-label`}
+            className="size-4"
             checked={value === true}
             onChange={(event) => onChange(field.key, event.target.checked)}
           />
         ) : field.type === "multiselect" ? (
-          <>
-            <select
+          <div className="space-y-2">
+            <SearchableSelect
+              label={field.title ?? field.key}
               multiple
-              className={PROVIDER_INPUT}
               value={Array.isArray(value) ? value : []}
               required={field.required}
-              onChange={(event) =>
-                onChange(
-                  field.key,
-                  Array.from(event.target.selectedOptions, (option) => option.value),
-                )
-              }
-            >
-              {field.options.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-              {field.custom && Array.isArray(value)
-                ? value
-                    .filter((entry) => !field.options.some((option) => option.value === entry))
-                    .map((entry) => (
-                      <option key={entry} value={entry}>
-                        {entry}
-                      </option>
-                    ))
-                : null}
-            </select>
+              placeholder="Choose options"
+              options={[
+                ...field.options,
+                ...(field.custom && Array.isArray(value)
+                  ? value
+                      .filter((entry) => !field.options.some((option) => option.value === entry))
+                      .map((entry) => ({ value: entry, label: entry }))
+                  : []),
+              ]}
+              onChange={(next) => onChange(field.key, Array.isArray(next) ? next : [next])}
+            />
             {field.custom ? (
               <input
                 className={PROVIDER_INPUT}
@@ -89,25 +82,47 @@ export function ProviderFields({
                 }}
               />
             ) : null}
-          </>
-        ) : field.type === "string" && field.options?.length && !field.custom ? (
-          <select
-            className={PROVIDER_INPUT}
-            value={String(value ?? "")}
+          </div>
+        ) : field.type === "string" && field.options?.length && field.custom ? (
+          <div className="space-y-2">
+            <SearchableSelect
+              label={`Suggestions for ${field.title ?? field.key}`}
+              value={stringValue}
+              options={[
+                ...(field.required ? [] : [{ value: "", label: "None" }]),
+                ...field.options,
+                ...(stringValue && !field.options.some((option) => option.value === stringValue)
+                  ? [{ value: stringValue, label: stringValue }]
+                  : []),
+              ]}
+              onChange={(next) => onChange(field.key, next)}
+            />
+            <input
+              className={PROVIDER_INPUT}
+              aria-labelledby={`provider-${field.key}-label`}
+              type={field.format === "email" ? "email" : field.format === "uri" ? "url" : "text"}
+              value={stringValue}
+              required={field.required}
+              minLength={field.minLength}
+              maxLength={field.maxLength}
+              pattern={field.pattern}
+              placeholder={field.placeholder}
+              onChange={(event) => onChange(field.key, event.target.value)}
+            />
+          </div>
+        ) : field.type === "string" && field.options?.length ? (
+          <SearchableSelect
+            label={field.title ?? field.key}
+            value={stringValue}
             required={field.required}
-            onChange={(event) => onChange(field.key, event.target.value)}
-          >
-            <option value="">Choose an option</option>
-            {field.options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            options={[...(field.required ? [] : [{ value: "", label: "None" }]), ...field.options]}
+            onChange={(next) => onChange(field.key, next)}
+          />
         ) : (
           <>
             <input
               className={PROVIDER_INPUT}
+              aria-labelledby={`provider-${field.key}-label`}
               type={
                 field.type === "string"
                   ? field.format === "email"
@@ -126,7 +141,6 @@ export function ProviderFields({
               maxLength={field.type === "string" ? field.maxLength : undefined}
               pattern={field.type === "string" ? field.pattern : undefined}
               placeholder={field.type === "string" ? field.placeholder : undefined}
-              list={field.type === "string" && field.options?.length ? `provider-${field.key}` : undefined}
               onChange={(event) =>
                 onChange(
                   field.key,
@@ -136,18 +150,9 @@ export function ProviderFields({
                 )
               }
             />
-            {field.type === "string" && field.options?.length ? (
-              <datalist id={`provider-${field.key}`}>
-                {field.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </datalist>
-            ) : null}
           </>
         )}
-      </label>
+      </div>
     )
   })
 }

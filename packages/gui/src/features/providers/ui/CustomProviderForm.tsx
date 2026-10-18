@@ -2,6 +2,7 @@ import type { ProviderProbeInput } from "@supercode/client"
 import { useState } from "react"
 import type { ProviderClient } from "../model/supercodeProviders"
 import { PROVIDER_BUTTON, PROVIDER_INPUT } from "./ProviderFields"
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
 
 const FORMATS: { value: ProviderProbeInput["package"]; label: string }[] = [
   { value: "@supercode/ai/providers/openai-compatible", label: "OpenAI Chat Completions" },
@@ -184,20 +185,16 @@ export function CustomProviderForm({
             onChange={(event) => setId(event.target.value)}
           />
         </label>
-        <label className="block space-y-1.5">
-          <span>API format</span>
-          <select
-            className={PROVIDER_INPUT}
+        <div className="space-y-1.5">
+          <span className="block">API format</span>
+          <SearchableSelect
+            label="API format"
             value={format}
-            onChange={(event) => setFormat(FORMATS.find((entry) => entry.value === event.target.value)!.value)}
-          >
-            {FORMATS.map((entry) => (
-              <option key={entry.value} value={entry.value}>
-                {entry.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={FORMATS}
+            searchable={false}
+            onChange={(next) => setFormat(next as ProviderProbeInput["package"])}
+          />
+        </div>
         <label className="block space-y-1.5">
           <span>Base URL</span>
           <input
@@ -256,6 +253,7 @@ export function CustomProviderForm({
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
+                    className="size-4"
                     checked={model.enabled}
                     onChange={(event) =>
                       setModels((previous) =>

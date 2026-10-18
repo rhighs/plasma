@@ -7,6 +7,7 @@ import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPick
 import type { RecentProject } from "../../projects/model/recents"
 import { Modal } from "../../../shared/ui/Modal"
 import { Popover } from "../../../shared/ui/Popover"
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
 import { LAYER } from "../../../shared/lib/layers"
 import { Globe, Plus, RefreshCw, ChevronDown, ListFilter, Check } from "../../../shared/ui/icons"
 import { MCP_PROVIDER_LABELS, type McpConnection } from "../model/mcp"
@@ -480,24 +481,24 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
               {server.provider === "claude" ? (
                 <>
                   {!server.configPath ? (
-                    <label className="text-xs text-content/55">
-                      Scope{" "}
-                      <select
-                        aria-label={`Scope to remove ${server.name} from`}
+                    <div className="min-w-28 text-xs text-content/55">
+                      <span className="mb-1 block">Scope</span>
+                      <SearchableSelect
+                        label={`Scope to remove ${server.name} from`}
                         value={removeScopes[server.name] ?? "local"}
-                        onChange={(event) =>
+                        searchable={false}
+                        options={SCOPES.claude.map((option) => ({
+                          value: option,
+                          label: option[0].toUpperCase() + option.slice(1),
+                        }))}
+                        onChange={(next) =>
                           setRemoveScopes((current) => ({
                             ...current,
-                            [server.name]: event.target.value as Scope,
+                            [server.name]: next as Scope,
                           }))
                         }
-                        className="rounded border border-stroke bg-background-base px-1 py-1 text-content"
-                      >
-                        <option value="local">Local</option>
-                        <option value="project">Project</option>
-                        <option value="user">User</option>
-                      </select>
-                    </label>
+                      />
+                    </div>
                   ) : null}
                   <button
                     type="button"
