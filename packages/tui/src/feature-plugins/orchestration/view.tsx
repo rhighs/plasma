@@ -1,4 +1,3 @@
-import type { WorkflowRun } from "@supercode/client"
 import type { Plugin } from "@supercode/plugin/tui"
 import { TextAttributes } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -7,8 +6,7 @@ import { Locale } from "../../util/locale"
 import { agentTree, appendUnlistedSessions, treeRows } from "../../component/progress/agent-tree"
 import { AgentTreeView } from "../../component/progress/agent-tree-view"
 import { clock, GLYPH, SEP } from "../../component/progress/format"
-import { live, stages } from "../../component/progress/pipeline"
-import { accent, PipelineLine } from "../../component/progress/pipeline-view"
+import { live } from "../../component/progress/pipeline"
 import { pulseAt, useNow } from "../../component/progress/pulse"
 import { activity, outputTokens as tokens } from "../../component/progress/verb"
 import { currentRun, orchestration } from "../../context/orchestration"
@@ -33,8 +31,6 @@ import {
 type Context = Plugin.Context
 
 export const ROUTE = "workflow"
-
-const UNSETTLED = new Set<WorkflowRun["status"]>(["queued", "running", "waiting", "paused"])
 
 export type ProgressStyle = "tree" | "tabs" | "bar" | "palette"
 
@@ -73,11 +69,6 @@ export function Progress(props: {
   const ticking = createMemo(() => animate() && (tasks().length > 0 || children().length > 0 || run() !== undefined))
   const now = useNow(ticking)
   const pulse = () => pulseAt(now(), animate() && busy())
-  const list = createMemo(() => {
-    const item = run()
-    if (!item || !UNSETTLED.has(item.status)) return []
-    return stages(item, orchestration.steps[item.id] ?? [], tasks())
-  })
   const [selected, setSelected] = createSignal("")
   const [cursor, setCursor] = createSignal(0)
   const [width, setWidth] = createSignal(dims().width)
@@ -231,18 +222,13 @@ export function Progress(props: {
         setWidth(this.width)
       }}
     >
-      <Show when={list().length > 0 && run()}>
+      <Show when={run()}>
         {(item) => (
-          <box paddingLeft={1}>
-            <PipelineLine
-              theme={theme()}
-              run={item()}
-              stages={list()}
-              now={now()}
-              pulse={pulse()}
-              onOpen={props.onOpenRun}
-            />
-          </box>
+          <text paddingLeft={1} wrapMode="none" truncate fg={theme().text.muted} onMouseUp={() => props.onOpenRun?.()}>
+            <span style={{ fg: theme().text.base }}>{item().workflow}</span>
+            <span>{SEP}</span>
+            <span style={{ fg: live(item()) ? theme().text.activity : theme().text.muted }}>{item().status}</span>
+          </text>
         )}
       </Show>
       <Show when={style() !== "palette" && (style() === "tree" ? rows().length > 0 : children().length > 0)}>
@@ -467,7 +453,7 @@ export function WorkflowPage(props: {
           <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
             <box flexDirection="column" flexShrink={0}>
               <text wrapMode="none" truncate fg={theme().text.base}>
-                <span style={{ fg: activeRun() ? accent(theme()) : theme().text.muted }}>
+                <span style={{ fg: activeRun() ? theme().text.activity : theme().text.muted }}>
                   {activeRun()
                     ? pulse()
                     : GLYPH[

@@ -220,7 +220,7 @@ afterEach(() => {
   Date.now = realNow
 })
 
-test("inline progress shows the pipeline and only running child sessions at 44/80/120 columns", async () => {
+test("inline progress shows compact run state and only running child sessions at 44/80/120 columns", async () => {
   Date.now = () => NOW
   seed()
   const { ctx } = context(messages)
@@ -243,7 +243,8 @@ test("inline progress shows the pipeline and only running child sessions at 44/8
       expect(frame).not.toContain("○ 4 idle")
       if (width === 44) expect(frame).toContain("+1")
       else expect(frame).toContain("teammate: Review the API")
-      if (width > 44) expect(frame).toContain("ultra · ✓ plan ─▶ ◐ explore ×4")
+      expect(frame).toContain("ultra · running")
+      expect(frame).not.toContain("─▶")
     } finally {
       app.renderer.destroy()
     }
@@ -447,7 +448,8 @@ test("the palette style keeps the roster out of the way", async () => {
     console.log(`--- palette\n${frame}`)
     expect(frame).not.toContain("agents")
     expect(frame).not.toContain("↑↓ move")
-    expect(frame).toContain("ultra · ✓ plan ─▶ ◐ explore ×4")
+    expect(frame).toContain("ultra · running")
+    expect(frame).not.toContain("─▶")
   } finally {
     app.renderer.destroy()
   }
