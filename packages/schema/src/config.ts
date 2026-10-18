@@ -12,6 +12,7 @@ import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
 import { ConfigFormatter } from "./config/formatter.js"
 import { ConfigGoal } from "./config/goal.js"
+import { ConfigHarness } from "./config/harness.js"
 import { ConfigHooks } from "./config/hooks.js"
 import { ConfigLSP } from "./config/lsp.js"
 import { ConfigMCP } from "./config/mcp.js"
@@ -126,6 +127,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   goal: ConfigGoal.Info.pipe(optional).annotate({
     description: "Session goal behavior",
   }),
+  harness: ConfigHarness.Info.pipe(optional).annotate({
+    description: "Server-owned Codex and Claude harness launch configuration without credentials or environment values",
+  }),
   workflow: ConfigWorkflow.Info.pipe(optional).annotate({
     description: "Workflow verification gates and limits",
   }),
@@ -151,6 +155,15 @@ export const Patch = Schema.Struct({
   ),
   goal: Schema.optionalKey(
     Schema.Struct({ auto_continue: field(Schema.Boolean), auto_complete: field(Schema.Boolean) }),
+  ),
+  harness: Schema.optionalKey(
+    Schema.Struct({
+      enabled: field(Schema.Boolean),
+      default: field(ConfigHarness.Provider),
+      providers: Schema.optionalKey(
+        Schema.Struct({ codex: field(ConfigHarness.ProviderConfig), claude: field(ConfigHarness.ProviderConfig) }),
+      ),
+    }),
   ),
   compaction: Schema.optionalKey(
     Schema.Struct({

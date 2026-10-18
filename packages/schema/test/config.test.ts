@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Config } from "../src/config.js"
+import { ConfigHarness } from "../src/config/harness.js"
 import { ConfigAgent } from "../src/config/agent.js"
 import { ConfigMCP } from "../src/config/mcp.js"
 import { ConfigProvider } from "../src/config/provider.js"
@@ -10,6 +11,21 @@ import { AbsolutePath } from "../src/schema.js"
 import { WebSearch } from "../src/websearch.js"
 
 describe("Config.Entry", () => {
+  test("exposes non-secret harness configuration only", () => {
+    const input = {
+      harness: {
+        enabled: true,
+        default: "codex",
+        providers: {
+          codex: { executable: "codex", profile: "work", enabled: true },
+        },
+      },
+    } as const
+
+    expect(Schema.encodeSync(Config.Info)(Schema.decodeUnknownSync(Config.Info)(input))).toEqual(input)
+    expect(ConfigHarness.Info.fields).not.toHaveProperty("credentials")
+    expect(ConfigHarness.ProviderConfig.fields).not.toHaveProperty("environment")
+  })
   test("accepts directory-only worktree config and omits it when absent", () => {
     const decode = Schema.decodeUnknownSync(Config.Info)
     const input = { worktree: { directory: "../worktrees" } }

@@ -10,6 +10,7 @@ import { Event } from "./event.js"
 import { FileSystem } from "./filesystem.js"
 import { FileSystemV1 } from "./filesystem-v1.js"
 import { Form } from "./form.js"
+import { Harness } from "./harness.js"
 import { Channel } from "./channel.js"
 import { Mailbox } from "./mailbox.js"
 import { InstallationEvent } from "./installation-event.js"
@@ -54,6 +55,7 @@ const foundationDefinitions = Event.inventory(
   ...Model.Event.Definitions,
   ...Agent.Event.Definitions,
   ...coreDefinitions,
+  ...Harness.Event.Definitions,
 )
 
 const featureDefinitions = Event.inventory(
