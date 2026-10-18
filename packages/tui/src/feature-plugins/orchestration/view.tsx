@@ -53,6 +53,14 @@ export function Progress(props: {
   const dims = useTerminalDimensions()
   const tasks = createMemo(() => orchestration.tasks[props.sessionID] ?? [])
   const run = createMemo(() => currentRun(props.sessionID))
+  const agents = createMemo(() => {
+    const item = run()
+    if (!item) return 0
+    const taskIDs = new Set(
+      (orchestration.steps[item.id] ?? []).flatMap((step) => (step.taskID ? [step.taskID] : [])),
+    )
+    return tasks().filter((task) => taskIDs.has(task.id) || task.workflow?.runID === item.id).length
+  })
   const children = createMemo(() =>
     props.context.data.session
       .family(props.sessionID)
@@ -228,6 +236,10 @@ export function Progress(props: {
             <span style={{ fg: theme().text.base }}>{item().workflow}</span>
             <span>{SEP}</span>
             <span style={{ fg: live(item()) ? theme().text.activity : theme().text.muted }}>{item().status}</span>
+            <Show when={style() !== "palette" && agents() > 0}>
+              <span>{SEP}</span>
+              <span>{agents()} agents</span>
+            </Show>
           </text>
         )}
       </Show>

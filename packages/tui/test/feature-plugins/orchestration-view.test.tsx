@@ -243,7 +243,7 @@ test("inline progress shows compact run state and only running child sessions at
       expect(frame).not.toContain("○ 4 idle")
       if (width === 44) expect(frame).toContain("+1")
       else expect(frame).toContain("teammate: Review the API")
-      expect(frame).toContain("ultra · running")
+      expect(frame).toContain("ultra · running · 5 agents")
       expect(frame).not.toContain("─▶")
     } finally {
       app.renderer.destroy()
