@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { descriptionExcerpt } from "./InboxPrOverview";
+import { describe, expect, it } from "vitest"
+import { descriptionExcerpt } from "./InboxPrOverview"
 
 describe("descriptionExcerpt", () => {
   it("keeps short plain descriptions whole", () => {
@@ -7,8 +7,8 @@ describe("descriptionExcerpt", () => {
       text: "Fixes the retry loop.",
       images: 0,
       truncated: false,
-    });
-  });
+    })
+  })
 
   it("strips markdown and media, counting images for the expand hint", () => {
     const excerpt = descriptionExcerpt(
@@ -22,15 +22,15 @@ describe("descriptionExcerpt", () => {
         "const hidden = true;",
         "```",
       ].join("\n"),
-    );
-    expect(excerpt.text).toBe("Summary\nAdds an idempotency key (ENG-142)");
-    expect(excerpt.images).toBe(2);
-    expect(excerpt.truncated).toBe(true);
-  });
+    )
+    expect(excerpt.text).toBe("Summary\nAdds an idempotency key (ENG-142)")
+    expect(excerpt.images).toBe(2)
+    expect(excerpt.truncated).toBe(true)
+  })
 
   it("collapses long bodies to the lead lines", () => {
-    const excerpt = descriptionExcerpt("a\nb\nc\nd\ne\nf");
-    expect(excerpt.text).toBe("a\nb\nc\nd");
-    expect(excerpt.truncated).toBe(true);
-  });
-});
+    const excerpt = descriptionExcerpt("a\nb\nc\nd\ne\nf")
+    expect(excerpt.text).toBe("a\nb\nc\nd")
+    expect(excerpt.truncated).toBe(true)
+  })
+})

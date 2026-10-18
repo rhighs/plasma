@@ -9,7 +9,6 @@ if (!expectedBunVersion) {
   throw new Error("packageManager field not found in root package.json")
 }
 
-// relax version requirement
 const expectedBunVersionRange = `^${expectedBunVersion}`
 
 if (!semver.satisfies(process.versions.bun, expectedBunVersionRange)) {
@@ -19,14 +18,16 @@ if (!semver.satisfies(process.versions.bun, expectedBunVersionRange)) {
 const CHANNEL = process.env["SUPERCODE_CHANNEL"] || "stable"
 const VERSION: string = process.env["SUPERCODE_VERSION"] || `${rootPkg.version}+${build()}`
 
-function build() {
+function build(): string {
   const git = (...args: string[]) =>
-    Bun.spawnSync(["git", ...args], { cwd: path.dirname(rootPkgPath) }).stdout.toString().trim()
+    Bun.spawnSync(["git", ...args], { cwd: path.dirname(rootPkgPath) })
+      .stdout.toString()
+      .trim()
   const sha = git("rev-parse", "--short", "HEAD")
   return git("status", "--porcelain", "--untracked-files=no") ? `${sha}.dirty.${Date.now()}` : sha
 }
 
-export const Script = {
+export const Script: { readonly channel: string; readonly version: string } = {
   get channel() {
     return CHANNEL
   },

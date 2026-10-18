@@ -24,7 +24,10 @@ test("registers every ultracode glow scope with distinct rainbow hues", () => {
     }
   })
   expect(
-    resolved.map(({ mode, base, shimmer }) => [mode, [...base, ...shimmer].some((id) => id === null || id === undefined)]),
+    resolved.map(({ mode, base, shimmer }) => [
+      mode,
+      [...base, ...shimmer].some((id) => id === null || id === undefined),
+    ]),
   ).toEqual([
     ["light", false],
     ["dark", false],

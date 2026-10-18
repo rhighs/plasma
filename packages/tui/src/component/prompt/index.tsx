@@ -1317,7 +1317,7 @@ export function Prompt(props: PromptProps) {
       sessionID = created.id
       session = data.session.get(created.id)
       newSession = {
-        gate: created.request.then(async (info) => {
+        gate: created.request.then(async (_info) => {
           if (terminalEnvironment.variables !== undefined) {
             await client.api.session.environment({ sessionID: created.id, variables: terminalEnvironment.variables })
           }

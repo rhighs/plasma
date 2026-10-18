@@ -1,4 +1,4 @@
-import { RefreshCw, Search } from "../../../shared/ui/icons";
+import { RefreshCw, Search } from "../../../shared/ui/icons"
 import {
   useEffect,
   useMemo,
@@ -6,8 +6,8 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-} from "react";
-import { createPortal } from "react-dom";
+} from "react"
+import { createPortal } from "react-dom"
 import {
   loadProjectFiles,
   peekProjectFiles,
@@ -15,190 +15,176 @@ import {
   recentOpenedFiles,
   rememberOpenedFile,
   type RankedFile,
-} from "../model/fileIndex";
-import { LAYER } from "../../../shared/lib/layers";
-import { fuzzyMatch, type FuzzyHit } from "../../../shared/lib/fuzzy";
-import {
-  looksLikeProject,
-} from "../../projects/model/recents";
-import type { OpenFileFn } from "../../search/model/search";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { FileTypeIcon } from "./FileTypeIcon";
-import { MatchText } from "../../../shared/ui/MatchText";
-import { MOD, SHIFT } from "../../../platform/tauri/platform";
+} from "../model/fileIndex"
+import { LAYER } from "../../../shared/lib/layers"
+import { fuzzyMatch, type FuzzyHit } from "../../../shared/lib/fuzzy"
+import { looksLikeProject } from "../../projects/model/recents"
+import type { OpenFileFn } from "../../search/model/search"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { FileTypeIcon } from "./FileTypeIcon"
+import { MatchText } from "../../../shared/ui/MatchText"
+import { MOD, SHIFT } from "../../../platform/tauri/platform"
 type Action = {
-  id: string;
-  label: string;
-  hint?: string;
-};
-
-type RankedAction = Action & FuzzyHit;
-export function reloadActionHint(mod = MOD, shift = SHIFT) {
-  return `${mod}${shift}R`;
+  id: string
+  label: string
+  hint?: string
 }
 
-const ACTIONS: Action[] = [
-  { id: "reload", label: "Reload Supercode", hint: reloadActionHint() },
-];
+type RankedAction = Action & FuzzyHit
+export function reloadActionHint(mod = MOD, shift = SHIFT) {
+  return `${mod}${shift}R`
+}
+
+const ACTIONS: Action[] = [{ id: "reload", label: "Reload Supercode", hint: reloadActionHint() }]
 
 type Props = {
-  open: boolean;
-  cwd: string;
-  openPaths?: string[];
-  initialQuery?: string;
-  onOpenFile: OpenFileFn;
-  onRunAction: (id: string) => void;
-  onClose: () => void;
-};
+  open: boolean
+  cwd: string
+  openPaths?: string[]
+  initialQuery?: string
+  onOpenFile: OpenFileFn
+  onRunAction: (id: string) => void
+  onClose: () => void
+}
 
-export function FilePicker({
-  open,
-  cwd,
-  openPaths = [],
-  initialQuery = "",
-  onOpenFile,
-  onRunAction,
-  onClose,
-}: Props) {
-  const peekFiles = () => peekProjectFiles(cwd);
-  const search = useRef<HTMLInputElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const [query, setQuery] = useState(initialQuery);
-  const [active, setActive] = useState(0);
-  const [files, setFiles] = useState(() => peekFiles() ?? []);
-  const [loading, setLoading] = useState(() => peekFiles() == null);
-  const [error, setError] = useState<string | null>(null);
+export function FilePicker({ open, cwd, openPaths = [], initialQuery = "", onOpenFile, onRunAction, onClose }: Props) {
+  const peekFiles = () => peekProjectFiles(cwd)
+  const search = useRef<HTMLInputElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const [query, setQuery] = useState(initialQuery)
+  const [active, setActive] = useState(0)
+  const [files, setFiles] = useState(() => peekFiles() ?? [])
+  const [loading, setLoading] = useState(() => peekFiles() == null)
+  const [error, setError] = useState<string | null>(null)
 
   const recents = useMemo(() => {
-    const out: string[] = [];
-    const seen = new Set<string>();
+    const out: string[] = []
+    const seen = new Set<string>()
     for (const path of [...recentOpenedFiles(cwd), ...openPaths]) {
-      if (seen.has(path)) continue;
-      seen.add(path);
-      out.push(path);
+      if (seen.has(path)) continue
+      seen.add(path)
+      out.push(path)
     }
-    return out;
-  }, [cwd, openPaths, open]);
-  const paletteMode = query.trim().startsWith(">");
-  const actionQuery = paletteMode ? query.trim().slice(1).trim() : "";
+    return out
+  }, [cwd, openPaths, open])
+  const paletteMode = query.trim().startsWith(">")
+  const actionQuery = paletteMode ? query.trim().slice(1).trim() : ""
 
   const results = useMemo(
     () => (paletteMode ? [] : rankProjectFiles(files, query, recents)),
     [files, paletteMode, query, recents],
-  );
+  )
   const actionResults = useMemo((): RankedAction[] => {
-    if (!paletteMode) return [];
+    if (!paletteMode) return []
     if (!actionQuery) {
       return ACTIONS.map((action) => ({
         ...action,
         score: 0,
         positions: [],
-      }));
+      }))
     }
     return ACTIONS.flatMap((action) => {
-      const hit = fuzzyMatch(actionQuery, action.label);
-      return hit ? [{ ...action, ...hit }] : [];
-    }).sort((a, b) => b.score - a.score);
-  }, [actionQuery, paletteMode]);
-  const optionCount = paletteMode ? actionResults.length : results.length;
+      const hit = fuzzyMatch(actionQuery, action.label)
+      return hit ? [{ ...action, ...hit }] : []
+    }).sort((a, b) => b.score - a.score)
+  }, [actionQuery, paletteMode])
+  const optionCount = paletteMode ? actionResults.length : results.length
 
   useEffect(() => {
-    if (!open) return;
-    setQuery(initialQuery);
-    setActive(0);
-    setError(null);
-    const searchable = looksLikeProject(cwd);
-    const cached = peekFiles();
+    if (!open) return
+    setQuery(initialQuery)
+    setActive(0)
+    setError(null)
+    const searchable = looksLikeProject(cwd)
+    const cached = peekFiles()
     if (cached) {
-      setFiles(cached);
-      setLoading(false);
+      setFiles(cached)
+      setLoading(false)
     } else {
-      setFiles([]);
-      setLoading(searchable);
+      setFiles([])
+      setLoading(searchable)
     }
     if (!searchable) {
-      setLoading(false);
-      return;
+      setLoading(false)
+      return
     }
-    let cancelled = false;
+    let cancelled = false
     void loadProjectFiles(cwd, true)
       .then((next) => {
-        if (cancelled) return;
-        setFiles(next);
-        setLoading(false);
+        if (cancelled) return
+        setFiles(next)
+        setLoading(false)
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
-        setLoading(false);
-      });
+        if (cancelled) return
+        setError(err instanceof Error ? err.message : String(err))
+        setLoading(false)
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [open, cwd, initialQuery]);
+      cancelled = true
+    }
+  }, [open, cwd, initialQuery])
 
   useEffect(() => {
-    setActive((index) =>
-      optionCount === 0 ? 0 : Math.min(index, optionCount - 1),
-    );
-  }, [optionCount]);
+    setActive((index) => (optionCount === 0 ? 0 : Math.min(index, optionCount - 1)))
+  }, [optionCount])
 
   useEffect(() => {
-    if (!open) return;
-    search.current?.focus();
-  }, [open]);
+    if (!open) return
+    search.current?.focus()
+  }, [open])
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
+      if (e.key !== "Escape") return
+      e.preventDefault()
+      e.stopPropagation()
+      onCloseRef.current()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [open])
 
-  if (!open) return null;
+  if (!open) return null
 
   const pick = (file: RankedFile) => {
-    rememberOpenedFile(cwd, file.path);
-    onOpenFile(file.path, undefined, { exact: true });
-    onClose();
-  };
+    rememberOpenedFile(cwd, file.path)
+    onOpenFile(file.path, undefined, { exact: true })
+    onClose()
+  }
   const runAction = (action: RankedAction) => {
-    onRunAction(action.id);
-    onClose();
-  };
+    onRunAction(action.id)
+    onClose()
+  }
 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
-      e.preventDefault();
-      if (optionCount === 0) return;
-      setActive((index) => (index + 1) % optionCount);
-      return;
+      e.preventDefault()
+      if (optionCount === 0) return
+      setActive((index) => (index + 1) % optionCount)
+      return
     }
     if (e.key === "ArrowUp") {
-      e.preventDefault();
-      if (optionCount === 0) return;
-      setActive((index) => (index - 1 + optionCount) % optionCount);
-      return;
+      e.preventDefault()
+      if (optionCount === 0) return
+      setActive((index) => (index - 1 + optionCount) % optionCount)
+      return
     }
     if (e.key === "Enter") {
-      e.preventDefault();
+      e.preventDefault()
       if (paletteMode) {
-        const action = actionResults[active];
-        if (action) runAction(action);
+        const action = actionResults[active]
+        if (action) runAction(action)
       } else {
-        const file = results[active];
-        if (file) pick(file);
+        const file = results[active]
+        if (file) pick(file)
       }
-      return;
+      return
     }
-    if (e.key === "Tab") e.preventDefault();
-  };
+    if (e.key === "Tab") e.preventDefault()
+  }
 
   const empty = emptyLabel({
     cwd,
@@ -209,7 +195,7 @@ export function FilePicker({
     matchCount: results.length,
     paletteMode,
     actionCount: actionResults.length,
-  });
+  })
 
   return createPortal(
     <div className="fixed inset-0" style={{ zIndex: LAYER.dialog }}>
@@ -236,8 +222,8 @@ export function FilePicker({
               autoCapitalize="off"
               className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
               onChange={(e) => {
-                setQuery(e.target.value);
-                setActive(0);
+                setQuery(e.target.value)
+                setActive(0)
               }}
               onKeyDown={onSearchKey}
             />
@@ -254,18 +240,12 @@ export function FilePicker({
             onRun={runAction}
           />
         ) : (
-          <FileList
-            files={results}
-            active={active}
-            query={query}
-            onActive={setActive}
-            onPick={pick}
-          />
+          <FileList files={results} active={active} query={query} onActive={setActive} onPick={pick} />
         )}
       </div>
     </div>,
     document.body,
-  );
+  )
 }
 
 function emptyLabel({
@@ -278,24 +258,24 @@ function emptyLabel({
   paletteMode,
   actionCount,
 }: {
-  cwd: string;
-  query: string;
-  loading: boolean;
-  error: string | null;
-  fileCount: number;
-  matchCount: number;
-  paletteMode: boolean;
-  actionCount: number;
+  cwd: string
+  query: string
+  loading: boolean
+  error: string | null
+  fileCount: number
+  matchCount: number
+  paletteMode: boolean
+  actionCount: number
 }): string | null {
-  if (paletteMode) return actionCount === 0 ? "No matching commands" : null;
-  if (error && fileCount === 0) return error;
-  if (!looksLikeProject(cwd)) return "Open a project to search files";
-  if (loading && fileCount === 0) return "Indexing files…";
-  if (fileCount === 0) return "No files found";
+  if (paletteMode) return actionCount === 0 ? "No matching commands" : null
+  if (error && fileCount === 0) return error
+  if (!looksLikeProject(cwd)) return "Open a project to search files"
+  if (loading && fileCount === 0) return "Indexing files…"
+  if (fileCount === 0) return "No files found"
   if (matchCount === 0) {
-    return query.trim() ? "No matching files" : "Type a file name to search";
+    return query.trim() ? "No matching files" : "Type a file name to search"
   }
-  return null;
+  return null
 }
 
 function ActionList({
@@ -305,18 +285,18 @@ function ActionList({
   onActive,
   onRun,
 }: {
-  actions: RankedAction[];
-  active: number;
-  query: string;
-  onActive: (index: number) => void;
-  onRun: (action: RankedAction) => void;
+  actions: RankedAction[]
+  active: number
+  query: string
+  onActive: (index: number) => void
+  onRun: (action: RankedAction) => void
 }) {
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const activeRef = useRef<HTMLButtonElement>(null);
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
+  const activeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    activeRef.current?.scrollIntoView({ block: "nearest" })
+  }, [active])
 
   return (
     <div
@@ -326,7 +306,7 @@ function ActionList({
       className="max-h-[min(380px,50vh)] overflow-y-auto overscroll-none px-1.5 pb-1.5"
     >
       {actions.map((action, index) => {
-        const highlighted = index === active;
+        const highlighted = index === active
         return (
           <button
             key={action.id}
@@ -341,16 +321,9 @@ function ActionList({
               highlighted ? "bg-selection text-content" : "text-content"
             }`}
           >
-            <RefreshCw
-              className="size-4 shrink-0 text-content/50"
-              strokeWidth={1.75}
-            />
+            <RefreshCw className="size-4 shrink-0 text-content/50" strokeWidth={1.75} />
             <span className="min-w-0 flex-1 truncate">
-              <MatchText
-                text={action.label}
-                positions={action.positions}
-                active={Boolean(query)}
-              />
+              <MatchText text={action.label} positions={action.positions} active={Boolean(query)} />
             </span>
             {action.hint ? (
               <kbd className="ml-auto shrink-0 rounded border border-content/10 bg-content/5 px-1.5 py-0.5 font-mono text-[10px] text-content/50">
@@ -358,10 +331,10 @@ function ActionList({
               </kbd>
             ) : null}
           </button>
-        );
+        )
       })}
     </div>
-  );
+  )
 }
 function FileList({
   files,
@@ -370,42 +343,42 @@ function FileList({
   onActive,
   onPick,
 }: {
-  files: RankedFile[];
-  active: number;
-  query: string;
-  onActive: (index: number) => void;
-  onPick: (file: RankedFile) => void;
+  files: RankedFile[]
+  active: number
+  query: string
+  onActive: (index: number) => void
+  onPick: (file: RankedFile) => void
 }) {
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const activeRef = useRef<HTMLButtonElement>(null);
-  const pointer = useRef({ x: Number.NaN, y: Number.NaN, allow: false });
-  const fromPointer = useRef(false);
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
+  const activeRef = useRef<HTMLButtonElement>(null)
+  const pointer = useRef({ x: Number.NaN, y: Number.NaN, allow: false })
+  const fromPointer = useRef(false)
 
   useEffect(() => {
-    pointer.current.allow = false;
-  }, [files]);
+    pointer.current.allow = false
+  }, [files])
 
   useEffect(() => {
     if (fromPointer.current) {
-      fromPointer.current = false;
-      return;
+      fromPointer.current = false
+      return
     }
-    pointer.current.allow = false;
-    activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    pointer.current.allow = false
+    activeRef.current?.scrollIntoView({ block: "nearest" })
+  }, [active])
 
   const onListMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (e.clientX === pointer.current.x && e.clientY === pointer.current.y) {
-      return;
+      return
     }
-    pointer.current = { x: e.clientX, y: e.clientY, allow: true };
-  };
+    pointer.current = { x: e.clientX, y: e.clientY, allow: true }
+  }
 
   const onRowEnter = (index: number) => {
-    if (!pointer.current.allow) return;
-    fromPointer.current = true;
-    onActive(index);
-  };
+    if (!pointer.current.allow) return
+    fromPointer.current = true
+    onActive(index)
+  }
 
   return (
     <div
@@ -416,10 +389,10 @@ function FileList({
       className="max-h-[min(380px,50vh)] overflow-y-auto overscroll-none px-1.5 pb-1.5"
     >
       {files.map((file, index) => {
-        const highlighted = index === active;
-        const slash = file.relative.lastIndexOf("/");
-        const dir = slash === -1 ? "" : file.relative.slice(0, slash);
-        const nameOffset = slash === -1 ? 0 : slash + 1;
+        const highlighted = index === active
+        const slash = file.relative.lastIndexOf("/")
+        const dir = slash === -1 ? "" : file.relative.slice(0, slash)
+        const nameOffset = slash === -1 ? 0 : slash + 1
         return (
           <button
             key={file.path}
@@ -440,9 +413,7 @@ function FileList({
             <span className="min-w-0 flex-1 truncate">
               <MatchText
                 text={file.name}
-                positions={file.positions
-                  .filter((pos) => pos >= nameOffset)
-                  .map((pos) => pos - nameOffset)}
+                positions={file.positions.filter((pos) => pos >= nameOffset).map((pos) => pos - nameOffset)}
                 active={Boolean(query.trim())}
               />
             </span>
@@ -456,8 +427,8 @@ function FileList({
               </span>
             ) : null}
           </button>
-        );
+        )
       })}
     </div>
-  );
+  )
 }

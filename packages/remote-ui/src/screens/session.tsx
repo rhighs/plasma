@@ -1,7 +1,22 @@
 import { Text, View } from "react-native"
-import { Button, ConnectionStatusLine, EmptyState, ErrorState, LoadingState, Note, PresenceDot, Screen } from "../components/index.js"
+import {
+  Button,
+  ConnectionStatusLine,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Note,
+  PresenceDot,
+  Screen,
+} from "../components/index.js"
 import { sessionViewColor, sessionViewLabel, sessionViewNote, sessionViewState } from "../components/sessions.js"
-import { Transcript, rowsOf, type TranscriptChange, type TranscriptRow, type TranscriptState } from "../components/transcript.js"
+import {
+  Transcript,
+  rowsOf,
+  type TranscriptChange,
+  type TranscriptRow,
+  type TranscriptState,
+} from "../components/transcript.js"
 import { entriesOf, relativeTime, sessionTitle, useMachineSessions, useSubscription } from "../data/index.js"
 import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
@@ -133,7 +148,9 @@ export function SessionScreen(props: SessionScreenProps) {
             attempt: remote.connection?.attempt() ?? 0,
             error: remote.connection?.error(),
           }}
-          onResync={remote.connection === undefined ? undefined : () => remote.connection?.resync("Asked from the session view")}
+          onResync={
+            remote.connection === undefined ? undefined : () => remote.connection?.resync("Asked from the session view")
+          }
         />
         {back === undefined ? undefined : <View style={{ flexDirection: "row" }}>{back}</View>}
       </View>
@@ -149,13 +166,13 @@ export function SessionScreen(props: SessionScreenProps) {
         {props.transcript === undefined ? (
           <View style={{ gap: theme.space.md, padding: theme.space.lg }}>
             <Note tone="info" title="Live messages are not streaming yet">
-              Session snapshots arrive from the machine; its event stream does not publish message frames yet, so this view
-              shows the session's last known state rather than a transcript. The connection above is real: a drop here is a
-              connection state, not a failed session.
+              Session snapshots arrive from the machine; its event stream does not publish message frames yet, so this
+              view shows the session's last known state rather than a transcript. The connection above is real: a drop
+              here is a connection state, not a failed session.
             </Note>
             <Text style={{ color: theme.text.muted, fontSize: theme.type.size.sm }}>
-              When the machine publishes message frames they render here as turns — the prompt, the work folded behind one
-              line, the answer — with a gap marked wherever the stream lost messages.
+              When the machine publishes message frames they render here as turns — the prompt, the work folded behind
+              one line, the answer — with a gap marked wherever the stream lost messages.
             </Text>
           </View>
         ) : rows.length === 0 ? (
@@ -179,7 +196,9 @@ export function SessionScreen(props: SessionScreenProps) {
           paddingVertical: theme.space.md,
         }}
       >
-        <View style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm, justifyContent: "space-between" }}>
+        <View
+          style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm, justifyContent: "space-between" }}
+        >
           <Text style={{ color: theme.text.muted, fontSize: theme.type.size.xs }}>
             {changes.length === 0
               ? "Changes since this session's last turn"
@@ -188,8 +207,12 @@ export function SessionScreen(props: SessionScreenProps) {
           <View style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm }}>
             {changes.length === 0 ? null : (
               <>
-                <Text style={{ color: theme.diff.added.text, fontSize: theme.type.size.xs }}>+{totalOf(changes, "additions")}</Text>
-                <Text style={{ color: theme.diff.removed.text, fontSize: theme.type.size.xs }}>-{totalOf(changes, "deletions")}</Text>
+                <Text style={{ color: theme.diff.added.text, fontSize: theme.type.size.xs }}>
+                  +{totalOf(changes, "additions")}
+                </Text>
+                <Text style={{ color: theme.diff.removed.text, fontSize: theme.type.size.xs }}>
+                  -{totalOf(changes, "deletions")}
+                </Text>
               </>
             )}
           </View>

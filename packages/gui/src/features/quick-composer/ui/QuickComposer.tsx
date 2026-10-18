@@ -1,9 +1,5 @@
-import { QuickWorkspaceControls } from "./QuickWorkspaceControls";
-import {
-  workspaceForProject,
-  quickWorkspaceLaunch,
-  type QuickWorkspace,
-} from "../model/quickWorkspace";
+import { QuickWorkspaceControls } from "./QuickWorkspaceControls"
+import { workspaceForProject, quickWorkspaceLaunch, type QuickWorkspace } from "../model/quickWorkspace"
 import {
   useCallback,
   useEffect,
@@ -13,23 +9,13 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { prettyParent, projectName } from "../../../shared/lib/paths";
-import {
-  ChevronDown,
-  Search,
-  Plus,
-  X,
-  ImagePlus,
-  Maximize2,
-} from "../../../shared/ui/icons";
-import {
-  QuickProjectIcon,
-  loadQuickProjectAppearance,
-} from "./QuickProjectIcon";
+} from "react"
+import { invoke } from "@tauri-apps/api/core"
+import { emit, listen } from "@tauri-apps/api/event"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { prettyParent, projectName } from "../../../shared/lib/paths"
+import { ChevronDown, Search, Plus, X, ImagePlus, Maximize2 } from "../../../shared/ui/icons"
+import { QuickProjectIcon, loadQuickProjectAppearance } from "./QuickProjectIcon"
 import {
   getModelSnapshot,
   subscribeModels,
@@ -37,37 +23,28 @@ import {
   loadLastModelSettings,
   saveLastModelSettings,
   saveRecentModelChoice,
-} from "../../sessions/model/models";
+} from "../../sessions/model/models"
 import {
   DEFAULT_RUNTIME_MODE,
   HARNESS_TITLE,
   RUNTIME_MODE_LABEL,
   type HarnessId,
   type RuntimeMode,
-} from "../../sessions/model/session";
-import { Popover } from "../../../shared/ui/Popover";
-import { AttachmentChip } from "../../sessions/ui/AttachmentChip";
-import { quickLaunchAttachments } from "../model/quickAttachments";
-import { useQuickAttachments } from "./useQuickAttachments";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import { QuickModelSelector } from "./QuickModelSelector";
-import { QuickPermissionIcon, QuickPermissions } from "./QuickPermissions";
-import { useQuickPickerMotion } from "./useQuickPickerMotion";
-import { OPERATOR_COMMAND } from "../../sessions/model/operatorCommand";
-import { ORCHESTRATOR_COMMAND } from "../../sessions/model/orchestratorCommand";
-import { PLAN_COMMAND } from "../../sessions/model/plan";
-import { DRAFT_COMMAND } from "../../sessions/model/draftCommand";
-import {
-  leadingModeCommand,
-  MODE_COMMAND_STYLES,
-  ModeCommandText,
-} from "../../sessions/ui/modeCommands";
-import {
-  rankSkills,
-  replaceSlashToken,
-  slashTokenAt,
-  type SlashToken,
-} from "../../skills/model/slashCommands";
+} from "../../sessions/model/session"
+import { Popover } from "../../../shared/ui/Popover"
+import { AttachmentChip } from "../../sessions/ui/AttachmentChip"
+import { quickLaunchAttachments } from "../model/quickAttachments"
+import { useQuickAttachments } from "./useQuickAttachments"
+import { HarnessIcon } from "../../sessions/ui/HarnessIcon"
+import { QuickModelSelector } from "./QuickModelSelector"
+import { QuickPermissionIcon, QuickPermissions } from "./QuickPermissions"
+import { useQuickPickerMotion } from "./useQuickPickerMotion"
+import { OPERATOR_COMMAND } from "../../sessions/model/operatorCommand"
+import { ORCHESTRATOR_COMMAND } from "../../sessions/model/orchestratorCommand"
+import { PLAN_COMMAND } from "../../sessions/model/plan"
+import { DRAFT_COMMAND } from "../../sessions/model/draftCommand"
+import { leadingModeCommand, MODE_COMMAND_STYLES, ModeCommandText } from "../../sessions/ui/modeCommands"
+import { rankSkills, replaceSlashToken, slashTokenAt, type SlashToken } from "../../skills/model/slashCommands"
 import {
   applyQuickCatalog,
   filterQuickProjects,
@@ -80,273 +57,235 @@ import {
   rememberQuickProject,
   resolveQuickModel,
   type QuickLaunch,
-} from "../model/quickComposer";
+} from "../model/quickComposer"
 
 /** Tallest the prompt grows before it scrolls, in px. */
-const PROMPT_MAX_HEIGHT = 220;
+const PROMPT_MAX_HEIGHT = 220
 
 /** Commands the floating composer offers after a leading `/`. */
-const MODE_COMMANDS = [
-  PLAN_COMMAND,
-  OPERATOR_COMMAND,
-  ORCHESTRATOR_COMMAND,
-  DRAFT_COMMAND,
-];
-const MODE_NAMES: ReadonlySet<string> = new Set(
-  MODE_COMMANDS.map((command) => command.name),
-);
+const MODE_COMMANDS = [PLAN_COMMAND, OPERATOR_COMMAND, ORCHESTRATOR_COMMAND, DRAFT_COMMAND]
+const MODE_NAMES: ReadonlySet<string> = new Set(MODE_COMMANDS.map((command) => command.name))
 /** Sized for the 16px prompt, as the main composer's indent is for 14px. */
-const MODE_INDENT = "15px";
+const MODE_INDENT = "15px"
 
 /** The mode a prompt starts with, and the prompt the session should get. */
 export function quickPromptMode(text: string): {
-  prompt: string;
-  mode: string | null;
+  prompt: string
+  mode: string | null
 } {
-  const match = text.match(/^\/([a-z]+)(?=\s|$)\s*/);
-  const mode = match?.[1] && MODE_NAMES.has(match[1]) ? match[1] : null;
+  const match = text.match(/^\/([a-z]+)(?=\s|$)\s*/)
+  const mode = match?.[1] && MODE_NAMES.has(match[1]) ? match[1] : null
   // The workspace reads Operator from the prompt itself.
-  if (!mode || mode === OPERATOR_COMMAND.name) return { prompt: text, mode };
-  return { prompt: text.slice(match![0].length), mode };
+  if (!mode || mode === OPERATOR_COMMAND.name) return { prompt: text, mode }
+  return { prompt: text.slice(match![0].length), mode }
 }
 
 export function QuickComposer({ onShown }: { onShown: () => void }) {
-  const [projects, setProjects] = useState(loadQuickProjects);
-  const [projectAppearance, setProjectAppearance] = useState(
-    loadQuickProjectAppearance,
-  );
-  const [availableHarnesses, setAvailableHarnesses] = useState<
-    HarnessId[] | null
-  >(null);
-  const [cwd, setCwd] = useState(() => initialQuickProject(projects));
-  const [choice, setChoice] = useState(initialQuickChoice);
+  const [projects, setProjects] = useState(loadQuickProjects)
+  const [projectAppearance, setProjectAppearance] = useState(loadQuickProjectAppearance)
+  const [availableHarnesses, setAvailableHarnesses] = useState<HarnessId[] | null>(null)
+  const [cwd, setCwd] = useState(() => initialQuickProject(projects))
+  const [choice, setChoice] = useState(initialQuickChoice)
   const [workspaceChoice, setWorkspaceChoice] = useState<QuickWorkspace>({
     cwd,
     mode: "current",
-  });
-  const workspace = workspaceForProject(workspaceChoice, cwd);
-  const [gitOpen, setGitOpen] = useState(false);
+  })
+  const workspace = workspaceForProject(workspaceChoice, cwd)
+  const [gitOpen, setGitOpen] = useState(false)
   // Re-render when a workspace window's live catalog lands.
-  const catalogVersion = useSyncExternalStore(
-    subscribeModels,
-    getModelSnapshot,
-  );
-  const [modelSettings, setModelSettings] = useState(loadLastModelSettings);
-  const [runtimeMode, setRuntimeMode] =
-    useState<RuntimeMode>(DEFAULT_RUNTIME_MODE);
-  const [prompt, setPrompt] = useState("");
-  const leadingMode = leadingModeCommand(prompt, MODE_NAMES);
-  const [slash, setSlash] = useState<SlashToken | null>(null);
-  const [picker, setPicker] = useState<
-    "project" | "model" | "permissions" | "attachments" | "commands" | null
-  >(null);
-  const [query, setQuery] = useState("");
-  const [highlight, setHighlight] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const attachments = useQuickAttachments(!busy, setError);
-  const frameRef = useRef<HTMLDivElement>(null);
-  const pickerRef = useRef<HTMLDivElement>(null);
-  const plusRef = useRef<HTMLButtonElement>(null);
-  const promptRef = useRef<HTMLTextAreaElement>(null);
-  const highlightRef = useRef<HTMLDivElement>(null);
-  const queryRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot)
+  const [modelSettings, setModelSettings] = useState(loadLastModelSettings)
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(DEFAULT_RUNTIME_MODE)
+  const [prompt, setPrompt] = useState("")
+  const leadingMode = leadingModeCommand(prompt, MODE_NAMES)
+  const [slash, setSlash] = useState<SlashToken | null>(null)
+  const [picker, setPicker] = useState<"project" | "model" | "permissions" | "attachments" | "commands" | null>(null)
+  const [query, setQuery] = useState("")
+  const [highlight, setHighlight] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const attachments = useQuickAttachments(!busy, setError)
+  const frameRef = useRef<HTMLDivElement>(null)
+  const pickerRef = useRef<HTMLDivElement>(null)
+  const plusRef = useRef<HTMLButtonElement>(null)
+  const promptRef = useRef<HTMLTextAreaElement>(null)
+  const highlightRef = useRef<HTMLDivElement>(null)
+  const queryRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
 
   const focusPrompt = useCallback(() => {
     requestAnimationFrame(() => {
-      const field = promptRef.current;
-      if (!field) return;
-      field.focus({ preventScroll: true });
-      field.setSelectionRange(field.value.length, field.value.length);
-    });
-  }, []);
+      const field = promptRef.current
+      if (!field) return
+      field.focus({ preventScroll: true })
+      field.setSelectionRange(field.value.length, field.value.length)
+    })
+  }, [])
 
   // Projects and defaults can change in the workspace between shows, so each
   // show re-reads them. The draft survives a dismiss, like Spotlight's query.
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
+    let disposed = false
+    let unlisten: (() => void) | undefined
     void listen(QUICK_COMPOSER_SHOWN_EVENT, () => {
-      onShown();
-      const nextProjects = loadQuickProjects();
-      const nextChoice = initialQuickChoice();
-      setProjects(nextProjects);
-      setProjectAppearance(loadQuickProjectAppearance());
+      onShown()
+      const nextProjects = loadQuickProjects()
+      const nextChoice = initialQuickChoice()
+      setProjects(nextProjects)
+      setProjectAppearance(loadQuickProjectAppearance())
 
-      setCwd((current) =>
-        current && nextProjects.includes(current)
-          ? current
-          : initialQuickProject(nextProjects),
-      );
-      setChoice(nextChoice);
-      setModelSettings(loadLastModelSettings());
-      setPicker(null);
-      setSlash(null);
-      setError(null);
-      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, nextChoice.harness);
-      focusPrompt();
+      setCwd((current) => (current && nextProjects.includes(current) ? current : initialQuickProject(nextProjects)))
+      setChoice(nextChoice)
+      setModelSettings(loadLastModelSettings())
+      setPicker(null)
+      setSlash(null)
+      setError(null)
+      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, nextChoice.harness)
+      focusPrompt()
     }).then((stop) => {
-      if (disposed) stop();
-      else unlisten = stop;
-    });
-    focusPrompt();
+      if (disposed) stop()
+      else unlisten = stop
+    })
+    focusPrompt()
     return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [focusPrompt, onShown]);
+      disposed = true
+      unlisten?.()
+    }
+  }, [focusPrompt, onShown])
 
   // Model lists come from the CLIs, which only workspace windows talk to.
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
+    let disposed = false
+    let unlisten: (() => void) | undefined
     void listen(QUICK_COMPOSER_CATALOG_EVENT, (event) => {
-      const available = applyQuickCatalog(event.payload);
-      if (available) setAvailableHarnesses(available);
+      const available = applyQuickCatalog(event.payload)
+      if (available) setAvailableHarnesses(available)
     }).then((stop) => {
       if (disposed) {
-        stop();
-        return;
+        stop()
+        return
       }
-      unlisten = stop;
-      void emit(
-        QUICK_COMPOSER_CATALOG_REQUEST_EVENT,
-        initialQuickChoice().harness,
-      );
-    });
+      unlisten = stop
+      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, initialQuickChoice().harness)
+    })
     return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+      disposed = true
+      unlisten?.()
+    }
+  }, [])
 
   // Scroll only the list. scrollIntoView also scrolls the clipped card/root
   // while the native window is still catching up with the expanded content.
   useLayoutEffect(() => {
-    const list = listRef.current;
-    const row = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!list || !row) return;
-    const listRect = list.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
+    const list = listRef.current
+    const row = list?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!list || !row) return
+    const listRect = list.getBoundingClientRect()
+    const rowRect = row.getBoundingClientRect()
     if (rowRect.top < listRect.top) {
-      list.scrollTop += rowRect.top - listRect.top;
+      list.scrollTop += rowRect.top - listRect.top
     } else if (rowRect.bottom > listRect.bottom) {
-      list.scrollTop += rowRect.bottom - listRect.bottom;
+      list.scrollTop += rowRect.bottom - listRect.bottom
     }
-  }, [highlight, picker, query, catalogVersion]);
+  }, [highlight, picker, query, catalogVersion])
 
   useLayoutEffect(() => {
-    const field = promptRef.current;
-    if (!field) return;
-    field.style.height = "auto";
-    field.style.height = `${Math.min(field.scrollHeight, PROMPT_MAX_HEIGHT)}px`;
-  }, [prompt, leadingMode?.name]);
+    const field = promptRef.current
+    if (!field) return
+    field.style.height = "auto"
+    field.style.height = `${Math.min(field.scrollHeight, PROMPT_MAX_HEIGHT)}px`
+  }, [prompt, leadingMode?.name])
 
   const onGitOpenChange = useCallback((open: boolean) => {
-    setGitOpen(open);
+    setGitOpen(open)
     if (open) {
-      setPicker(null);
-      setSlash(null);
+      setPicker(null)
+      setSlash(null)
     }
-  }, []);
-  useQuickPickerMotion(frameRef, pickerRef, picker);
+  }, [])
+  useQuickPickerMotion(frameRef, pickerRef, picker)
 
   const projectOptions = useMemo(
     () => filterQuickProjects(projects, picker === "project" ? query : ""),
     [picker, projects, query],
-  );
-  const commandOptions = useMemo(
-    () => rankSkills(MODE_COMMANDS, slash?.query ?? ""),
-    [slash?.query],
-  );
-  const resolvedModel = resolveQuickModel(choice);
+  )
+  const commandOptions = useMemo(() => rankSkills(MODE_COMMANDS, slash?.query ?? ""), [slash?.query])
+  const resolvedModel = resolveQuickModel(choice)
   const model = resolvedModel ?? {
     ...choice,
     id: choice.model,
     name: "Loading model…",
-  };
-  const settings = mergeModelSettings(model, modelSettings);
-  const optionCount =
-    picker === "commands" ? commandOptions.length : projectOptions.length;
-  const openPicker = (
-    kind: "project" | "model" | "permissions" | "attachments",
-  ) => {
+  }
+  const settings = mergeModelSettings(model, modelSettings)
+  const optionCount = picker === "commands" ? commandOptions.length : projectOptions.length
+  const openPicker = (kind: "project" | "model" | "permissions" | "attachments") => {
     if (picker === kind) {
-      closePicker();
-      return;
+      closePicker()
+      return
     }
-    setSlash(null);
-    setPicker(kind);
-    setQuery("");
-    setHighlight(Math.max(0, projects.indexOf(cwd ?? "")));
-    if (kind === "project")
-      requestAnimationFrame(() =>
-        queryRef.current?.focus({ preventScroll: true }),
-      );
-  };
+    setSlash(null)
+    setPicker(kind)
+    setQuery("")
+    setHighlight(Math.max(0, projects.indexOf(cwd ?? "")))
+    if (kind === "project") requestAnimationFrame(() => queryRef.current?.focus({ preventScroll: true }))
+  }
 
   const closePicker = () => {
-    setPicker(null);
-    setSlash(null);
-    setQuery("");
-    if (picker === "commands")
-      promptRef.current?.focus({ preventScroll: true });
-    else focusPrompt();
-  };
+    setPicker(null)
+    setSlash(null)
+    setQuery("")
+    if (picker === "commands") promptRef.current?.focus({ preventScroll: true })
+    else focusPrompt()
+  }
 
   const chooseAt = (index: number) => {
     if (picker === "commands") {
-      const command = commandOptions[index];
-      const field = promptRef.current;
-      if (!command || !slash || !field) return;
+      const command = commandOptions[index]
+      const field = promptRef.current
+      if (!command || !slash || !field) return
       // The command stays in the prompt, where it renders with its icon.
-      const next = replaceSlashToken(field.value, slash, command.invocation);
-      let cursor = slash.start + command.invocation.length + 1;
-      if (next[cursor] === " ") cursor += 1;
-      field.value = next;
-      setPrompt(next);
-      setPicker(null);
-      setSlash(null);
+      const next = replaceSlashToken(field.value, slash, command.invocation)
+      let cursor = slash.start + command.invocation.length + 1
+      if (next[cursor] === " ") cursor += 1
+      field.value = next
+      setPrompt(next)
+      setPicker(null)
+      setSlash(null)
       requestAnimationFrame(() => {
-        field.focus({ preventScroll: true });
-        field.setSelectionRange(cursor, cursor);
-      });
-      return;
+        field.focus({ preventScroll: true })
+        field.setSelectionRange(cursor, cursor)
+      })
+      return
     }
     if (picker === "project") {
-      const path = projectOptions[index];
-      if (!path) return;
-      setCwd(path);
-      setWorkspaceChoice({ cwd: path, mode: "current" });
+      const path = projectOptions[index]
+      if (!path) return
+      setCwd(path)
+      setWorkspaceChoice({ cwd: path, mode: "current" })
     }
-    closePicker();
-  };
+    closePicker()
+  }
 
   const syncPromptCommand = (field: HTMLTextAreaElement) => {
-    const token =
-      field.selectionStart === field.selectionEnd
-        ? slashTokenAt(field.value, field.selectionStart)
-        : null;
+    const token = field.selectionStart === field.selectionEnd ? slashTokenAt(field.value, field.selectionStart) : null
     // Operator activates only at the start of a prompt.
-    const leading =
-      token && !field.value.slice(0, token.start).trim() ? token : null;
-    setSlash(leading);
+    const leading = token && !field.value.slice(0, token.start).trim() ? token : null
+    setSlash(leading)
     if (leading && !busy && !gitOpen) {
-      setPicker("commands");
-      setHighlight(0);
+      setPicker("commands")
+      setHighlight(0)
     } else {
-      setPicker((current) => (current === "commands" ? null : current));
+      setPicker((current) => (current === "commands" ? null : current))
     }
-  };
+  }
 
   const dismiss = () => {
-    void invoke("quick_composer_dismiss");
-  };
+    void invoke("quick_composer_dismiss")
+  }
 
   const submit = async (reveal: boolean) => {
-    const launchMode = quickPromptMode(prompt.trim());
-    const text = launchMode.prompt.trim();
+    const launchMode = quickPromptMode(prompt.trim())
+    const text = launchMode.prompt.trim()
     if (
       (!text && !attachments.files.length) ||
       !cwd ||
@@ -356,10 +295,10 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
       !resolvedModel ||
       (attachments.files.length > 0 && !true)
     )
-      return;
-    setBusy(true);
-    setError(null);
-    const picked = { harness: model.harness, model: model.id };
+      return
+    setBusy(true)
+    setError(null)
+    const picked = { harness: model.harness, model: model.id }
     try {
       const request: QuickLaunch = {
         prompt: text,
@@ -376,37 +315,37 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         attachments: quickLaunchAttachments(attachments.files),
         ...(await quickWorkspaceLaunch(workspace)),
         reveal,
-      };
-      await invoke("quick_composer_submit", { request });
-      rememberQuickProject(cwd);
-      saveLastModelSettings(settings);
-      saveRecentModelChoice(picked.harness, picked.model);
-      setPrompt("");
-      setPicker(null);
-      setSlash(null);
-      attachments.clear();
+      }
+      await invoke("quick_composer_submit", { request })
+      rememberQuickProject(cwd)
+      saveLastModelSettings(settings)
+      saveRecentModelChoice(picked.harness, picked.model)
+      setPrompt("")
+      setPicker(null)
+      setSlash(null)
+      attachments.clear()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
   const onPromptKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Escape") {
-      event.preventDefault();
-      if (picker) closePicker();
-      else dismiss();
-      return;
+      event.preventDefault()
+      if (picker) closePicker()
+      else dismiss()
+      return
     }
     if (picker === "commands") {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        if (optionCount === 0) return;
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        setHighlight((index) => (index + step + optionCount) % optionCount);
-        return;
+        event.preventDefault()
+        if (optionCount === 0) return
+        const step = event.key === "ArrowDown" ? 1 : -1
+        setHighlight((index) => (index + step + optionCount) % optionCount)
+        return
       }
       if (
         optionCount > 0 &&
@@ -416,64 +355,61 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         !event.ctrlKey &&
         (event.key === "Enter" || event.key === "Tab")
       ) {
-        event.preventDefault();
-        chooseAt(Math.min(highlight, optionCount - 1));
-        return;
+        event.preventDefault()
+        chooseAt(Math.min(highlight, optionCount - 1))
+        return
       }
     }
     if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
-      event.preventDefault();
-      void submit(event.metaKey);
-      return;
+      event.preventDefault()
+      void submit(event.metaKey)
+      return
     }
     if (event.metaKey && event.key.toLowerCase() === "p") {
-      event.preventDefault();
-      openPicker("project");
-      return;
+      event.preventDefault()
+      openPicker("project")
+      return
     }
     if (event.metaKey && event.key === ".") {
-      event.preventDefault();
-      openPicker("model");
+      event.preventDefault()
+      openPicker("model")
     }
-  };
+  }
 
   const onQueryKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return
     if (event.key === "Escape") {
-      event.preventDefault();
-      closePicker();
-      return;
+      event.preventDefault()
+      closePicker()
+      return
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (optionCount === 0) return;
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      setHighlight((index) => (index + step + optionCount) % optionCount);
-      return;
+      event.preventDefault()
+      if (optionCount === 0) return
+      const step = event.key === "ArrowDown" ? 1 : -1
+      setHighlight((index) => (index + step + optionCount) % optionCount)
+      return
     }
     if (event.key === "Enter") {
-      event.preventDefault();
-      chooseAt(Math.min(highlight, optionCount - 1));
+      event.preventDefault()
+      chooseAt(Math.min(highlight, optionCount - 1))
     }
-  };
+  }
 
   const canSubmit = Boolean(
-    (quickPromptMode(prompt.trim()).prompt.trim() ||
-      attachments.files.length) &&
-    cwd &&
-    !busy &&
-    !attachments.loading &&
-    !gitOpen &&
-    resolvedModel &&
-    (true || !attachments.files.length),
-  );
+    (quickPromptMode(prompt.trim()).prompt.trim() || attachments.files.length) &&
+      cwd &&
+      !busy &&
+      !attachments.loading &&
+      !gitOpen &&
+      resolvedModel &&
+      (true || !attachments.files.length),
+  )
 
   const optionClass = (index: number, stacked = false) =>
     `flex w-full ${stacked ? "flex-col items-start gap-0.5" : "items-center gap-2.5"} rounded-lg px-2 py-1.5 text-left text-[13px] ${
-      index === highlight
-        ? "bg-selection-emphasis text-content"
-        : "text-content/75"
-    }`;
+      index === highlight ? "bg-selection-emphasis text-content" : "text-content/75"
+    }`
 
   return (
     // Selectors expand below the toolbar without moving the prompt.
@@ -484,10 +420,10 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
       onDragLeave={attachments.onDragLeave}
       onDrop={attachments.onDrop}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        event.preventDefault();
-        if (picker) closePicker();
-        else dismiss();
+        if (event.key !== "Escape" || event.defaultPrevented) return
+        event.preventDefault()
+        if (picker) closePicker()
+        else dismiss()
       }}
       className="relative flex max-h-[520px] flex-col overflow-clip rounded-[16px] border border-content/10 bg-background-base/45 text-content"
     >
@@ -495,11 +431,11 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         title="Drag to move"
         className="group absolute inset-x-0 top-0 z-10 flex h-3 cursor-grab items-start justify-center pt-1 active:cursor-grabbing"
         onMouseDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
+          if (event.button !== 0) return
+          event.preventDefault()
           void getCurrentWindow()
             .startDragging()
-            .catch(() => undefined);
+            .catch(() => undefined)
         }}
       >
         <span className="pointer-events-none h-0.5 w-6 rounded-full bg-content/15 transition-colors group-hover:bg-content/35" />
@@ -538,15 +474,9 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           className={`ml-auto flex min-w-0 max-w-[40%] shrink items-center gap-1.5 rounded-md px-1.5 h-6 text-[12px] disabled:opacity-50 ${picker === "project" ? "bg-selection-emphasis text-content" : "text-content/55 hover:bg-selection-hover hover:text-content"}`}
         >
           {cwd ? (
-            <QuickProjectIcon
-              projectPath={cwd}
-              appearance={projectAppearance}
-              className="size-3 shrink-0"
-            />
+            <QuickProjectIcon projectPath={cwd} appearance={projectAppearance} className="size-3 shrink-0" />
           ) : null}
-          <span className="truncate">
-            {cwd ? projectName(cwd) : "No project"}
-          </span>
+          <span className="truncate">{cwd ? projectName(cwd) : "No project"}</span>
           <ChevronDown className="size-3 shrink-0 opacity-60" />
         </button>
       </div>
@@ -573,12 +503,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         >
           {leadingMode ? (
             <>
-              <ModeCommandText
-                text={prompt}
-                mode={leadingMode}
-                indent={MODE_INDENT}
-                iconClassName="size-4"
-              />
+              <ModeCommandText text={prompt} mode={leadingMode} indent={MODE_INDENT} iconClassName="size-4" />
               {prompt.slice(leadingMode.end)}
             </>
           ) : (
@@ -592,18 +517,16 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           rows={2}
           style={{ textIndent: leadingMode ? MODE_INDENT : undefined }}
           onScroll={(event) => {
-            if (highlightRef.current)
-              highlightRef.current.scrollTop = event.currentTarget.scrollTop;
+            if (highlightRef.current) highlightRef.current.scrollTop = event.currentTarget.scrollTop
           }}
           onChange={(event) => {
-            setPrompt(event.target.value);
-            syncPromptCommand(event.currentTarget);
+            setPrompt(event.target.value)
+            syncPromptCommand(event.currentTarget)
           }}
           onClick={(event) => syncPromptCommand(event.currentTarget)}
           onKeyDown={onPromptKeyDown}
           onKeyUp={(event) => {
-            if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
-              syncPromptCommand(event.currentTarget);
+            if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) syncPromptCommand(event.currentTarget)
           }}
           placeholder={
             cwd
@@ -613,9 +536,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           disabled={!cwd}
           aria-label="Prompt"
           aria-autocomplete="list"
-          aria-controls={
-            picker === "commands" ? "quick-composer-commands" : undefined
-          }
+          aria-controls={picker === "commands" ? "quick-composer-commands" : undefined}
           aria-expanded={picker === "commands"}
           aria-activedescendant={
             picker === "commands" && commandOptions[highlight]
@@ -629,8 +550,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
 
       {attachments.files.length && !true ? (
         <p role="alert" className="px-5 pb-2 text-xs text-amber-400">
-          Choose a provider that supports attachments, or remove the attached
-          files.
+          Choose a provider that supports attachments, or remove the attached files.
         </p>
       ) : null}
       <div className="flex shrink-0 items-center gap-1.5 border-t border-stroke px-3 py-2">
@@ -639,11 +559,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           ref={plusRef}
           aria-label="Add attachment"
           aria-expanded={picker === "attachments"}
-          title={
-            true
-              ? "Attach files or take a screenshot"
-              : "This provider does not support attachments"
-          }
+          title={true ? "Attach files or take a screenshot" : "This provider does not support attachments"}
           disabled={!true || attachments.loading || busy}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => openPicker("attachments")}
@@ -671,10 +587,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           aria-expanded={picker === "permissions"}
           className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] ${picker === "permissions" ? "bg-selection-emphasis text-content" : "text-content/70 hover:bg-selection-hover hover:text-content"}`}
         >
-          <QuickPermissionIcon
-            mode={runtimeMode}
-            className="size-3.5 shrink-0"
-          />
+          <QuickPermissionIcon mode={runtimeMode} className="size-3.5 shrink-0" />
           <span className="truncate">{RUNTIME_MODE_LABEL[runtimeMode]}</span>
           <ChevronDown className="size-3 shrink-0 opacity-60" />
         </button>
@@ -723,8 +636,8 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
             disabled={attachments.loading || !true}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              setPicker(null);
-              void attachments.chooseFiles().then(focusPrompt);
+              setPicker(null)
+              void attachments.chooseFiles().then(focusPrompt)
             }}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-selection-hover disabled:opacity-40"
           >
@@ -736,8 +649,8 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
             disabled={attachments.loading || !true}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              setPicker(null);
-              void attachments.takeScreenshot().then(focusPrompt);
+              setPicker(null)
+              void attachments.takeScreenshot().then(focusPrompt)
             }}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-selection-hover disabled:opacity-40"
           >
@@ -757,9 +670,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
               className="shrink-0 border-t border-stroke p-2"
             >
               {commandOptions.length === 0 ? (
-                <p className="px-2 py-2 text-[12px] text-content/45">
-                  No matching commands
-                </p>
+                <p className="px-2 py-2 text-[12px] text-content/45">No matching commands</p>
               ) : (
                 commandOptions.map((command, index) => (
                   <button
@@ -775,9 +686,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
                     className={optionClass(index, true)}
                   >
                     <CommandLabel name={command.name} />
-                    <span className="text-[11px] leading-4 text-content/50">
-                      {command.description}
-                    </span>
+                    <span className="text-[11px] leading-4 text-content/50">{command.description}</span>
                   </button>
                 ))
               )}
@@ -789,10 +698,8 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
               values={settings}
               availableHarnesses={availableHarnesses}
               onChange={(selected) => {
-                setChoice({ harness: selected.harness, model: selected.id });
-                setModelSettings((current) =>
-                  mergeModelSettings(selected, current),
-                );
+                setChoice({ harness: selected.harness, model: selected.id })
+                setModelSettings((current) => mergeModelSettings(selected, current))
               }}
               onSettingsChange={setModelSettings}
               onClose={closePicker}
@@ -800,11 +707,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           ) : null}
 
           {picker === "permissions" ? (
-            <QuickPermissions
-              value={runtimeMode}
-              onChange={setRuntimeMode}
-              onClose={closePicker}
-            />
+            <QuickPermissions value={runtimeMode} onChange={setRuntimeMode} onClose={closePicker} />
           ) : null}
 
           {picker === "project" ? (
@@ -815,17 +718,13 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
                   ref={queryRef}
                   value={query}
                   onChange={(event) => {
-                    setQuery(event.target.value);
-                    setHighlight(0);
+                    setQuery(event.target.value)
+                    setHighlight(0)
                   }}
                   onKeyDown={onQueryKeyDown}
                   onBlur={(event) => {
-                    if (
-                      !frameRef.current?.contains(
-                        event.relatedTarget as Node | null,
-                      )
-                    ) {
-                      closePicker();
+                    if (!frameRef.current?.contains(event.relatedTarget as Node | null)) {
+                      closePicker()
                     }
                   }}
                   placeholder="Find a project"
@@ -842,9 +741,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
                 className="min-h-0 max-h-64 overflow-y-auto overscroll-none px-2 pb-2"
               >
                 {optionCount === 0 ? (
-                  <p className="px-2 py-2 text-[12px] text-content/45">
-                    No matches
-                  </p>
+                  <p className="px-2 py-2 text-[12px] text-content/45">No matches</p>
                 ) : (
                   projectOptions.map((path, index) => (
                     <button
@@ -858,15 +755,9 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
                       onClick={() => chooseAt(index)}
                       className={optionClass(index)}
                     >
-                      <QuickProjectIcon
-                        projectPath={path}
-                        appearance={projectAppearance}
-                        className="size-3 shrink-0"
-                      />
+                      <QuickProjectIcon projectPath={path} appearance={projectAppearance} className="size-3 shrink-0" />
                       <span className="truncate">{projectName(path)}</span>
-                      <span className="ml-auto truncate pl-3 text-[11px] text-content/40">
-                        {prettyParent(path)}
-                      </span>
+                      <span className="ml-auto truncate pl-3 text-[11px] text-content/40">{prettyParent(path)}</span>
                     </button>
                   ))
                 )}
@@ -876,27 +767,19 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         </div>
       ) : null}
     </div>
-  );
+  )
 }
 
 function CommandLabel({ name }: { name: string }) {
-  const style = MODE_COMMAND_STYLES[name];
+  const style = MODE_COMMAND_STYLES[name]
   return (
     <span className="flex items-center gap-1.5">
-      {style ? (
-        <style.Icon
-          className={`size-3.5 shrink-0 ${style.menu?.iconClassName ?? ""}`}
-        />
-      ) : null}
+      {style ? <style.Icon className={`size-3.5 shrink-0 ${style.menu?.iconClassName ?? ""}`} /> : null}
       {name.charAt(0).toUpperCase() + name.slice(1)}
     </span>
-  );
+  )
 }
 
 function Kbd({ children }: { children: string }) {
-  return (
-    <kbd className="rounded border border-content/12 px-1 font-sans text-[10px] text-content/55">
-      {children}
-    </kbd>
-  );
+  return <kbd className="rounded border border-content/12 px-1 font-sans text-[10px] text-content/55">{children}</kbd>
 }

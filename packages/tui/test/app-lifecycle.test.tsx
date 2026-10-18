@@ -586,9 +586,7 @@ test.each([80, 120])("completes custom Markdown and ordinary fences in a session
       tokens: session.tokens,
     },
   })
-  const frame = await setup.waitForFrame(
-    (frame) => frame.includes("MARKDOWN_END") && frame.includes("initial final"),
-  )
+  const frame = await setup.waitForFrame((frame) => frame.includes("MARKDOWN_END") && frame.includes("initial final"))
   expect(frame).toContain("DiagramStart")
   expect(frame).toContain("DiagramEnd")
   expect(frame).toContain("x\u00b2")
@@ -1210,7 +1208,12 @@ test("ctrl+c dismisses autocomplete and shell mode before exiting", async () => 
 test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
   "selection copy and pane management respect %s mode in the prompt and terminal pane",
   async (copy) => {
-    const setup = await createTestRenderer({ width: terminalFor(100), height: 30, useThread: false, kittyKeyboard: true })
+    const setup = await createTestRenderer({
+      width: terminalFor(100),
+      height: 30,
+      useThread: false,
+      kittyKeyboard: true,
+    })
     setup.renderer.start()
     const ready = Promise.withResolvers<void>()
     const session = {
@@ -1315,12 +1318,12 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       await setup.mockInput.typeText("/terminal")
       // The popup row can lose its description to a narrow content area, so wait on the row's
       // own columns: the command name and the source label.
-      await setup.waitForFrame(
-        (frame) => frame.split("\n").some((line) => line.includes("/terminal") && line.includes("harness")),
+      await setup.waitForFrame((frame) =>
+        frame.split("\n").some((line) => line.includes("/terminal") && line.includes("harness")),
       )
       setup.mockInput.pressEnter()
       await setup.waitForFrame((frame) => frame.includes("alpha beta gamma"))
-            setup.mockInput.pressKey("x", { ctrl: true })
+      setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("right")
       const terminal = setup.renderer.currentFocusedRenderable
       if (!(terminal instanceof EmbeddedTerminalRenderable)) throw new Error("Terminal was not focused")
@@ -1343,14 +1346,14 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       expect(setup.renderer.hasSelection).toBeFalse()
       expect(setup.renderer.isDestroyed).toBeFalse()
 
-            setup.mockInput.pressKey("x", { ctrl: true })
+      setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("up")
       await setup.waitFor(() => terminal.isDestroyed)
-            expect(setup.renderer.currentFocusedEditor?.plainText).toBe("")
+      expect(setup.renderer.currentFocusedEditor?.plainText).toBe("")
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressKey("t")
       await setup.waitForFrame((frame) => frame.includes("alpha beta gamma"))
-            expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(EmbeddedTerminalRenderable)
+      expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(EmbeddedTerminalRenderable)
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("down")
       await setup.waitForFrame((frame) => frame.includes("shell  terminals"))

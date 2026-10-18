@@ -237,7 +237,9 @@ const setup = Effect.gen(function* () {
     db,
     bus,
     session,
-    instructions: yield* Effect.all([instructionBuiltIns.load(), instructionBuiltIns.session(sessionID)]).pipe(Effect.map(([early, late]) => Instructions.combine([early, late]))),
+    instructions: yield* Effect.all([instructionBuiltIns.load(), instructionBuiltIns.session(sessionID)]).pipe(
+      Effect.map(([early, late]) => Instructions.combine([early, late])),
+    ),
     instances: Instance.Service.of({
       // Generation only exercises the Location's model context.
       provide: () =>

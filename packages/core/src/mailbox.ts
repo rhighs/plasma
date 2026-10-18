@@ -208,4 +208,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.global> = makeGlobalNode({ service: Service, layer, deps: [Database.node, Bus.node, Session.node] })
+export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.global> = makeGlobalNode({
+  service: Service,
+  layer,
+  deps: [Database.node, Bus.node, Session.node],
+})

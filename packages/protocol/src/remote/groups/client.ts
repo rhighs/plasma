@@ -1,4 +1,3 @@
-import { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { UnauthorizedError } from "../../errors.js"

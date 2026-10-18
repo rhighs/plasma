@@ -210,7 +210,10 @@ describe("Session.move", () => {
           yield* Effect.promise(() => Promise.all([mkdir(source), mkdir(destination)]))
           if (broken)
             yield* Effect.promise(() =>
-              Bun.write(path.join(source, "supercode.json"), JSON.stringify({ instructions: ["{file:./missing.txt}"] })),
+              Bun.write(
+                path.join(source, "supercode.json"),
+                JSON.stringify({ instructions: ["{file:./missing.txt}"] }),
+              ),
             )
           const session = yield* Session.Service
           const execution = yield* SessionExecution.Service

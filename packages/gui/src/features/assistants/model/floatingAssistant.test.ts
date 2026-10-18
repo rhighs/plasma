@@ -1,12 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
-import { newSession } from "../../sessions/model/session";
+import { describe, expect, it, vi } from "vitest"
+import { newSession } from "../../sessions/model/session"
 import {
   deliverFloatingAssistantRequest,
   floatingAssistantSession,
   type FloatingAssistantHost,
-} from "./floatingAssistant";
+} from "./floatingAssistant"
 
-const session = newSession("codex", "/tmp", "default", "auto");
+const session = newSession("codex", "/tmp", "default", "auto")
 function host(): FloatingAssistantHost {
   return {
     open: vi.fn().mockResolvedValue(session),
@@ -18,23 +18,23 @@ function host(): FloatingAssistantHost {
     reveal: vi.fn().mockResolvedValue(undefined),
     openFile: vi.fn(),
     resume: vi.fn(),
-  };
+  }
 }
 
 describe("floating Assistant delivery", () => {
   it("asks the workspace to add an Assistant for the chat that requested it", async () => {
-    const runtime = host();
-    runtime.create = vi.fn().mockResolvedValue(undefined);
+    const runtime = host()
+    runtime.create = vi.fn().mockResolvedValue(undefined)
     await deliverFloatingAssistantRequest(
       { id: 1, assistantId: "assistant", action: { kind: "create" } },
       runtime,
       async () => true,
-    );
-    expect(runtime.create).toHaveBeenCalledWith("assistant");
-  });
+    )
+    expect(runtime.create).toHaveBeenCalledWith("assistant")
+  })
   it("opens the selected document in the main Assistant conversation", async () => {
-    const runtime = host();
-    runtime.openArtifact = vi.fn();
+    const runtime = host()
+    runtime.openArtifact = vi.fn()
     await deliverFloatingAssistantRequest(
       {
         id: 1,
@@ -43,12 +43,12 @@ describe("floating Assistant delivery", () => {
       },
       runtime,
       async () => true,
-    );
-    expect(runtime.openArtifact).toHaveBeenCalledWith("assistant", "doc-report");
-  });
+    )
+    expect(runtime.openArtifact).toHaveBeenCalledWith("assistant", "doc-report")
+  })
   it("uses the existing session for chat and approvals", async () => {
-    const runtime = host();
-    const accept = vi.fn().mockResolvedValue(true);
+    const runtime = host()
+    const accept = vi.fn().mockResolvedValue(true)
     await deliverFloatingAssistantRequest(
       {
         id: 1,
@@ -57,13 +57,9 @@ describe("floating Assistant delivery", () => {
       },
       runtime,
       accept,
-    );
-    expect(runtime.open).toHaveBeenCalledWith("assistant");
-    expect(runtime.submit).toHaveBeenCalledExactlyOnceWith(
-      session.id,
-      "hello",
-      [],
-    );
+    )
+    expect(runtime.open).toHaveBeenCalledWith("assistant")
+    expect(runtime.submit).toHaveBeenCalledExactlyOnceWith(session.id, "hello", [])
     await deliverFloatingAssistantRequest(
       {
         id: 2,
@@ -72,12 +68,12 @@ describe("floating Assistant delivery", () => {
       },
       runtime,
       accept,
-    );
-    expect(runtime.approval).toHaveBeenCalledWith(session.id, 7, "deny");
-  });
+    )
+    expect(runtime.approval).toHaveBeenCalledWith(session.id, 7, "deny")
+  })
 
   it("does not deliver a request that expired while its Assistant was loading", async () => {
-    const runtime = host();
+    const runtime = host()
     await deliverFloatingAssistantRequest(
       {
         id: 1,
@@ -86,13 +82,13 @@ describe("floating Assistant delivery", () => {
       },
       runtime,
       async () => false,
-    );
-    expect(runtime.submit).not.toHaveBeenCalled();
-  });
+    )
+    expect(runtime.submit).not.toHaveBeenCalled()
+  })
 
   it("reports rejection so the floating composer can retain the draft", async () => {
-    const runtime = host();
-    vi.mocked(runtime.submit).mockReturnValue(false);
+    const runtime = host()
+    vi.mocked(runtime.submit).mockReturnValue(false)
     await expect(
       deliverFloatingAssistantRequest(
         {
@@ -103,8 +99,8 @@ describe("floating Assistant delivery", () => {
         runtime,
         async () => true,
       ),
-    ).rejects.toThrow("could not be sent");
-  });
+    ).rejects.toThrow("could not be sent")
+  })
 
   it("transfers attachment bytes instead of another webview's blob URL", () => {
     const file = {
@@ -115,7 +111,7 @@ describe("floating Assistant delivery", () => {
       size: 3,
       data: "YWJj",
       previewUrl: "blob:main-only",
-    };
+    }
     const original = {
       ...session,
       blocks: [
@@ -126,13 +122,13 @@ describe("floating Assistant delivery", () => {
           attachments: [file],
         },
       ],
-    };
-    const transferred = floatingAssistantSession(original);
+    }
+    const transferred = floatingAssistantSession(original)
     expect(transferred.blocks[0].attachments?.[0]).toMatchObject({
       data: "YWJj",
       name: "pasted.png",
-    });
-    expect(transferred.blocks[0].attachments?.[0].previewUrl).toBeUndefined();
-    expect(original.blocks[0].attachments[0].previewUrl).toBe("blob:main-only");
-  });
-});
+    })
+    expect(transferred.blocks[0].attachments?.[0].previewUrl).toBeUndefined()
+    expect(original.blocks[0].attachments[0].previewUrl).toBe("blob:main-only")
+  })
+})

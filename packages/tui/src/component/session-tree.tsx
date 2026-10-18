@@ -55,7 +55,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
   const shortcuts = Keymap.useShortcuts()
   const animate = () => config.data.animations ?? true
   const root = createMemo(() => (props.sessionID === undefined ? undefined : data.session.root(props.sessionID)))
-  const session = createMemo(() => (root() === undefined ? undefined : data.session.get(root()!)))
+  const _session = createMemo(() => (root() === undefined ? undefined : data.session.get(root()!)))
   const tasks = createMemo(() => (root() === undefined ? [] : (orchestration.tasks[root()!] ?? [])))
   const watching = createMemo(() => (root() === undefined ? [] : liveWatchers(root()!)))
   const run = createMemo(() => {
@@ -113,7 +113,8 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
   const sessions = createMemo(() => {
     const current = root()
     const titles = new Map(tabs.tabs().map((tab) => [tab.sessionID, tab.title]))
-    const open = tabs.tabs()
+    const open = tabs
+      .tabs()
       .map((tab) => tab.sessionID)
       .filter((id) => data.session.root(id) !== current)
     const ids = current !== undefined && !open.includes(current) ? [...open, current] : open
@@ -399,13 +400,7 @@ function SessionRow(props: {
       <text wrapMode="none" flexShrink={0} fg={tone(theme, props.state)}>
         {props.glyph}
       </text>
-      <text
-        wrapMode="none"
-        truncate
-        flexGrow={1}
-        minWidth={0}
-        fg={props.current ? theme.text.base : theme.text.muted}
-      >
+      <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={props.current ? theme.text.base : theme.text.muted}>
         {Locale.truncateWidth(props.title, Math.max(4, props.width - 7 - (meta() ? stringWidth(meta()) + 1 : 0)))}
       </text>
       <Show when={meta()}>

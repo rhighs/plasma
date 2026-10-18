@@ -73,9 +73,7 @@ export const SessionTable = sqliteTable(
     index("session_v2_project_idx").on(table.project_id),
     index("session_v2_workspace_idx").on(table.workspace_id),
     index("session_v2_parent_idx").on(table.parent_id),
-    index("session_v2_time_suspended_idx")
-      .on(table.time_suspended)
-      .where(sql`${table.time_suspended} is not null`),
+    index("session_v2_time_suspended_idx").on(table.time_suspended).where(sql`${table.time_suspended} is not null`),
   ],
 )
 
@@ -118,9 +116,7 @@ export const SessionPendingTable = sqliteTable(
   },
   (table) => [
     index("session_pending_session_delivery_seq_idx").on(table.session_id, table.delivery, table.admitted_seq),
-    uniqueIndex("session_pending_session_compaction_idx")
-      .on(table.session_id)
-      .where(sql`${table.type} = 'compaction'`),
+    uniqueIndex("session_pending_session_compaction_idx").on(table.session_id).where(sql`${table.type} = 'compaction'`),
     uniqueIndex("session_pending_session_admitted_seq_idx").on(table.session_id, table.admitted_seq),
   ],
 )

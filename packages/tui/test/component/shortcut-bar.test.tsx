@@ -64,7 +64,10 @@ test("the header carries the session and its actions, and a button opens what it
     expect(content).toContain("ctrl+x m models")
 
     const at = (text: string) => {
-      const line = setup.captureCharFrame().split("\n").findIndex((row) => row.includes(text))
+      const line = setup
+        .captureCharFrame()
+        .split("\n")
+        .findIndex((row) => row.includes(text))
       return { y: line, x: setup.captureCharFrame().split("\n")[line]!.indexOf(text) }
     }
     await setup.waitForVisualIdle()

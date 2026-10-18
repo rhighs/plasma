@@ -13,12 +13,9 @@ import {
   SlidersHorizontal,
   Sparkles,
   type IconComponent,
-} from "../../shared/ui/icons";
-import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll";
-import {
-  settingsSectionsByGroup,
-  type SettingsSectionId,
-} from "../../features/settings/model/settings";
+} from "../../shared/ui/icons"
+import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll"
+import { settingsSectionsByGroup, type SettingsSectionId } from "../../features/settings/model/settings"
 
 const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   general: SlidersHorizontal,
@@ -33,17 +30,17 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   inbox: Inbox,
   worktrees: FolderTree,
   archive: Archive,
-};
+}
 
 type Props = {
-  section: SettingsSectionId;
-  onSelect: (section: SettingsSectionId) => void;
-  onClose: () => void;
-};
+  section: SettingsSectionId
+  onSelect: (section: SettingsSectionId) => void
+  onClose: () => void
+}
 
 /** Body of the project rail while settings are open. */
 export function SettingsNav({ section, onSelect, onClose }: Props) {
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
 
   return (
     <>
@@ -54,9 +51,7 @@ export function SettingsNav({ section, onSelect, onClose }: Props) {
       >
         {settingsSectionsByGroup().map((group) => (
           <div key={group.id} className="flex flex-col gap-px">
-            <div className="px-2 pb-1 text-xs font-semibold text-content/35">
-              {group.label}
-            </div>
+            <div className="px-2 pb-1 text-xs font-semibold text-content/35">{group.label}</div>
             {group.sections.map((item) => (
               <NavRow
                 key={item.id}
@@ -73,7 +68,7 @@ export function SettingsNav({ section, onSelect, onClose }: Props) {
         <NavRow label="Back" icon={ArrowLeft} onClick={onClose} />
       </div>
     </>
-  );
+  )
 }
 
 function NavRow({
@@ -82,10 +77,10 @@ function NavRow({
   active = false,
   onClick,
 }: {
-  label: string;
-  icon: IconComponent;
-  active?: boolean;
-  onClick: () => void;
+  label: string
+  icon: IconComponent
+  active?: boolean
+  onClick: () => void
 }) {
   return (
     <button
@@ -93,15 +88,11 @@ function NavRow({
       onClick={onClick}
       aria-current={active ? "true" : undefined}
       className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left ${
-        active
-          ? "bg-selection text-content"
-          : "text-content/50 hover:bg-content/5 hover:text-content"
+        active ? "bg-selection text-content" : "text-content/50 hover:bg-content/5 hover:text-content"
       }`}
     >
       <Icon className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium leading-tight">
-        {label}
-      </span>
+      <span className="min-w-0 flex-1 truncate text-sm font-medium leading-tight">{label}</span>
     </button>
-  );
+  )
 }

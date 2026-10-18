@@ -7,7 +7,7 @@ import {
   HttpClientRequest,
   HttpClientResponse,
 } from "effect/unstable/http"
-import { fileSystem, Service } from "../cassette/store.js"
+import { CassetteStoreService, fileSystem } from "../cassette/store.js"
 import type { RecorderOptions } from "../options.js"
 import { make, redactUrl, type Redactor } from "../redaction/redactor.js"
 import { makeReplayPoolState, resolveAutoMode } from "../replay/state.js"
@@ -69,7 +69,7 @@ const responseFromSnapshot = (request: HttpClientRequest.HttpClientRequest, snap
 export const redactedErrorRequest = (
   request: HttpClientRequest.HttpClientRequest,
   redactedUrl = redactUrl(request.url),
-) => HttpClientRequest.make(request.method)(redactedUrl)
+): HttpClientRequest.HttpClientRequest => HttpClientRequest.make(request.method)(redactedUrl)
 const transportError = (request: HttpClientRequest.HttpClientRequest, description: string, redactedUrl?: string) =>
   new HttpClientError.HttpClientError({
     reason: new HttpClientError.TransportError({ request: redactedErrorRequest(request, redactedUrl), description }),
@@ -78,12 +78,12 @@ const transportError = (request: HttpClientRequest.HttpClientRequest, descriptio
 export const recordingLayer = (
   name: string,
   options: Omit<RecordReplayOptions, "directory"> = {},
-): Layer.Layer<HttpClient.HttpClient, never, HttpClient.HttpClient | Service> =>
+): Layer.Layer<HttpClient.HttpClient, never, HttpClient.HttpClient | CassetteStoreService> =>
   Layer.effect(
     HttpClient.HttpClient,
     Effect.gen(function* () {
       const upstream = yield* HttpClient.HttpClient
-      const cassette = yield* Service
+      const cassette = yield* CassetteStoreService
       const redactor = options.redactor ?? make()
       const match = options.match ?? defaultMatcher
       const requested = options.mode ?? "auto"

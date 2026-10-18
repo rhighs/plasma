@@ -79,6 +79,10 @@ export function allowedGoogleDomains(raw: string | undefined): ReadonlyArray<str
 
 export function load(env: Record<string, string | undefined> = process.env): Effect.Effect<Info, ConfigError> {
   return Effect.gen(function* () {
+    const required = (name: "DATABASE_URL" | "PUBLIC_BASE_URL" | "SESSION_SECRET"): string => (env[name] ?? "").trim()
+    const databaseUrl = required("DATABASE_URL")
+    const publicBaseUrlValue = required("PUBLIC_BASE_URL")
+    const sessionSecret = required("SESSION_SECRET")
     const missing = ["DATABASE_URL", "PUBLIC_BASE_URL", "SESSION_SECRET"].filter(
       (name) => (env[name] ?? "").trim() === "",
     )
@@ -87,7 +91,6 @@ export function load(env: Record<string, string | undefined> = process.env): Eff
         new ConfigError({ message: `Missing required environment: ${missing.join(", ")}`, variables: missing }),
       )
 
-    const sessionSecret = env.SESSION_SECRET!.trim()
     if (sessionSecret.length < minimumSecretLength)
       return yield* Effect.fail(
         new ConfigError({
@@ -96,7 +99,7 @@ export function load(env: Record<string, string | undefined> = process.env): Eff
         }),
       )
 
-    const publicBaseUrl = env.PUBLIC_BASE_URL!.trim().replace(/\/+$/, "")
+    const publicBaseUrl = publicBaseUrlValue.replace(/\/+$/, "")
     yield* Effect.try({
       try: () => new URL(publicBaseUrl),
       catch: () =>
@@ -165,7 +168,7 @@ export function load(env: Record<string, string | undefined> = process.env): Eff
       )
 
     return {
-      databaseUrl: env.DATABASE_URL!.trim(),
+      databaseUrl,
       publicBaseUrl,
       sessionSecret,
       hostname,

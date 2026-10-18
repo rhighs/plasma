@@ -1,30 +1,21 @@
-import { ASSISTANT_STATUS_LABEL, type AssistantState } from "../model/assistant";
+import { ASSISTANT_STATUS_LABEL, type AssistantState } from "../model/assistant"
 
 type Props = {
-  state: AssistantState;
+  state: AssistantState
   /** Project color, for the working dot. */
-  color: string;
-  className?: string;
-};
+  color: string
+  className?: string
+}
 
 /**
  * The Assistants status line: a dot (accent when it needs you, the project color
  * pulsing while it works, grey at rest), the state, and what it is on.
  */
 export function AssistantStatus({ state, color, className = "" }: Props) {
-  const { status, activity } = state;
-  const dot =
-    status === "needs-you"
-      ? "var(--color-accent)"
-      : status === "working"
-        ? color
-        : undefined;
+  const { status, activity } = state
+  const dot = status === "needs-you" ? "var(--color-accent)" : status === "working" ? color : undefined
   return (
-    <span
-      data-assistant-status={status}
-      title={activity}
-      className={`flex min-w-0 items-center gap-1.5 ${className}`}
-    >
+    <span data-assistant-status={status} title={activity} className={`flex min-w-0 items-center gap-1.5 ${className}`}>
       <span
         aria-hidden
         className={`size-2 shrink-0 rounded-full ${dot ? "" : "bg-content/30"} ${
@@ -42,5 +33,5 @@ export function AssistantStatus({ state, color, className = "" }: Props) {
         </>
       ) : null}
     </span>
-  );
+  )
 }

@@ -1,6 +1,6 @@
-import { mascotPath } from "../../projects/model/projectMascots";
+import { mascotPath } from "../../projects/model/projectMascots"
 
-const GRID_W = 16;
+const GRID_W = 16
 
 /**
  * A terminal at a prompt, in the same '#'/'.' pixel convention as the project
@@ -20,7 +20,7 @@ const TERMINAL = [
   "..############..",
   "......####......",
   "....########....",
-];
+]
 
 const GLOW = [
   "#.#..........#.#",
@@ -35,10 +35,10 @@ const GLOW = [
   "#.#..........#.#",
   "................",
   "..#..........#..",
-];
+]
 
-const TERMINAL_PATH = mascotPath(TERMINAL);
-const GLOW_PATH = mascotPath(GLOW);
+const TERMINAL_PATH = mascotPath(TERMINAL)
+const GLOW_PATH = mascotPath(GLOW)
 
 /** Empty state for a project that has no sessions yet. */
 export function SessionsEmpty({ message }: { message: string }) {
@@ -58,5 +58,5 @@ export function SessionsEmpty({ message }: { message: string }) {
         <path d={TERMINAL_PATH} />
       </svg>
     </div>
-  );
+  )
 }

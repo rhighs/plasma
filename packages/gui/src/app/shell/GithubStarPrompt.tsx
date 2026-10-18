@@ -1,121 +1,114 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useSyncExternalStore } from "react";
-import {
-  githubSupercodeStarStatus,
-  starSupercodeOnGithub,
-} from "../../features/inbox/model/githubTasks";
-import { Loader, Star, X } from "../../shared/ui/icons";
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { useEffect, useSyncExternalStore } from "react"
+import { githubSupercodeStarStatus, starSupercodeOnGithub } from "../../features/inbox/model/githubTasks"
+import { Loader, Star, X } from "../../shared/ui/icons"
 
-const SUPERCODE_GITHUB_URL = "https://github.com/superaligned-to/supercode";
-const DISMISSED_STORAGE_KEY = "supercode.githubStarPrompt.dismissed.v1";
+const SUPERCODE_GITHUB_URL = "https://github.com/superaligned-to/supercode"
+const DISMISSED_STORAGE_KEY = "supercode.githubStarPrompt.dismissed.v1"
 
-type PromptSnapshot = "loading" | "visible" | "starring" | "hidden";
+type PromptSnapshot = "loading" | "visible" | "starring" | "hidden"
 
-let promptSnapshot: PromptSnapshot = "loading";
-let checkRequest: Promise<void> | null = null;
-let starRequest: Promise<void> | null = null;
-const promptListeners = new Set<() => void>();
+let promptSnapshot: PromptSnapshot = "loading"
+let checkRequest: Promise<void> | null = null
+let starRequest: Promise<void> | null = null
+const promptListeners = new Set<() => void>()
 
 function subscribePrompt(listener: () => void) {
-  promptListeners.add(listener);
-  return () => promptListeners.delete(listener);
+  promptListeners.add(listener)
+  return () => promptListeners.delete(listener)
 }
 
 function getPromptSnapshot() {
-  return promptSnapshot;
+  return promptSnapshot
 }
 
 function setPromptSnapshot(next: PromptSnapshot) {
-  if (next === promptSnapshot) return;
-  promptSnapshot = next;
-  for (const listener of promptListeners) listener();
+  if (next === promptSnapshot) return
+  promptSnapshot = next
+  for (const listener of promptListeners) listener()
 }
 
 function isPromptDismissed() {
   try {
-    return localStorage.getItem(DISMISSED_STORAGE_KEY) === "1";
+    return localStorage.getItem(DISMISSED_STORAGE_KEY) === "1"
   } catch {
-    return false;
+    return false
   }
 }
 
 function dismissPrompt() {
   try {
-    localStorage.setItem(DISMISSED_STORAGE_KEY, "1");
+    localStorage.setItem(DISMISSED_STORAGE_KEY, "1")
   } catch {
     // Dismiss for this session even when storage is unavailable.
   }
-  setPromptSnapshot("hidden");
+  setPromptSnapshot("hidden")
 }
 
 function checkStarStatus(force = false): Promise<void> {
   if (isPromptDismissed()) {
-    setPromptSnapshot("hidden");
-    return Promise.resolve();
+    setPromptSnapshot("hidden")
+    return Promise.resolve()
   }
-  if (starRequest) return starRequest;
-  if (checkRequest) return checkRequest;
-  if (!force && promptSnapshot !== "loading") return Promise.resolve();
+  if (starRequest) return starRequest
+  if (checkRequest) return checkRequest
+  if (!force && promptSnapshot !== "loading") return Promise.resolve()
 
-  const initial = promptSnapshot === "loading";
+  const initial = promptSnapshot === "loading"
   checkRequest = githubSupercodeStarStatus()
     .then((status) => {
-      if (status === "starred") setPromptSnapshot("hidden");
-      else if (status === "notStarred") setPromptSnapshot("visible");
-      else if (initial) setPromptSnapshot("hidden");
+      if (status === "starred") setPromptSnapshot("hidden")
+      else if (status === "notStarred") setPromptSnapshot("visible")
+      else if (initial) setPromptSnapshot("hidden")
     })
     .catch(() => {
-      if (initial) setPromptSnapshot("hidden");
+      if (initial) setPromptSnapshot("hidden")
     })
     .finally(() => {
-      checkRequest = null;
-    });
-  return checkRequest;
+      checkRequest = null
+    })
+  return checkRequest
 }
 
 function starFromPrompt(): Promise<void> {
-  if (starRequest) return starRequest;
-  setPromptSnapshot("starring");
+  if (starRequest) return starRequest
+  setPromptSnapshot("starring")
   starRequest = starSupercodeOnGithub()
     .then(() => setPromptSnapshot("hidden"))
     .catch(async () => {
-      setPromptSnapshot("visible");
-      await openUrl(SUPERCODE_GITHUB_URL).catch(() => undefined);
+      setPromptSnapshot("visible")
+      await openUrl(SUPERCODE_GITHUB_URL).catch(() => undefined)
     })
     .finally(() => {
-      starRequest = null;
-    });
-  return starRequest;
+      starRequest = null
+    })
+  return starRequest
 }
 
 /** Clear module state between isolated component tests. */
 export function resetGithubStarPromptCacheForTest() {
-  promptSnapshot = "loading";
-  checkRequest = null;
-  starRequest = null;
-  promptListeners.clear();
+  promptSnapshot = "loading"
+  checkRequest = null
+  starRequest = null
+  promptListeners.clear()
 }
 
 /** A quiet rail CTA that disappears once the active GitHub account has starred us. */
 export function GithubStarPrompt() {
-  const snapshot = useSyncExternalStore(
-    subscribePrompt,
-    getPromptSnapshot,
-    getPromptSnapshot,
-  );
-  const show = snapshot === "visible" || snapshot === "starring";
-  const busy = snapshot === "starring";
+  const snapshot = useSyncExternalStore(subscribePrompt, getPromptSnapshot, getPromptSnapshot)
+  const show = snapshot === "visible" || snapshot === "starring"
+  const busy = snapshot === "starring"
 
   useEffect(() => {
-    void checkStarStatus();
-    const refresh = () => void checkStarStatus(true);
-    window.addEventListener("focus", refresh);
+    void checkStarStatus()
+    const refresh = () => void checkStarStatus(true)
+    window.addEventListener("focus", refresh)
     return () => {
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
+      window.removeEventListener("focus", refresh)
+    }
+  }, [])
 
-  if (!show) return null;
+  if (!show) return null
 
   return (
     <div data-github-star-prompt className="relative mb-1 h-8 w-full">
@@ -130,11 +123,7 @@ export function GithubStarPrompt() {
         {busy ? (
           <Loader aria-hidden className="size-3 shrink-0 animate-spin" />
         ) : (
-          <Star
-            className="size-3 shrink-0"
-            fill="currentColor"
-            strokeWidth={1.5}
-          />
+          <Star className="size-3 shrink-0" fill="currentColor" strokeWidth={1.5} />
         )}
         <span className="min-w-0 truncate text-xs font-medium leading-tight">
           {busy ? "Starring…" : "Star on GitHub"}
@@ -150,5 +139,5 @@ export function GithubStarPrompt() {
         <X className="size-3" strokeWidth={1.75} />
       </button>
     </div>
-  );
+  )
 }

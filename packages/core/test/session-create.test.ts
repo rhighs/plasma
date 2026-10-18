@@ -618,8 +618,16 @@ describe("Session.create", () => {
       const through = (yield* session.context(parent.id)).at(-1)!.id
       yield* session.prompt({ sessionID: parent.id, text: "Arrived during generation", resume: false })
       yield* SessionInbox.promote(db, bus, parent.id, "steer")
-      const forked = yield* session.fork({ sessionID: parent.id, through, appended: { question: "Why?", answer: "Because.", agent, model } })
-      expect(forked).toMatchObject({ agent, model, fork: { sessionID: parent.id, boundary: { type: "through", messageID: through } } })
+      const forked = yield* session.fork({
+        sessionID: parent.id,
+        through,
+        appended: { question: "Why?", answer: "Because.", agent, model },
+      })
+      expect(forked).toMatchObject({
+        agent,
+        model,
+        fork: { sessionID: parent.id, boundary: { type: "through", messageID: through } },
+      })
       expect(yield* session.context(forked.id)).toMatchObject([
         { type: "user", text: "At the start" },
         { type: "user", text: "Why?" },
@@ -629,7 +637,11 @@ describe("Session.create", () => {
       yield* session.prompt({ sessionID: forked.id, text: "Follow up", resume: false })
       yield* SessionInbox.promote(db, bus, forked.id, "steer")
       expect((yield* session.context(forked.id)).at(-1)).toMatchObject({ type: "user", text: "Follow up" })
-      expect(Array.from(yield* Stream.runCollect(logEvents(session, forked.id))).map((event): number | undefined => event.durable?.seq)).toEqual([0, 5, 6])
+      expect(
+        Array.from(yield* Stream.runCollect(logEvents(session, forked.id))).map(
+          (event): number | undefined => event.durable?.seq,
+        ),
+      ).toEqual([0, 5, 6])
     }),
   )
 
@@ -641,16 +653,35 @@ describe("Session.create", () => {
       const agent = Agent.ID.make("build")
       const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") })
       const parent = yield* session.create({ location, agent, model })
-      const forked = yield* session.fork({ sessionID: parent.id, through: null, appended: { question: "What?", answer: "This.", agent, model } })
+      const forked = yield* session.fork({
+        sessionID: parent.id,
+        through: null,
+        appended: { question: "What?", answer: "This.", agent, model },
+      })
       const original = yield* session.context(forked.id)
-      expect(original).toMatchObject([{ type: "user", text: "What?" }, { type: "assistant", content: [{ type: "text", text: "This." }] }])
+      expect(original).toMatchObject([
+        { type: "user", text: "What?" },
+        { type: "assistant", content: [{ type: "text", text: "This." }] },
+      ])
       expect(yield* session.context(parent.id)).toEqual([])
       expect(forked.fork?.boundary).toEqual({ type: "empty" })
-      const recorded = yield* db.select().from(EventTable).where(eq(EventTable.aggregate_id, forked.id)).get().pipe(Effect.orDie)
+      const recorded = yield* db
+        .select()
+        .from(EventTable)
+        .where(eq(EventTable.aggregate_id, forked.id))
+        .get()
+        .pipe(Effect.orDie)
       if (!recorded) return yield* Effect.die(new Error("Fork event not found"))
       yield* bus.remove(forked.id)
       yield* db.delete(SessionTable).where(eq(SessionTable.id, forked.id)).run().pipe(Effect.orDie)
-      yield* bus.replay({ id: recorded.id, created: recorded.created, aggregateID: recorded.aggregate_id, seq: recorded.seq, type: recorded.type, data: recorded.data })
+      yield* bus.replay({
+        id: recorded.id,
+        created: recorded.created,
+        aggregateID: recorded.aggregate_id,
+        seq: recorded.seq,
+        type: recorded.type,
+        data: recorded.data,
+      })
       expect(yield* session.context(forked.id)).toEqual(original)
     }),
   )
@@ -904,9 +935,10 @@ describe("Session.create", () => {
       const session = yield* Session.Service
       const parent = yield* session.create({ location })
 
-      expect(
-        yield* session.fork({ sessionID: parent.id }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "Session.ForkEmptyError", sessionID: parent.id })
+      expect(yield* session.fork({ sessionID: parent.id }).pipe(Effect.flip)).toMatchObject({
+        _tag: "Session.ForkEmptyError",
+        sessionID: parent.id,
+      })
     }),
   )
 

@@ -32,7 +32,9 @@ test("spells Messages variants for each provider", () => {
   ])
 
   expect(
-    resolve(model("@supercode/ai/providers/anthropic", "claude-opus-4-8"), [{ type: "effort", values: ["low", "max"] }]),
+    resolve(model("@supercode/ai/providers/anthropic", "claude-opus-4-8"), [
+      { type: "effort", values: ["low", "max"] },
+    ]),
   ).toEqual([
     { id: "low", settings: { effort: "low", thinking: { type: "adaptive", display: "summarized" } } },
     { id: "max", settings: { effort: "max", thinking: { type: "adaptive", display: "summarized" } } },

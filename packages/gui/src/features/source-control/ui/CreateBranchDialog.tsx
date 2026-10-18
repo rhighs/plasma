@@ -1,33 +1,33 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Loader } from "../../../shared/ui/icons";
-import { Modal } from "../../../shared/ui/Modal";
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import { Loader } from "../../../shared/ui/icons"
+import { Modal } from "../../../shared/ui/Modal"
 
 type Props = {
-  busy: boolean;
-  error?: string | null;
-  onCreate: (name: string) => void;
-  onCancel: () => void;
-};
+  busy: boolean
+  error?: string | null
+  onCreate: (name: string) => void
+  onCancel: () => void
+}
 
 export function CreateBranchDialog({ busy, error, onCreate, onCancel }: Props) {
-  const [name, setName] = useState("");
-  const input = useRef<HTMLInputElement>(null);
-  const trimmed = name.trim();
+  const [name, setName] = useState("")
+  const input = useRef<HTMLInputElement>(null)
+  const trimmed = name.trim()
 
   useEffect(() => {
-    const frame = requestAnimationFrame(() => input.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, []);
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [])
 
   useEffect(() => {
-    if (error) input.current?.focus();
-  }, [error]);
+    if (error) input.current?.focus()
+  }, [error])
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!trimmed || busy) return;
-    onCreate(trimmed);
-  };
+    event.preventDefault()
+    if (!trimmed || busy) return
+    onCreate(trimmed)
+  }
 
   return (
     <Modal
@@ -35,14 +35,12 @@ export function CreateBranchDialog({ busy, error, onCreate, onCancel }: Props) {
       description="Create and check out a branch in this project."
       size="sm"
       onClose={() => {
-        if (!busy) onCancel();
+        if (!busy) onCancel()
       }}
     >
       <form className="flex flex-col gap-4 p-4" onSubmit={submit}>
         <label className="flex flex-col gap-1.5">
-          <span className="text-[12px] font-medium text-content/70">
-            Branch name
-          </span>
+          <span className="text-[12px] font-medium text-content/70">Branch name</span>
           <input
             ref={input}
             type="text"
@@ -79,13 +77,11 @@ export function CreateBranchDialog({ busy, error, onCreate, onCancel }: Props) {
             disabled={!trimmed || busy}
             className="inline-flex items-center gap-1.5 rounded-md bg-content px-3 py-1.5 text-[12px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
           >
-            {busy ? (
-              <Loader className="size-3.5 animate-spin" strokeWidth={1.75} />
-            ) : null}
+            {busy ? <Loader className="size-3.5 animate-spin" strokeWidth={1.75} /> : null}
             Create branch
           </button>
         </div>
       </form>
     </Modal>
-  );
+  )
 }

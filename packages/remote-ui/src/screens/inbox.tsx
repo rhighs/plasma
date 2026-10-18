@@ -115,8 +115,8 @@ export function InboxScreen(props: InboxScreenProps) {
               {actionable === 0 ? (
                 <View style={{ paddingHorizontal: theme.space.lg }}>
                   <Note tone="info" title="Nothing needs a decision">
-                    Finished work shows below. Approvals appear at the top of this list as durable cards, and stay
-                    until they are answered.
+                    Finished work shows below. Approvals appear at the top of this list as durable cards, and stay until
+                    they are answered.
                   </Note>
                 </View>
               ) : null}

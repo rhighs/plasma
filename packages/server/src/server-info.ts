@@ -15,7 +15,7 @@ export function layer(urls: () => ReadonlyArray<string>, tmp: string, app: Serve
   return Layer.succeed(Service, Service.of({ urls, app, paths: { tmp } }))
 }
 
-export function connectionURLs(value: string, requestedHostname?: string) {
+export function connectionURLs(value: string, requestedHostname?: string): ReadonlyArray<string> {
   const url = new URL(value)
   const hostname = requestedHostname ?? url.hostname
   const family = hostname === "0.0.0.0" ? "IPv4" : hostname === "::" || hostname === "[::]" ? "IPv6" : undefined

@@ -1,157 +1,132 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
-import {
-  CheckCircle,
-  CircleX,
-  LoaderCircle,
-  MessageSquare,
-  X,
-} from "../../../shared/ui/icons";
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react"
+import { CheckCircle, CircleX, LoaderCircle, MessageSquare, X } from "../../../shared/ui/icons"
 import {
   formatRelativeTime,
   githubReviewStateLabel,
   inboxPersonAvatarUrl,
   type InboxProvider,
-} from "../model/githubTasks";
-import { MOD } from "../../../platform/tauri/platform";
-import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown";
+} from "../model/githubTasks"
+import { MOD } from "../../../platform/tauri/platform"
+import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown"
 
 export type InboxReplyTarget = {
-  id: string;
-  author: string;
-  threadId: string;
-};
+  id: string
+  author: string
+  threadId: string
+}
 
 type InboxComment = {
-  id: string;
-  kind: string;
-  author: string;
-  authorAvatarUrl?: string;
-  body: string;
-  createdAt: string;
-  url: string;
-  state: string;
-  path: string;
-  line: number | null;
-  resolved: boolean;
-  threadId?: string;
-  replies: InboxComment[];
-};
+  id: string
+  kind: string
+  author: string
+  authorAvatarUrl?: string
+  body: string
+  createdAt: string
+  url: string
+  state: string
+  path: string
+  line: number | null
+  resolved: boolean
+  threadId?: string
+  replies: InboxComment[]
+}
 
 type InboxCommit = {
-  oid: string;
-  messageHeadline: string;
-  author: string;
-  committedDate: string;
-  url: string;
-};
+  oid: string
+  messageHeadline: string
+  author: string
+  committedDate: string
+  url: string
+}
 
 type InboxThread = {
-  comments: InboxComment[];
+  comments: InboxComment[]
   /** When present, commits interleave with comments in time order. */
-  commits?: InboxCommit[];
-  truncated: boolean;
-};
+  commits?: InboxCommit[]
+  truncated: boolean
+}
 
 type ActivityEntry =
   | { kind: "comment"; at: number; comment: InboxComment }
-  | { kind: "commit"; at: number; commit: InboxCommit };
+  | { kind: "commit"; at: number; commit: InboxCommit }
 
 /** Comments and commits as one stream, oldest first. */
 export function activityTimeline(thread: InboxThread): ActivityEntry[] {
   return [
-    ...thread.comments.map((comment): ActivityEntry => ({
-      kind: "comment",
-      at: Date.parse(comment.createdAt) || 0,
-      comment,
-    })),
-    ...(thread.commits ?? []).map((commit): ActivityEntry => ({
-      kind: "commit",
-      at: Date.parse(commit.committedDate) || 0,
-      commit,
-    })),
-  ].sort((left, right) => left.at - right.at);
+    ...thread.comments.map(
+      (comment): ActivityEntry => ({
+        kind: "comment",
+        at: Date.parse(comment.createdAt) || 0,
+        comment,
+      }),
+    ),
+    ...(thread.commits ?? []).map(
+      (commit): ActivityEntry => ({
+        kind: "commit",
+        at: Date.parse(commit.committedDate) || 0,
+        commit,
+      }),
+    ),
+  ].sort((left, right) => left.at - right.at)
 }
 
 type TimelineItem =
   | { kind: "comment"; comment: InboxComment }
-  | { kind: "commits"; author: string; commits: InboxCommit[] };
+  | { kind: "commits"; author: string; commits: InboxCommit[] }
 
 /** Back-to-back commits by one author read as a single push on the rail. */
 function timelineItems(entries: ActivityEntry[]): TimelineItem[] {
-  const items: TimelineItem[] = [];
+  const items: TimelineItem[] = []
   for (const entry of entries) {
     if (entry.kind === "comment") {
-      items.push({ kind: "comment", comment: entry.comment });
-      continue;
+      items.push({ kind: "comment", comment: entry.comment })
+      continue
     }
-    const last = items[items.length - 1];
+    const last = items[items.length - 1]
     if (last?.kind === "commits" && last.author === entry.commit.author) {
-      last.commits.push(entry.commit);
+      last.commits.push(entry.commit)
     } else {
       items.push({
         kind: "commits",
         author: entry.commit.author,
         commits: [entry.commit],
-      });
+      })
     }
   }
-  return items;
+  return items
 }
 
 type Props = {
-  thread: InboxThread | null;
-  loading: boolean;
-  error: string | null;
-  cwd: string;
-  provider: InboxProvider;
-  replyMode?: "thread" | "parent";
-  onReply?: (target: InboxReplyTarget) => void;
-};
+  thread: InboxThread | null
+  loading: boolean
+  error: string | null
+  cwd: string
+  provider: InboxProvider
+  replyMode?: "thread" | "parent"
+  onReply?: (target: InboxReplyTarget) => void
+}
 
-export function InboxComments({
-  thread,
-  loading,
-  error,
-  cwd,
-  provider,
-  replyMode,
-  onReply,
-}: Props) {
-  const commitCount = thread?.commits?.length ?? 0;
-  if (
-    thread &&
-    thread.comments.length === 0 &&
-    commitCount === 0 &&
-    !thread.truncated
-  ) {
-    if (loading) return <CommentsPending />;
-    return null;
+export function InboxComments({ thread, loading, error, cwd, provider, replyMode, onReply }: Props) {
+  const commitCount = thread?.commits?.length ?? 0
+  if (thread && thread.comments.length === 0 && commitCount === 0 && !thread.truncated) {
+    if (loading) return <CommentsPending />
+    return null
   }
   if (!thread) {
     if (error) {
-      return <p className="text-[12px] text-content/45">{error}</p>;
+      return <p className="text-[12px] text-content/45">{error}</p>
     }
-    if (loading) return <CommentsPending />;
-    return null;
+    if (loading) return <CommentsPending />
+    return null
   }
 
   const count = thread.comments.reduce(
-    (total, comment) =>
-      thread.commits && isReviewEvent(comment)
-        ? total
-        : total + 1 + comment.replies.length,
+    (total, comment) => (thread.commits && isReviewEvent(comment) ? total : total + 1 + comment.replies.length),
     0,
-  );
-  const label = count === 1 ? "1 comment" : `${count} comments`;
-  const commitLabel = commitCount === 1 ? "1 commit" : `${commitCount} commits`;
+  )
+  const label = count === 1 ? "1 comment" : `${count} comments`
+  const commitLabel = commitCount === 1 ? "1 commit" : `${commitCount} commits`
   const moreOn =
     provider === "linear"
       ? "Linear"
@@ -161,7 +136,7 @@ export function InboxComments({
           ? "GitLab"
           : provider === "azuredevops"
             ? "ADO"
-            : "GitHub";
+            : "GitHub"
 
   return (
     <section className="flex flex-col gap-3 border-t border-stroke pt-5">
@@ -177,15 +152,8 @@ export function InboxComments({
         ) : (
           <h2 className="text-content/70">{label}</h2>
         )}
-        {thread.truncated ? (
-          <span>Latest comments · more on {moreOn}</span>
-        ) : null}
-        {loading ? (
-          <LoaderCircle
-            className="size-3 animate-spin text-content/35"
-            strokeWidth={1.75}
-          />
-        ) : null}
+        {thread.truncated ? <span>Latest comments · more on {moreOn}</span> : null}
+        {loading ? <LoaderCircle className="size-3 animate-spin text-content/35" strokeWidth={1.75} /> : null}
       </div>
       {error ? <p className="text-[12px] text-content/45">{error}</p> : null}
       {thread.commits ? (
@@ -218,19 +186,13 @@ export function InboxComments({
         <ol className="flex flex-col gap-2">
           {thread.comments.map((comment) => (
             <li key={comment.id}>
-              <InboxComment
-                comment={comment}
-                cwd={cwd}
-                provider={provider}
-                replyMode={replyMode}
-                onReply={onReply}
-              />
+              <InboxComment comment={comment} cwd={cwd} provider={provider} replyMode={replyMode} onReply={onReply} />
             </li>
           ))}
         </ol>
       )}
     </section>
-  );
+  )
 }
 
 export function InboxCommentForm({
@@ -240,60 +202,55 @@ export function InboxCommentForm({
   onCancelReply,
   onSubmit,
 }: {
-  replyTo: InboxReplyTarget | null;
-  posting: boolean;
-  error: string | null;
-  onCancelReply: () => void;
-  onSubmit: (body: string) => Promise<void>;
+  replyTo: InboxReplyTarget | null
+  posting: boolean
+  error: string | null
+  onCancelReply: () => void
+  onSubmit: (body: string) => Promise<void>
 }) {
-  const [draft, setDraft] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
-  const canPost = draft.trim().length > 0 && !posting;
+  const [draft, setDraft] = useState("")
+  const field = useRef<HTMLTextAreaElement>(null)
+  const canPost = draft.trim().length > 0 && !posting
 
   useEffect(() => {
-    if (!replyTo) return;
-    field.current?.focus();
-  }, [replyTo]);
+    if (!replyTo) return
+    field.current?.focus()
+  }, [replyTo])
 
   useEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [draft]);
+    const el = field.current
+    if (!el) return
+    el.style.height = "0px"
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [draft])
 
   const submit = async () => {
-    const body = draft.trim();
-    if (!body || posting) return;
+    const body = draft.trim()
+    if (!body || posting) return
     try {
-      await onSubmit(body);
-      setDraft("");
+      await onSubmit(body)
+      setDraft("")
     } catch {
       // Parent keeps the error next to the button.
     }
-  };
+  }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-    event.preventDefault();
-    void submit();
-  };
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return
+    event.preventDefault()
+    void submit()
+  }
 
   const onFormSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    void submit();
-  };
+    event.preventDefault()
+    void submit()
+  }
 
   return (
-    <form
-      onSubmit={onFormSubmit}
-      className="flex flex-col gap-2 border-t border-stroke pt-5"
-    >
+    <form onSubmit={onFormSubmit} className="flex flex-col gap-2 border-t border-stroke pt-5">
       {replyTo ? (
         <div className="flex items-center gap-2 text-[12px] text-content/50">
-          <span className="min-w-0 truncate">
-            Replying to {replyTo.author || "comment"}
-          </span>
+          <span className="min-w-0 truncate">Replying to {replyTo.author || "comment"}</span>
           <button
             type="button"
             title="Cancel reply"
@@ -311,9 +268,7 @@ export function InboxCommentForm({
           rows={2}
           value={draft}
           disabled={posting}
-          placeholder={
-            replyTo ? `Write a reply (${MOD}↩)` : `Leave a comment (${MOD}↩)`
-          }
+          placeholder={replyTo ? `Write a reply (${MOD}↩)` : `Leave a comment (${MOD}↩)`}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
           className="max-h-40 w-full resize-none overflow-y-auto bg-transparent px-3 py-2 text-[13px] leading-5 text-content outline-none placeholder:text-content/35 disabled:opacity-40"
@@ -330,7 +285,7 @@ export function InboxCommentForm({
       </div>
       {error ? <p className="text-[12px] text-red-400/90">{error}</p> : null}
     </form>
-  );
+  )
 }
 
 function CommentsPending() {
@@ -339,7 +294,7 @@ function CommentsPending() {
       <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.75} />
       Loading comments
     </div>
-  );
+  )
 }
 
 function InboxComment({
@@ -351,30 +306,24 @@ function InboxComment({
   replyMode,
   onReply,
 }: {
-  comment: InboxComment;
-  cwd: string;
-  provider: InboxProvider;
-  nested?: boolean;
+  comment: InboxComment
+  cwd: string
+  provider: InboxProvider
+  nested?: boolean
   /** The rail already shows the avatar, and long bodies start clamped. */
-  timeline?: boolean;
-  replyMode?: "thread" | "parent";
-  onReply?: (target: InboxReplyTarget) => void;
+  timeline?: boolean
+  replyMode?: "thread" | "parent"
+  onReply?: (target: InboxReplyTarget) => void
 }) {
-  const time = formatRelativeTime(comment.createdAt);
-  const review = githubReviewStateLabel(comment.state);
-  const location = commentLocation(comment);
-  const meta = [
-    review,
-    location,
-    comment.resolved ? "Resolved" : "",
-    time,
-  ].filter((part) => part.length > 0);
-  const hasBody = comment.body.trim().length > 0;
-  const hasReplies = !nested && comment.replies.length > 0;
+  const time = formatRelativeTime(comment.createdAt)
+  const review = githubReviewStateLabel(comment.state)
+  const location = commentLocation(comment)
+  const meta = [review, location, comment.resolved ? "Resolved" : "", time].filter((part) => part.length > 0)
+  const hasBody = comment.body.trim().length > 0
+  const hasReplies = !nested && comment.replies.length > 0
   const canReply =
     onReply != null &&
-    (replyMode === "parent" ||
-      (replyMode === "thread" && (comment.threadId ?? "").trim().length > 0));
+    (replyMode === "parent" || (replyMode === "thread" && (comment.threadId ?? "").trim().length > 0))
 
   const inner = (
     <>
@@ -386,17 +335,10 @@ function InboxComment({
         <InboxCommentPerson
           avatar={!timeline}
           name={comment.author || "ghost"}
-          avatarUrl={inboxPersonAvatarUrl(
-            provider,
-            comment.author,
-            comment.authorAvatarUrl,
-          )}
+          avatarUrl={inboxPersonAvatarUrl(provider, comment.author, comment.authorAvatarUrl)}
         />
         {meta.map((part, index) => (
-          <span
-            key={`${part}-${index}`}
-            className="flex min-w-0 items-center gap-2"
-          >
+          <span key={`${part}-${index}`} className="flex min-w-0 items-center gap-2">
             <span aria-hidden>·</span>
             {comment.url && part === time ? (
               <button
@@ -457,30 +399,17 @@ function InboxComment({
         <div className={nested ? "mt-2" : "px-3 py-2.5"}>
           {timeline ? (
             <CollapsibleBody>
-              <AgentMarkdown
-                className="inbox-comment-md"
-                text={comment.body}
-                cwd={cwd}
-                allowRemoteMedia
-              />
+              <AgentMarkdown className="inbox-comment-md" text={comment.body} cwd={cwd} allowRemoteMedia />
             </CollapsibleBody>
           ) : (
-            <AgentMarkdown
-              className="inbox-comment-md"
-              text={comment.body}
-              cwd={cwd}
-              allowRemoteMedia
-            />
+            <AgentMarkdown className="inbox-comment-md" text={comment.body} cwd={cwd} allowRemoteMedia />
           )}
         </div>
       ) : null}
       {hasReplies ? (
         <div className="border-t border-stroke px-3">
           {comment.replies.map((reply, index) => (
-            <div
-              key={reply.id}
-              className={`py-2.5 ${index > 0 ? "border-t border-stroke" : ""}`}
-            >
+            <div key={reply.id} className={`py-2.5 ${index > 0 ? "border-t border-stroke" : ""}`}>
               <InboxComment
                 comment={reply}
                 cwd={cwd}
@@ -494,46 +423,38 @@ function InboxComment({
         </div>
       ) : null}
     </>
-  );
+  )
 
-  if (nested) return <article>{inner}</article>;
-  return (
-    <article className="overflow-hidden rounded-md border border-content/10 bg-content/5">
-      {inner}
-    </article>
-  );
+  if (nested) return <article>{inner}</article>
+  return <article className="overflow-hidden rounded-md border border-content/10 bg-content/5">{inner}</article>
 }
 
-const CLAMPED_BODY_PX = 180;
+const CLAMPED_BODY_PX = 180
 
 /** Bot reviews and long write-ups start clamped so the timeline stays scannable. */
 function CollapsibleBody({ children }: { children: ReactNode }) {
-  const inner = useRef<HTMLDivElement>(null);
-  const [overflows, setOverflows] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const inner = useRef<HTMLDivElement>(null)
+  const [overflows, setOverflows] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   useEffect(() => {
-    const el = inner.current;
-    if (!el) return;
+    const el = inner.current
+    if (!el) return
     // A little slack so a body barely over the limit just shows in full.
-    const measure = () => setOverflows(el.scrollHeight > CLAMPED_BODY_PX + 48);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+    const measure = () => setOverflows(el.scrollHeight > CLAMPED_BODY_PX + 48)
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
-  const clamped = overflows && !expanded;
+  const clamped = overflows && !expanded
   return (
     <>
       <div
         style={clamped ? { maxHeight: CLAMPED_BODY_PX } : undefined}
-        className={
-          clamped
-            ? "overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]"
-            : ""
-        }
+        className={clamped ? "overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]" : ""}
       >
         <div ref={inner}>{children}</div>
       </div>
@@ -548,20 +469,16 @@ function CollapsibleBody({ children }: { children: ReactNode }) {
         </button>
       ) : null}
     </>
-  );
+  )
 }
 
 /** Reviews without a note are events, not conversation. */
 function isReviewEvent(comment: InboxComment): boolean {
-  return (
-    comment.kind === "review" &&
-    comment.body.trim().length === 0 &&
-    comment.replies.length === 0
-  );
+  return comment.kind === "review" && comment.body.trim().length === 0 && comment.replies.length === 0
 }
 
 /** The single space between any two rail stops: headings, commits, reviews, comments. */
-const TIMELINE_GAP = "pb-3";
+const TIMELINE_GAP = "pb-3"
 
 /** One stop on the activity rail: a node, and a line down to the next stop. */
 function TimelineStop({
@@ -571,23 +488,21 @@ function TimelineStop({
   card = false,
   children,
 }: {
-  node: ReactNode;
-  first: boolean;
-  last: boolean;
+  node: ReactNode
+  first: boolean
+  last: boolean
   /** Centres the node on a comment card's header instead of a 20px row. */
-  card?: boolean;
-  children: ReactNode;
+  card?: boolean
+  children: ReactNode
 }) {
   return (
     <li className="flex gap-3">
       <TimelineRail first={first} last={last} lead={card ? "h-2" : "h-0"}>
         {node}
       </TimelineRail>
-      <div className={`min-w-0 flex-1 ${last ? "" : TIMELINE_GAP}`}>
-        {children}
-      </div>
+      <div className={`min-w-0 flex-1 ${last ? "" : TIMELINE_GAP}`}>{children}</div>
     </li>
-  );
+  )
 }
 
 /**
@@ -600,22 +515,18 @@ function TimelineRail({
   lead,
   children,
 }: {
-  first: boolean;
-  last: boolean;
-  lead: string;
-  children: ReactNode;
+  first: boolean
+  last: boolean
+  lead: string
+  children: ReactNode
 }) {
   return (
     <div aria-hidden className="flex w-5 shrink-0 flex-col items-center">
-      <span
-        className={`w-px shrink-0 ${lead} ${first ? "" : "bg-content/10"}`}
-      />
-      <div className="flex size-5 shrink-0 items-center justify-center">
-        {children}
-      </div>
+      <span className={`w-px shrink-0 ${lead} ${first ? "" : "bg-content/10"}`} />
+      <div className="flex size-5 shrink-0 items-center justify-center">{children}</div>
       {last ? null : <span className="w-px flex-1 bg-content/10" />}
     </div>
-  );
+  )
 }
 
 function InboxTimelineComment({
@@ -627,18 +538,18 @@ function InboxTimelineComment({
   first,
   last,
 }: {
-  comment: InboxComment;
-  cwd: string;
-  provider: InboxProvider;
-  replyMode?: "thread" | "parent";
-  onReply?: (target: InboxReplyTarget) => void;
-  first: boolean;
-  last: boolean;
+  comment: InboxComment
+  cwd: string
+  provider: InboxProvider
+  replyMode?: "thread" | "parent"
+  onReply?: (target: InboxReplyTarget) => void
+  first: boolean
+  last: boolean
 }) {
-  const author = comment.author || "ghost";
-  const state = comment.state.trim().toUpperCase();
+  const author = comment.author || "ghost"
+  const state = comment.state.trim().toUpperCase()
   if (isReviewEvent(comment)) {
-    const time = formatRelativeTime(comment.createdAt);
+    const time = formatRelativeTime(comment.createdAt)
     const verb =
       state === "APPROVED"
         ? "approved"
@@ -646,13 +557,8 @@ function InboxTimelineComment({
           ? "requested changes"
           : state === "DISMISSED"
             ? "had a review dismissed"
-            : "reviewed";
-    const Icon =
-      state === "APPROVED"
-        ? CheckCircle
-        : state === "CHANGES_REQUESTED"
-          ? CircleX
-          : MessageSquare;
+            : "reviewed"
+    const Icon = state === "APPROVED" ? CheckCircle : state === "CHANGES_REQUESTED" ? CircleX : MessageSquare
     return (
       <TimelineStop
         first={first}
@@ -672,7 +578,7 @@ function InboxTimelineComment({
       >
         <TimelineEventLine name={author} action={verb} time={time} />
       </TimelineStop>
-    );
+    )
   }
 
   return (
@@ -683,24 +589,13 @@ function InboxTimelineComment({
       node={
         <InboxAvatar
           name={author}
-          avatarUrl={inboxPersonAvatarUrl(
-            provider,
-            comment.author,
-            comment.authorAvatarUrl,
-          )}
+          avatarUrl={inboxPersonAvatarUrl(provider, comment.author, comment.authorAvatarUrl)}
         />
       }
     >
-      <InboxComment
-        comment={comment}
-        cwd={cwd}
-        provider={provider}
-        timeline
-        replyMode={replyMode}
-        onReply={onReply}
-      />
+      <InboxComment comment={comment} cwd={cwd} provider={provider} timeline replyMode={replyMode} onReply={onReply} />
     </TimelineStop>
-  );
+  )
 }
 
 function InboxCommitRun({
@@ -710,55 +605,36 @@ function InboxCommitRun({
   first,
   last,
 }: {
-  author: string;
-  commits: InboxCommit[];
-  provider: InboxProvider;
-  first: boolean;
-  last: boolean;
+  author: string
+  commits: InboxCommit[]
+  provider: InboxProvider
+  first: boolean
+  last: boolean
 }) {
-  const name = author || "ghost";
-  const time = formatRelativeTime(commits[commits.length - 1].committedDate);
+  const name = author || "ghost"
+  const time = formatRelativeTime(commits[commits.length - 1].committedDate)
   return (
     <>
       <TimelineStop
         first={first}
         last={false}
-        node={
-          <InboxAvatar
-            name={name}
-            avatarUrl={inboxPersonAvatarUrl(provider, author)}
-          />
-        }
+        node={<InboxAvatar name={name} avatarUrl={inboxPersonAvatarUrl(provider, author)} />}
       >
         <TimelineEventLine
           name={name}
-          action={`added ${
-            commits.length === 1 ? "a commit" : `${commits.length} commits`
-          }`}
+          action={`added ${commits.length === 1 ? "a commit" : `${commits.length} commits`}`}
           time={time}
         />
       </TimelineStop>
       {commits.map((commit, index) => (
-        <InboxCommitStop
-          key={commit.oid}
-          commit={commit}
-          last={last && index === commits.length - 1}
-        />
+        <InboxCommitStop key={commit.oid} commit={commit} last={last && index === commits.length - 1} />
       ))}
     </>
-  );
+  )
 }
 
 /** "name action · time" on a 20px row, the height every rail row shares. */
-function TimelineEventLine({
-  name,
-  action,
-  time,
-}: {
-  name: string;
-  action: string;
-  time: string;
-}) {
+function TimelineEventLine({ name, action, time }: { name: string; action: string; time: string }) {
   return (
     <p className="flex h-5 min-w-0 items-center gap-1.5 text-[12px] text-content/50">
       <span className="min-w-0 truncate font-medium text-content">{name}</span>
@@ -770,16 +646,10 @@ function TimelineEventLine({
         </>
       ) : null}
     </p>
-  );
+  )
 }
 
-function InboxCommitStop({
-  commit,
-  last,
-}: {
-  commit: InboxCommit;
-  last: boolean;
-}) {
+function InboxCommitStop({ commit, last }: { commit: InboxCommit; last: boolean }) {
   return (
     <li className="flex gap-3">
       {/* The rail runs through commit dots, so a push reads as one stretch. */}
@@ -805,45 +675,35 @@ function InboxCommitStop({
         </button>
       </div>
     </li>
-  );
+  )
 }
 
 function commentLocation(comment: InboxComment): string {
-  const path = comment.path.trim();
-  if (!path) return "";
-  if (comment.line && comment.line > 0) return `${path}:${comment.line}`;
-  return path;
+  const path = comment.path.trim()
+  if (!path) return ""
+  if (comment.line && comment.line > 0) return `${path}:${comment.line}`
+  return path
 }
 
-function InboxCommentPerson({
-  name,
-  avatarUrl,
-  avatar = true,
-}: {
-  name: string;
-  avatarUrl: string;
-  avatar?: boolean;
-}) {
+function InboxCommentPerson({ name, avatarUrl, avatar = true }: { name: string; avatarUrl: string; avatar?: boolean }) {
   if (!avatar) {
-    return (
-      <span className="min-w-0 truncate font-medium text-content">{name}</span>
-    );
+    return <span className="min-w-0 truncate font-medium text-content">{name}</span>
   }
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <InboxAvatar name={name} avatarUrl={avatarUrl} />
       <span className="min-w-0 truncate font-medium text-content">{name}</span>
     </span>
-  );
+  )
 }
 
 function InboxAvatar({ name, avatarUrl }: { name: string; avatarUrl: string }) {
-  const [failed, setFailed] = useState(!avatarUrl);
-  const initial = name.trim().charAt(0).toUpperCase() || "?";
+  const [failed, setFailed] = useState(!avatarUrl)
+  const initial = name.trim().charAt(0).toUpperCase() || "?"
 
   useEffect(() => {
-    setFailed(!avatarUrl);
-  }, [avatarUrl]);
+    setFailed(!avatarUrl)
+  }, [avatarUrl])
 
   return avatarUrl && !failed ? (
     <img
@@ -863,5 +723,5 @@ function InboxAvatar({ name, avatarUrl }: { name: string; avatarUrl: string }) {
     >
       {initial}
     </span>
-  );
+  )
 }

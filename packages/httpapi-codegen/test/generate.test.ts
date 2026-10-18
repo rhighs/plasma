@@ -51,9 +51,13 @@ async function emittedModule(output: Output) {
 
 describe("HttpApiCodegen.generate", () => {
   test("emits compatibility aliases from named Promise types", () => {
-    const contract = compileContract(api(HttpApiEndpoint.get("log", "/session/log", {
-      success: Schema.Struct({ data: Schema.String.annotate({ identifier: "SessionLogItem" }) }),
-    })))
+    const contract = compileContract(
+      api(
+        HttpApiEndpoint.get("log", "/session/log", {
+          success: Schema.Struct({ data: Schema.String.annotate({ identifier: "SessionLogItem" }) }),
+        }),
+      ),
+    )
     const output = emitPromise(contract, { typeAliases: { LegacyLogItem: "SessionLogItem" } })
 
     expect(output.files.find((file) => file.path === "types.ts")?.content).toContain(
@@ -63,9 +67,13 @@ describe("HttpApiCodegen.generate", () => {
   })
 
   test("decodes imported Effect streams through a configured source schema", () => {
-    const contract = compileContract(api(HttpApiEndpoint.get("log", "/session/log", {
-      success: HttpApiSchema.StreamSse({ data: Schema.Struct({ version: Schema.Number }) }),
-    })))
+    const contract = compileContract(
+      api(
+        HttpApiEndpoint.get("log", "/session/log", {
+          success: HttpApiSchema.StreamSse({ data: Schema.Struct({ version: Schema.Number }) }),
+        }),
+      ),
+    )
     const output = emitEffectImported(contract, {
       module: "./fixture",
       api: "FixtureApi",

@@ -31,9 +31,7 @@ it.live("lists models without blocking on plugin initialization", () =>
       expect(response.status).toBe(200)
       const body: unknown = yield* Effect.promise(() => response.json())
       if (!isRecord(body) || !Array.isArray(body["data"])) throw new Error("Expected a model list response")
-      return body["data"].some(
-        (model) => isRecord(model) && model["providerID"] === "custom" && model["id"] === "chat",
-      )
+      return body["data"].some((model) => isRecord(model) && model["providerID"] === "custom" && model["id"] === "chat")
     })
     yield* request().pipe(
       Effect.filterOrFail((found) => found),

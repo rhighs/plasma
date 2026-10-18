@@ -164,7 +164,8 @@ describe("Watch", () => {
       const fixture = yield* setup
       const watcher = yield* fixture.watch.start({
         sessionID: fixture.created.id,
-        command: "node -e \"process.stdout.write('skip\\n'.repeat(40000)); process.stdout.write('final page line\\n')\"",
+        command:
+          "node -e \"process.stdout.write('skip\\n'.repeat(40000)); process.stdout.write('final page line\\n')\"",
         pattern: "final page line",
         windowMs: 60_000,
         pollMs: 60_000,

@@ -1,30 +1,30 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react"
 
 // Longest mark delay plus duration, with a little slack for the fade.
-const BURST_MS = 1900;
-const MARK_COUNT = 16;
+const BURST_MS = 1900
+const MARK_COUNT = 16
 
 export type BurstRect = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-};
+  left: number
+  top: number
+  width: number
+  height: number
+}
 
 type Mark = {
-  glyph: boolean;
-  x: number;
-  size: number;
-  delay: number;
-  duration: number;
-  drift: number;
-  rise: number;
-  tilt: number;
-};
+  glyph: boolean
+  x: number
+  size: number
+  delay: number
+  duration: number
+  drift: number
+  rise: number
+  tilt: number
+}
 
 function makeMarks(): Mark[] {
   return Array.from({ length: MARK_COUNT }, (_, i) => {
-    const glyph = i % 4 !== 3;
+    const glyph = i % 4 !== 3
     return {
       glyph,
       // Spread across the composer with jitter so it never reads as a grid.
@@ -35,8 +35,8 @@ function makeMarks(): Mark[] {
       drift: (Math.random() - 0.5) * 36,
       rise: 110 + Math.random() * 130,
       tilt: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 18),
-    };
-  }).sort(() => Math.random() - 0.5);
+    }
+  }).sort(() => Math.random() - 0.5)
 }
 
 /**
@@ -44,21 +44,15 @@ function makeMarks(): Mark[] {
  * of the composer into the panel as it opens, while the composer box glows
  * and a sheen crosses it. The /operator sparkles' cousin, in the accent color.
  */
-export function BtwQuestionBurst({
-  rect,
-  onDone,
-}: {
-  rect: BurstRect;
-  onDone: () => void;
-}) {
-  const [marks] = useState(makeMarks);
+export function BtwQuestionBurst({ rect, onDone }: { rect: BurstRect; onDone: () => void }) {
+  const [marks] = useState(makeMarks)
 
   useEffect(() => {
-    const timer = setTimeout(onDone, BURST_MS);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(onDone, BURST_MS)
+    return () => clearTimeout(timer)
     // One burst per mount; a new open remounts with a new key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [])
 
   return (
     <div
@@ -96,5 +90,5 @@ export function BtwQuestionBurst({
         </span>
       ))}
     </div>
-  );
+  )
 }

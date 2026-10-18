@@ -1,7 +1,7 @@
 export * as SessionRestart from "./restart.js"
 
 import { Cause, Context, Effect, Layer } from "effect"
-import { and, eq, isNotNull } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { SessionTable } from "../sql.js"
 import { makeGlobalNode } from "@supercode/util/effect/app-node"
 import { Bus } from "../../bus.js"

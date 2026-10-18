@@ -12,7 +12,12 @@ if (operation === "check") {
   const locked = /name = "supercode-gui"\r?\nversion = "([^"]+)"/.exec(
     await Bun.file(path.join(root, "Cargo.lock")).text(),
   )?.[1]
-  if (value !== `gui-v${metadata.version}` || cargo !== metadata.version || locked !== cargo || tauri.version !== cargo) {
+  if (
+    value !== `gui-v${metadata.version}` ||
+    cargo !== metadata.version ||
+    locked !== cargo ||
+    tauri.version !== cargo
+  ) {
     throw new Error(`Release tag, package.json, Cargo.toml, Cargo.lock and Tauri must all match ${metadata.version}`)
   }
   console.log(`Release ${value}: all versions match`)

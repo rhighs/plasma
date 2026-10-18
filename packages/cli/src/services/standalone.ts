@@ -1,4 +1,4 @@
-import { Service, type Endpoint } from "@supercode/client/effect/service"
+import { type Endpoint } from "@supercode/client/effect/service"
 import { CrossSpawnSpawner } from "@supercode/util/cross-spawn-spawner"
 import { LayerNode } from "@supercode/util/effect/layer-node"
 import { Deferred, Effect, Schema, Stream } from "effect"

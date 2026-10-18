@@ -25,6 +25,7 @@ import { Session } from "./session.js"
 import type { SessionSchema } from "./session/schema.js"
 import { Task } from "./task.js"
 import { TaskRunner } from "./task/runner.js"
+// ast-grep-ignore: no-star-import
 import type * as Api from "./workflow/api.js"
 import { WorkflowLoader } from "./workflow/loader.js"
 import { WorkflowRunTable, WorkflowStepTable } from "./workflow/sql.js"
@@ -160,7 +161,11 @@ export function validateJson(schema: unknown, value: unknown, at = "value"): str
   if (typeof rules.type === "string") {
     const actual = kind(value)
     const ok =
-      rules.type === "integer" ? Number.isInteger(value) : rules.type === "number" ? actual === "number" : actual === rules.type
+      rules.type === "integer"
+        ? Number.isInteger(value)
+        : rules.type === "number"
+          ? actual === "number"
+          : actual === rules.type
     if (!ok) return `${at} must be a ${rules.type}`
   }
   if (Array.isArray(rules.enum) && !rules.enum.some((item) => JSON.stringify(item) === JSON.stringify(value)))
@@ -172,7 +177,8 @@ export function validateJson(schema: unknown, value: unknown, at = "value"): str
       return `${at} must be at least ${rules.minLength} characters`
     if (typeof rules.maxLength === "number" && value.length > rules.maxLength)
       return `${at} must be at most ${rules.maxLength} characters`
-    if (typeof rules.pattern === "string" && !new RegExp(rules.pattern).test(value)) return `${at} must match ${rules.pattern}`
+    if (typeof rules.pattern === "string" && !new RegExp(rules.pattern).test(value))
+      return `${at} must match ${rules.pattern}`
   }
   if (typeof value === "number") {
     if (typeof rules.minimum === "number" && value < rules.minimum) return `${at} must be >= ${rules.minimum}`
@@ -198,7 +204,10 @@ export function validateJson(schema: unknown, value: unknown, at = "value"): str
   }
   if (Array.isArray(rules.anyOf) && !rules.anyOf.some((option) => validateJson(option, value, at) === undefined))
     return `${at} must match one of the allowed shapes`
-  if (Array.isArray(rules.oneOf) && rules.oneOf.filter((option) => validateJson(option, value, at) === undefined).length !== 1)
+  if (
+    Array.isArray(rules.oneOf) &&
+    rules.oneOf.filter((option) => validateJson(option, value, at) === undefined).length !== 1
+  )
     return `${at} must match exactly one allowed shape`
   return undefined
 }
@@ -213,7 +222,9 @@ const correctionPrompt = (schema: Api.JsonSchema, problem: string, parsed: unkno
     "Your previous reply did not match the required JSON Schema.",
     `Problem: ${problem}`,
     `Schema: ${JSON.stringify(schema)}`,
-    ...(parsed === undefined ? ["Your reply was not JSON."] : [`Your reply was: ${JSON.stringify(parsed).slice(0, 2000)}`]),
+    ...(parsed === undefined
+      ? ["Your reply was not JSON."]
+      : [`Your reply was: ${JSON.stringify(parsed).slice(0, 2000)}`]),
     "Reply with only a corrected JSON value.",
   ].join("\n")
 
@@ -453,16 +464,13 @@ const layer = Layer.effect(
       const ctx: Api.Context = {
         input: run.input ?? "",
         run: { id: run.id, sessionID: run.sessionID, workflow: run.workflow },
-        ...(goal && goal.status !== "completed"
-          ? { goal: { text: goal.text, criteria: goal.acceptance ?? [] } }
-          : {}),
+        ...(goal && goal.status !== "completed" ? { goal: { text: goal.text, criteria: goal.acceptance ?? [] } } : {}),
         verifyCommands: cfg.verify,
 
         task: (options) => {
           const id = key("task", options.id)
           const agent = options.agent ?? "general"
-          const continued =
-            typeof options.continue === "string" ? options.continue : options.continue?.sessionID
+          const continued = typeof options.continue === "string" ? options.continue : options.continue?.sessionID
           return step<Api.TaskResult>({
             id,
             kind: "task",
@@ -712,25 +720,27 @@ const layer = Layer.effect(
                 yield* writeStep(runID, id, { state: "waiting" })
                 const state = yield* inLocation(
                   Form.Service.use((forms) =>
-                    forms.ask({
-                      id: form,
-                      sessionID: run.sessionID,
-                      title: options.title,
-                      metadata: { kind: "workflow.approve", runID: run.id },
-                      fields: [
-                        {
-                          key: "decision",
-                          description: options.message,
-                          type: "string",
-                          required: true,
-                          custom: false,
-                          options: [
-                            { value: "reject", label: "Reject" },
-                            { value: "approve", label: "Approve" },
-                          ],
-                        },
-                      ],
-                    }).pipe(Effect.onInterrupt(() => forms.cancel(form).pipe(Effect.ignore))),
+                    forms
+                      .ask({
+                        id: form,
+                        sessionID: run.sessionID,
+                        title: options.title,
+                        metadata: { kind: "workflow.approve", runID: run.id },
+                        fields: [
+                          {
+                            key: "decision",
+                            description: options.message,
+                            type: "string",
+                            required: true,
+                            custom: false,
+                            options: [
+                              { value: "reject", label: "Reject" },
+                              { value: "approve", label: "Approve" },
+                            ],
+                          },
+                        ],
+                      })
+                      .pipe(Effect.onInterrupt(() => forms.cancel(form).pipe(Effect.ignore))),
                   ),
                 ).pipe(Effect.orDie)
                 if (state.status !== "answered") {
@@ -875,7 +885,8 @@ const layer = Layer.effect(
     const load = (definition: Workflow.Definition) =>
       Effect.tryPromise({
         try: () => WorkflowLoader.load(definition),
-        catch: (cause) => new StartError({ message: `Could not load workflow "${definition.name}": ${message(cause)}` }),
+        catch: (cause) =>
+          new StartError({ message: `Could not load workflow "${definition.name}": ${message(cause)}` }),
       })
 
     const resolve = Effect.fnUntraced(function* (session: SessionSchema.Info, name: string) {
@@ -889,7 +900,9 @@ const layer = Layer.effect(
       // A run that stored its script path (dynamic, project or global) loads from that file, so an edited or
       // generated script survives restarts and resumes.
       if (run.path) return yield* spawn(run, yield* load({ name: run.workflow, source: run.source, path: run.path }))
-      const session = yield* sessions.get(run.sessionID).pipe(Effect.mapError(() => new StartError({ message: "The run's session no longer exists" })))
+      const session = yield* sessions
+        .get(run.sessionID)
+        .pipe(Effect.mapError(() => new StartError({ message: "The run's session no longer exists" })))
       yield* spawn(run, yield* resolve(session, run.workflow))
     })
 
@@ -987,9 +1000,7 @@ const layer = Layer.effect(
     const save: Interface["save"] = Effect.fn("Workflow.save")(function* (input) {
       const run = yield* readRun(input.runID)
       if (!run.path) return yield* new StartError({ message: `Run ${run.id} has no script file to save.` })
-      const session = yield* sessions
-        .get(run.sessionID)
-        .pipe(Effect.mapError(() => new NotFoundError({ id: run.id })))
+      const session = yield* sessions.get(run.sessionID).pipe(Effect.mapError(() => new NotFoundError({ id: run.id })))
       const name = (input.name?.trim() || run.workflow).trim()
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name))
         return yield* new StartError({ message: `Invalid workflow name: ${name}` })
@@ -1081,21 +1092,29 @@ const layer = Layer.effect(
         .run()
         .pipe(Effect.orDie)
       const final = yield* readRun(id)
-      yield* hooks.forSession(final.sessionID, { event: "WorkflowStop", match: final.workflow, payload: { run: final } })
+      yield* hooks.forSession(final.sessionID, {
+        event: "WorkflowStop",
+        match: final.workflow,
+        payload: { run: final },
+      })
       return final
     })
 
     const continueRun = Effect.fnUntraced(function* (id: RunID, from: ReadonlyArray<Workflow.Status>) {
       const run = yield* readRun(id)
       if (!from.includes(run.status))
-        return yield* new StateError({ message: `The run is ${run.status}; it can continue only when ${from.join(" or ")}` })
+        return yield* new StateError({
+          message: `The run is ${run.status}; it can continue only when ${from.join(" or ")}`,
+        })
       if (active.has(id)) yield* halt(id, "paused")
       if (active.has(id)) return yield* new StateError({ message: "The run is still stopping; try again shortly" })
       if (yield* busy(run.sessionID, id))
         return yield* new StateError({ message: "Another workflow holds this session; cancel it first" })
       const next = yield* updateRun(id, { status: "running", reason: null, error: null, time_completed: null })
       yield* launch(next).pipe(
-        Effect.tapError((error) => updateRun(id, { status: "failed", error: error.message, time_completed: Date.now() })),
+        Effect.tapError((error) =>
+          updateRun(id, { status: "failed", error: error.message, time_completed: Date.now() }),
+        ),
       )
       return next
     })
@@ -1114,7 +1133,9 @@ const layer = Layer.effect(
         rows,
         (row) =>
           continueRun(row.id, ["paused"]).pipe(
-            Effect.catch((cause) => Effect.logWarning("failed to resume a workflow paused by a restart", { run: row.id, cause })),
+            Effect.catch((cause) =>
+              Effect.logWarning("failed to resume a workflow paused by a restart", { run: row.id, cause }),
+            ),
           ),
         { discard: true },
       )

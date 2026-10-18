@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { formatLiveElapsed, type LiveAgent } from "../model/liveAgents";
-import { projectKey, projectName } from "../../../shared/lib/paths";
+import { useEffect, useState } from "react"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { formatLiveElapsed, type LiveAgent } from "../model/liveAgents"
+import { projectKey, projectName } from "../../../shared/lib/paths"
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
@@ -10,25 +10,25 @@ import {
   resolveTabGroupColor,
   resolveTabGroupLabel,
   resolveTabGroupMascot,
-} from "../../workspace/model/tabGroups";
-import { Check, ChevronDown, ChevronUp, CircleAlert } from "../../../shared/ui/icons";
-import { HarnessIcon } from "./HarnessIcon";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
-import { TerminalSpinner } from "./TerminalSpinner";
+} from "../../workspace/model/tabGroups"
+import { Check, ChevronDown, ChevronUp, CircleAlert } from "../../../shared/ui/icons"
+import { HarnessIcon } from "./HarnessIcon"
+import { ProjectMascot } from "../../projects/ui/ProjectMascot"
+import { TerminalSpinner } from "./TerminalSpinner"
 
-const LIVE_AGENT_MIN = 2;
-const LIVE_AGENT_CAP = 4;
+const LIVE_AGENT_MIN = 2
+const LIVE_AGENT_CAP = 4
 
 type Props = {
-  agents: LiveAgent[];
-  activeSessionId?: string;
-  onSelect?: (sessionId: string) => void;
-  bottomSpacing?: boolean;
-  groupLabels?: Record<string, string>;
-  groupColors?: Record<string, number>;
-  groupCustomColors?: Record<string, string>;
-  groupMascots?: Record<string, string>;
-};
+  agents: LiveAgent[]
+  activeSessionId?: string
+  onSelect?: (sessionId: string) => void
+  bottomSpacing?: boolean
+  groupLabels?: Record<string, string>
+  groupColors?: Record<string, number>
+  groupCustomColors?: Record<string, string>
+  groupMascots?: Record<string, string>
+}
 
 export function LiveAgentsPreview({
   agents,
@@ -40,32 +40,29 @@ export function LiveAgentsPreview({
   groupCustomColors: groupCustomColorsProp,
   groupMascots: groupMascotsProp,
 }: Props) {
-  const [loadedGroupLabels] = useState(loadTabGroupLabels);
-  const [loadedGroupColors] = useState(loadTabGroupColors);
-  const [loadedGroupCustomColors] = useState(loadTabGroupCustomColors);
-  const [loadedGroupMascots] = useState(loadTabGroupMascots);
-  const groupLabels = groupLabelsProp ?? loadedGroupLabels;
-  const groupColors = groupColorsProp ?? loadedGroupColors;
-  const groupCustomColors = groupCustomColorsProp ?? loadedGroupCustomColors;
-  const groupMascots = groupMascotsProp ?? loadedGroupMascots;
-  const [expanded, setExpanded] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-  const lockList = useLockOverscroll<HTMLDivElement>();
-  const ticking =
-    agents.length >= LIVE_AGENT_MIN &&
-    agents.some((agent) => !agent.done && agent.startedAt != null);
+  const [loadedGroupLabels] = useState(loadTabGroupLabels)
+  const [loadedGroupColors] = useState(loadTabGroupColors)
+  const [loadedGroupCustomColors] = useState(loadTabGroupCustomColors)
+  const [loadedGroupMascots] = useState(loadTabGroupMascots)
+  const groupLabels = groupLabelsProp ?? loadedGroupLabels
+  const groupColors = groupColorsProp ?? loadedGroupColors
+  const groupCustomColors = groupCustomColorsProp ?? loadedGroupCustomColors
+  const groupMascots = groupMascotsProp ?? loadedGroupMascots
+  const [expanded, setExpanded] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const lockList = useLockOverscroll<HTMLDivElement>()
+  const ticking = agents.length >= LIVE_AGENT_MIN && agents.some((agent) => !agent.done && agent.startedAt != null)
 
   useEffect(() => {
-    if (!ticking) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [ticking]);
+    if (!ticking) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [ticking])
 
-  if (agents.length < LIVE_AGENT_MIN) return null;
+  if (agents.length < LIVE_AGENT_MIN) return null
 
-  const extra = agents.length - LIVE_AGENT_CAP;
-  const visible =
-    expanded || extra <= 0 ? agents : agents.slice(0, LIVE_AGENT_CAP);
+  const extra = agents.length - LIVE_AGENT_CAP
+  const visible = expanded || extra <= 0 ? agents : agents.slice(0, LIVE_AGENT_CAP)
 
   return (
     <section
@@ -82,12 +79,8 @@ export function LiveAgentsPreview({
             aria-hidden
             className="size-1.5 shrink-0 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)] motion-safe:animate-pulse"
           />
-          <span className="min-w-0 flex-1 truncate text-xs text-content/50">
-            Working
-          </span>
-          <span className="text-[11px] tabular-nums text-content/40">
-            {agents.length}
-          </span>
+          <span className="min-w-0 flex-1 truncate text-xs text-content/50">Working</span>
+          <span className="text-[11px] tabular-nums text-content/40">{agents.length}</span>
         </div>
         <div
           ref={expanded ? lockList : undefined}
@@ -126,7 +119,7 @@ export function LiveAgentsPreview({
         ) : null}
       </div>
     </section>
-  );
+  )
 }
 
 function LiveAgentCard({
@@ -139,43 +132,35 @@ function LiveAgentCard({
   groupCustomColors,
   groupMascots,
 }: {
-  agent: LiveAgent;
-  now: number;
-  selected: boolean;
-  onSelect?: (sessionId: string) => void;
-  groupLabels: Record<string, string>;
-  groupColors: Record<string, number>;
-  groupCustomColors: Record<string, string>;
-  groupMascots: Record<string, string>;
+  agent: LiveAgent
+  now: number
+  selected: boolean
+  onSelect?: (sessionId: string) => void
+  groupLabels: Record<string, string>
+  groupColors: Record<string, number>
+  groupCustomColors: Record<string, string>
+  groupMascots: Record<string, string>
 }) {
-  const seed = projectName(agent.cwd);
-  const key = projectKey(agent.cwd);
-  const project = resolveTabGroupLabel(key, groupLabels, seed);
-  const color = resolveTabGroupColor(key, groupColors, groupCustomColors, seed);
+  const seed = projectName(agent.cwd)
+  const key = projectKey(agent.cwd)
+  const project = resolveTabGroupLabel(key, groupLabels, seed)
+  const color = resolveTabGroupColor(key, groupColors, groupCustomColors, seed)
   const elapsed = agent.done
     ? agent.durationMs != null
       ? formatLiveElapsed(0, agent.durationMs)
       : ""
     : agent.startedAt != null
       ? formatLiveElapsed(agent.startedAt, now)
-      : "";
-  const activity = agent.needsApproval
-    ? "Need approval"
-    : agent.done
-      ? "Done"
-      : agent.activity;
-  const live = !agent.needsApproval && !agent.done;
-  const title = [agent.title, project, activity, elapsed]
-    .filter(Boolean)
-    .join("\n");
+      : ""
+  const activity = agent.needsApproval ? "Need approval" : agent.done ? "Done" : agent.activity
+  const live = !agent.needsApproval && !agent.done
+  const title = [agent.title, project, activity, elapsed].filter(Boolean).join("\n")
 
   return (
     <button
       type="button"
       title={title}
-      aria-label={[agent.title, project, activity, elapsed]
-        .filter(Boolean)
-        .join(", ")}
+      aria-label={[agent.title, project, activity, elapsed].filter(Boolean).join(", ")}
       aria-current={selected ? "true" : undefined}
       data-live-agent-card={agent.id}
       onClick={() => onSelect?.(agent.id)}
@@ -192,22 +177,14 @@ function LiveAgentCard({
           active={live}
         />
         {live ? (
-          <p className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug">
-            {agent.title}
-          </p>
+          <p className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug">{agent.title}</p>
         ) : (
-          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug">
-            {agent.title}
-          </span>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug">{agent.title}</span>
         )}
       </span>
       <span
         className={`mt-1 flex min-w-0 items-center gap-1.5 pl-4 text-[11px] leading-tight ${
-          agent.needsApproval
-            ? "text-amber-400"
-            : agent.done
-              ? "text-emerald-400"
-              : "text-content/50"
+          agent.needsApproval ? "text-amber-400" : agent.done ? "text-emerald-400" : "text-content/50"
         }`}
       >
         {agent.needsApproval ? (
@@ -222,10 +199,8 @@ function LiveAgentCard({
       <span className="mt-1 flex min-w-0 items-center gap-1.5 pl-4 text-[11px] leading-tight text-content/45">
         <HarnessIcon harness={agent.harness} className="size-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{project}</span>
-        {elapsed ? (
-          <span className="shrink-0 tabular-nums">{elapsed}</span>
-        ) : null}
+        {elapsed ? <span className="shrink-0 tabular-nums">{elapsed}</span> : null}
       </span>
     </button>
-  );
+  )
 }

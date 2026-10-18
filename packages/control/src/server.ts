@@ -2,6 +2,7 @@ export * as ControlServer from "./server.js"
 
 import { RemoteApi } from "@supercode/protocol/remote/api"
 import { RemoteFrame } from "@supercode/schema/remote-frame"
+import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { Context, Effect, Layer, Logger } from "effect"
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
@@ -46,8 +47,18 @@ function allowsOrigin(origin: string | undefined, publicBaseUrl: string) {
  * Both kinds of connection carry an account id, so the discriminant has to be
  * explicit rather than inferred from a field that happens to be present.
  */
-function isClient(data: unknown): boolean {
-  return typeof data === "object" && data !== null && (data as { kind?: string }).kind === "client"
+type ControlSocketData = { readonly kind: "pending" } | MachineSocket.SocketData | ClientSocket.ClientData
+
+function isClientSocket(
+  socket: Bun.ServerWebSocket<ControlSocketData>,
+): socket is Bun.ServerWebSocket<ClientSocket.ClientData> {
+  return socket.data.kind === "client"
+}
+
+function isMachineSocket(
+  socket: Bun.ServerWebSocket<ControlSocketData>,
+): socket is Bun.ServerWebSocket<MachineSocket.SocketData> {
+  return socket.data.kind === "machine"
 }
 
 function version() {
@@ -155,7 +166,7 @@ export const serve = Effect.fnUntraced(function* (
    * the challenge is consumed whether or not the signature verifies, so a
    * captured upgrade cannot be replayed.
    */
-  const upgradeMachine = async (request: Request, runtime: Bun.Server<unknown>, url: URL) => {
+  const upgradeMachine = async (request: Request, runtime: Bun.Server<ControlSocketData>, url: URL) => {
     const nonceID = url.searchParams.get(RemoteFrame.nonceQuery)
     const signature = url.searchParams.get(RemoteFrame.signatureQuery)
     if (nonceID === null || signature === null)
@@ -185,7 +196,7 @@ export const serve = Effect.fnUntraced(function* (
    * cannot set a header on a WebSocket upgrade; the ticket is single-use and
    * short-lived, so a leaked URL is worth one connection.
    */
-  const upgradeClient = async (request: Request, runtime: Bun.Server<unknown>, url: URL) => {
+  const upgradeClient = async (request: Request, runtime: Bun.Server<ControlSocketData>, url: URL) => {
     const ticket = url.searchParams.get(RemoteFrame.ticketQuery)
     if (ticket === null) return new Response("a ticket is required", { status: 401 })
     const claimed = await SecurityLog.runIsolated(clients.consumeTicket(ticket))
@@ -198,9 +209,9 @@ export const serve = Effect.fnUntraced(function* (
         label: undefined,
         subscriptions: new Set<string>(),
         anchors: new Map<string, string>(),
+        holes: new Set<string>(),
         lastPong: Date.now(),
         dropped: 0,
-        announced: false,
         heartbeat: undefined,
       },
     })
@@ -238,7 +249,7 @@ export const serve = Effect.fnUntraced(function* (
         }
         // Ownership is the same check the HTTP reads use: another account's
         // machine is indistinguishable from one that does not exist.
-        const owned = yield* machines.get(socket.data.accountID as never, machine as never).pipe(Effect.option)
+        const owned = yield* machines.get(socket.data.accountID, RemoteMachine.ID.make(machine)).pipe(Effect.option)
         if (owned._tag === "None") {
           // A probe of another account's machine is exactly the event an audit
           // trail exists for. The record names the target but carries nothing
@@ -268,7 +279,7 @@ export const serve = Effect.fnUntraced(function* (
           .request({ machineID: machine, method: frame.method, params, idem: frame.idem })
           .pipe(
             Effect.match({
-              onSuccess: (answer) => ({ ...answer, id: frame.id }) as RemoteFrame.Response,
+              onSuccess: (answer) => ({ ...answer, id: frame.id }) satisfies RemoteFrame.Response,
               onFailure: (error) =>
                 ({
                   t: "res",
@@ -293,15 +304,13 @@ export const serve = Effect.fnUntraced(function* (
       // A subscription is a read of the machine, so it takes the same ownership
       // check as the HTTP reads. Once it passes, the anchor it carries is served
       // with the messages that follow it.
-      machines
-        .get(socket.data.accountID as never, frame.machine_id as never)
-        .pipe(
-          Effect.asVoid,
-          Effect.andThen(replay.open(socket, frame)),
-          // A subscription to someone else's machine is simply not honoured; it
-          // is not an error worth closing anything over.
-          Effect.catchCause((cause) => Effect.logDebug("Subscription to an unowned machine", { cause })),
-        ),
+      machines.get(socket.data.accountID, RemoteMachine.ID.make(frame.machine_id)).pipe(
+        Effect.asVoid,
+        Effect.andThen(replay.open(socket, frame)),
+        // A subscription to someone else's machine is simply not honoured; it
+        // is not an error worth closing anything over.
+        Effect.catchCause((cause) => Effect.logDebug("Subscription to an unowned machine", { cause })),
+      ),
   })
 
   /**
@@ -314,7 +323,7 @@ export const serve = Effect.fnUntraced(function* (
       google.callback(new URL(request.url), forwardedAddress(request.headers.get("x-forwarded-for") ?? undefined)),
     )
 
-  const server = Bun.serve({
+  const server = Bun.serve<ControlSocketData>({
     hostname: settings.hostname,
     port: settings.port,
     // Bun hands the handler a second `server` argument; the Effect web handler
@@ -329,15 +338,16 @@ export const serve = Effect.fnUntraced(function* (
     // Bun allows one websocket handler set per server, so the two kinds of
     // connection share these callbacks and are told apart by their data shape.
     websocket: {
-      data: {} as Record<string, unknown>,
+      data: { kind: "pending" },
       open(socket) {
-        if (isClient(socket.data)) return clientLink.open?.(socket as never)
+        if (isClientSocket(socket)) return clientLink.open?.(socket)
+        if (!isMachineSocket(socket)) return
         // Attach before the follow-up work: `attach` registers the connection
         // synchronously, so the window refetch below can actually reach it.
-        const attached = machineLink.open?.(socket as never)
+        const attached = machineLink.open?.(socket)
         // A machine coming online is presence, and the moment to serve the
         // windows that subscriptions asked for while it was away.
-        const machineID = (socket.data as unknown as { machineID: string }).machineID
+        const machineID = socket.data.machineID
         void SecurityLog.runIsolated(
           Effect.all([clients.presence(machineID, "online"), replay.machineOnline(machineID)], { discard: true }).pipe(
             Effect.catchCause((cause) => Effect.logWarning("Machine online handling failed", { cause })),
@@ -346,12 +356,14 @@ export const serve = Effect.fnUntraced(function* (
         return attached
       },
       message(socket, message) {
-        if (isClient(socket.data)) return clientLink.message(socket as never, message)
-        return machineLink.message?.(socket as never, message)
+        if (isClientSocket(socket)) return clientLink.message(socket, message)
+        if (!isMachineSocket(socket)) return
+        return machineLink.message?.(socket, message)
       },
       close(socket, code, reason) {
-        if (isClient(socket.data)) return clientLink.close?.(socket as never, code, reason)
-        return machineLink.close?.(socket as never, code, reason)
+        if (isClientSocket(socket)) return clientLink.close?.(socket, code, reason)
+        if (!isMachineSocket(socket)) return
+        return machineLink.close?.(socket, code, reason)
       },
     },
     // Long-lived streams and sockets idle between events; the application

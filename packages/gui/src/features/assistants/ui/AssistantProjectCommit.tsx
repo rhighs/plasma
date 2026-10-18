@@ -1,15 +1,7 @@
-import { ask } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  Loader,
-  Minus,
-  Plus,
-  WandSparkles,
-  X,
-} from "../../../shared/ui/icons";
+import { ask } from "@tauri-apps/plugin-dialog"
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { Check, ChevronDown, Loader, Minus, Plus, WandSparkles, X } from "../../../shared/ui/icons"
 import {
   basename,
   gitCommit,
@@ -26,25 +18,14 @@ import {
   subscribeGitChanged,
   type GitChangedFile,
   type GitDiffIndex,
-} from "../../../platform/tauri/fs";
-import {
-  generateCommitMessage,
-  generatePrContent,
-} from "../../../integrations/harness";
-import { MOD } from "../../../platform/tauri/platform";
-import { invalidateWatchedFiles } from "../../files/model/fileWatch";
-import { recordInboxSelfActivity } from "../../inbox/model/inboxSelfActivity";
-import {
-  keepSessionChanges,
-  notifyReviewChanged,
-  type CheckpointFile,
-} from "../../sessions/model/checkpoint";
-import type { HarnessId } from "../../sessions/model/session";
-import {
-  loadChangesView,
-  saveChangesView,
-  type ChangesView,
-} from "../../settings/model/appearance";
+} from "../../../platform/tauri/fs"
+import { generateCommitMessage, generatePrContent } from "../../../integrations/harness"
+import { MOD } from "../../../platform/tauri/platform"
+import { invalidateWatchedFiles } from "../../files/model/fileWatch"
+import { recordInboxSelfActivity } from "../../inbox/model/inboxSelfActivity"
+import { keepSessionChanges, notifyReviewChanged, type CheckpointFile } from "../../sessions/model/checkpoint"
+import type { HarnessId } from "../../sessions/model/session"
+import { loadChangesView, saveChangesView, type ChangesView } from "../../settings/model/appearance"
 import {
   cachedIndex,
   ChangeList,
@@ -53,10 +34,10 @@ import {
   rememberIndex,
   sameIndex,
   usePrStatus,
-} from "../../source-control/ui/GitChangesPanel";
+} from "../../source-control/ui/GitChangesPanel"
 
 /** One session file, with its path inside the repository that holds it. */
-export type AssistantProjectFile = { file: CheckpointFile; relative: string };
+export type AssistantProjectFile = { file: CheckpointFile; relative: string }
 
 /**
  * Live Git status for a project an Assistant touched. It opens on the last status
@@ -64,60 +45,58 @@ export type AssistantProjectFile = { file: CheckpointFile; relative: string };
  * refreshes behind it.
  */
 export function useProjectIndex(root: string | undefined): {
-  index: GitDiffIndex | null;
-  reload: () => void;
+  index: GitDiffIndex | null
+  reload: () => void
 } {
   const [loaded, setLoaded] = useState<{
-    root: string | undefined;
-    index: GitDiffIndex | null;
-  }>(() => ({ root, index: cachedIndex(root) }));
-  const [nonce, setNonce] = useState(0);
-  const reload = useCallback(() => setNonce((value) => value + 1), []);
+    root: string | undefined
+    index: GitDiffIndex | null
+  }>(() => ({ root, index: cachedIndex(root) }))
+  const [nonce, setNonce] = useState(0)
+  const reload = useCallback(() => setNonce((value) => value + 1), [])
 
   useEffect(() => {
-    if (!root) return;
-    let cancelled = false;
-    let generation = 0;
+    if (!root) return
+    let cancelled = false
+    let generation = 0
     const load = () => {
-      const current = ++generation;
+      const current = ++generation
       void gitDiffIndex(root)
         .then((next) => {
-          if (cancelled || current !== generation) return;
-          rememberIndex(root, next);
+          if (cancelled || current !== generation) return
+          rememberIndex(root, next)
           setLoaded((previous) =>
-            previous.root === root && sameIndex(previous.index, next)
-              ? previous
-              : { root, index: next },
-          );
+            previous.root === root && sameIndex(previous.index, next) ? previous : { root, index: next },
+          )
         })
         .catch(() => {
-          if (cancelled || current !== generation) return;
-          rememberIndex(root, null);
-          setLoaded({ root, index: null });
-        });
-    };
-    load();
-    const unsubscribe = subscribeGitChanged(load);
-    window.addEventListener("focus", load);
+          if (cancelled || current !== generation) return
+          rememberIndex(root, null)
+          setLoaded({ root, index: null })
+        })
+    }
+    load()
+    const unsubscribe = subscribeGitChanged(load)
+    window.addEventListener("focus", load)
     return () => {
-      cancelled = true;
-      unsubscribe();
-      window.removeEventListener("focus", load);
-    };
-  }, [root, nonce]);
+      cancelled = true
+      unsubscribe()
+      window.removeEventListener("focus", load)
+    }
+  }, [root, nonce])
 
   return {
     index: loaded.root === root ? loaded.index : cachedIndex(root),
     reload,
-  };
+  }
 }
 
 function confirmNative(message: string): Promise<boolean> {
-  return ask(message, { title: "Supercode", kind: "warning" });
+  return ask(message, { title: "Supercode", kind: "warning" })
 }
 
 function fail(error: unknown) {
-  window.alert(error instanceof Error ? error.message : String(error));
+  window.alert(error instanceof Error ? error.message : String(error))
 }
 
 /**
@@ -134,75 +113,69 @@ export function AssistantProjectCommit({
   textHarness,
   onOpenFile,
 }: {
-  sessionId: string;
+  sessionId: string
   /** The session's checkpoint folder, which owns `file.relative`. */
-  cwd: string;
-  root: string;
-  files: AssistantProjectFile[];
-  index: GitDiffIndex | null;
-  reloadIndex: () => void;
-  textHarness?: HarnessId;
+  cwd: string
+  root: string
+  files: AssistantProjectFile[]
+  index: GitDiffIndex | null
+  reloadIndex: () => void
+  textHarness?: HarnessId
   /** The file, opened with its changes over the list. */
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string) => void
 }) {
-  const { pr, reload: reloadPr } = usePrStatus(root, index?.branch);
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [view, setView] = useState<ChangesView>(loadChangesView);
-  const [commitOpen, setCommitOpen] = useState(true);
-  const [restOpen, setRestOpen] = useState(true);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const messageRef = useRef<HTMLTextAreaElement>(null);
-  const generateAbortRef = useRef<AbortController | null>(null);
+  const { pr, reload: reloadPr } = usePrStatus(root, index?.branch)
+  const [message, setMessage] = useState("")
+  const [busy, setBusy] = useState<string | null>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [view, setView] = useState<ChangesView>(loadChangesView)
+  const [commitOpen, setCommitOpen] = useState(true)
+  const [restOpen, setRestOpen] = useState(true)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const messageRef = useRef<HTMLTextAreaElement>(null)
+  const generateAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
-    if (!status) return;
-    const timer = window.setTimeout(() => setStatus(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [status]);
+    if (!status) return
+    const timer = window.setTimeout(() => setStatus(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [status])
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen) return
     const onPointer = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointer);
-    return () => window.removeEventListener("pointerdown", onPointer);
-  }, [menuOpen]);
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false)
+    }
+    window.addEventListener("pointerdown", onPointer)
+    return () => window.removeEventListener("pointerdown", onPointer)
+  }, [menuOpen])
 
   useEffect(() => {
-    const el = messageRef.current;
-    if (!el) return;
-    el.style.height = "auto";
+    const el = messageRef.current
+    if (!el) return
+    el.style.height = "auto"
     // The tab mounts hidden, where nothing has a height; leave it at its
     // natural size until it can be measured.
-    if (el.scrollHeight === 0) return;
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [message]);
+    if (el.scrollHeight === 0) return
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [message])
 
-  useEffect(() => () => generateAbortRef.current?.abort(), []);
+  useEffect(() => () => generateAbortRef.current?.abort(), [])
 
-  const changed = index?.files ?? [];
+  const changed = index?.files ?? []
   // The Git index itself, as in the project's Changes panel.
-  const staged = changed.filter((file) => file.staged);
-  const unstaged = changed.filter((file) => file.unstaged);
-  const hasRemote = Boolean(index?.remote);
-  const hasOpenPr = pr?.state === "open";
-  const diverged = (index?.ahead ?? 0) > 0 && (index?.behind ?? 0) > 0;
-  const onDefault =
-    !!index?.branch &&
-    !!index.defaultBranch &&
-    index.branch === index.defaultBranch;
-  const canCommit = staged.length > 0 && message.trim().length > 0 && !busy;
-  const canCommitPush = canCommit && hasRemote && !diverged;
-  const canCommitPushPr = canCommitPush && !hasOpenPr && !onDefault;
-  const canPublish = hasRemote && !!index && !index.upstream;
-  const canSync =
-    hasRemote &&
-    Boolean(index?.upstream) &&
-    ((index?.ahead ?? 0) > 0 || (index?.behind ?? 0) > 0);
+  const staged = changed.filter((file) => file.staged)
+  const unstaged = changed.filter((file) => file.unstaged)
+  const hasRemote = Boolean(index?.remote)
+  const hasOpenPr = pr?.state === "open"
+  const diverged = (index?.ahead ?? 0) > 0 && (index?.behind ?? 0) > 0
+  const onDefault = !!index?.branch && !!index.defaultBranch && index.branch === index.defaultBranch
+  const canCommit = staged.length > 0 && message.trim().length > 0 && !busy
+  const canCommitPush = canCommit && hasRemote && !diverged
+  const canCommitPushPr = canCommitPush && !hasOpenPr && !onDefault
+  const canPublish = hasRemote && !!index && !index.upstream
+  const canSync = hasRemote && Boolean(index?.upstream) && ((index?.ahead ?? 0) > 0 || (index?.behind ?? 0) > 0)
   const canCreatePr =
     hasRemote &&
     !!index?.branch &&
@@ -211,86 +184,70 @@ export function AssistantProjectCommit({
     !onDefault &&
     !diverged &&
     (index?.aheadOfDefault ?? 0) > 0 &&
-    (index?.behind ?? 0) === 0;
+    (index?.behind ?? 0) === 0
 
-  const runStaging = async (
-    key: string,
-    change: () => Promise<void>,
-    paths?: string[],
-  ) => {
-    if (busy) return;
-    setBusy(key);
+  const runStaging = async (key: string, change: () => Promise<void>, paths?: string[]) => {
+    if (busy) return
+    setBusy(key)
     try {
-      await change();
-      if (paths) invalidateWatchedFiles(paths);
+      await change()
+      if (paths) invalidateWatchedFiles(paths)
     } catch (error) {
-      fail(error);
+      fail(error)
     } finally {
-      settle();
-      setBusy(null);
+      settle()
+      setBusy(null)
     }
-  };
+  }
 
   const discard = async (file: GitChangedFile) => {
-    if (busy) return;
-    const name = basename(file.relative);
-    const untracked = file.status === "untracked";
+    if (busy) return
+    const name = basename(file.relative)
+    const untracked = file.status === "untracked"
     const ok = await ask(
-      untracked
-        ? `Delete untracked file ${name}?`
-        : `Discard changes in ${name}? This cannot be undone.`,
+      untracked ? `Delete untracked file ${name}?` : `Discard changes in ${name}? This cannot be undone.`,
       {
         title: "Supercode",
         kind: "warning",
         okLabel: untracked ? "Delete" : "Discard",
       },
-    );
-    if (!ok) return;
-    setBusy(file.relative);
+    )
+    if (!ok) return
+    setBusy(file.relative)
     try {
-      await gitDiscardFile(root, file.relative);
-      invalidateWatchedFiles([file.path]);
-      notifyReviewChanged(sessionId);
+      await gitDiscardFile(root, file.relative)
+      invalidateWatchedFiles([file.path])
+      notifyReviewChanged(sessionId)
     } catch (error) {
-      fail(error);
+      fail(error)
     } finally {
-      settle();
-      setBusy(null);
+      settle()
+      setBusy(null)
     }
-  };
+  }
 
   const changeListProps = {
     view,
     busy,
     onOpenFile,
-    onAction: (
-      file: GitChangedFile,
-      action: "stage" | "unstage" | "discard",
-    ) => {
-      if (action === "discard") void discard(file);
+    onAction: (file: GitChangedFile, action: "stage" | "unstage" | "discard") => {
+      if (action === "discard") void discard(file)
       else
-        void runStaging(file.relative, () =>
-          (action === "stage" ? gitStageFile : gitUnstageFile)(
-            root,
-            file.relative,
-          ),
-        );
+        void runStaging(file.relative, () => (action === "stage" ? gitStageFile : gitUnstageFile)(root, file.relative))
     },
     onFolderAction: (folder: string, action: "stage" | "unstage") =>
-      void runStaging(`${action}:${folder}`, () =>
-        (action === "stage" ? gitStageFile : gitUnstageFile)(root, folder),
-      ),
-  };
+      void runStaging(`${action}:${folder}`, () => (action === "stage" ? gitStageFile : gitUnstageFile)(root, folder)),
+  }
 
   const recordPrActivity = (number = pr?.number) => {
-    if (!number) return;
+    if (!number) return
     recordInboxSelfActivity({
       provider: "github",
       kind: "pr",
       number,
       projectPath: root,
-    });
-  };
+    })
+  }
 
   const confirmDefault = (kind: "push" | "pr") =>
     !onDefault || !index?.branch
@@ -299,136 +256,113 @@ export function AssistantProjectCommit({
           kind === "pr"
             ? `Create a pull request from default branch "${index.branch}"?`
             : `Push to default branch "${index.branch}"?`,
-        );
+        )
 
   const openCreatedPr = async () => {
-    const content = await generatePrContent(root, textHarness);
-    if (!content) throw new Error("Could not prepare pull request content");
-    const url = await gitPrCreate(
-      root,
-      content.title,
-      content.body,
-      content.base,
-      content.head,
-    );
-    const number = Number(/\/pull\/(\d+)(?:[/?#]|$)/.exec(url)?.[1]);
-    if (Number.isInteger(number) && number > 0) recordPrActivity(number);
-    await openUrl(url.trim());
-  };
+    const content = await generatePrContent(root, textHarness)
+    if (!content) throw new Error("Could not prepare pull request content")
+    const url = await gitPrCreate(root, content.title, content.body, content.base, content.head)
+    const number = Number(/\/pull\/(\d+)(?:[/?#]|$)/.exec(url)?.[1])
+    if (Number.isInteger(number) && number > 0) recordPrActivity(number)
+    await openUrl(url.trim())
+  }
 
   const settle = () => {
-    reloadIndex();
-    reloadPr();
-    notifyGitChanged();
-  };
+    reloadIndex()
+    reloadPr()
+    notifyGitChanged()
+  }
 
   const generate = async () => {
-    if (busy || staged.length === 0 || generateAbortRef.current) return;
-    const controller = new AbortController();
-    generateAbortRef.current = controller;
-    setBusy("generate");
+    if (busy || staged.length === 0 || generateAbortRef.current) return
+    const controller = new AbortController()
+    generateAbortRef.current = controller
+    setBusy("generate")
     try {
-      const generated = await generateCommitMessage(
-        root,
-        textHarness,
-        controller.signal,
-      );
-      if (!controller.signal.aborted) setMessage(generated);
+      const generated = await generateCommitMessage(root, textHarness, controller.signal)
+      if (!controller.signal.aborted) setMessage(generated)
     } catch (error) {
-      if (!controller.signal.aborted) fail(error);
+      if (!controller.signal.aborted) fail(error)
     } finally {
       if (generateAbortRef.current === controller) {
-        generateAbortRef.current = null;
-        setBusy(null);
+        generateAbortRef.current = null
+        setBusy(null)
       }
     }
-  };
+  }
 
   const cancelGenerate = () => {
-    generateAbortRef.current?.abort();
-    generateAbortRef.current = null;
-    setBusy(null);
-  };
+    generateAbortRef.current?.abort()
+    generateAbortRef.current = null
+    setBusy(null)
+  }
 
   const commit = async (push: boolean, createPr = false) => {
-    if (!canCommit) return;
-    setMenuOpen(false);
-    if (
-      (push || createPr) &&
-      !(await confirmDefault(createPr ? "pr" : "push"))
-    ) {
-      return;
+    if (!canCommit) return
+    setMenuOpen(false)
+    if ((push || createPr) && !(await confirmDefault(createPr ? "pr" : "push"))) {
+      return
     }
-    setBusy(createPr ? "pr" : "commit");
+    setBusy(createPr ? "pr" : "commit")
     // Only files committed whole leave the session's review.
-    const committed = files.filter((entry) =>
-      staged.some(
-        (file) => file.relative === entry.relative && !file.unstaged,
-      ),
-    );
+    const committed = files.filter((entry) => staged.some((file) => file.relative === entry.relative && !file.unstaged))
     try {
-      await gitCommit(root, message, false);
+      await gitCommit(root, message, false)
       // Committed work is accepted work: clear it from the session's review.
       for (const entry of committed) {
-        await keepSessionChanges(sessionId, cwd, entry.file.relative);
+        await keepSessionChanges(sessionId, cwd, entry.file.relative)
       }
-      notifyReviewChanged(sessionId);
-      invalidateWatchedFiles(committed.map((entry) => entry.file.path));
-      setMessage("");
+      notifyReviewChanged(sessionId)
+      invalidateWatchedFiles(committed.map((entry) => entry.file.path))
+      setMessage("")
       if (push || createPr) {
-        await gitPush(root);
-        recordPrActivity();
+        await gitPush(root)
+        recordPrActivity()
       }
-      if (createPr) await openCreatedPr();
-      setStatus(
-        createPr
-          ? "Pull request created"
-          : push
-            ? "Committed and pushed"
-            : "Committed",
-      );
+      if (createPr) await openCreatedPr()
+      setStatus(createPr ? "Pull request created" : push ? "Committed and pushed" : "Committed")
     } catch (error) {
-      fail(error);
+      fail(error)
     } finally {
-      settle();
-      setBusy(null);
+      settle()
+      setBusy(null)
     }
-  };
+  }
 
   const sync = async () => {
-    if (!index || !(canSync || canPublish)) return;
-    const pushesCommits = index.ahead > 0;
-    setBusy("sync");
+    if (!index || !(canSync || canPublish)) return
+    const pushesCommits = index.ahead > 0
+    setBusy("sync")
     try {
-      await gitSync(root);
-      if (pushesCommits) recordPrActivity();
+      await gitSync(root)
+      if (pushesCommits) recordPrActivity()
     } catch (error) {
-      fail(error);
+      fail(error)
     } finally {
-      settle();
-      setBusy(null);
+      settle()
+      setBusy(null)
     }
-  };
+  }
 
   const createPr = async () => {
-    if (!canCreatePr || !(await confirmDefault("pr"))) return;
-    setBusy("pr");
+    if (!canCreatePr || !(await confirmDefault("pr"))) return
+    setBusy("pr")
     try {
-      if ((index?.ahead ?? 0) > 0) await gitPush(root);
-      await openCreatedPr();
+      if ((index?.ahead ?? 0) > 0) await gitPush(root)
+      await openCreatedPr()
     } catch (error) {
-      fail(error);
+      fail(error)
     } finally {
-      settle();
-      setBusy(null);
+      settle()
+      setBusy(null)
     }
-  };
+  }
 
   const toggleView = () => {
-    const next = view === "tree" ? "list" : "tree";
-    saveChangesView(next);
-    setView(next);
-  };
+    const next = view === "tree" ? "list" : "tree"
+    saveChangesView(next)
+    setView(next)
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-assistant-commit={root}>
@@ -442,47 +376,25 @@ export function AssistantProjectCommit({
             disabled={!!busy && busy !== "generate"}
             onChange={(event) => setMessage(event.target.value)}
             onKeyDown={(event) => {
-              if (
-                (event.metaKey || event.ctrlKey) &&
-                event.key === "Enter" &&
-                canCommit
-              ) {
-                event.preventDefault();
-                void commit(false);
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && canCommit) {
+                event.preventDefault()
+                void commit(false)
               }
             }}
             className="max-h-40 w-full resize-none overflow-y-auto rounded-md bg-content/10 py-1 pr-8 pl-2 text-[13px] leading-5 text-content outline-none placeholder:text-content/35 disabled:opacity-40"
           />
           <button
             type="button"
-            aria-label={
-              busy === "generate"
-                ? "Cancel commit message generation"
-                : "Generate commit message"
-            }
-            title={
-              busy === "generate"
-                ? "Cancel commit message generation"
-                : "Generate commit message"
-            }
-            disabled={
-              busy === "generate" ? false : !!busy || staged.length === 0
-            }
-            onClick={() =>
-              busy === "generate" ? cancelGenerate() : void generate()
-            }
+            aria-label={busy === "generate" ? "Cancel commit message generation" : "Generate commit message"}
+            title={busy === "generate" ? "Cancel commit message generation" : "Generate commit message"}
+            disabled={busy === "generate" ? false : !!busy || staged.length === 0}
+            onClick={() => (busy === "generate" ? cancelGenerate() : void generate())}
             className="group absolute top-1 right-1 grid size-5 place-items-center rounded-md bg-content/10 text-content hover:bg-content/20 disabled:opacity-40"
           >
             {busy === "generate" ? (
               <>
-                <Loader
-                  className="size-3.5 animate-spin group-hover:hidden"
-                  strokeWidth={1.75}
-                />
-                <X
-                  className="hidden size-3.5 group-hover:block"
-                  strokeWidth={1.75}
-                />
+                <Loader className="size-3.5 animate-spin group-hover:hidden" strokeWidth={1.75} />
+                <X className="hidden size-3.5 group-hover:block" strokeWidth={1.75} />
               </>
             ) : (
               <WandSparkles className="size-3" strokeWidth={1} />
@@ -495,9 +407,7 @@ export function AssistantProjectCommit({
             disabled={!canCommit}
             onClick={() => void commit(false)}
             className={`flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-l-md text-[12px] font-medium ${
-              canCommit
-                ? "bg-content text-background-base"
-                : "bg-content/40 text-background-base"
+              canCommit ? "bg-content text-background-base" : "bg-content/40 text-background-base"
             }`}
           >
             {busy === "commit" || busy === "pr" ? (
@@ -564,7 +474,7 @@ export function AssistantProjectCommit({
             onSync={() => void sync()}
             onCreatePr={() => void createPr()}
             onViewPr={() => {
-              if (pr?.url) void openUrl(pr.url);
+              if (pr?.url) void openUrl(pr.url)
             }}
           />
         ) : null}
@@ -577,10 +487,7 @@ export function AssistantProjectCommit({
         ) : (
           <>
             {status ? (
-              <p
-                role="status"
-                className="px-3 pb-1 text-[11px] text-content/55"
-              >
+              <p role="status" className="px-3 pb-1 text-[11px] text-content/55">
                 {status}
               </p>
             ) : null}
@@ -596,16 +503,11 @@ export function AssistantProjectCommit({
                   {
                     title: "Unstage All Changes",
                     icon: <Minus className="size-3.5" strokeWidth={1.75} />,
-                    onClick: () =>
-                      void runStaging("unstage", () => gitUnstageAll(root)),
+                    onClick: () => void runStaging("unstage", () => gitUnstageAll(root)),
                   },
                 ]}
               >
-                <ChangeList
-                  {...changeListProps}
-                  files={staged}
-                  kind="staged"
-                />
+                <ChangeList {...changeListProps} files={staged} kind="staged" />
               </FileSection>
             ) : null}
             {unstaged.length > 0 ? (
@@ -620,21 +522,16 @@ export function AssistantProjectCommit({
                   {
                     title: "Stage All Changes",
                     icon: <Plus className="size-3.5" strokeWidth={1.75} />,
-                    onClick: () =>
-                      void runStaging("stage", () => gitStageAll(root)),
+                    onClick: () => void runStaging("stage", () => gitStageAll(root)),
                   },
                 ]}
               >
-                <ChangeList
-                  {...changeListProps}
-                  files={unstaged}
-                  kind="unstaged"
-                />
+                <ChangeList {...changeListProps} files={unstaged} kind="unstaged" />
               </FileSection>
             ) : null}
           </>
         )}
       </div>
     </div>
-  );
+  )
 }

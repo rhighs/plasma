@@ -1,7 +1,7 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { Loader } from "../../../shared/ui/icons";
-import { Modal } from "../../../shared/ui/Modal";
-import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
+import { useState, type CSSProperties, type ReactNode } from "react"
+import { Loader } from "../../../shared/ui/icons"
+import { Modal } from "../../../shared/ui/Modal"
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
 import {
   CHAT_BACKGROUND_OPACITY_DEFAULT,
   CHAT_BACKGROUND_OPACITY_MAX,
@@ -18,31 +18,31 @@ import {
   NEW_THREAD_BACKGROUND_EFFECTS,
   type ChatBackgroundScope,
   type NewThreadBackgroundEffect,
-} from "../../settings/model/appearance";
+} from "../../settings/model/appearance"
 import {
   clearProjectChatBackground,
   pickAndSaveProjectChatBackground,
   projectChatBackgroundSrc,
-} from "../model/chatBackground";
+} from "../model/chatBackground"
 import {
   clearProjectChatBackgroundSetting,
   loadProjectChatBackgroundSettings,
   projectChatBackgroundImageRevision,
   saveProjectChatBackgroundSettings,
-} from "../model/projectChatBackground";
-import { useProjectBackgroundEffect } from "./useProjectBackgroundEffect";
-import { GradientBlurBackground } from "../../settings/ui/GradientBlurBackground";
+} from "../model/projectChatBackground"
+import { useProjectBackgroundEffect } from "./useProjectBackgroundEffect"
+import { GradientBlurBackground } from "../../settings/ui/GradientBlurBackground"
 
 type Props = {
-  project: string;
-  name: string;
+  project: string
+  name: string
   /**
    * Only the image can change: it shows as a dimmed Haze on every chat, and
    * nothing falls back to the global background. An Assistant's chat is like this.
    */
-  locked?: boolean;
-  onClose: () => void;
-};
+  locked?: boolean
+  onClose: () => void
+}
 
 /** What a locked background always looks like. */
 const LOCKED_LOOK = {
@@ -50,46 +50,34 @@ const LOCKED_LOOK = {
   sessionOpacity: CHAT_BACKGROUND_OPACITY_DEFAULT,
   scope: "all",
   effect: "gradient-blur",
-} as const;
+} as const
 
-export function ProjectBackgroundDialog({
-  project,
-  name,
-  locked = false,
-  onClose,
-}: Props) {
-  const initial = loadProjectChatBackgroundSettings(project);
-  const [path, setPath] = useState(initial?.path ?? null);
+export function ProjectBackgroundDialog({ project, name, locked = false, onClose }: Props) {
+  const initial = loadProjectChatBackgroundSettings(project)
+  const [path, setPath] = useState(initial?.path ?? null)
   const [emptyOpacity, setEmptyOpacity] = useState(
-    locked
-      ? LOCKED_LOOK.emptyOpacity
-      : (initial?.emptyOpacity ?? loadChatBackgroundEmptyOpacity()),
-  );
+    locked ? LOCKED_LOOK.emptyOpacity : (initial?.emptyOpacity ?? loadChatBackgroundEmptyOpacity()),
+  )
   const [sessionOpacity, setSessionOpacity] = useState(
-    locked
-      ? LOCKED_LOOK.sessionOpacity
-      : (initial?.sessionOpacity ?? loadChatBackgroundSessionOpacity()),
-  );
+    locked ? LOCKED_LOOK.sessionOpacity : (initial?.sessionOpacity ?? loadChatBackgroundSessionOpacity()),
+  )
   const [scope, setScope] = useState<ChatBackgroundScope>(
     locked ? LOCKED_LOOK.scope : (initial?.scope ?? loadChatBackgroundScope()),
-  );
+  )
   const [effect, setEffect] = useState<NewThreadBackgroundEffect>(
-    locked
-      ? LOCKED_LOOK.effect
-      : (initial?.effect ?? NEW_THREAD_BACKGROUND_EFFECT_DEFAULT),
-  );
-  const [revision, setRevision] = useState(projectChatBackgroundImageRevision);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const globalPath = loadChatBackgroundPath();
-  const effectPreviewSrc = useProjectBackgroundEffect(path, effect, revision);
+    locked ? LOCKED_LOOK.effect : (initial?.effect ?? NEW_THREAD_BACKGROUND_EFFECT_DEFAULT),
+  )
+  const [revision, setRevision] = useState(projectChatBackgroundImageRevision)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const globalPath = loadChatBackgroundPath()
+  const effectPreviewSrc = useProjectBackgroundEffect(path, effect, revision)
   const previewSrc = path
     ? (effectPreviewSrc ?? projectChatBackgroundSrc(path, revision))
     : locked
       ? null
-      : chatBackgroundSrc(globalPath);
-  const previewEffect =
-    path || locked ? effect : loadNewThreadBackgroundEffect();
+      : chatBackgroundSrc(globalPath)
+  const previewEffect = path || locked ? effect : loadNewThreadBackgroundEffect()
 
   const save = (
     nextPath: string,
@@ -109,67 +97,64 @@ export function ProjectBackgroundDialog({
         effect: nextEffect,
       },
       imageChanged,
-    );
-    setRevision(projectChatBackgroundImageRevision());
-  };
+    )
+    setRevision(projectChatBackgroundImageRevision())
+  }
 
   const choose = async () => {
-    setBusy(true);
-    setError(null);
+    setBusy(true)
+    setError(null)
     try {
-      const nextPath = await pickAndSaveProjectChatBackground(project);
-      if (!nextPath) return;
-      save(nextPath, emptyOpacity, sessionOpacity, scope, effect, true);
-      setPath(nextPath);
+      const nextPath = await pickAndSaveProjectChatBackground(project)
+      if (!nextPath) return
+      save(nextPath, emptyOpacity, sessionOpacity, scope, effect, true)
+      setPath(nextPath)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
   const removeImage = async () => {
-    setBusy(true);
-    setError(null);
+    setBusy(true)
+    setError(null)
     try {
-      await clearProjectChatBackground(project);
-      clearProjectChatBackgroundSetting(project);
-      setPath(null);
+      await clearProjectChatBackground(project)
+      clearProjectChatBackgroundSetting(project)
+      setPath(null)
       if (!locked) {
-        setEmptyOpacity(loadChatBackgroundEmptyOpacity());
-        setSessionOpacity(loadChatBackgroundSessionOpacity());
-        setScope(loadChatBackgroundScope());
-        setEffect(NEW_THREAD_BACKGROUND_EFFECT_DEFAULT);
+        setEmptyOpacity(loadChatBackgroundEmptyOpacity())
+        setSessionOpacity(loadChatBackgroundSessionOpacity())
+        setScope(loadChatBackgroundScope())
+        setEffect(NEW_THREAD_BACKGROUND_EFFECT_DEFAULT)
       }
-      setRevision(projectChatBackgroundImageRevision());
+      setRevision(projectChatBackgroundImageRevision())
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
   const updateOpacity = (kind: "empty" | "session", percent: number) => {
-    const next = Math.min(
-      CHAT_BACKGROUND_OPACITY_MAX,
-      Math.max(CHAT_BACKGROUND_OPACITY_MIN, percent / 100),
-    );
-    const nextEmptyOpacity = kind === "empty" ? next : emptyOpacity;
-    const nextSessionOpacity = kind === "session" ? next : sessionOpacity;
-    if (kind === "empty") setEmptyOpacity(next);
-    else setSessionOpacity(next);
-    if (path) save(path, nextEmptyOpacity, nextSessionOpacity, scope, effect);
-  };
+    const next = Math.min(CHAT_BACKGROUND_OPACITY_MAX, Math.max(CHAT_BACKGROUND_OPACITY_MIN, percent / 100))
+    const nextEmptyOpacity = kind === "empty" ? next : emptyOpacity
+    const nextSessionOpacity = kind === "session" ? next : sessionOpacity
+    if (kind === "empty") setEmptyOpacity(next)
+    else setSessionOpacity(next)
+    if (path) save(path, nextEmptyOpacity, nextSessionOpacity, scope, effect)
+  }
 
   const updateScope = (next: ChatBackgroundScope) => {
-    setScope(next);
-    if (path) save(path, emptyOpacity, sessionOpacity, next, effect);
-  };
+    setScope(next)
+    if (path) save(path, emptyOpacity, sessionOpacity, next, effect)
+  }
 
   const updateEffect = (next: NewThreadBackgroundEffect) => {
-    setEffect(next);
-    if (path) save(path, emptyOpacity, sessionOpacity, scope, next);
-  };
+    setEffect(next)
+    if (path) save(path, emptyOpacity, sessionOpacity, scope, next)
+  }
 
   return (
     <Modal
@@ -207,9 +192,7 @@ export function ProjectBackgroundDialog({
                 />
               )
             ) : (
-              <div className="grid h-40 place-items-center text-[12px] text-content/40">
-                No background selected
-              </div>
+              <div className="grid h-40 place-items-center text-[12px] text-content/40">No background selected</div>
             )}
           </div>
           <button
@@ -218,9 +201,7 @@ export function ProjectBackgroundDialog({
             disabled={busy}
             className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-content/10 px-2.5 py-1.5 text-[12px] text-content/70 hover:bg-content/10 hover:text-content disabled:opacity-40"
           >
-            {busy ? (
-              <Loader className="size-3.5 animate-spin" aria-hidden />
-            ) : null}
+            {busy ? <Loader className="size-3.5 animate-spin" aria-hidden /> : null}
             {path ? "Change image" : "Choose image"}
           </button>
           <p className="mt-1.5 text-[11px] leading-relaxed text-content/45">
@@ -230,18 +211,14 @@ export function ProjectBackgroundDialog({
                 ? "This image overrides the global background for this project."
                 : "This project currently follows the global Appearance setting."}
           </p>
-          {error ? (
-            <p className="mt-1.5 text-[12px] text-red-400">{error}</p>
-          ) : null}
+          {error ? <p className="mt-1.5 text-[12px] text-red-400">{error}</p> : null}
         </div>
 
         {path && !locked ? (
           <div className="border-t border-stroke pt-4">
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1">
-                <span className="text-[13px] font-medium text-content">
-                  Background effect
-                </span>
+                <span className="text-[13px] font-medium text-content">Background effect</span>
                 <p className="text-[11px] text-content/45 line-clamp-1">
                   {NEW_THREAD_BACKGROUND_EFFECT_DESCRIPTIONS[effect]}
                 </p>
@@ -255,9 +232,7 @@ export function ProjectBackgroundDialog({
                     value: option,
                     label: NEW_THREAD_BACKGROUND_EFFECT_LABELS[option],
                   }))}
-                  onChange={(next) =>
-                    updateEffect(next as NewThreadBackgroundEffect)
-                  }
+                  onChange={(next) => updateEffect(next as NewThreadBackgroundEffect)}
                   searchable={false}
                   align="end"
                 />
@@ -285,9 +260,7 @@ export function ProjectBackgroundDialog({
                     aria-checked={scope === option.value}
                     onClick={() => updateScope(option.value)}
                     className={`rounded-[5px] px-1.5 py-1 ${
-                      scope === option.value
-                        ? "bg-selection text-content"
-                        : "text-content/50 hover:text-content"
+                      scope === option.value ? "bg-selection text-content" : "text-content/50 hover:text-content"
                     }`}
                   >
                     {option.label}
@@ -305,9 +278,7 @@ export function ProjectBackgroundDialog({
                   value={Math.round(emptyOpacity * 100)}
                   aria-label="Project background visibility in empty chats"
                   className="sidebar-opacity-slider min-w-0 flex-1"
-                  onChange={(event) =>
-                    updateOpacity("empty", Number(event.target.value))
-                  }
+                  onChange={(event) => updateOpacity("empty", Number(event.target.value))}
                 />
                 <span className="w-10 shrink-0 text-right text-[12px] tabular-nums text-content">
                   {Math.round(emptyOpacity * 100)}%
@@ -324,9 +295,7 @@ export function ProjectBackgroundDialog({
                   value={Math.round(sessionOpacity * 100)}
                   aria-label="Project background visibility in sessions"
                   className="sidebar-opacity-slider min-w-0 flex-1"
-                  onChange={(event) =>
-                    updateOpacity("session", Number(event.target.value))
-                  }
+                  onChange={(event) => updateOpacity("session", Number(event.target.value))}
                 />
                 <span className="w-10 shrink-0 text-right text-[12px] tabular-nums text-content">
                   {Math.round(sessionOpacity * 100)}%
@@ -348,20 +317,14 @@ export function ProjectBackgroundDialog({
         ) : null}
       </div>
     </Modal>
-  );
+  )
 }
 
-function ProjectBackgroundRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
+function ProjectBackgroundRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4 border-t border-stroke pt-4">
       <span className="text-[13px] font-medium text-content">{label}</span>
       {children}
     </div>
-  );
+  )
 }

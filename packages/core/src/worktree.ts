@@ -111,7 +111,7 @@ const layer = Layer.effect(
     const bus = yield* Bus.Service
     const processService = yield* AppProcess.Service
     const locations = yield* LocationServiceMap.Service
-    const gitStrategy = yield* WorktreeGit.make
+    const _gitStrategy = yield* WorktreeGit.make
     const project = Effect.fnUntraced(function* (projectID: Project.ID) {
       const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, projectID)).get().pipe(Effect.orDie)
       if (!row) return yield* new Project.NotFoundError({ projectID })

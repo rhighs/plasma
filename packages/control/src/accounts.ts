@@ -55,9 +55,7 @@ export interface GoogleIdentity {
 }
 
 export interface Interface {
-  readonly register: (
-    input: RemoteAccount.RegisterInput,
-  ) => Effect.Effect<Issued, ConflictError>
+  readonly register: (input: RemoteAccount.RegisterInput) => Effect.Effect<Issued, ConflictError>
   readonly login: (input: RemoteAccount.LoginInput) => Effect.Effect<Issued, UnauthorizedError>
   /**
    * Opens a login session for an admitted Google identity, adopting the
@@ -84,9 +82,7 @@ export class Service extends Context.Service<Service, Interface>()("@supercode/c
 
 const unauthorized = (message: string) => new UnauthorizedError({ message })
 
-export function make(
-  config: ControlConfig.Info,
-): Effect.Effect<Interface, never, Database.Service | Audit.Service> {
+export function make(config: ControlConfig.Info): Effect.Effect<Interface, never, Database.Service | Audit.Service> {
   return Effect.gen(function* () {
     const db = yield* Database.Service
     const audit = yield* Audit.Service
@@ -118,8 +114,9 @@ export function make(
         const refresh = Tokens.newRefreshToken()
         const created = now()
         const refreshExpiresAt = created + config.refreshTokenTtlDays * 24 * 60 * 60 * 1000
-        yield* Effect.promise(() =>
-          db.sql`
+        yield* Effect.promise(
+          () =>
+            db.sql`
             INSERT INTO login_session (id, account_id, label, platform, refresh_hash, created_at, last_used_at, expires_at)
             VALUES (${id}, ${account.id}, ${device?.label ?? null}, ${device?.platform ?? null}, ${refresh.hash}, ${created}, ${created}, ${refreshExpiresAt})
           `,
@@ -153,14 +150,12 @@ export function make(
         const emailLower = input.email.toLowerCase()
         const existing = yield* selectAccountByEmail(emailLower)
         if (existing.length > 0)
-          return yield* Effect.fail(
-            new ConflictError({ message: "An account with that email already exists" }),
-          )
+          return yield* Effect.fail(new ConflictError({ message: "An account with that email already exists" }))
         const id = RemoteAccount.ID.create()
         const created = now()
-        const hash = yield* Effect.promise(() =>
-          Bun.password.hash(input.password, { algorithm: "argon2id" }),
-        ).pipe(Effect.orDie)
+        const hash = yield* Effect.promise(() => Bun.password.hash(input.password, { algorithm: "argon2id" })).pipe(
+          Effect.orDie,
+        )
         const inserted = yield* Effect.promise(
           () =>
             db.sql`
@@ -199,8 +194,7 @@ export function make(
           }
           return Bun.password.verify(input.password, row.password_hash)
         }).pipe(Effect.orDie)
-        if (!verified || row === undefined)
-          return yield* Effect.fail(unauthorized("Incorrect email or password"))
+        if (!verified || row === undefined) return yield* Effect.fail(unauthorized("Incorrect email or password"))
         const issued = yield* openSession(toInfo(row), input.device)
         yield* audit.record({
           accountID: issued.account.id,
@@ -254,9 +248,7 @@ export function make(
 
         const existing = (yield* selectAccountByEmail(emailLower))[0]
         if (existing === undefined)
-          return yield* Effect.fail(
-            new ConflictError({ message: "The account for this email could not be read back" }),
-          )
+          return yield* Effect.fail(new ConflictError({ message: "The account for this email could not be read back" }))
         if (existing.google_subject === identity.subject) return existing
         if (existing.google_subject !== null)
           return yield* Effect.fail(
@@ -294,8 +286,7 @@ export function make(
     const loginWithGoogle: Interface["loginWithGoogle"] = (identity, device) =>
       Effect.gen(function* () {
         const linked = (yield* selectAccountByGoogleSubject(identity.subject))[0]
-        const row =
-          linked === undefined ? yield* adoptGoogleIdentity(identity, identity.email.toLowerCase()) : linked
+        const row = linked === undefined ? yield* adoptGoogleIdentity(identity, identity.email.toLowerCase()) : linked
         const issued = yield* openSession(toInfo(row), device)
         yield* audit.record({
           accountID: issued.account.id,
@@ -309,8 +300,7 @@ export function make(
 
     const loadSession = (sessionID: string) =>
       Effect.promise(
-        () =>
-          db.sql`SELECT * FROM login_session WHERE id = ${sessionID} LIMIT 1` as Promise<ReadonlyArray<SessionRow>>,
+        () => db.sql`SELECT * FROM login_session WHERE id = ${sessionID} LIMIT 1` as Promise<ReadonlyArray<SessionRow>>,
       ).pipe(Effect.orDie)
 
     const rotate = (row: SessionRow): Effect.Effect<RemoteAccount.Info, UnauthorizedError> =>
@@ -390,11 +380,12 @@ export function make(
         return { account, tokens, loginSessionID: sessionID }
       })
 
-    const authorize: Interface["authorize"] = (accountID, sessionID, timestamp) =>
+    const authorize: Interface["authorize"] = (accountID, sessionID, _timestamp) =>
       Effect.gen(function* () {
         const rows = yield* loadSession(sessionID)
         const row = rows[0]
-        if (row === undefined || row.account_id !== accountID) return yield* Effect.fail(unauthorized("Unknown session"))
+        if (row === undefined || row.account_id !== accountID)
+          return yield* Effect.fail(unauthorized("Unknown session"))
         return yield* rotate(row)
       })
 

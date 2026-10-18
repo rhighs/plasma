@@ -1,22 +1,16 @@
 // @vitest-environment happy-dom
-import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { newSession } from "../../sessions/model/session";
-import {
-  resetHarnessModelOverlays,
-  setHarnessModels,
-} from "../../sessions/model/models";
-import {
-  loadSessionFolders,
-  saveSessionFolders,
-} from "../../sessions/model/sessionFolders";
-import type { Note } from "../../notes";
-import type { Artifact } from "../../artifacts/artifacts";
-import type { Worktree } from "../../source-control/model/worktrees";
-import { handleAgentApp, notePreview, canAccessAgentAppProject, type AgentAppHost } from "./agentApp";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
+import { newSession } from "../../sessions/model/session"
+import { resetHarnessModelOverlays, setHarnessModels } from "../../sessions/model/models"
+import { loadSessionFolders, saveSessionFolders } from "../../sessions/model/sessionFolders"
+import type { Note } from "../../notes"
+import type { Artifact } from "../../artifacts/artifacts"
+import type { Worktree } from "../../source-control/model/worktrees"
+import { handleAgentApp, notePreview, canAccessAgentAppProject, type AgentAppHost } from "./agentApp"
 
 vi.mock("../../../integrations/harness/core/availability", () => ({
   isHarnessAvailable: (id: string) => id === "codex",
-}));
+}))
 
 const note: Note = {
   id: "n1",
@@ -27,7 +21,7 @@ const note: Note = {
   slugPending: false,
   createdAt: 1,
   updatedAt: 2,
-};
+}
 const artifact: Artifact = {
   id: "artifact-1",
   kind: "document",
@@ -35,7 +29,7 @@ const artifact: Artifact = {
   body: note.body,
   createdAt: 1,
   updatedAt: 2,
-};
+}
 const featureWorktree: Worktree = {
   path: "/tmp/project-worktrees/feature",
   branch: "feature",
@@ -47,18 +41,18 @@ const featureWorktree: Worktree = {
   dirty: false,
   unpushed: 0,
   sessionIds: [],
-};
+}
 
-const storedValues = new Map<string, string>();
+const storedValues = new Map<string, string>()
 vi.stubGlobal("localStorage", {
   clear: () => storedValues.clear(),
   getItem: (key: string) => storedValues.get(key) ?? null,
   setItem: (key: string, value: string) => storedValues.set(key, value),
   removeItem: (key: string) => storedValues.delete(key),
-});
+})
 
 beforeEach(() => {
-  localStorage.clear();
+  localStorage.clear()
   setHarnessModels("codex", [
     {
       id: "codex:test",
@@ -77,16 +71,16 @@ beforeEach(() => {
         },
       ],
     },
-  ]);
-});
+  ])
+})
 
 afterEach(() => {
-  resetHarnessModelOverlays();
-});
+  resetHarnessModelOverlays()
+})
 
 function fixture() {
-  const source = newSession("codex", "/tmp/project", "codex:test");
-  source.id = "lead";
+  const source = newSession("codex", "/tmp/project", "codex:test")
+  source.id = "lead"
   const host: AgentAppHost = {
     start: vi.fn(async () => {}),
     sessions: vi.fn(async () => [
@@ -100,18 +94,13 @@ function fixture() {
         archived: false,
       },
     ]),
-    session: vi.fn(async (id) =>
-      id === "other" ? { ...newSession("codex", source.cwd), id } : null,
-    ),
+    session: vi.fn(async (id) => (id === "other" ? { ...newSession("codex", source.cwd), id } : null)),
     send: vi.fn(async () => ({ alreadySubmitted: false })),
     draft: vi.fn(async () => ({ alreadySaved: false, draft: true })),
     stop: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
     worktrees: vi.fn(async () => ({
-      worktrees: [
-        { ...featureWorktree },
-        { ...featureWorktree, path: source.cwd, isMain: true, branch: "main" },
-      ],
+      worktrees: [{ ...featureWorktree }, { ...featureWorktree, path: source.cwd, isMain: true, branch: "main" }],
       defaultRoot: "/tmp/project-worktrees",
     })),
     createWorktree: vi.fn(async () => ({ ...featureWorktree })),
@@ -119,91 +108,110 @@ function fixture() {
     note: vi.fn(async (id) => (id === note.id ? note : null)),
     saveNote: vi.fn(async (input) => ({ ...note, ...input })),
     isAssistant: () => false,
-  };
-  return { source, host };
+  }
+  return { source, host }
 }
 
 describe("agent app commands", () => {
   it.each([undefined, true, false])(
     "uses the Assistant's sidebar preference for both submitted and draft sessions: %s",
     async (showStartedSessionsInSidebar) => {
-      const { source, host } = fixture();
-      host.isAssistant = () => true;
+      const { source, host } = fixture()
+      host.isAssistant = () => true
       host.assistantOf = () => ({
         id: "assistant",
         projects: [source.cwd],
         showStartedSessionsInSidebar,
-      });
+      })
       for (const draft of [false, true]) {
-        await handleAgentApp(source, `launch-${draft}`, "sessions.start", {
-          prompt: "Review the project",
-          draft,
-          notifyOnComplete: false,
-        }, host);
-        const launch = vi.mocked(host.start).mock.calls.at(-1)![0];
-        expect(launch.sidebarHidden).toBe(
-          showStartedSessionsInSidebar === true ? undefined : true,
-        );
+        await handleAgentApp(
+          source,
+          `launch-${draft}`,
+          "sessions.start",
+          {
+            prompt: "Review the project",
+            draft,
+            notifyOnComplete: false,
+          },
+          host,
+        )
+        const launch = vi.mocked(host.start).mock.calls.at(-1)![0]
+        expect(launch.sidebarHidden).toBe(showStartedSessionsInSidebar === true ? undefined : true)
       }
     },
-  );
+  )
 
   it("uses the owning Assistant's preference when a habit starts a session", async () => {
-    const { source, host } = fixture();
-    host.isHabitRun = () => true;
+    const { source, host } = fixture()
+    host.isHabitRun = () => true
     host.assistantOf = () => ({
       id: "assistant",
       projects: [source.cwd],
       showStartedSessionsInSidebar: false,
-    });
-    await handleAgentApp(source, "habit-launch", "sessions.start", {
-      prompt: "Review the project",
-      notifyOnComplete: false,
-    }, host);
-    expect(host.start).toHaveBeenCalledWith(
-      expect.objectContaining({ sidebarHidden: true }),
-      "app-lead-habit-launch",
-    );
-  });
+    })
+    await handleAgentApp(
+      source,
+      "habit-launch",
+      "sessions.start",
+      {
+        prompt: "Review the project",
+        notifyOnComplete: false,
+      },
+      host,
+    )
+    expect(host.start).toHaveBeenCalledWith(expect.objectContaining({ sidebarHidden: true }), "app-lead-habit-launch")
+  })
 
   it("files an Assistant's sessions into a folder named after it", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = () => true;
+    const { source, host } = fixture()
+    host.isAssistant = () => true
     host.assistantOf = () => ({
       id: "assistant",
       projects: [source.cwd],
       showStartedSessionsInSidebar: true,
       folder: { name: "Captain Jack", color: "#5b8def" },
-    });
+    })
     for (const request of ["first", "second"])
-      await handleAgentApp(source, request, "sessions.start", {
-        prompt: "Review the project",
-        notifyOnComplete: false,
-      }, host);
+      await handleAgentApp(
+        source,
+        request,
+        "sessions.start",
+        {
+          prompt: "Review the project",
+          notifyOnComplete: false,
+        },
+        host,
+      )
     expect(loadSessionFolders(source.cwd)).toEqual([
       expect.objectContaining({
         name: "Captain Jack",
         customColor: "#5b8def",
         sessionIds: ["app-lead-first", "app-lead-second"],
       }),
-    ]);
-  });
+    ])
+  })
 
   it("leaves a hidden Assistant session out of its folder", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = () => true;
+    const { source, host } = fixture()
+    host.isAssistant = () => true
     host.assistantOf = () => ({
       id: "assistant",
       projects: [source.cwd],
       showStartedSessionsInSidebar: false,
       folder: { name: "Captain Jack", color: "#5b8def" },
-    });
-    await handleAgentApp(source, "hidden", "sessions.start", {
-      prompt: "Review the project",
-      notifyOnComplete: false,
-    }, host);
-    expect(loadSessionFolders(source.cwd)).toEqual([]);
-  });
+    })
+    await handleAgentApp(
+      source,
+      "hidden",
+      "sessions.start",
+      {
+        prompt: "Review the project",
+        notifyOnComplete: false,
+      },
+      host,
+    )
+    expect(loadSessionFolders(source.cwd)).toEqual([])
+  })
 
   describe.each([
     ["sessions.stop", "stopped"],
@@ -211,45 +219,40 @@ describe("agent app commands", () => {
     ["sessions.delete", "deleted"],
   ] as const)("%s", (action, resultField) => {
     it("manages a running session in the caller's project", async () => {
-      const { source, host } = fixture();
+      const { source, host } = fixture()
       vi.mocked(host.session).mockResolvedValue({
         ...newSession("codex", source.cwd),
         id: "other",
         busy: true,
-      });
-      expect(
-        await handleAgentApp(
-          source,
-          "manage",
-          action,
-          { sessionId: "other" },
-          host,
-        ),
-      ).toEqual({ sessionId: "other", [resultField]: true });
+      })
+      expect(await handleAgentApp(source, "manage", action, { sessionId: "other" }, host)).toEqual({
+        sessionId: "other",
+        [resultField]: true,
+      })
       if (action === "sessions.stop") {
-        expect(host.stop).toHaveBeenCalledExactlyOnceWith("other");
-        expect(host.remove).not.toHaveBeenCalled();
+        expect(host.stop).toHaveBeenCalledExactlyOnceWith("other")
+        expect(host.remove).not.toHaveBeenCalled()
       } else {
         expect(host.remove).toHaveBeenCalledExactlyOnceWith(
           "other",
           action === "sessions.archive" ? "archive" : "delete",
-        );
-        expect(host.stop).not.toHaveBeenCalled();
+        )
+        expect(host.stop).not.toHaveBeenCalled()
       }
-    });
+    })
 
     it("lets an Assistant manage sessions in a selected assigned project", async () => {
-      const { source, host } = fixture();
-      source.cwd = "/home/user";
-      host.isAssistant = (id) => id === source.id;
+      const { source, host } = fixture()
+      source.cwd = "/home/user"
+      host.isAssistant = (id) => id === source.id
       host.assistantOf = () => ({
         id: "assistant",
         projects: ["/code/app", "/code/site"],
-      });
+      })
       vi.mocked(host.session).mockResolvedValue({
         ...newSession("codex", "/code/site"),
         id: "other",
-      });
+      })
       expect(
         await handleAgentApp(
           source,
@@ -261,8 +264,8 @@ describe("agent app commands", () => {
           },
           host,
         ),
-      ).toEqual({ sessionId: "other", [resultField]: true });
-      expect(host.sessions).toHaveBeenCalledWith("/code/site");
+      ).toEqual({ sessionId: "other", [resultField]: true })
+      expect(host.sessions).toHaveBeenCalledWith("/code/site")
       await expect(
         handleAgentApp(
           source,
@@ -274,7 +277,7 @@ describe("agent app commands", () => {
           },
           host,
         ),
-      ).rejects.toThrow("Not one of your projects");
+      ).rejects.toThrow("Not one of your projects")
       await expect(
         handleAgentApp(
           source,
@@ -286,67 +289,58 @@ describe("agent app commands", () => {
           },
           host,
         ),
-      ).rejects.toThrow("not found in this project");
-      expect(
-        vi.mocked(host.stop).mock.calls.length +
-          vi.mocked(host.remove).mock.calls.length,
-      ).toBe(1);
-    });
+      ).rejects.toThrow("not found in this project")
+      expect(vi.mocked(host.stop).mock.calls.length + vi.mocked(host.remove).mock.calls.length).toBe(1)
+    })
 
     it("rejects the caller, missing sessions and sessions outside the selected project", async () => {
-      const { source, host } = fixture();
-      await expect(
-        handleAgentApp(source, "self", action, { sessionId: source.id }, host),
-      ).rejects.toThrow("calling session");
-      await expect(
-        handleAgentApp(
-          source,
-          "missing",
-          action,
-          { sessionId: "missing" },
-          host,
-        ),
-      ).rejects.toThrow("not found in this project");
+      const { source, host } = fixture()
+      await expect(handleAgentApp(source, "self", action, { sessionId: source.id }, host)).rejects.toThrow(
+        "calling session",
+      )
+      await expect(handleAgentApp(source, "missing", action, { sessionId: "missing" }, host)).rejects.toThrow(
+        "not found in this project",
+      )
       vi.mocked(host.session).mockResolvedValue({
         ...newSession("codex", "/another-project"),
         id: "other",
-      });
-      await expect(
-        handleAgentApp(source, "outside", action, { sessionId: "other" }, host),
-      ).rejects.toThrow("not found in this project");
-      expect(host.stop).not.toHaveBeenCalled();
-      expect(host.remove).not.toHaveBeenCalled();
-    });
+      })
+      await expect(handleAgentApp(source, "outside", action, { sessionId: "other" }, host)).rejects.toThrow(
+        "not found in this project",
+      )
+      expect(host.stop).not.toHaveBeenCalled()
+      expect(host.remove).not.toHaveBeenCalled()
+    })
 
     it("does not manage Assistant chats, habit runs or orchestration workers", async () => {
-      const { source, host } = fixture();
-      host.isAssistant = () => true;
-      await expect(
-        handleAgentApp(source, "assistant", action, { sessionId: "other" }, host),
-      ).rejects.toThrow("Only regular project sessions");
-      host.isAssistant = () => false;
-      host.isHabitRun = () => true;
-      await expect(
-        handleAgentApp(source, "habit", action, { sessionId: "other" }, host),
-      ).rejects.toThrow("Only regular project sessions");
-      host.isHabitRun = () => false;
+      const { source, host } = fixture()
+      host.isAssistant = () => true
+      await expect(handleAgentApp(source, "assistant", action, { sessionId: "other" }, host)).rejects.toThrow(
+        "Only regular project sessions",
+      )
+      host.isAssistant = () => false
+      host.isHabitRun = () => true
+      await expect(handleAgentApp(source, "habit", action, { sessionId: "other" }, host)).rejects.toThrow(
+        "Only regular project sessions",
+      )
+      host.isHabitRun = () => false
       vi.mocked(host.session).mockResolvedValue({
         ...newSession("codex", source.cwd),
         id: "other",
         orchestrationLeadId: "orchestrator",
-      });
-      await expect(
-        handleAgentApp(source, "worker", action, { sessionId: "other" }, host),
-      ).rejects.toThrow("Only regular project sessions");
-      expect(host.stop).not.toHaveBeenCalled();
-      expect(host.remove).not.toHaveBeenCalled();
-    });
+      })
+      await expect(handleAgentApp(source, "worker", action, { sessionId: "other" }, host)).rejects.toThrow(
+        "Only regular project sessions",
+      )
+      expect(host.stop).not.toHaveBeenCalled()
+      expect(host.remove).not.toHaveBeenCalled()
+    })
 
     it("rejects invalid request IDs and unsupported fields before making changes", async () => {
-      const { source, host } = fixture();
-      await expect(
-        handleAgentApp(source, "bad/id", action, { sessionId: "other" }, host),
-      ).rejects.toThrow("Invalid request ID");
+      const { source, host } = fixture()
+      await expect(handleAgentApp(source, "bad/id", action, { sessionId: "other" }, host)).rejects.toThrow(
+        "Invalid request ID",
+      )
       await expect(
         handleAgentApp(
           source,
@@ -358,113 +352,99 @@ describe("agent app commands", () => {
           },
           host,
         ),
-      ).rejects.toThrow("Unknown");
-      expect(host.stop).not.toHaveBeenCalled();
-      expect(host.remove).not.toHaveBeenCalled();
-    });
+      ).rejects.toThrow("Unknown")
+      expect(host.stop).not.toHaveBeenCalled()
+      expect(host.remove).not.toHaveBeenCalled()
+    })
 
     it("reports lifecycle failures instead of claiming success", async () => {
-      const { source, host } = fixture();
-      vi.mocked(host.stop).mockRejectedValue(new Error("operation failed"));
-      vi.mocked(host.remove).mockRejectedValue(new Error("operation failed"));
-      await expect(
-        handleAgentApp(source, "failed", action, { sessionId: "other" }, host),
-      ).rejects.toThrow("operation failed");
-    });
-  });
+      const { source, host } = fixture()
+      vi.mocked(host.stop).mockRejectedValue(new Error("operation failed"))
+      vi.mocked(host.remove).mockRejectedValue(new Error("operation failed"))
+      await expect(handleAgentApp(source, "failed", action, { sessionId: "other" }, host)).rejects.toThrow(
+        "operation failed",
+      )
+    })
+  })
 
   it("allows session inspection in an Assistant's projects when its chat lives at home", () => {
-    const { source } = fixture();
-    source.cwd = "/home/user";
-    const projects = ["/code/app", "/code/site"];
-    expect(canAccessAgentAppProject(source, "/code/app/", projects)).toBe(true);
-    expect(canAccessAgentAppProject(source, "/code/site", projects)).toBe(true);
-    expect(canAccessAgentAppProject(source, source.cwd, projects)).toBe(false);
-    expect(canAccessAgentAppProject(source, "/code/other", projects)).toBe(
-      false,
-    );
-    expect(canAccessAgentAppProject(source, "/code/app", [])).toBe(false);
-    expect(canAccessAgentAppProject(source, source.cwd)).toBe(true);
-    expect(canAccessAgentAppProject(source, "/code/app")).toBe(false);
-  });
+    const { source } = fixture()
+    source.cwd = "/home/user"
+    const projects = ["/code/app", "/code/site"]
+    expect(canAccessAgentAppProject(source, "/code/app/", projects)).toBe(true)
+    expect(canAccessAgentAppProject(source, "/code/site", projects)).toBe(true)
+    expect(canAccessAgentAppProject(source, source.cwd, projects)).toBe(false)
+    expect(canAccessAgentAppProject(source, "/code/other", projects)).toBe(false)
+    expect(canAccessAgentAppProject(source, "/code/app", [])).toBe(false)
+    expect(canAccessAgentAppProject(source, source.cwd)).toBe(true)
+    expect(canAccessAgentAppProject(source, "/code/app")).toBe(false)
+  })
 
-  it.each([undefined, true])("reports completion of Assistant launches with notifyOnComplete=%s", async (notifyOnComplete) => {
-    const { source, host } = fixture();
-    host.isAssistant = (id) => id === source.id;
-    expect(
-      await handleAgentApp(
+  it.each([undefined, true])(
+    "reports completion of Assistant launches with notifyOnComplete=%s",
+    async (notifyOnComplete) => {
+      const { source, host } = fixture()
+      host.isAssistant = (id) => id === source.id
+      expect(
+        await handleAgentApp(
+          source,
+          "monitored",
+          "sessions.start",
+          {
+            prompt: "Review the API",
+            ...(notifyOnComplete === undefined ? {} : { notifyOnComplete }),
+          },
+          host,
+        ),
+      ).toMatchObject({
+        id: "app-lead-monitored",
+        submitted: true,
+        notifyOnComplete: true,
+      })
+      expect(host.start).toHaveBeenLastCalledWith(
+        expect.objectContaining({ prompt: "Review the API" }),
+        "app-lead-monitored",
+        undefined,
+        "lead",
+      )
+      const optedOut = await handleAgentApp(
         source,
-        "monitored",
+        "ordinary",
         "sessions.start",
-        {
-          prompt: "Review the API",
-          ...(notifyOnComplete === undefined ? {} : { notifyOnComplete }),
-        },
+        { prompt: "Review", notifyOnComplete: false },
         host,
-      ),
-    ).toMatchObject({
-      id: "app-lead-monitored",
-      submitted: true,
-      notifyOnComplete: true,
-    });
-    expect(host.start).toHaveBeenLastCalledWith(
-      expect.objectContaining({ prompt: "Review the API" }),
-      "app-lead-monitored",
-      undefined,
-      "lead",
-    );
-    const optedOut = await handleAgentApp(
-      source,
-      "ordinary",
-      "sessions.start",
-      { prompt: "Review", notifyOnComplete: false },
-      host,
-    );
-    expect(optedOut).not.toHaveProperty("notifyOnComplete");
-    expect(host.start).toHaveBeenLastCalledWith(
-      expect.anything(),
-      "app-lead-ordinary",
-    );
-  });
+      )
+      expect(optedOut).not.toHaveProperty("notifyOnComplete")
+      expect(host.start).toHaveBeenLastCalledWith(expect.anything(), "app-lead-ordinary")
+    },
+  )
 
   it("does not monitor an Assistant's unsent draft by default", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = (id) => id === source.id;
+    const { source, host } = fixture()
+    host.isAssistant = (id) => id === source.id
     const result = await handleAgentApp(
       source,
       "draft",
       "sessions.start",
       { prompt: "Review the API", draft: true },
       host,
-    );
-    expect(result).toMatchObject({ submitted: false, draft: true });
-    expect(result).not.toHaveProperty("notifyOnComplete");
-    expect(host.start).toHaveBeenCalledWith(
-      expect.objectContaining({ draft: true }),
-      "app-lead-draft",
-    );
-  });
+    )
+    expect(result).toMatchObject({ submitted: false, draft: true })
+    expect(result).not.toHaveProperty("notifyOnComplete")
+    expect(host.start).toHaveBeenCalledWith(expect.objectContaining({ draft: true }), "app-lead-draft")
+  })
 
   it.each([false, true])("leaves non-Assistant launches unmonitored when habitRun=%s", async (habitRun) => {
-    const { source, host } = fixture();
-    host.isHabitRun = () => habitRun;
-    const result = await handleAgentApp(
-      source,
-      "ordinary",
-      "sessions.start",
-      { prompt: "Review the API" },
-      host,
-    );
-    expect(result).not.toHaveProperty("notifyOnComplete");
-    expect(host.start).toHaveBeenCalledWith(
-      expect.anything(),
-      "app-lead-ordinary",
-    );
-  });
+    const { source, host } = fixture()
+    host.isHabitRun = () => habitRun
+    const result = await handleAgentApp(source, "ordinary", "sessions.start", { prompt: "Review the API" }, host)
+    expect(result).not.toHaveProperty("notifyOnComplete")
+    expect(host.start).toHaveBeenCalledWith(expect.anything(), "app-lead-ordinary")
+  })
 
   it("reports completion of a sent follow-up to its calling Assistant", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = (id) => id === source.id;
+    const { source, host } = fixture()
+    host.isAssistant = (id) => id === source.id
     expect(
       await handleAgentApp(
         source,
@@ -477,14 +457,9 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).toMatchObject({ submitted: true, notifyOnComplete: true });
-    expect(host.send).toHaveBeenCalledWith(
-      "other",
-      "Fix the findings",
-      "app-lead-monitored-send",
-      "lead",
-    );
-  });
+    ).toMatchObject({ submitted: true, notifyOnComplete: true })
+    expect(host.send).toHaveBeenCalledWith("other", "Fix the findings", "app-lead-monitored-send", "lead")
+  })
 
   it.each([
     { reveal: undefined },
@@ -493,24 +468,18 @@ describe("agent app commands", () => {
     { reveal: true, draft: true },
     { reveal: true, placement: "right", besideSessionId: "other" },
   ])("keeps Assistant-launched sessions in the background for %j", async (options) => {
-    const { source, host } = fixture();
-    host.isAssistant = (id) => id === source.id;
-    await handleAgentApp(
-      source,
-      "background",
-      "sessions.start",
-      { prompt: "Review the API", ...options },
-      host,
-    );
+    const { source, host } = fixture()
+    host.isAssistant = (id) => id === source.id
+    await handleAgentApp(source, "background", "sessions.start", { prompt: "Review the API", ...options }, host)
     expect(vi.mocked(host.start).mock.calls[0][0]).toMatchObject({
       prompt: "Review the API",
       reveal: false,
-    });
-  });
+    })
+  })
 
   it("reports completion by default through split placement", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = (id) => id === source.id;
+    const { source, host } = fixture()
+    host.isAssistant = (id) => id === source.id
     await handleAgentApp(
       source,
       "monitored-split",
@@ -520,7 +489,7 @@ describe("agent app commands", () => {
         placement: "right",
       },
       host,
-    );
+    )
     expect(host.start).toHaveBeenCalledWith(
       expect.anything(),
       "app-lead-monitored-split",
@@ -529,50 +498,32 @@ describe("agent app commands", () => {
         besideSessionId: "lead",
       },
       "lead",
-    );
-  });
+    )
+  })
 
   it.each(["sessions.start", "sessions.send"])(
     "validates completion notification options for %s before submission",
     async (action) => {
-      const { source, host } = fixture();
+      const { source, host } = fixture()
       const input = {
         prompt: "Review",
         ...(action === "sessions.send" ? { sessionId: "other" } : {}),
-      };
+      }
       await expect(
-        handleAgentApp(
-          source,
-          "wrong-type",
-          action,
-          { ...input, notifyOnComplete: "yes" },
-          host,
-        ),
-      ).rejects.toThrow("must be a boolean");
+        handleAgentApp(source, "wrong-type", action, { ...input, notifyOnComplete: "yes" }, host),
+      ).rejects.toThrow("must be a boolean")
       await expect(
-        handleAgentApp(
-          source,
-          "not-assistant",
-          action,
-          { ...input, notifyOnComplete: true },
-          host,
-        ),
-      ).rejects.toThrow("only available in an Assistant");
-      expect(host.start).not.toHaveBeenCalled();
-      expect(host.send).not.toHaveBeenCalled();
-      await handleAgentApp(
-        source,
-        "disabled",
-        action,
-        { ...input, notifyOnComplete: false },
-        host,
-      );
+        handleAgentApp(source, "not-assistant", action, { ...input, notifyOnComplete: true }, host),
+      ).rejects.toThrow("only available in an Assistant")
+      expect(host.start).not.toHaveBeenCalled()
+      expect(host.send).not.toHaveBeenCalled()
+      await handleAgentApp(source, "disabled", action, { ...input, notifyOnComplete: false }, host)
     },
-  );
+  )
 
   it("rejects completion reports for an unsent draft", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = () => true;
+    const { source, host } = fixture()
+    host.isAssistant = () => true
     await expect(
       handleAgentApp(
         source,
@@ -585,43 +536,40 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("unsent draft");
-    expect(host.start).not.toHaveBeenCalled();
-  });
+    ).rejects.toThrow("unsent draft")
+    expect(host.start).not.toHaveBeenCalled()
+  })
 
   it("lets an Assistant page its own chat without requiring a project", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = (id) => id === source.id;
-    host.readConversation = vi.fn(async () => ({ sessionId: source.id, title: "Assistant", busy: false, hasDraft: false, turns: [], nextBefore: "older" }));
-    const options = { before: "cursor", limit: 3, maxChars: 1200 };
-    expect(await handleAgentApp(source, "own-chat", "sessions.read", { sessionId: source.id, ...options }, host)).toMatchObject({ nextBefore: "older" });
-    expect(host.readConversation).toHaveBeenCalledWith(source, options);
-    expect(host.sessions).not.toHaveBeenCalled();
-  });
+    const { source, host } = fixture()
+    host.isAssistant = (id) => id === source.id
+    host.readConversation = vi.fn(async () => ({
+      sessionId: source.id,
+      title: "Assistant",
+      busy: false,
+      hasDraft: false,
+      turns: [],
+      nextBefore: "older",
+    }))
+    const options = { before: "cursor", limit: 3, maxChars: 1200 }
+    expect(
+      await handleAgentApp(source, "own-chat", "sessions.read", { sessionId: source.id, ...options }, host),
+    ).toMatchObject({ nextBefore: "older" })
+    expect(host.readConversation).toHaveBeenCalledWith(source, options)
+    expect(host.sessions).not.toHaveBeenCalled()
+  })
 
   it("reads a listed project session in bounded pages", async () => {
-    const { source, host } = fixture();
-    const result = await handleAgentApp(
-      source,
-      "read-1",
-      "sessions.read",
-      { sessionId: "other" },
-      host,
-    );
-    expect(result).toMatchObject({ sessionId: "other", turns: [] });
-    await expect(
-      handleAgentApp(
-        source,
-        "read-2",
-        "sessions.read",
-        { sessionId: "missing" },
-        host,
-      ),
-    ).rejects.toThrow("not found in this project");
-  });
+    const { source, host } = fixture()
+    const result = await handleAgentApp(source, "read-1", "sessions.read", { sessionId: "other" }, host)
+    expect(result).toMatchObject({ sessionId: "other", turns: [] })
+    await expect(handleAgentApp(source, "read-2", "sessions.read", { sessionId: "missing" }, host)).rejects.toThrow(
+      "not found in this project",
+    )
+  })
 
   it("sends a follow-up only to a listed idle session", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     expect(
       await handleAgentApp(
         source,
@@ -630,35 +578,19 @@ describe("agent app commands", () => {
         { sessionId: "other", prompt: "Continue the review" },
         host,
       ),
-    ).toMatchObject({ sessionId: "other", submitted: true });
-    expect(host.send).toHaveBeenCalledWith(
-      "other",
-      "Continue the review",
-      "app-lead-send-1",
-    );
+    ).toMatchObject({ sessionId: "other", submitted: true })
+    expect(host.send).toHaveBeenCalledWith("other", "Continue the review", "app-lead-send-1")
     await expect(
-      handleAgentApp(
-        source,
-        "send-2",
-        "sessions.send",
-        { sessionId: "lead", prompt: "loop" },
-        host,
-      ),
-    ).rejects.toThrow("current conversation");
+      handleAgentApp(source, "send-2", "sessions.send", { sessionId: "lead", prompt: "loop" }, host),
+    ).rejects.toThrow("current conversation")
     await expect(
-      handleAgentApp(
-        source,
-        "send-3",
-        "sessions.send",
-        { sessionId: "missing", prompt: "hello" },
-        host,
-      ),
-    ).rejects.toThrow("not found in this project");
-    expect(host.send).toHaveBeenCalledTimes(1);
-  });
+      handleAgentApp(source, "send-3", "sessions.send", { sessionId: "missing", prompt: "hello" }, host),
+    ).rejects.toThrow("not found in this project")
+    expect(host.send).toHaveBeenCalledTimes(1)
+  })
 
   it("saves an unsent draft in another listed project session", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     expect(
       await handleAgentApp(
         source,
@@ -667,61 +599,35 @@ describe("agent app commands", () => {
         { sessionId: "other", prompt: "Review this idea later" },
         host,
       ),
-    ).toMatchObject({ sessionId: "other", saved: true, draft: true });
-    expect(host.draft).toHaveBeenCalledWith(
-      "other",
-      "Review this idea later",
-      "app-lead-draft-1",
-    );
+    ).toMatchObject({ sessionId: "other", saved: true, draft: true })
+    expect(host.draft).toHaveBeenCalledWith("other", "Review this idea later", "app-lead-draft-1")
     await expect(
-      handleAgentApp(
-        source,
-        "draft-2",
-        "sessions.draft",
-        { sessionId: "lead", prompt: "Not here" },
-        host,
-      ),
-    ).rejects.toThrow("composer");
+      handleAgentApp(source, "draft-2", "sessions.draft", { sessionId: "lead", prompt: "Not here" }, host),
+    ).rejects.toThrow("composer")
     await expect(
-      handleAgentApp(
-        source,
-        "draft-3",
-        "sessions.draft",
-        { sessionId: "missing", prompt: "Not there" },
-        host,
-      ),
-    ).rejects.toThrow("not found in this project");
-    expect(host.draft).toHaveBeenCalledTimes(1);
-  });
+      handleAgentApp(source, "draft-3", "sessions.draft", { sessionId: "missing", prompt: "Not there" }, host),
+    ).rejects.toThrow("not found in this project")
+    expect(host.draft).toHaveBeenCalledTimes(1)
+  })
 
   it("does not let app-supplied prompts enable Operator in another session", async () => {
-    const { source, host } = fixture();
-    for (const action of [
-      "sessions.send",
-      "sessions.draft",
-      "sessions.start",
-    ]) {
-      for (const prompt of [
-        "/operator list notes",
-        "/assistant list notes",
-        "  /SUPERCODE list notes",
-      ]) {
+    const { source, host } = fixture()
+    for (const action of ["sessions.send", "sessions.draft", "sessions.start"]) {
+      for (const prompt of ["/operator list notes", "/assistant list notes", "  /SUPERCODE list notes"]) {
         await expect(
           handleAgentApp(
             source,
             "blocked",
             action,
-            action === "sessions.start"
-              ? { prompt }
-              : { sessionId: "other", prompt },
+            action === "sessions.start" ? { prompt } : { sessionId: "other", prompt },
             host,
           ),
-        ).rejects.toThrow("cannot enable /operator");
+        ).rejects.toThrow("cannot enable /operator")
       }
     }
-    expect(host.send).not.toHaveBeenCalled();
-    expect(host.draft).not.toHaveBeenCalled();
-    expect(host.start).not.toHaveBeenCalled();
+    expect(host.send).not.toHaveBeenCalled()
+    expect(host.draft).not.toHaveBeenCalled()
+    expect(host.start).not.toHaveBeenCalled()
 
     await handleAgentApp(
       source,
@@ -729,12 +635,12 @@ describe("agent app commands", () => {
       "sessions.send",
       { sessionId: "other", prompt: "Explain the /operator command" },
       host,
-    );
-    expect(host.send).toHaveBeenCalledOnce();
-  });
+    )
+    expect(host.send).toHaveBeenCalledOnce()
+  })
 
   it("starts a submitted tab with explicit model, effort, permissions and workspace", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     const result = await handleAgentApp(
       source,
       "request-1",
@@ -748,7 +654,7 @@ describe("agent app commands", () => {
         reveal: true,
       },
       host,
-    );
+    )
     expect(host.start).toHaveBeenCalledWith(
       expect.objectContaining({
         prompt: "Inspect the API",
@@ -760,24 +666,18 @@ describe("agent app commands", () => {
         reveal: true,
       }),
       "app-lead-request-1",
-    );
-    expect(result).toMatchObject({ id: "app-lead-request-1", submitted: true });
-  });
+    )
+    expect(result).toMatchObject({ id: "app-lead-request-1", submitted: true })
+  })
 
   it("lists project worktrees and starts on a selected existing checkout", async () => {
-    const { source, host } = fixture();
-    source.worktreeCwd = "/tmp/project-worktrees/other";
-    const listed = await handleAgentApp(
-      source,
-      "list",
-      "worktrees.list",
-      {},
-      host,
-    );
+    const { source, host } = fixture()
+    source.worktreeCwd = "/tmp/project-worktrees/other"
+    const listed = await handleAgentApp(source, "list", "worktrees.list", {}, host)
     expect((listed as { worktrees: Worktree[] }).worktrees[0]).toMatchObject({
       branch: "feature",
-    });
-    expect(host.worktrees).toHaveBeenCalledWith(source.cwd);
+    })
+    expect(host.worktrees).toHaveBeenCalledWith(source.cwd)
 
     await handleAgentApp(
       source,
@@ -788,11 +688,11 @@ describe("agent app commands", () => {
         worktreeCwd: featureWorktree.path,
       },
       host,
-    );
+    )
     expect(host.start).toHaveBeenCalledWith(
       expect.objectContaining({ worktreeCwd: featureWorktree.path }),
       "app-lead-feature",
-    );
+    )
     await handleAgentApp(
       source,
       "main",
@@ -802,15 +702,12 @@ describe("agent app commands", () => {
         worktreeCwd: source.cwd,
       },
       host,
-    );
-    expect(host.start).toHaveBeenLastCalledWith(
-      expect.objectContaining({ worktreeCwd: undefined }),
-      "app-lead-main",
-    );
-  });
+    )
+    expect(host.start).toHaveBeenLastCalledWith(expect.objectContaining({ worktreeCwd: undefined }), "app-lead-main")
+  })
 
   it("rejects unavailable or conflicting worktree choices before launching", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     for (const input of [
       { prompt: "A", worktreeCwd: "/tmp/other-repo" },
       {
@@ -820,69 +717,73 @@ describe("agent app commands", () => {
       },
       { prompt: "A", worktreeBase: "main", worktreeCwd: featureWorktree.path },
     ]) {
-      await expect(
-        handleAgentApp(source, "invalid", "sessions.start", input, host),
-      ).rejects.toThrow();
+      await expect(handleAgentApp(source, "invalid", "sessions.start", input, host)).rejects.toThrow()
     }
     vi.mocked(host.worktrees).mockResolvedValueOnce({
       worktrees: [{ ...featureWorktree, missing: true }],
       defaultRoot: "/tmp/project-worktrees",
-    });
+    })
     await expect(
-      handleAgentApp(
-        source,
-        "missing",
-        "sessions.start",
-        { prompt: "A", worktreeCwd: featureWorktree.path },
-        host,
-      ),
-    ).rejects.toThrow("unavailable in this project");
-    expect(host.start).not.toHaveBeenCalled();
-  });
+      handleAgentApp(source, "missing", "sessions.start", { prompt: "A", worktreeCwd: featureWorktree.path }, host),
+    ).rejects.toThrow("unavailable in this project")
+    expect(host.start).not.toHaveBeenCalled()
+  })
 
   it.each([
     ["/tmp/project", "/tmp/project-worktrees/source"],
     ["/tmp/other", undefined],
   ])("inherits a worktree only when launching in the source project: %s", async (project, expectedWorktree) => {
-    const { source, host } = fixture();
-    source.worktreeCwd = "/tmp/project-worktrees/source";
-    host.isAssistant = () => true;
-    host.assistantOf = () => ({ id: "assistant", projects: [source.cwd, "/tmp/other"] });
-    await handleAgentApp(source, "launch", "sessions.start", {
-      prompt: "Review the project",
-      project,
-      notifyOnComplete: false,
-    }, host);
-    const launch = vi.mocked(host.start).mock.calls[0][0];
-    expect(launch.cwd).toBe(project);
-    expect(launch.worktreeCwd).toBe(expectedWorktree);
-  });
+    const { source, host } = fixture()
+    source.worktreeCwd = "/tmp/project-worktrees/source"
+    host.isAssistant = () => true
+    host.assistantOf = () => ({ id: "assistant", projects: [source.cwd, "/tmp/other"] })
+    await handleAgentApp(
+      source,
+      "launch",
+      "sessions.start",
+      {
+        prompt: "Review the project",
+        project,
+        notifyOnComplete: false,
+      },
+      host,
+    )
+    const launch = vi.mocked(host.start).mock.calls[0][0]
+    expect(launch.cwd).toBe(project)
+    expect(launch.worktreeCwd).toBe(expectedWorktree)
+  })
 
   it("validates an explicit worktree in the Assistant's selected project", async () => {
-    const { source, host } = fixture();
-    source.worktreeCwd = "/tmp/project-worktrees/source";
-    host.isAssistant = () => true;
-    host.assistantOf = () => ({ id: "assistant", projects: [source.cwd, "/tmp/other"] });
-    const chosen = "/tmp/other-worktrees/feature";
+    const { source, host } = fixture()
+    source.worktreeCwd = "/tmp/project-worktrees/source"
+    host.isAssistant = () => true
+    host.assistantOf = () => ({ id: "assistant", projects: [source.cwd, "/tmp/other"] })
+    const chosen = "/tmp/other-worktrees/feature"
     vi.mocked(host.worktrees).mockResolvedValue({
       worktrees: [{ ...featureWorktree, path: chosen }],
       defaultRoot: "/tmp/other-worktrees",
-    });
-    await handleAgentApp(source, "launch", "sessions.start", {
-      prompt: "Review the feature",
-      project: "/tmp/other",
-      worktreeCwd: chosen,
-      notifyOnComplete: false,
-    }, host);
-    expect(host.worktrees).toHaveBeenCalledWith("/tmp/other");
+    })
+    await handleAgentApp(
+      source,
+      "launch",
+      "sessions.start",
+      {
+        prompt: "Review the feature",
+        project: "/tmp/other",
+        worktreeCwd: chosen,
+        notifyOnComplete: false,
+      },
+      host,
+    )
+    expect(host.worktrees).toHaveBeenCalledWith("/tmp/other")
     expect(host.start).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: "/tmp/other", worktreeCwd: chosen }),
       "app-lead-launch",
-    );
-  });
+    )
+  })
 
   it("creates a worktree on a named new or existing branch", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     expect(
       await handleAgentApp(
         source,
@@ -894,13 +795,8 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).toMatchObject({ path: featureWorktree.path });
-    expect(host.createWorktree).toHaveBeenCalledWith(
-      source.cwd,
-      "feature",
-      "origin/main",
-      false,
-    );
+    ).toMatchObject({ path: featureWorktree.path })
+    expect(host.createWorktree).toHaveBeenCalledWith(source.cwd, "feature", "origin/main", false)
     await handleAgentApp(
       source,
       "existing",
@@ -910,13 +806,8 @@ describe("agent app commands", () => {
         existing: true,
       },
       host,
-    );
-    expect(host.createWorktree).toHaveBeenLastCalledWith(
-      source.cwd,
-      "feature",
-      "HEAD",
-      true,
-    );
+    )
+    expect(host.createWorktree).toHaveBeenLastCalledWith(source.cwd, "feature", "HEAD", true)
     await expect(
       handleAgentApp(
         source,
@@ -929,24 +820,23 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("base cannot be set");
-    expect(host.createWorktree).toHaveBeenCalledTimes(2);
-  });
+    ).rejects.toThrow("base cannot be set")
+    expect(host.createWorktree).toHaveBeenCalledTimes(2)
+  })
 
   it("starts a pane beside the caller or another session in either direction", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     await handleAgentApp(
       source,
       "right",
       "sessions.start",
       { prompt: "Inspect the API", placement: "right", draft: true },
       host,
-    );
-    expect(host.start).toHaveBeenLastCalledWith(
-      expect.objectContaining({ draft: true }),
-      "app-lead-right",
-      { direction: "right", besideSessionId: "lead" },
-    );
+    )
+    expect(host.start).toHaveBeenLastCalledWith(expect.objectContaining({ draft: true }), "app-lead-right", {
+      direction: "right",
+      besideSessionId: "lead",
+    })
     await handleAgentApp(
       source,
       "down",
@@ -957,57 +847,48 @@ describe("agent app commands", () => {
         besideSessionId: "app-lead-right",
       },
       host,
-    );
-    expect(host.start).toHaveBeenLastCalledWith(
-      expect.anything(),
-      "app-lead-down",
-      { direction: "down", besideSessionId: "app-lead-right" },
-    );
-  });
+    )
+    expect(host.start).toHaveBeenLastCalledWith(expect.anything(), "app-lead-down", {
+      direction: "down",
+      besideSessionId: "app-lead-right",
+    })
+  })
 
   it("rejects invalid pane placement before starting", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     for (const input of [
       { prompt: "A", placement: "left" },
       { prompt: "A", besideSessionId: "other" },
       { prompt: "A", placement: "down", besideSessionId: 42 },
     ]) {
-      await expect(
-        handleAgentApp(source, "invalid", "sessions.start", input, host),
-      ).rejects.toThrow();
+      await expect(handleAgentApp(source, "invalid", "sessions.start", input, host)).rejects.toThrow()
     }
-    expect(host.start).not.toHaveBeenCalled();
-  });
+    expect(host.start).not.toHaveBeenCalled()
+  })
 
   it("inherits the caller's permission mode unless start overrides it", async () => {
-    const { source, host } = fixture();
-    source.runtimeMode = "auto";
-    await handleAgentApp(
-      source,
-      "inherited-mode",
-      "sessions.start",
-      { prompt: "Review this" },
-      host,
-    );
+    const { source, host } = fixture()
+    source.runtimeMode = "auto"
+    await handleAgentApp(source, "inherited-mode", "sessions.start", { prompt: "Review this" }, host)
     expect(host.start).toHaveBeenLastCalledWith(
       expect.objectContaining({ runtimeMode: "auto" }),
       "app-lead-inherited-mode",
-    );
+    )
     await handleAgentApp(
       source,
       "explicit-mode",
       "sessions.start",
       { prompt: "Review this", runtimeMode: "full-access" },
       host,
-    );
+    )
     expect(host.start).toHaveBeenLastCalledWith(
       expect.objectContaining({ runtimeMode: "full-access" }),
       "app-lead-explicit-mode",
-    );
-  });
+    )
+  })
 
   it("starts with an unsent draft and can immediately move the new session into a folder", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     const result = (await handleAgentApp(
       source,
       "draft-launch",
@@ -1018,16 +899,13 @@ describe("agent app commands", () => {
         draft: true,
       },
       host,
-    )) as { id: string; submitted: boolean; draft: boolean };
+    )) as { id: string; submitted: boolean; draft: boolean }
     expect(result).toMatchObject({
       id: "app-lead-draft-launch",
       submitted: false,
       draft: true,
-    });
-    expect(host.start).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: "Test prompt", draft: true }),
-      result.id,
-    );
+    })
+    expect(host.start).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Test prompt", draft: true }), result.id)
     host.sessions = vi.fn(async () => [
       {
         id: result.id,
@@ -1037,19 +915,19 @@ describe("agent app commands", () => {
         busy: false,
         hasDraft: true,
       },
-    ]);
+    ])
     const moved = await handleAgentApp(
       source,
       "folder",
       "folders.move",
       { sessionId: result.id, newFolderName: "test" },
       host,
-    );
-    expect(moved).toMatchObject({ sessionId: result.id, folderName: "test" });
-  });
+    )
+    expect(moved).toMatchObject({ sessionId: result.id, folderName: "test" })
+  })
 
   it("rejects invalid model settings before starting a session", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     await expect(
       handleAgentApp(
         source,
@@ -1061,24 +939,16 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("Invalid model setting effort");
-    expect(host.start).not.toHaveBeenCalled();
+    ).rejects.toThrow("Invalid model setting effort")
+    expect(host.start).not.toHaveBeenCalled()
     await expect(
-      handleAgentApp(
-        source,
-        "bad-draft",
-        "sessions.start",
-        { prompt: "Hello", draft: "true" },
-        host,
-      ),
-    ).rejects.toThrow("draft must be a boolean");
-    await expect(
-      handleAgentApp(source, "unexpected", "toString", {}, host),
-    ).rejects.toThrow("Unknown app action");
-  });
+      handleAgentApp(source, "bad-draft", "sessions.start", { prompt: "Hello", draft: "true" }, host),
+    ).rejects.toThrow("draft must be a boolean")
+    await expect(handleAgentApp(source, "unexpected", "toString", {}, host)).rejects.toThrow("Unknown app action")
+  })
 
   it("moves an existing project session into a sidebar folder", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     saveSessionFolders(source.cwd, [
       {
         id: "folder-1",
@@ -1086,7 +956,7 @@ describe("agent app commands", () => {
         sessionIds: ["lead"],
         collapsed: false,
       },
-    ]);
+    ])
     expect(
       await handleAgentApp(
         source,
@@ -1098,15 +968,12 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).toMatchObject({ folderId: "folder-1", sessionId: "other" });
-    expect(loadSessionFolders(source.cwd)[0]?.sessionIds).toEqual([
-      "lead",
-      "other",
-    ]);
-  });
+    ).toMatchObject({ folderId: "folder-1", sessionId: "other" })
+    expect(loadSessionFolders(source.cwd)[0]?.sessionIds).toEqual(["lead", "other"])
+  })
 
   it("creates a folder during a move and rejects unknown sessions", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     await expect(
       handleAgentApp(
         source,
@@ -1118,7 +985,7 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("Session was not found");
+    ).rejects.toThrow("Session was not found")
     const moved = (await handleAgentApp(
       source,
       "new-folder",
@@ -1128,51 +995,35 @@ describe("agent app commands", () => {
         newFolderName: "Research",
       },
       host,
-    )) as { folderId: string; folderName: string };
-    expect(moved.folderName).toBe("Research");
+    )) as { folderId: string; folderName: string }
+    expect(moved.folderName).toBe("Research")
     expect(loadSessionFolders(source.cwd)[0]).toMatchObject({
       id: moved.folderId,
       sessionIds: ["other"],
-    });
-  });
+    })
+  })
 
   it("lists short note previews and reads one full note on request", async () => {
-    const { source, host } = fixture();
-    const listed = (await handleAgentApp(
-      source,
-      "list",
-      "notes.list",
-      {},
-      host,
-    )) as {
-      notes: Array<{ preview: string; body?: string }>;
-    };
-    expect(listed.notes[0]?.preview).toBe(
-      "First paragraph.\n\nSecond paragraph.",
-    );
-    expect(listed.notes[0]).not.toHaveProperty("body");
-    expect(notePreview("A".repeat(500))).toHaveLength(400);
-    expect(
-      await handleAgentApp(source, "read", "notes.read", { id: "n1" }, host),
-    ).toMatchObject({ body: note.body });
-  });
+    const { source, host } = fixture()
+    const listed = (await handleAgentApp(source, "list", "notes.list", {}, host)) as {
+      notes: Array<{ preview: string; body?: string }>
+    }
+    expect(listed.notes[0]?.preview).toBe("First paragraph.\n\nSecond paragraph.")
+    expect(listed.notes[0]).not.toHaveProperty("body")
+    expect(notePreview("A".repeat(500))).toHaveLength(400)
+    expect(await handleAgentApp(source, "read", "notes.read", { id: "n1" }, host)).toMatchObject({ body: note.body })
+  })
 
   it("creates a note with source metadata and reuses the same request ID safely", async () => {
-    const { source, host } = fixture();
-    let created: Note | null = null;
-    host.note = vi.fn(async (id) => (id === created?.id ? created : null));
+    const { source, host } = fixture()
+    let created: Note | null = null
+    host.note = vi.fn(async (id) => (id === created?.id ? created : null))
     host.saveNote = vi.fn(async (input) => {
-      created = { ...note, ...input };
-      return created;
-    });
-    const input = { body: "# Work plan\n\nNext steps", tags: ["#Work"] };
-    const saved = await handleAgentApp(
-      source,
-      "create-1",
-      "notes.write",
-      input,
-      host,
-    );
+      created = { ...note, ...input }
+      return created
+    })
+    const input = { body: "# Work plan\n\nNext steps", tags: ["#Work"] }
+    const saved = await handleAgentApp(source, "create-1", "notes.write", input, host)
     expect(saved).toMatchObject({
       id: "app-lead-create-1",
       title: "Work plan",
@@ -1180,11 +1031,9 @@ describe("agent app commands", () => {
       tags: ["work"],
       sourceSessionId: source.id,
       sourceCwd: source.cwd,
-    });
-    expect(
-      await handleAgentApp(source, "create-1", "notes.write", input, host),
-    ).toEqual(saved);
-    expect(host.saveNote).toHaveBeenCalledTimes(1);
+    })
+    expect(await handleAgentApp(source, "create-1", "notes.write", input, host)).toEqual(saved)
+    expect(host.saveNote).toHaveBeenCalledTimes(1)
     await expect(
       handleAgentApp(
         source,
@@ -1195,32 +1044,26 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("Request ID was already used");
-  });
+    ).rejects.toThrow("Request ID was already used")
+  })
 
   it("saves artifacts separately, returns metadata, and attaches one reference on retries", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = () => true;
-    let created: Artifact | null = null;
-    host.artifact = vi.fn(async (id) => (id === created?.id ? created : null));
+    const { source, host } = fixture()
+    host.isAssistant = () => true
+    let created: Artifact | null = null
+    host.artifact = vi.fn(async (id) => (id === created?.id ? created : null))
     host.saveArtifact = vi.fn(async (input) => {
-      created = { ...artifact, ...input };
-      return created;
-    });
-    host.postArtifact = vi.fn();
+      created = { ...artifact, ...input }
+      return created
+    })
+    host.postArtifact = vi.fn()
     const input = {
       kind: "document",
       title: "PR review",
       body: "# PR review\n\nFull report",
       summary: "Merge queue and blockers",
-    };
-    const result = await handleAgentApp(
-      source,
-      "report-1",
-      "artifacts.write",
-      input,
-      host,
-    );
+    }
+    const result = await handleAgentApp(source, "report-1", "artifacts.write", input, host)
     expect(result).toEqual({
       id: "artifact-lead-report-1",
       kind: "document",
@@ -1228,114 +1071,75 @@ describe("agent app commands", () => {
       summary: input.summary,
       saved: true,
       attached: true,
-    });
-    expect(result).not.toHaveProperty("body");
-    expect(host.saveNote).not.toHaveBeenCalled();
+    })
+    expect(result).not.toHaveProperty("body")
+    expect(host.saveNote).not.toHaveBeenCalled()
     expect(host.saveArtifact).toHaveBeenCalledWith(
       expect.objectContaining({
         sourceSessionId: source.id,
         body: input.body,
         kind: "document",
       }),
-    );
-    expect(
-      await handleAgentApp(source, "report-1", "artifacts.write", input, host),
-    ).toEqual(result);
-    expect(host.saveArtifact).toHaveBeenCalledTimes(1);
+    )
+    expect(await handleAgentApp(source, "report-1", "artifacts.write", input, host)).toEqual(result)
+    expect(host.saveArtifact).toHaveBeenCalledTimes(1)
     await expect(
-      handleAgentApp(
-        source,
-        "report-1",
-        "artifacts.write",
-        { ...input, body: "Different" },
-        host,
-      ),
-    ).rejects.toThrow("Request ID was already used");
+      handleAgentApp(source, "report-1", "artifacts.write", { ...input, body: "Different" }, host),
+    ).rejects.toThrow("Request ID was already used")
     expect(host.postArtifact).toHaveBeenCalledWith(source.id, {
       id: "artifact-lead-report-1",
       kind: "document",
       title: input.title,
       summary: input.summary,
-    });
-  });
+    })
+  })
 
   it("revises a document without changing omitted fields and refuses note IDs", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = () => true;
-    host.artifact = vi.fn(async (id) =>
-      id === "artifact-1" ? { ...artifact, id } : null,
-    );
-    host.saveArtifact = vi.fn(async (input) => ({ ...artifact, ...input }));
-    host.postArtifact = vi.fn();
-    await handleAgentApp(
-      source,
-      "edit",
-      "artifacts.write",
-      { id: "artifact-1", body: "Revised" },
-      host,
-    );
+    const { source, host } = fixture()
+    host.isAssistant = () => true
+    host.artifact = vi.fn(async (id) => (id === "artifact-1" ? { ...artifact, id } : null))
+    host.saveArtifact = vi.fn(async (input) => ({ ...artifact, ...input }))
+    host.postArtifact = vi.fn()
+    await handleAgentApp(source, "edit", "artifacts.write", { id: "artifact-1", body: "Revised" }, host)
     expect(host.saveArtifact).toHaveBeenCalledWith({
       id: "artifact-1",
       title: note.title,
       body: "Revised",
       kind: "document",
-    });
-    await expect(
-      handleAgentApp(
-        source,
-        "bad",
-        "artifacts.write",
-        { id: note.id, body: "Oops" },
-        host,
-      ),
-    ).rejects.toThrow("Artifact was not found");
-    expect(host.saveNote).not.toHaveBeenCalled();
-  });
+    })
+    await expect(handleAgentApp(source, "bad", "artifacts.write", { id: note.id, body: "Oops" }, host)).rejects.toThrow(
+      "Artifact was not found",
+    )
+    expect(host.saveNote).not.toHaveBeenCalled()
+  })
 
   it("allows habit artifacts and recovers an attachment failure without saving twice", async () => {
-    const { source, host } = fixture();
-    host.isHabitRun = () => true;
-    let created: Artifact | null = null;
-    host.artifact = vi.fn(async () => created);
+    const { source, host } = fixture()
+    host.isHabitRun = () => true
+    let created: Artifact | null = null
+    host.artifact = vi.fn(async () => created)
     host.saveArtifact = vi.fn(async (input) => {
-      created = { ...artifact, ...input };
-      return created;
-    });
-    host.postArtifact = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("Attachment failed"))
-      .mockResolvedValue(undefined);
-    const input = { body: "# Habit report\n\nDetails" };
-    await expect(
-      handleAgentApp(source, "report", "artifacts.write", input, host),
-    ).rejects.toThrow("Attachment failed");
-    await expect(
-      handleAgentApp(source, "report", "artifacts.write", input, host),
-    ).resolves.toMatchObject({ attached: true });
-    expect(host.saveArtifact).toHaveBeenCalledTimes(1);
-  });
+      created = { ...artifact, ...input }
+      return created
+    })
+    host.postArtifact = vi.fn().mockRejectedValueOnce(new Error("Attachment failed")).mockResolvedValue(undefined)
+    const input = { body: "# Habit report\n\nDetails" }
+    await expect(handleAgentApp(source, "report", "artifacts.write", input, host)).rejects.toThrow("Attachment failed")
+    await expect(handleAgentApp(source, "report", "artifacts.write", input, host)).resolves.toMatchObject({
+      attached: true,
+    })
+    expect(host.saveArtifact).toHaveBeenCalledTimes(1)
+  })
 
   it("restricts artifact actions to Assistants and lists only document metadata", async () => {
-    const { source, host } = fixture();
-    await expect(
-      handleAgentApp(
-        source,
-        "report",
-        "artifacts.write",
-        { body: "Report" },
-        host,
-      ),
-    ).rejects.toThrow("Only an Assistant");
-    host.isAssistant = () => true;
-    host.artifact = vi.fn(async () => artifact);
-    host.artifacts = vi.fn(async () => [{ ...artifact, id: "artifact-1" }]);
-    const result = await handleAgentApp(
-      source,
-      "list",
-      "artifacts.list",
-      {},
-      host,
-    );
+    const { source, host } = fixture()
+    await expect(handleAgentApp(source, "report", "artifacts.write", { body: "Report" }, host)).rejects.toThrow(
+      "Only an Assistant",
+    )
+    host.isAssistant = () => true
+    host.artifact = vi.fn(async () => artifact)
+    host.artifacts = vi.fn(async () => [{ ...artifact, id: "artifact-1" }])
+    const result = await handleAgentApp(source, "list", "artifacts.list", {}, host)
     expect(result).toEqual({
       total: 1,
       offset: 0,
@@ -1347,38 +1151,24 @@ describe("agent app commands", () => {
           updatedAt: 2,
         },
       ],
-    });
-    expect(host.notes).not.toHaveBeenCalled();
-    await expect(
-      handleAgentApp(
-        source,
-        "list-bad",
-        "artifacts.list",
-        { limit: 101 },
-        host,
-      ),
-    ).rejects.toThrow("limit");
-    await expect(
-      handleAgentApp(
-        source,
-        "read",
-        "artifacts.read",
-        { id: "artifact-1" },
-        host,
-      ),
-    ).resolves.toMatchObject({ body: note.body });
-  });
+    })
+    expect(host.notes).not.toHaveBeenCalled()
+    await expect(handleAgentApp(source, "list-bad", "artifacts.list", { limit: 101 }, host)).rejects.toThrow("limit")
+    await expect(handleAgentApp(source, "read", "artifacts.read", { id: "artifact-1" }, host)).resolves.toMatchObject({
+      body: note.body,
+    })
+  })
 
   it("saves an html visual with its kind and posts it to the reply", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = () => true;
-    host.artifact = vi.fn(async () => null);
+    const { source, host } = fixture()
+    host.isAssistant = () => true
+    host.artifact = vi.fn(async () => null)
     host.saveArtifact = vi.fn(async (artifact) => ({
       ...artifact,
       createdAt: 1,
       updatedAt: 1,
-    }));
-    host.postArtifact = vi.fn();
+    }))
+    host.postArtifact = vi.fn()
     await expect(
       handleAgentApp(
         source,
@@ -1387,23 +1177,18 @@ describe("agent app commands", () => {
         { kind: "html", title: "Build times", body: "<div>chart</div>" },
         host,
       ),
-    ).resolves.toMatchObject({ kind: "html", title: "Build times" });
-    expect(host.saveArtifact).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "html", body: "<div>chart</div>" }),
-    );
-    expect(host.postArtifact).toHaveBeenCalledWith(
-      source.id,
-      expect.objectContaining({ kind: "html" }),
-    );
-  });
+    ).resolves.toMatchObject({ kind: "html", title: "Build times" })
+    expect(host.saveArtifact).toHaveBeenCalledWith(expect.objectContaining({ kind: "html", body: "<div>chart</div>" }))
+    expect(host.postArtifact).toHaveBeenCalledWith(source.id, expect.objectContaining({ kind: "html" }))
+  })
 
   it("rejects unsupported artifact kinds before saving or posting a card", async () => {
-    const { source, host } = fixture();
-    host.isAssistant = () => true;
-    host.artifact = vi.fn(async () => null);
-    host.artifacts = vi.fn(async () => []);
-    host.saveArtifact = vi.fn();
-    host.postArtifact = vi.fn();
+    const { source, host } = fixture()
+    host.isAssistant = () => true
+    host.artifact = vi.fn(async () => null)
+    host.artifacts = vi.fn(async () => [])
+    host.saveArtifact = vi.fn()
+    host.postArtifact = vi.fn()
     for (const kind of ["code", "preview", "note", null]) {
       await expect(
         handleAgentApp(
@@ -1416,7 +1201,7 @@ describe("agent app commands", () => {
           },
           host,
         ),
-      ).rejects.toThrow("Unsupported artifact kind");
+      ).rejects.toThrow("Unsupported artifact kind")
     }
     await expect(
       handleAgentApp(
@@ -1428,13 +1213,13 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("Unsupported artifact kind");
-    expect(host.saveArtifact).not.toHaveBeenCalled();
-    expect(host.postArtifact).not.toHaveBeenCalled();
-  });
+    ).rejects.toThrow("Unsupported artifact kind")
+    expect(host.saveArtifact).not.toHaveBeenCalled()
+    expect(host.postArtifact).not.toHaveBeenCalled()
+  })
 
   it("edits only supplied note fields and refuses missing or malformed notes", async () => {
-    const { source, host } = fixture();
+    const { source, host } = fixture()
     const changed = await handleAgentApp(
       source,
       "edit-1",
@@ -1444,19 +1229,19 @@ describe("agent app commands", () => {
         body: "Updated body",
       },
       host,
-    );
+    )
     expect(changed).toMatchObject({
       id: "n1",
       title: note.title,
       body: "Updated body",
       tags: note.tags,
-    });
+    })
     expect(host.saveNote).toHaveBeenCalledWith({
       id: "n1",
       title: note.title,
       body: "Updated body",
       tags: note.tags,
-    });
+    })
     await expect(
       handleAgentApp(
         source,
@@ -1468,7 +1253,7 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("Note was not found");
+    ).rejects.toThrow("Note was not found")
     await expect(
       handleAgentApp(
         source,
@@ -1479,7 +1264,7 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("Supply title, body or tags");
+    ).rejects.toThrow("Supply title, body or tags")
     await expect(
       handleAgentApp(
         source,
@@ -1491,7 +1276,7 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("tags must be an array");
+    ).rejects.toThrow("tags must be an array")
     await expect(
       handleAgentApp(
         source,
@@ -1502,6 +1287,6 @@ describe("agent app commands", () => {
         },
         host,
       ),
-    ).rejects.toThrow("body is required");
-  });
-});
+    ).rejects.toThrow("body is required")
+  })
+})

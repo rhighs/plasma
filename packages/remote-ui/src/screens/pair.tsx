@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { Text, View } from "react-native"
-import { normalizeUserCode } from "@supercode/schema/remote-pairing"
-import type { RemotePairing } from "@supercode/schema/remote-pairing"
+import { normalizeUserCode, RemotePairing } from "@supercode/schema/remote-pairing"
 import { useRemote } from "../remote/index.js"
 import { Button, Note, Row, Screen, TextField } from "../components/index.js"
 import { message, utcDateTime } from "../data/index.js"
@@ -44,10 +43,18 @@ export function pairingOutcome(preview: {
 }): PairingOutcome | undefined {
   if (preview.status === "pending") return undefined
   if (preview.status === "approved") {
-    return { tone: "success", title: "Machine paired", body: `${preview.machine_name} can now be reached from this account.` }
+    return {
+      tone: "success",
+      title: "Machine paired",
+      body: `${preview.machine_name} can now be reached from this account.`,
+    }
   }
   if (preview.status === "denied") {
-    return { tone: "info", title: "Request denied", body: "The machine reports the request as denied and stays unpaired." }
+    return {
+      tone: "info",
+      title: "Request denied",
+      body: "The machine reports the request as denied and stays unpaired.",
+    }
   }
   if (preview.status === "expired") {
     return {
@@ -82,7 +89,7 @@ export function PairMachineScreen(props: PairMachineScreenProps) {
   const look = () => {
     setBusy(true)
     setError(undefined)
-    remote.http.pairing.preview({ params: { userCode: normalized as RemotePairing.UserCode } }).then(
+    remote.http.pairing.preview({ params: { userCode: RemotePairing.UserCode.make(normalized) } }).then(
       (result) => {
         setBusy(false)
         setPreview(result)
@@ -174,7 +181,9 @@ function PairingReview(props: {
   readonly onDecide: (preview: RemotePairing.Preview, approve: boolean) => void
 }) {
   const theme = useTheme()
-  const host = [props.preview.hostname, props.preview.os, props.preview.arch].filter((part) => part !== undefined).join(" · ")
+  const host = [props.preview.hostname, props.preview.os, props.preview.arch]
+    .filter((part) => part !== undefined)
+    .join(" · ")
   return (
     <View
       style={{
@@ -188,7 +197,9 @@ function PairingReview(props: {
       }}
     >
       <View style={{ gap: theme.space.xxs }}>
-        <Text style={{ color: theme.text.primary, fontSize: theme.type.size.md, fontWeight: theme.type.weight.semibold }}>
+        <Text
+          style={{ color: theme.text.primary, fontSize: theme.type.size.md, fontWeight: theme.type.weight.semibold }}
+        >
           {props.preview.machine_name}
         </Text>
         <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.sm }}>
@@ -197,7 +208,10 @@ function PairingReview(props: {
       </View>
       <View style={{ gap: theme.space.xxs }}>
         <Text style={{ color: theme.text.muted, fontSize: theme.type.size.xs }}>Pairing code</Text>
-        <Text selectable style={{ color: theme.text.primary, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.medium }}>
+        <Text
+          selectable
+          style={{ color: theme.text.primary, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.medium }}
+        >
           {props.preview.user_code}
         </Text>
         <Text style={{ color: theme.text.muted, fontSize: theme.type.size.xs }}>Key fingerprint</Text>
@@ -225,7 +239,12 @@ function PairingReview(props: {
         Request expires {utcDateTime(props.preview.expires_at)}.
       </Text>
       <Row>
-        <Button label="Deny" tone="secondary" onPress={() => props.onDecide(props.preview, false)} disabled={props.busy} />
+        <Button
+          label="Deny"
+          tone="secondary"
+          onPress={() => props.onDecide(props.preview, false)}
+          disabled={props.busy}
+        />
         <Button label="Approve" onPress={() => props.onDecide(props.preview, true)} busy={props.busy} />
       </Row>
     </View>

@@ -1,11 +1,11 @@
-import { memo, useMemo, type CSSProperties, type ElementType } from "react";
+import { memo, useMemo, type CSSProperties, type ElementType } from "react"
 
 export interface ShimmerProps {
-  children: string;
-  as?: ElementType;
-  className?: string;
-  duration?: number;
-  spread?: number;
+  children: string
+  as?: ElementType
+  className?: string
+  duration?: number
+  spread?: number
 }
 
 function ShimmerComponent({
@@ -15,10 +15,7 @@ function ShimmerComponent({
   duration = 2,
   spread = 2,
 }: ShimmerProps) {
-  const dynamicSpread = useMemo(
-    () => (children?.length ?? 0) * spread,
-    [children, spread],
-  );
+  const dynamicSpread = useMemo(() => (children?.length ?? 0) * spread, [children, spread])
 
   return (
     <Component
@@ -32,7 +29,7 @@ function ShimmerComponent({
     >
       {children}
     </Component>
-  );
+  )
 }
 
-export const Shimmer = memo(ShimmerComponent);
+export const Shimmer = memo(ShimmerComponent)

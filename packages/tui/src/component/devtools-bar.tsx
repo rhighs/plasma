@@ -147,11 +147,7 @@ export function DevToolsBar() {
     const routeData = route.data
     const sessionID = routeData.type === "session" ? routeData.sessionID : undefined
     const info = sessionID ? data.session.get(sessionID) : undefined
-    const sessionLocation =
-      info?.location ??
-      (location.current
-        ? { directory: location.current.directory }
-        : undefined)
+    const sessionLocation = info?.location ?? (location.current ? { directory: location.current.directory } : undefined)
     const details = server()
     const backend = {
       connected: connected(),

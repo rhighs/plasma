@@ -1,28 +1,28 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TranscriptFind } from "./TranscriptFind";
-import type { Block } from "../model/session";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { TranscriptFind } from "./TranscriptFind"
+import type { Block } from "../model/session"
 
-let root: Root;
-let container: HTMLDivElement;
+let root: Root
+let container: HTMLDivElement
 beforeEach(() => {
-  vi.useFakeTimers();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => setTimeout(fn, 0));
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
-  localStorage.clear();
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  vi.useFakeTimers()
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => setTimeout(fn, 0))
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id))
+  localStorage.clear()
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 function find(query: string) {
   act(() =>
@@ -34,22 +34,15 @@ function find(query: string) {
         bubbles: true,
       }),
     ),
-  );
-  const input = container.querySelector<HTMLInputElement>("input")!;
+  )
+  const input = container.querySelector<HTMLInputElement>("input")!
   act(() => {
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!.call(input, query);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
 }
 
-function render(
-  text: string,
-  onSearch?: (query: string) => Promise<string[]>,
-  onNavigate = vi.fn(() => true),
-) {
+function render(text: string, onSearch?: (query: string) => Promise<string[]>, onNavigate = vi.fn(() => true)) {
   act(() =>
     root.render(
       createElement(TranscriptFind, {
@@ -60,67 +53,67 @@ function render(
         onNavigate,
       }),
     ),
-  );
+  )
 }
 
 it("searches the archive while streaming and retains results across block updates", async () => {
-  const onSearch = vi.fn(async () => ["archived", "reply"]);
-  const onNavigate = vi.fn(() => true);
-  render("needle", onSearch, onNavigate);
-  find("needle");
+  const onSearch = vi.fn(async () => ["archived", "reply"])
+  const onNavigate = vi.fn(() => true)
+  render("needle", onSearch, onNavigate)
+  find("needle")
   for (let i = 0; i < 5; i++) {
     await act(async () => {
-      vi.advanceTimersByTime(100);
-    });
-    render(`needle ${i}`, onSearch, onNavigate);
+      vi.advanceTimersByTime(100)
+    })
+    render(`needle ${i}`, onSearch, onNavigate)
   }
-  expect(onSearch).toHaveBeenCalledExactlyOnceWith("needle");
-  expect(container.textContent).toContain("1 of 2");
-  render("needle, more output", onSearch, onNavigate);
-  expect(container.textContent).toContain("1 of 2");
-  expect(container.textContent).not.toContain("Searching");
+  expect(onSearch).toHaveBeenCalledExactlyOnceWith("needle")
+  expect(container.textContent).toContain("1 of 2")
+  render("needle, more output", onSearch, onNavigate)
+  expect(container.textContent).toContain("1 of 2")
+  expect(container.textContent).not.toContain("Searching")
 
   // Live results update without another archive read, including removal of a hit.
-  render("different output", onSearch, onNavigate);
-  expect(container.textContent).toContain("1 of 1");
-  render("needle returns", onSearch, onNavigate);
-  expect(container.textContent).toContain("1 of 2");
-  expect(onSearch).toHaveBeenCalledTimes(1);
-});
+  render("different output", onSearch, onNavigate)
+  expect(container.textContent).toContain("1 of 1")
+  render("needle returns", onSearch, onNavigate)
+  expect(container.textContent).toContain("1 of 2")
+  expect(onSearch).toHaveBeenCalledTimes(1)
+})
 
 it("ignores an obsolete archive response after the query changes", async () => {
-  let finishFirst!: (ids: string[]) => void;
+  let finishFirst!: (ids: string[]) => void
   const onSearch = vi
     .fn()
     .mockImplementationOnce(
       () =>
         new Promise<string[]>((resolve) => {
-          finishFirst = resolve;
+          finishFirst = resolve
         }),
     )
-    .mockResolvedValueOnce(["second-hit"]);
-  render("", onSearch);
-  find("first");
+    .mockResolvedValueOnce(["second-hit"])
+  render("", onSearch)
+  find("first")
   await act(async () => {
-    vi.advanceTimersByTime(150);
-  });
-  find("second");
+    vi.advanceTimersByTime(150)
+  })
+  find("second")
   await act(async () => {
-    vi.advanceTimersByTime(150);
-  });
-  expect(container.textContent).toContain("1 of 1");
-  await act(async () => finishFirst(["old-one", "old-two"]));
-  expect(container.textContent).toContain("1 of 1");
-});
+    vi.advanceTimersByTime(150)
+  })
+  expect(container.textContent).toContain("1 of 1")
+  await act(async () => finishFirst(["old-one", "old-two"]))
+  expect(container.textContent).toContain("1 of 1")
+})
 
 it("preserves archive match order when navigation loads an older page", async () => {
-  const onSearch = vi.fn(async () => ["first", "second", "reply"]);
-  const onNavigate = vi.fn(() => true);
-  render("needle", onSearch, onNavigate);
-  find("needle");
+  const onSearch = vi.fn(async () => ["first", "second", "reply"])
+  const onNavigate = vi.fn(() => true)
+  render("needle", onSearch, onNavigate)
+  find("needle")
   await act(async () => {
-    vi.advanceTimersByTime(150);
-  });
+    vi.advanceTimersByTime(150)
+  })
   act(() =>
     root.render(
       createElement(TranscriptFind, {
@@ -131,24 +124,20 @@ it("preserves archive match order when navigation loads an older page", async ()
         onNavigate,
       }),
     ),
-  );
-  act(() =>
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Next match"]')!
-      .click(),
-  );
+  )
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Next match"]')!.click())
   await act(async () => {
-    vi.advanceTimersByTime(1);
-  });
-  expect(onNavigate).toHaveBeenLastCalledWith("second", "needle");
-  expect(container.textContent).toContain("2 of 3");
-  expect(onSearch).toHaveBeenCalledTimes(1);
-});
+    vi.advanceTimersByTime(1)
+  })
+  expect(onNavigate).toHaveBeenLastCalledWith("second", "needle")
+  expect(container.textContent).toContain("2 of 3")
+  expect(onSearch).toHaveBeenCalledTimes(1)
+})
 
 it("updates live-only search results as new output arrives", () => {
-  render("no match");
-  find("needle");
-  expect(container.textContent).toContain("No results");
-  render("needle");
-  expect(container.textContent).toContain("1 of 1");
-});
+  render("no match")
+  find("needle")
+  expect(container.textContent).toContain("No results")
+  render("needle")
+  expect(container.textContent).toContain("1 of 1")
+})

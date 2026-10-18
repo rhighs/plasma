@@ -1,6 +1,6 @@
-import { mascotPath } from "../../projects/model/projectMascots";
+import { mascotPath } from "../../projects/model/projectMascots"
 
-const GRID_W = 22;
+const GRID_W = 22
 
 // Overlapping speech bubbles with a dim pixel scatter around their edges.
 const BUBBLES = [
@@ -20,7 +20,7 @@ const BUBBLES = [
   ".............#######..",
   "..................##..",
   "...................#..",
-];
+]
 
 const GLOW = [
   "#.............#.......",
@@ -39,10 +39,10 @@ const GLOW = [
   ".....................#",
   "......................",
   "......................",
-];
+]
 
-const BUBBLES_PATH = mascotPath(BUBBLES);
-const GLOW_PATH = mascotPath(GLOW);
+const BUBBLES_PATH = mascotPath(BUBBLES)
+const GLOW_PATH = mascotPath(GLOW)
 
 /** Empty state for a discussion that has no messages yet. */
 export function DiscussionEmpty({ message }: { message: string }) {
@@ -60,5 +60,5 @@ export function DiscussionEmpty({ message }: { message: string }) {
       </svg>
       <p className="text-[13px] leading-relaxed text-content/45">{message}</p>
     </div>
-  );
+  )
 }

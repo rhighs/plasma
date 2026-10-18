@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { parseClaudeMcpList } from "./mcp";
+import { describe, expect, it } from "vitest"
+import { parseClaudeMcpList } from "./mcp"
 
 describe("Claude MCP list", () => {
   it("keeps server names and health while omitting launch details", () => {
@@ -10,6 +10,6 @@ describe("Claude MCP list", () => {
     ).toEqual([
       { name: "notion", status: "! Needs authentication" },
       { name: "local_tools", status: "✔ Connected" },
-    ]);
-  });
-});
+    ])
+  })
+})

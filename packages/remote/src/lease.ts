@@ -26,7 +26,10 @@ export interface Lease {
  *
  * The wait is short on purpose: this is a refusal, not a queue.
  */
-export const acquire = (directory: string, options: { readonly timeoutMs?: number } = {}): Effect.Effect<Lease, AlreadyRunning> =>
+export const acquire = (
+  directory: string,
+  options: { readonly timeoutMs?: number } = {},
+): Effect.Effect<Lease, AlreadyRunning> =>
   Effect.tryPromise({
     try: () =>
       Flock.acquire(`remote-connector:${directory}`, {

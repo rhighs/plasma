@@ -110,10 +110,8 @@ export const provider = { id, configure }
 
 export const model: ProviderPackage.Definition<Settings, ChatOptionsInput>["model"] = (id, input) =>
   fromSettings(input).chat(id)
-export const messagesModel: ProviderPackage.Definition<
-  Settings<MessagesOptionsInput>,
-  MessagesOptionsInput
->["model"] = (id, input) => fromSettings(input).messages(id)
+export const messagesModel: ProviderPackage.Definition<Settings<MessagesOptionsInput>, MessagesOptionsInput>["model"] =
+  (id, input) => fromSettings(input).messages(id)
 export const responsesModel: ProviderPackage.Definition<
   Settings<ResponsesOptionsInput>,
   ResponsesOptionsInput

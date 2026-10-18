@@ -1,171 +1,129 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
-import { ChevronDown, ChevronUp, Search, X } from "../../../shared/ui/icons";
-import type { Block } from "../model/session";
-import { findTranscriptBlocks } from "../model/transcriptFind";
-import { keybindingPressed } from "../../settings/model/settings";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { ChevronDown, ChevronUp, Search, X } from "../../../shared/ui/icons"
+import type { Block } from "../model/session"
+import { findTranscriptBlocks } from "../model/transcriptFind"
+import { keybindingPressed } from "../../settings/model/settings"
 
 type Props = {
-  blocks: Block[];
-  visible: boolean;
-  focused: boolean;
-  onNavigate: (
-    blockId: string | null,
-    query?: string,
-  ) => boolean | Promise<boolean>;
-  onSearch?: (query: string) => Promise<string[]>;
-  side?: "left" | "right";
-};
+  blocks: Block[]
+  visible: boolean
+  focused: boolean
+  onNavigate: (blockId: string | null, query?: string) => boolean | Promise<boolean>
+  onSearch?: (query: string) => Promise<string[]>
+  side?: "left" | "right"
+}
 
-export function TranscriptFind({
-  blocks,
-  visible,
-  focused,
-  onNavigate,
-  onSearch,
-  side = "right",
-}: Props) {
-  const input = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const [storedMatches, setStoredMatches] = useState<string[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState(false);
-  const localMatches = useMemo(
-    () => findTranscriptBlocks(blocks, query),
-    [blocks, query],
-  );
+export function TranscriptFind({ blocks, visible, focused, onNavigate, onSearch, side = "right" }: Props) {
+  const input = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const [active, setActive] = useState(0)
+  const [storedMatches, setStoredMatches] = useState<string[]>([])
+  const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState(false)
+  const localMatches = useMemo(() => findTranscriptBlocks(blocks, query), [blocks, query])
   const matches = useMemo(() => {
-    if (!onSearch) return localMatches;
+    if (!onSearch) return localMatches
     // Search the archive once per query; streamed blocks keep matching locally.
-    const liveIds = new Set(blocks.map((block) => block.id));
-    const localIds = new Set(localMatches);
-    return [
-      ...new Set([
-        ...storedMatches.filter((id) => !liveIds.has(id) || localIds.has(id)),
-        ...localMatches,
-      ]),
-    ];
-  }, [onSearch, storedMatches, blocks, localMatches]);
+    const liveIds = new Set(blocks.map((block) => block.id))
+    const localIds = new Set(localMatches)
+    return [...new Set([...storedMatches.filter((id) => !liveIds.has(id) || localIds.has(id)), ...localMatches])]
+  }, [onSearch, storedMatches, blocks, localMatches])
   useEffect(() => {
     if (!onSearch || !open || !query.trim()) {
-      setStoredMatches([]);
-      setSearching(false);
-      return;
+      setStoredMatches([])
+      setSearching(false)
+      return
     }
-    let cancelled = false;
-    setSearching(true);
-    setStoredMatches([]);
-    setSearchError(false);
+    let cancelled = false
+    setSearching(true)
+    setStoredMatches([])
+    setSearchError(false)
     const timer = setTimeout(() => {
       void onSearch(query)
         .then((ids) => {
-          if (!cancelled) setStoredMatches(ids);
+          if (!cancelled) setStoredMatches(ids)
         })
         .catch(() => {
           if (!cancelled) {
-            setStoredMatches([]);
-            setSearchError(true);
+            setStoredMatches([])
+            setSearchError(true)
           }
         })
         .finally(() => {
-          if (!cancelled) setSearching(false);
-        });
-    }, 150);
+          if (!cancelled) setSearching(false)
+        })
+    }, 150)
     return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [onSearch, open, query]);
-  const selected = matches[Math.min(active, matches.length - 1)] ?? null;
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [onSearch, open, query])
+  const selected = matches[Math.min(active, matches.length - 1)] ?? null
 
   const openFind = () => {
-    setOpen(true);
+    setOpen(true)
     requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.select();
-    });
-  };
+      input.current?.focus()
+      input.current?.select()
+    })
+  }
   const closeFind = () => {
-    setOpen(false);
-    void Promise.resolve(onNavigate(null)).catch(() => undefined);
-  };
+    setOpen(false)
+    void Promise.resolve(onNavigate(null)).catch(() => undefined)
+  }
   const step = (direction: number) => {
-    if (!matches.length) return;
-    setActive((index) => (index + direction + matches.length) % matches.length);
-  };
+    if (!matches.length) return
+    setActive((index) => (index + direction + matches.length) % matches.length)
+  }
 
   useEffect(() => {
-    if (!open || !visible) return;
+    if (!open || !visible) return
     const frame = requestAnimationFrame(() => {
-      void Promise.resolve(onNavigate(selected, query)).catch(() => undefined);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, visible, selected, query, onNavigate]);
+      void Promise.resolve(onNavigate(selected, query)).catch(() => undefined)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, visible, selected, query, onNavigate])
 
   useEffect(() => {
-    if (!visible || !focused) return;
+    if (!visible || !focused) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (
-        target?.closest(
-          ".cm-editor, .supercode-terminal, [role='dialog'], [data-app-search]",
-        )
-      )
-        return;
-      const mod = event.metaKey || event.ctrlKey;
-      const defaultFind =
-        mod &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "f";
+      if (event.isComposing) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest(".cm-editor, .supercode-terminal, [role='dialog'], [data-app-search]")) return
+      const mod = event.metaKey || event.ctrlKey
+      const defaultFind = mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f"
       if (keybindingPressed("Editor: Find", event, defaultFind)) {
-        event.preventDefault();
-        event.stopPropagation();
-        openFind();
+        event.preventDefault()
+        event.stopPropagation()
+        openFind()
       } else if (defaultFind) {
-        event.preventDefault();
-        event.stopPropagation();
-      } else if (
-        open &&
-        (event.key === "F3" ||
-          (mod && !event.altKey && event.key.toLowerCase() === "g"))
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        step(event.shiftKey ? -1 : 1);
+        event.preventDefault()
+        event.stopPropagation()
+      } else if (open && (event.key === "F3" || (mod && !event.altKey && event.key.toLowerCase() === "g"))) {
+        event.preventDefault()
+        event.stopPropagation()
+        step(event.shiftKey ? -1 : 1)
       } else if (open && event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeFind();
+        event.preventDefault()
+        event.stopPropagation()
+        closeFind()
       }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  });
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  })
 
-  if (!visible || !open) return null;
+  if (!visible || !open) return null
 
   return (
-    <div
-      className={`pointer-events-none absolute top-2 z-40 ${side === "left" ? "left-3" : "right-3"}`}
-    >
+    <div className={`pointer-events-none absolute top-2 z-40 ${side === "left" ? "left-3" : "right-3"}`}>
       <div
         role="search"
         aria-label="Find in conversation"
         className="pointer-events-auto flex w-[min(360px,calc(100cqw-24px))] items-center gap-1 rounded-lg border border-content/10 bg-content/5 p-1 shadow-lg backdrop-blur-xl"
       >
-        <Search
-          className="ml-1 size-3.5 shrink-0 text-content/50"
-          strokeWidth={1.75}
-        />
+        <Search className="ml-1 size-3.5 shrink-0 text-content/50" strokeWidth={1.75} />
         <input
           ref={input}
           type="text"
@@ -177,13 +135,13 @@ export function TranscriptFind({
           autoCapitalize="off"
           spellCheck={false}
           onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
+            setQuery(event.target.value)
+            setActive(0)
           }}
           onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => {
             if (event.key === "Enter") {
-              event.preventDefault();
-              step(event.shiftKey ? -1 : 1);
+              event.preventDefault()
+              step(event.shiftKey ? -1 : 1)
             }
           }}
           className="w-44 min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/40"
@@ -202,18 +160,10 @@ export function TranscriptFind({
                   : "No results"
                 : ""}
         </span>
-        <FindButton
-          label="Previous match"
-          onClick={() => step(-1)}
-          disabled={!matches.length}
-        >
+        <FindButton label="Previous match" onClick={() => step(-1)} disabled={!matches.length}>
           <ChevronUp className="size-3.5" strokeWidth={1.75} />
         </FindButton>
-        <FindButton
-          label="Next match"
-          onClick={() => step(1)}
-          disabled={!matches.length}
-        >
+        <FindButton label="Next match" onClick={() => step(1)} disabled={!matches.length}>
           <ChevronDown className="size-3.5" strokeWidth={1.75} />
         </FindButton>
         <FindButton label="Close find" onClick={closeFind}>
@@ -221,7 +171,7 @@ export function TranscriptFind({
         </FindButton>
       </div>
     </div>
-  );
+  )
 }
 
 function FindButton({
@@ -230,10 +180,10 @@ function FindButton({
   disabled,
   children,
 }: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  children: React.ReactNode;
+  label: string
+  onClick: () => void
+  disabled?: boolean
+  children: React.ReactNode
 }) {
   return (
     <button
@@ -246,5 +196,5 @@ function FindButton({
     >
       {children}
     </button>
-  );
+  )
 }

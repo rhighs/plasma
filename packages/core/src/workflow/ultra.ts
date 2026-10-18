@@ -106,7 +106,8 @@ const verifyAll = async (ctx: Context, id: string, trusted: readonly string[], p
   } satisfies VerifyResult
 }
 
-const NO_OBJECTIVE = "Say what to do: start the ultra workflow with a task from the command palette, or set a goal with /goal first."
+const NO_OBJECTIVE =
+  "Say what to do: start the ultra workflow with a task from the command palette, or set a goal with /goal first."
 
 /**
  * Plans, explores independent questions in parallel, implements, verifies with bounded repair, reviews, fixes
@@ -142,9 +143,7 @@ export const Ultra: Loaded = {
         "- size: small for a local change a single agent can make directly.",
         `- explore: up to ${MAX_EXPLORE} independent read-only questions worth answering in parallel before implementing. Empty for small tasks.`,
         "- verify: shell commands that check the change (tests, type check, lint), cheapest first. Only commands this repository supports.",
-        given.length
-          ? "- criteria: []"
-          : "- criteria: 1-5 concrete, checkable acceptance criteria for the task.",
+        given.length ? "- criteria: []" : "- criteria: 1-5 concrete, checkable acceptance criteria for the task.",
       ].join("\n"),
     })
     const shape = plan(planned.data, planned.text)
@@ -258,7 +257,8 @@ export const Ultra: Loaded = {
           prompt: [
             "A reviewer found blocking problems in your change. Fix each one:",
             ...blocking.map(
-              (finding) => `- ${finding.file ? `${finding.file}: ` : ""}${finding.issue}${finding.fix ? ` (suggested: ${finding.fix})` : ""}`,
+              (finding) =>
+                `- ${finding.file ? `${finding.file}: ` : ""}${finding.issue}${finding.fix ? ` (suggested: ${finding.fix})` : ""}`,
             ),
             "",
             "End with a short summary of the fixes.",
@@ -308,7 +308,9 @@ export const Ultra: Loaded = {
       `- Verification: ${checked ? verified.checks.map((check) => `${check.command} ${check.ok ? "ok" : "failed"}`).join(", ") : "no commands"}${repairs ? ` after ${repairs} repair(s)` : ""}`,
       `- Review: ${review}`,
       ...(assessed.length
-        ? [`- Acceptance: ${assessed.length - unmet.length}/${assessed.length} met${unmet.length ? `; unmet: ${unmet.map((item) => item.criterion).join("; ")}` : ""}`]
+        ? [
+            `- Acceptance: ${assessed.length - unmet.length}/${assessed.length} met${unmet.length ? `; unmet: ${unmet.map((item) => item.criterion).join("; ")}` : ""}`,
+          ]
         : []),
       "",
       last.text.slice(0, 1500),

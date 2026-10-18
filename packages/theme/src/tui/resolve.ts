@@ -1,14 +1,7 @@
 import { RGBA } from "@opentui/core"
 import { Schema } from "effect"
 import { expandTheme, mergeTheme } from "./expand.js"
-import {
-  ActionState,
-  ActionVariant,
-  HueStep,
-  SurfaceName,
-  ThemeDefinition,
-  ThemeDocument,
-} from "./schema.js"
+import { ActionState, ActionVariant, HueStep, SurfaceName, ThemeDefinition, ThemeDocument } from "./schema.js"
 import type {
   ActionStateKey,
   ActionStates,
@@ -28,7 +21,7 @@ type ResolvedHue = ResolvedThemeTokens["hue"] & Readonly<Record<string, HueScale
 const decodeThemeDefinitionSchema = Schema.decodeUnknownSync(ThemeDefinition, { reportInput: true })
 const decodeThemeDocumentSchema = Schema.decodeUnknownSync(ThemeDocument, { reportInput: true })
 
-function decodeThemeDefinition(input: unknown) {
+function decodeThemeDefinition(input: unknown): ThemeDefinition {
   try {
     return decodeThemeDefinitionSchema(input)
   } catch (error) {
@@ -36,13 +29,13 @@ function decodeThemeDefinition(input: unknown) {
   }
 }
 
-export function themeDecodeError(error: unknown, name: string) {
+export function themeDecodeError(error: unknown, name: string): Error {
   const message = Schema.isSchemaError(error) ? error.message : String(error)
   const value = /got ("[^"]*"|\S+)/.exec(message)?.[1] ?? "value"
   return new Error(`Invalid theme: ${name} ${value} is an invalid value`, { cause: error })
 }
 
-export function parseThemeDocument(input: unknown, name = "theme") {
+export function parseThemeDocument(input: unknown, name = "theme"): ThemeDocument {
   try {
     const document = decodeThemeDocumentSchema(input)
     themeModes(document).forEach((mode) => resolveThemeDocument(document, mode))
@@ -52,7 +45,7 @@ export function parseThemeDocument(input: unknown, name = "theme") {
   }
 }
 
-export function resolveThemeDocument(document: ThemeDocument, mode?: Mode) {
+export function resolveThemeDocument(document: ThemeDocument, mode?: Mode): ResolvedTheme {
   const selected = selectThemeMode(document, mode)
   const definition = expandTheme(selected.theme)
   return resolveExpandedTheme(definition)
@@ -92,7 +85,7 @@ function tokens(definition: ThemeDefinition): ThemeTokensDefinition {
   }
 }
 
-function contextualize(base: ThemeTokensDefinition, override: ThemeTokensDefinition) {
+function contextualize(base: ThemeTokensDefinition, override: ThemeTokensDefinition): ThemeTokensDefinition {
   const result = mergeTheme(base, override)
   const text = result["text"] as NonNullable<ThemeTokensDefinition["text"]>
   const background = result["background"] as NonNullable<ThemeTokensDefinition["background"]>
@@ -106,28 +99,30 @@ function contextualize(base: ThemeTokensDefinition, override: ThemeTokensDefinit
 function contextualActions(
   base: Partial<Record<ActionVariant, StatefulColorDefinition>> | undefined,
   surface: Partial<Record<ActionVariant, StatefulColorDefinition>> | undefined,
-) {
-  return Object.fromEntries(
-    ActionVariant.literals.map((variant) => {
-      const baseVariant = base?.[variant]
-      const surfaceVariant = surface?.[variant]
-      return [
-        variant,
-        Object.fromEntries(
-          (["base", ...ActionState.literals] as readonly ResolvedActionState[]).map((state) => {
-            const key = state === "base" ? undefined : (`$${state}` as ActionStateKey)
-            return [
-              key ?? "base",
-              (key ? surfaceVariant?.[key] : undefined) ??
-                surfaceVariant?.base ??
-                (key ? baseVariant?.[key] : undefined) ??
-                baseVariant?.base,
-            ]
-          }),
-        ),
-      ]
-    }),
-  )
+): Readonly<Record<ActionVariant, Readonly<Record<ResolvedActionState, string | undefined>>>> {
+  const resolveVariant = (variant: ActionVariant): Readonly<Record<ResolvedActionState, string | undefined>> => {
+    const baseVariant = base?.[variant]
+    const surfaceVariant = surface?.[variant]
+    const resolveState = (key: ActionStateKey | undefined): string | undefined =>
+      (key ? surfaceVariant?.[key] : undefined) ??
+      surfaceVariant?.base ??
+      (key ? baseVariant?.[key] : undefined) ??
+      baseVariant?.base
+    return {
+      base: resolveState(undefined),
+      disabled: resolveState("$disabled"),
+      pressed: resolveState("$pressed"),
+      focused: resolveState("$focused"),
+      selected: resolveState("$selected"),
+      hovered: resolveState("$hovered"),
+    }
+  }
+
+  return {
+    primary: resolveVariant("primary"),
+    secondary: resolveVariant("secondary"),
+    destructive: resolveVariant("destructive"),
+  }
 }
 
 function resolveView(
@@ -156,10 +151,12 @@ function resolveView(
   }
 }
 
-function statefulActions(actions: Readonly<Record<ActionVariant, StatefulColor>>) {
-  return Object.fromEntries(ActionVariant.literals.map((variant) => [variant, statefulColor(actions[variant])])) as Readonly<
-    Record<ActionVariant, StatefulColor>
-  >
+function statefulActions(
+  actions: Readonly<Record<ActionVariant, StatefulColor>>,
+): Readonly<Record<ActionVariant, StatefulColor>> {
+  return Object.fromEntries(
+    ActionVariant.literals.map((variant) => [variant, statefulColor(actions[variant])]),
+  ) as Readonly<Record<ActionVariant, StatefulColor>>
 }
 
 function statefulColor(color: StatefulColor): StatefulColor {
@@ -169,9 +166,7 @@ function statefulColor(color: StatefulColor): StatefulColor {
   }
 }
 
-function compileHueSteps(
-  hue: ResolvedHue,
-): Pick<ResolvedThemeTokens, "source" | "increase" | "decrease"> {
+function compileHueSteps(hue: ResolvedHue): Pick<ResolvedThemeTokens, "source" | "increase" | "decrease"> {
   const index = new WeakMap<RGBA, { hue: string; step: HueStep; position: number }>()
   for (const [name, scale] of Object.entries(hue)) {
     HueStep.literals.forEach((step, position) => index.set(scale[step], { hue: name, step, position }))
@@ -193,7 +188,7 @@ function compileHueSteps(
   }
 }
 
-function resolveHue(definition: ThemeDefinition["hue"]) {
+function resolveHue(definition: ThemeDefinition["hue"]): ResolvedHue {
   const source = definition as Record<string, unknown>
   const cache = new Map<string, HueScale>()
 
@@ -230,7 +225,7 @@ function resolveHue(definition: ThemeDefinition["hue"]) {
   return Object.fromEntries(Object.keys(source).map((name) => [name, resolve(name, [])])) as ResolvedHue
 }
 
-function createResolver(source: Record<string, unknown>) {
+function createResolver(source: Record<string, unknown>): (value: unknown, path: string) => unknown {
   const cache = new Map<string, RGBA>()
 
   function resolve(value: unknown, path: string, stack: string[] = []): unknown {
@@ -282,7 +277,7 @@ function read(source: Record<string, unknown>, path: string) {
   return result
 }
 
-function isHex(value: string) {
+function isHex(value: string): boolean {
   return /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)
 }
 

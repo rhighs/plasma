@@ -1,4 +1,4 @@
-import { IS_WIN } from "../../platform/tauri/platform";
+import { IS_WIN } from "../../platform/tauri/platform"
 
 /**
  * Convert a Tauri drag-drop position to CSS pixels. The API types it as
@@ -11,6 +11,6 @@ export function dragPointToClient(
   isWin: boolean = IS_WIN,
   scale: number = window.devicePixelRatio || 1,
 ): { x: number; y: number } {
-  if (!isWin || scale === 1) return { x, y };
-  return { x: x / scale, y: y / scale };
+  if (!isWin || scale === 1) return { x, y }
+  return { x: x / scale, y: y / scale }
 }

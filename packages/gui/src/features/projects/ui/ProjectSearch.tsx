@@ -1,18 +1,5 @@
-import {
-  CaseSensitive,
-  ChevronLeft,
-  LoaderCircle,
-  Regex,
-  WholeWord,
-} from "../../../shared/ui/icons";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from "react";
+import { CaseSensitive, ChevronLeft, LoaderCircle, Regex, WholeWord } from "../../../shared/ui/icons"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import {
   cancelProjectSearch,
   searchProject,
@@ -20,28 +7,28 @@ import {
   type ProjectSearchMatch,
   type ProjectSearchOptions,
   type ProjectSearchResult,
-} from "../../search/model/search";
-import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
+} from "../../search/model/search"
+import { FileTypeIcon } from "../../files/ui/FileTypeIcon"
 
 type Props = {
-  cwd: string;
-  focusToken?: number;
-  onClose: () => void;
-  search?: (options: ProjectSearchOptions) => Promise<ProjectSearchResult>;
+  cwd: string
+  focusToken?: number
+  onClose: () => void
+  search?: (options: ProjectSearchOptions) => Promise<ProjectSearchResult>
 } & (
   | { onOpenFile: OpenFileFn; onOpenMatch?: never }
   | {
-      onOpenFile?: never;
-      onOpenMatch: (match: ProjectSearchMatch, pin: boolean) => void;
+      onOpenFile?: never
+      onOpenMatch: (match: ProjectSearchMatch, pin: boolean) => void
     }
-);
+)
 
 type MatchGroup = {
-  path: string;
-  relative: string;
-  name: string;
-  matches: ProjectSearchMatch[];
-};
+  path: string
+  relative: string
+  name: string
+  matches: ProjectSearchMatch[]
+}
 
 export function ProjectSearch({
   cwd,
@@ -51,54 +38,54 @@ export function ProjectSearch({
   onClose,
   search = searchProject,
 }: Props) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const [query, setQuery] = useState("");
-  const [include, setInclude] = useState("");
-  const [exclude, setExclude] = useState("");
-  const [caseSensitive, setCaseSensitive] = useState(false);
-  const [wholeWord, setWholeWord] = useState(false);
-  const [regex, setRegex] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [matches, setMatches] = useState<ProjectSearchMatch[]>([]);
-  const [truncated, setTruncated] = useState(false);
-  const activeSearchId = useRef<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const [query, setQuery] = useState("")
+  const [include, setInclude] = useState("")
+  const [exclude, setExclude] = useState("")
+  const [caseSensitive, setCaseSensitive] = useState(false)
+  const [wholeWord, setWholeWord] = useState(false)
+  const [regex, setRegex] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [matches, setMatches] = useState<ProjectSearchMatch[]>([])
+  const [truncated, setTruncated] = useState(false)
+  const activeSearchId = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!focusToken) return;
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, [focusToken]);
+    if (!focusToken) return
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  }, [focusToken])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      onCloseRef.current()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [])
 
   useEffect(() => {
-    const trimmed = query.trim();
+    const trimmed = query.trim()
     if (!trimmed || !cwd || cwd === "~") {
-      setMatches([]);
-      setTruncated(false);
-      setError(null);
-      setLoading(false);
-      return;
+      setMatches([])
+      setTruncated(false)
+      setError(null)
+      setLoading(false)
+      return
     }
 
-    let cancelled = false;
+    let cancelled = false
     const timer = window.setTimeout(() => {
-      const searchId = crypto.randomUUID();
-      activeSearchId.current = searchId;
-      setLoading(true);
-      setError(null);
+      const searchId = crypto.randomUUID()
+      activeSearchId.current = searchId
+      setLoading(true)
+      setError(null)
       void search({
         cwd,
         query: trimmed,
@@ -110,64 +97,57 @@ export function ProjectSearch({
         exclude: exclude.trim() || undefined,
       })
         .then((result) => {
-          if (cancelled) return;
-          setMatches(result.matches);
-          setTruncated(result.truncated);
-          setLoading(false);
+          if (cancelled) return
+          setMatches(result.matches)
+          setTruncated(result.truncated)
+          setLoading(false)
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
-          setMatches([]);
-          setTruncated(false);
-          setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
+          if (cancelled) return
+          setMatches([])
+          setTruncated(false)
+          setError(err instanceof Error ? err.message : String(err))
+          setLoading(false)
         })
         .finally(() => {
-          if (activeSearchId.current === searchId) activeSearchId.current = null;
-        });
-    }, 200);
+          if (activeSearchId.current === searchId) activeSearchId.current = null
+        })
+    }, 200)
 
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      const searchId = activeSearchId.current;
-      activeSearchId.current = null;
+      cancelled = true
+      window.clearTimeout(timer)
+      const searchId = activeSearchId.current
+      activeSearchId.current = null
       if (searchId) {
-        void cancelProjectSearch(cwd, searchId).catch(() => undefined);
+        void cancelProjectSearch(cwd, searchId).catch(() => undefined)
       }
-    };
-  }, [caseSensitive, cwd, exclude, include, query, regex, wholeWord, search]);
+    }
+  }, [caseSensitive, cwd, exclude, include, query, regex, wholeWord, search])
 
-  const groups = useMemo(() => groupMatches(matches), [matches]);
-  const matchCount = matches.length;
-  const fileCount = groups.length;
+  const groups = useMemo(() => groupMatches(matches), [matches])
+  const matchCount = matches.length
+  const fileCount = groups.length
 
   const openMatch = (match: ProjectSearchMatch, pin = false) => {
-    if (onOpenMatch) onOpenMatch(match, pin);
-    else
-      onOpenFile?.(
-        match.path,
-        { line: match.line, column: match.column },
-        { exact: true, pin },
-      );
-  };
+    if (onOpenMatch) onOpenMatch(match, pin)
+    else onOpenFile?.(match.path, { line: match.line, column: match.column }, { exact: true, pin })
+  }
 
   const onQueryKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
-      return;
+      event.preventDefault()
+      onClose()
+      return
     }
     if (event.key === "Enter" && matches[0]) {
-      event.preventDefault();
-      openMatch(matches[0]);
+      event.preventDefault()
+      openMatch(matches[0])
     }
-  };
+  }
 
   if (!cwd || cwd === "~") {
-    return (
-      <p className="px-3 py-2 text-[12px] text-content/50">No project folder</p>
-    );
+    return <p className="px-3 py-2 text-[12px] text-content/50">No project folder</p>
   }
 
   return (
@@ -182,9 +162,7 @@ export function ProjectSearch({
         >
           <ChevronLeft className="size-4" strokeWidth={1.75} />
         </button>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-content/55">
-          Search in files
-        </span>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-content/55">Search in files</span>
       </div>
       <div className="shrink-0 space-y-2 border-b border-stroke p-2">
         <div className="flex items-center gap-1 rounded-md border border-content/10 bg-content/5 px-2 pr-1">
@@ -198,25 +176,13 @@ export function ProjectSearch({
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent py-1.5 text-[12px] text-content outline-none placeholder:text-content/35"
           />
-          <Toggle
-            label="Match case"
-            active={caseSensitive}
-            onClick={() => setCaseSensitive((value) => !value)}
-          >
+          <Toggle label="Match case" active={caseSensitive} onClick={() => setCaseSensitive((value) => !value)}>
             <CaseSensitive className="size-3.5" strokeWidth={1.75} />
           </Toggle>
-          <Toggle
-            label="Match whole word"
-            active={wholeWord}
-            onClick={() => setWholeWord((value) => !value)}
-          >
+          <Toggle label="Match whole word" active={wholeWord} onClick={() => setWholeWord((value) => !value)}>
             <WholeWord className="size-3.5" strokeWidth={1.75} />
           </Toggle>
-          <Toggle
-            label="Use regular expression"
-            active={regex}
-            onClick={() => setRegex((value) => !value)}
-          >
+          <Toggle label="Use regular expression" active={regex} onClick={() => setRegex((value) => !value)}>
             <Regex className="size-3.5" strokeWidth={1.75} />
           </Toggle>
         </div>
@@ -263,17 +229,12 @@ export function ProjectSearch({
           <section key={group.path} className="border-b border-stroke">
             <div className="flex items-center gap-1.5 px-2 py-1.5">
               <FileTypeIcon name={group.name} isDir={false} size={16} />
-              <span className="min-w-0 flex-1 truncate text-[12px] text-content">
-                {group.name}
-              </span>
+              <span className="min-w-0 flex-1 truncate text-[12px] text-content">{group.name}</span>
               <span className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px] tabular-nums text-accent">
                 {group.matches.length}
               </span>
             </div>
-            <p
-              className="truncate px-2 pb-1 text-[10px] text-content/40"
-              title={group.relative}
-            >
+            <p className="truncate px-2 pb-1 text-[10px] text-content/40" title={group.relative}>
               {group.relative}
             </p>
             <ul>
@@ -304,7 +265,7 @@ export function ProjectSearch({
         ))}
       </div>
     </div>
-  );
+  )
 }
 
 function Toggle({
@@ -313,10 +274,10 @@ function Toggle({
   onClick,
   children,
 }: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
+  label: string
+  active: boolean
+  onClick: () => void
+  children: ReactNode
 }) {
   return (
     <button
@@ -326,32 +287,30 @@ function Toggle({
       aria-pressed={active}
       onClick={onClick}
       className={`grid size-6 place-items-center rounded-sm ${
-        active
-          ? "bg-selection-hover text-content"
-          : "text-content/40 hover:bg-content/10 hover:text-content/70"
+        active ? "bg-selection-hover text-content" : "text-content/40 hover:bg-content/10 hover:text-content/70"
       }`}
     >
       {children}
     </button>
-  );
+  )
 }
 
 function groupMatches(matches: ProjectSearchMatch[]): MatchGroup[] {
-  const byPath = new Map<string, MatchGroup>();
+  const byPath = new Map<string, MatchGroup>()
   for (const match of matches) {
-    const existing = byPath.get(match.path);
+    const existing = byPath.get(match.path)
     if (existing) {
-      existing.matches.push(match);
-      continue;
+      existing.matches.push(match)
+      continue
     }
     byPath.set(match.path, {
       path: match.path,
       relative: match.relative,
       name: match.relative.split("/").pop() ?? match.relative,
       matches: [match],
-    });
+    })
   }
-  return [...byPath.values()];
+  return [...byPath.values()]
 }
 
 function MatchPreview({
@@ -360,45 +319,41 @@ function MatchPreview({
   caseSensitive,
   regex,
 }: {
-  preview: string;
-  query: string;
-  caseSensitive: boolean;
-  regex: boolean;
+  preview: string
+  query: string
+  caseSensitive: boolean
+  regex: boolean
 }) {
-  if (!query) return <>{preview}</>;
+  if (!query) return <>{preview}</>
   if (regex) {
     try {
-      const pattern = new RegExp(query, caseSensitive ? "" : "i");
-      const match = preview.match(pattern);
-      if (!match || match.index == null) return <>{preview}</>;
-      const start = match.index;
-      const end = start + match[0].length;
+      const pattern = new RegExp(query, caseSensitive ? "" : "i")
+      const match = preview.match(pattern)
+      if (!match || match.index == null) return <>{preview}</>
+      const start = match.index
+      const end = start + match[0].length
       return (
         <>
           {preview.slice(0, start)}
-          <mark className="rounded-sm bg-accent/35 text-content">
-            {preview.slice(start, end)}
-          </mark>
+          <mark className="rounded-sm bg-accent/35 text-content">{preview.slice(start, end)}</mark>
           {preview.slice(end)}
         </>
-      );
+      )
     } catch {
-      return <>{preview}</>;
+      return <>{preview}</>
     }
   }
 
-  const source = caseSensitive ? preview : preview.toLowerCase();
-  const needle = caseSensitive ? query : query.toLowerCase();
-  const index = source.indexOf(needle);
-  if (index < 0) return <>{preview}</>;
-  const end = index + needle.length;
+  const source = caseSensitive ? preview : preview.toLowerCase()
+  const needle = caseSensitive ? query : query.toLowerCase()
+  const index = source.indexOf(needle)
+  if (index < 0) return <>{preview}</>
+  const end = index + needle.length
   return (
     <>
       {preview.slice(0, index)}
-      <mark className="rounded-sm bg-accent/35 text-content">
-        {preview.slice(index, end)}
-      </mark>
+      <mark className="rounded-sm bg-accent/35 text-content">{preview.slice(index, end)}</mark>
       {preview.slice(end)}
     </>
-  );
+  )
 }

@@ -1,8 +1,8 @@
-import { memo, useMemo } from "react";
-import { splitMarkdownFrontmatter } from "../../../shared/lib/markdownFrontmatter";
-import { ChevronDown, ChevronRight } from "../../../shared/ui/icons";
-import type { OpenFileFn } from "../../search/model/search";
-import { MarkdownPreview } from "./AgentMarkdown";
+import { memo, useMemo } from "react"
+import { splitMarkdownFrontmatter } from "../../../shared/lib/markdownFrontmatter"
+import { ChevronDown, ChevronRight } from "../../../shared/ui/icons"
+import type { OpenFileFn } from "../../search/model/search"
+import { MarkdownPreview } from "./AgentMarkdown"
 
 export const MarkdownDocumentPreview = memo(function MarkdownDocumentPreview({
   text,
@@ -10,12 +10,12 @@ export const MarkdownDocumentPreview = memo(function MarkdownDocumentPreview({
   cwd,
   onOpenFile,
 }: {
-  text: string;
-  metadataLabel: string;
-  cwd?: string;
-  onOpenFile?: OpenFileFn;
+  text: string
+  metadataLabel: string
+  cwd?: string
+  onOpenFile?: OpenFileFn
 }) {
-  const document = useMemo(() => splitMarkdownFrontmatter(text), [text]);
+  const document = useMemo(() => splitMarkdownFrontmatter(text), [text])
 
   return (
     <MarkdownPreview
@@ -46,5 +46,5 @@ export const MarkdownDocumentPreview = memo(function MarkdownDocumentPreview({
         ) : null
       }
     />
-  );
-});
+  )
+})

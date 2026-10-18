@@ -49,7 +49,10 @@ const layer = Layer.effect(
         .from(TeamTable)
         .orderBy(desc(TeamTable.time_created))
         .all()
-        .pipe(Effect.orDie, Effect.map((rows) => rows.map(fromRow)))
+        .pipe(
+          Effect.orDie,
+          Effect.map((rows) => rows.map(fromRow)),
+        )
 
     const forSession: Interface["forSession"] = Effect.fn("Team.forSession")(function* (sessionID) {
       return (yield* all()).find(

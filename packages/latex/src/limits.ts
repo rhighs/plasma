@@ -1,4 +1,4 @@
-import { LatexParseError } from "./types"
+import { LatexParseError } from "./types.js"
 
 export const DEFAULT_MAX_SOURCE_LENGTH = 100_000
 export const DEFAULT_MAX_NESTING_DEPTH = 256

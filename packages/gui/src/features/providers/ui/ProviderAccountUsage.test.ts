@@ -1,28 +1,28 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { UsageMeter } from "./ProviderAccountUsage";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { UsageMeter } from "./ProviderAccountUsage"
 
-let container: HTMLDivElement;
-let root: Root;
+let container: HTMLDivElement
+let root: Root
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  container.remove();
-  localStorage.clear();
-  vi.unstubAllGlobals();
-});
+  await act(async () => root.unmount())
+  container.remove()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+})
 
 it("flips the meter when another window turns on remaining usage", async () => {
-  const now = Date.now();
+  const now = Date.now()
   await act(async () =>
     root.render(
       createElement(UsageMeter, {
@@ -35,23 +35,17 @@ it("flips the meter when another window turns on remaining usage", async () => {
         },
       }),
     ),
-  );
-  const bar = () => container.querySelector('[role="progressbar"]');
-  expect(bar()?.getAttribute("aria-label")).toBe("5h limit used");
-  expect(bar()?.querySelector("span")?.getAttribute("style")).toBe(
-    "width: 23%;",
-  );
+  )
+  const bar = () => container.querySelector('[role="progressbar"]')
+  expect(bar()?.getAttribute("aria-label")).toBe("5h limit used")
+  expect(bar()?.querySelector("span")?.getAttribute("style")).toBe("width: 23%;")
 
   await act(async () => {
-    localStorage.setItem("supercode.showRemainingUsage", "1");
-    window.dispatchEvent(
-      new StorageEvent("storage", { key: "supercode.showRemainingUsage" }),
-    );
-  });
+    localStorage.setItem("supercode.showRemainingUsage", "1")
+    window.dispatchEvent(new StorageEvent("storage", { key: "supercode.showRemainingUsage" }))
+  })
 
-  expect(bar()?.getAttribute("aria-label")).toBe("5h limit remaining");
-  expect(bar()?.querySelector("span")?.getAttribute("style")).toBe(
-    "width: 77%;",
-  );
-  expect(container.textContent).toContain("77% left");
-});
+  expect(bar()?.getAttribute("aria-label")).toBe("5h limit remaining")
+  expect(bar()?.querySelector("span")?.getAttribute("style")).toBe("width: 77%;")
+  expect(container.textContent).toContain("77% left")
+})

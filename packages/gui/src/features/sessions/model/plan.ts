@@ -1,4 +1,4 @@
-import type { BuiltinSkill } from "../../skills/model/skills";
+import type { BuiltinSkill } from "../../skills/model/skills"
 
 export const PLAN_COMMAND: BuiltinSkill = {
   kind: "builtin",
@@ -7,16 +7,16 @@ export const PLAN_COMMAND: BuiltinSkill = {
   description: "Create a reviewable implementation plan before changing files.",
   scope: "builtin",
   source: "supercode",
-};
+}
 
 /** Consume `/plan` when it is used as the leading composer command. */
 export function consumePlanCommand(text: string): {
-  text: string;
-  planning: boolean;
+  text: string
+  planning: boolean
 } {
-  const match = text.match(/^\s*\/plan(?=\s|$)\s*/i);
-  if (!match) return { text, planning: false };
-  return { text: text.slice(match[0].length), planning: true };
+  const match = text.match(/^\s*\/plan(?=\s|$)\s*/i)
+  if (!match) return { text, planning: false }
+  return { text: text.slice(match[0].length), planning: true }
 }
 
 /**
@@ -26,7 +26,7 @@ export function consumePlanCommand(text: string): {
  * the number alone would let a fresh turn adopt a plan from before the restart.
  */
 export function planTurnKey(gen: number): string {
-  return `turn:${gen}:${crypto.randomUUID()}`;
+  return `turn:${gen}:${crypto.randomUUID()}`
 }
 
 export function planTurnPrompt(request: string): string {
@@ -39,7 +39,7 @@ export function planTurnPrompt(request: string): string {
     "## Request",
     "",
     request.trim(),
-  ].join("\n");
+  ].join("\n")
 }
 
 export function buildPlanPrompt(plan: string): string {
@@ -49,73 +49,73 @@ export function buildPlanPrompt(plan: string): string {
     "<approved_plan>",
     plan.trim(),
     "</approved_plan>",
-  ].join("\n");
+  ].join("\n")
 }
 
 /** Provider messages that can arrive as ordinary assistant text despite no work occurring. */
 export function isProviderFailureText(text: string): boolean {
-  const value = text.trim();
-  if (!value) return false;
+  const value = text.trim()
+  if (!value) return false
   return [
     /(?:^|\n)\s*upgrade your plan to continue[.!]?\s*(?:$|\n)/i,
     /(?:^|\n)\s*(?:you(?:'ve| have) )?reached (?:your )?(?:usage|request|spend) limit/i,
     /(?:^|\n)\s*(?:usage|rate|request) limit (?:reached|exceeded)/i,
     /(?:^|\n)\s*(?:authentication required|please (?:sign|log) in to continue)/i,
-  ].some((pattern) => pattern.test(value));
+  ].some((pattern) => pattern.test(value))
 }
 
 /** A fallback assistant response must look like an authored Markdown plan. */
 export function isReviewablePlan(text: string): boolean {
-  const value = text.trim();
-  if (!value || isProviderFailureText(value)) return false;
-  const hasHeading = /^\s{0,3}#{1,6}\s+\S/m.test(value);
-  const steps = value.match(/^\s*(?:[-*+] |\d+[.)] )\S/gm)?.length ?? 0;
-  return hasHeading || steps >= 2;
+  const value = text.trim()
+  if (!value || isProviderFailureText(value)) return false
+  const hasHeading = /^\s{0,3}#{1,6}\s+\S/m.test(value)
+  const steps = value.match(/^\s*(?:[-*+] |\d+[.)] )\S/gm)?.length ?? 0
+  return hasHeading || steps >= 2
 }
 
 /** First markdown heading, or the first non-empty prose line. */
 export function planTitle(text: string): string {
-  const heading = text.match(/^\s{0,3}#{1,6}\s+(.+)$/m);
-  if (heading) return unwrapMarkdown(heading[1]);
+  const heading = text.match(/^\s{0,3}#{1,6}\s+(.+)$/m)
+  if (heading) return unwrapMarkdown(heading[1])
   for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("```") || trimmed === "---") continue;
-    return unwrapMarkdown(trimmed).slice(0, 80) || "Plan";
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith("```") || trimmed === "---") continue
+    return unwrapMarkdown(trimmed).slice(0, 80) || "Plan"
   }
-  return "Plan";
+  return "Plan"
 }
 
 /** First prose paragraph that is not the title heading. */
 export function planSummary(text: string): string {
-  const title = planTitle(text);
-  const parts: string[] = [];
-  let inFence = false;
+  const title = planTitle(text)
+  const parts: string[] = []
+  let inFence = false
   for (const line of text.split(/\r?\n/)) {
     if (/^\s*```/.test(line)) {
-      inFence = !inFence;
-      continue;
+      inFence = !inFence
+      continue
     }
-    if (inFence || /^\s{0,3}#{1,6}\s+/.test(line)) continue;
-    const trimmed = line.trim();
-    if (!trimmed || trimmed === "---") continue;
-    const next = unwrapMarkdown(trimmed.replace(/^[-*+]\s+/, ""));
-    if (!next || next === title) continue;
-    parts.push(next);
-    if (parts.join(" ").length >= 140) break;
+    if (inFence || /^\s{0,3}#{1,6}\s+/.test(line)) continue
+    const trimmed = line.trim()
+    if (!trimmed || trimmed === "---") continue
+    const next = unwrapMarkdown(trimmed.replace(/^[-*+]\s+/, ""))
+    if (!next || next === title) continue
+    parts.push(next)
+    if (parts.join(" ").length >= 140) break
   }
-  const summary = parts.join(" ");
-  if (!summary) return "";
-  return summary.length > 140 ? `${summary.slice(0, 139)}…` : summary;
+  const summary = parts.join(" ")
+  if (!summary) return ""
+  return summary.length > 140 ? `${summary.slice(0, 139)}…` : summary
 }
 
 export function planMeta(text: string): string[] {
-  const parts: string[] = ["Plan"];
-  const headings = text.match(/^\s{0,3}#{1,6}\s+/gm)?.length ?? 0;
-  if (headings > 1) parts.push(`${headings} sections`);
-  if (/```\s*mermaid\b/i.test(text)) parts.push("diagram");
-  const words = text.trim().split(/\s+/).filter(Boolean).length;
-  if (words > 0) parts.push(`${words} words`);
-  return parts;
+  const parts: string[] = ["Plan"]
+  const headings = text.match(/^\s{0,3}#{1,6}\s+/gm)?.length ?? 0
+  if (headings > 1) parts.push(`${headings} sections`)
+  if (/```\s*mermaid\b/i.test(text)) parts.push("diagram")
+  const words = text.trim().split(/\s+/).filter(Boolean).length
+  if (words > 0) parts.push(`${words} words`)
+  return parts
 }
 
 function unwrapMarkdown(value: string): string {
@@ -123,5 +123,5 @@ function unwrapMarkdown(value: string): string {
     .replace(/!\[[^\]]*]\([^)]*\)/g, "")
     .replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
     .replace(/[*_`]+/g, "")
-    .trim();
+    .trim()
 }

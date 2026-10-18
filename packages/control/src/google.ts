@@ -7,7 +7,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto"
 import type { JsonWebKey } from "node:crypto"
 import { Accounts } from "./accounts.js"
-import type { GoogleIdentity, Issued } from "./accounts.js"
+import type { Issued } from "./accounts.js"
 import type { ControlConfig } from "./config.js"
 import { Database, ms } from "./db.js"
 import { RateLimit } from "./ratelimit.js"
@@ -173,9 +173,9 @@ export function make(
         const code = url.searchParams.get("code")
         if (code === null) return yield* burn(state, redirect({ error: "invalid_request", state }))
 
-        const identity = yield* runtime.verify({ code, nonce: flow.nonce }).pipe(
-          Effect.match({ onSuccess: (identity) => identity, onFailure: () => undefined }),
-        )
+        const identity = yield* runtime
+          .verify({ code, nonce: flow.nonce })
+          .pipe(Effect.match({ onSuccess: (identity) => identity, onFailure: () => undefined }))
         if (identity === undefined) return yield* burn(state, redirect({ error: "server_error", state }))
 
         // An unverified Google email is a claim, not proof. Admitting one could
@@ -230,10 +230,7 @@ export function make(
         if (row.google_subject === null || row.google_email === null)
           return yield* Effect.fail(unauthorized("This sign-in request has no verified identity"))
 
-        return yield* accounts.loginWithGoogle(
-          { subject: row.google_subject, email: row.google_email },
-          deviceOf(row),
-        )
+        return yield* accounts.loginWithGoogle({ subject: row.google_subject, email: row.google_email }, deviceOf(row))
       })
 
     return { start, callback, exchange } satisfies Interface
@@ -244,20 +241,13 @@ export function layer(config: ControlConfig.GoogleConfig | undefined, options: {
   return Layer.effect(Service, make(config, options))
 }
 
-// ---------------------------------------------------------------------------
-// The production verifier
-// ---------------------------------------------------------------------------
-
 /**
  * Exchanges the code at Google's token endpoint and verifies the returned ID
  * token against Google's published keys. Nothing is trusted from the token
  * itself: the signature is checked with the key the token names, and the
  * issuer, audience, expiry and flow nonce must all match.
  */
-export function verifier(
-  config: ControlConfig.GoogleConfig,
-  fetchImpl: typeof globalThis.fetch = fetch,
-): Verifier {
+export function verifier(config: ControlConfig.GoogleConfig, fetchImpl: typeof globalThis.fetch = fetch): Verifier {
   const certificates = certificateCache(fetchImpl)
   return (request) =>
     Effect.gen(function* () {
@@ -278,11 +268,11 @@ export function verifier(
       })
       if (!response.ok)
         return yield* Effect.fail(new GoogleVerificationError({ message: "Google refused the authorization code" }))
-      const body = yield* Effect.tryPromise({
-        try: () => response.json() as Promise<unknown>,
+      const body: unknown = yield* Effect.tryPromise({
+        try: () => response.json(),
         catch: () => new GoogleVerificationError({ message: "Google's token response was not JSON" }),
       })
-      const idToken = (body as { id_token?: unknown } | null)?.id_token
+      const idToken = typeof body === "object" && body !== null && "id_token" in body ? body.id_token : undefined
       if (typeof idToken !== "string")
         return yield* Effect.fail(new GoogleVerificationError({ message: "Google's token response had no ID token" }))
       return yield* decodeIdToken(idToken, {
@@ -332,8 +322,7 @@ function decodeIdToken(
     if (typeof payload.exp !== "number" || payload.exp * 1000 <= options.now)
       return yield* refuse("The ID token has expired")
     if (payload.nonce !== options.nonce) return yield* refuse("The ID token does not belong to this sign-in")
-    if (typeof payload.sub !== "string" || payload.sub === "")
-      return yield* refuse("The ID token has no subject")
+    if (typeof payload.sub !== "string" || payload.sub === "") return yield* refuse("The ID token has no subject")
     if (typeof payload.email !== "string" || payload.email === "")
       return yield* refuse("The ID token has no email address")
 
@@ -365,11 +354,11 @@ function certificateCache(fetchImpl: typeof globalThis.fetch) {
       })
       if (!response.ok)
         return yield* Effect.fail(new GoogleVerificationError({ message: "Google's signing keys could not be read" }))
-      const body = yield* Effect.tryPromise({
-        try: () => response.json() as Promise<unknown>,
+      const body: unknown = yield* Effect.tryPromise({
+        try: () => response.json(),
         catch: () => new GoogleVerificationError({ message: "Google's signing keys were not JSON" }),
       })
-      const entries = (body as { keys?: unknown } | null)?.keys
+      const entries = typeof body === "object" && body !== null && "keys" in body ? body.keys : undefined
       if (!Array.isArray(entries))
         return yield* Effect.fail(new GoogleVerificationError({ message: "Google's signing keys were not JSON" }))
       const keys = new Map<string, JsonWebKey>()
@@ -394,10 +383,7 @@ function cacheMaxAge(cacheControl: string | null): number {
 
 const refuse = (message: string) => Effect.fail(new GoogleVerificationError({ message }))
 
-const decodeJson = (
-  part: string,
-  what: string,
-): Effect.Effect<Record<string, unknown>, GoogleVerificationError> =>
+const decodeJson = (part: string, what: string): Effect.Effect<Record<string, unknown>, GoogleVerificationError> =>
   Effect.try({
     try: () => {
       const value = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as unknown
@@ -409,10 +395,6 @@ const decodeJson = (
 
 const audienceMatches = (audience: unknown, clientID: string): boolean =>
   audience === clientID || (Array.isArray(audience) && audience.includes(clientID))
-
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
 
 interface FlowRow {
   readonly state: string

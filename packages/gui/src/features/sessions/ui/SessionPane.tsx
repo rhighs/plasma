@@ -1,4 +1,4 @@
-import { GripVertical, X } from "../../../shared/ui/icons";
+import { GripVertical, X } from "../../../shared/ui/icons"
 import {
   memo,
   useCallback,
@@ -9,28 +9,17 @@ import {
   useSyncExternalStore,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
-} from "react";
-import { Composer } from "./Composer";
-import type { Worktree } from "../../source-control/model/worktrees";
-import {
-  orchestrationCheckoutCwd,
-  orchestrator,
-  sameCheckout,
-} from "../../orchestration/model/orchestration";
-import { DiscussionEmpty } from "./DiscussionEmpty";
-import { LinkedWorkItemUpdateNotice } from "../../inbox/ui/LinkedWorkItemUpdateNotice";
-import { SessionReview } from "./SessionReview";
-import { sessionEditPaths } from "../model/checkpointEdits";
-import { PromptOutline } from "./PromptOutline";
-import {
-  canCompactHarnessContext,
-  type ApprovalDecision,
-  type UserQuestionReply,
-} from "../../../integrations/harness";
-import {
-  looksLikeProject,
-  type RecentProject,
-} from "../../projects/model/recents";
+} from "react"
+import { Composer } from "./Composer"
+import type { Worktree } from "../../source-control/model/worktrees"
+import { orchestrationCheckoutCwd, orchestrator, sameCheckout } from "../../orchestration/model/orchestration"
+import { DiscussionEmpty } from "./DiscussionEmpty"
+import { LinkedWorkItemUpdateNotice } from "../../inbox/ui/LinkedWorkItemUpdateNotice"
+import { SessionReview } from "./SessionReview"
+import { sessionEditPaths } from "../model/checkpointEdits"
+import { PromptOutline } from "./PromptOutline"
+import { canCompactHarnessContext, type ApprovalDecision, type UserQuestionReply } from "../../../integrations/harness"
+import { looksLikeProject, type RecentProject } from "../../projects/model/recents"
 import {
   sessionDisplayTitle,
   sessionDraftBlock,
@@ -45,203 +34,147 @@ import {
   type Session,
   type WorkspaceMode,
   type ComposerTurnOptions,
-} from "../model/session";
-import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw";
-import { BtwSheet, useBtwConversation } from "./BtwSheet";
-import { AgentTranscript } from "./AgentTranscript";
-import { PooledTranscript, type TranscriptPool } from "./TranscriptPool";
-import { TranscriptFind } from "./TranscriptFind";
-import {
-  TranscriptJumpToBottom,
-  useTranscriptJumpVisibility,
-} from "./TranscriptJumpToBottom";
-import {
-  clearTranscriptJump,
-  peekTranscriptJump,
-  subscribeTranscriptJump,
-} from "../model/transcriptJump";
-import { EmptySession } from "./EmptySession";
+} from "../model/session"
+import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw"
+import { BtwSheet, useBtwConversation } from "./BtwSheet"
+import { AgentTranscript } from "./AgentTranscript"
+import { PooledTranscript, type TranscriptPool } from "./TranscriptPool"
+import { TranscriptFind } from "./TranscriptFind"
+import { TranscriptJumpToBottom, useTranscriptJumpVisibility } from "./TranscriptJumpToBottom"
+import { clearTranscriptJump, peekTranscriptJump, subscribeTranscriptJump } from "../model/transcriptJump"
+import { EmptySession } from "./EmptySession"
 import {
   assistantForSession,
   assistantLook,
   assistantsSnapshot,
   subscribeAssistants,
-} from "../../assistants/model/assistant";
-import { AssistantHeader } from "../../assistants/ui/AssistantHeader";
-import { AssistantComposer } from "../../assistants/ui/AssistantComposer";
-import type { LaunchedSessionView } from "../../assistants/model/assistantSpawnedSessions";
-import { ModelControlPills, ModelPicker } from "./ModelPicker";
-import { ContextMeter } from "./ContextMeter";
-import { UsageChips } from "../../../app/shell/UsageFooter";
-import type { RateLimitProvider } from "../../providers/model/rateLimits";
-import { AssistantUsageLimitNotice } from "../../assistants/ui/AssistantUsageLimitNotice";
-import { QuestionForm } from "./QuestionForm";
+} from "../../assistants/model/assistant"
+import { AssistantHeader } from "../../assistants/ui/AssistantHeader"
+import { AssistantComposer } from "../../assistants/ui/AssistantComposer"
+import type { LaunchedSessionView } from "../../assistants/model/assistantSpawnedSessions"
+import { ModelControlPills, ModelPicker } from "./ModelPicker"
+import { ContextMeter } from "./ContextMeter"
+import { UsageChips } from "../../../app/shell/UsageFooter"
+import type { RateLimitProvider } from "../../providers/model/rateLimits"
+import { AssistantUsageLimitNotice } from "../../assistants/ui/AssistantUsageLimitNotice"
+import { QuestionForm } from "./QuestionForm"
 import {
   assistantMessageDeliveries,
   assistantPendingTranscriptBlocks,
   visibleAssistantCompletionMessages,
-} from "../../assistants/model/assistantMessaging";
-import { MessageQueue } from "./MessageQueue";
-import { useAssistantTranscript } from "../../assistants/hooks/useAssistantTranscript";
-import { ASSISTANT_PAGE_TURNS } from "../data/sessionStore";
-import { useComposerDockMotion } from "./useComposerDockMotion";
-import { MOD } from "../../../platform/tauri/platform";
+} from "../../assistants/model/assistantMessaging"
+import { MessageQueue } from "./MessageQueue"
+import { useAssistantTranscript } from "../../assistants/hooks/useAssistantTranscript"
+import { ASSISTANT_PAGE_TURNS } from "../data/sessionStore"
+import { useComposerDockMotion } from "./useComposerDockMotion"
+import { MOD } from "../../../platform/tauri/platform"
 import {
   acknowledgeQuoteRequest,
   ADD_TO_CHAT_EVENT,
   type AddToChatRequest,
   type QuoteRequest,
-} from "../model/quoteDraft";
-import { createNote, noteTitle } from "../../notes";
-import {
-  loadNotesEnabled,
-  subscribeNotesEnabled,
-} from "../../settings/model/settings";
-import { getComposerDraft, setComposerDraft } from "../model/draftCache";
-import { resolveModel } from "../model/models";
-import { isAstraModel } from "../model/astraWelcome";
-import { isOpus55Model } from "../model/opusWelcome";
-import { AstraWelcome } from "./AstraWelcome";
-import { OpusWelcome } from "./OpusWelcome";
-import { projectKey } from "../../../shared/lib/paths";
-import { canEditLastTurn, lastTurnRecall } from "../model/editLastTurn";
+} from "../model/quoteDraft"
+import { createNote, noteTitle } from "../../notes"
+import { loadNotesEnabled, subscribeNotesEnabled } from "../../settings/model/settings"
+import { getComposerDraft, setComposerDraft } from "../model/draftCache"
+import { resolveModel } from "../model/models"
+import { isAstraModel } from "../model/astraWelcome"
+import { isOpus55Model } from "../model/opusWelcome"
+import { AstraWelcome } from "./AstraWelcome"
+import { OpusWelcome } from "./OpusWelcome"
+import { projectKey } from "../../../shared/lib/paths"
+import { canEditLastTurn, lastTurnRecall } from "../model/editLastTurn"
 import {
   loadProjectChatBackgroundSettings,
   projectChatBackgroundImageRevision,
   projectChatBackgroundRevision,
   subscribeProjectChatBackground,
-} from "../../projects/model/projectChatBackground";
-import { useProjectBackgroundEffect } from "../../projects/ui/useProjectBackgroundEffect";
-import { assistantChatBackground } from "../../assistants/model/assistantBackground";
-import { GradientBlurBackground } from "../../settings/ui/GradientBlurBackground";
+} from "../../projects/model/projectChatBackground"
+import { useProjectBackgroundEffect } from "../../projects/ui/useProjectBackgroundEffect"
+import { assistantChatBackground } from "../../assistants/model/assistantBackground"
+import { GradientBlurBackground } from "../../settings/ui/GradientBlurBackground"
 import {
   loadChatBackgroundPath,
   loadNewThreadBackgroundEffect,
   subscribeChatBackgroundPath,
-} from "../../settings/model/appearance";
-import type { SessionFolderTarget } from "../model/sessionFolders";
-import { markLinkedSessionUpdateSeen } from "../../inbox/model/linkedSessionSeen";
-import { RemoteSession } from "../../connections/ui/RemoteSession";
-import { isRemoteProjectPath } from "../../projects/model/recents";
-import type { HostSession } from "../../connections/model/protocol";
+} from "../../settings/model/appearance"
+import type { SessionFolderTarget } from "../model/sessionFolders"
+import { markLinkedSessionUpdateSeen } from "../../inbox/model/linkedSessionSeen"
+import { RemoteSession } from "../../connections/ui/RemoteSession"
+import { isRemoteProjectPath } from "../../projects/model/recents"
+import type { HostSession } from "../../connections/model/protocol"
 
 export type SessionPaneProps = {
-  session: Session;
-  workspaceSwitchingSessionId?: string;
-  reviewUndoLocked?: boolean;
-  visible: boolean;
-  focused: boolean;
-  addToChatTarget?: boolean;
-  inSplit: boolean;
-  composerFocused: boolean;
-  composerFocusToken?: number;
-  onShowAssistantActivity?: (
-    sessionId: string,
-    turnId: string,
-    blocks: Block[],
-  ) => void;
-  assistantActivityTurnId?: string;
+  session: Session
+  workspaceSwitchingSessionId?: string
+  reviewUndoLocked?: boolean
+  visible: boolean
+  focused: boolean
+  addToChatTarget?: boolean
+  inSplit: boolean
+  composerFocused: boolean
+  composerFocusToken?: number
+  onShowAssistantActivity?: (sessionId: string, turnId: string, blocks: Block[]) => void
+  assistantActivityTurnId?: string
   /** Open a session an Assistant's turn launched, in the Assistant's sidebar. */
-  onOpenAssistantSession?: (
-    sessionId: string,
-    turnId: string,
-    blocks: Block[],
-    launchedId: string,
-  ) => void;
+  onOpenAssistantSession?: (sessionId: string, turnId: string, blocks: Block[], launchedId: string) => void
   /** Live status of the sessions this Assistant launched, by id. */
-  assistantLaunchedSessions?: ReadonlyMap<string, LaunchedSessionView>;
+  assistantLaunchedSessions?: ReadonlyMap<string, LaunchedSessionView>
   /** The launched session open in the Assistant's sidebar. */
-  openAssistantSessionId?: string;
-  recents: RecentProject[];
-  hideProjectPicker?: boolean;
-  onFocus: (sessionId: string) => void;
-  onClose: (sessionId: string) => void;
-  onCwdChange: (sessionId: string, cwd: string) => void;
-  onBranchChange: (sessionId: string) => void;
-  onWorktreeChange?: (sessionId: string, tree: Worktree) => Promise<void>;
-  onRemoteSnapshot?: (shellId: string, snapshot?: HostSession) => void;
-  onWorkspaceModeChange: (
-    sessionId: string,
-    mode: WorkspaceMode,
-    base?: string,
-  ) => void;
-  onWorktreeBaseChange: (sessionId: string, base: string) => void;
-  onManageWorktrees?: () => void;
-  onModelChange: (sessionId: string, harness: HarnessId, model: string) => void;
-  onModelSettingsChange: (
-    sessionId: string,
-    settings: Record<string, string>,
-  ) => void;
-  onRuntimeModeChange: (sessionId: string, mode: RuntimeMode) => void;
+  openAssistantSessionId?: string
+  recents: RecentProject[]
+  hideProjectPicker?: boolean
+  onFocus: (sessionId: string) => void
+  onClose: (sessionId: string) => void
+  onCwdChange: (sessionId: string, cwd: string) => void
+  onBranchChange: (sessionId: string) => void
+  onWorktreeChange?: (sessionId: string, tree: Worktree) => Promise<void>
+  onRemoteSnapshot?: (shellId: string, snapshot?: HostSession) => void
+  onWorkspaceModeChange: (sessionId: string, mode: WorkspaceMode, base?: string) => void
+  onWorktreeBaseChange: (sessionId: string, base: string) => void
+  onManageWorktrees?: () => void
+  onModelChange: (sessionId: string, harness: HarnessId, model: string) => void
+  onModelSettingsChange: (sessionId: string, settings: Record<string, string>) => void
+  onRuntimeModeChange: (sessionId: string, mode: RuntimeMode) => void
   onSubmit: (
     sessionId: string,
     text: string,
     attachments: Attachment[],
     options?: ComposerTurnOptions,
-  ) => boolean | void;
-  onSaveDraft: (
-    sessionId: string,
-    text: string,
-    attachments: Attachment[],
-  ) => boolean | void;
-  onRemoveDraft: (sessionId: string, draftBlockId: string) => boolean | void;
-  onStop: (sessionId: string) => void;
-  onCompactContext: (sessionId: string) => boolean;
-  onPlaceSessionInFolder: (
-    sessionId: string,
-    target: SessionFolderTarget,
-  ) => void;
-  onDeleteQueuedMessage: (sessionId: string, messageId: string) => void;
-  onEditQueuedMessage: (
-    sessionId: string,
-    messageId: string,
-    text: string,
-  ) => void;
-  onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void;
-  onSteerQueuedMessage: (sessionId: string, messageId: string) => void;
-  onResumeQueue: (sessionId: string) => void;
-  onUsageLimitResume: (sessionId: string) => void;
-  onUsageLimitResumeAtReset: (sessionId: string, enabled: boolean) => void;
-  onUsageLimitDismiss: (sessionId: string) => void;
-  onUsageLimitAccountChange?: (sessionId: string, accountId: string) => void;
-  onInboxCardDismiss?: (sessionId: string) => void;
-  onLinkedWorkItemUpdateCardDismiss?: (sessionId: string) => void;
-  onNoteCardDismiss?: (sessionId: string) => void;
-  onOpenArtifact?: (sessionId: string, id: string) => void;
-  onHandoffCardDismiss?: (sessionId: string) => void;
-  onOpenLinkedWorkItem?: (item: LinkedWorkItem, sessionId: string) => void;
-  onArchiveSession?: (sessionId: string, archived: boolean) => Promise<boolean>;
-  onDeleteSession?: (sessionId: string) => Promise<boolean>;
-  onApproval: (
-    sessionId: string,
-    requestId: number,
-    decision: ApprovalDecision,
-  ) => void;
-  onQuestionReply: (
-    sessionId: string,
-    requestId: number,
-    reply: UserQuestionReply,
-  ) => void;
-  onQuestionInteraction?: (sessionId: string, requestId: number) => void;
-  onOpenFile: (path: string) => void;
-  onOpenDiff: (
-    path?: string,
-    session?: { sessionId: string; cwd: string },
-  ) => void;
+  ) => boolean | void
+  onSaveDraft: (sessionId: string, text: string, attachments: Attachment[]) => boolean | void
+  onRemoveDraft: (sessionId: string, draftBlockId: string) => boolean | void
+  onStop: (sessionId: string) => void
+  onCompactContext: (sessionId: string) => boolean
+  onPlaceSessionInFolder: (sessionId: string, target: SessionFolderTarget) => void
+  onDeleteQueuedMessage: (sessionId: string, messageId: string) => void
+  onEditQueuedMessage: (sessionId: string, messageId: string, text: string) => void
+  onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void
+  onSteerQueuedMessage: (sessionId: string, messageId: string) => void
+  onResumeQueue: (sessionId: string) => void
+  onUsageLimitResume: (sessionId: string) => void
+  onUsageLimitResumeAtReset: (sessionId: string, enabled: boolean) => void
+  onUsageLimitDismiss: (sessionId: string) => void
+  onUsageLimitAccountChange?: (sessionId: string, accountId: string) => void
+  onInboxCardDismiss?: (sessionId: string) => void
+  onLinkedWorkItemUpdateCardDismiss?: (sessionId: string) => void
+  onNoteCardDismiss?: (sessionId: string) => void
+  onOpenArtifact?: (sessionId: string, id: string) => void
+  onHandoffCardDismiss?: (sessionId: string) => void
+  onOpenLinkedWorkItem?: (item: LinkedWorkItem, sessionId: string) => void
+  onArchiveSession?: (sessionId: string, archived: boolean) => Promise<boolean>
+  onDeleteSession?: (sessionId: string) => Promise<boolean>
+  onApproval: (sessionId: string, requestId: number, decision: ApprovalDecision) => void
+  onQuestionReply: (sessionId: string, requestId: number, reply: UserQuestionReply) => void
+  onQuestionInteraction?: (sessionId: string, requestId: number) => void
+  onOpenFile: (path: string) => void
+  onOpenDiff: (path?: string, session?: { sessionId: string; cwd: string }) => void
   /** Offer committing a settled turn's changes from its review card. */
-  onCommitChanges?: (session: { sessionId: string; cwd: string }) => void;
-  onOpenPlan: (sessionId: string, blockId: string) => void;
-  onBuildPlan: (
-    sessionId: string,
-    blockId: string,
-    target?: PlanBuildTarget,
-  ) => void;
-  onSecondOpinion?: (
-    sessionId: string,
-    target: ModelTarget,
-    turn: Block[],
-  ) => void;
-  onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void;
+  onCommitChanges?: (session: { sessionId: string; cwd: string }) => void
+  onOpenPlan: (sessionId: string, blockId: string) => void
+  onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
+  onSecondOpinion?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
+  onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
   onBtwSubmit?: (
     sessionId: string,
     turn: Block[],
@@ -250,33 +183,33 @@ export type SessionPaneProps = {
     text: string,
     model?: string,
     modelSettings?: Record<string, string>,
-  ) => boolean | void;
-  onBtwRetry?: (sessionId: string, turn: Block[], threadId: string) => void;
-  onBtwDelete?: (sessionId: string, turn: Block[], threadId: string) => void;
-  onBtwStop?: (sessionId: string, turn: Block[], threadId: string) => void;
+  ) => boolean | void
+  onBtwRetry?: (sessionId: string, turn: Block[], threadId: string) => void
+  onBtwDelete?: (sessionId: string, turn: Block[], threadId: string) => void
+  onBtwStop?: (sessionId: string, turn: Block[], threadId: string) => void
   onBtwModelChange?: (
     sessionId: string,
     turn: Block[],
     threadId: string,
     model: string,
     modelSettings: Record<string, string>,
-  ) => void;
-  onNewTerminal: (sessionId: string) => void;
+  ) => void
+  onNewTerminal: (sessionId: string) => void
 
-  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void;
+  onPaneDragStart?: (event: ReactPointerEvent<HTMLElement>) => void
   /** Keeps this transcript mounted after the pane closes. */
-  transcriptPool?: TranscriptPool;
-};
+  transcriptPool?: TranscriptPool
+}
 
 type Props = SessionPaneProps & {
   /** The session runtime is on another machine. */
-  remoteSession?: boolean;
-  remoteFeatures?: { attachments: boolean; plan: boolean; draft: boolean };
+  remoteSession?: boolean
+  remoteFeatures?: { attachments: boolean; plan: boolean; draft: boolean }
   /** An opened host conversation whose transcript has not arrived yet. */
-  remoteSessionLoading?: boolean;
-  remoteSessionStarted?: boolean;
-  allowedModelHarnesses?: readonly HarnessId[];
-};
+  remoteSessionLoading?: boolean
+  remoteSessionStarted?: boolean
+  allowedModelHarnesses?: readonly HarnessId[]
+}
 
 export const SessionPane = memo(function SessionPane(props: SessionPaneProps) {
   // Sessions in a project on another machine render this same pane, backed by
@@ -292,9 +225,9 @@ export const SessionPane = memo(function SessionPane(props: SessionPaneProps) {
         onOpenPlan={props.onOpenPlan}
         render={(remote) => <LocalSessionPane {...props} {...remote} />}
       />
-    );
-  return <LocalSessionPane {...props} />;
-});
+    )
+  return <LocalSessionPane {...props} />
+})
 
 const LocalSessionPane = memo(function LocalSessionPane({
   remoteSession = false,
@@ -371,122 +304,97 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onPaneDragStart,
   transcriptPool,
 }: Props) {
-  const orchestrationRuns = useSyncExternalStore(
-    orchestrator.subscribe,
-    orchestrator.snapshot,
-    orchestrator.snapshot,
-  );
+  const orchestrationRuns = useSyncExternalStore(orchestrator.subscribe, orchestrator.snapshot, orchestrator.snapshot)
   const managed = orchestrationRuns.some(
     (run) =>
       (run.status === "active" || run.status === "paused") &&
       sameCheckout(orchestrationCheckoutCwd(run), sessionWorkCwd(session)),
-  );
-  const title = sessionDisplayTitle(session.title, session.harness);
-  const isEmpty = session.blocks.length === 0;
+  )
+  const title = sessionDisplayTitle(session.title, session.harness)
+  const isEmpty = session.blocks.length === 0
   const editedPaths = useMemo(
     () => (session.busy ? undefined : sessionEditPaths(session.blocks)),
     [session.blocks, session.busy],
-  );
+  )
   const messageDeliveries = useMemo(
     () => assistantMessageDeliveries(session),
     [session.queuedMessages, session.queueStatus],
-  );
-  const recallLastTurnRef = useRef<(() => void) | null>(null);
-  const remote = remoteSession;
+  )
+  const recallLastTurnRef = useRef<(() => void) | null>(null)
+  const remote = remoteSession
   // An Assistant's chat is a running conversation; what was said stays said.
-  const editLastTurnSupported =
-    !remote && !assistantForSession(session.id) && canEditLastTurn(session);
-  const turnRecall = editLastTurnSupported ? lastTurnRecall(session) : null;
-  const draftBlock = sessionDraftBlock(session);
-  useSyncExternalStore(
-    subscribeProjectChatBackground,
-    projectChatBackgroundRevision,
-    projectChatBackgroundRevision,
-  );
+  const editLastTurnSupported = !remote && !assistantForSession(session.id) && canEditLastTurn(session)
+  const turnRecall = editLastTurnSupported ? lastTurnRecall(session) : null
+  const draftBlock = sessionDraftBlock(session)
+  useSyncExternalStore(subscribeProjectChatBackground, projectChatBackgroundRevision, projectChatBackgroundRevision)
   const globalBackgroundPath = useSyncExternalStore(
     subscribeChatBackgroundPath,
     loadChatBackgroundPath,
     loadChatBackgroundPath,
-  );
+  )
   const globalBackgroundEffect = useSyncExternalStore(
     subscribeChatBackgroundPath,
     loadNewThreadBackgroundEffect,
     loadNewThreadBackgroundEffect,
-  );
+  )
   // Renames, instructions and mascot picks re-render the agent's look.
-  useSyncExternalStore(subscribeAssistants, assistantsSnapshot);
-  const assistant = assistantForSession(session.id);
-  const agent = assistant ? assistantLook(assistant) : undefined;
+  useSyncExternalStore(subscribeAssistants, assistantsSnapshot)
+  const assistant = assistantForSession(session.id)
+  const agent = assistant ? assistantLook(assistant) : undefined
   // An Assistant shows only its own background, never the project's or the app's.
   const projectBackground = assistant
     ? assistantChatBackground(assistant.id)
-    : loadProjectChatBackgroundSettings(projectKey(session.cwd));
+    : loadProjectChatBackgroundSettings(projectKey(session.cwd))
   const projectBackgroundUrl = useProjectBackgroundEffect(
     projectBackground?.path ?? null,
     projectBackground?.effect ?? "none",
     projectChatBackgroundImageRevision(),
-  );
+  )
   const projectBackgroundStyle = projectBackground
     ? ({
-        "--chat-background-image": projectBackgroundUrl
-          ? `url(${JSON.stringify(projectBackgroundUrl)})`
-          : "none",
-        "--chat-background-empty-opacity": String(
-          projectBackground.emptyOpacity,
-        ),
-        "--chat-background-session-opacity": String(
-          projectBackground.sessionOpacity,
-        ),
+        "--chat-background-image": projectBackgroundUrl ? `url(${JSON.stringify(projectBackgroundUrl)})` : "none",
+        "--chat-background-empty-opacity": String(projectBackground.emptyOpacity),
+        "--chat-background-session-opacity": String(projectBackground.sessionOpacity),
       } as CSSProperties)
-    : undefined;
+    : undefined
   const approve = useCallback(
-    (requestId: number, decision: ApprovalDecision) =>
-      onApproval(session.id, requestId, decision),
+    (requestId: number, decision: ApprovalDecision) => onApproval(session.id, requestId, decision),
     [onApproval, session.id],
-  );
+  )
   const replyQuestion = useCallback(
-    (requestId: number, reply: UserQuestionReply) =>
-      onQuestionReply(session.id, requestId, reply),
+    (requestId: number, reply: UserQuestionReply) => onQuestionReply(session.id, requestId, reply),
     [onQuestionReply, session.id],
-  );
-  const openPlan = useCallback(
-    (blockId: string) => onOpenPlan(session.id, blockId),
-    [onOpenPlan, session.id],
-  );
+  )
+  const openPlan = useCallback((blockId: string) => onOpenPlan(session.id, blockId), [onOpenPlan, session.id])
   const buildPlan = useCallback(
-    (blockId: string, target?: PlanBuildTarget) =>
-      onBuildPlan(session.id, blockId, target),
+    (blockId: string, target?: PlanBuildTarget) => onBuildPlan(session.id, blockId, target),
     [onBuildPlan, session.id],
-  );
-  const jumpToBottomRef = useRef<(() => void) | null>(null);
-  const transcriptScope = useRef<HTMLDivElement>(null);
-  const [transcriptScroller, setTranscriptScroller] =
-    useState<HTMLDivElement | null>(null);
-  const focusPane = useCallback(
-    () => onFocus(session.id),
-    [onFocus, session.id],
-  );
-  const quoteRequestId = useRef(0);
-  const jumpVisibility = useTranscriptJumpVisibility();
-  const [editingLastTurn, setEditingLastTurn] = useState(false);
+  )
+  const jumpToBottomRef = useRef<(() => void) | null>(null)
+  const transcriptScope = useRef<HTMLDivElement>(null)
+  const [transcriptScroller, setTranscriptScroller] = useState<HTMLDivElement | null>(null)
+  const focusPane = useCallback(() => onFocus(session.id), [onFocus, session.id])
+  const quoteRequestId = useRef(0)
+  const jumpVisibility = useTranscriptJumpVisibility()
+  const [editingLastTurn, setEditingLastTurn] = useState(false)
   useEffect(() => {
-    setEditingLastTurn(false);
-  }, [session.id, editLastTurnSupported]);
-  const modelWelcomeSequence = useRef(0);
+    setEditingLastTurn(false)
+  }, [session.id, editLastTurnSupported])
+  const modelWelcomeSequence = useRef(0)
   const [modelWelcome, setModelWelcome] = useState<{
-    kind: "astra" | "opus";
-    run: number;
-  } | null>(null);
-  const dismissModelWelcome = useCallback(() => setModelWelcome(null), []);
+    kind: "astra" | "opus"
+    run: number
+  } | null>(null)
+  const dismissModelWelcome = useCallback(() => setModelWelcome(null), [])
   useEffect(() => {
-    if (!visible) setModelWelcome(null);
-  }, [visible]);
+    if (!visible) setModelWelcome(null)
+  }, [visible])
   // Restore a saved run for this lead; its agents render on the sidebar card.
   useEffect(() => {
     if (!remote && !session.inboxAsk && !session.worktreeRemoved)
-      void orchestrator.hydrate(session.id).catch(console.error);
-  }, [remote, session.id, session.inboxAsk, session.worktreeRemoved]);
-  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>();
+      void orchestrator.hydrate(session.id).catch(console.error)
+  }, [remote, session.id, session.inboxAsk, session.worktreeRemoved])
+  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>()
   const btw = useBtwConversation({
     available:
       !remote &&
@@ -496,118 +404,85 @@ const LocalSessionPane = memo(function LocalSessionPane({
       !session.worktreeRemoved &&
       !!onBtwSubmit &&
       !!onBtwRetry &&
-      (supportsBtwHarness(session.harness) ||
-        sessionHasBtwThreads(session.blocks)),
+      (supportsBtwHarness(session.harness) || sessionHasBtwThreads(session.blocks)),
     blocks: session.blocks,
     harness: session.harness,
     managed,
     model: session.model,
     modelSettings: session.modelSettings,
     onSubmit: (turn, threadId, messageId, text, model, modelSettings) =>
-      onBtwSubmit?.(
-        session.id,
-        turn,
-        threadId,
-        messageId,
-        text,
-        model,
-        modelSettings,
-      ),
+      onBtwSubmit?.(session.id, turn, threadId, messageId, text, model, modelSettings),
     onRetry: (turn, threadId) => onBtwRetry?.(session.id, turn, threadId),
     onDelete: (turn, threadId) => onBtwDelete?.(session.id, turn, threadId),
     onStop: (turn, threadId) => onBtwStop?.(session.id, turn, threadId),
     onModelChange: (turn, threadId, model, modelSettings) =>
       onBtwModelChange?.(session.id, turn, threadId, model, modelSettings),
-  });
+  })
   const onJumpToBottomReady = useCallback((jump: () => void) => {
-    jumpToBottomRef.current = jump;
-  }, []);
-  const assistantTranscript = useAssistantTranscript(
-    session,
-    !!assistantForSession(session.id),
-  );
-  const revealBlockRef = useRef<((blockId: string) => boolean) | null>(null);
+    jumpToBottomRef.current = jump
+  }, [])
+  const assistantTranscript = useAssistantTranscript(session, !!assistantForSession(session.id))
+  const revealBlockRef = useRef<((blockId: string) => boolean) | null>(null)
   const onRevealReady = useCallback((reveal: (blockId: string) => boolean) => {
-    revealBlockRef.current = reveal;
-  }, []);
-  const revealBlock = useCallback(
-    (blockId: string) => revealBlockRef.current?.(blockId) ?? false,
-    [],
-  );
-  const navigateBlockRef = useRef<
-    ((blockId: string | null, query?: string) => boolean) | null
-  >(null);
-  const [navigatorReady, setNavigatorReady] = useState(false);
-  const onNavigateReady = useCallback(
-    (navigate: (blockId: string | null, query?: string) => boolean) => {
-      navigateBlockRef.current = navigate;
-      setNavigatorReady(true);
-    },
-    [],
-  );
+    revealBlockRef.current = reveal
+  }, [])
+  const revealBlock = useCallback((blockId: string) => revealBlockRef.current?.(blockId) ?? false, [])
+  const navigateBlockRef = useRef<((blockId: string | null, query?: string) => boolean) | null>(null)
+  const [navigatorReady, setNavigatorReady] = useState(false)
+  const onNavigateReady = useCallback((navigate: (blockId: string | null, query?: string) => boolean) => {
+    navigateBlockRef.current = navigate
+    setNavigatorReady(true)
+  }, [])
   const navigateBlock = useCallback(
     async (blockId: string | null, query?: string) => {
-      if (navigateBlockRef.current?.(blockId, query)) return true;
-      if (!blockId) return false;
-      if (!(await assistantTranscript.reveal(blockId))) return false;
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve()),
-      );
-      return navigateBlockRef.current?.(blockId, query) ?? false;
+      if (navigateBlockRef.current?.(blockId, query)) return true
+      if (!blockId) return false
+      if (!(await assistantTranscript.reveal(blockId))) return false
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      return navigateBlockRef.current?.(blockId, query) ?? false
     },
     [assistantTranscript.reveal],
-  );
+  )
   const jumpRequest = useSyncExternalStore(
     subscribeTranscriptJump,
     () => peekTranscriptJump(session.id),
     () => null,
-  );
+  )
   useEffect(() => {
-    if (!visible || !navigatorReady || !jumpRequest) return;
-    let cancelled = false;
+    if (!visible || !navigatorReady || !jumpRequest) return
+    let cancelled = false
     const frame = requestAnimationFrame(() => {
       void navigateBlock(jumpRequest.blockId, jumpRequest.query)
         .then((found) => {
-          if (found && !cancelled)
-            clearTranscriptJump(session.id, jumpRequest.token);
+          if (found && !cancelled) clearTranscriptJump(session.id, jumpRequest.token)
         })
-        .catch(() => undefined);
-    });
+        .catch(() => undefined)
+    })
     return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-    };
-  }, [visible, navigatorReady, jumpRequest, navigateBlock, session.id]);
-  const addSelectionToChat = useCallback(
-    (text: string, mode?: QuoteRequest["mode"]) => {
-      quoteRequestId.current += 1;
-      setQuoteRequest({ id: quoteRequestId.current, text, mode });
-    },
-    [],
-  );
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [visible, navigatorReady, jumpRequest, navigateBlock, session.id])
+  const addSelectionToChat = useCallback((text: string, mode?: QuoteRequest["mode"]) => {
+    quoteRequestId.current += 1
+    setQuoteRequest({ id: quoteRequestId.current, text, mode })
+  }, [])
   const acknowledgeQuote = useCallback((handledId: number) => {
-    setQuoteRequest((current) => acknowledgeQuoteRequest(current, handledId));
-  }, []);
-  const notesEnabled = useSyncExternalStore(
-    subscribeNotesEnabled,
-    loadNotesEnabled,
-    () => true,
-  );
+    setQuoteRequest((current) => acknowledgeQuoteRequest(current, handledId))
+  }, [])
+  const notesEnabled = useSyncExternalStore(subscribeNotesEnabled, loadNotesEnabled, () => true)
   const saveNote = useCallback(
     async (text: string) => {
-      const sessionTitle = sessionDisplayTitle(session.title, session.harness);
+      const sessionTitle = sessionDisplayTitle(session.title, session.harness)
       await createNote({
-        title:
-          sessionTitle && sessionTitle !== "New session"
-            ? sessionTitle
-            : noteTitle(text),
+        title: sessionTitle && sessionTitle !== "New session" ? sessionTitle : noteTitle(text),
         body: text,
         sourceSessionId: session.id,
         sourceCwd: session.cwd,
-      });
+      })
     },
     [session.cwd, session.harness, session.id, session.title],
-  );
+  )
   const saveSelectionNote = useCallback(
     async (text: string) => {
       await createNote({
@@ -615,35 +490,29 @@ const LocalSessionPane = memo(function LocalSessionPane({
         body: text,
         sourceSessionId: session.id,
         sourceCwd: session.cwd,
-      });
+      })
     },
     [session.cwd, session.id],
-  );
+  )
 
   useEffect(() => {
-    if (!addToChatTarget) return;
+    if (!addToChatTarget) return
     const onAdd = (event: Event) => {
-      const detail = (event as CustomEvent<AddToChatRequest>).detail;
-      if (!detail?.text) return;
-      addSelectionToChat(detail.text, detail.mode);
-    };
-    window.addEventListener(ADD_TO_CHAT_EVENT, onAdd);
-    return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
-  }, [addSelectionToChat, addToChatTarget]);
-  const workCwd = sessionWorkCwd(session);
+      const detail = (event as CustomEvent<AddToChatRequest>).detail
+      if (!detail?.text) return
+      addSelectionToChat(detail.text, detail.mode)
+    }
+    window.addEventListener(ADD_TO_CHAT_EVENT, onAdd)
+    return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd)
+  }, [addSelectionToChat, addToChatTarget])
+  const workCwd = sessionWorkCwd(session)
   const reviewHidden =
-    remote ||
-    !!session.inboxAsk ||
-    !!session.worktreeRemoved ||
-    assistantTranscript.viewingOlderPage ||
-    !!draftBlock;
-  const showDeckProjectPicker = isEmpty && !looksLikeProject(session.cwd);
+    remote || !!session.inboxAsk || !!session.worktreeRemoved || assistantTranscript.viewingOlderPage || !!draftBlock
+  const showDeckProjectPicker = isEmpty && !looksLikeProject(session.cwd)
   // The agent's input always sits at the bottom, like a chat.
-  const dockComposer =
-    remoteSessionLoading ||
-    (!draftBlock && (!isEmpty || inSplit || !!session.inboxAsk || !!agent));
-  const composerDockMotion = useComposerDockMotion(dockComposer);
-  const draftRef = useRef<string | undefined>(getComposerDraft(session.id));
+  const dockComposer = remoteSessionLoading || (!draftBlock && (!isEmpty || inSplit || !!session.inboxAsk || !!agent))
+  const composerDockMotion = useComposerDockMotion(dockComposer)
+  const draftRef = useRef<string | undefined>(getComposerDraft(session.id))
   const composer = (
     <Composer
       key={session.id}
@@ -665,23 +534,18 @@ const LocalSessionPane = memo(function LocalSessionPane({
       sessionId={session.id}
       compactSupported={canCompactHarnessContext(session.harness)}
       recents={recents}
-      hideProjectPicker={
-        !!session.inboxAsk ||
-        (hideProjectPicker ? !showDeckProjectPicker : false)
-      }
+      hideProjectPicker={!!session.inboxAsk || (hideProjectPicker ? !showDeckProjectPicker : false)}
       hideBranchPicker={!!session.inboxAsk || managed}
       hideTopBar={!!session.inboxAsk}
       context={session.context}
       quoteRequest={quoteRequest}
       initialDraft={
         draftRef.current ??
-        (session.inboxCard || session.noteCard || session.handoffCard
-          ? undefined
-          : session.composerSeed)
+        (session.inboxCard || session.noteCard || session.handoffCard ? undefined : session.composerSeed)
       }
       onDraftChange={(text) => {
-        draftRef.current = text;
-        setComposerDraft(session.id, text);
+        draftRef.current = text
+        setComposerDraft(session.id, text)
       }}
       inboxCard={session.inboxCard}
       noteCard={session.noteCard}
@@ -696,42 +560,28 @@ const LocalSessionPane = memo(function LocalSessionPane({
       onFocus={() => onFocus(session.id)}
       onCwdChange={(cwd) => onCwdChange(session.id, cwd)}
       onBranchChange={() => onBranchChange(session.id)}
-      onWorktreeChange={
-        onWorktreeChange
-          ? (tree) => onWorktreeChange(session.id, tree)
-          : undefined
-      }
+      onWorktreeChange={onWorktreeChange ? (tree) => onWorktreeChange(session.id, tree) : undefined}
       draftWorkspace={
         !session.inboxAsk &&
         !session.worktreeRemoved &&
         !managed &&
-        (remote
-          ? !remoteSessionStarted
-          : (isEmpty || !!session.workspaceMode) && !session.worktreeCwd)
+        (remote ? !remoteSessionStarted : (isEmpty || !!session.workspaceMode) && !session.worktreeCwd)
       }
       workspaceMode={session.workspaceMode}
       worktreeBase={session.worktreeBase}
-      onWorkspaceModeChange={(mode, base) =>
-        onWorkspaceModeChange(session.id, mode, base)
-      }
+      onWorkspaceModeChange={(mode, base) => onWorkspaceModeChange(session.id, mode, base)}
       onWorktreeBaseChange={(base) => onWorktreeBaseChange(session.id, base)}
       worktreeRemoved={session.worktreeRemoved}
       onManageWorktrees={onManageWorktrees}
       onNewTerminal={() => onNewTerminal(session.id)}
       onModelChange={(harness, model) => {
-        onModelChange(session.id, harness, model);
-        const selected = resolveModel(harness, model);
+        onModelChange(session.id, harness, model)
+        const selected = resolveModel(harness, model)
         // A new key restarts the animation and its cleanup timer on every pick.
-        const kind = isAstraModel(selected)
-          ? "astra"
-          : isOpus55Model(selected)
-            ? "opus"
-            : null;
-        setModelWelcome(kind && { kind, run: ++modelWelcomeSequence.current });
+        const kind = isAstraModel(selected) ? "astra" : isOpus55Model(selected) ? "opus" : null
+        setModelWelcome(kind && { kind, run: ++modelWelcomeSequence.current })
       }}
-      onModelSettingsChange={(settings) =>
-        onModelSettingsChange(session.id, settings)
-      }
+      onModelSettingsChange={(settings) => onModelSettingsChange(session.id, settings)}
       onRuntimeModeChange={(mode) => onRuntimeModeChange(session.id, mode)}
       canSaveDraft={
         (!remote || !!remoteFeatures?.draft) &&
@@ -742,12 +592,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
         !session.noteCard &&
         !session.handoffCard
       }
-      onSaveDraft={(text, attachments) =>
-        onSaveDraft(session.id, text, attachments)
-      }
+      onSaveDraft={(text, attachments) => onSaveDraft(session.id, text, attachments)}
       onSubmit={(text, attachments, options) => {
-        if (!dockComposer) composerDockMotion.captureLaunch();
-        return onSubmit(session.id, text, attachments, options);
+        if (!dockComposer) composerDockMotion.captureLaunch()
+        return onSubmit(session.id, text, attachments, options)
       }}
       onBtwCommand={btw.openWith}
       onStop={() => onStop(session.id)}
@@ -755,35 +603,25 @@ const LocalSessionPane = memo(function LocalSessionPane({
       onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}
       queuedMessages={session.queuedMessages}
       queueStatus={session.queueStatus}
-      onDeleteQueuedMessage={(messageId) =>
-        onDeleteQueuedMessage(session.id, messageId)
-      }
-      onEditQueuedMessage={(messageId, text) =>
-        onEditQueuedMessage(session.id, messageId, text)
-      }
-      onQueuedMessageEditingChange={(messageId) =>
-        onQueuedMessageEditingChange(session.id, messageId)
-      }
-      onSteerQueuedMessage={(messageId) =>
-        onSteerQueuedMessage(session.id, messageId)
-      }
+      onDeleteQueuedMessage={(messageId) => onDeleteQueuedMessage(session.id, messageId)}
+      onEditQueuedMessage={(messageId, text) => onEditQueuedMessage(session.id, messageId, text)}
+      onQueuedMessageEditingChange={(messageId) => onQueuedMessageEditingChange(session.id, messageId)}
+      onSteerQueuedMessage={(messageId) => onSteerQueuedMessage(session.id, messageId)}
       onResumeQueue={() => onResumeQueue(session.id)}
       usageLimit={session.usageLimit}
       onUsageLimitResume={() => onUsageLimitResume(session.id)}
-      onUsageLimitResumeAtReset={(enabled) =>
-        onUsageLimitResumeAtReset(session.id, enabled)
-      }
+      onUsageLimitResumeAtReset={(enabled) => onUsageLimitResumeAtReset(session.id, enabled)}
       onUsageLimitDismiss={() => onUsageLimitDismiss(session.id)}
       onOpenFile={onOpenFile}
       busy={!!session.busy}
       editLastTurnSupported={editLastTurnSupported}
       lastTurnRecall={turnRecall}
       onRecallLastTurnReady={(recall) => {
-        recallLastTurnRef.current = recall;
+        recallLastTurnRef.current = recall
       }}
       onEditingLastTurnChange={setEditingLastTurn}
     />
-  );
+  )
 
   return (
     <div
@@ -799,10 +637,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
       onMouseDown={() => onFocus(session.id)}
     >
       {projectBackground?.effect === "gradient-blur" ||
-      (!agent &&
-        !projectBackground &&
-        globalBackgroundPath &&
-        globalBackgroundEffect === "gradient-blur") ? (
+      (!agent && !projectBackground && globalBackgroundPath && globalBackgroundEffect === "gradient-blur") ? (
         <GradientBlurBackground />
       ) : null}
       {modelWelcome && visible ? (
@@ -818,28 +653,16 @@ const LocalSessionPane = memo(function LocalSessionPane({
             onPaneDragStart ? "cursor-grab active:cursor-grabbing" : ""
           }`}
           onPointerDown={(event) => {
-            if (event.button !== 0 || !onPaneDragStart) return;
-            if (
-              (event.target as HTMLElement | null)?.closest("[data-no-drag]")
-            ) {
-              return;
+            if (event.button !== 0 || !onPaneDragStart) return
+            if ((event.target as HTMLElement | null)?.closest("[data-no-drag]")) {
+              return
             }
-            onPaneDragStart(event);
+            onPaneDragStart(event)
           }}
         >
-          {onPaneDragStart ? (
-            <GripVertical
-              className="size-3.5 shrink-0 text-content/35"
-              strokeWidth={1.75}
-            />
-          ) : null}
-          <span
-            className={`size-2 shrink-0 rounded-full ${focused ? "bg-accent" : "bg-transparent"}`}
-          />
-          <span
-            className="min-w-0 flex-1 truncate text-xs text-content"
-            title={title}
-          >
+          {onPaneDragStart ? <GripVertical className="size-3.5 shrink-0 text-content/35" strokeWidth={1.75} /> : null}
+          <span className={`size-2 shrink-0 rounded-full ${focused ? "bg-accent" : "bg-transparent"}`} />
+          <span className="min-w-0 flex-1 truncate text-xs text-content" title={title}>
             {title}
           </span>
           <button
@@ -851,8 +674,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
-              e.stopPropagation();
-              onClose(session.id);
+              e.stopPropagation()
+              onClose(session.id)
             }}
           >
             <X className="size-3" strokeWidth={1.75} />
@@ -863,39 +686,27 @@ const LocalSessionPane = memo(function LocalSessionPane({
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div
             ref={transcriptScope}
-            className={`@container relative min-h-0 flex-1${
-              dockComposer && !agent ? " transcript-composer-fade" : ""
-            }`}
+            className={`@container relative min-h-0 flex-1${dockComposer && !agent ? " transcript-composer-fade" : ""}`}
           >
             {visible && focused && !session.inboxAsk ? (
               <LinkedWorkItemUpdateNotice
                 sessionId={session.id}
                 card={session.linkedWorkItemUpdateCard}
                 onAcknowledge={() => {
-                  const updatedAt = session.linkedWorkItemUpdateCard?.updatedAt;
+                  const updatedAt = session.linkedWorkItemUpdateCard?.updatedAt
                   if (updatedAt != null) {
-                    markLinkedSessionUpdateSeen(session.id, updatedAt);
+                    markLinkedSessionUpdateSeen(session.id, updatedAt)
                   }
                 }}
-                onDismiss={() =>
-                  onLinkedWorkItemUpdateCardDismiss?.(session.id)
-                }
+                onDismiss={() => onLinkedWorkItemUpdateCardDismiss?.(session.id)}
                 onOpenDiscussion={() => {
                   if (session.linkedWorkItem) {
-                    onOpenLinkedWorkItem?.(session.linkedWorkItem, session.id);
+                    onOpenLinkedWorkItem?.(session.linkedWorkItem, session.id)
                   }
                 }}
                 onAddToChat={(text) => addSelectionToChat(text, "plain")}
-                onArchiveSession={
-                  onArchiveSession
-                    ? () => onArchiveSession(session.id, true)
-                    : undefined
-                }
-                onDeleteSession={
-                  onDeleteSession
-                    ? () => onDeleteSession(session.id)
-                    : undefined
-                }
+                onArchiveSession={onArchiveSession ? () => onArchiveSession(session.id, true) : undefined}
+                onDeleteSession={onDeleteSession ? () => onDeleteSession(session.id) : undefined}
               />
             ) : null}
             {remoteSessionLoading ? null : isEmpty ? (
@@ -910,15 +721,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
               ) : (
                 <EmptySession
                   cwd={session.cwd}
-                  hasChatBackground={Boolean(
-                    projectBackground || globalBackgroundPath,
-                  )}
+                  hasChatBackground={Boolean(projectBackground || globalBackgroundPath)}
                   composer={
                     dockComposer ? undefined : (
-                      <div
-                        ref={composerDockMotion.centeredRef}
-                        data-session-composer
-                      >
+                      <div ref={composerDockMotion.centeredRef} data-session-composer>
                         {composer}
                       </div>
                     )
@@ -927,18 +733,11 @@ const LocalSessionPane = memo(function LocalSessionPane({
               )
             ) : (
               <>
-                <PooledTranscript
-                  pool={transcriptPool}
-                  sessionId={session.id}
-                  onMouseDown={focusPane}
-                >
+                <PooledTranscript pool={transcriptPool} sessionId={session.id} onMouseDown={focusPane}>
                   <AgentTranscript
                     blocks={
                       agent && !assistantTranscript.viewingOlderPage
-                        ? assistantPendingTranscriptBlocks(
-                            session,
-                            assistantTranscript.blocks,
-                          )
+                        ? assistantPendingTranscriptBlocks(session, assistantTranscript.blocks)
                         : assistantTranscript.blocks
                     }
                     historicalBlockIds={assistantTranscript.historicalBlockIds}
@@ -946,46 +745,27 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     pageSize={agent ? ASSISTANT_PAGE_TURNS : undefined}
                     hasEarlier={assistantTranscript.hasEarlier}
                     loadEarlierOnScroll={!!agent}
-                    onLoadEarlier={
-                      agent ? assistantTranscript.loadEarlier : undefined
-                    }
-                    onReturnToLatest={
-                      assistantTranscript.viewingOlderPage
-                        ? assistantTranscript.latest
-                        : undefined
-                    }
+                    onLoadEarlier={agent ? assistantTranscript.loadEarlier : undefined}
+                    onReturnToLatest={assistantTranscript.viewingOlderPage ? assistantTranscript.latest : undefined}
                     busy={!!session.busy && !assistantTranscript.viewingOlderPage}
                     visible={visible}
                     cwd={workCwd}
                     agentName={agent?.name}
-                    onOpenArtifact={
-                      onOpenArtifact
-                        ? (id) => onOpenArtifact(session.id, id)
-                        : undefined
-                    }
+                    onOpenArtifact={onOpenArtifact ? (id) => onOpenArtifact(session.id, id) : undefined}
                     agentMascot={agent}
                     bottomAligned={!!agent}
                     inlineWork={!!agent}
                     messageDeliveries={agent ? messageDeliveries : undefined}
-                    onRetryMessage={
-                      agent ? () => onResumeQueue(session.id) : undefined
-                    }
+                    onRetryMessage={agent ? () => onResumeQueue(session.id) : undefined}
                     onShowWork={
                       agent && onShowAssistantActivity
-                        ? (turnId, blocks) =>
-                            onShowAssistantActivity(session.id, turnId, blocks)
+                        ? (turnId, blocks) => onShowAssistantActivity(session.id, turnId, blocks)
                         : undefined
                     }
                     activeWorkTurnId={assistantActivityTurnId}
                     onOpenSession={
                       agent && onOpenAssistantSession
-                        ? (turnId, blocks, launchedId) =>
-                            onOpenAssistantSession(
-                              session.id,
-                              turnId,
-                              blocks,
-                              launchedId,
-                            )
+                        ? (turnId, blocks, launchedId) => onOpenAssistantSession(session.id, turnId, blocks, launchedId)
                         : undefined
                     }
                     launchedSessions={assistantLaunchedSessions}
@@ -1004,48 +784,26 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onSendDraft={
                       draftBlock
                         ? (block) =>
-                            onSubmit(
-                              session.id,
-                              block.text,
-                              block.attachments ?? [],
-                              {
-                                draftBlockId: block.id,
-                                ...(block.appRequestId
-                                  ? { appRequestId: block.appRequestId }
-                                  : {}),
-                              },
-                            )
+                            onSubmit(session.id, block.text, block.attachments ?? [], {
+                              draftBlockId: block.id,
+                              ...(block.appRequestId ? { appRequestId: block.appRequestId } : {}),
+                            })
                         : undefined
                     }
-                    onRemoveDraft={
-                      draftBlock
-                        ? (block) => onRemoveDraft(session.id, block.id)
-                        : undefined
-                    }
-                    onSaveSelectionNote={
-                      notesEnabled ? saveSelectionNote : undefined
-                    }
+                    onRemoveDraft={draftBlock ? (block) => onRemoveDraft(session.id, block.id) : undefined}
+                    onSaveSelectionNote={notesEnabled ? saveSelectionNote : undefined}
                     onOpenFile={onOpenFile}
                     onOpenDiff={onOpenDiff}
                     onOpenPlan={openPlan}
-                    onBuildPlan={
-                      session.worktreeRemoved ? undefined : buildPlan
-                    }
+                    onBuildPlan={session.worktreeRemoved ? undefined : buildPlan}
                     planBuildTargets={!remote}
                     onSecondOpinion={
-                      !agent &&
-                      !session.inboxAsk &&
-                      !session.worktreeRemoved &&
-                      onSecondOpinion
-                        ? (target, turn) =>
-                            onSecondOpinion(session.id, target, turn)
+                      !agent && !session.inboxAsk && !session.worktreeRemoved && onSecondOpinion
+                        ? (target, turn) => onSecondOpinion(session.id, target, turn)
                         : undefined
                     }
                     onHandoff={
-                      !agent &&
-                      !session.inboxAsk &&
-                      !session.worktreeRemoved &&
-                      onHandoff
+                      !agent && !session.inboxAsk && !session.worktreeRemoved && onHandoff
                         ? (target, turn) => onHandoff(session.id, target, turn)
                         : undefined
                     }
@@ -1058,8 +816,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onEditLastTurn={
                       editLastTurnSupported && !assistantTranscript.viewingOlderPage
                         ? () => {
-                            onFocus(session.id);
-                            recallLastTurnRef.current?.();
+                            onFocus(session.id)
+                            recallLastTurnRef.current?.()
                           }
                         : undefined
                     }
@@ -1075,12 +833,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
                             reviewUndoLocked ||
                             orchestrationRuns.some(
                               (run) =>
-                                (run.status === "active" ||
-                                  run.status === "paused") &&
-                                (run.leadId === session.id ||
-                                  run.tasks.some(
-                                    (task) => task.sessionId === session.id,
-                                  )),
+                                (run.status === "active" || run.status === "paused") &&
+                                (run.leadId === session.id || run.tasks.some((task) => task.sessionId === session.id)),
                             )
                           }
                           onOpenDiff={onOpenDiff}
@@ -1098,8 +852,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onNavigate={navigateBlock}
                     onSearch={assistantTranscript.search}
                     side={
-                      session.linkedWorkItemUpdateCard &&
-                      session.linkedWorkItemUpdateCard.status !== "loading"
+                      session.linkedWorkItemUpdateCard && session.linkedWorkItemUpdateCard.status !== "loading"
                         ? "left"
                         : "right"
                     }
@@ -1119,9 +872,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
                   visibility={jumpVisibility}
                   onJump={() => {
                     if (assistantTranscript.viewingOlderPage) {
-                      assistantTranscript.latest();
-                      requestAnimationFrame(() => jumpToBottomRef.current?.());
-                    } else jumpToBottomRef.current?.();
+                      assistantTranscript.latest()
+                      requestAnimationFrame(() => jumpToBottomRef.current?.())
+                    } else jumpToBottomRef.current?.()
                   }}
                 />
               </>
@@ -1140,9 +893,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     messages={visibleAssistantCompletionMessages(session)}
                     status={session.queueStatus}
                     sendingId={session.sendingQueuedMessageId}
-                    onDelete={(messageId) =>
-                      onDeleteQueuedMessage(session.id, messageId)
-                    }
+                    onDelete={(messageId) => onDeleteQueuedMessage(session.id, messageId)}
                     onResume={() => onResumeQueue(session.id)}
                     variant="messages"
                   />
@@ -1150,27 +901,20 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     <QuestionForm
                       prompt={session.pendingQuestion}
                       onReply={replyQuestion}
-                      onInteraction={(id) =>
-                        onQuestionInteraction?.(session.id, id)
-                      }
+                      onInteraction={(id) => onQuestionInteraction?.(session.id, id)}
                     />
                   ) : null}
                   {session.usageLimit ? (
                     <AssistantUsageLimitNotice
                       session={session}
-                      onModelChange={(harness, model) =>
-                        onModelChange(session.id, harness, model)
-                      }
+                      onModelChange={(harness, model) => onModelChange(session.id, harness, model)}
                       onAccountChange={
                         onUsageLimitAccountChange
-                          ? (accountId) =>
-                              onUsageLimitAccountChange(session.id, accountId)
+                          ? (accountId) => onUsageLimitAccountChange(session.id, accountId)
                           : undefined
                       }
                       onResume={() => onUsageLimitResume(session.id)}
-                      onResumeAtReset={(enabled) =>
-                        onUsageLimitResumeAtReset(session.id, enabled)
-                      }
+                      onResumeAtReset={(enabled) => onUsageLimitResumeAtReset(session.id, enabled)}
                     />
                   ) : null}
                   <AssistantComposer
@@ -1181,17 +925,11 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     quoteRequest={quoteRequest}
                     onQuoteRequestConsumed={acknowledgeQuote}
                     onDraftChange={(text) => {
-                      draftRef.current = text;
+                      draftRef.current = text
                     }}
-                    focusToken={
-                      focused && composerFocused
-                        ? composerFocusToken
-                        : undefined
-                    }
+                    focusToken={focused && composerFocused ? composerFocusToken : undefined}
                     onFocus={() => onFocus(session.id)}
-                    onSubmit={(text, attachments) =>
-                      onSubmit(session.id, text, attachments)
-                    }
+                    onSubmit={(text, attachments) => onSubmit(session.id, text, attachments)}
                     // The plan's usage, as the session footer shows it,
                     // which an Assistant in full view covers. Its account moves
                     // with the usage-limit notice, not here. A narrow chat
@@ -1224,12 +962,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
                           hotkeys={focused && !btw.open}
                           variant="text"
                           labelClassName="@max-sm:hidden"
-                          onChange={(harness, model) =>
-                            onModelChange(session.id, harness, model)
-                          }
-                          onSettingsChange={(settings) =>
-                            onModelSettingsChange(session.id, settings)
-                          }
+                          onChange={(harness, model) => onModelChange(session.id, harness, model)}
+                          onSettingsChange={(settings) => onModelSettingsChange(session.id, settings)}
                         />
                         <ModelControlPills
                           harness={session.harness}
@@ -1237,9 +971,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                           values={session.modelSettings}
                           variant="text"
                           labelClassName="@max-sm:hidden"
-                          onSettingsChange={(settings) =>
-                            onModelSettingsChange(session.id, settings)
-                          }
+                          onSettingsChange={(settings) => onModelSettingsChange(session.id, settings)}
                         />
                         {/* An Assistant is one long conversation; this is how full
                             its current thread is. It rotates threads itself,
@@ -1261,9 +993,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
             cwd={workCwd}
             visible={visible}
             origin={() =>
-              composerDockMotion.dockedRef.current?.querySelector<HTMLElement>(
-                "[data-composer-box]",
-              ) ?? null
+              composerDockMotion.dockedRef.current?.querySelector<HTMLElement>("[data-composer-box]") ?? null
             }
             onSaveNote={notesEnabled ? saveNote : undefined}
             onOpenFile={onOpenFile}
@@ -1272,10 +1002,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
         </div>
       </div>
     </div>
-  );
-});
+  )
+})
 
 /** The providers whose plan usage an Assistant on `harness` shows by its composer. */
 function assistantUsageProviders(harness: HarnessId): RateLimitProvider[] {
-  return harness === "claude" || harness === "codex" ? [harness] : [];
+  return harness === "claude" || harness === "codex" ? [harness] : []
 }

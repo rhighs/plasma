@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { Modal } from "../../../shared/ui/Modal";
+import { useRef, useState, type ReactNode, type RefObject } from "react"
+import { Modal } from "../../../shared/ui/Modal"
 
 /** A destructive reset that asks first, then reports a failure in place. */
 export function ConfirmReset({
@@ -12,49 +12,46 @@ export function ConfirmReset({
   children,
 }: {
   /** The confirm button, and what the trigger says. */
-  label: string;
-  title: string;
-  body: string;
+  label: string
+  title: string
+  body: string
   /** What survives, said separately so it reads as reassurance. */
-  kept: string;
-  failure: string;
-  onConfirm: () => Promise<void>;
+  kept: string
+  failure: string
+  onConfirm: () => Promise<void>
   /** The trigger; focus returns to `ref` when the dialog closes. */
-  children: (
-    open: () => void,
-    ref: RefObject<HTMLButtonElement | null>,
-  ) => ReactNode;
+  children: (open: () => void, ref: RefObject<HTMLButtonElement | null>) => ReactNode
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const running = useRef(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const running = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const close = () => {
-    if (running.current) return;
-    setConfirming(false);
-    trigger.current?.focus();
-  };
+    if (running.current) return
+    setConfirming(false)
+    trigger.current?.focus()
+  }
   const reset = async () => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setError(undefined);
+    if (running.current) return
+    running.current = true
+    setBusy(true)
+    setError(undefined)
     try {
-      await onConfirm();
-      setConfirming(false);
+      await onConfirm()
+      setConfirming(false)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
-      running.current = false;
-      setBusy(false);
+      running.current = false
+      setBusy(false)
     }
-  };
+  }
   return (
     <>
       {children(() => {
-        setError(undefined);
-        setConfirming(true);
+        setError(undefined)
+        setConfirming(true)
       }, trigger)}
       {confirming ? (
         <Modal title={title} size="sm" onClose={close}>
@@ -88,5 +85,5 @@ export function ConfirmReset({
         </Modal>
       ) : null}
     </>
-  );
+  )
 }

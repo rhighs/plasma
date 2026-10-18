@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
-import { act, createElement, StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
-import type { WebLinksAddon } from "@xterm/addon-web-links";
-import type { ILink, ITerminalOptions } from "@xterm/xterm";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { act, createElement, StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, expect, it, vi } from "vitest"
+import type { WebLinksAddon } from "@xterm/addon-web-links"
+import type { ILink, ITerminalOptions } from "@xterm/xterm"
+import { openUrl } from "@tauri-apps/plugin-opener"
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(async () => {}),
-}));
+}))
 
 const pty = vi.hoisted(() => ({
   spawnPty: vi.fn(async () => {}),
@@ -17,75 +17,74 @@ const pty = vi.hoisted(() => ({
   writePty: vi.fn(async () => {}),
   subscribePty: vi.fn(() => () => {}),
   getPtyStatus: vi.fn(async () => ({ foreground: null })),
-}));
-vi.mock("../../../platform/tauri/pty", () => pty);
+}))
+vi.mock("../../../platform/tauri/pty", () => pty)
 const xterm = vi.hoisted(() => ({
   options: [] as ITerminalOptions[],
   loadAddon: vi.fn(),
-}));
+}))
 vi.mock("../model/terminalLayout", () => ({
   fitTerminal: () => null,
   applyTerminalChrome: () => {},
   resetGridStretch: () => {},
-}));
+}))
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     constructor(options: ITerminalOptions) {
-      xterm.options.push(options);
+      xterm.options.push(options)
     }
-    cols = 80;
-    rows = 24;
-    options = {};
-    parser = { registerOscHandler: () => ({ dispose() {} }) };
+    cols = 80
+    rows = 24
+    options = {}
+    parser = { registerOscHandler: () => ({ dispose() {} }) }
     buffer = {
       active: { type: "normal" },
       onBufferChange: () => ({ dispose() {} }),
-    };
+    }
     open() {}
     /** Accept addon registration without activating addons in the terminal mock. */
-    loadAddon = xterm.loadAddon;
+    loadAddon = xterm.loadAddon
     focus() {}
     dispose() {}
     writeln() {}
     onData() {
-      return { dispose() {} };
+      return { dispose() {} }
     }
     onRender() {
-      return { dispose() {} };
+      return { dispose() {} }
     }
     attachCustomKeyEventHandler() {}
     attachCustomWheelEventHandler() {}
   },
-}));
-import { TerminalView } from "./TerminalView";
+}))
+import { TerminalView } from "./TerminalView"
 
 afterEach(() => {
-  xterm.options.length = 0;
-  vi.clearAllMocks();
-  vi.unstubAllGlobals();
-});
+  xterm.options.length = 0
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+})
 
 function setup() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   vi.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
       disconnect() {}
     },
-  );
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  return { host, root: createRoot(host) };
+  )
+  const host = document.createElement("div")
+  document.body.appendChild(host)
+  return { host, root: createRoot(host) }
 }
 
 it("detects plain HTTP(S) URLs and opens them through the addon callback", async () => {
-  const { host, root } = setup();
-  const { Terminal } =
-    await vi.importActual<typeof import("@xterm/xterm")>("@xterm/xterm");
-  const terminal = new Terminal({ cols: 200, rows: 1 });
-  const registerLinkProvider = vi.spyOn(terminal, "registerLinkProvider");
-  let addon: WebLinksAddon | undefined;
+  const { host, root } = setup()
+  const { Terminal } = await vi.importActual<typeof import("@xterm/xterm")>("@xterm/xterm")
+  const terminal = new Terminal({ cols: 200, rows: 1 })
+  const registerLinkProvider = vi.spyOn(terminal, "registerLinkProvider")
+  let addon: WebLinksAddon | undefined
   try {
     await act(async () => {
       root.render(
@@ -94,52 +93,43 @@ it("detects plain HTTP(S) URLs and opens them through the addon callback", async
           cwd: "/tmp",
           active: true,
         }),
-      );
-    });
-    expect(xterm.loadAddon).toHaveBeenCalledTimes(1);
-    addon = xterm.loadAddon.mock.calls[0][0] as WebLinksAddon;
-    addon.activate(terminal);
-    const urls = [
-      "http://example.com",
-      "https://example.com/path",
-      "HTTPS://example.com",
-    ];
-    const blocked = [
-      "file:///tmp/test",
-      "javascript:alert(1)",
-      "mailto:test@example.com",
-      "ftp://example.com",
-    ];
+      )
+    })
+    expect(xterm.loadAddon).toHaveBeenCalledTimes(1)
+    addon = xterm.loadAddon.mock.calls[0][0] as WebLinksAddon
+    addon.activate(terminal)
+    const urls = ["http://example.com", "https://example.com/path", "HTTPS://example.com"]
+    const blocked = ["file:///tmp/test", "javascript:alert(1)", "mailto:test@example.com", "ftp://example.com"]
     await new Promise<void>((resolve) => {
-      terminal.write([...urls, ...blocked].join(" "), resolve);
-    });
-    const provider = registerLinkProvider.mock.calls[0][0];
+      terminal.write([...urls, ...blocked].join(" "), resolve)
+    })
+    const provider = registerLinkProvider.mock.calls[0][0]
     const links = await new Promise<ILink[] | undefined>((resolve) => {
-      provider.provideLinks(1, resolve);
-    });
-    expect(links?.map((link) => link.text)).toEqual(urls);
+      provider.provideLinks(1, resolve)
+    })
+    expect(links?.map((link) => link.text)).toEqual(urls)
     for (const link of links!) {
-      link.activate(new MouseEvent("click"), link.text);
+      link.activate(new MouseEvent("click"), link.text)
     }
-    expect(vi.mocked(openUrl).mock.calls).toEqual(urls.map((url) => [url]));
-    vi.mocked(openUrl).mockClear();
+    expect(vi.mocked(openUrl).mock.calls).toEqual(urls.map((url) => [url]))
+    vi.mocked(openUrl).mockClear()
     // Exercise the callback's guard even if a provider dispatches another scheme.
     for (const uri of blocked) {
-      links![0].activate(new MouseEvent("click"), uri);
+      links![0].activate(new MouseEvent("click"), uri)
     }
-    expect(openUrl).not.toHaveBeenCalled();
+    expect(openUrl).not.toHaveBeenCalled()
   } finally {
-    addon?.dispose();
-    terminal.dispose();
+    addon?.dispose()
+    terminal.dispose()
     await act(async () => {
-      root.unmount();
-    });
-    host.remove();
+      root.unmount()
+    })
+    host.remove()
   }
-});
+})
 
 it("opens only HTTP(S) URLs dispatched by the OSC 8 link handler", async () => {
-  const { host, root } = setup();
+  const { host, root } = setup()
   try {
     await act(async () => {
       root.render(
@@ -148,38 +138,29 @@ it("opens only HTTP(S) URLs dispatched by the OSC 8 link handler", async () => {
           cwd: "/tmp",
           active: true,
         }),
-      );
-    });
-    const handler = xterm.options[0].linkHandler!;
-    const urls = [
-      "http://example.com",
-      "https://example.com/path",
-      "HTTPS://example.com",
-    ];
+      )
+    })
+    const handler = xterm.options[0].linkHandler!
+    const urls = ["http://example.com", "https://example.com/path", "HTTPS://example.com"]
     for (const uri of urls) {
-      handler.activate(new MouseEvent("click"), uri, undefined);
+      handler.activate(new MouseEvent("click"), uri, undefined)
     }
-    expect(vi.mocked(openUrl).mock.calls).toEqual(urls.map((url) => [url]));
-    vi.mocked(openUrl).mockClear();
-    for (const uri of [
-      "file:///tmp/test",
-      "javascript:alert(1)",
-      "mailto:test@example.com",
-      "ftp://example.com",
-    ]) {
-      handler.activate(new MouseEvent("click"), uri, undefined);
+    expect(vi.mocked(openUrl).mock.calls).toEqual(urls.map((url) => [url]))
+    vi.mocked(openUrl).mockClear()
+    for (const uri of ["file:///tmp/test", "javascript:alert(1)", "mailto:test@example.com", "ftp://example.com"]) {
+      handler.activate(new MouseEvent("click"), uri, undefined)
     }
-    expect(openUrl).not.toHaveBeenCalled();
+    expect(openUrl).not.toHaveBeenCalled()
   } finally {
     await act(async () => {
-      root.unmount();
-    });
-    host.remove();
+      root.unmount()
+    })
+    host.remove()
   }
-});
+})
 
 it("does not let StrictMode cleanup kill the replacement shell", async () => {
-  const { host, root } = setup();
+  const { host, root } = setup()
   try {
     await act(async () => {
       root.render(
@@ -192,43 +173,43 @@ it("does not let StrictMode cleanup kill the replacement shell", async () => {
             active: true,
           }),
         ),
-      );
-    });
-    expect(pty.spawnPty).toHaveBeenCalledTimes(1);
-    expect(pty.subscribePty).toHaveBeenCalledTimes(1);
-    expect(pty.killPty).not.toHaveBeenCalled();
+      )
+    })
+    expect(pty.spawnPty).toHaveBeenCalledTimes(1)
+    expect(pty.subscribePty).toHaveBeenCalledTimes(1)
+    expect(pty.killPty).not.toHaveBeenCalled()
   } finally {
     await act(async () => {
-      root.unmount();
-    });
-    host.remove();
+      root.unmount()
+    })
+    host.remove()
   }
-  expect(pty.killPty).toHaveBeenCalledTimes(1);
-});
+  expect(pty.killPty).toHaveBeenCalledTimes(1)
+})
 
 it("waits for a pending same-id startup and cleanup before starting again", async () => {
-  const { host, root } = setup();
-  const operations: string[] = [];
-  let releaseSpawn!: () => void;
+  const { host, root } = setup()
+  const operations: string[] = []
+  let releaseSpawn!: () => void
   pty.subscribePty.mockImplementation(() => {
-    operations.push("subscribe");
+    operations.push("subscribe")
     return () => {
-      operations.push("unsubscribe");
-    };
-  });
+      operations.push("unsubscribe")
+    }
+  })
   pty.spawnPty
     .mockImplementationOnce(() => {
-      operations.push("spawn old");
+      operations.push("spawn old")
       return new Promise<void>((resolve) => {
-        releaseSpawn = resolve;
-      });
+        releaseSpawn = resolve
+      })
     })
     .mockImplementationOnce(async () => {
-      operations.push("spawn replacement");
-    });
+      operations.push("spawn replacement")
+    })
   pty.killPty.mockImplementation(async () => {
-    operations.push("kill");
-  });
+    operations.push("kill")
+  })
   // A new `key` remounts a fresh instance with the same PTY id, as moving a
   // terminal between the dock and a file pane does.
   const view = (key: string) =>
@@ -237,43 +218,34 @@ it("waits for a pending same-id startup and cleanup before starting again", asyn
       id: "moved",
       cwd: "/tmp",
       active: true,
-    });
+    })
   try {
     await act(async () => {
-      root.render(view("dock"));
-    });
+      root.render(view("dock"))
+    })
     await act(async () => {
-      root.render(view("pane"));
-    });
-    expect(operations).toEqual(["subscribe", "spawn old"]);
+      root.render(view("pane"))
+    })
+    expect(operations).toEqual(["subscribe", "spawn old"])
     await act(async () => {
-      releaseSpawn();
-    });
-    expect(operations).toEqual([
-      "subscribe",
-      "spawn old",
-      "unsubscribe",
-      "kill",
-      "subscribe",
-      "spawn replacement",
-    ]);
+      releaseSpawn()
+    })
+    expect(operations).toEqual(["subscribe", "spawn old", "unsubscribe", "kill", "subscribe", "spawn replacement"])
   } finally {
     await act(async () => {
-      root.unmount();
-    });
-    host.remove();
+      root.unmount()
+    })
+    host.remove()
   }
-});
+})
 
 it("does not hold a different terminal behind another one's teardown", async () => {
-  const { host, root } = setup();
-  pty.spawnPty.mockImplementationOnce(() => new Promise<void>(() => {}));
+  const { host, root } = setup()
+  pty.spawnPty.mockImplementationOnce(() => new Promise<void>(() => {}))
   try {
     await act(async () => {
-      root.render(
-        createElement(TerminalView, { id: "first", cwd: "/tmp", active: true }),
-      );
-    });
+      root.render(createElement(TerminalView, { id: "first", cwd: "/tmp", active: true }))
+    })
     await act(async () => {
       root.render(
         createElement(TerminalView, {
@@ -281,34 +253,32 @@ it("does not hold a different terminal behind another one's teardown", async () 
           cwd: "/tmp",
           active: true,
         }),
-      );
-    });
-    expect(pty.spawnPty).toHaveBeenCalledTimes(2);
-    expect(pty.spawnPty).toHaveBeenLastCalledWith("second", "/tmp", 80, 24);
+      )
+    })
+    expect(pty.spawnPty).toHaveBeenCalledTimes(2)
+    expect(pty.spawnPty).toHaveBeenLastCalledWith("second", "/tmp", 80, 24)
   } finally {
     await act(async () => {
-      root.unmount();
-    });
-    host.remove();
+      root.unmount()
+    })
+    host.remove()
   }
-});
+})
 
 it("uses the terminal-specific font stack", async () => {
-  const { host, root } = setup();
-  const stack = '"Test Nerd Font", monospace';
-  document.documentElement.style.setProperty("--font-terminal", stack);
+  const { host, root } = setup()
+  const stack = '"Test Nerd Font", monospace'
+  document.documentElement.style.setProperty("--font-terminal", stack)
   try {
     await act(async () => {
-      root.render(
-        createElement(TerminalView, { id: "font", cwd: "/tmp", active: true }),
-      );
-    });
-    expect(xterm.options[0]?.fontFamily).toBe(stack);
+      root.render(createElement(TerminalView, { id: "font", cwd: "/tmp", active: true }))
+    })
+    expect(xterm.options[0]?.fontFamily).toBe(stack)
   } finally {
     await act(async () => {
-      root.unmount();
-    });
-    host.remove();
-    document.documentElement.style.removeProperty("--font-terminal");
+      root.unmount()
+    })
+    host.remove()
+    document.documentElement.style.removeProperty("--font-terminal")
   }
-});
+})

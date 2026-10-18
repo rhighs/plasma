@@ -271,7 +271,8 @@ export const entries = [
     tab: "appearance",
     group: "Theme",
     label: "Theme",
-    description: "Color theme. Enter opens the list: moving previews each theme, Enter keeps it and Esc restores the previous one.",
+    description:
+      "Color theme. Enter opens the list: moving previews each theme, Enter keeps it and Esc restores the previous one.",
     kind: "choice",
     path: ["theme", "name"],
     default: "darkened",

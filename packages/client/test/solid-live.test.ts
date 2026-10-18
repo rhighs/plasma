@@ -108,7 +108,17 @@ test("tracks team roster and unread mailbox counts", async () => {
     if (url.pathname === "/api/session/ses_lead/team") return Response.json({ data: null })
     if (url.pathname === "/api/session/ses_a/mailbox")
       return Response.json({
-        data: [{ id: "mbx_old", from: "user", to: "ses_a", kind: "message", text: "hi", payload: null, time: { created: 1 } }],
+        data: [
+          {
+            id: "mbx_old",
+            from: "user",
+            to: "ses_a",
+            kind: "message",
+            text: "hi",
+            payload: null,
+            time: { created: 1 },
+          },
+        ],
       })
     throw new Error(`Unexpected request: ${url.pathname}`)
   })

@@ -1,18 +1,18 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QuickModelSelector } from "./QuickModelSelector";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { QuickModelSelector } from "./QuickModelSelector"
 import {
   resetHarnessModelOverlays,
   setHarnessModels,
   saveLastModelSettings,
   type AgentModel,
-} from "../../sessions/model/models";
+} from "../../sessions/model/models"
 
 vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn().mockResolvedValue(undefined),
-}));
+}))
 
 const claude: AgentModel = {
   id: "test-claude",
@@ -40,27 +40,27 @@ const claude: AgentModel = {
       ],
     },
   ],
-};
+}
 const codex: AgentModel = {
   id: "test-codex",
   name: "Test Codex",
   harness: "codex",
-};
-let container: HTMLDivElement;
-let root: Root;
-const onChange = vi.fn();
-const onSettingsChange = vi.fn();
-const onClose = vi.fn();
+}
+let container: HTMLDivElement
+let root: Root
+const onChange = vi.fn()
+const onSettingsChange = vi.fn()
+const onClose = vi.fn()
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  localStorage.clear();
-  resetHarnessModelOverlays();
-  setHarnessModels("claude", [claude]);
-  setHarnessModels("codex", [codex]);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  localStorage.clear()
+  resetHarnessModelOverlays()
+  setHarnessModels("claude", [claude])
+  setHarnessModels("codex", [codex])
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
   act(() =>
     root.render(
       createElement(QuickModelSelector, {
@@ -72,101 +72,60 @@ beforeEach(() => {
         onClose,
       }),
     ),
-  );
-});
+  )
+})
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  resetHarnessModelOverlays();
-  vi.clearAllMocks();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  resetHarnessModelOverlays()
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+})
 
 it("browses one provider at a time and selects a model without closing settings", () => {
-  const tabs = container.querySelectorAll('[role="tab"]');
-  expect(tabs).toHaveLength(3); // Favorites and the two available providers.
-  expect(container.querySelector('[role="listbox"]')?.textContent).toContain(
-    "Test Claude",
-  );
-  act(() =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[role="tab"][aria-label="Codex"]',
-      )!
-      .click(),
-  );
-  expect(container.querySelector('[role="listbox"]')?.textContent).toContain(
-    "Test Codex",
-  );
-  expect(
-    container.querySelector('[role="listbox"]')?.textContent,
-  ).not.toContain("Test Claude");
-  act(() =>
-    container.querySelector<HTMLButtonElement>('[role="option"]')!.click(),
-  );
-  expect(onChange).toHaveBeenCalledWith(codex);
-  expect(onClose).not.toHaveBeenCalled();
-});
+  const tabs = container.querySelectorAll('[role="tab"]')
+  expect(tabs).toHaveLength(3) // Favorites and the two available providers.
+  expect(container.querySelector('[role="listbox"]')?.textContent).toContain("Test Claude")
+  act(() => container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Codex"]')!.click())
+  expect(container.querySelector('[role="listbox"]')?.textContent).toContain("Test Codex")
+  expect(container.querySelector('[role="listbox"]')?.textContent).not.toContain("Test Claude")
+  act(() => container.querySelector<HTMLButtonElement>('[role="option"]')!.click())
+  expect(onChange).toHaveBeenCalledWith(codex)
+  expect(onClose).not.toHaveBeenCalled()
+})
 
 it("updates effort inline and closes with Escape", () => {
-  const slider = container.querySelector<HTMLInputElement>(
-    'input[type="range"]',
-  )!;
+  const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!
   act(() => {
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!.call(slider, "1");
-    slider.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  expect(onSettingsChange).toHaveBeenCalledWith({ effort: "high" });
-  act(() =>
-    slider.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
-  );
-  expect(onClose).toHaveBeenCalledOnce();
-});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "1")
+    slider.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  expect(onSettingsChange).toHaveBeenCalledWith({ effort: "high" })
+  act(() => slider.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+  expect(onClose).toHaveBeenCalledOnce()
+})
 
 it("shows saved favorites across provider tabs", () => {
-  act(() =>
-    container
-      .querySelector<HTMLButtonElement>('[title="Add to favorites"]')!
-      .click(),
-  );
-  act(() =>
-    container
-      .querySelector<HTMLButtonElement>('[role="tab"][aria-label="Favorites"]')!
-      .click(),
-  );
-  expect(container.querySelector('[role="listbox"]')?.textContent).toContain(
-    "Test Claude",
-  );
-  act(() =>
-    container
-      .querySelector<HTMLButtonElement>('[title="Remove from favorites"]')!
-      .click(),
-  );
-  expect(container.querySelector('[role="listbox"]')?.textContent).toContain(
-    "No favorite models",
-  );
-});
+  act(() => container.querySelector<HTMLButtonElement>('[title="Add to favorites"]')!.click())
+  act(() => container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Favorites"]')!.click())
+  expect(container.querySelector('[role="listbox"]')?.textContent).toContain("Test Claude")
+  act(() => container.querySelector<HTMLButtonElement>('[title="Remove from favorites"]')!.click())
+  expect(container.querySelector('[role="listbox"]')?.textContent).toContain("No favorite models")
+})
 
 it("toggles fast mode from the lightning button", () => {
-  const fast = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Fast mode"]',
-  )!;
-  expect(fast.getAttribute("aria-pressed")).toBe("false");
-  act(() => fast.click());
+  const fast = container.querySelector<HTMLButtonElement>('[aria-label="Fast mode"]')!
+  expect(fast.getAttribute("aria-pressed")).toBe("false")
+  act(() => fast.click())
   expect(onSettingsChange).toHaveBeenCalledWith({
     effort: "low",
     fast: "true",
-  });
-});
+  })
+})
 
 it("resets reasoning and fast mode to saved user defaults", () => {
-  saveLastModelSettings({ effort: "high", fast: "false" });
+  saveLastModelSettings({ effort: "high", fast: "false" })
   act(() =>
     root.render(
       createElement(QuickModelSelector, {
@@ -178,22 +137,14 @@ it("resets reasoning and fast mode to saved user defaults", () => {
         onClose,
       }),
     ),
-  );
-  const fast = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Fast mode"]',
-  )!;
-  expect(fast.getAttribute("aria-pressed")).toBe("true");
-  expect(fast.querySelector("svg")?.getAttribute("fill")).toBe("currentColor");
-  act(() =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Reset to saved defaults"]',
-      )!
-      .click(),
-  );
+  )
+  const fast = container.querySelector<HTMLButtonElement>('[aria-label="Fast mode"]')!
+  expect(fast.getAttribute("aria-pressed")).toBe("true")
+  expect(fast.querySelector("svg")?.getAttribute("fill")).toBe("currentColor")
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Reset to saved defaults"]')!.click())
   expect(onSettingsChange).toHaveBeenCalledWith({
     effort: "high",
     fast: "false",
     context: "256k",
-  });
-});
+  })
+})

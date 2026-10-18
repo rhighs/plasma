@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { SecondaryButton } from "../../../shared/ui/SecondaryButton";
-import { PrivateEmail } from "../../../shared/ui/PrivateEmail";
-import { clearInboxCache } from "../../inbox/model/githubTasks";
+import { useCallback, useEffect, useState } from "react"
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { SecondaryButton } from "../../../shared/ui/SecondaryButton"
+import { PrivateEmail } from "../../../shared/ui/PrivateEmail"
+import { clearInboxCache } from "../../inbox/model/githubTasks"
 import {
   disconnectJira,
   JIRA_CHANGE_EVENT,
@@ -14,85 +14,83 @@ import {
   saveJiraConfig,
   type JiraProject,
   type JiraStatus,
-} from "../../inbox/model/jira";
+} from "../../inbox/model/jira"
 
 export function JiraSettings() {
-  const [status, setStatus] = useState<JiraStatus | null>(null);
-  const [site, setSite] = useState("");
-  const [email, setEmail] = useState("");
-  const [token, setToken] = useState("");
-  const [checking, setChecking] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [projects, setProjects] = useState<JiraProject[]>([]);
-  const [hiddenIds, setHiddenIds] = useState(loadHiddenJiraProjectIds);
+  const [status, setStatus] = useState<JiraStatus | null>(null)
+  const [site, setSite] = useState("")
+  const [email, setEmail] = useState("")
+  const [token, setToken] = useState("")
+  const [checking, setChecking] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [projects, setProjects] = useState<JiraProject[]>([])
+  const [hiddenIds, setHiddenIds] = useState(loadHiddenJiraProjectIds)
 
   const loadProjects = useCallback(async () => {
     try {
-      setProjects(await listJiraProjects());
+      setProjects(await listJiraProjects())
     } catch (err) {
-      setProjects([]);
-      setError(String(err instanceof Error ? err.message : err));
+      setProjects([])
+      setError(String(err instanceof Error ? err.message : err))
     }
-  }, []);
+  }, [])
 
   useEffect(() => {
-    let cancelled = false;
+    let cancelled = false
     void jiraConnected()
       .then(async (next) => {
-        if (cancelled) return;
-        setStatus(next);
-        if (next.connected) await loadProjects();
+        if (cancelled) return
+        setStatus(next)
+        if (next.connected) await loadProjects()
       })
       .catch((err: unknown) => {
-        if (!cancelled)
-          setError(String(err instanceof Error ? err.message : err));
+        if (!cancelled) setError(String(err instanceof Error ? err.message : err))
       })
       .finally(() => {
-        if (!cancelled) setChecking(false);
-      });
-    const onChange = () => setHiddenIds(loadHiddenJiraProjectIds());
-    window.addEventListener(JIRA_CHANGE_EVENT, onChange);
+        if (!cancelled) setChecking(false)
+      })
+    const onChange = () => setHiddenIds(loadHiddenJiraProjectIds())
+    window.addEventListener(JIRA_CHANGE_EVENT, onChange)
     return () => {
-      cancelled = true;
-      window.removeEventListener(JIRA_CHANGE_EVENT, onChange);
-    };
-  }, [loadProjects]);
+      cancelled = true
+      window.removeEventListener(JIRA_CHANGE_EVENT, onChange)
+    }
+  }, [loadProjects])
 
   const connect = async () => {
-    if (busy || checking || !site.trim() || !email.trim() || !token.trim())
-      return;
-    setBusy(true);
-    setError(null);
+    if (busy || checking || !site.trim() || !email.trim() || !token.trim()) return
+    setBusy(true)
+    setError(null)
     try {
-      setStatus(await saveJiraConfig({ site, email, token }));
-      setToken("");
-      clearInboxCache();
-      saveHiddenJiraProjectIds([]);
-      await loadProjects();
+      setStatus(await saveJiraConfig({ site, email, token }))
+      setToken("")
+      clearInboxCache()
+      saveHiddenJiraProjectIds([])
+      await loadProjects()
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
+      setError(String(err instanceof Error ? err.message : err))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
   const disconnect = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
+    if (busy) return
+    setBusy(true)
+    setError(null)
     try {
-      setStatus(await disconnectJira());
-      setProjects([]);
-      setToken("");
-      clearInboxCache();
-      notifyJiraChange();
+      setStatus(await disconnectJira())
+      setProjects([])
+      setToken("")
+      clearInboxCache()
+      notifyJiraChange()
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
+      setError(String(err instanceof Error ? err.message : err))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
   return (
     <div className="px-4 py-3.5">
@@ -113,14 +111,14 @@ export function JiraSettings() {
       ) : (
         <form
           onSubmit={(event) => {
-            event.preventDefault();
-            void connect();
+            event.preventDefault()
+            void connect()
           }}
           className="flex flex-col gap-3"
         >
           <p className="text-[12px] leading-relaxed text-content/45">
-            Connect your Jira Cloud site using your Atlassian email and an API
-            token without scopes. Disconnect deletes the saved credentials.
+            Connect your Jira Cloud site using your Atlassian email and an API token without scopes. Disconnect deletes
+            the saved credentials.
           </p>
           {(
             [
@@ -147,10 +145,7 @@ export function JiraSettings() {
               },
             ] as const
           ).map((field) => (
-            <label
-              key={field.label}
-              className="flex flex-col gap-1 text-[12px] text-content/65"
-            >
+            <label key={field.label} className="flex flex-col gap-1 text-[12px] text-content/65">
               {field.label}
               <input
                 aria-label={field.label}
@@ -167,19 +162,12 @@ export function JiraSettings() {
             </label>
           ))}
           <div className="flex items-center gap-3">
-            <SecondaryButton
-              type="submit"
-              disabled={busy || !site.trim() || !email.trim() || !token.trim()}
-            >
+            <SecondaryButton type="submit" disabled={busy || !site.trim() || !email.trim() || !token.trim()}>
               {busy ? "Connecting" : "Connect"}
             </SecondaryButton>
             <button
               type="button"
-              onClick={() =>
-                void openUrl(
-                  "https://id.atlassian.com/manage-profile/security/api-tokens",
-                )
-              }
+              onClick={() => void openUrl("https://id.atlassian.com/manage-profile/security/api-tokens")}
               className="text-[12px] text-content/65 hover:text-content"
             >
               Create API token
@@ -195,24 +183,14 @@ export function JiraSettings() {
       {status?.connected ? (
         <div className="mt-4 flex flex-col gap-2">
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-medium text-content">
-              Projects
-            </span>
-            <SecondaryButton
-              disabled={busy || checking}
-              onClick={() => void loadProjects()}
-            >
+            <span className="text-[13px] font-medium text-content">Projects</span>
+            <SecondaryButton disabled={busy || checking} onClick={() => void loadProjects()}>
               Refresh projects
             </SecondaryButton>
           </div>
-          <p className="text-[12px] text-content/45">
-            Unchecked projects stay out of the inbox.
-          </p>
+          <p className="text-[12px] text-content/45">Unchecked projects stay out of the inbox.</p>
           {projects.map((project) => (
-            <label
-              key={project.id}
-              className="flex items-center gap-2 text-[13px] text-content"
-            >
+            <label key={project.id} className="flex items-center gap-2 text-[13px] text-content">
               <input
                 type="checkbox"
                 checked={!hiddenIds.includes(project.id)}
@@ -220,17 +198,16 @@ export function JiraSettings() {
                 onChange={() => {
                   const next = hiddenIds.includes(project.id)
                     ? hiddenIds.filter((id) => id !== project.id)
-                    : [...hiddenIds, project.id];
-                  clearInboxCache();
-                  saveHiddenJiraProjectIds(next);
+                    : [...hiddenIds, project.id]
+                  clearInboxCache()
+                  saveHiddenJiraProjectIds(next)
                 }}
               />
-              {project.name}{" "}
-              <span className="text-content/40">{project.key}</span>
+              {project.name} <span className="text-content/40">{project.key}</span>
             </label>
           ))}
         </div>
       ) : null}
     </div>
-  );
+  )
 }

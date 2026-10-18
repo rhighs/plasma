@@ -1,17 +1,7 @@
 import { expect, test } from "bun:test"
 import { Context, DateTime, Effect, Stream } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/unstable/http"
-import {
-  AbsolutePath,
-  Agent,
-  Event,
-  Location,
-  Model,
-  Supercode,
-  Prompt,
-  Session,
-  SessionMessage,
-} from "../src/effect/index"
+import { AbsolutePath, Agent, Event, Location, Model, Supercode, Session, SessionMessage } from "../src/effect/index"
 import { forkV2, forkV3, frame } from "./fixture/session-fork-log"
 
 const synced = { type: "log.synced" as const, aggregateID: "ses_test", seq: Event.Seq.make(1) }

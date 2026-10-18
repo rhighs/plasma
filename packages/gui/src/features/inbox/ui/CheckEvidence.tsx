@@ -1,12 +1,12 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useMemo, useState } from "react";
-import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
-import { AlertCircle, CircleX, ExternalLink } from "../../../shared/ui/icons";
-import { gitCommitFileDiff } from "../../../platform/tauri/fs";
-import type { GithubCheckDetails } from "../model/githubPrChecks";
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { useEffect, useMemo, useState } from "react"
+import { FileTypeIcon } from "../../files/ui/FileTypeIcon"
+import { AlertCircle, CircleX, ExternalLink } from "../../../shared/ui/icons"
+import { gitCommitFileDiff } from "../../../platform/tauri/fs"
+import type { GithubCheckDetails } from "../model/githubPrChecks"
 
-type Annotation = GithubCheckDetails["annotations"][number];
-type SourceCache = Map<string, Promise<string | null>>;
+type Annotation = GithubCheckDetails["annotations"][number]
+type SourceCache = Map<string, Promise<string | null>>
 
 /** Source previews share reads within a job and always use its checked commit. */
 export function CheckEvidence({
@@ -15,27 +15,25 @@ export function CheckEvidence({
   repo,
   headOid,
 }: {
-  annotations: Annotation[];
-  cwd: string;
-  repo: string;
-  headOid: string;
+  annotations: Annotation[]
+  cwd: string
+  repo: string
+  headOid: string
 }) {
-  const [showAll, setShowAll] = useState(false);
-  const sources = useMemo<SourceCache>(() => new Map(), [cwd, headOid]);
+  const [showAll, setShowAll] = useState(false)
+  const sources = useMemo<SourceCache>(() => new Map(), [cwd, headOid])
   return (
     <div className="min-w-0 space-y-3">
-      {(showAll ? annotations : annotations.slice(0, 5)).map(
-        (annotation, index) => (
-          <CheckAnnotation
-            key={`${headOid}:${annotation.path}:${annotation.line}:${index}`}
-            annotation={annotation}
-            cwd={cwd}
-            repo={repo}
-            headOid={headOid}
-            sources={sources}
-          />
-        ),
-      )}
+      {(showAll ? annotations : annotations.slice(0, 5)).map((annotation, index) => (
+        <CheckAnnotation
+          key={`${headOid}:${annotation.path}:${annotation.line}:${index}`}
+          annotation={annotation}
+          cwd={cwd}
+          repo={repo}
+          headOid={headOid}
+          sources={sources}
+        />
+      ))}
       {!showAll && annotations.length > 5 ? (
         <button
           type="button"
@@ -46,7 +44,7 @@ export function CheckEvidence({
         </button>
       ) : null}
     </div>
-  );
+  )
 }
 
 function CheckAnnotation({
@@ -56,67 +54,56 @@ function CheckAnnotation({
   headOid,
   sources,
 }: {
-  annotation: Annotation;
-  cwd: string;
-  repo: string;
-  headOid: string;
-  sources: SourceCache;
+  annotation: Annotation
+  cwd: string
+  repo: string
+  headOid: string
+  sources: SourceCache
 }) {
-  const relative = annotation.path.replace(/^\.\//, "");
+  const relative = annotation.path.replace(/^\.\//, "")
   const validPath =
     Boolean(relative) &&
     !/[\\:\x00-\x1f]/.test(relative) &&
-    relative.split("/").every((part) => part && part !== "." && part !== "..");
-  const validCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(headOid);
-  const validLine =
-    Number.isSafeInteger(annotation.line) && annotation.line > 0;
-  const canRead = Boolean(cwd) && validPath && validCommit && validLine;
-  const sourceKey = `${cwd}:${headOid}:${relative}`;
+    relative.split("/").every((part) => part && part !== "." && part !== "..")
+  const validCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(headOid)
+  const validLine = Number.isSafeInteger(annotation.line) && annotation.line > 0
+  const canRead = Boolean(cwd) && validPath && validCommit && validLine
+  const sourceKey = `${cwd}:${headOid}:${relative}`
   const [source, setSource] = useState<{
-    key: string;
-    text: string | null;
-  } | null>(null);
+    key: string
+    text: string | null
+  } | null>(null)
   useEffect(() => {
-    if (!canRead) return;
-    let active = true;
-    let request = sources.get(relative);
+    if (!canRead) return
+    let active = true
+    let request = sources.get(relative)
     if (!request) {
       request = gitCommitFileDiff(cwd, headOid, relative)
         .then((file) =>
-          file &&
-          !file.binary &&
-          !file.tooLarge &&
-          typeof file.current === "string"
-            ? file.current
-            : null,
+          file && !file.binary && !file.tooLarge && typeof file.current === "string" ? file.current : null,
         )
-        .catch(() => null);
-      sources.set(relative, request);
+        .catch(() => null)
+      sources.set(relative, request)
     }
     void request.then((text) => {
-      if (active) setSource({ key: sourceKey, text });
-    });
+      if (active) setSource({ key: sourceKey, text })
+    })
     return () => {
-      active = false;
-    };
-  }, [canRead, cwd, headOid, relative, sourceKey, sources]);
-  const text = source?.key === sourceKey ? source.text : null;
-  const lines = text?.split(/\r?\n/);
-  const firstLine = Math.max(1, annotation.line - 1);
-  const excerpt =
-    lines && annotation.line <= lines.length
-      ? lines.slice(firstLine - 1, annotation.line + 1)
-      : [];
-  const validRepo =
-    /^[\w.-]+\/[\w.-]+$/.test(repo) &&
-    repo.split("/").every((part) => part !== "." && part !== "..");
+      active = false
+    }
+  }, [canRead, cwd, headOid, relative, sourceKey, sources])
+  const text = source?.key === sourceKey ? source.text : null
+  const lines = text?.split(/\r?\n/)
+  const firstLine = Math.max(1, annotation.line - 1)
+  const excerpt = lines && annotation.line <= lines.length ? lines.slice(firstLine - 1, annotation.line + 1) : []
+  const validRepo = /^[\w.-]+\/[\w.-]+$/.test(repo) && repo.split("/").every((part) => part !== "." && part !== "..")
   const fileUrl =
     validRepo && validPath && validCommit
       ? `https://github.com/${repo}/blob/${headOid}/${relative.split("/").map(encodeURIComponent).join("/")}${validLine ? `#L${annotation.line}` : ""}`
-      : null;
-  const location = `${annotation.path}${validLine ? `:${annotation.line}` : ""}`;
-  const [messageTitle, ...messageLines] = annotation.message.split(/\r?\n/);
-  const Mark = annotation.level === "failure" ? CircleX : AlertCircle;
+      : null
+  const location = `${annotation.path}${validLine ? `:${annotation.line}` : ""}`
+  const [messageTitle, ...messageLines] = annotation.message.split(/\r?\n/)
+  const Mark = annotation.level === "failure" ? CircleX : AlertCircle
   return (
     <div className="min-w-0 overflow-hidden rounded-lg border border-stroke bg-background-base/35">
       {annotation.path ? (
@@ -139,10 +126,7 @@ function CheckAnnotation({
         </div>
       ) : null}
       {excerpt.length ? (
-        <div
-          className="overflow-x-auto py-2 font-mono text-[11px] leading-5"
-          aria-label={`Source at ${headOid}`}
-        >
+        <div className="overflow-x-auto py-2 font-mono text-[11px] leading-5" aria-label={`Source at ${headOid}`}>
           {excerpt.map((line, index) => (
             <div
               key={index}
@@ -156,9 +140,7 @@ function CheckAnnotation({
           ))}
         </div>
       ) : null}
-      <div
-        className={`flex min-w-0 items-start gap-2 px-3 py-3 ${excerpt.length ? "border-t border-stroke" : ""}`}
-      >
+      <div className={`flex min-w-0 items-start gap-2 px-3 py-3 ${excerpt.length ? "border-t border-stroke" : ""}`}>
         <Mark
           className={`mt-0.5 size-3 shrink-0 ${annotation.level === "failure" ? "text-rose-400/70" : "text-amber-400/70"}`}
           strokeWidth={1.75}
@@ -173,12 +155,10 @@ function CheckAnnotation({
             </pre>
           ) : null}
           {canRead && source?.key === sourceKey && !excerpt.length ? (
-            <p className="mt-2 text-[10px] text-content/40">
-              Source preview unavailable for this commit.
-            </p>
+            <p className="mt-2 text-[10px] text-content/40">Source preview unavailable for this commit.</p>
           ) : null}
         </div>
       </div>
     </div>
-  );
+  )
 }

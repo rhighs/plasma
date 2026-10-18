@@ -5,26 +5,26 @@ import type { Context } from "@supercode/plugin/effect/plugin"
 import type { SessionHooks } from "@supercode/plugin/effect/session"
 import { Model } from "@supercode/schema/model"
 import { AbsolutePath } from "@supercode/schema/schema"
-import { Session } from "@supercode/schema/session"
+import { ID, Info } from "@supercode/schema/session"
 import { Effect, Schema } from "effect"
-import { Session as Sessions } from "../../session.js"
+import { Session } from "../../session.js"
 import type { SessionMessage } from "../../session/message.js"
 
 export const RenameInput = Schema.Struct({
-  sessionID: Schema.optionalKey(Session.ID).annotate({ description: "Omit to rename the current session." }),
+  sessionID: Schema.optionalKey(ID).annotate({ description: "Omit to rename the current session." }),
   title: Schema.String.check(Schema.isMinLength(1)).annotate({ description: "New session title." }),
 })
 
-const RenameOutput = Schema.Struct({ sessionID: Session.ID, title: Schema.String })
+const RenameOutput = Schema.Struct({ sessionID: ID, title: Schema.String })
 
 export const MoveInput = Schema.Struct({
-  sessionID: Schema.optionalKey(Session.ID).annotate({ description: "Omit to move the current session." }),
+  sessionID: Schema.optionalKey(ID).annotate({ description: "Omit to move the current session." }),
   directory: AbsolutePath.check(Schema.isMinLength(1)).annotate({
     description: "Destination directory, relative to the target session's directory or absolute. Supports ~.",
   }),
 })
 
-const MoveOutput = Schema.Struct({ sessionID: Session.ID, directory: AbsolutePath })
+const MoveOutput = Schema.Struct({ sessionID: ID, directory: AbsolutePath })
 
 export const ModelsInput = Schema.Struct({
   query: Schema.optionalKey(Schema.String).annotate({
@@ -70,8 +70,8 @@ const ModelsOutput = Schema.Struct({
 export const SessionListInput = Schema.Struct({})
 
 const SessionEntry = Schema.Struct({
-  id: Session.ID,
-  parentID: Schema.NullOr(Session.ID),
+  id: ID,
+  parentID: Schema.NullOr(ID),
   title: Schema.String,
   agent: Schema.NullOr(Schema.String),
   outcome: Schema.NullOr(Schema.String),
@@ -80,10 +80,10 @@ const SessionEntry = Schema.Struct({
 const SessionListOutput = Schema.Struct({ sessions: Schema.Array(SessionEntry) })
 
 export const SessionReadInput = Schema.Struct({
-  sessionID: Session.ID.annotate({ description: "A session in your own session tree, from session_list." }),
+  sessionID: ID.annotate({ description: "A session in your own session tree, from session_list." }),
 })
 
-const SessionReadOutput = Schema.Struct({ sessionID: Session.ID, text: Schema.String, truncated: Schema.Boolean })
+const SessionReadOutput = Schema.Struct({ sessionID: ID, text: Schema.String, truncated: Schema.Boolean })
 
 export const READ_LIMIT = 20_000
 const READ_MESSAGES = 200
@@ -101,13 +101,13 @@ const transcript = (msg: SessionMessage.Info) => {
 export const Plugin = {
   id: "supercode.tools",
   effect: Effect.fn("SupercodeTools.Plugin")(function* (ctx: Context) {
-    const sessions = yield* Sessions.Service
+    const sessions = yield* Session.Service
 
-    const tree = Effect.fnUntraced(function* (sessionID: Session.ID) {
+    const tree = Effect.fnUntraced(function* (sessionID: ID) {
       let top = yield* sessions.get(sessionID)
       while (top.parentID) top = yield* sessions.get(top.parentID)
-      const found: Session.Info[] = []
-      const walk = (cur: Session.Info): Effect.Effect<void> =>
+      const found: Info[] = []
+      const walk = (cur: Info): Effect.Effect<void> =>
         Effect.gen(function* () {
           found.push(cur)
           const children = (yield* sessions.list({ parentID: cur.id, order: "asc" })).data

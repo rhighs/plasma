@@ -13,9 +13,7 @@ import { stringWidth } from "../../util/string-width"
  * omitted when the clock is not running.
  */
 export function liveMeta(cost?: number, elapsed?: number): string {
-  return [cost ? `$${cost.toFixed(2)}` : "", elapsed === undefined ? "" : clock(elapsed)]
-    .filter(Boolean)
-    .join(SEP)
+  return [cost ? `$${cost.toFixed(2)}` : "", elapsed === undefined ? "" : clock(elapsed)].filter(Boolean).join(SEP)
 }
 
 export function InterruptStatus(props: {

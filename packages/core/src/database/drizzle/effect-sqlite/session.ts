@@ -1,7 +1,11 @@
 /* oxlint-disable */
+// ast-grep-ignore: no-star-import
 import * as Context from "effect/Context"
+// ast-grep-ignore: no-star-import
 import * as Effect from "effect/Effect"
+// ast-grep-ignore: no-star-import
 import * as Exit from "effect/Exit"
+// ast-grep-ignore: no-star-import
 import * as Scope from "effect/Scope"
 import type { SqlClient } from "effect/unstable/sql/SqlClient"
 import type { SqlError } from "effect/unstable/sql/SqlError"

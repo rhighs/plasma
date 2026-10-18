@@ -1,73 +1,65 @@
-import { Check } from "../../../shared/ui/icons";
-import { type ReactNode } from "react";
-import { Popover } from "../../../shared/ui/Popover";
+import { Check } from "../../../shared/ui/icons"
+import { type ReactNode } from "react"
+import { Popover } from "../../../shared/ui/Popover"
 import {
   DEFAULT_SESSION_SIDEBAR_FILTERS,
   hasActiveSessionFilters,
   type SessionSidebarFilters,
   type SessionTimeFilter,
-} from "../model/sessionFilters";
-import { HARNESS_TITLE, type HarnessId } from "../model/session";
-import { HarnessIcon } from "./HarnessIcon";
+} from "../model/sessionFilters"
+import { HARNESS_TITLE, type HarnessId } from "../model/session"
+import { HarnessIcon } from "./HarnessIcon"
 
-const MENU_WIDTH = 228;
+const MENU_WIDTH = 228
 
 type Props = {
-  x: number;
-  y: number;
-  harnesses: HarnessId[];
+  x: number
+  y: number
+  harnesses: HarnessId[]
   /** Offers launches since deleted, which only an Assistant's sessions keep. */
-  unavailableOption?: boolean;
-  filters: SessionSidebarFilters;
-  onChange: (filters: SessionSidebarFilters) => void;
-  onClose: () => void;
-};
+  unavailableOption?: boolean
+  filters: SessionSidebarFilters
+  onChange: (filters: SessionSidebarFilters) => void
+  onClose: () => void
+}
 
 const TIME_OPTIONS: { id: SessionTimeFilter; label: string }[] = [
   { id: "all", label: "All time" },
   { id: "today", label: "Today" },
   { id: "7d", label: "Last 7 days" },
   { id: "30d", label: "Last 30 days" },
-];
+]
 
-export function SessionFiltersMenu({
-  x,
-  y,
-  harnesses,
-  unavailableOption = false,
-  filters,
-  onChange,
-  onClose,
-}: Props) {
-  const hiddenHarnesses = new Set(filters.hiddenHarnesses);
+export function SessionFiltersMenu({ x, y, harnesses, unavailableOption = false, filters, onChange, onClose }: Props) {
+  const hiddenHarnesses = new Set(filters.hiddenHarnesses)
 
   const toggleHarness = (harness: HarnessId) => {
-    const next = new Set(hiddenHarnesses);
-    if (next.has(harness)) next.delete(harness);
-    else next.add(harness);
-    onChange({ ...filters, hiddenHarnesses: [...next] });
-  };
+    const next = new Set(hiddenHarnesses)
+    if (next.has(harness)) next.delete(harness)
+    else next.add(harness)
+    onChange({ ...filters, hiddenHarnesses: [...next] })
+  }
 
   const setTime = (time: SessionTimeFilter) => {
-    onChange({ ...filters, time });
-  };
+    onChange({ ...filters, time })
+  }
 
   const toggleStatus = (key: keyof SessionSidebarFilters["status"]) => {
     onChange({
       ...filters,
       status: { ...filters.status, [key]: !filters.status[key] },
-    });
-  };
+    })
+  }
 
   const toggleArchived = () => {
-    onChange({ ...filters, showArchived: !filters.showArchived });
-    onClose();
-  };
+    onChange({ ...filters, showArchived: !filters.showArchived })
+    onClose()
+  }
 
   const toggleUnavailable = () => {
-    onChange({ ...filters, showUnavailable: !filters.showUnavailable });
-    onClose();
-  };
+    onChange({ ...filters, showUnavailable: !filters.showUnavailable })
+    onClose()
+  }
 
   return (
     <Popover
@@ -81,35 +73,19 @@ export function SessionFiltersMenu({
       onContextMenu={(event) => event.preventDefault()}
       className="overflow-y-auto overscroll-none p-1"
     >
-      <FilterItem
-        label="Archived"
-        checked={filters.showArchived}
-        onClick={toggleArchived}
-      />
+      <FilterItem label="Archived" checked={filters.showArchived} onClick={toggleArchived} />
       {unavailableOption ? (
-        <FilterItem
-          label="Unavailable"
-          checked={!!filters.showUnavailable}
-          onClick={toggleUnavailable}
-        />
+        <FilterItem label="Unavailable" checked={!!filters.showUnavailable} onClick={toggleUnavailable} />
       ) : null}
 
       <SectionLabel>Status</SectionLabel>
-      <FilterItem
-        label="Working"
-        checked={filters.status.working}
-        onClick={() => toggleStatus("working")}
-      />
+      <FilterItem label="Working" checked={filters.status.working} onClick={() => toggleStatus("working")} />
       <FilterItem
         label="Needs approval"
         checked={filters.status.needsApproval}
         onClick={() => toggleStatus("needsApproval")}
       />
-      <FilterItem
-        label="Done"
-        checked={filters.status.done}
-        onClick={() => toggleStatus("done")}
-      />
+      <FilterItem label="Done" checked={filters.status.done} onClick={() => toggleStatus("done")} />
 
       <SectionLabel>Time</SectionLabel>
       {TIME_OPTIONS.map((option) => (
@@ -129,9 +105,7 @@ export function SessionFiltersMenu({
               key={harness}
               label={HARNESS_TITLE[harness]}
               checked={!hiddenHarnesses.has(harness)}
-              icon={
-                <HarnessIcon harness={harness} className="size-3.5 shrink-0" />
-              }
+              icon={<HarnessIcon harness={harness} className="size-3.5 shrink-0" />}
               onClick={() => toggleHarness(harness)}
             />
           ))}
@@ -153,7 +127,7 @@ export function SessionFiltersMenu({
         </>
       ) : null}
     </Popover>
-  );
+  )
 }
 
 function SectionLabel({ children }: { children: string }) {
@@ -161,7 +135,7 @@ function SectionLabel({ children }: { children: string }) {
     <div className="px-2 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-content/40">
       {children}
     </div>
-  );
+  )
 }
 
 function FilterItem({
@@ -170,10 +144,10 @@ function FilterItem({
   icon,
   onClick,
 }: {
-  label: string;
-  checked: boolean;
-  icon?: ReactNode;
-  onClick: () => void;
+  label: string
+  checked: boolean
+  icon?: ReactNode
+  onClick: () => void
 }) {
   return (
     <button
@@ -186,9 +160,7 @@ function FilterItem({
     >
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {checked ? (
-        <Check className="size-3.5 shrink-0" strokeWidth={2.25} />
-      ) : null}
+      {checked ? <Check className="size-3.5 shrink-0" strokeWidth={2.25} /> : null}
     </button>
-  );
+  )
 }

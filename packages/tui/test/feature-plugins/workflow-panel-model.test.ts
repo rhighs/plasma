@@ -200,11 +200,7 @@ test("freshness reports the write age, and a broken connection as unverified", (
 })
 
 test("an unmapped runtime state degrades to unknown, not to success", () => {
-  const [row] = panelRows(
-    [step("mystery", "task", "mystery" as WorkflowStep["state"])],
-    [],
-    new Set(),
-  )
+  const [row] = panelRows([step("mystery", "task", "mystery" as WorkflowStep["state"])], [], new Set())
   expect(row?.state).toBe("unknown")
 })
 

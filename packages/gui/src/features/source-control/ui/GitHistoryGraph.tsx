@@ -1,49 +1,31 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
-import { ChevronDown, ChevronRight, GitBranch } from "../../../shared/ui/icons";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { suppressTextSelection } from "../../../shared/lib/drag";
-import {
-  gitHistory,
-  subscribeGitChanged,
-  type GitHistoryCommit,
-} from "../../../platform/tauri/fs";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
+import { ChevronDown, ChevronRight, GitBranch } from "../../../shared/ui/icons"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { suppressTextSelection } from "../../../shared/lib/drag"
+import { gitHistory, subscribeGitChanged, type GitHistoryCommit } from "../../../platform/tauri/fs"
 import {
   GRAPH_ROW_PX,
   historyItemGraph,
   layoutGitGraph,
   type GraphRef,
   type HistoryItemViewModel,
-} from "../model/gitGraph";
+} from "../model/gitGraph"
 
 type Props = {
-  cwd: string;
-  enabled: boolean;
-  expanded: boolean;
-  selectedSha?: string;
-  onToggleExpanded: () => void;
-  onOpenCommit: (commit: GitHistoryCommit, pin?: boolean) => void;
-};
+  cwd: string
+  enabled: boolean
+  expanded: boolean
+  selectedSha?: string
+  onToggleExpanded: () => void
+  onOpenCommit: (commit: GitHistoryCommit, pin?: boolean) => void
+}
 
-const historyByCwd = new Map<string, GitHistoryCommit[]>();
+const historyByCwd = new Map<string, GitHistoryCommit[]>()
 
-export function GitHistoryGraph({
-  cwd,
-  enabled,
-  expanded,
-  selectedSha,
-  onToggleExpanded,
-  onOpenCommit,
-}: Props) {
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const { commits } = useGitHistory(cwd, enabled && expanded);
-  const rows = useMemo(() => layoutGitGraph(commits), [commits]);
+export function GitHistoryGraph({ cwd, enabled, expanded, selectedSha, onToggleExpanded, onOpenCommit }: Props) {
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
+  const { commits } = useGitHistory(cwd, enabled && expanded)
+  const rows = useMemo(() => layoutGitGraph(commits), [commits])
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
@@ -56,26 +38,15 @@ export function GitHistoryGraph({
           expanded ? "h-7" : "h-full"
         }`}
       >
-        <span className="text-[10px] font-semibold tracking-[0.04em] text-content/55 uppercase">
-          Graph
-        </span>
+        <span className="text-[10px] font-semibold tracking-[0.04em] text-content/55 uppercase">Graph</span>
         {expanded ? (
-          <ChevronDown
-            className="ml-auto size-3.5 shrink-0 text-content/50"
-            strokeWidth={1.75}
-          />
+          <ChevronDown className="ml-auto size-3.5 shrink-0 text-content/50" strokeWidth={1.75} />
         ) : (
-          <ChevronRight
-            className="ml-auto size-3.5 shrink-0 text-content/50"
-            strokeWidth={1.75}
-          />
+          <ChevronRight className="ml-auto size-3.5 shrink-0 text-content/50" strokeWidth={1.75} />
         )}
       </button>
       {expanded ? (
-        <div
-          ref={lockOverscroll}
-          className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none"
-        >
+        <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-none">
           {!cwd || cwd === "~" ? (
             <p className="px-3 py-2 text-[12px] text-content/45">No project folder</p>
           ) : commits.length === 0 ? (
@@ -83,8 +54,8 @@ export function GitHistoryGraph({
           ) : (
             <ul className="min-w-0 max-w-full">
               {commits.map((commit, index) => {
-                const row = rows[index];
-                if (!row) return null;
+                const row = rows[index]
+                if (!row) return null
                 return (
                   <HistoryRow
                     key={commit.sha}
@@ -93,14 +64,14 @@ export function GitHistoryGraph({
                     active={selectedSha === commit.sha}
                     onOpen={(pin) => onOpenCommit(commit, pin)}
                   />
-                );
+                )
               })}
             </ul>
           )}
         </div>
       ) : null}
     </div>
-  );
+  )
 }
 
 function HistoryRow({
@@ -109,13 +80,13 @@ function HistoryRow({
   active,
   onOpen,
 }: {
-  commit: GitHistoryCommit;
-  row: HistoryItemViewModel;
-  active: boolean;
-  onOpen: (pin?: boolean) => void;
+  commit: GitHistoryCommit
+  row: HistoryItemViewModel
+  active: boolean
+  onOpen: (pin?: boolean) => void
 }) {
-  const graph = historyItemGraph(row);
-  const badge = row.refs.find((ref) => ref.color) ?? row.refs[0];
+  const graph = historyItemGraph(row)
+  const badge = row.refs.find((ref) => ref.color) ?? row.refs[0]
   return (
     <li className="min-w-0 overflow-visible" style={{ height: GRAPH_ROW_PX }}>
       <button
@@ -126,11 +97,7 @@ function HistoryRow({
         aria-pressed={active}
         className={`git-history-item flex h-[22px] min-w-0 w-full items-stretch overflow-visible pr-2 text-left ${
           row.kind === "HEAD" ? "is-head" : ""
-        } ${
-          active
-            ? "is-selected bg-selection text-content"
-            : "text-content hover:bg-content/5"
-        }`}
+        } ${active ? "is-selected bg-selection text-content" : "text-content hover:bg-content/5"}`}
       >
         <svg
           aria-hidden
@@ -161,11 +128,7 @@ function HistoryRow({
           ))}
         </svg>
         <span className="ml-1 flex min-w-0 flex-1 items-center overflow-hidden">
-          <span
-            className={`min-w-0 truncate text-[12px] leading-[22px] ${
-              row.kind === "HEAD" ? "font-semibold" : ""
-            }`}
-          >
+          <span className={`min-w-0 truncate text-[12px] leading-[22px] ${row.kind === "HEAD" ? "font-semibold" : ""}`}>
             {commit.subject || commit.shortSha}
           </span>
           {commit.author ? (
@@ -177,11 +140,11 @@ function HistoryRow({
         {badge ? <RefPill refInfo={badge} /> : null}
       </button>
     </li>
-  );
+  )
 }
 
 function RefPill({ refInfo }: { refInfo: GraphRef }) {
-  const local = refInfo.kind === "local";
+  const local = refInfo.kind === "local"
   return (
     <span
       className={`ml-1 flex h-3.5 min-w-0 max-w-[6.5rem] shrink-0 self-center items-center gap-0.5 truncate rounded-full px-1.5 text-[10px] leading-none ${
@@ -196,99 +159,86 @@ function RefPill({ refInfo }: { refInfo: GraphRef }) {
           : undefined
       }
     >
-      {local ? (
-        <GitBranch className="size-2.5 shrink-0" strokeWidth={2} />
-      ) : null}
+      {local ? <GitBranch className="size-2.5 shrink-0" strokeWidth={2} /> : null}
       <span className="min-w-0 truncate">{refInfo.name}</span>
     </span>
-  );
+  )
 }
 
-function useGitHistory(
-  cwd: string,
-  enabled: boolean,
-): { commits: GitHistoryCommit[] } {
-  const [commits, setCommits] = useState<GitHistoryCommit[]>(
-    () => historyByCwd.get(cwd) ?? [],
-  );
-  const commitsRef = useRef(commits);
-  commitsRef.current = commits;
+function useGitHistory(cwd: string, enabled: boolean): { commits: GitHistoryCommit[] } {
+  const [commits, setCommits] = useState<GitHistoryCommit[]>(() => historyByCwd.get(cwd) ?? [])
+  const commitsRef = useRef(commits)
+  commitsRef.current = commits
 
   const load = useCallback(() => {
-    if (!enabled || !cwd || cwd === "~") return;
+    if (!enabled || !cwd || cwd === "~") return
     void gitHistory(cwd)
       .then((next) => {
-        const prev = commitsRef.current;
-        if (sameHistory(prev, next.commits)) return;
-        historyByCwd.set(cwd, next.commits);
-        commitsRef.current = next.commits;
-        setCommits(next.commits);
+        const prev = commitsRef.current
+        if (sameHistory(prev, next.commits)) return
+        historyByCwd.set(cwd, next.commits)
+        commitsRef.current = next.commits
+        setCommits(next.commits)
       })
       .catch(() => {
-        historyByCwd.delete(cwd);
-        commitsRef.current = [];
-        setCommits([]);
-      });
-  }, [cwd, enabled]);
+        historyByCwd.delete(cwd)
+        commitsRef.current = []
+        setCommits([])
+      })
+  }, [cwd, enabled])
 
   useEffect(() => {
     if (!enabled || !cwd || cwd === "~") {
-      commitsRef.current = [];
-      setCommits([]);
-      return;
+      commitsRef.current = []
+      setCommits([])
+      return
     }
-    const cached = historyByCwd.get(cwd) ?? [];
-    commitsRef.current = cached;
-    setCommits(cached);
-    load();
+    const cached = historyByCwd.get(cwd) ?? []
+    commitsRef.current = cached
+    setCommits(cached)
+    load()
     const onResume = () => {
-      if (!document.hidden) load();
-    };
-    window.addEventListener("focus", onResume);
-    document.addEventListener("visibilitychange", onResume);
-    const unsub = subscribeGitChanged(load);
+      if (!document.hidden) load()
+    }
+    window.addEventListener("focus", onResume)
+    document.addEventListener("visibilitychange", onResume)
+    const unsub = subscribeGitChanged(load)
     return () => {
-      window.removeEventListener("focus", onResume);
-      document.removeEventListener("visibilitychange", onResume);
-      unsub();
-    };
-  }, [cwd, enabled, load]);
+      window.removeEventListener("focus", onResume)
+      document.removeEventListener("visibilitychange", onResume)
+      unsub()
+    }
+  }, [cwd, enabled, load])
 
-  return { commits };
+  return { commits }
 }
 
-function sameHistory(
-  prev: GitHistoryCommit[],
-  next: GitHistoryCommit[],
-): boolean {
-  if (prev.length !== next.length) return false;
+function sameHistory(prev: GitHistoryCommit[], next: GitHistoryCommit[]): boolean {
+  if (prev.length !== next.length) return false
   return prev.every((commit, i) => {
-    const other = next[i];
+    const other = next[i]
     return (
       other &&
       commit.sha === other.sha &&
       commit.subject === other.subject &&
       commit.head === other.head &&
       commit.refs.length === other.refs.length &&
-      commit.refs.every(
-        (ref, j) =>
-          other.refs[j]?.name === ref.name && other.refs[j]?.kind === ref.kind,
-      )
-    );
-  });
+      commit.refs.every((ref, j) => other.refs[j]?.name === ref.name && other.refs[j]?.kind === ref.kind)
+    )
+  })
 }
 
-export const GRAPH_PANEL_MIN = 120;
-export const GRAPH_PANEL_DEFAULT = 240;
+export const GRAPH_PANEL_MIN = 120
+export const GRAPH_PANEL_DEFAULT = 240
 
-let graphPanelHeight = GRAPH_PANEL_DEFAULT;
+let graphPanelHeight = GRAPH_PANEL_DEFAULT
 
 export function loadGraphPanelHeight(): number {
-  return graphPanelHeight;
+  return graphPanelHeight
 }
 
 export function saveGraphPanelHeight(height: number) {
-  graphPanelHeight = height;
+  graphPanelHeight = height
 }
 
 export function GraphResizeSash({
@@ -297,72 +247,71 @@ export function GraphResizeSash({
   onHeightCommit,
   maxHeight,
 }: {
-  height: number;
-  onHeightPaint: (height: number) => void;
-  onHeightCommit: (height: number) => void;
-  maxHeight: () => number;
+  height: number
+  onHeightPaint: (height: number) => void
+  onHeightCommit: (height: number) => void
+  maxHeight: () => number
 }) {
-  const drag = useRef<{ start: number; size: number } | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const paintedRef = useRef(height);
-  paintedRef.current = height;
-  const paintRef = useRef(onHeightPaint);
-  paintRef.current = onHeightPaint;
-  const commitRef = useRef(onHeightCommit);
-  commitRef.current = onHeightCommit;
-  const maxRef = useRef(maxHeight);
-  maxRef.current = maxHeight;
+  const drag = useRef<{ start: number; size: number } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const paintedRef = useRef(height)
+  paintedRef.current = height
+  const paintRef = useRef(onHeightPaint)
+  paintRef.current = onHeightPaint
+  const commitRef = useRef(onHeightCommit)
+  commitRef.current = onHeightCommit
+  const maxRef = useRef(maxHeight)
+  maxRef.current = maxHeight
 
-  const clamp = (value: number) =>
-    Math.min(maxRef.current(), Math.max(GRAPH_PANEL_MIN, Math.round(value)));
+  const clamp = (value: number) => Math.min(maxRef.current(), Math.max(GRAPH_PANEL_MIN, Math.round(value)))
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const handle = event.currentTarget;
-    const pointerId = event.pointerId;
-    handle.setPointerCapture(pointerId);
-    drag.current = { start: event.clientY, size: paintedRef.current };
-    setDragging(true);
-    const restoreSelection = suppressTextSelection();
-    const previousCursor = document.body.style.cursor;
-    document.body.style.cursor = "row-resize";
-    document.documentElement.classList.add("is-resizing");
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const handle = event.currentTarget
+    const pointerId = event.pointerId
+    handle.setPointerCapture(pointerId)
+    drag.current = { start: event.clientY, size: paintedRef.current }
+    setDragging(true)
+    const restoreSelection = suppressTextSelection()
+    const previousCursor = document.body.style.cursor
+    document.body.style.cursor = "row-resize"
+    document.documentElement.classList.add("is-resizing")
 
     const onMove = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId || !drag.current) return;
-      const next = clamp(drag.current.size - (ev.clientY - drag.current.start));
-      paintedRef.current = next;
-      paintRef.current(next);
-    };
+      if (ev.pointerId !== pointerId || !drag.current) return
+      const next = clamp(drag.current.size - (ev.clientY - drag.current.start))
+      paintedRef.current = next
+      paintRef.current(next)
+    }
 
     const stop = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      restoreSelection();
-      document.body.style.cursor = previousCursor;
-      document.documentElement.classList.remove("is-resizing");
-      setDragging(false);
-      drag.current = null;
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+      restoreSelection()
+      document.body.style.cursor = previousCursor
+      document.documentElement.classList.remove("is-resizing")
+      setDragging(false)
+      drag.current = null
       try {
-        handle.releasePointerCapture(pointerId);
+        handle.releasePointerCapture(pointerId)
       } catch {
         /* already released */
       }
-      commitRef.current(clamp(paintedRef.current));
-    };
+      commitRef.current(clamp(paintedRef.current))
+    }
 
     const onUp = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      stop();
-    };
+      if (ev.pointerId !== pointerId) return
+      stop()
+    }
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  };
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+  }
 
   return (
     <div
@@ -376,5 +325,5 @@ export function GraphResizeSash({
       onPointerDown={onPointerDown}
       onDoubleClick={() => commitRef.current(clamp(GRAPH_PANEL_DEFAULT))}
     />
-  );
+  )
 }

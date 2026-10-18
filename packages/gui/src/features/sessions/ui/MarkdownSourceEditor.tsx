@@ -1,5 +1,5 @@
-import { Fragment, type Ref } from "react";
-import { MarkdownSourceHighlight } from "./AgentMarkdown";
+import { Fragment, type Ref } from "react"
+import { MarkdownSourceHighlight } from "./AgentMarkdown"
 
 /** Editable markdown source with highlighting and an optional line-number gutter. */
 export function MarkdownSourceEditor({
@@ -13,19 +13,19 @@ export function MarkdownSourceEditor({
   lineNumbers = true,
   className = "min-h-[448px]",
 }: {
-  value: string;
-  onChange: (value: string) => void;
-  textareaRef?: Ref<HTMLTextAreaElement>;
-  autoFocus?: boolean;
-  label?: string;
-  placeholder?: string;
-  onBlur?: () => void;
-  lineNumbers?: boolean;
-  className?: string;
+  value: string
+  onChange: (value: string) => void
+  textareaRef?: Ref<HTMLTextAreaElement>
+  autoFocus?: boolean
+  label?: string
+  placeholder?: string
+  onBlur?: () => void
+  lineNumbers?: boolean
+  className?: string
 }) {
-  const lines = value.split("\n");
-  const gutterWidth = `calc(${Math.max(String(lines.length).length, 2)}ch + 0.75rem)`;
-  const textOffset = lineNumbers ? `calc(${gutterWidth} + 0.75rem)` : "0.75rem";
+  const lines = value.split("\n")
+  const gutterWidth = `calc(${Math.max(String(lines.length).length, 2)}ch + 0.75rem)`
+  const textOffset = lineNumbers ? `calc(${gutterWidth} + 0.75rem)` : "0.75rem"
 
   return (
     <div className={`relative ${className}`}>
@@ -33,9 +33,7 @@ export function MarkdownSourceEditor({
         aria-hidden
         className={`pointer-events-none grid font-mono text-[13px] leading-5 text-content/85${lineNumbers ? "" : " py-3"}`}
         style={{
-          gridTemplateColumns: lineNumbers
-            ? `${gutterWidth} minmax(0, 1fr)`
-            : "minmax(0, 1fr)",
+          gridTemplateColumns: lineNumbers ? `${gutterWidth} minmax(0, 1fr)` : "minmax(0, 1fr)",
         }}
       >
         {lines.map((line, index) => (
@@ -71,5 +69,5 @@ export function MarkdownSourceEditor({
         style={{ paddingLeft: textOffset }}
       />
     </div>
-  );
+  )
 }

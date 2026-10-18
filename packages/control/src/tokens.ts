@@ -43,11 +43,11 @@ export function verifyAccess(secret: string, token: string, now: number): Access
     return undefined
   }
   if (typeof decoded !== "object" || decoded === null) return undefined
-  const claims = decoded as Partial<AccessClaims>
-  if (typeof claims.sub !== "string" || typeof claims.sid !== "string" || typeof claims.exp !== "number")
-    return undefined
-  if (claims.exp <= now) return undefined
-  return { sub: claims.sub, sid: claims.sid, exp: claims.exp }
+  if (!("sub" in decoded) || !("sid" in decoded) || !("exp" in decoded)) return undefined
+  const { sub, sid, exp } = decoded
+  if (typeof sub !== "string" || typeof sid !== "string" || typeof exp !== "number") return undefined
+  if (exp <= now) return undefined
+  return { sub, sid, exp }
 }
 
 export function newRefreshToken(): { readonly token: string; readonly hash: string } {

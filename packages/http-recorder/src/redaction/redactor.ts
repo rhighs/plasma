@@ -36,7 +36,7 @@ export const redactUrl = (
   raw: string,
   query: ReadonlyArray<string> = DEFAULT_REDACT_QUERY,
   transform?: (url: string) => string,
-) => {
+): string => {
   if (!URL.canParse(raw)) return transform?.(raw) ?? raw
   const url = new URL(raw)
   if (url.username) url.username = REDACTED
@@ -50,7 +50,7 @@ export const redactHeaders = (
   headers: Record<string, string>,
   allow: ReadonlyArray<string>,
   redact: ReadonlyArray<string> = DEFAULT_REDACT_HEADERS,
-) => {
+): Record<string, string> => {
   const allowed = new Set(allow.map((name) => name.toLowerCase()))
   const redacted = redactionSet(redact, DEFAULT_REDACT_HEADERS)
   return Object.fromEntries(

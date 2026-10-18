@@ -14,10 +14,7 @@ import { testEffect } from "../../core/test/lib/effect"
 import { pluginTestLayer } from "../../core/test/plugin/fixture"
 
 const form = Layer.mock(Form.Service, { ask: () => Effect.die("unused form.ask") })
-const generate = Layer.succeed(
-  Generate.Service,
-  Generate.Service.of({ text: () => Effect.succeed("") }),
-)
+const generate = Layer.succeed(Generate.Service, Generate.Service.of({ text: () => Effect.succeed("") }))
 
 const it = testEffect(pluginTestLayer([Form.node.replace(form), Generate.node.replace(generate)]))
 
@@ -46,28 +43,32 @@ const setup = Effect.gen(function* () {
 
 /** Delivered room wakes, counted as synthetic messages; inbox rows are consumed once a turn starts. */
 const wakes = (sessions: Session.Interface, sessionID: Session.ID) =>
-  sessions.messages({ sessionID, order: "asc", type: "synthetic" }).pipe(
-    Effect.map(
-      (messages) =>
-        messages.filter(
-          (message) => message.type === "synthetic" && (message.description ?? "").startsWith("Post in #debate"),
-        ).length,
-    ),
-  )
+  sessions
+    .messages({ sessionID, order: "asc", type: "synthetic" })
+    .pipe(
+      Effect.map(
+        (messages) =>
+          messages.filter(
+            (message) => message.type === "synthetic" && (message.description ?? "").startsWith("Post in #debate"),
+          ).length,
+      ),
+    )
 
 /** Room posts still parked in the inbox, waiting for the member's next turn. */
 const parked = (sessions: Session.Interface, sessionID: Session.ID) =>
-  sessions.inbox(sessionID).pipe(
-    Effect.map(
-      (items) =>
-        items.filter(
-          (item) =>
-            item.type === "synthetic" &&
-            item.payload.metadata?.source === "channel" &&
-            (item.payload.description ?? "").startsWith("Post in #debate"),
-        ).length,
-    ),
-  )
+  sessions
+    .inbox(sessionID)
+    .pipe(
+      Effect.map(
+        (items) =>
+          items.filter(
+            (item) =>
+              item.type === "synthetic" &&
+              item.payload.metadata?.source === "channel" &&
+              (item.payload.description ?? "").startsWith("Post in #debate"),
+          ).length,
+      ),
+    )
 
 const waitFor = (read: Effect.Effect<number>, count: number, remaining = 400): Effect.Effect<number> =>
   Effect.gen(function* () {
@@ -90,13 +91,13 @@ describe("room alive round", () => {
 
       yield* channels.post({ sessionID: child.id, channelID: room.id, text: "the lexer is the problem" })
       expect(yield* waitFor(wakes(sessions, second.id), 2)).toBe(2)
-      expect((yield* wakes(sessions, child.id))).toBe(1)
+      expect(yield* wakes(sessions, child.id)).toBe(1)
 
       // The round ends once every voice has spoken, and the room rests.
       yield* channels.post({ sessionID: second.id, channelID: room.id, text: "I agree, start there" })
       yield* Effect.promise(() => Bun.sleep(50))
-      expect((yield* wakes(sessions, child.id))).toBe(1)
-      expect((yield* wakes(sessions, second.id))).toBe(2)
+      expect(yield* wakes(sessions, child.id)).toBe(1)
+      expect(yield* wakes(sessions, second.id)).toBe(2)
 
       // The user speaks again and a new round opens for every member.
       yield* channels.post({ sessionID: root.id, user: true, channelID: room.id, text: "next topic" })

@@ -126,7 +126,10 @@ export interface Interface {
   readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly fork: (
     input: ForkInput,
-  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError | ForkBoundaryConflictError>
+  ) => Effect.Effect<
+    SessionSchema.Info,
+    NotFoundError | MessageNotFoundError | ForkEmptyError | ForkBoundaryConflictError
+  >
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly environment: (input: {
     readonly sessionID: SessionSchema.ID
@@ -318,19 +321,24 @@ const layer = Layer.effect(
         if (input.before !== undefined && input.through !== undefined)
           return yield* new ForkBoundaryConflictError({ sessionID: input.sessionID })
         const parent = yield* result.get(input.sessionID)
-        const boundary = input.through === null ? undefined : yield* db
-          .select({ id: SessionMessageTable.id })
-          .from(SessionMessageTable)
-          .where(
-            and(
-              eq(SessionMessageTable.session_id, input.sessionID),
-              input.before || input.through ? eq(SessionMessageTable.id, input.before ?? input.through!) : undefined,
-            ),
-          )
-          .orderBy(desc(SessionMessageTable.seq))
-          .limit(1)
-          .get()
-          .pipe(Effect.orDie)
+        const boundary =
+          input.through === null
+            ? undefined
+            : yield* db
+                .select({ id: SessionMessageTable.id })
+                .from(SessionMessageTable)
+                .where(
+                  and(
+                    eq(SessionMessageTable.session_id, input.sessionID),
+                    input.before || input.through
+                      ? eq(SessionMessageTable.id, input.before ?? input.through!)
+                      : undefined,
+                  ),
+                )
+                .orderBy(desc(SessionMessageTable.seq))
+                .limit(1)
+                .get()
+                .pipe(Effect.orDie)
         if (!boundary && (input.before || input.through))
           return yield* new MessageNotFoundError({
             sessionID: input.sessionID,

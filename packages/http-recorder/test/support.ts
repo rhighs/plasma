@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { decodeCassette, type Interaction } from "../src/cassette/model"
-import { Service, fileSystem } from "../src/cassette/store"
+import { CassetteStoreService, fileSystem } from "../src/cassette/store"
 
 export const tempDirectory = (prefix: string) => {
   const directory = mkdtempSync(join(tmpdir(), prefix))
@@ -31,14 +31,14 @@ export const post = (url: string, body: object) =>
 
 export const readCassette = (file: string) => decodeCassette(JSON.parse(readFileSync(file, "utf8")))
 
-export const runFileCassette = <A, E>(directory: string, effect: Effect.Effect<A, E, Service>) =>
+export const runFileCassette = <A, E>(directory: string, effect: Effect.Effect<A, E, CassetteStoreService>) =>
   Effect.runPromise(effect.pipe(Effect.provide(fileSystem({ directory })), Effect.provide(NodeFileSystem.layer)))
 
 export const seedCassetteDirectory = (directory: string, name: string, interactions: ReadonlyArray<Interaction>) =>
   runFileCassette(
     directory,
     Effect.gen(function* () {
-      const cassette = yield* Service
+      const cassette = yield* CassetteStoreService
       yield* Effect.forEach(interactions, (interaction) => cassette.append(name, interaction))
     }),
   )

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react"
 import {
   Check,
   ChevronDown,
@@ -10,15 +10,11 @@ import {
   Play,
   Trash2,
   X,
-} from "../../../shared/ui/icons";
-import { isImeComposition } from "../../../shared/lib/keyboard";
-import { canMoveQueuedMessage } from "../model/messageQueue";
-import type {
-  Attachment,
-  MessageQueueStatus,
-  QueuedMessage,
-} from "../model/session";
-import { AttachmentChip } from "./AttachmentChip";
+} from "../../../shared/ui/icons"
+import { isImeComposition } from "../../../shared/lib/keyboard"
+import { canMoveQueuedMessage } from "../model/messageQueue"
+import type { Attachment, MessageQueueStatus, QueuedMessage } from "../model/session"
+import { AttachmentChip } from "./AttachmentChip"
 
 export function MessageQueue({
   messages,
@@ -32,56 +28,52 @@ export function MessageQueue({
   variant = "queue",
   sendingId,
 }: {
-  messages: QueuedMessage[];
-  status?: MessageQueueStatus;
-  onDelete?: (messageId: string) => void;
-  onEdit?: (
-    messageId: string,
-    text: string,
-    attachments: Attachment[],
-  ) => void;
-  onMove?: (messageId: string, direction: -1 | 1) => void;
-  onEditingChange?: (messageId?: string) => void;
-  onSteer?: (messageId: string) => void;
-  onResume?: () => void;
-  variant?: "queue" | "messages";
-  sendingId?: string;
+  messages: QueuedMessage[]
+  status?: MessageQueueStatus
+  onDelete?: (messageId: string) => void
+  onEdit?: (messageId: string, text: string, attachments: Attachment[]) => void
+  onMove?: (messageId: string, direction: -1 | 1) => void
+  onEditingChange?: (messageId?: string) => void
+  onSteer?: (messageId: string) => void
+  onResume?: () => void
+  variant?: "queue" | "messages"
+  sendingId?: string
 }) {
-  const [editingId, setEditingId] = useState<string>();
-  const [editDraft, setEditDraft] = useState("");
-  const [editAttachments, setEditAttachments] = useState<Attachment[]>([]);
-  const onEditingChangeRef = useRef(onEditingChange);
-  onEditingChangeRef.current = onEditingChange;
-  const editingIdRef = useRef(editingId);
-  editingIdRef.current = editingId;
+  const [editingId, setEditingId] = useState<string>()
+  const [editDraft, setEditDraft] = useState("")
+  const [editAttachments, setEditAttachments] = useState<Attachment[]>([])
+  const onEditingChangeRef = useRef(onEditingChange)
+  onEditingChangeRef.current = onEditingChange
+  const editingIdRef = useRef(editingId)
+  editingIdRef.current = editingId
   useEffect(() => {
     return () => {
-      if (editingIdRef.current) onEditingChangeRef.current?.();
-    };
-  }, []);
-  if (messages.length === 0) return null;
-  const paused = status === "paused";
-  const failed = messages.some((message) => message.error);
+      if (editingIdRef.current) onEditingChangeRef.current?.()
+    }
+  }, [])
+  if (messages.length === 0) return null
+  const paused = status === "paused"
+  const failed = messages.some((message) => message.error)
 
   const startEdit = (message: QueuedMessage) => {
-    setEditingId(message.id);
-    setEditDraft(message.text);
-    setEditAttachments(message.attachments);
-    onEditingChange?.(message.id);
-  };
+    setEditingId(message.id)
+    setEditDraft(message.text)
+    setEditAttachments(message.attachments)
+    onEditingChange?.(message.id)
+  }
   const cancelEdit = () => {
-    setEditingId(undefined);
-    setEditDraft("");
-    setEditAttachments([]);
-    onEditingChange?.();
-  };
+    setEditingId(undefined)
+    setEditDraft("")
+    setEditAttachments([])
+    onEditingChange?.()
+  }
   const saveEdit = (message: QueuedMessage) => {
-    if (!editDraft.trim() && editAttachments.length === 0) return;
-    onEdit?.(message.id, editDraft, editAttachments);
-    setEditingId(undefined);
-    setEditDraft("");
-    setEditAttachments([]);
-  };
+    if (!editDraft.trim() && editAttachments.length === 0) return
+    onEdit?.(message.id, editDraft, editAttachments)
+    setEditingId(undefined)
+    setEditDraft("")
+    setEditAttachments([])
+  }
 
   return (
     <div className="px-2 text-content/55" data-message-queue>
@@ -115,8 +107,8 @@ export function MessageQueue({
           </div>
         ) : null}
         {messages.map((message, index) => {
-          const sending = sendingId === message.id;
-          const editing = editingId === message.id;
+          const sending = sendingId === message.id
+          const editing = editingId === message.id
           const label =
             (message.assistantSessionCompletion
               ? message.assistantSessionCompletion.sessionCount
@@ -125,13 +117,11 @@ export function MessageQueue({
               : message.text.trim()) ||
             message.noteCard?.title ||
             message.handoffCard?.brief ||
-            `${message.attachments.length} attachment${message.attachments.length === 1 ? "" : "s"}`;
+            `${message.attachments.length} attachment${message.attachments.length === 1 ? "" : "s"}`
           return (
             <div
               key={message.id}
-              className={`flex min-h-7 items-center gap-2 text-[12px] ${
-                index > 0 ? "border-t border-stroke" : ""
-              }`}
+              className={`flex min-h-7 items-center gap-2 text-[12px] ${index > 0 ? "border-t border-stroke" : ""}`}
             >
               <ListEnd className="size-3.5 shrink-0" />
               {editing ? (
@@ -143,13 +133,13 @@ export function MessageQueue({
                     rows={1}
                     onChange={(event) => setEditDraft(event.target.value)}
                     onKeyDown={(event) => {
-                      if (isImeComposition(event.nativeEvent)) return;
+                      if (isImeComposition(event.nativeEvent)) return
                       if (event.key === "Escape") {
-                        event.preventDefault();
-                        cancelEdit();
+                        event.preventDefault()
+                        cancelEdit()
                       } else if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        saveEdit(message);
+                        event.preventDefault()
+                        saveEdit(message)
                       }
                     }}
                     className="min-h-6 min-w-0 flex-1 resize-none rounded-md border border-content/15 bg-content/5 px-1.5 py-0.5 text-[12px] text-content outline-none focus:border-content/30"
@@ -161,11 +151,7 @@ export function MessageQueue({
                           key={attachment.id}
                           attachment={attachment}
                           onRemove={() =>
-                            setEditAttachments((current) =>
-                              current.filter(
-                                (entry) => entry.id !== attachment.id,
-                              ),
-                            )
+                            setEditAttachments((current) => current.filter((entry) => entry.id !== attachment.id))
                           }
                         />
                       ))}
@@ -175,9 +161,7 @@ export function MessageQueue({
                     type="button"
                     title="Save queued message"
                     aria-label="Save queued message"
-                    disabled={
-                      !editDraft.trim() && editAttachments.length === 0
-                    }
+                    disabled={!editDraft.trim() && editAttachments.length === 0}
                     onClick={() => saveEdit(message)}
                     className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-content/10 hover:text-content disabled:opacity-30"
                   >
@@ -222,14 +206,7 @@ export function MessageQueue({
                         type="button"
                         title="Move queued message earlier"
                         aria-label="Move queued message earlier"
-                        disabled={
-                          !canMoveQueuedMessage(
-                            messages,
-                            message.id,
-                            -1,
-                            sendingId,
-                          )
-                        }
+                        disabled={!canMoveQueuedMessage(messages, message.id, -1, sendingId)}
                         onClick={() => onMove(message.id, -1)}
                         className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-content/10 hover:text-content disabled:opacity-30"
                       >
@@ -239,14 +216,7 @@ export function MessageQueue({
                         type="button"
                         title="Move queued message later"
                         aria-label="Move queued message later"
-                        disabled={
-                          !canMoveQueuedMessage(
-                            messages,
-                            message.id,
-                            1,
-                            sendingId,
-                          )
-                        }
+                        disabled={!canMoveQueuedMessage(messages, message.id, 1, sendingId)}
                         onClick={() => onMove(message.id, 1)}
                         className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-content/10 hover:text-content disabled:opacity-30"
                       >
@@ -277,9 +247,9 @@ export function MessageQueue({
                 </>
               )}
             </div>
-          );
+          )
         })}
       </div>
     </div>
-  );
+  )
 }

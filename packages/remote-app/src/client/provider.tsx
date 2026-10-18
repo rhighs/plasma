@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Platform } from "react-native"
 import { AnchorStore, Connection, Http } from "@supercode/remote-client"
 import { Provider as RemoteProvider, type Remote, type RemoteAccountState } from "@supercode/remote-ui/remote"
-import type { RemoteAccount } from "@supercode/schema/remote-account"
+import { RemoteAccount } from "@supercode/schema/remote-account"
 import type { RemoteMachine } from "@supercode/schema/remote-machine"
 import { controlPlaneURL } from "./config.js"
 import * as credentials from "./credentials.js"
 import { createLifecycleAdapter } from "./lifecycle.js"
+import { nativeControlPlaneFetch } from "./origin.js"
 import { anchorStorage } from "./storage.js"
 
 /**
@@ -33,6 +34,10 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
   const tokens = useRef<RemoteAccount.Tokens | undefined>(undefined)
   const anchors = useMemo(() => AnchorStore.make(anchorStorage()), [])
   const lifecycle = useMemo(() => createLifecycleAdapter(), [])
+  const nativeFetch = useMemo(
+    () => (Platform.OS === "web" ? undefined : nativeControlPlaneFetch(controlPlaneURL, fetch)),
+    [],
+  )
 
   const http = useMemo(
     () =>
@@ -42,8 +47,9 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
         // `token` is deliberately absent and nothing in the page holds it.
         token: () => (credentials.mode === "bearer" ? tokens.current?.access : undefined),
         credentials: credentials.mode === "cookie" ? "include" : undefined,
+        fetch: nativeFetch,
       }),
-    [],
+    [nativeFetch],
   )
 
   const reload = useCallback(() => setReloadToken((value) => value + 1), [])
@@ -85,6 +91,12 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
         if (frame.t === "resync_required") setReloadToken((value) => value + 1)
       },
       onStatus: (status) => setConnectionStatus(status),
+      isTerminal: isUnauthorized,
+      onTerminal: () => {
+        tokens.current = undefined
+        void credentials.clear()
+        setSession({ status: "signed-out" })
+      },
       log: { info: (message, data) => console.log(`[remote] ${message}`, data ?? "") },
     })
     setConnection(socket)
@@ -108,7 +120,7 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
     async (email: string, password: string) => {
       const result = await http.account.login({
         payload: {
-          email: email as RemoteAccount.Email,
+          email: RemoteAccount.Email.make(email),
           password,
           device: { label: `${Platform.OS} app`, platform: Platform.OS },
         },
@@ -151,24 +163,26 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
 }
 
 /** The account read, with one refresh attempt when the access token has expired. */
-async function restoreSession(http: Http.Client, stored: RemoteAccount.Tokens | undefined): Promise<RemoteAccountState> {
+async function restoreSession(
+  http: Http.Client,
+  stored: RemoteAccount.Tokens | undefined,
+): Promise<RemoteAccountState> {
   // The failure branch keeps its tag, because the difference between an expired
   // token and every other failure is exactly what this function decides on.
-  const account = await http.account
-    .me({})
-    .then(
-      (value) => ({ ok: true as const, value }),
-      (failure: unknown) => ({ ok: false as const, tag: tagOf(failure) }),
-    )
+  const account = await http.account.me({}).then(
+    (value) => ({ ok: true as const, value }),
+    (failure: unknown) => ({ ok: false as const, tag: tagOf(failure) }),
+  )
   if (account.ok) return { status: "signed-in", account: account.value }
   if (stored === undefined || account.tag !== "UnauthorizedError") return { status: "signed-out" }
 
   // An explicit outcome rather than a success-or-failure union: the two branches
   // of a promise do not share a discriminant, so narrowing one out of the union
   // is not something the compiler can do for us.
-  const refreshed = await http.account
-    .refresh({ payload: { refresh: stored.refresh } })
-    .then((value) => ({ ok: true as const, value }), () => ({ ok: false as const }))
+  const refreshed = await http.account.refresh({ payload: { refresh: stored.refresh } }).then(
+    (value) => ({ ok: true as const, value }),
+    () => ({ ok: false as const }),
+  )
   if (!refreshed.ok) return { status: "signed-out" }
   await credentials.save(refreshed.value.tokens)
   const retry = await http.account.me({}).then(
@@ -181,6 +195,10 @@ async function restoreSession(http: Http.Client, stored: RemoteAccount.Tokens | 
 /** The tagged error's discriminator, without assuming the shape of a success. */
 function tagOf(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || !("_tag" in value)) return undefined
-  const tag = (value as { _tag: unknown })._tag
+  const tag = value._tag
   return typeof tag === "string" ? tag : undefined
+}
+
+function isUnauthorized(value: unknown) {
+  return tagOf(value) === "UnauthorizedError"
 }

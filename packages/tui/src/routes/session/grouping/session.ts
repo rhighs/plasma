@@ -26,10 +26,7 @@ export type SessionGroup = {
   children: readonly GroupNode<SessionEntry, GroupKind>[]
   size: number
   completed: boolean
-} & (
-  | { kind: "reasoning" | "instructions" }
-  | { kind: "activity" | "tools"; pending: PartRef[] }
-)
+} & ({ kind: "reasoning" | "instructions" } | { kind: "activity" | "tools"; pending: PartRef[] })
 
 /** Experimental transcript detail; undefined selects the default production rules. */
 export type Verbosity = "low" | "medium" | "high"

@@ -24,7 +24,7 @@ export type Event = typeof Event.Type
 export const Handler = Schema.Struct({
   command: Schema.Trim.pipe(Schema.check(Schema.isNonEmpty())).annotate({
     description:
-      "Shell command run with the event as JSON on stdin. A command starting with `supercode ` runs this supercode binary. Exit 0 continues (stdout may be JSON with `decision: \"block\"`, `reason` and `context`); exit 2 blocks with stderr as the reason; any other exit is reported and ignored.",
+      'Shell command run with the event as JSON on stdin. A command starting with `supercode ` runs this supercode binary. Exit 0 continues (stdout may be JSON with `decision: "block"`, `reason` and `context`); exit 2 blocks with stderr as the reason; any other exit is reported and ignored.',
   }),
   matcher: Schema.String.pipe(optional).annotate({
     description:

@@ -165,7 +165,7 @@ function resourceServer(
         if (input.urlElicitation) {
           const url = "https://example.com/authorize"
           // Modern servers cannot call elicitInput; they return input_required and the client retries.
-          protocol.setRequestHandler("tools/call", async (request, ctx) => {
+          protocol.setRequestHandler("tools/call", async (_request, ctx) => {
             const responses = ctx.mcpReq.inputResponses
             if (input.modern && !responses)
               return inputRequired({ inputRequests: { auth: inputRequired.elicitUrl({ message: "Authorize", url }) } })

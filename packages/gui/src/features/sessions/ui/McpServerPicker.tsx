@@ -1,13 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, Search, Settings } from "../../../shared/ui/icons";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { HarnessIcon } from "./HarnessIcon";
-import {
-  MCP_PROVIDER_LABELS,
-  type McpConnection,
-} from "../../settings/model/mcp";
-import { mcpPickerServers } from "../model/mcpPicker";
-import type { HarnessId } from "../model/session";
+import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { ChevronDown, Search, Settings } from "../../../shared/ui/icons"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { HarnessIcon } from "./HarnessIcon"
+import { MCP_PROVIDER_LABELS, type McpConnection } from "../../settings/model/mcp"
+import { mcpPickerServers } from "../model/mcpPicker"
+import type { HarnessId } from "../model/session"
 
 export function McpServerPicker({
   connections,
@@ -19,51 +16,46 @@ export function McpServerPicker({
   onManage,
   onDismiss,
 }: {
-  connections: McpConnection[];
-  harness: HarnessId;
-  claudeStatus: ReadonlyMap<string, string>;
-  loading: boolean;
-  error: string;
-  onPick: (server: McpConnection) => void;
-  onManage: () => void;
-  onDismiss: (reason: "escape" | "outside") => void;
+  connections: McpConnection[]
+  harness: HarnessId
+  claudeStatus: ReadonlyMap<string, string>
+  loading: boolean
+  error: string
+  onPick: (server: McpConnection) => void
+  onManage: () => void
+  onDismiss: (reason: "escape" | "outside") => void
 }) {
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const listboxId = `mcp-server-picker-${useId()}`;
-  const search = useRef<HTMLInputElement>(null);
-  const picker = useRef<HTMLDivElement>(null);
-  const activeOption = useRef<HTMLButtonElement>(null);
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  const [query, setQuery] = useState("")
+  const [active, setActive] = useState(0)
+  const listboxId = `mcp-server-picker-${useId()}`
+  const search = useRef<HTMLInputElement>(null)
+  const picker = useRef<HTMLDivElement>(null)
+  const activeOption = useRef<HTMLButtonElement>(null)
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   const servers = useMemo(
     () => mcpPickerServers(connections, harness, claudeStatus, query),
     [connections, harness, claudeStatus, query],
-  );
-  const selectable = servers.flatMap((server, index) =>
-    server.availability === "available" ? [index] : [],
-  );
+  )
+  const selectable = servers.flatMap((server, index) => (server.availability === "available" ? [index] : []))
 
   useEffect(() => {
-    search.current?.focus();
-  }, []);
+    search.current?.focus()
+  }, [])
   useEffect(() => {
-    setActive(selectable[0] ?? 0);
-  }, [query, connections, harness, claudeStatus]);
+    setActive(selectable[0] ?? 0)
+  }, [query, connections, harness, claudeStatus])
   useEffect(() => {
-    activeOption.current?.scrollIntoView?.({ block: "nearest" });
-  }, [active]);
+    activeOption.current?.scrollIntoView?.({ block: "nearest" })
+  }, [active])
   useEffect(() => {
     const dismissOutside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !picker.current?.contains(event.target)
-      ) {
-        onDismiss("outside");
+      if (event.target instanceof Node && !picker.current?.contains(event.target)) {
+        onDismiss("outside")
       }
-    };
-    document.addEventListener("pointerdown", dismissOutside);
-    return () => document.removeEventListener("pointerdown", dismissOutside);
-  }, [onDismiss]);
+    }
+    document.addEventListener("pointerdown", dismissOutside)
+    return () => document.removeEventListener("pointerdown", dismissOutside)
+  }, [onDismiss])
 
   return (
     <div
@@ -72,11 +64,11 @@ export function McpServerPicker({
       role="dialog"
       aria-label="Choose an MCP server"
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
+        if (event.nativeEvent.isComposing) return
         if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onDismiss("escape");
+          event.preventDefault()
+          event.stopPropagation()
+          onDismiss("escape")
         }
       }}
       className="overflow-hidden rounded-lg border border-content/10 bg-content/5 shadow-xl backdrop-blur-xl"
@@ -89,30 +81,24 @@ export function McpServerPicker({
           aria-controls={listboxId}
           aria-expanded="true"
           aria-activedescendant={
-            servers[active]?.availability === "available"
-              ? `${listboxId}-option-${active}`
-              : undefined
+            servers[active]?.availability === "available" ? `${listboxId}-option-${active}` : undefined
           }
           aria-label="Search MCP servers"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (event.nativeEvent.isComposing) return
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              if (selectable.length === 0) return;
-              const index = selectable.indexOf(active);
-              const offset = event.key === "ArrowDown" ? 1 : -1;
-              setActive(
-                selectable[
-                  (index + offset + selectable.length) % selectable.length
-                ],
-              );
+              event.preventDefault()
+              if (selectable.length === 0) return
+              const index = selectable.indexOf(active)
+              const offset = event.key === "ArrowDown" ? 1 : -1
+              setActive(selectable[(index + offset + selectable.length) % selectable.length])
             }
             if (event.key === "Enter") {
-              event.preventDefault();
-              const server = servers[active];
-              if (server?.availability === "available") onPick(server);
+              event.preventDefault()
+              const server = servers[active]
+              if (server?.availability === "available") onPick(server)
             }
           }}
           className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
@@ -136,9 +122,7 @@ export function McpServerPicker({
         className="max-h-[min(184px,45vh)] overflow-y-auto overscroll-none p-1"
       >
         {loading ? (
-          <p className="px-2 py-2 text-[12px] text-content/50">
-            Checking MCP servers…
-          </p>
+          <p className="px-2 py-2 text-[12px] text-content/50">Checking MCP servers…</p>
         ) : error ? (
           <p role="alert" className="px-2 py-2 text-[12px] text-red-400">
             {error}
@@ -149,7 +133,7 @@ export function McpServerPicker({
           </p>
         ) : (
           servers.map((server, index) => {
-            const available = server.availability === "available";
+            const available = server.availability === "available"
             return (
               <button
                 key={`${server.provider}:${server.scope}:${server.configPath}:${server.name}`}
@@ -161,26 +145,20 @@ export function McpServerPicker({
                 aria-disabled={!available}
                 disabled={!available}
                 onFocus={() => {
-                  if (available) setActive(index);
+                  if (available) setActive(index)
                 }}
                 onMouseEnter={() => {
-                  if (available) setActive(index);
+                  if (available) setActive(index)
                 }}
                 onClick={() => onPick(server)}
                 className={`flex h-11 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${available ? (active === index ? "bg-selection text-content" : "text-content hover:bg-content/5") : "cursor-default text-content/40"}`}
               >
                 <HarnessIcon
-                  harness={
-                    server.provider === "claude_desktop"
-                      ? "claude"
-                      : server.provider
-                  }
+                  harness={server.provider === "claude_desktop" ? "claude" : server.provider}
                   className="size-4 shrink-0"
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px]">
-                    {server.name}
-                  </span>
+                  <span className="block truncate text-[13px]">{server.name}</span>
                   <span className="block truncate text-[11px] text-content/45">
                     {MCP_PROVIDER_LABELS[server.provider]} · {server.scope}
                   </span>
@@ -195,7 +173,7 @@ export function McpServerPicker({
                       : "Available"}
                 </span>
               </button>
-            );
+            )
           })
         )}
       </div>
@@ -208,5 +186,5 @@ export function McpServerPicker({
         Manage MCP Servers…
       </button>
     </div>
-  );
+  )
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { parseLatex } from "./parser"
-import { LatexParseError } from "./types"
+import { parseLatex } from "./parser.js"
+import { LatexParseError } from "./types.js"
 
 describe("parseLatex", () => {
   test("parses fractions and scripts structurally", () => {

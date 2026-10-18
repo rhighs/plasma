@@ -1,7 +1,4 @@
-import {
-  gitRangeContext,
-  gitStagedContext,
-} from "../../../../platform/tauri/fs";
+import { gitRangeContext, gitStagedContext } from "../../../../platform/tauri/fs"
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -11,19 +8,19 @@ import {
   parseCommitMessage,
   parsePrContent,
   type PrContent,
-} from "../../../../features/source-control/model/gitText";
-import { runClaudeTextPrompt } from "./claudeText";
+} from "../../../../features/source-control/model/gitText"
+import { runClaudeTextPrompt } from "./claudeText"
 
-const GIT_TIMEOUT_MS = 90_000;
+const GIT_TIMEOUT_MS = 90_000
 
 export async function generateClaudeCommitMessage(
   cwd: string,
   signal?: AbortSignal,
   paths?: readonly string[],
 ): Promise<string> {
-  signal?.throwIfAborted();
-  const context = await gitStagedContext(cwd, paths);
-  signal?.throwIfAborted();
+  signal?.throwIfAborted()
+  const context = await gitStagedContext(cwd, paths)
+  signal?.throwIfAborted()
   const output = await runClaudeTextPrompt({
     cwd,
     prompt: buildCommitMessagePrompt({
@@ -33,22 +30,22 @@ export async function generateClaudeCommitMessage(
     }),
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
-  });
-  const parsed = parseCommitMessage(output);
-  if (parsed) return formatCommitMessage(parsed);
-  const snippet = output.trim().replace(/\s+/g, " ").slice(0, 240);
+  })
+  const parsed = parseCommitMessage(output)
+  if (parsed) return formatCommitMessage(parsed)
+  const snippet = output.trim().replace(/\s+/g, " ").slice(0, 240)
   throw new Error(
     snippet
       ? `Could not generate a commit message. Model replied: ${snippet}`
       : "Could not generate a commit message. Claude Code returned no text.",
-  );
+  )
 }
 
 export async function generateClaudePrContent(
   cwd: string,
 ): Promise<(PrContent & { base: string; head: string }) | null> {
-  const range = await gitRangeContext(cwd);
-  let parsed: PrContent | null = null;
+  const range = await gitRangeContext(cwd)
+  let parsed: PrContent | null = null
   try {
     const output = await runClaudeTextPrompt({
       cwd,
@@ -60,36 +57,30 @@ export async function generateClaudePrContent(
         diffPatch: range.diffPatch,
       }),
       timeoutMs: GIT_TIMEOUT_MS,
-    });
-    parsed = parsePrContent(output);
+    })
+    parsed = parsePrContent(output)
   } catch (error) {
-    console.debug("[supercode] pr content", error);
+    console.debug("[supercode] pr content", error)
   }
-  const title =
-    parsed?.title ||
-    range.commitSummary.split(/\r?\n/)[0]?.trim() ||
-    `Update ${range.head}`;
+  const title = parsed?.title || range.commitSummary.split(/\r?\n/)[0]?.trim() || `Update ${range.head}`
   return {
     title,
     body: parsed?.body || range.commitSummary.trim(),
     base: range.base,
     head: range.head,
-  };
+  }
 }
 
-export async function generateClaudeBranchName(
-  cwd: string,
-  message: string,
-): Promise<string | null> {
+export async function generateClaudeBranchName(cwd: string, message: string): Promise<string | null> {
   try {
     const output = await runClaudeTextPrompt({
       cwd,
       prompt: buildBranchNamePrompt(message),
       timeoutMs: GIT_TIMEOUT_MS,
-    });
-    return parseBranchName(output);
+    })
+    return parseBranchName(output)
   } catch (error) {
-    console.debug("[supercode] branch name", error);
-    return null;
+    console.debug("[supercode] branch name", error)
+    return null
   }
 }

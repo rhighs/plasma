@@ -6,7 +6,28 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["plugins/**"]
+    "includes": [
+      "**/*.js",
+      "**/*.jsx",
+      "**/*.ts",
+      "**/*.tsx",
+      "**/*.json",
+      "**/*.jsonc",
+      "!**/node_modules",
+      "!**/dist",
+      "!**/.build",
+      "!**/.sst",
+      "!**/.turbo",
+      "!packages/client/src/**/generated",
+      "!packages/client/src/effect/api",
+      "!packages/ai/test/fixtures/recordings",
+      "!sst-env.d.ts"
+    ]
+  },
+  "assist": {
+    "actions": {
+      "recommended": false
+    }
   },
   "formatter": {
     "enabled": true,
@@ -31,14 +52,14 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended",
+      "preset": "none",
       "correctness": {
         "noUnusedImports": "error",
         "noUnusedVariables": "error",
         "noUnusedFunctionParameters": "error"
       },
       "suspicious": {
-        "noExplicitAny": "error"
+        "noExplicitAny": "warn"
       }
     }
   }

@@ -64,7 +64,10 @@ describe("diff viewer file tree utilities", () => {
 
   test("collapses unary directory chains while flattening", () => {
     const rows = flattenFileTree(
-      buildFileTree([{ file: "packages/supercode/src/cli/app.ts" }, { file: "packages/supercode/src/server/server.ts" }]),
+      buildFileTree([
+        { file: "packages/supercode/src/cli/app.ts" },
+        { file: "packages/supercode/src/server/server.ts" },
+      ]),
     )
 
     expect(rows.map((row) => `${"  ".repeat(row.depth)}${row.kind}:${row.name}`)).toEqual([

@@ -27,11 +27,7 @@ type Bucket = { key: string; name: string; steps: WorkflowStep[]; phase?: Workfl
 
 export const live = (run: WorkflowRun) => LIVE.has(run.status)
 
-export function stages(
-  run: WorkflowRun,
-  steps: readonly WorkflowStep[],
-  tasks: readonly TaskInfo[],
-): Stage[] {
+export function stages(run: WorkflowRun, steps: readonly WorkflowStep[], tasks: readonly TaskInfo[]): Stage[] {
   const wrappers = steps.filter((s) => s.kind === "step").map((s) => `${s.id}/`)
   const unit = (s: WorkflowStep) => WORK.has(s.kind) && !wrappers.some((w) => s.id.startsWith(w))
   const buckets: Bucket[] = []
@@ -54,9 +50,7 @@ export function stages(
     const units = b.steps.filter(unit)
     const ids = new Set(units.map((s) => s.id))
     const taskIDs = new Set(units.flatMap((s) => (s.taskID ? [s.taskID] : [])))
-    const owned = tasks.filter(
-      (t) => taskIDs.has(t.id) || (t.workflow?.runID === run.id && ids.has(t.workflow.stepID)),
-    )
+    const owned = tasks.filter((t) => taskIDs.has(t.id) || (t.workflow?.runID === run.id && ids.has(t.workflow.stepID)))
     const done = units.filter((s) => s.state === "completed").length
     const mark: Mark = (() => {
       if (units.some((s) => BUSY.has(s.state))) return "active"

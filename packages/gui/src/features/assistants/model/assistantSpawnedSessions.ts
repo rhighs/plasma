@@ -1,5 +1,5 @@
-import { unwrapShellCommand } from "../../../integrations/harness/core/shellIntent";
-import { supercodeToolCall } from "../../sessions/model/supercodeToolCall";
+import { unwrapShellCommand } from "../../../integrations/harness/core/shellIntent"
+import { supercodeToolCall } from "../../sessions/model/supercodeToolCall"
 import {
   HARNESSES,
   sessionDraftBlock,
@@ -7,13 +7,11 @@ import {
   type Block,
   type AssistantSpawnedSession,
   type Session,
-} from "../../sessions/model/session";
+} from "../../sessions/model/session"
 
-export function sanitizeAssistantSpawnedSessions(
-  value: unknown,
-): AssistantSpawnedSession[] {
-  if (!Array.isArray(value)) return [];
-  const result = new Map<string, AssistantSpawnedSession>();
+export function sanitizeAssistantSpawnedSessions(value: unknown): AssistantSpawnedSession[] {
+  if (!Array.isArray(value)) return []
+  const result = new Map<string, AssistantSpawnedSession>()
   for (const item of value) {
     if (
       !item ||
@@ -27,7 +25,7 @@ export function sanitizeAssistantSpawnedSessions(
       typeof item.model !== "string" ||
       !item.model.trim()
     )
-      continue;
+      continue
     if (!result.has(item.sessionId))
       result.set(item.sessionId, {
         sessionId: item.sessionId,
@@ -35,9 +33,9 @@ export function sanitizeAssistantSpawnedSessions(
         title: item.title.trim().slice(0, 300) || "Agent session",
         harness: item.harness,
         model: item.model,
-      });
+      })
   }
-  return [...result.values()];
+  return [...result.values()]
 }
 
 /** Record accepted launches and follow-ups; retries never duplicate a card. */
@@ -46,49 +44,36 @@ export function recordAssistantSpawnedSession(
   turnId: string,
   launched: AssistantSpawnedSession,
 ): Session {
-  const index = assistant.blocks.findIndex(
-    (block) => block.id === turnId && block.role === "user",
-  );
-  if (index < 0) return assistant;
-  const block = assistant.blocks[index];
-  if (
-    block.assistantSpawnedSessions?.some(
-      (entry) => entry.sessionId === launched.sessionId,
-    )
-  )
-    return assistant;
-  const blocks = assistant.blocks.slice();
+  const index = assistant.blocks.findIndex((block) => block.id === turnId && block.role === "user")
+  if (index < 0) return assistant
+  const block = assistant.blocks[index]
+  if (block.assistantSpawnedSessions?.some((entry) => entry.sessionId === launched.sessionId)) return assistant
+  const blocks = assistant.blocks.slice()
   blocks[index] = {
     ...block,
     assistantSpawnedSessions: [...(block.assistantSpawnedSessions ?? []), launched],
-  };
-  return { ...assistant, blocks };
+  }
+  return { ...assistant, blocks }
 }
 
 type SessionReceipt = {
-  launches: AssistantSpawnedSession[];
-  listed: AssistantSpawnedSession[];
-  sentSessionId?: string;
-};
+  launches: AssistantSpawnedSession[]
+  listed: AssistantSpawnedSession[]
+  sentSessionId?: string
+}
 
-const blockReceipts = new WeakMap<Block, SessionReceipt>();
+const blockReceipts = new WeakMap<Block, SessionReceipt>()
 
 /** Blocks are immutable, so old receipts only need to be parsed once. */
 function sessionReceipt(block: Block): SessionReceipt {
-  const cached = blockReceipts.get(block);
-  if (cached) return cached;
+  const cached = blockReceipts.get(block)
+  if (cached) return cached
   const found: SessionReceipt = {
     launches: sanitizeAssistantSpawnedSessions(block.assistantSpawnedSessions),
     listed: [],
-  };
-  if (
-    block.tool &&
-    ["completed", "success"].includes(block.tool.status ?? "")
-  ) {
-    const command =
-      block.tool.preview?.kind === "shell"
-        ? block.tool.preview.title
-        : (block.tool.title ?? block.text);
+  }
+  if (block.tool && ["completed", "success"].includes(block.tool.status ?? "")) {
+    const command = block.tool.preview?.kind === "shell" ? block.tool.preview.title : (block.tool.title ?? block.text)
     const call = command
       ? supercodeToolCall({
           ...block,
@@ -97,13 +82,10 @@ function sessionReceipt(block: Block): SessionReceipt {
             preview: { kind: "shell", title: unwrapShellCommand(command) },
           },
         })
-      : undefined;
-    if (
-      call &&
-      ["sessions.start", "sessions.list", "sessions.send"].includes(call.action)
-    ) {
+      : undefined
+    if (call && ["sessions.start", "sessions.list", "sessions.send"].includes(call.action)) {
       try {
-        const receipt = JSON.parse(block.tool.detail ?? "");
+        const receipt = JSON.parse(block.tool.detail ?? "")
         if (
           call.action === "sessions.start" &&
           receipt?.ok === true &&
@@ -116,41 +98,32 @@ function sessionReceipt(block: Block): SessionReceipt {
               sessionId: receipt.result.id,
               title: receipt.result.title ?? "Agent session",
             },
-          ])[0];
-          if (
-            entry &&
-            !found.launches.some(
-              (existing) => existing.sessionId === entry.sessionId,
-            )
-          )
-            found.launches.push(entry);
-        } else if (
-          call.action === "sessions.list" &&
-          receipt?.ok === true &&
-          Array.isArray(receipt.result?.sessions)
-        ) {
+          ])[0]
+          if (entry && !found.launches.some((existing) => existing.sessionId === entry.sessionId))
+            found.launches.push(entry)
+        } else if (call.action === "sessions.list" && receipt?.ok === true && Array.isArray(receipt.result?.sessions)) {
           found.listed = sanitizeAssistantSpawnedSessions(
             receipt.result.sessions.map((session: Record<string, unknown>) => ({
               ...session,
               sessionId: session?.id,
               cwd: receipt.result.cwd,
             })),
-          );
+          )
         } else if (
           call.action === "sessions.send" &&
           receipt?.ok === true &&
           receipt.result?.submitted === true &&
           typeof receipt.result.sessionId === "string"
         ) {
-          found.sentSessionId = receipt.result.sessionId;
+          found.sentSessionId = receipt.result.sessionId
         }
       } catch {
         // Incomplete or truncated output is not a confirmed launch.
       }
     }
   }
-  blockReceipts.set(block, found);
-  return found;
+  blockReceipts.set(block, found)
+  return found
 }
 
 /** Saved chats predate launch metadata, so recover successful CLI receipts too. */
@@ -158,41 +131,40 @@ export function assistantSpawnedSessions(
   blocks: readonly Block[],
   knownSessions: readonly AssistantSpawnedSession[] = [],
 ): AssistantSpawnedSession[] {
-  const known = new Map(knownSessions.map((entry) => [entry.sessionId, entry]));
-  const receipts = blocks.map(sessionReceipt);
+  const known = new Map(knownSessions.map((entry) => [entry.sessionId, entry]))
+  const receipts = blocks.map(sessionReceipt)
   // A listing provides the details for an older accepted follow-up, but
   // listing or reading a session alone never puts a card in the chat.
   for (const receipt of receipts) {
     for (const entry of [...receipt.listed, ...receipt.launches]) {
-      known.set(entry.sessionId, entry);
+      known.set(entry.sessionId, entry)
     }
   }
-  const found = new Map<string, AssistantSpawnedSession>();
+  const found = new Map<string, AssistantSpawnedSession>()
   for (const receipt of receipts) {
     for (const entry of receipt.launches) {
-      if (!found.has(entry.sessionId)) found.set(entry.sessionId, entry);
+      if (!found.has(entry.sessionId)) found.set(entry.sessionId, entry)
     }
-    const sent = receipt.sentSessionId && known.get(receipt.sentSessionId);
-    if (sent && !found.has(sent.sessionId)) found.set(sent.sessionId, sent);
+    const sent = receipt.sentSessionId && known.get(receipt.sentSessionId)
+    if (sent && !found.has(sent.sessionId)) found.set(sent.sessionId, sent)
   }
-  return [...found.values()];
+  return [...found.values()]
 }
 
 /** Where a launched session stands, for its card in the Assistant's chat. */
-export type LaunchedSessionState =
-  "working" | "input" | "draft" | "failed" | "stopped" | "done";
+export type LaunchedSessionState = "working" | "input" | "draft" | "failed" | "stopped" | "done"
 
 export type LaunchedSessionView = {
-  state: LaunchedSessionState;
-  title: string;
-};
+  state: LaunchedSessionState
+  title: string
+}
 
 export function launchedSessionState(session: Session): LaunchedSessionState {
-  if (sessionNeedsInput(session)) return "input";
-  if (session.busy) return "working";
-  if (sessionDraftBlock(session)) return "draft";
-  const notice = session.blocks[session.blocks.length - 1]?.notice;
-  if (notice === "error") return "failed";
-  if (notice === "interrupt") return "stopped";
-  return "done";
+  if (sessionNeedsInput(session)) return "input"
+  if (session.busy) return "working"
+  if (sessionDraftBlock(session)) return "draft"
+  const notice = session.blocks[session.blocks.length - 1]?.notice
+  if (notice === "error") return "failed"
+  if (notice === "interrupt") return "stopped"
+  return "done"
 }

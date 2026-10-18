@@ -63,7 +63,9 @@ await Promise.all(
     Bun.write(path.join(project, "src", `file-${index}.ts`), lines(`file ${index}`, 100)),
   ),
 )
-await $`git init -q && git add . && git -c user.email=bench@supercode -c user.name=bench commit -qm init`.cwd(project).quiet()
+await $`git init -q && git add . && git -c user.email=bench@supercode -c user.name=bench commit -qm init`
+  .cwd(project)
+  .quiet()
 
 const projectID = Project.ID.make("bench-project")
 const sessions = Array.from({ length: sessionCount }, (_, index) =>

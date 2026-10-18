@@ -1755,8 +1755,7 @@ describe("SessionExecution interrupt continuation", () => {
       const context = yield* buildExecution(scope, (input) =>
         Effect.suspend(() => {
           drains.push(input.promotable)
-          if (drains.length === 1)
-            return Deferred.succeed(draining, undefined).pipe(Effect.andThen(Effect.never))
+          if (drains.length === 1) return Deferred.succeed(draining, undefined).pipe(Effect.andThen(Effect.never))
           if (drains.length === 2) return Deferred.succeed(resumed, undefined).pipe(Effect.andThen(Effect.never))
           return Effect.void
         }),

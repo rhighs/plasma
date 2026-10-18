@@ -80,7 +80,12 @@ const hold = (signal: AbortSignal) =>
 const marker: RemoteFrame.FromMachine = { t: "resync_required", reason: "queue_overflow" }
 
 /** The frame `durable(seq)` is expected to become; the mapping test pins the relation. */
-const frame = (seq: number): RemoteFrame.Event => ({ t: "evt", session_id: "sc_1", event_seq: seq, event: durable(seq) })
+const frame = (seq: number): RemoteFrame.Event => ({
+  t: "evt",
+  session_id: "sc_1",
+  event_seq: seq,
+  event: durable(seq),
+})
 
 describe("pump frame mapping", () => {
   test("a durable session event keeps its aggregate sequence and its payload verbatim", () => {
@@ -97,7 +102,12 @@ describe("pump frame mapping", () => {
   })
 
   test("a permission event names its session like every other session-scoped event", () => {
-    const event = { id: "evt_p", type: "permission.asked", created: 1, data: { id: "per_1", sessionID: "sc_9", action: "read" } }
+    const event = {
+      id: "evt_p",
+      type: "permission.asked",
+      created: 1,
+      data: { id: "per_1", sessionID: "sc_9", action: "read" },
+    }
     expect(Pump.frameOf(event)).toMatchObject({ t: "evt", session_id: "sc_9", ephemeral: true })
   })
 

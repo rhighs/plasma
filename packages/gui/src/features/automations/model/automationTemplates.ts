@@ -1,4 +1,4 @@
-import type { AutomationScheduleKind, AutomationTriggerKind } from "./automations";
+import type { AutomationScheduleKind, AutomationTriggerKind } from "./automations"
 
 export const AUTOMATION_TEMPLATE_CATEGORIES = [
   { id: "popular", label: "Popular" },
@@ -7,10 +7,9 @@ export const AUTOMATION_TEMPLATE_CATEGORIES = [
   { id: "incidents", label: "Incidents & Triage" },
   { id: "research", label: "Data & Research" },
   { id: "environment", label: "Environment" },
-] as const;
+] as const
 
-export type AutomationTemplateCategoryId =
-  (typeof AUTOMATION_TEMPLATE_CATEGORIES)[number]["id"];
+export type AutomationTemplateCategoryId = (typeof AUTOMATION_TEMPLATE_CATEGORIES)[number]["id"]
 
 export type AutomationTemplateIcon =
   | "search"
@@ -22,26 +21,26 @@ export type AutomationTemplateIcon =
   | "inbox"
   | "gauge"
   | "terminal"
-  | "note";
+  | "note"
 
 export type AutomationTemplate = {
-  id: string;
-  category: Exclude<AutomationTemplateCategoryId, "popular">;
-  popular?: boolean;
-  icon: AutomationTemplateIcon;
-  name: string;
-  description: string;
-  prompt: string;
+  id: string
+  category: Exclude<AutomationTemplateCategoryId, "popular">
+  popular?: boolean
+  icon: AutomationTemplateIcon
+  name: string
+  description: string
+  prompt: string
   trigger: {
-    kind: AutomationTriggerKind;
-    event: string;
-    scheduleKind?: AutomationScheduleKind;
-    time?: string;
-    dayOfWeek?: number;
-    minute?: number;
-  };
-  triggerLabel: string;
-};
+    kind: AutomationTriggerKind
+    event: string
+    scheduleKind?: AutomationScheduleKind
+    time?: string
+    dayOfWeek?: number
+    minute?: number
+  }
+  triggerLabel: string
+}
 
 export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
   {
@@ -50,8 +49,7 @@ export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
     popular: true,
     icon: "alert",
     name: "Find critical bugs",
-    description:
-      "Analyze recent commits for high-severity correctness bugs and submit safe fixes",
+    description: "Analyze recent commits for high-severity correctness bugs and submit safe fixes",
     trigger: {
       kind: "time",
       event: "weekdays",
@@ -76,8 +74,7 @@ At the end, summarize what you found, what you changed, and anything that still 
     popular: true,
     icon: "search",
     name: "Scan codebase for vulnerabilities",
-    description:
-      "Review the full repository on a schedule and alert on validated high-impact security issues",
+    description: "Review the full repository on a schedule and alert on validated high-impact security issues",
     trigger: {
       kind: "time",
       event: "weekly",
@@ -102,8 +99,7 @@ Only report issues you can validate with concrete evidence. Do not invent CVEs. 
     popular: true,
     icon: "file",
     name: "Generate docs",
-    description:
-      "Create and update developer documentation for recently changed or under-documented code",
+    description: "Create and update developer documentation for recently changed or under-documented code",
     trigger: {
       kind: "time",
       event: "weekly",
@@ -127,8 +123,7 @@ Open a concise summary of what docs you changed and why.`,
     popular: true,
     icon: "check",
     name: "Add test coverage",
-    description:
-      "Review recent changes and add tests for high-risk logic that lacks adequate coverage",
+    description: "Review recent changes and add tests for high-risk logic that lacks adequate coverage",
     trigger: {
       kind: "time",
       event: "weekdays",
@@ -150,8 +145,7 @@ Summarize which tests you added and which gaps remain.`,
     category: "review",
     icon: "pr",
     name: "Review pull requests",
-    description:
-      "When a pull request is opened, review the diff for bugs, regressions, and missing tests",
+    description: "When a pull request is opened, review the diff for bugs, regressions, and missing tests",
     trigger: {
       kind: "github",
       event: "pull_request_opened",
@@ -172,8 +166,7 @@ Leave a structured review: blockers first, then suggestions. Do not nitpick form
     category: "review",
     icon: "pr",
     name: "Review draft PRs",
-    description:
-      "Give early feedback when a draft pull request is opened so issues are caught before review",
+    description: "Give early feedback when a draft pull request is opened so issues are caught before review",
     trigger: {
       kind: "github",
       event: "draft_opened",
@@ -188,8 +181,7 @@ Focus on direction, missing tests, and likely bugs — not polish. Call out anyt
     category: "security",
     icon: "lock",
     name: "Audit dependencies",
-    description:
-      "Check lockfiles and manifests for vulnerable, abandoned, or unexpectedly upgraded packages",
+    description: "Check lockfiles and manifests for vulnerable, abandoned, or unexpectedly upgraded packages",
     trigger: {
       kind: "time",
       event: "weekly",
@@ -212,8 +204,7 @@ Report what is risky, what you changed, and what still needs a human.`,
     category: "security",
     icon: "lock",
     name: "Scan for secrets",
-    description:
-      "Search the working tree and recent history for committed credentials, tokens, and keys",
+    description: "Search the working tree and recent history for committed credentials, tokens, and keys",
     trigger: {
       kind: "time",
       event: "weekly",
@@ -231,8 +222,7 @@ Look for API keys, tokens, private keys, .env files, and credentials in config. 
     category: "incidents",
     icon: "inbox",
     name: "Triage GitHub issues",
-    description:
-      "When a GitHub issue is opened, inspect the repo and add a concrete reproduction or next step",
+    description: "When a GitHub issue is opened, inspect the repo and add a concrete reproduction or next step",
     trigger: {
       kind: "github",
       event: "issue_opened",
@@ -250,8 +240,7 @@ Look for API keys, tokens, private keys, .env files, and credentials in config. 
     category: "incidents",
     icon: "inbox",
     name: "Triage new issues",
-    description:
-      "When a Linear issue is created, inspect the repo and add a concrete reproduction or next step",
+    description: "When a Linear issue is created, inspect the repo and add a concrete reproduction or next step",
     trigger: {
       kind: "linear",
       event: "issue_created",
@@ -269,8 +258,7 @@ Look for API keys, tokens, private keys, .env files, and credentials in config. 
     category: "incidents",
     icon: "alert",
     name: "Watch failing checks",
-    description:
-      "On a weekday morning, run the project's tests and diagnose anything that is already red",
+    description: "On a weekday morning, run the project's tests and diagnose anything that is already red",
     trigger: {
       kind: "time",
       event: "weekdays",
@@ -292,8 +280,7 @@ Do not add new test infrastructure. Do not "fix" flakes by weakening assertions.
     category: "research",
     icon: "note",
     name: "Weekly changelog",
-    description:
-      "Summarize the week's commits into a changelog humans can actually read",
+    description: "Summarize the week's commits into a changelog humans can actually read",
     trigger: {
       kind: "time",
       event: "weekly",
@@ -311,8 +298,7 @@ Group by user-facing changes, fixes, and internal work. Skip noise (formatting, 
     category: "environment",
     icon: "gauge",
     name: "Repo health check",
-    description:
-      "Inspect the working tree, stale branches, and obvious project-setup drift on a schedule",
+    description: "Inspect the working tree, stale branches, and obvious project-setup drift on a schedule",
     trigger: {
       kind: "time",
       event: "weekly",
@@ -335,8 +321,7 @@ Fix the small, clearly correct issues. Report the rest with file paths. Do not d
     category: "environment",
     icon: "terminal",
     name: "Environment doctor",
-    description:
-      "Verify the project still installs and boots from a clean working copy",
+    description: "Verify the project still installs and boots from a clean working copy",
     trigger: {
       kind: "time",
       event: "weekly",
@@ -351,13 +336,11 @@ Follow the README / documented install steps as closely as possible. Note any mi
 
 End with a pass/fail and the exact commands you ran.`,
   },
-];
+]
 
-export function templatesForCategory(
-  category: AutomationTemplateCategoryId,
-): AutomationTemplate[] {
+export function templatesForCategory(category: AutomationTemplateCategoryId): AutomationTemplate[] {
   if (category === "popular") {
-    return AUTOMATION_TEMPLATES.filter((template) => template.popular);
+    return AUTOMATION_TEMPLATES.filter((template) => template.popular)
   }
-  return AUTOMATION_TEMPLATES.filter((template) => template.category === category);
+  return AUTOMATION_TEMPLATES.filter((template) => template.category === category)
 }

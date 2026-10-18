@@ -58,9 +58,7 @@ const startEntries = Effect.fnUntraced(function* (
       reload: service.reload,
     },
   })
-  yield* ConfigSkillPlugin.Plugin.effect(
-    pluginHost,
-  ).pipe(
+  yield* ConfigSkillPlugin.Plugin.effect(pluginHost).pipe(
     Effect.provide(Config.testLayer(entries, compatibility)),
     Effect.provideService(SkillDiscovery.Service, discovery),
     Effect.provideService(Global.Service, Global.Service.of({ ...Global.make(config ? { config } : {}), home })),
@@ -461,7 +459,10 @@ describe("ConfigSkillPlugin.Plugin", () => {
                 JSON.stringify({ enabledPlugins: { "kit@market": true, "off@market": false } }),
               )
               if (claude)
-                await Bun.write(path.join(project, "supercode.json"), JSON.stringify({ compat: { claude: { skills: true } } }))
+                await Bun.write(
+                  path.join(project, "supercode.json"),
+                  JSON.stringify({ compat: { claude: { skills: true } } }),
+                )
             })
 
             const discovered = yield* discover(project, global)
@@ -495,4 +496,3 @@ describe("ConfigSkillPlugin.Plugin", () => {
       ),
     )
 })
-

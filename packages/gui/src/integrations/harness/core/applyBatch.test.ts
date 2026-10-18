@@ -1,16 +1,13 @@
-import { describe, expect, it } from "vitest";
-import {
-  newSession,
-  type Session,
-} from "../../../features/sessions/model/session";
-import { applyHarnessEvent, applyHarnessEvents } from "./apply";
-import type { HarnessEvent } from "./types";
+import { describe, expect, it } from "vitest"
+import { newSession, type Session } from "../../../features/sessions/model/session"
+import { applyHarnessEvent, applyHarnessEvents } from "./apply"
+import type { HarnessEvent } from "./types"
 
 function content(session: Session) {
   return {
     ...session,
     blocks: session.blocks.map(({ id: _id, ...block }) => block),
-  };
+  }
 }
 
 function conversation(): Session {
@@ -20,7 +17,7 @@ function conversation(): Session {
       { id: "user", role: "user", text: "Help" },
       { id: "reply", role: "assistant", text: "Hello", streaming: true },
     ],
-  };
+  }
 }
 
 describe("batched harness events", () => {
@@ -52,48 +49,46 @@ describe("batched harness events", () => {
       { type: "tool.updated", callId: "read", status: "completed" },
       { type: "message.delta", text: "Done" },
       { type: "message.delta", text: "." },
-    ];
-    const session = conversation();
-    expect(content(applyHarnessEvents(session, events))).toEqual(
-      content(events.reduce(applyHarnessEvent, session)),
-    );
-    expect(session.blocks[1].text).toBe("Hello");
-  });
+    ]
+    const session = conversation()
+    expect(content(applyHarnessEvents(session, events))).toEqual(content(events.reduce(applyHarnessEvent, session)))
+    expect(session.blocks[1].text).toBe("Hello")
+  })
 
   it("does not treat combined token fragments as a snapshot of existing text", () => {
-    const session = conversation();
-    session.blocks[1].text = "abc";
+    const session = conversation()
+    session.blocks[1].text = "abc"
     const events: HarnessEvent[] = [
       { type: "message.delta", text: "a" },
       { type: "message.delta", text: "bc" },
-    ];
-    expect(applyHarnessEvents(session, events).blocks[1].text).toBe("abcabc");
-  });
+    ]
+    expect(applyHarnessEvents(session, events).blocks[1].text).toBe("abcabc")
+  })
 
   it("retains identity for empty reasoning and repeated full snapshots", () => {
-    const session = conversation();
-    expect(applyHarnessEvents(session, [])).toBe(session);
+    const session = conversation()
+    expect(applyHarnessEvents(session, [])).toBe(session)
     expect(
       applyHarnessEvents(session, [
         { type: "reasoning.delta", text: "" },
         { type: "reasoning.delta", text: "" },
       ]),
-    ).toBe(session);
+    ).toBe(session)
     expect(
       applyHarnessEvents(session, [
         { type: "message.delta", text: "Hello" },
         { type: "message.delta", text: "Hello" },
       ]),
-    ).toBe(session);
-  });
+    ).toBe(session)
+  })
 
   it("handles ten simultaneous long histories without cloning history blocks", () => {
     const events: HarnessEvent[] = Array.from({ length: 64 }, (_, index) => ({
       type: "message.delta",
       text: ` token-${index}`,
-    }));
+    }))
     for (let thread = 0; thread < 10; thread++) {
-      const session = conversation();
+      const session = conversation()
       session.blocks = [
         ...Array.from({ length: 2_000 }, (_, index) => ({
           id: `history-${index}`,
@@ -101,12 +96,12 @@ describe("batched harness events", () => {
           text: `History ${index}`,
         })),
         ...session.blocks,
-      ];
-      const next = applyHarnessEvents(session, events);
-      expect(next).toEqual(events.reduce(applyHarnessEvent, session));
+      ]
+      const next = applyHarnessEvents(session, events)
+      expect(next).toEqual(events.reduce(applyHarnessEvent, session))
       for (let index = 0; index < 2_001; index++) {
-        expect(next.blocks[index]).toBe(session.blocks[index]);
+        expect(next.blocks[index]).toBe(session.blocks[index])
       }
     }
-  });
-});
+  })
+})

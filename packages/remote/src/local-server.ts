@@ -11,10 +11,8 @@ import { Effect, Schema } from "effect"
  * same HTTP surface and publishes the answer. Nothing here decides anything —
  * the machine stays the authority and the control plane's copy is a cache.
  *
- * The generated client types describe the *decoded* shape of a response, where
- * a timestamp is a `DateTime`. Over the wire it is epoch milliseconds, which is
- * what actually arrives, so the wire shapes are declared here and the response
- * is narrowed once, at this boundary.
+ * The small wire interfaces below name only the fields this snapshot needs,
+ * keeping this mapping independent of the local client's richer response types.
  */
 export class SnapshotError extends Schema.TaggedError<SnapshotError>()("RemoteSnapshotError", {
   message: Schema.String,
@@ -92,17 +90,18 @@ export function sessionsFrom(
   sessions: ReadonlyArray<SessionWire>,
   workspaceByDirectory: ReadonlyMap<string, string>,
 ): ReadonlyArray<RemoteFrame.Session> {
-  return sessions.map((session) => ({
-    session_id: session.id,
-    ...(workspaceByDirectory.get(session.location.directory) === undefined
-      ? {}
-      : { workspace_id: workspaceByDirectory.get(session.location.directory)! }),
-    ...(session.parentID === undefined ? {} : { parent_id: session.parentID }),
-    ...(session.title === undefined ? {} : { title: session.title }),
-    ...(session.outcome === undefined ? {} : { outcome: session.outcome }),
-    status: session.time.idle !== undefined && session.time.idle >= session.time.updated ? "idle" : "running",
-    last_activity_at: session.time.updated,
-  }))
+  return sessions.map((session) => {
+    const workspaceID = workspaceByDirectory.get(session.location.directory)
+    return {
+      session_id: session.id,
+      ...(workspaceID === undefined ? {} : { workspace_id: workspaceID }),
+      ...(session.parentID === undefined ? {} : { parent_id: session.parentID }),
+      ...(session.title === undefined ? {} : { title: session.title }),
+      ...(session.outcome === undefined ? {} : { outcome: session.outcome }),
+      status: session.time.idle !== undefined && session.time.idle >= session.time.updated ? "idle" : "running",
+      last_activity_at: session.time.updated,
+    }
+  })
 }
 
 export function directoryIndex(workspaces: ReadonlyArray<RemoteFrame.Workspace>): ReadonlyMap<string, string> {
@@ -140,11 +139,11 @@ export const read = (options: Options): Effect.Effect<Snapshot, SnapshotError> =
   Effect.tryPromise({
     try: async () => {
       const client = Supercode.make({ baseUrl: options.baseUrl, headers: options.headers })
-      const projects = (await client.project.list()) as unknown as ReadonlyArray<ProjectWire>
+      const projects = await client.project.list()
       const worktrees = new Map<string, ReadonlyArray<WorktreeWire>>(
         await Promise.all(
           projects.map(async (project) => {
-            const list = (await client.worktree.list({ projectID: project.id })) as unknown as ReadonlyArray<WorktreeWire>
+            const list = await client.worktree.list({ projectID: project.id })
             return [project.id, list] as const
           }),
         ),
@@ -156,11 +155,11 @@ export const read = (options: Options): Effect.Effect<Snapshot, SnapshotError> =
       const limit = options.sessionLimit ?? 100
       const perProject = await Promise.all(
         projects.map(async (project) => {
-          const response = (await client.session.list({
+          const response = await client.session.list({
             directory: project.canonical,
             limit,
             order: "desc",
-          })) as unknown as { data: ReadonlyArray<SessionWire> }
+          })
           return response.data
         }),
       )

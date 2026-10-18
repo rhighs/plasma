@@ -8,9 +8,9 @@ import {
   useSyncExternalStore,
   type FormEvent,
   type ReactNode,
-} from "react";
-import { AccessPicker } from "../../sessions/ui/AccessPicker";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
+} from "react"
+import { AccessPicker } from "../../sessions/ui/AccessPicker"
+import { HarnessIcon } from "../../sessions/ui/HarnessIcon"
 import {
   AlertCircle,
   CheckCircle,
@@ -32,19 +32,19 @@ import {
   Trash2,
   X,
   Zap,
-} from "../../../shared/ui/icons";
-import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark";
-import { ModelControlPills, ModelPicker } from "../../sessions/ui/ModelPicker";
-import { Popover } from "../../../shared/ui/Popover";
-import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
-import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker";
-import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
-import { SkillPromptField } from "../../skills/ui/SkillPromptField";
-import { OverlayNav } from "../../../app/shell/TitleBar";
-import { WindowControls } from "../../../app/shell/WindowControls";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
+} from "../../../shared/ui/icons"
+import { InboxProviderMark } from "../../inbox/ui/InboxProviderMark"
+import { ModelControlPills, ModelPicker } from "../../sessions/ui/ModelPicker"
+import { Popover } from "../../../shared/ui/Popover"
+import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon"
+import { ProjectMascot } from "../../projects/ui/ProjectMascot"
+import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker"
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
+import { SkillPromptField } from "../../skills/ui/SkillPromptField"
+import { OverlayNav } from "../../../app/shell/TitleBar"
+import { WindowControls } from "../../../app/shell/WindowControls"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos"
 import {
   AUTOMATION_WEEKDAYS,
   applyTriggers,
@@ -72,33 +72,33 @@ import {
   type AutomationRun,
   type AutomationTrigger,
   type AutomationTriggerKind,
-} from "../model/automations";
+} from "../model/automations"
 import {
   AUTOMATION_TEMPLATE_CATEGORIES,
   templatesForCategory,
   type AutomationTemplate,
   type AutomationTemplateCategoryId,
   type AutomationTemplateIcon,
-} from "../model/automationTemplates";
+} from "../model/automationTemplates"
+import { AZUREDEVOPS_CHANGE_EVENT, azureDevOpsConnected } from "../../inbox/model/azureDevOps"
+import { gitBranches } from "../../../platform/tauri/fs"
+import { formatRelativeTime, githubStatus } from "../../inbox/model/githubTasks"
+import { GITLAB_CHANGE_EVENT, gitlabConnected } from "../../inbox/model/gitlab"
+import { LAYER } from "../../../shared/lib/layers"
+import { LINEAR_CHANGE_EVENT, linearConnected } from "../../inbox/model/linear"
+import { JIRA_CHANGE_EVENT, jiraConnected } from "../../inbox/model/jira"
 import {
-  AZUREDEVOPS_CHANGE_EVENT,
-  azureDevOpsConnected,
-} from "../../inbox/model/azureDevOps";
-import { gitBranches } from "../../../platform/tauri/fs";
-import { formatRelativeTime, githubStatus } from "../../inbox/model/githubTasks";
-import { GITLAB_CHANGE_EVENT, gitlabConnected } from "../../inbox/model/gitlab";
-import { LAYER } from "../../../shared/lib/layers";
-import { LINEAR_CHANGE_EVENT, linearConnected } from "../../inbox/model/linear";
-import { JIRA_CHANGE_EVENT, jiraConnected } from "../../inbox/model/jira";
-import { defaultSessionChoice, firstEnabledHarness, modelsFor, preferredModelId, resolveModel } from "../../sessions/model/models";
-import { projectKey, projectName } from "../../../shared/lib/paths";
-import { IS_MAC } from "../../../platform/tauri/platform";
-import { looksLikeProject, type RecentProject } from "../../projects/model/recents";
-import {
-  loadSessionFolders,
-  subscribeSessionFolders,
-} from "../../sessions/model/sessionFolders";
-import { loadModelControls, subscribeModelControls } from "../../settings/model/settings";
+  defaultSessionChoice,
+  firstEnabledHarness,
+  modelsFor,
+  preferredModelId,
+  resolveModel,
+} from "../../sessions/model/models"
+import { projectKey, projectName } from "../../../shared/lib/paths"
+import { IS_MAC } from "../../../platform/tauri/platform"
+import { looksLikeProject, type RecentProject } from "../../projects/model/recents"
+import { loadSessionFolders, subscribeSessionFolders } from "../../sessions/model/sessionFolders"
+import { loadModelControls, subscribeModelControls } from "../../settings/model/settings"
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
@@ -108,28 +108,25 @@ import {
   resolveTabGroupLabel,
   resolveTabGroupLogo,
   resolveTabGroupMascot,
-} from "../../workspace/model/tabGroups";
+} from "../../workspace/model/tabGroups"
 
 type Props = {
-  besideRail?: boolean;
-  compactRail?: boolean;
-  cwd?: string;
-  recents: RecentProject[];
-  onClose: () => void;
-  onToggleSidebar?: () => void;
-  onLaunch: (
-    automation: Automation,
-    run: AutomationRun,
-  ) => void | Promise<void>;
-  onOpenSession: (sessionId: string) => void | Promise<void>;
-};
+  besideRail?: boolean
+  compactRail?: boolean
+  cwd?: string
+  recents: RecentProject[]
+  onClose: () => void
+  onToggleSidebar?: () => void
+  onLaunch: (automation: Automation, run: AutomationRun) => void | Promise<void>
+  onOpenSession: (sessionId: string) => void | Promise<void>
+}
 
 const ACTION =
-  "inline-flex items-center gap-1.5 rounded-md px-3 text-[12px] disabled:cursor-default disabled:opacity-40";
-const ACTION_FILLED = `${ACTION} h-6.5 bg-content font-medium text-background-base hover:bg-content/80`;
-const ACTION_OUTLINE = `${ACTION} h-7 border border-content/15 text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content`;
+  "inline-flex items-center gap-1.5 rounded-md px-3 text-[12px] disabled:cursor-default disabled:opacity-40"
+const ACTION_FILLED = `${ACTION} h-6.5 bg-content font-medium text-background-base hover:bg-content/80`
+const ACTION_OUTLINE = `${ACTION} h-7 border border-content/15 text-content/80 hover:border-content/30 hover:bg-content/10 hover:text-content`
 
-let rememberedAutomationId: string | null = null;
+let rememberedAutomationId: string | null = null
 
 export function AutomationsView({
   besideRail = false,
@@ -148,32 +145,19 @@ export function AutomationsView({
       data-app-automations
       className="flex min-h-0 min-w-0 flex-1 flex-col text-content"
     >
-      <div
-        className="flex h-10 shrink-0 select-none items-center border-b border-stroke"
-        data-tauri-drag-region="deep"
-      >
+      <div className="flex h-10 shrink-0 select-none items-center border-b border-stroke" data-tauri-drag-region="deep">
         {IS_MAC && compactRail ? <div className="w-4 shrink-0" /> : null}
         {IS_MAC && !besideRail ? <div className="w-[78px] shrink-0" /> : null}
-        {besideRail ? null : (
-          <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
-        )}
+        {besideRail ? null : <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />}
         <div className="flex min-w-0 flex-1 items-center gap-2 px-3 text-[13px]">
-          <Zap
-            className="size-3.5 shrink-0 text-content/45"
-            strokeWidth={1.75}
-          />
+          <Zap className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
           <span className="min-w-0 truncate text-content">Automations</span>
         </div>
         {IS_MAC ? null : <WindowControls />}
       </div>
-      <AutomationsContent
-        cwd={cwd}
-        recents={recents}
-        onLaunch={onLaunch}
-        onOpenSession={onOpenSession}
-      />
+      <AutomationsContent cwd={cwd} recents={recents} onLaunch={onLaunch} onOpenSession={onOpenSession} />
     </div>
-  );
+  )
 }
 
 function AutomationsContent({
@@ -182,172 +166,155 @@ function AutomationsContent({
   onLaunch,
   onOpenSession,
 }: Pick<Props, "cwd" | "recents" | "onLaunch" | "onOpenSession">) {
-  const [automations, setAutomations] = useState<Automation[]>(
-    () => peekAutomations() ?? [],
-  );
-  const [runs, setRuns] = useState<AutomationRun[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(
-    rememberedAutomationId,
-  );
-  const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(() => peekAutomations() === null);
-  const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<AutomationDraft | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [running, setRunning] = useState<string | null>(null);
-  const logos = useTabGroupLogos();
-  const [groupLabels] = useState(loadTabGroupLabels);
-  const [groupMascots] = useState(loadTabGroupMascots);
-  const [groupColors] = useState(loadTabGroupColors);
-  const [groupCustomColors] = useState(loadTabGroupCustomColors);
+  const [automations, setAutomations] = useState<Automation[]>(() => peekAutomations() ?? [])
+  const [runs, setRuns] = useState<AutomationRun[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(rememberedAutomationId)
+  const [query, setQuery] = useState("")
+  const [loading, setLoading] = useState(() => peekAutomations() === null)
+  const [error, setError] = useState<string | null>(null)
+  const [draft, setDraft] = useState<AutomationDraft | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [running, setRunning] = useState<string | null>(null)
+  const logos = useTabGroupLogos()
+  const [groupLabels] = useState(loadTabGroupLabels)
+  const [groupMascots] = useState(loadTabGroupMascots)
+  const [groupColors] = useState(loadTabGroupColors)
+  const [groupCustomColors] = useState(loadTabGroupCustomColors)
 
   const refresh = useCallback(async () => {
     try {
-      const next = await listAutomations();
-      setAutomations(next);
+      const next = await listAutomations()
+      setAutomations(next)
       setSelectedId((current) => {
-        const preferred = current ?? rememberedAutomationId;
-        return preferred && next.some((entry) => entry.id === preferred)
-          ? preferred
-          : (next[0]?.id ?? null);
-      });
-      setError(null);
+        const preferred = current ?? rememberedAutomationId
+        return preferred && next.some((entry) => entry.id === preferred) ? preferred : (next[0]?.id ?? null)
+      })
+      setError(null)
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  }, []);
+  }, [])
 
   useEffect(() => {
-    void refresh();
-    return subscribeAutomations(() => void refresh());
-  }, [refresh]);
+    void refresh()
+    return subscribeAutomations(() => void refresh())
+  }, [refresh])
 
   useEffect(() => {
-    rememberedAutomationId = selectedId;
+    rememberedAutomationId = selectedId
     if (!selectedId) {
-      setRuns([]);
-      return;
+      setRuns([])
+      return
     }
-    let cancelled = false;
+    let cancelled = false
     void listAutomationRuns(selectedId)
       .then((next) => {
-        if (!cancelled) setRuns(next);
+        if (!cancelled) setRuns(next)
       })
       .catch(() => {
-        if (!cancelled) setRuns([]);
-      });
+        if (!cancelled) setRuns([])
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [automations, selectedId]);
+      cancelled = true
+    }
+  }, [automations, selectedId])
 
   const visible = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
+    const needle = query.trim().toLocaleLowerCase()
     return automations.filter((automation) => {
-      if (!needle) return true;
-      const project = resolveTabGroupLabel(
-        projectKey(automation.cwd),
-        groupLabels,
-        projectName(automation.cwd),
-      );
+      if (!needle) return true
+      const project = resolveTabGroupLabel(projectKey(automation.cwd), groupLabels, projectName(automation.cwd))
       return `${automation.name}\n${automation.prompt}\n${project}\n${automation.cwd}`
         .toLocaleLowerCase()
-        .includes(needle);
-    });
-  }, [automations, groupLabels, query]);
-  const selected = automations.find((entry) => entry.id === selectedId) ?? null;
+        .includes(needle)
+    })
+  }, [automations, groupLabels, query])
+  const selected = automations.find((entry) => entry.id === selectedId) ?? null
 
   const defaultDraftTarget = () => {
-    const project =
-      cwd && looksLikeProject(cwd) ? cwd : (recents[0]?.path ?? "~");
-    const preferred = defaultSessionChoice(project);
-    const harness = firstEnabledHarness(
-      project,
-      selected?.harness ?? preferred.harness,
-    );
+    const project = cwd && looksLikeProject(cwd) ? cwd : (recents[0]?.path ?? "~")
+    const preferred = defaultSessionChoice(project)
+    const harness = firstEnabledHarness(project, selected?.harness ?? preferred.harness)
     const model =
       (selected?.harness === harness ? selected.model : undefined) ??
       (preferred.harness === harness ? preferred.model : undefined) ??
       modelsFor(harness)[0]?.id ??
-      preferredModelId(harness);
-    return { project, harness, model };
-  };
+      preferredModelId(harness)
+    return { project, harness, model }
+  }
 
   const beginCreate = () => {
-    setPickerOpen(true);
-    setDraft(null);
-  };
+    setPickerOpen(true)
+    setDraft(null)
+  }
 
   const beginBlank = () => {
-    const { project, harness, model } = defaultDraftTarget();
-    setPickerOpen(false);
-    setDraft(newAutomationDraft(project, harness, model));
-  };
+    const { project, harness, model } = defaultDraftTarget()
+    setPickerOpen(false)
+    setDraft(newAutomationDraft(project, harness, model))
+  }
 
   const beginFromTemplate = (template: AutomationTemplate) => {
-    const { project, harness, model } = defaultDraftTarget();
-    setPickerOpen(false);
-    setDraft(draftFromTemplate(project, harness, model, template));
-  };
+    const { project, harness, model } = defaultDraftTarget()
+    setPickerOpen(false)
+    setDraft(draftFromTemplate(project, harness, model, template))
+  }
 
   const onSave = async (event: FormEvent, nextDraft: AutomationDraft) => {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
+    event.preventDefault()
+    if (saving) return
+    setSaving(true)
     try {
-      const saved = await saveAutomation(nextDraft);
-      setPickerOpen(false);
-      setDraft(null);
-      setSelectedId(saved.id);
-      await refresh();
+      const saved = await saveAutomation(nextDraft)
+      setPickerOpen(false)
+      setDraft(null)
+      setSelectedId(saved.id)
+      await refresh()
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
-      setSaving(false);
+      setSaving(false)
     }
-  };
+  }
 
   const onRun = async (automation: Automation) => {
-    if (running) return;
-    setRunning(automation.id);
+    if (running) return
+    setRunning(automation.id)
     try {
-      const run = await createManualAutomationRun(automation.id);
-      await onLaunch(automation, run);
+      const run = await createManualAutomationRun(automation.id)
+      await onLaunch(automation, run)
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
-      setRunning(null);
+      setRunning(null)
     }
-  };
+  }
 
   const onDelete = async (automation: Automation) => {
-    if (!window.confirm(`Delete “${automation.name}” and its run history?`))
-      return;
+    if (!window.confirm(`Delete “${automation.name}” and its run history?`)) return
     try {
-      await deleteAutomation(automation.id);
-      setSelectedId(null);
-      await refresh();
+      await deleteAutomation(automation.id)
+      setSelectedId(null)
+      await refresh()
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason))
     }
-  };
+  }
 
   const onToggle = async (automation: Automation, enabled: boolean) => {
     try {
-      await setAutomationEnabled(automation, enabled);
-      await refresh();
+      await setAutomationEnabled(automation, enabled)
+      await refresh()
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason))
     }
-  };
+  }
 
-  const editorDraft = pickerOpen
-    ? null
-    : (draft ?? (selected ? draftFromAutomation(selected) : null));
-  const listLock = useLockOverscroll<HTMLDivElement>();
+  const editorDraft = pickerOpen ? null : (draft ?? (selected ? draftFromAutomation(selected) : null))
+  const listLock = useLockOverscroll<HTMLDivElement>()
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 text-content">
@@ -375,10 +342,7 @@ function AutomationsContent({
             <Plus className="size-3.5" strokeWidth={1.75} />
           </button>
         </div>
-        <div
-          ref={listLock}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1.5"
-        >
+        <div ref={listLock} className="min-h-0 flex-1 overflow-y-auto overscroll-none p-1.5">
           {loading ? (
             <div className="grid place-items-center py-12 text-content/35">
               <LoaderCircle className="size-4 animate-spin" />
@@ -389,20 +353,16 @@ function AutomationsContent({
                 <li key={automation.id}>
                   <AutomationCard
                     automation={automation}
-                    active={
-                      !pickerOpen &&
-                      automation.id === selected?.id &&
-                      (!draft || draft.id === automation.id)
-                    }
+                    active={!pickerOpen && automation.id === selected?.id && (!draft || draft.id === automation.id)}
                     logos={logos}
                     labels={groupLabels}
                     mascots={groupMascots}
                     colors={groupColors}
                     customColors={groupCustomColors}
                     onSelect={() => {
-                      setPickerOpen(false);
-                      setDraft(null);
-                      setSelectedId(automation.id);
+                      setPickerOpen(false)
+                      setDraft(null)
+                      setSelectedId(automation.id)
                     }}
                     onToggle={(enabled) => void onToggle(automation, enabled)}
                   />
@@ -439,27 +399,17 @@ function AutomationsContent({
             dirty={draft != null}
             onChange={setDraft}
             onClose={() => {
-              setDraft(null);
-              if (!editorDraft.id) setPickerOpen(true);
+              setDraft(null)
+              if (!editorDraft.id) setPickerOpen(true)
             }}
             onSubmit={(event) => onSave(event, editorDraft)}
-            onRun={
-              selected && editorDraft.id
-                ? () => void onRun(selected)
-                : undefined
-            }
-            onDelete={
-              selected && editorDraft.id
-                ? () => void onDelete(selected)
-                : undefined
-            }
+            onRun={selected && editorDraft.id ? () => void onRun(selected) : undefined}
+            onDelete={selected && editorDraft.id ? () => void onDelete(selected) : undefined}
             onOpenSession={async (sessionId) => {
               try {
-                await onOpenSession(sessionId);
+                await onOpenSession(sessionId)
               } catch (reason: unknown) {
-                setError(
-                  reason instanceof Error ? reason.message : String(reason),
-                );
+                setError(reason instanceof Error ? reason.message : String(reason))
               }
             }}
           />
@@ -468,7 +418,7 @@ function AutomationsContent({
         )}
       </main>
     </div>
-  );
+  )
 }
 
 function AutomationCard({
@@ -482,32 +432,28 @@ function AutomationCard({
   onSelect,
   onToggle,
 }: {
-  automation: Automation;
-  active: boolean;
-  logos: Record<string, string>;
-  labels: Record<string, string>;
-  mascots: Record<string, string>;
-  colors: Record<string, number>;
-  customColors: Record<string, string>;
-  onSelect: () => void;
-  onToggle: (enabled: boolean) => void;
+  automation: Automation
+  active: boolean
+  logos: Record<string, string>
+  labels: Record<string, string>
+  mascots: Record<string, string>
+  colors: Record<string, number>
+  customColors: Record<string, string>
+  onSelect: () => void
+  onToggle: (enabled: boolean) => void
 }) {
-  const seed = projectName(automation.cwd);
-  const key = projectKey(automation.cwd);
-  const project = resolveTabGroupLabel(key, labels, seed);
-  const logoPath = resolveTabGroupLogo(key, logos);
-  const mascotName = resolveTabGroupMascot(key, mascots);
-  const mascotColor = resolveTabGroupColor(key, colors, customColors, seed);
-  const lastRun = automation.lastRunAt
-    ? formatRelativeTime(new Date(automation.lastRunAt).toISOString())
-    : null;
-  const model = resolveModel(automation.harness, automation.model);
+  const seed = projectName(automation.cwd)
+  const key = projectKey(automation.cwd)
+  const project = resolveTabGroupLabel(key, labels, seed)
+  const logoPath = resolveTabGroupLogo(key, logos)
+  const mascotName = resolveTabGroupMascot(key, mascots)
+  const mascotColor = resolveTabGroupColor(key, colors, customColors, seed)
+  const lastRun = automation.lastRunAt ? formatRelativeTime(new Date(automation.lastRunAt).toISOString()) : null
+  const model = resolveModel(automation.harness, automation.model)
   return (
     <div
       className={`group relative rounded-md border ${
-        active
-          ? "border-transparent bg-selection"
-          : "border-transparent hover:bg-content/5"
+        active ? "border-transparent bg-selection" : "border-transparent hover:bg-content/5"
       }`}
     >
       <button
@@ -518,31 +464,15 @@ function AutomationCard({
         className="block w-full rounded-md px-2.5 py-2 text-left"
       >
         <span className="flex min-w-0 items-center gap-1.5 pr-8 text-[10px] text-content/45">
-          <TriggerMark
-            kind={
-              automationTriggers(automation)[0]?.kind ?? automation.triggerKind
-            }
-            className="size-3"
-          />
+          <TriggerMark kind={automationTriggers(automation)[0]?.kind ?? automation.triggerKind} className="size-3" />
           <span className="min-w-0 truncate">{triggerLabel(automation)}</span>
         </span>
-        <span className="mt-1 block truncate text-[13px] font-semibold text-content">
-          {automation.name}
-        </span>
+        <span className="mt-1 block truncate text-[13px] font-semibold text-content">{automation.name}</span>
         <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-content/45">
           {logoPath ? (
-            <ProjectLogoIcon
-              path={logoPath}
-              className="size-3.5 shrink-0 rounded-sm"
-              imageClassName="size-3.5"
-            />
+            <ProjectLogoIcon path={logoPath} className="size-3.5 shrink-0 rounded-sm" imageClassName="size-3.5" />
           ) : (
-            <ProjectMascot
-              project={seed}
-              color={mascotColor}
-              name={mascotName}
-              className="size-3 shrink-0"
-            />
+            <ProjectMascot project={seed} color={mascotColor} name={mascotName} className="size-3 shrink-0" />
           )}
           <span className="min-w-0 truncate">{project}</span>
           {lastRun ? (
@@ -551,14 +481,8 @@ function AutomationCard({
               <span className="shrink-0">{lastRun}</span>
             </>
           ) : null}
-          <span
-            title={model.name}
-            className="ml-auto flex min-w-0 max-w-28 items-center gap-1 text-content/50"
-          >
-            <HarnessIcon
-              harness={automation.harness}
-              className="size-3.5 shrink-0"
-            />
+          <span title={model.name} className="ml-auto flex min-w-0 max-w-28 items-center gap-1 text-content/50">
+            <HarnessIcon harness={automation.harness} className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate">{model.name}</span>
           </span>
         </span>
@@ -572,50 +496,40 @@ function AutomationCard({
         />
       </span>
     </div>
-  );
+  )
 }
 
 function AutomationPicker({
   onBlank,
   onPick,
 }: {
-  onBlank: () => void;
-  onPick: (template: AutomationTemplate) => void;
+  onBlank: () => void
+  onPick: (template: AutomationTemplate) => void
 }) {
-  const [category, setCategory] =
-    useState<AutomationTemplateCategoryId>("popular");
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const templates = templatesForCategory(category);
+  const [category, setCategory] = useState<AutomationTemplateCategoryId>("popular")
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
+  const templates = templatesForCategory(category)
 
   return (
-    <div
-      ref={lockOverscroll}
-      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none"
-    >
+    <div ref={lockOverscroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none">
       <div className="mx-auto w-full max-w-5xl px-8 pt-5 pb-10">
-        <h1 className="text-[20px] font-semibold leading-tight text-content">
-          New automation
-        </h1>
-        <p className="mt-1.5 text-[13px] text-content/50">
-          Pick an example or start from scratch.
-        </p>
+        <h1 className="text-[20px] font-semibold leading-tight text-content">New automation</h1>
+        <p className="mt-1.5 text-[13px] text-content/50">Pick an example or start from scratch.</p>
         <div className="mt-4 flex flex-wrap gap-1.5">
           {AUTOMATION_TEMPLATE_CATEGORIES.map((option) => {
-            const selected = option.id === category;
+            const selected = option.id === category
             return (
               <button
                 key={option.id}
                 type="button"
                 onClick={() => setCategory(option.id)}
                 className={`h-7 rounded-full px-3 text-[12px] font-medium ${
-                  selected
-                    ? "bg-content text-background-base"
-                    : "text-content/55 hover:bg-content/8 hover:text-content"
+                  selected ? "bg-content text-background-base" : "text-content/55 hover:bg-content/8 hover:text-content"
                 }`}
               >
                 {option.label}
               </button>
-            );
+            )
           })}
         </div>
         <div className="mt-4 grid grid-cols-1 gap-3 min-[780px]:grid-cols-2">
@@ -629,9 +543,7 @@ function AutomationPicker({
                 <Plus className="size-4" strokeWidth={1.75} />
               </span>
               <span className="min-w-0">
-                <span className="block text-[13px] font-medium text-content">
-                  Start from scratch
-                </span>
+                <span className="block text-[13px] font-medium text-content">Start from scratch</span>
                 <span className="mt-1 block text-[12px] leading-snug text-content/50">
                   Write your own instructions and choose a trigger.
                 </span>
@@ -639,7 +551,7 @@ function AutomationPicker({
             </div>
           </button>
           {templates.map((template) => {
-            const Icon = TEMPLATE_ICONS[template.icon];
+            const Icon = TEMPLATE_ICONS[template.icon]
             return (
               <button
                 key={template.id}
@@ -652,143 +564,114 @@ function AutomationPicker({
                     <Icon className="size-4" strokeWidth={1.75} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-[13px] font-medium text-content">
-                      {template.name}
-                    </span>
-                    <span className="mt-1 block text-[12px] leading-snug text-content/50">
-                      {template.description}
-                    </span>
+                    <span className="block text-[13px] font-medium text-content">{template.name}</span>
+                    <span className="mt-1 block text-[12px] leading-snug text-content/50">{template.description}</span>
                   </span>
                 </div>
                 <span className="mt-auto flex min-w-0 items-center gap-1.5 pt-3 text-[11px] text-content/45">
-                  <TriggerMark
-                    kind={template.trigger.kind}
-                    className="size-3"
-                  />
-                  <span className="min-w-0 truncate">
-                    {template.triggerLabel}
-                  </span>
+                  <TriggerMark kind={template.trigger.kind} className="size-3" />
+                  <span className="min-w-0 truncate">{template.triggerLabel}</span>
                 </span>
               </button>
-            );
+            )
           })}
         </div>
       </div>
     </div>
-  );
+  )
 }
 
-const RUN_GRID =
-  "grid grid-cols-[minmax(0,1.4fr)_9.5rem_6.75rem_3.5rem] items-center gap-4 px-4";
+const RUN_GRID = "grid grid-cols-[minmax(0,1.4fr)_9.5rem_6.75rem_3.5rem] items-center gap-4 px-4"
 
 function RunRow({
   run,
   draft,
   onOpenSession,
 }: {
-  run: AutomationRun;
-  draft: AutomationDraft;
-  onOpenSession: (sessionId: string) => void | Promise<void>;
+  run: AutomationRun
+  draft: AutomationDraft
+  onOpenSession: (sessionId: string) => void | Promise<void>
 }) {
-  const trigger = runTriggerMeta(run, draft);
-  const sessionId = run.sessionId;
+  const trigger = runTriggerMeta(run, draft)
+  const sessionId = run.sessionId
   return (
     <li>
       <button
         type="button"
         disabled={!sessionId}
-        title={
-          sessionId
-            ? "Open session"
-            : (run.error ?? "This run has no session yet")
-        }
+        title={sessionId ? "Open session" : (run.error ?? "This run has no session yet")}
         onClick={() => {
-          if (!sessionId) return;
-          void onOpenSession(sessionId);
+          if (!sessionId) return
+          void onOpenSession(sessionId)
         }}
         className={`${RUN_GRID} h-11 w-full text-left text-[13px] disabled:opacity-100 ${
           sessionId ? "cursor-pointer hover:bg-content/5" : "cursor-default"
         }`}
       >
         <span className="flex min-w-0 items-center gap-2 text-content">
-          <TriggerMark
-            kind={trigger.kind}
-            className="size-3.5 shrink-0 text-content/40"
-          />
+          <TriggerMark kind={trigger.kind} className="size-3.5 shrink-0 text-content/40" />
           <span className="min-w-0 truncate">{trigger.label}</span>
         </span>
-        <span className="truncate text-content/70">
-          {formatAutomationRunAt(run.scheduledFor || run.createdAt)}
-        </span>
+        <span className="truncate text-content/70">{formatAutomationRunAt(run.scheduledFor || run.createdAt)}</span>
         <span>
           <RunStatusPill status={run.status} />
         </span>
-        <span className="text-right tabular-nums text-content/55">
-          {formatAutomationRunDuration(run)}
-        </span>
+        <span className="text-right tabular-nums text-content/55">{formatAutomationRunDuration(run)}</span>
       </button>
     </li>
-  );
+  )
 }
 
 function RunStatusPill({ status }: { status: AutomationRun["status"] }) {
-  const running = status === "running";
+  const running = status === "running"
   return (
     <span
       className={`inline-flex h-5 max-w-full items-center gap-1 rounded-full px-2 text-[11px] font-medium ${runStatusTone(status)}`}
     >
-      {running ? (
-        <LoaderCircle className="size-2.5 shrink-0 animate-spin" />
-      ) : null}
+      {running ? <LoaderCircle className="size-2.5 shrink-0 animate-spin" /> : null}
       {runStatusLabel(status)}
     </span>
-  );
+  )
 }
 
 function runStatusLabel(status: AutomationRun["status"]): string {
-  if (status === "succeeded") return "Succeeded";
-  if (status === "failed") return "Failed";
-  if (status === "skipped") return "Skipped";
-  if (status === "cancelled") return "Cancelled";
-  if (status === "running") return "Running";
-  return "Pending";
+  if (status === "succeeded") return "Succeeded"
+  if (status === "failed") return "Failed"
+  if (status === "skipped") return "Skipped"
+  if (status === "cancelled") return "Cancelled"
+  if (status === "running") return "Running"
+  return "Pending"
 }
 
 function runStatusTone(status: AutomationRun["status"]): string {
-  if (status === "succeeded") return "bg-emerald-500/12 text-emerald-400";
-  if (status === "failed") return "bg-rose-500/12 text-rose-400";
-  if (status === "skipped") return "bg-amber-500/12 text-amber-400";
-  if (status === "cancelled") return "bg-content/8 text-content/50";
-  return "bg-blue-500/12 text-blue-400";
+  if (status === "succeeded") return "bg-emerald-500/12 text-emerald-400"
+  if (status === "failed") return "bg-rose-500/12 text-rose-400"
+  if (status === "skipped") return "bg-amber-500/12 text-amber-400"
+  if (status === "cancelled") return "bg-content/8 text-content/50"
+  return "bg-blue-500/12 text-blue-400"
 }
 
-function runTriggerMeta(
-  run: AutomationRun,
-  draft: AutomationDraft,
-): { kind: AutomationTriggerKind; label: string } {
-  if (run.trigger === "manual") return { kind: "time", label: "Test run" };
+function runTriggerMeta(run: AutomationRun, draft: AutomationDraft): { kind: AutomationTriggerKind; label: string } {
+  if (run.trigger === "manual") return { kind: "time", label: "Test run" }
   if (run.trigger === "event") {
-    const kind = run.eventKind ?? draft.triggerKind;
-    const event = run.event ?? draft.triggerEvent;
+    const kind = run.eventKind ?? draft.triggerKind
+    const event = run.event ?? draft.triggerEvent
     return {
       kind,
-      label:
-        findTriggerEvent(kind, event)?.label ??
-        triggerName(kind),
-    };
+      label: findTriggerEvent(kind, event)?.label ?? triggerName(kind),
+    }
   }
-  const times = draft.triggers.filter((trigger) => trigger.kind === "time");
+  const times = draft.triggers.filter((trigger) => trigger.kind === "time")
   if (times[0]) {
     return {
       kind: "time",
       label: `Scheduled · ${automationScheduleLabel(times[0])}`,
-    };
+    }
   }
-  const first = draft.triggers[0];
-  if (!first) return { kind: "time", label: "Scheduled" };
-  const event =
-    findTriggerEvent(first.kind, first.event)?.label ?? triggerName(first.kind);
-  return { kind: first.kind, label: event };
+  const first = draft.triggers[0]
+  if (!first) return { kind: "time", label: "Scheduled" }
+  const event = findTriggerEvent(first.kind, first.event)?.label ?? triggerName(first.kind)
+  return { kind: first.kind, label: event }
 }
 
 function AutomationEditor({
@@ -805,46 +688,41 @@ function AutomationEditor({
   onDelete,
   onOpenSession,
 }: {
-  draft: AutomationDraft;
-  recents: RecentProject[];
-  runs: AutomationRun[];
-  saving: boolean;
-  running: boolean;
-  dirty: boolean;
-  onChange: (draft: AutomationDraft) => void;
-  onClose: () => void;
-  onSubmit: (event: FormEvent) => void;
-  onRun?: () => void;
-  onDelete?: () => void;
-  onOpenSession: (sessionId: string) => void | Promise<void>;
+  draft: AutomationDraft
+  recents: RecentProject[]
+  runs: AutomationRun[]
+  saving: boolean
+  running: boolean
+  dirty: boolean
+  onChange: (draft: AutomationDraft) => void
+  onClose: () => void
+  onSubmit: (event: FormEvent) => void
+  onRun?: () => void
+  onDelete?: () => void
+  onOpenSession: (sessionId: string) => void | Promise<void>
 }) {
-  const [tab, setTab] = useState<"settings" | "history">("settings");
-  const settingsTabId = useId();
-  const historyTabId = useId();
-  const tabPanelId = useId();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [triggerOpen, setTriggerOpen] = useState(false);
-  const [triggerQuery, setTriggerQuery] = useState("");
-  const [triggerCategory, setTriggerCategory] =
-    useState<AutomationTriggerKind | null>(null);
-  const triggerButton = useRef<HTMLButtonElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const triggerCategoryAnchors = useRef<
-    Partial<Record<AutomationTriggerKind, HTMLButtonElement>>
-  >({});
+  const [tab, setTab] = useState<"settings" | "history">("settings")
+  const settingsTabId = useId()
+  const historyTabId = useId()
+  const tabPanelId = useId()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [triggerOpen, setTriggerOpen] = useState(false)
+  const [triggerQuery, setTriggerQuery] = useState("")
+  const [triggerCategory, setTriggerCategory] = useState<AutomationTriggerKind | null>(null)
+  const triggerButton = useRef<HTMLButtonElement>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const triggerCategoryAnchors = useRef<Partial<Record<AutomationTriggerKind, HTMLButtonElement>>>({})
   const [providerConnected, setProviderConnected] = useState({
     github: false,
     linear: false,
     jira: false,
     gitlab: false,
     azuredevops: false,
-  });
-  const controlsBeside =
-    useSyncExternalStore(subscribeModelControls, loadModelControls) ===
-    "beside";
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  })
+  const controlsBeside = useSyncExternalStore(subscribeModelControls, loadModelControls) === "beside"
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   useEffect(() => {
-    let cancelled = false;
+    let cancelled = false
     const load = () => {
       void Promise.all([
         githubStatus()
@@ -864,41 +742,39 @@ function AutomationEditor({
           .catch(() => false),
       ]).then(([github, linear, jira, gitlab, azuredevops]) => {
         if (!cancelled) {
-          setProviderConnected({ github, linear, jira, gitlab, azuredevops });
+          setProviderConnected({ github, linear, jira, gitlab, azuredevops })
         }
-      });
-    };
-    load();
-    window.addEventListener(LINEAR_CHANGE_EVENT, load);
-    window.addEventListener(JIRA_CHANGE_EVENT, load);
-    window.addEventListener(GITLAB_CHANGE_EVENT, load);
-    window.addEventListener(AZUREDEVOPS_CHANGE_EVENT, load);
+      })
+    }
+    load()
+    window.addEventListener(LINEAR_CHANGE_EVENT, load)
+    window.addEventListener(JIRA_CHANGE_EVENT, load)
+    window.addEventListener(GITLAB_CHANGE_EVENT, load)
+    window.addEventListener(AZUREDEVOPS_CHANGE_EVENT, load)
     return () => {
-      cancelled = true;
-      window.removeEventListener(LINEAR_CHANGE_EVENT, load);
-      window.removeEventListener(JIRA_CHANGE_EVENT, load);
-      window.removeEventListener(GITLAB_CHANGE_EVENT, load);
-      window.removeEventListener(AZUREDEVOPS_CHANGE_EVENT, load);
-    };
-  }, []);
+      cancelled = true
+      window.removeEventListener(LINEAR_CHANGE_EVENT, load)
+      window.removeEventListener(JIRA_CHANGE_EVENT, load)
+      window.removeEventListener(GITLAB_CHANGE_EVENT, load)
+      window.removeEventListener(AZUREDEVOPS_CHANGE_EVENT, load)
+    }
+  }, [])
   const triggerReady = (kind: AutomationTriggerKind) => {
-    if (kind === "time") return true;
-    return providerConnected[kind];
-  };
+    if (kind === "time") return true
+    return providerConnected[kind]
+  }
   const valid =
     draft.name.trim().length > 0 &&
     draft.prompt.trim().length > 0 &&
     looksLikeProject(draft.cwd) &&
-    draft.model.length > 0;
-  const [sessionFolders, setSessionFolders] = useState(() =>
-    loadSessionFolders(draft.cwd),
-  );
+    draft.model.length > 0
+  const [sessionFolders, setSessionFolders] = useState(() => loadSessionFolders(draft.cwd))
   useEffect(() => {
-    setSessionFolders(loadSessionFolders(draft.cwd));
+    setSessionFolders(loadSessionFolders(draft.cwd))
     return subscribeSessionFolders(draft.cwd, () => {
-      setSessionFolders(loadSessionFolders(draft.cwd));
-    });
-  }, [draft.cwd]);
+      setSessionFolders(loadSessionFolders(draft.cwd))
+    })
+  }, [draft.cwd])
   const folderOptions = useMemo(() => {
     const options = [
       { value: "", label: "None" },
@@ -907,64 +783,46 @@ function AutomationEditor({
         label: folder.name,
         keywords: folder.name,
       })),
-    ];
-    if (
-      draft.sessionFolderId &&
-      !sessionFolders.some((folder) => folder.id === draft.sessionFolderId)
-    ) {
+    ]
+    if (draft.sessionFolderId && !sessionFolders.some((folder) => folder.id === draft.sessionFolderId)) {
       options.push({
         value: draft.sessionFolderId,
         label: "Removed folder",
         keywords: draft.sessionFolderId,
-      });
+      })
     }
-    return options;
-  }, [draft.sessionFolderId, sessionFolders]);
-  const update = <K extends keyof AutomationDraft>(
-    key: K,
-    value: AutomationDraft[K],
-  ) => onChange({ ...draft, [key]: value });
+    return options
+  }, [draft.sessionFolderId, sessionFolders])
+  const update = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]) =>
+    onChange({ ...draft, [key]: value })
   const triggerCategories = useMemo(
     () =>
       TRIGGER_CATEGORIES.filter((option) =>
-        option.label
-          .toLocaleLowerCase()
-          .includes(triggerQuery.toLocaleLowerCase()),
+        option.label.toLocaleLowerCase().includes(triggerQuery.toLocaleLowerCase()),
       ),
     [triggerQuery],
-  );
+  )
   useEffect(() => {
-    if (
-      triggerCategory &&
-      !triggerCategories.some((option) => option.value === triggerCategory)
-    ) {
-      setTriggerCategory(null);
+    if (triggerCategory && !triggerCategories.some((option) => option.value === triggerCategory)) {
+      setTriggerCategory(null)
     }
-  }, [triggerCategories, triggerCategory]);
-  const setTriggers = (triggers: AutomationTrigger[]) =>
-    onChange(applyTriggers(draft, triggers));
+  }, [triggerCategories, triggerCategory])
+  const setTriggers = (triggers: AutomationTrigger[]) => onChange(applyTriggers(draft, triggers))
   const selectTrigger = (kind: AutomationTriggerKind, event: TriggerEvent) => {
     if (draft.triggers.length >= 20 || !triggerReady(kind)) {
-      setTriggerCategory(null);
-      setTriggerOpen(false);
-      return;
+      setTriggerCategory(null)
+      setTriggerOpen(false)
+      return
     }
-    setTriggers([
-      ...draft.triggers,
-      createAutomationTrigger(kind, event.value),
-    ]);
-    setTriggerCategory(null);
-    setTriggerOpen(false);
-  };
+    setTriggers([...draft.triggers, createAutomationTrigger(kind, event.value)])
+    setTriggerCategory(null)
+    setTriggerOpen(false)
+  }
   const updateTrigger = (next: AutomationTrigger) =>
-    setTriggers(
-      draft.triggers.map((trigger) =>
-        trigger.id === next.id ? next : trigger,
-      ),
-    );
+    setTriggers(draft.triggers.map((trigger) => (trigger.id === next.id ? next : trigger)))
 
-  const historyAvailable = Boolean(draft.id);
-  const showingHistory = historyAvailable && tab === "history";
+  const historyAvailable = Boolean(draft.id)
+  const showingHistory = historyAvailable && tab === "history"
 
   return (
     <form className="flex min-h-0 min-w-0 flex-1 flex-col" onSubmit={onSubmit}>
@@ -982,37 +840,18 @@ function AutomationEditor({
               />
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 {!draft.id || dirty ? (
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className={ACTION_OUTLINE}
-                  >
+                  <button type="button" onClick={onClose} className={ACTION_OUTLINE}>
                     {draft.id ? "Reset" : "Cancel"}
                   </button>
                 ) : null}
                 {onRun ? (
-                  <button
-                    type="button"
-                    onClick={onRun}
-                    disabled={running}
-                    className={ACTION_OUTLINE}
-                  >
-                    {running ? (
-                      <LoaderCircle className="size-3.5 animate-spin" />
-                    ) : (
-                      <Play className="size-3.5" />
-                    )}
+                  <button type="button" onClick={onRun} disabled={running} className={ACTION_OUTLINE}>
+                    {running ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
                     Run now
                   </button>
                 ) : null}
-                <button
-                  type="submit"
-                  disabled={!valid || saving || (!!draft.id && !dirty)}
-                  className={ACTION_FILLED}
-                >
-                  {saving ? (
-                    <LoaderCircle className="size-3.5 animate-spin" />
-                  ) : null}
+                <button type="submit" disabled={!valid || saving || (!!draft.id && !dirty)} className={ACTION_FILLED}>
+                  {saving ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
                   {draft.id ? "Save" : "Create"}
                 </button>
               </div>
@@ -1024,26 +863,16 @@ function AutomationEditor({
                 onChange={(enabled) => update("enabled", enabled)}
                 compact
               />
-              <span className="shrink-0">
-                {draft.enabled ? "Active" : "Inactive"}
-              </span>
-              <span
-                aria-hidden
-                className="h-3 ml-2 w-px shrink-0 bg-content/15"
-              />
+              <span className="shrink-0">{draft.enabled ? "Active" : "Inactive"}</span>
+              <span aria-hidden className="h-3 ml-2 w-px shrink-0 bg-content/15" />
               <SearchableProjectPicker
                 cwd={draft.cwd}
                 recents={recents}
-                onSelectProject={(cwd) =>
-                  onChange({ ...draft, cwd, sessionFolderId: "" })
-                }
+                onSelectProject={(cwd) => onChange({ ...draft, cwd, sessionFolderId: "" })}
               />
               {onDelete ? (
                 <>
-                  <span
-                    aria-hidden
-                    className="h-3 w-px shrink-0 bg-content/15"
-                  />
+                  <span aria-hidden className="h-3 w-px shrink-0 bg-content/15" />
                   <button
                     ref={menuButton}
                     type="button"
@@ -1053,9 +882,7 @@ function AutomationEditor({
                     aria-expanded={menuOpen}
                     onClick={() => setMenuOpen((open) => !open)}
                     className={`grid size-6.5 shrink-0 place-items-center rounded-md ${
-                      menuOpen
-                        ? "bg-selection text-content"
-                        : "text-content/50 hover:bg-content/5 hover:text-content"
+                      menuOpen ? "bg-selection text-content" : "text-content/50 hover:bg-content/5 hover:text-content"
                     }`}
                   >
                     <MoreHorizontal className="size-3.5" strokeWidth={1.75} />
@@ -1077,8 +904,8 @@ function AutomationEditor({
                         type="button"
                         role="menuitem"
                         onClick={() => {
-                          setMenuOpen(false);
-                          onDelete();
+                          setMenuOpen(false)
+                          onDelete()
                         }}
                         className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-red-300/90 hover:bg-red-500/15"
                       >
@@ -1092,11 +919,7 @@ function AutomationEditor({
             </div>
           </header>
           {historyAvailable ? (
-            <div
-              role="tablist"
-              aria-label="Automation view"
-              className="flex h-9 items-stretch gap-4"
-            >
+            <div role="tablist" aria-label="Automation view" className="flex h-9 items-stretch gap-4">
               <PageTab
                 id={settingsTabId}
                 controls={tabPanelId}
@@ -1122,13 +945,7 @@ function AutomationEditor({
         ref={lockOverscroll}
         id={historyAvailable ? tabPanelId : undefined}
         role={historyAvailable ? "tabpanel" : undefined}
-        aria-labelledby={
-          historyAvailable
-            ? showingHistory
-              ? historyTabId
-              : settingsTabId
-            : undefined
-        }
+        aria-labelledby={historyAvailable ? (showingHistory ? historyTabId : settingsTabId) : undefined}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none"
       >
         {!showingHistory ? (
@@ -1144,21 +961,13 @@ function AutomationEditor({
                           trigger={trigger}
                           cwd={draft.cwd}
                           onChange={updateTrigger}
-                          onRemove={() =>
-                            setTriggers(
-                              draft.triggers.filter(
-                                (entry) => entry.id !== trigger.id,
-                              ),
-                            )
-                          }
+                          onRemove={() => setTriggers(draft.triggers.filter((entry) => entry.id !== trigger.id))}
                         />
                       </li>
                     ))}
                   </ul>
                 ) : null}
-                {draft.triggers.length > 0 ? (
-                  <div className="border-t border-content/8" />
-                ) : null}
+                {draft.triggers.length > 0 ? <div className="border-t border-content/8" /> : null}
                 <button
                   ref={triggerButton}
                   type="button"
@@ -1166,9 +975,9 @@ function AutomationEditor({
                   aria-expanded={triggerOpen}
                   disabled={draft.triggers.length >= 20}
                   onClick={() => {
-                    setTriggerQuery("");
-                    setTriggerCategory(null);
-                    setTriggerOpen((open) => !open);
+                    setTriggerQuery("")
+                    setTriggerCategory(null)
+                    setTriggerOpen((open) => !open)
                   }}
                   className={`flex h-12 w-full items-center gap-2 px-3 text-left text-[13px] text-content/55 transition-colors duration-150 ease-out hover:bg-content/4 hover:text-content disabled:pointer-events-none disabled:opacity-40 ${
                     draft.triggers.length > 0 ? "rounded-b-md" : "rounded-md"
@@ -1190,8 +999,8 @@ function AutomationEditor({
                   layer={LAYER.popover}
                   ignore="[data-trigger-submenu]"
                   onDismiss={() => {
-                    setTriggerCategory(null);
-                    setTriggerOpen(false);
+                    setTriggerCategory(null)
+                    setTriggerOpen(false)
                   }}
                   className="overflow-hidden"
                 >
@@ -1208,38 +1017,25 @@ function AutomationEditor({
                   </label>
                   <div className="p-1">
                     {triggerCategories.map((option) => {
-                      const ready = triggerReady(option.value);
+                      const ready = triggerReady(option.value)
                       return (
                         <button
                           key={option.value}
                           ref={(node) => {
-                            if (node)
-                              triggerCategoryAnchors.current[option.value] =
-                                node;
-                            else
-                              delete triggerCategoryAnchors.current[
-                                option.value
-                              ];
+                            if (node) triggerCategoryAnchors.current[option.value] = node
+                            else delete triggerCategoryAnchors.current[option.value]
                           }}
                           type="button"
                           role="menuitem"
                           aria-haspopup={ready ? "menu" : undefined}
                           aria-expanded={triggerCategory === option.value}
                           aria-disabled={ready ? undefined : true}
-                          title={
-                            ready
-                              ? undefined
-                              : `Connect ${option.label} in Settings`
-                          }
-                          onMouseEnter={() =>
-                            setTriggerCategory(ready ? option.value : null)
-                          }
-                          onFocus={() =>
-                            setTriggerCategory(ready ? option.value : null)
-                          }
+                          title={ready ? undefined : `Connect ${option.label} in Settings`}
+                          onMouseEnter={() => setTriggerCategory(ready ? option.value : null)}
+                          onFocus={() => setTriggerCategory(ready ? option.value : null)}
                           onClick={() => {
-                            if (!ready) return;
-                            setTriggerCategory(option.value);
+                            if (!ready) return
+                            setTriggerCategory(option.value)
                           }}
                           className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] ${
                             !ready
@@ -1249,41 +1045,28 @@ function AutomationEditor({
                                 : "text-content/70 hover:bg-content/5 hover:text-content"
                           }`}
                         >
-                          <TriggerMark
-                            kind={option.value}
-                            className="size-3.5 shrink-0"
-                          />
-                          <span className="min-w-0 flex-1 truncate">
-                            {option.label}
-                          </span>
+                          <TriggerMark kind={option.value} className="size-3.5 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{option.label}</span>
                           {ready ? (
                             <ChevronRight className="size-3.5 text-content/45" />
                           ) : (
-                            <span className="shrink-0 text-[11px] text-content/35">
-                              Not connected
-                            </span>
+                            <span className="shrink-0 text-[11px] text-content/35">Not connected</span>
                           )}
                         </button>
-                      );
+                      )
                     })}
                     {triggerCategories.length === 0 ? (
-                      <p className="px-2 py-5 text-center text-[12px] text-content/40">
-                        No matching triggers
-                      </p>
+                      <p className="px-2 py-5 text-center text-[12px] text-content/40">No matching triggers</p>
                     ) : null}
                   </div>
                 </Popover>
               ) : null}
               {triggerOpen &&
               triggerCategory &&
-              triggerCategories.some(
-                (option) => option.value === triggerCategory,
-              ) &&
+              triggerCategories.some((option) => option.value === triggerCategory) &&
               triggerReady(triggerCategory) ? (
                 <Popover
-                  anchor={
-                    triggerCategoryAnchors.current[triggerCategory] ?? null
-                  }
+                  anchor={triggerCategoryAnchors.current[triggerCategory] ?? null}
                   side="right"
                   align="start"
                   gap={4}
@@ -1294,7 +1077,7 @@ function AutomationEditor({
                   layer={LAYER.submenu}
                   data-trigger-submenu
                   onDismiss={(reason) => {
-                    if (reason === "escape") setTriggerCategory(null);
+                    if (reason === "escape") setTriggerCategory(null)
                   }}
                   className="overflow-y-auto p-1"
                 >
@@ -1331,21 +1114,15 @@ function AutomationEditor({
                         values={draft.modelSettings}
                         project={draft.cwd}
                         hideSettings={controlsBeside}
-                        onChange={(harness, model) =>
-                          onChange({ ...draft, harness, model })
-                        }
-                        onSettingsChange={(modelSettings) =>
-                          update("modelSettings", modelSettings)
-                        }
+                        onChange={(harness, model) => onChange({ ...draft, harness, model })}
+                        onSettingsChange={(modelSettings) => update("modelSettings", modelSettings)}
                       />
                       {controlsBeside ? (
                         <ModelControlPills
                           harness={draft.harness}
                           model={draft.model}
                           values={draft.modelSettings}
-                          onSettingsChange={(modelSettings) =>
-                            update("modelSettings", modelSettings)
-                          }
+                          onSettingsChange={(modelSettings) => update("modelSettings", modelSettings)}
                         />
                       ) : null}
                       <AccessPicker
@@ -1364,17 +1141,10 @@ function AutomationEditor({
             <section>
               <SectionTitle>Session</SectionTitle>
               <div className="mt-3 divide-y divide-content/7 rounded-md border border-content/10">
-                <SettingsRow
-                  label="Working copy"
-                  hint="This repo, or a fresh worktree"
-                >
+                <SettingsRow label="Working copy" hint="This repo, or a fresh worktree">
                   <SettingsSelect
                     label="Working copy"
-                    value={
-                      draft.workspaceMode === "worktree"
-                        ? "worktree"
-                        : "current"
-                    }
+                    value={draft.workspaceMode === "worktree" ? "worktree" : "current"}
                     options={WORKSPACE_OPTIONS}
                     onChange={(value) =>
                       onChange({
@@ -1386,24 +1156,16 @@ function AutomationEditor({
                     }
                   />
                 </SettingsRow>
-                <SettingsRow
-                  label="Conversation"
-                  hint="New chat, or continue the last run"
-                >
+                <SettingsRow label="Conversation" hint="New chat, or continue the last run">
                   <SettingsSelect
                     label="Conversation"
                     value={draft.reuseSession ? "reuse" : "fresh"}
                     disabled={draft.workspaceMode === "worktree"}
                     options={CONVERSATION_OPTIONS}
-                    onChange={(value) =>
-                      update("reuseSession", value === "reuse")
-                    }
+                    onChange={(value) => update("reuseSession", value === "reuse")}
                   />
                 </SettingsRow>
-                <SettingsRow
-                  label="Session folder"
-                  hint="Where runs appear in the sidebar"
-                >
+                <SettingsRow label="Session folder" hint="Where runs appear in the sidebar">
                   <SearchableSelect
                     variant="pill"
                     searchable={folderOptions.length > 6}
@@ -1420,27 +1182,18 @@ function AutomationEditor({
             <details className="rounded-md border border-content/10">
               <summary className="flex min-h-14 cursor-default list-none items-center justify-between gap-3 px-4 active:opacity-75">
                 <span>
-                  <span className="block text-[13px] font-medium text-content/75">
-                    Advanced
-                  </span>
-                  <span className="mt-0.5 block text-[11px] text-content/40">
-                    Catch-up window for missed runs
-                  </span>
+                  <span className="block text-[13px] font-medium text-content/75">Advanced</span>
+                  <span className="mt-0.5 block text-[11px] text-content/40">Catch-up window for missed runs</span>
                 </span>
                 <ChevronDown className="size-3.5 text-content/40" />
               </summary>
               <div className="divide-y divide-content/7 border-t border-content/8">
-                <SettingsRow
-                  label="Missed-run grace"
-                  hint="Catch up if a scheduled run was missed"
-                >
+                <SettingsRow label="Missed-run grace" hint="Catch up if a scheduled run was missed">
                   <SettingsSelect
                     label="Missed-run grace"
                     value={String(draft.missedRunGraceMinutes)}
                     options={GRACE_OPTIONS}
-                    onChange={(value) =>
-                      update("missedRunGraceMinutes", Number(value))
-                    }
+                    onChange={(value) => update("missedRunGraceMinutes", Number(value))}
                   />
                 </SettingsRow>
               </div>
@@ -1459,12 +1212,7 @@ function AutomationEditor({
                 </div>
                 <ul className="divide-y divide-content/8 border-t border-content/8">
                   {runs.slice(0, 100).map((run) => (
-                    <RunRow
-                      key={run.id}
-                      run={run}
-                      draft={draft}
-                      onOpenSession={onOpenSession}
-                    />
+                    <RunRow key={run.id} run={run} draft={draft} onOpenSession={onOpenSession} />
                   ))}
                 </ul>
               </div>
@@ -1477,7 +1225,7 @@ function AutomationEditor({
         )}
       </div>
     </form>
-  );
+  )
 }
 
 function PromptField({
@@ -1486,49 +1234,28 @@ function PromptField({
   cwd,
   onChange,
 }: {
-  value: string;
-  harness: AutomationDraft["harness"];
-  cwd: string;
-  onChange: (value: string) => void;
+  value: string
+  harness: AutomationDraft["harness"]
+  cwd: string
+  onChange: (value: string) => void
 }) {
-  return (
-    <SkillPromptField
-      value={value}
-      harness={harness}
-      cwd={cwd}
-      onChange={onChange}
-    />
-  );
+  return <SkillPromptField value={value} harness={harness} cwd={cwd} onChange={onChange} />
 }
 
 function SectionTitle({ children }: { children: ReactNode }) {
-  return (
-    <h2 className="px-1 text-[12px] font-medium text-content/50">{children}</h2>
-  );
+  return <h2 className="px-1 text-[12px] font-medium text-content/50">{children}</h2>
 }
 
-function SettingsRow({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: ReactNode;
-}) {
+function SettingsRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-2.5">
       <span className="min-w-0">
         <span className="block text-[12px] text-content/75">{label}</span>
-        {hint ? (
-          <span className="mt-0.5 block text-[11px] leading-snug text-content/40">
-            {hint}
-          </span>
-        ) : null}
+        {hint ? <span className="mt-0.5 block text-[11px] leading-snug text-content/40">{hint}</span> : null}
       </span>
       <span className="shrink-0">{children}</span>
     </div>
-  );
+  )
 }
 
 function SettingsSelect({
@@ -1538,11 +1265,11 @@ function SettingsSelect({
   onChange,
   disabled,
 }: {
-  label: string;
-  value: string;
-  options: readonly { value: string; label: string }[];
-  onChange: (value: string) => void;
-  disabled?: boolean;
+  label: string
+  value: string
+  options: readonly { value: string; label: string }[]
+  onChange: (value: string) => void
+  disabled?: boolean
 }) {
   return (
     <SearchableSelect
@@ -1555,7 +1282,7 @@ function SettingsSelect({
       onChange={onChange}
       disabled={disabled}
     />
-  );
+  )
 }
 
 function PageTab({
@@ -1565,11 +1292,11 @@ function PageTab({
   selected,
   onSelect,
 }: {
-  id: string;
-  controls: string;
-  label: string;
-  selected: boolean;
-  onSelect: () => void;
+  id: string
+  controls: string
+  label: string
+  selected: boolean
+  onSelect: () => void
 }) {
   return (
     <button
@@ -1584,11 +1311,9 @@ function PageTab({
       }`}
     >
       {label}
-      {selected ? (
-        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" />
-      ) : null}
+      {selected ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" /> : null}
     </button>
-  );
+  )
 }
 
 function ToggleSwitch({
@@ -1597,10 +1322,10 @@ function ToggleSwitch({
   onChange,
   compact = false,
 }: {
-  label: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-  compact?: boolean;
+  label: string
+  on: boolean
+  onChange: (on: boolean) => void
+  compact?: boolean
 }) {
   return (
     <button
@@ -1621,18 +1346,18 @@ function ToggleSwitch({
         }`}
       />
     </button>
-  );
+  )
 }
 
 const WORKSPACE_OPTIONS = [
   { value: "current", label: "Current" },
   { value: "worktree", label: "Fresh worktree" },
-] as const;
+] as const
 
 const CONVERSATION_OPTIONS = [
   { value: "fresh", label: "Start fresh" },
   { value: "reuse", label: "Continue last" },
-] as const;
+] as const
 
 const GRACE_OPTIONS = [
   { value: "0", label: "Do not catch up" },
@@ -1640,7 +1365,7 @@ const GRACE_OPTIONS = [
   { value: "120", label: "2 hours" },
   { value: "720", label: "12 hours" },
   { value: "1440", label: "24 hours" },
-] as const;
+] as const
 
 const TEMPLATE_ICONS: Record<AutomationTemplateIcon, typeof Search> = {
   search: Search,
@@ -1653,11 +1378,11 @@ const TEMPLATE_ICONS: Record<AutomationTemplateIcon, typeof Search> = {
   gauge: Gauge,
   terminal: Terminal,
   note: StickyNote,
-};
+}
 
 const TRIGGER_CATEGORIES: readonly {
-  value: AutomationTriggerKind;
-  label: string;
+  value: AutomationTriggerKind
+  label: string
 }[] = [
   { value: "time", label: "Scheduled" },
   { value: "github", label: "GitHub" },
@@ -1665,12 +1390,12 @@ const TRIGGER_CATEGORIES: readonly {
   { value: "jira", label: "Jira" },
   { value: "gitlab", label: "GitLab" },
   { value: "azuredevops", label: "Azure DevOps" },
-];
+]
 
 type TriggerEvent = {
-  value: string;
-  label: string;
-};
+  value: string
+  label: string
+}
 
 const TRIGGER_EVENTS: Record<AutomationTriggerKind, readonly TriggerEvent[]> = {
   time: [
@@ -1694,44 +1419,32 @@ const TRIGGER_EVENTS: Record<AutomationTriggerKind, readonly TriggerEvent[]> = {
     { value: "pull_request_appeared", label: "Pull request appeared" },
     { value: "work_item_appeared", label: "Work item appeared" },
   ],
-};
+}
 
-function TriggerMark({
-  kind,
-  className,
-}: {
-  kind: AutomationTriggerKind;
-  className?: string;
-}) {
+function TriggerMark({ kind, className }: { kind: AutomationTriggerKind; className?: string }) {
   if (kind === "time") {
-    return <Clock className={className} strokeWidth={1.75} />;
+    return <Clock className={className} strokeWidth={1.75} />
   }
-  return <InboxProviderMark provider={kind} className={className} />;
+  return <InboxProviderMark provider={kind} className={className} />
 }
 
 function triggerName(kind: AutomationTriggerKind): string {
-  return (
-    TRIGGER_CATEGORIES.find((option) => option.value === kind)?.label ?? kind
-  );
+  return TRIGGER_CATEGORIES.find((option) => option.value === kind)?.label ?? kind
 }
 
-function findTriggerEvent(
-  kind: AutomationTriggerKind,
-  value: string,
-): TriggerEvent | undefined {
-  return TRIGGER_EVENTS[kind].find((event) => event.value === value);
+function findTriggerEvent(kind: AutomationTriggerKind, value: string): TriggerEvent | undefined {
+  return TRIGGER_EVENTS[kind].find((event) => event.value === value)
 }
 
 function triggerLabel(automation: Automation): string {
-  const triggers = automationTriggers(automation);
-  if (triggers.length === 0) return "No trigger";
-  const first = triggers[0]!;
+  const triggers = automationTriggers(automation)
+  if (triggers.length === 0) return "No trigger"
+  const first = triggers[0]!
   const label =
     first.kind === "time"
       ? automationScheduleLabel(first)
-      : (findTriggerEvent(first.kind, first.event)?.label ??
-        triggerName(first.kind));
-  return triggers.length > 1 ? `${label} +${triggers.length - 1}` : label;
+      : (findTriggerEvent(first.kind, first.event)?.label ?? triggerName(first.kind))
+  return triggers.length > 1 ? `${label} +${triggers.length - 1}` : label
 }
 
 function TriggerRow({
@@ -1740,54 +1453,44 @@ function TriggerRow({
   onChange,
   onRemove,
 }: {
-  trigger: AutomationTrigger;
-  cwd: string;
-  onChange: (trigger: AutomationTrigger) => void;
-  onRemove: () => void;
+  trigger: AutomationTrigger
+  cwd: string
+  onChange: (trigger: AutomationTrigger) => void
+  onRemove: () => void
 }) {
-  const [branches, setBranches] = useState<string[]>([]);
-  const projectPath = looksLikeProject(cwd) ? cwd : "";
-  const push = trigger.event === "push_to_branch";
+  const [branches, setBranches] = useState<string[]>([])
+  const projectPath = looksLikeProject(cwd) ? cwd : ""
+  const push = trigger.event === "push_to_branch"
   useEffect(() => {
     if (!projectPath || !push) {
-      setBranches([]);
-      return;
+      setBranches([])
+      return
     }
-    let cancelled = false;
+    let cancelled = false
     void gitBranches(projectPath).then(
       (info) => {
-        if (!cancelled) setBranches(info.branches.map((branch) => branch.name));
+        if (!cancelled) setBranches(info.branches.map((branch) => branch.name))
       },
       () => {
-        if (!cancelled) setBranches([]);
+        if (!cancelled) setBranches([])
       },
-    );
+    )
     return () => {
-      cancelled = true;
-    };
-  }, [projectPath, push]);
-  const branchOptions = branches.map((name) => ({ value: name, label: name }));
-  if (
-    trigger.branch &&
-    !branchOptions.some((option) => option.value === trigger.branch)
-  ) {
-    branchOptions.unshift({ value: trigger.branch, label: trigger.branch });
+      cancelled = true
+    }
+  }, [projectPath, push])
+  const branchOptions = branches.map((name) => ({ value: name, label: name }))
+  if (trigger.branch && !branchOptions.some((option) => option.value === trigger.branch)) {
+    branchOptions.unshift({ value: trigger.branch, label: trigger.branch })
   }
-  const nextAt = trigger.kind === "time" ? nextAutomationRunAt(trigger) : 0;
+  const nextAt = trigger.kind === "time" ? nextAutomationRunAt(trigger) : 0
 
   return (
     <div className="group flex min-h-10 items-center gap-2.5 py-1">
-      <TriggerMark
-        kind={trigger.kind}
-        className="size-3.5 shrink-0 text-content/45"
-      />
+      <TriggerMark kind={trigger.kind} className="size-3.5 shrink-0 text-content/45" />
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-content/70">
         {trigger.kind === "time" ? (
-          <TimeTriggerSentence
-            trigger={trigger}
-            nextAt={nextAt}
-            onChange={onChange}
-          />
+          <TimeTriggerSentence trigger={trigger} nextAt={nextAt} onChange={onChange} />
         ) : (
           <EventTriggerSentence
             trigger={trigger}
@@ -1806,7 +1509,7 @@ function TriggerRow({
         <X className="size-3.5" />
       </button>
     </div>
-  );
+  )
 }
 
 function TimeTriggerSentence({
@@ -1814,18 +1517,18 @@ function TimeTriggerSentence({
   nextAt,
   onChange,
 }: {
-  trigger: AutomationTrigger;
-  nextAt: number;
-  onChange: (trigger: AutomationTrigger) => void;
+  trigger: AutomationTrigger
+  nextAt: number
+  onChange: (trigger: AutomationTrigger) => void
 }) {
   const dayOptions = AUTOMATION_WEEKDAYS.map((label, value) => ({
     value: String(value),
     label,
-  }));
+  }))
   const minuteOptions = [0, 15, 30, 45].map((value) => ({
     value: String(value),
     label: `:${String(value).padStart(2, "0")}`,
-  }));
+  }))
   const prefix =
     trigger.scheduleKind === "hourly"
       ? "Every hour at"
@@ -1833,7 +1536,7 @@ function TimeTriggerSentence({
         ? "Every day at"
         : trigger.scheduleKind === "weekdays"
           ? "Every weekday at"
-          : "Every week on";
+          : "Every week on"
   return (
     <>
       <span>{prefix}</span>
@@ -1843,9 +1546,7 @@ function TimeTriggerSentence({
             label="Day"
             value={String(trigger.dayOfWeek)}
             options={dayOptions}
-            onChange={(value) =>
-              onChange({ ...trigger, dayOfWeek: Number(value) })
-            }
+            onChange={(value) => onChange({ ...trigger, dayOfWeek: Number(value) })}
           />
           <span>at</span>
         </>
@@ -1868,7 +1569,7 @@ function TimeTriggerSentence({
       <span className="text-content/45">{gmtOffsetLabel()}</span>
       <span className="ml-1 text-content/35">{nextRunPreview(nextAt)}</span>
     </>
-  );
+  )
 }
 
 function EventTriggerSentence({
@@ -1877,16 +1578,16 @@ function EventTriggerSentence({
   projectChosen,
   onChange,
 }: {
-  trigger: AutomationTrigger;
-  branchOptions: { value: string; label: string }[];
-  projectChosen: boolean;
-  onChange: (trigger: AutomationTrigger) => void;
+  trigger: AutomationTrigger
+  branchOptions: { value: string; label: string }[]
+  projectChosen: boolean
+  onChange: (trigger: AutomationTrigger) => void
 }) {
   const stem =
     trigger.event === "push_to_branch"
       ? "Push"
-      : (findTriggerEvent(trigger.kind, trigger.event)?.label ?? trigger.event);
-  const push = trigger.event === "push_to_branch";
+      : (findTriggerEvent(trigger.kind, trigger.event)?.label ?? trigger.event)
+  const push = trigger.event === "push_to_branch"
   return (
     <>
       <span>{stem}</span>
@@ -1899,9 +1600,7 @@ function EventTriggerSentence({
             options={branchOptions}
             placeholder="Select a branch"
             disabled={!projectChosen}
-            emptyLabel={
-              projectChosen ? "No branches found" : "Choose a project first"
-            }
+            emptyLabel={projectChosen ? "No branches found" : "Choose a project first"}
             onChange={(value) => onChange({ ...trigger, branch: value })}
           />
         </>
@@ -1914,7 +1613,7 @@ function EventTriggerSentence({
         onChange={(value) => onChange({ ...trigger, actor: value })}
       />
     </>
-  );
+  )
 }
 
 function TriggerPill({
@@ -1926,13 +1625,13 @@ function TriggerPill({
   disabled,
   emptyLabel,
 }: {
-  label: string;
-  value: string;
-  options: readonly { value: string; label: string; keywords?: string }[];
-  onChange: (value: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  emptyLabel?: string;
+  label: string
+  value: string
+  options: readonly { value: string; label: string; keywords?: string }[]
+  onChange: (value: string) => void
+  placeholder?: string
+  disabled?: boolean
+  emptyLabel?: string
 }) {
   return (
     <SearchableSelect
@@ -1946,19 +1645,19 @@ function TriggerPill({
       variant="pill"
       searchable={options.length > 8}
     />
-  );
+  )
 }
 
 function timeOptions(current: string) {
   const options = Array.from({ length: 24 }, (_, hour) => {
-    const prefix = String(hour).padStart(2, "0");
+    const prefix = String(hour).padStart(2, "0")
     return [
       { value: `${prefix}:00`, label: `${prefix}:00` },
       { value: `${prefix}:30`, label: `${prefix}:30` },
-    ];
-  }).flat();
+    ]
+  }).flat()
   if (current && !options.some((option) => option.value === current)) {
-    options.unshift({ value: current, label: current });
+    options.unshift({ value: current, label: current })
   }
-  return options;
+  return options
 }

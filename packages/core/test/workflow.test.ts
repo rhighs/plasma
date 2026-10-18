@@ -36,11 +36,7 @@ const it = testEffect(
       Mailbox.node,
       Workflow.node,
     ]),
-    [
-      SessionExecution.node.replace(SessionExecution.noopLayer),
-      Global.node.replace(tempGlobalLayer),
-      offlineModels,
-    ],
+    [SessionExecution.node.replace(SessionExecution.noopLayer), Global.node.replace(tempGlobalLayer), offlineModels],
   ),
 )
 
@@ -70,10 +66,7 @@ export default async (ctx) => {
 }
 `
 
-const lines = (dir: string) =>
-  readFileSync(path.join(dir, "log.txt"), "utf8")
-    .split("\n")
-    .filter(Boolean)
+const lines = (dir: string) => readFileSync(path.join(dir, "log.txt"), "utf8").split("\n").filter(Boolean)
 
 const settle = (workflows: Workflow.Interface, id: Workflow.RunID, status: Workflow.Run["status"][]) =>
   workflows.get(id).pipe(
@@ -257,63 +250,67 @@ export default async (ctx) => {
     }),
   )
 
-  it.live("pauses mid-step, marks the step interrupted, and resumes it", () =>
-    Effect.gen(function* () {
-      const { dir, session } = yield* setup(SLOW)
-      const workflows = yield* Workflow.Service
-      const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
-      yield* workflows.get(run.id).pipe(
-        Effect.repeat({
-          until: (detail) => detail.steps.some((step) => step.id === "slow" && step.state === "running"),
-          schedule: Schedule.spaced("20 millis"),
-        }),
-        Effect.timeout("10 seconds"),
-      )
-      yield* Effect.sync(() => (lines(dir).includes("slow") ? true : undefined)).pipe(
-        Effect.repeat({ until: (found) => found === true, schedule: Schedule.spaced("20 millis") }),
-        Effect.timeout("10 seconds"),
-      )
-      const paused = yield* workflows.pause(run.id)
-      expect(paused.status).toBe("paused")
-      const detail = yield* workflows.get(run.id)
-      expect(detail.run.status).toBe("paused")
-      expect(detail.steps.find((step) => step.id === "slow")?.state).toBe("interrupted")
-      expect(detail.steps.find((step) => step.id === "first")?.state).toBe("completed")
+  it.live(
+    "pauses mid-step, marks the step interrupted, and resumes it",
+    () =>
+      Effect.gen(function* () {
+        const { dir, session } = yield* setup(SLOW)
+        const workflows = yield* Workflow.Service
+        const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+        yield* workflows.get(run.id).pipe(
+          Effect.repeat({
+            until: (detail) => detail.steps.some((step) => step.id === "slow" && step.state === "running"),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+          Effect.timeout("10 seconds"),
+        )
+        yield* Effect.sync(() => (lines(dir).includes("slow") ? true : undefined)).pipe(
+          Effect.repeat({ until: (found) => found === true, schedule: Schedule.spaced("20 millis") }),
+          Effect.timeout("10 seconds"),
+        )
+        const paused = yield* workflows.pause(run.id)
+        expect(paused.status).toBe("paused")
+        const detail = yield* workflows.get(run.id)
+        expect(detail.run.status).toBe("paused")
+        expect(detail.steps.find((step) => step.id === "slow")?.state).toBe("interrupted")
+        expect(detail.steps.find((step) => step.id === "first")?.state).toBe("completed")
 
-      // Only one run at a time per session.
-      const second = yield* workflows.start({ sessionID: session.id, workflow: "check" }).pipe(Effect.flip)
-      expect(second._tag).toBe("Workflow.StartError")
+        // Only one run at a time per session.
+        const second = yield* workflows.start({ sessionID: session.id, workflow: "check" }).pipe(Effect.flip)
+        expect(second._tag).toBe("Workflow.StartError")
 
-      yield* workflows.resume(run.id)
-      yield* Effect.sync(() => lines(dir)).pipe(
-        Effect.repeat({ until: (found) => found.length === 3, schedule: Schedule.spaced("20 millis") }),
-        Effect.timeout("10 seconds"),
-      )
-      expect(lines(dir)).toEqual(["first", "slow", "slow"])
-      const cancelled = yield* workflows.cancel(run.id)
-      expect(cancelled.status).toBe("cancelled")
-      expect((yield* workflows.get(run.id)).steps.find((step) => step.id === "slow")?.state).toBe("cancelled")
-    }),
+        yield* workflows.resume(run.id)
+        yield* Effect.sync(() => lines(dir)).pipe(
+          Effect.repeat({ until: (found) => found.length === 3, schedule: Schedule.spaced("20 millis") }),
+          Effect.timeout("10 seconds"),
+        )
+        expect(lines(dir)).toEqual(["first", "slow", "slow"])
+        const cancelled = yield* workflows.cancel(run.id)
+        expect(cancelled.status).toBe("cancelled")
+        expect((yield* workflows.get(run.id)).steps.find((step) => step.id === "slow")?.state).toBe("cancelled")
+      }),
     30_000,
   )
 
-  it.live("leaves runs a user paused untouched", () =>
-    Effect.gen(function* () {
-      const { dir, session } = yield* setup(SLOW)
-      const workflows = yield* Workflow.Service
-      const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
-      yield* workflows.get(run.id).pipe(
-        Effect.repeat({
-          until: (detail) => detail.steps.some((step) => step.id === "slow" && step.state === "running"),
-          schedule: Schedule.spaced("20 millis"),
-        }),
-        Effect.timeout("10 seconds"),
-      )
-      yield* workflows.pause(run.id)
-      yield* workflows.resumeRestarted
-      expect((yield* workflows.get(run.id)).run.status).toBe("paused")
-      yield* workflows.cancel(run.id)
-    }),
+  it.live(
+    "leaves runs a user paused untouched",
+    () =>
+      Effect.gen(function* () {
+        const { session } = yield* setup(SLOW)
+        const workflows = yield* Workflow.Service
+        const run = yield* workflows.start({ sessionID: session.id, workflow: "check" })
+        yield* workflows.get(run.id).pipe(
+          Effect.repeat({
+            until: (detail) => detail.steps.some((step) => step.id === "slow" && step.state === "running"),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+          Effect.timeout("10 seconds"),
+        )
+        yield* workflows.pause(run.id)
+        yield* workflows.resumeRestarted
+        expect((yield* workflows.get(run.id)).run.status).toBe("paused")
+        yield* workflows.cancel(run.id)
+      }),
     30_000,
   )
 

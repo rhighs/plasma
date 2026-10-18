@@ -57,7 +57,9 @@ export function target(part: SessionMessageAssistantTool, fmt: (path: string) =>
   if (name === "patch") {
     const meta = toolMeta(part)
     const files = Array.isArray(meta.files)
-      ? meta.files.flatMap((f) => (isRecord(f) && str(f.file ?? f.relativePath) ? [String(f.file ?? f.relativePath)] : []))
+      ? meta.files.flatMap((f) =>
+          isRecord(f) && str(f.file ?? f.relativePath) ? [String(f.file ?? f.relativePath)] : [],
+        )
       : []
     return (files.length ? files : patchTargets(input)).map(fmt).join(", ")
   }

@@ -1,4 +1,5 @@
 import { Http } from "@supercode/remote-client/http"
+import { RemoteAccount } from "@supercode/schema/remote-account"
 import { describe, expect, test } from "bun:test"
 
 interface Recorded {
@@ -27,7 +28,7 @@ function recorder(reply: (request: Recorded) => unknown, init: ResponseInit = {}
     requests.push(request)
     return Response.json(reply(request), init)
   }
-  return { fetch: Object.assign(fetch, { preconnect: () => undefined }) as typeof globalThis.fetch, requests }
+  return { fetch: Object.assign(fetch, { preconnect: () => undefined }), requests }
 }
 
 const machine = { id: "mch_1", name: "workstation", generation: 0, status: "offline", metadata_only: false, created: 0 }
@@ -55,7 +56,7 @@ describe("the control-plane client", () => {
     let token: string | undefined
     const client = Http.make({ baseUrl: "https://remote.test/", fetch, token: () => token })
 
-    await client.account.login({ payload: { email: "a@b.co" as never, password: "correct horse" } })
+    await client.account.login({ payload: { email: RemoteAccount.Email.make("a@b.co"), password: "correct horse" } })
     expect(requests[0].url).toBe("https://remote.test/api/remote/account/login")
     expect(requests[0].method).toBe("POST")
     expect(JSON.parse(requests[0].body ?? "")).toEqual({ email: "a@b.co", password: "correct horse" })
@@ -68,10 +69,13 @@ describe("the control-plane client", () => {
 
   test("applies the credentials mode the web build needs", async () => {
     const modes: Array<string | undefined> = []
-    const fetch = (async (_input: unknown, options?: RequestInit) => {
-      modes.push(options?.credentials)
-      return Response.json({ status: "ok", version: "1", started: 0 })
-    }) as typeof globalThis.fetch
+    const fetch = Object.assign(
+      async (_input: Parameters<typeof globalThis.fetch>[0], options?: RequestInit) => {
+        modes.push(options?.credentials)
+        return Response.json({ status: "ok", version: "1", started: 0 })
+      },
+      { preconnect: () => undefined },
+    )
     const client = Http.make({ baseUrl: "https://remote.test", fetch, credentials: "include" })
 
     await client.health.live({})
@@ -85,7 +89,8 @@ describe("the control-plane client", () => {
     const client = Http.make({ baseUrl: "https://remote.test", fetch })
 
     const error: unknown = await client.account.me({}).catch((failure: unknown) => failure)
-    expect((error as { _tag?: string })._tag).toBe("UnauthorizedError")
-    expect((error as Error).message).toBe("Invalid or expired access token")
+    const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined
+    expect(tag).toBe("UnauthorizedError")
+    expect(error instanceof Error ? error.message : undefined).toBe("Invalid or expired access token")
   })
 })

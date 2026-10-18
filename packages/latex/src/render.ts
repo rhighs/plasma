@@ -1,6 +1,6 @@
-import { layoutMath } from "./layout"
-import { parseLatex } from "./parser"
-import type { MathLayout, RenderLatexOptions } from "./types"
+import { layoutMath } from "./layout.js"
+import { parseLatex } from "./parser.js"
+import type { MathLayout, RenderLatexOptions } from "./types.js"
 
 export function renderLatex(source: string, options: RenderLatexOptions = {}): MathLayout {
   return layoutMath(parseLatex(source, options), options)

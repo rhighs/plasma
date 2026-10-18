@@ -1,59 +1,35 @@
-import { NativePopupHost } from "../../../shared/ui/NativePopupHost";
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches";
-import { useProjectWorktrees } from "../../source-control/hooks/useProjectWorktrees";
-import type { Worktree } from "../../source-control/model/worktrees";
-import { MOD, SHIFT } from "../../../platform/tauri/platform";
-import { prettyCwd } from "../../../shared/lib/paths";
-import type { WorkspaceMode } from "../../sessions/model/session";
-import {
-  Check,
-  ChevronRight,
-  Folder,
-  FolderTree,
-  GitBranch,
-  Loader,
-  Search,
-  Settings,
-} from "../../../shared/ui/icons";
-import { GitPickerTrigger } from "../../source-control/ui/GitPickerTrigger";
-import { Popover } from "../../../shared/ui/Popover";
-import { LAYER } from "../../../shared/lib/layers";
-import {
-  keybindingPressed,
-  keybindingShortcutLabel,
-  keybindingShortcutTokens,
-} from "../../settings/model/settings";
+import { NativePopupHost } from "../../../shared/ui/NativePopupHost"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches"
+import { useProjectWorktrees } from "../../source-control/hooks/useProjectWorktrees"
+import type { Worktree } from "../../source-control/model/worktrees"
+import { MOD, SHIFT } from "../../../platform/tauri/platform"
+import { prettyCwd } from "../../../shared/lib/paths"
+import type { WorkspaceMode } from "../../sessions/model/session"
+import { Check, ChevronRight, Folder, FolderTree, GitBranch, Loader, Search, Settings } from "../../../shared/ui/icons"
+import { GitPickerTrigger } from "../../source-control/ui/GitPickerTrigger"
+import { Popover } from "../../../shared/ui/Popover"
+import { LAYER } from "../../../shared/lib/layers"
+import { keybindingPressed, keybindingShortcutLabel, keybindingShortcutTokens } from "../../settings/model/settings"
 
-export const WORKSPACE_MODE_SHORTCUT = `${MOD}${SHIFT}G`;
-const WORKSPACE_SURFACES =
-  "[data-workspace-picker],[data-existing-worktrees-submenu]";
-const SUBMENU_GAP = 4;
-const HOVER_CLOSE_MS = 100;
+export const WORKSPACE_MODE_SHORTCUT = `${MOD}${SHIFT}G`
+const WORKSPACE_SURFACES = "[data-workspace-picker],[data-existing-worktrees-submenu]"
+const SUBMENU_GAP = 4
+const HOVER_CLOSE_MS = 100
 
 export function isWorkspaceModeShortcut(event: {
-  code: string;
-  key: string;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
+  code: string
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
 }): boolean {
   return keybindingPressed(
     "Composer: Toggle Workspace",
     event,
-    (event.metaKey || event.ctrlKey) &&
-      event.shiftKey &&
-      !event.altKey &&
-      event.key.toLowerCase() === "g",
-  );
+    (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "g",
+  )
 }
 
 export function WorkspacePicker({
@@ -70,33 +46,30 @@ export function WorkspacePicker({
   popoverSide = "top",
   initialPicker,
 }: {
-  initialPicker?: "workspace" | "base";
-  cwd: string;
-  mode: WorkspaceMode;
-  base?: string;
-  enabled?: boolean;
-  onModeChange: (mode: WorkspaceMode, base?: string) => void;
-  onBaseChange: (base: string) => void;
-  onSelectWorktree?: (tree: Worktree) => Promise<void>;
-  onOpenSettings?: () => void;
-  onClose?: () => void;
-  onOpenChange?: (open: boolean) => void;
-  popoverSide?: "top" | "bottom";
+  initialPicker?: "workspace" | "base"
+  cwd: string
+  mode: WorkspaceMode
+  base?: string
+  enabled?: boolean
+  onModeChange: (mode: WorkspaceMode, base?: string) => void
+  onBaseChange: (base: string) => void
+  onSelectWorktree?: (tree: Worktree) => Promise<void>
+  onOpenSettings?: () => void
+  onClose?: () => void
+  onOpenChange?: (open: boolean) => void
+  popoverSide?: "top" | "bottom"
 }) {
-  const [modeOpen, setModeOpen] = useState(false);
-  const [baseOpen, setBaseOpen] = useState(false);
-  const reportMode = useCallback((open: boolean) => setModeOpen(open), []);
-  const reportBase = useCallback((open: boolean) => setBaseOpen(open), []);
+  const [modeOpen, setModeOpen] = useState(false)
+  const [baseOpen, setBaseOpen] = useState(false)
+  const reportMode = useCallback((open: boolean) => setModeOpen(open), [])
+  const reportBase = useCallback((open: boolean) => setBaseOpen(open), [])
   useEffect(() => {
-    onOpenChange?.(modeOpen || baseOpen);
-  }, [modeOpen, baseOpen, onOpenChange]);
-  useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
-  const { branches, settled } = useProjectBranchesState(
-    cwd,
-    enabled && !!cwd && cwd !== "~",
-  );
-  const resolvedBase = base || branches?.current || undefined;
-  const effectiveBase = resolvedBase || "HEAD";
+    onOpenChange?.(modeOpen || baseOpen)
+  }, [modeOpen, baseOpen, onOpenChange])
+  useEffect(() => () => onOpenChange?.(false), [onOpenChange])
+  const { branches, settled } = useProjectBranchesState(cwd, enabled && !!cwd && cwd !== "~")
+  const resolvedBase = base || branches?.current || undefined
+  const effectiveBase = resolvedBase || "HEAD"
 
   return (
     <>
@@ -105,9 +78,7 @@ export function WorkspacePicker({
         cwd={cwd}
         mode={mode}
         enabled={enabled && !!resolvedBase}
-        onChange={(next) =>
-          onModeChange(next, next === "worktree" ? effectiveBase : undefined)
-        }
+        onChange={(next) => onModeChange(next, next === "worktree" ? effectiveBase : undefined)}
         onSelectWorktree={onSelectWorktree}
         onOpenSettings={onOpenSettings}
         onClose={onClose}
@@ -128,13 +99,13 @@ export function WorkspacePicker({
         />
       ) : null}
     </>
-  );
+  )
 }
 
 /** A started conversation owns its working copy; only its branch stays mutable. */
 export function WorkspaceIdentity({ worktree }: { worktree: boolean }) {
-  const Icon = worktree ? FolderTree : Folder;
-  const label = worktree ? "Worktree" : "Current checkout";
+  const Icon = worktree ? FolderTree : Folder
+  const label = worktree ? "Worktree" : "Current checkout"
   return (
     <div
       title={`Workspace: ${label}`}
@@ -144,7 +115,7 @@ export function WorkspaceIdentity({ worktree }: { worktree: boolean }) {
       <Icon className="size-3.5 shrink-0" />
       <span className="truncate">{label}</span>
     </div>
-  );
+  )
 }
 
 function WorkspaceModePicker({
@@ -159,110 +130,100 @@ function WorkspaceModePicker({
   popoverSide = "top",
   initialOpen = false,
 }: {
-  cwd: string;
-  mode: WorkspaceMode;
-  enabled: boolean;
-  onChange: (mode: WorkspaceMode) => void;
-  onSelectWorktree?: (tree: Worktree) => Promise<void>;
-  onOpenSettings?: () => void;
-  onClose?: () => void;
-  initialOpen?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  popoverSide?: "top" | "bottom";
+  cwd: string
+  mode: WorkspaceMode
+  enabled: boolean
+  onChange: (mode: WorkspaceMode) => void
+  onSelectWorktree?: (tree: Worktree) => Promise<void>
+  onOpenSettings?: () => void
+  onClose?: () => void
+  initialOpen?: boolean
+  onOpenChange?: (open: boolean) => void
+  popoverSide?: "top" | "bottom"
 }) {
-  const host = useContext(NativePopupHost);
-  const [open, setOpen] = useState(initialOpen);
+  const host = useContext(NativePopupHost)
+  const [open, setOpen] = useState(initialOpen)
   useEffect(() => {
-    onOpenChange?.(open);
-  }, [open, onOpenChange]);
-  useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
-  const [worktreeMenu, setWorktreeMenu] = useState(false);
-  const [busyPath, setBusyPath] = useState<string>();
-  const [pickError, setPickError] = useState<string>();
-  const anchor = useRef<HTMLDivElement>(null);
-  const worktreeAnchor = useRef<HTMLButtonElement>(null);
-  const closeWorktreeTimer = useRef<number | null>(null);
-  const { data, error: loadError } = useProjectWorktrees(
-    cwd,
-    enabled && open && worktreeMenu && !!onSelectWorktree,
-  );
-  const worktrees =
-    data?.worktrees.filter((tree) => !tree.isMain && !tree.missing) ?? [];
+    onOpenChange?.(open)
+  }, [open, onOpenChange])
+  useEffect(() => () => onOpenChange?.(false), [onOpenChange])
+  const [worktreeMenu, setWorktreeMenu] = useState(false)
+  const [busyPath, setBusyPath] = useState<string>()
+  const [pickError, setPickError] = useState<string>()
+  const anchor = useRef<HTMLDivElement>(null)
+  const worktreeAnchor = useRef<HTMLButtonElement>(null)
+  const closeWorktreeTimer = useRef<number | null>(null)
+  const { data, error: loadError } = useProjectWorktrees(cwd, enabled && open && worktreeMenu && !!onSelectWorktree)
+  const worktrees = data?.worktrees.filter((tree) => !tree.isMain && !tree.missing) ?? []
 
   useEffect(() => {
-    if (enabled) return;
-    setOpen(false);
-    setWorktreeMenu(false);
-    setBusyPath(undefined);
-    setPickError(undefined);
-  }, [enabled]);
+    if (enabled) return
+    setOpen(false)
+    setWorktreeMenu(false)
+    setBusyPath(undefined)
+    setPickError(undefined)
+  }, [enabled])
   useEffect(
     () => () => {
       if (closeWorktreeTimer.current != null) {
-        window.clearTimeout(closeWorktreeTimer.current);
+        window.clearTimeout(closeWorktreeTimer.current)
       }
     },
     [],
-  );
+  )
 
   const dismiss = () => {
     if (closeWorktreeTimer.current != null) {
-      window.clearTimeout(closeWorktreeTimer.current);
-      closeWorktreeTimer.current = null;
+      window.clearTimeout(closeWorktreeTimer.current)
+      closeWorktreeTimer.current = null
     }
-    setOpen(false);
-    setWorktreeMenu(false);
-    setBusyPath(undefined);
-    setPickError(undefined);
-    onClose?.();
-  };
+    setOpen(false)
+    setWorktreeMenu(false)
+    setBusyPath(undefined)
+    setPickError(undefined)
+    onClose?.()
+  }
   const selectWorktree = async (tree: Worktree) => {
-    if (!onSelectWorktree || busyPath) return;
-    setBusyPath(tree.path);
-    setPickError(undefined);
+    if (!onSelectWorktree || busyPath) return
+    setBusyPath(tree.path)
+    setPickError(undefined)
     try {
-      await onSelectWorktree(tree);
-      dismiss();
+      await onSelectWorktree(tree)
+      dismiss()
     } catch (error) {
-      setPickError(String(error));
-      setBusyPath(undefined);
+      setPickError(String(error))
+      setBusyPath(undefined)
     }
-  };
+  }
   const openWorktreeMenu = () => {
     if (closeWorktreeTimer.current != null) {
-      window.clearTimeout(closeWorktreeTimer.current);
-      closeWorktreeTimer.current = null;
+      window.clearTimeout(closeWorktreeTimer.current)
+      closeWorktreeTimer.current = null
     }
-    setWorktreeMenu(true);
-  };
+    setWorktreeMenu(true)
+  }
   const closeWorktreeMenu = () => {
     if (closeWorktreeTimer.current != null) {
-      window.clearTimeout(closeWorktreeTimer.current);
-      closeWorktreeTimer.current = null;
+      window.clearTimeout(closeWorktreeTimer.current)
+      closeWorktreeTimer.current = null
     }
-    setWorktreeMenu(false);
-    setPickError(undefined);
-  };
+    setWorktreeMenu(false)
+    setPickError(undefined)
+  }
   const scheduleCloseWorktreeMenu = () => {
     if (closeWorktreeTimer.current != null) {
-      window.clearTimeout(closeWorktreeTimer.current);
+      window.clearTimeout(closeWorktreeTimer.current)
     }
     closeWorktreeTimer.current = window.setTimeout(() => {
-      closeWorktreeTimer.current = null;
-      setWorktreeMenu(false);
-      setPickError(undefined);
-    }, HOVER_CLOSE_MS);
-  };
-  const label = mode === "worktree" ? "New worktree" : "Current checkout";
-  const shortcut = keybindingShortcutLabel(
-    "Composer: Toggle Workspace",
-    WORKSPACE_MODE_SHORTCUT,
-  );
-  const shortcutTokens = keybindingShortcutTokens(
-    "Composer: Toggle Workspace",
-    "Meta+Shift+G Control+Shift+G",
-  );
-  const Icon = mode === "worktree" ? FolderTree : Folder;
+      closeWorktreeTimer.current = null
+      setWorktreeMenu(false)
+      setPickError(undefined)
+    }, HOVER_CLOSE_MS)
+  }
+  const label = mode === "worktree" ? "New worktree" : "Current checkout"
+  const shortcut = keybindingShortcutLabel("Composer: Toggle Workspace", WORKSPACE_MODE_SHORTCUT)
+  const shortcutTokens = keybindingShortcutTokens("Composer: Toggle Workspace", "Meta+Shift+G Control+Shift+G")
+  const Icon = mode === "worktree" ? FolderTree : Folder
 
   return (
     <div ref={anchor} className="relative flex min-w-0 shrink-0">
@@ -278,10 +239,10 @@ function WorkspaceModePicker({
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             if (open) {
-              dismiss();
-              return;
+              dismiss()
+              return
             }
-            setOpen(true);
+            setOpen(true)
           }}
           className="-ml-1.5 flex h-6 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-content/55 hover:bg-content/8 hover:text-content aria-expanded:bg-content/8 aria-expanded:text-content disabled:opacity-40 disabled:hover:bg-transparent active:scale-[0.97]"
         >
@@ -304,11 +265,7 @@ function WorkspaceModePicker({
         >
           <div className="flex items-center justify-between gap-3 px-2 py-1 text-[11px] font-medium text-content/45">
             <span>Workspace</span>
-            {shortcut ? (
-              <kbd className="font-sans text-[10px] font-normal text-content/35">
-                {shortcut}
-              </kbd>
-            ) : null}
+            {shortcut ? <kbd className="font-sans text-[10px] font-normal text-content/35">{shortcut}</kbd> : null}
           </div>
           {(
             [
@@ -323,8 +280,8 @@ function WorkspaceModePicker({
               onMouseDown={(event) => event.preventDefault()}
               onMouseEnter={closeWorktreeMenu}
               onClick={() => {
-                onChange(value);
-                dismiss();
+                onChange(value)
+                dismiss()
               }}
               className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-content/8 disabled:opacity-40 ${
                 mode === value ? "bg-selection text-content" : "text-content/80"
@@ -348,12 +305,12 @@ function WorkspaceModePicker({
               onClick={openWorktreeMenu}
               onKeyDown={(event) => {
                 if (event.key === "ArrowRight") {
-                  event.preventDefault();
-                  openWorktreeMenu();
+                  event.preventDefault()
+                  openWorktreeMenu()
                 }
                 if (event.key === "ArrowLeft" && worktreeMenu) {
-                  event.preventDefault();
-                  closeWorktreeMenu();
+                  event.preventDefault()
+                  closeWorktreeMenu()
                 }
               }}
               className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-content/80 hover:bg-content/8 hover:text-content ${
@@ -374,15 +331,12 @@ function WorkspaceModePicker({
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={closeWorktreeMenu}
                 onClick={() => {
-                  setOpen(false);
-                  onOpenSettings();
+                  setOpen(false)
+                  onOpenSettings()
                 }}
                 className="flex h-full w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] text-content/65 hover:bg-content/8 hover:text-content active:scale-[0.98]"
               >
-                <Settings
-                  className="size-4 shrink-0 text-content/45"
-                  strokeWidth={1.75}
-                />
+                <Settings className="size-4 shrink-0 text-content/45" strokeWidth={1.75} />
                 <span className="flex-1">Worktree settings</span>
               </button>
             </div>
@@ -405,9 +359,9 @@ function WorkspaceModePicker({
           onMouseLeave={scheduleCloseWorktreeMenu}
           onKeyDown={(event) => {
             if (event.key === "ArrowLeft") {
-              event.preventDefault();
-              closeWorktreeMenu();
-              worktreeAnchor.current?.focus();
+              event.preventDefault()
+              closeWorktreeMenu()
+              worktreeAnchor.current?.focus()
             }
           }}
         >
@@ -438,36 +392,29 @@ function WorkspaceModePicker({
                   <span className="block truncate text-[13px]">
                     {tree.branch ?? `Detached ${tree.head.slice(0, 7)}`}
                   </span>
-                  <span className="block truncate font-mono text-[10px] text-content/40">
-                    {prettyCwd(tree.path)}
-                  </span>
+                  <span className="block truncate font-mono text-[10px] text-content/40">{prettyCwd(tree.path)}</span>
                 </span>
               </button>
             ))}
             {data && worktrees.length === 0 ? (
-              <p className="px-2 py-3 text-[12px] text-content/50">
-                No existing worktrees
-              </p>
+              <p className="px-2 py-3 text-[12px] text-content/50">No existing worktrees</p>
             ) : null}
           </div>
           {pickError || loadError ? (
-            <p
-              role="alert"
-              className="border-t border-stroke px-2 py-2 text-[11px] text-red-400"
-            >
+            <p role="alert" className="border-t border-stroke px-2 py-2 text-[11px] text-red-400">
               {pickError || loadError}
             </p>
           ) : null}
         </Popover>
       ) : null}
     </div>
-  );
+  )
 }
 
-type BaseBranch = { name: string; remote: string | null };
+type BaseBranch = { name: string; remote: string | null }
 
 function branchRef(branch: BaseBranch): string {
-  return branch.remote ? `${branch.remote}/${branch.name}` : branch.name;
+  return branch.remote ? `${branch.remote}/${branch.name}` : branch.name
 }
 
 export function WorktreeBasePicker({
@@ -481,51 +428,49 @@ export function WorktreeBasePicker({
   popoverSide = "top",
   initialOpen = false,
 }: {
-  branches: BaseBranch[];
-  selected: string;
-  loading: boolean;
-  enabled: boolean;
-  onChange: (base: string) => void;
-  onClose?: () => void;
-  initialOpen?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  popoverSide?: "top" | "bottom";
+  branches: BaseBranch[]
+  selected: string
+  loading: boolean
+  enabled: boolean
+  onChange: (base: string) => void
+  onClose?: () => void
+  initialOpen?: boolean
+  onOpenChange?: (open: boolean) => void
+  popoverSide?: "top" | "bottom"
 }) {
-  const [open, setOpen] = useState(initialOpen);
+  const [open, setOpen] = useState(initialOpen)
   useEffect(() => {
-    onOpenChange?.(open);
-  }, [open, onOpenChange]);
-  useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const anchor = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLInputElement>(null);
+    onOpenChange?.(open)
+  }, [open, onOpenChange])
+  useEffect(() => () => onOpenChange?.(false), [onOpenChange])
+  const [query, setQuery] = useState("")
+  const [active, setActive] = useState(0)
+  const anchor = useRef<HTMLDivElement>(null)
+  const search = useRef<HTMLInputElement>(null)
   const rows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const unique = new Map<string, BaseBranch>();
-    for (const branch of branches) unique.set(branchRef(branch), branch);
-    return [...unique.values()].filter((branch) =>
-      branchRef(branch).toLowerCase().includes(needle),
-    );
-  }, [branches, query]);
+    const needle = query.trim().toLowerCase()
+    const unique = new Map<string, BaseBranch>()
+    for (const branch of branches) unique.set(branchRef(branch), branch)
+    return [...unique.values()].filter((branch) => branchRef(branch).toLowerCase().includes(needle))
+  }, [branches, query])
 
   useEffect(() => {
-    if (!open) return;
-    const frame = requestAnimationFrame(() => search.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
+    if (!open) return
+    const frame = requestAnimationFrame(() => search.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
   useEffect(() => {
-    setActive((index) => Math.max(0, Math.min(index, rows.length - 1)));
-  }, [rows.length]);
+    setActive((index) => Math.max(0, Math.min(index, rows.length - 1)))
+  }, [rows.length])
   useEffect(() => {
-    if (!enabled) setOpen(false);
-  }, [enabled]);
+    if (!enabled) setOpen(false)
+  }, [enabled])
 
   const dismiss = () => {
-    setOpen(false);
-    setQuery("");
-    onClose?.();
-  };
+    setOpen(false)
+    setQuery("")
+    onClose?.()
+  }
 
   return (
     <div ref={anchor} className="relative flex min-w-0 shrink-0">
@@ -561,40 +506,30 @@ export function WorktreeBasePicker({
               aria-label="Search base branches"
               spellCheck={false}
               onChange={(event) => {
-                setQuery(event.target.value);
-                setActive(0);
+                setQuery(event.target.value)
+                setActive(0)
               }}
               onKeyDown={(event) => {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
+                  event.preventDefault()
                   setActive((index) =>
-                    Math.max(
-                      0,
-                      Math.min(
-                        rows.length - 1,
-                        index + (event.key === "ArrowDown" ? 1 : -1),
-                      ),
-                    ),
-                  );
+                    Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowDown" ? 1 : -1))),
+                  )
                 }
                 if (event.key === "Enter" && rows[active]) {
-                  event.preventDefault();
-                  onChange(branchRef(rows[active]));
-                  dismiss();
+                  event.preventDefault()
+                  onChange(branchRef(rows[active]))
+                  dismiss()
                 }
               }}
               className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/40"
             />
           </label>
-          <div
-            role="listbox"
-            aria-label="Base branches"
-            className="min-h-0 flex-1 overflow-y-auto p-1.5"
-          >
+          <div role="listbox" aria-label="Base branches" className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {rows.map((branch, index) => {
-              const ref = branchRef(branch);
-              const selectedRow = ref === selected;
-              const highlighted = index === active;
+              const ref = branchRef(branch)
+              const selectedRow = ref === selected
+              const highlighted = index === active
               return (
                 <button
                   key={ref}
@@ -604,13 +539,11 @@ export function WorktreeBasePicker({
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setActive(index)}
                   onClick={() => {
-                    onChange(ref);
-                    dismiss();
+                    onChange(ref)
+                    dismiss()
                   }}
                   className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] hover:bg-content/8 ${
-                    highlighted || selectedRow
-                      ? "bg-selection text-content"
-                      : "text-content/80"
+                    highlighted || selectedRow ? "bg-selection text-content" : "text-content/80"
                   }`}
                 >
                   {selectedRow ? (
@@ -618,22 +551,14 @@ export function WorktreeBasePicker({
                   ) : (
                     <GitBranch className="size-3.5 shrink-0 text-content/45" />
                   )}
-                  <span
-                    className={`min-w-0 flex-1 truncate ${selectedRow ? "font-medium" : ""}`}
-                  >
-                    {ref}
-                  </span>
+                  <span className={`min-w-0 flex-1 truncate ${selectedRow ? "font-medium" : ""}`}>{ref}</span>
                 </button>
-              );
+              )
             })}
-            {rows.length === 0 ? (
-              <p className="px-2 py-3 text-[12px] text-content/45">
-                No matching branches
-              </p>
-            ) : null}
+            {rows.length === 0 ? <p className="px-2 py-3 text-[12px] text-content/45">No matching branches</p> : null}
           </div>
         </Popover>
       ) : null}
     </div>
-  );
+  )
 }

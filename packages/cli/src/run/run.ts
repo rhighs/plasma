@@ -1,5 +1,5 @@
 import { Service, type Endpoint } from "@supercode/client/effect/service"
-import { Supercode, type SupercodeClient, type SessionMessageAssistantTool } from "@supercode/client/promise"
+import { Supercode, type SessionMessageAssistantTool } from "@supercode/client/promise"
 import { FSUtil } from "@supercode/util/fs-util"
 import { open } from "node:fs/promises"
 import path from "node:path"

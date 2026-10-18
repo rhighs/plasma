@@ -49,6 +49,9 @@ export function useRemote(): Remote {
 }
 
 /** The machine's status with live presence applied over the cached index value. */
-export function statusOf(remote: Remote, machine: { readonly id: string; readonly status: RemoteMachine.Status }): RemoteMachine.Status {
+export function statusOf(
+  remote: Remote,
+  machine: { readonly id: string; readonly status: RemoteMachine.Status },
+): RemoteMachine.Status {
   return remote.presence[machine.id] ?? machine.status
 }

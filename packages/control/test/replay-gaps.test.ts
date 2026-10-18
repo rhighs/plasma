@@ -106,12 +106,7 @@ const page = (end: number, size: number) => ({
 })
 
 /** Attaches and subscribes, which is what the socket handlers do on open and `sub`. */
-const watch = async (
-  clients: ClientSocket.Interface,
-  watcher: Fake,
-  subscriptionKey: string,
-  anchor?: string,
-) => {
+const watch = async (clients: ClientSocket.Interface, watcher: Fake, subscriptionKey: string, anchor?: string) => {
   await run(clients.attach(watcher.socket))
   await run(clients.subscribe(watcher.socket, subscriptionKey, anchor))
 }
@@ -185,9 +180,7 @@ describe("replay and anchor gaps", () => {
     const replay = await run(Replay.make({ clients, request }))
     const watcher = fake()
     await subscribe(clients, watcher, "msg_1")
-    await run(
-      replay.open(watcher.socket, { t: "sub", machine_id: machineID, session_id: sessionID, anchor: "msg_1" }),
-    )
+    await run(replay.open(watcher.socket, { t: "sub", machine_id: machineID, session_id: sessionID, anchor: "msg_1" }))
     expect(watcher.frames).toEqual([])
   })
 
@@ -206,9 +199,7 @@ describe("replay and anchor gaps", () => {
     const replay = await run(Replay.make({ clients, request }))
     const watcher = fake()
     await subscribe(clients, watcher, "msg_1")
-    await run(
-      replay.open(watcher.socket, { t: "sub", machine_id: machineID, session_id: sessionID, anchor: "msg_1" }),
-    )
+    await run(replay.open(watcher.socket, { t: "sub", machine_id: machineID, session_id: sessionID, anchor: "msg_1" }))
     expect(watcher.frames).toEqual([])
 
     reachable = true

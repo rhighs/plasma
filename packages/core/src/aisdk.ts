@@ -583,10 +583,6 @@ function toolMessage(input: LLMRequest["messages"][number]) {
   }
 }
 
-function text(part: ContentPart) {
-  return part.type === "text" ? [part.text] : []
-}
-
 function userPart(part: ContentPart): UserContent {
   if (part.type === "text") return [{ type: "text", text: part.text }]
   if (part.type === "media")
@@ -725,10 +721,13 @@ function streamLanguage(language: LanguageModelV3, options: LanguageModelV3CallO
         yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
         const call = {
           ...options,
-          abortSignal: options.abortSignal ? AbortSignal.any([options.abortSignal, controller.signal]) : controller.signal,
+          abortSignal: options.abortSignal
+            ? AbortSignal.any([options.abortSignal, controller.signal])
+            : controller.signal,
         }
         return yield* Effect.tryPromise({
-          try: () => (http ? httpMiddleware.run({ http, context }, () => language.doStream(call)) : language.doStream(call)),
+          try: () =>
+            http ? httpMiddleware.run({ http, context }, () => language.doStream(call)) : language.doStream(call),
           catch: (error) => llmError(error, "request"),
         })
       }).pipe(
@@ -920,12 +919,10 @@ function jsonObject(input: Record<string, unknown>) {
 }
 
 function jsonValue(input: unknown): JSONValue {
-  try {
-    const encoded = JSON.stringify(input)
-    return encoded === undefined ? null : (JSON.parse(encoded) as JSONValue)
-  } catch {
-    return messageValue(input)
-  }
+  const encoded = JSON.stringify(input)
+  if (encoded === undefined) return null
+  const decoded = Option.getOrUndefined(decodeJson(encoded))
+  return Schema.is(Schema.Json)(decoded) ? JSON.parse(encoded) : messageValue(input)
 }
 
 function messageValue(input: unknown) {

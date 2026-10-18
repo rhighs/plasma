@@ -2,9 +2,7 @@ import { RGBA } from "@opentui/core"
 import { oklchToHex, rgbToOklch } from "./color.js"
 import type { BaseThemeDefinition, HueDefinition, Mode, ThemeDefinition, ThemeDocument } from "./index.js"
 import { HueStep } from "./schema.js"
-import type { Theme, ThemeV1Json } from "./v1.js"
-
-type ThemeColor = Exclude<keyof Theme, "thinkingOpacity" | "_hasSelectedListItemText">
+import type { Theme, ThemeColor, ThemeV1Json } from "./v1.js"
 type ChromaticHue = "red" | "orange" | "yellow" | "green" | "cyan" | "blue" | "purple"
 type V1HueToken = "secondary" | "accent" | "success" | "warning" | "primary" | "error" | "info"
 
@@ -355,7 +353,7 @@ function resolveV1(theme: ThemeV1Json, mode: "dark" | "light"): Theme {
     }
     if (typeof value === "number") return ansi(value)
     if (!value || typeof value !== "object" || !(mode in value)) throw new Error("Invalid V1 theme color")
-    return resolveColor((value as Record<"dark" | "light", unknown>)[mode], chain)
+    return resolveColor(Object.getOwnPropertyDescriptor(value, mode)?.value, chain)
   }
 
   const resolved = Object.fromEntries(
@@ -386,7 +384,7 @@ function selectedForeground(theme: Theme, background: RGBA) {
     : RGBA.fromInts(255, 255, 255)
 }
 
-export function hueScale(color: RGBA, mode: "light" | "dark") {
+export function hueScale(color: RGBA, mode: "light" | "dark"): Record<HueStep, string> {
   const value = toOklch(color)
   const anchor = 200
   const endpoint = mode === "light" ? Math.max(0.97, value.l) : Math.min(0.18, value.l)
@@ -407,18 +405,23 @@ export function hueScale(color: RGBA, mode: "light" | "dark") {
 
 function neutralScale(theme: Theme) {
   const anchors = neutralAnchors(theme)
+  const first = anchors[0]
+  const last = anchors.at(-1)
+  if (!first || !last) throw new Error("V1 theme produced no neutral anchors")
+
   return Object.fromEntries(
     HueStep.literals.map((step) => {
       const exact = anchors.find((anchor) => anchor.step === step)
       if (exact) return [step, hex(exact.color)]
-      const first = anchors[0]!
-      const last = anchors.at(-1)!
-      const [lower, upper] =
+      const lower: { step: HueStep; color: RGBA } | undefined =
         step < first.step
-          ? [first, anchors[1]!]
+          ? first
           : step > last.step
-            ? [anchors.at(-2)!, last]
-            : [anchors.filter((anchor) => anchor.step < step).at(-1)!, anchors.find((anchor) => anchor.step > step)!]
+            ? anchors.at(-2)
+            : anchors.filter((anchor) => anchor.step < step).at(-1)
+      const upper: { step: HueStep; color: RGBA } | undefined =
+        step < first.step ? anchors[1] : step > last.step ? last : anchors.find((anchor) => anchor.step > step)
+      if (!lower || !upper) throw new Error(`V1 theme has no neutral anchors around step ${step}`)
       return [step, interpolate(lower.color, upper.color, (step - lower.step) / (upper.step - lower.step))]
     }),
   ) as Record<HueStep, string>

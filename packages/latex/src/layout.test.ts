@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { layoutMath } from "./layout"
-import { renderLatexToString } from "./render"
+import { layoutMath } from "./layout.js"
+import { renderLatexToString } from "./render.js"
 
 const text = (value: string) => ({ type: "text" as const, value })
 

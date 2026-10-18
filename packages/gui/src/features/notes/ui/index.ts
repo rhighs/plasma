@@ -1,2 +1,2 @@
-export { NoteMiniCard } from "./NoteMiniCard";
-export { NotesView } from "./NotesView";
+export { NoteMiniCard } from "./NoteMiniCard"
+export { NotesView } from "./NotesView"

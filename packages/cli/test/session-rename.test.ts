@@ -37,10 +37,7 @@ test("session rename updates the title on a private server", async () => {
   )
 
   try {
-    const [, importError, importExit] = await run(
-      ["session", "import", file, "--directory", root, "--standalone"],
-      env,
-    )
+    const [, importError, importExit] = await run(["session", "import", file, "--directory", root, "--standalone"], env)
     expect(importError).toBe("")
     expect(importExit).toBe(0)
 

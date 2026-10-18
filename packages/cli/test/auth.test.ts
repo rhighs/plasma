@@ -40,7 +40,7 @@ describe("auth command", () => {
 
   test("lists stored and environment connections", async () => {
     const requests: string[] = []
-    using server = authServer((request, url) => {
+    using server = authServer((_request, url) => {
       if (url.pathname === "/api/integration") {
         return Response.json(
           located([
@@ -76,7 +76,7 @@ describe("auth command", () => {
   })
 
   test("lists OpenCode Go before Zen and preserves the remaining integration order", async () => {
-    using server = authServer((request, url) => {
+    using server = authServer((_request, url) => {
       if (url.pathname === "/api/integration") {
         return Response.json(
           located(

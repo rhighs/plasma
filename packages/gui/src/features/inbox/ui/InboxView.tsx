@@ -1,7 +1,7 @@
-import { useGithubPrChecks } from "../hooks/useGithubPrChecks";
-import { summarizePrChecks } from "../model/githubPrChecks";
-import type { CiRepairRequest } from "../model/ciRepair";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { useGithubPrChecks } from "../hooks/useGithubPrChecks"
+import { summarizePrChecks } from "../model/githubPrChecks"
+import type { CiRepairRequest } from "../model/ciRepair"
+import { openUrl } from "@tauri-apps/plugin-opener"
 import {
   Check,
   CheckCheck,
@@ -26,26 +26,19 @@ import {
   RefreshCw,
   Search,
   type IconComponent,
-} from "../../../shared/ui/icons";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
-import { InboxFiltersMenu, INBOX_FILTER_MENU_WIDTH } from "./InboxFiltersMenu";
-import { InboxConnectMenu } from "./InboxConnectMenu";
-import { InboxProviderMark } from "./InboxProviderMark";
-import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
-import { Popover } from "../../../shared/ui/Popover";
-import { IconButton, OverlayNav } from "../../../app/shell/TitleBar";
-import { WindowControls } from "../../../app/shell/WindowControls";
-import { useDragResize } from "../../../shared/hooks/useDragResize";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
+} from "../../../shared/ui/icons"
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
+import { InboxFiltersMenu, INBOX_FILTER_MENU_WIDTH } from "./InboxFiltersMenu"
+import { InboxConnectMenu } from "./InboxConnectMenu"
+import { InboxProviderMark } from "./InboxProviderMark"
+import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon"
+import { ProjectMascot } from "../../projects/ui/ProjectMascot"
+import { Popover } from "../../../shared/ui/Popover"
+import { IconButton, OverlayNav } from "../../../app/shell/TitleBar"
+import { WindowControls } from "../../../app/shell/WindowControls"
+import { useDragResize } from "../../../shared/hooks/useDragResize"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos"
 import {
   githubStatus,
   githubPrDiff,
@@ -78,7 +71,7 @@ import {
   type InboxItem,
   type InboxProviderErrors,
   type InboxQuery,
-} from "../model/githubTasks";
+} from "../model/githubTasks"
 import {
   applyInboxFilters,
   connectableInboxSources,
@@ -99,33 +92,27 @@ import {
   type ConnectableInboxSource,
   type InboxFilters,
   type InboxSource,
-} from "../model/inboxFilters";
-import { copyText } from "../../../platform/tauri/clipboard";
-import { projectKey, projectName } from "../../../shared/lib/paths";
-import { IS_MAC } from "../../../platform/tauri/platform";
-import { playCue } from "../../settings/model/sounds";
-import {
-  sameProjectPath,
-  type RecentProject,
-} from "../../projects/model/recents";
-import {
-  sessionDisplayTitle,
-  type LinkedWorkItem,
-} from "../../sessions/model/session";
-import type { SessionSummary } from "../../sessions/data/sessionStore";
+} from "../model/inboxFilters"
+import { copyText } from "../../../platform/tauri/clipboard"
+import { projectKey, projectName } from "../../../shared/lib/paths"
+import { IS_MAC } from "../../../platform/tauri/platform"
+import { playCue } from "../../settings/model/sounds"
+import { sameProjectPath, type RecentProject } from "../../projects/model/recents"
+import { sessionDisplayTitle, type LinkedWorkItem } from "../../sessions/model/session"
+import type { SessionSummary } from "../../sessions/data/sessionStore"
 import {
   inboxItemMatchesLinkedWorkItem,
   linkedWorkItemInboxKey,
   relatedSessionsForInboxItem,
-} from "../../sessions/model/sessionWorkItem";
+} from "../../sessions/model/sessionWorkItem"
 import {
   isInboxEntryUnseen,
   markInboxItemSeen,
   markInboxItemsSeen,
   rememberInboxItems,
   useInboxSeenTick,
-} from "../model/inboxSeen";
-import { LIST_PAGE_SIZE, listWindowSize } from "../../../shared/lib/listWindow";
+} from "../model/inboxSeen"
+import { LIST_PAGE_SIZE, listWindowSize } from "../../../shared/lib/listWindow"
 import {
   LINEAR_CHANGE_EVENT,
   linearConnected,
@@ -139,7 +126,7 @@ import {
   saveHiddenLinearTeamIds,
   type LinearIssueThread,
   type LinearTeam,
-} from "../model/linear";
+} from "../model/linear"
 import {
   JIRA_CHANGE_EVENT,
   jiraConnected,
@@ -153,7 +140,7 @@ import {
   saveHiddenJiraProjectIds,
   type JiraIssueThread,
   type JiraProject,
-} from "../model/jira";
+} from "../model/jira"
 import {
   GITLAB_CHANGE_EVENT,
   gitlabConnected,
@@ -165,7 +152,7 @@ import {
   peekGitlabWorkItemDetails,
   peekGitlabWorkItemThread,
   type GitlabWorkItemThread,
-} from "../model/gitlab";
+} from "../model/gitlab"
 import {
   AZUREDEVOPS_CHANGE_EVENT,
   azureDevOpsConnected,
@@ -177,7 +164,7 @@ import {
   peekAzureDevOpsWorkItemDetails,
   peekAzureDevOpsWorkItemThread,
   type AzureDevOpsWorkItemThread,
-} from "../model/azureDevOps";
+} from "../model/azureDevOps"
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
@@ -185,88 +172,71 @@ import {
   resolveTabGroupColor,
   resolveTabGroupLogo,
   resolveTabGroupMascot,
-} from "../../workspace/model/tabGroups";
-import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown";
-import {
-  InboxComments,
-  InboxCommentForm,
-  type InboxReplyTarget,
-} from "./InboxComments";
-import { InboxPrDiff } from "./InboxPrDiff";
-import {
-  InboxDescriptionSummary,
-  InboxPrChangesGlance,
-} from "./InboxPrOverview";
-import { InboxPrChecks, PrChecksTab } from "./InboxPrChecks";
-import {
-  InboxDiscussionPanel,
-  type InboxSessionPortal,
-} from "./InboxDiscussionPanel";
-import { inboxAskKey } from "../model/inboxAsk";
+} from "../../workspace/model/tabGroups"
+import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown"
+import { InboxComments, InboxCommentForm, type InboxReplyTarget } from "./InboxComments"
+import { InboxPrDiff } from "./InboxPrDiff"
+import { InboxDescriptionSummary, InboxPrChangesGlance } from "./InboxPrOverview"
+import { InboxPrChecks, PrChecksTab } from "./InboxPrChecks"
+import { InboxDiscussionPanel, type InboxSessionPortal } from "./InboxDiscussionPanel"
+import { inboxAskKey } from "../model/inboxAsk"
 
-const MIN_WIDTH = 240;
-const MAX_WIDTH = 420;
+const MIN_WIDTH = 240
+const MAX_WIDTH = 420
 
 // One height for the whole detail action row; `border` is inside it, so the
 // outline variant lines up with the filled and ghost ones.
-const ACTION = "inline-flex items-center gap-1.5 rounded-md px-3 text-[12px]";
-const ACTION_FILLED = `${ACTION} h-6.5 bg-content text-background-base hover:bg-content/80`;
-const ACTION_OUTLINE = `${ACTION} h-7 border border-content/15 text-content/80 hover:bg-content/5`;
-const ACTION_PANEL_HEADER = `${ACTION} h-6.5 text-content/70 hover:bg-content/10 hover:text-content`;
-const ACTION_GHOST = `${ACTION} h-7 text-content/70 hover:bg-content/10 hover:text-content`;
-const DEFAULT_WIDTH = 280;
-const LINKED_PANEL_MIN_WIDTH = 360;
-const LINKED_PANEL_DEFAULT_WIDTH = 520;
+const ACTION = "inline-flex items-center gap-1.5 rounded-md px-3 text-[12px]"
+const ACTION_FILLED = `${ACTION} h-6.5 bg-content text-background-base hover:bg-content/80`
+const ACTION_OUTLINE = `${ACTION} h-7 border border-content/15 text-content/80 hover:bg-content/5`
+const ACTION_PANEL_HEADER = `${ACTION} h-6.5 text-content/70 hover:bg-content/10 hover:text-content`
+const ACTION_GHOST = `${ACTION} h-7 text-content/70 hover:bg-content/10 hover:text-content`
+const DEFAULT_WIDTH = 280
+const LINKED_PANEL_MIN_WIDTH = 360
+const LINKED_PANEL_DEFAULT_WIDTH = 520
 
-let rememberedWidth = DEFAULT_WIDTH;
-let rememberedLinkedPanelWidth = LINKED_PANEL_DEFAULT_WIDTH;
+let rememberedWidth = DEFAULT_WIDTH
+let rememberedLinkedPanelWidth = LINKED_PANEL_DEFAULT_WIDTH
 
 type InboxProjectOption = {
-  path: string;
-  name: string;
-  logoPath: string | null;
-  mascotName: string | null;
-  mascotColor: string;
-};
+  path: string
+  name: string
+  logoPath: string | null
+  mascotName: string | null
+  mascotColor: string
+}
 
 function inboxProjectOptions(
   projects: RecentProject[],
   logos: ReturnType<typeof useTabGroupLogos>,
 ): InboxProjectOption[] {
-  const mascots = loadTabGroupMascots();
-  const colors = loadTabGroupColors();
-  const custom = loadTabGroupCustomColors();
+  const mascots = loadTabGroupMascots()
+  const colors = loadTabGroupColors()
+  const custom = loadTabGroupCustomColors()
   return [...projects]
     .map((project) => {
-      const name = projectName(project.path);
-      const key = projectKey(project.path);
+      const name = projectName(project.path)
+      const key = projectKey(project.path)
       return {
         path: project.path,
         name,
         logoPath: resolveTabGroupLogo(key, logos),
         mascotName: resolveTabGroupMascot(key, mascots),
         mascotColor: resolveTabGroupColor(key, colors, custom, name),
-      };
+      }
     })
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 function InboxProjectMark({
   project,
 }: {
-  project: Pick<
-    InboxProjectOption,
-    "name" | "logoPath" | "mascotName" | "mascotColor"
-  >;
+  project: Pick<InboxProjectOption, "name" | "logoPath" | "mascotName" | "mascotColor">
 }) {
   if (project.logoPath) {
     return (
-      <ProjectLogoIcon
-        path={project.logoPath}
-        className="size-3.5 shrink-0 rounded-sm"
-        imageClassName="size-3.5"
-      />
-    );
+      <ProjectLogoIcon path={project.logoPath} className="size-3.5 shrink-0 rounded-sm" imageClassName="size-3.5" />
+    )
   }
   return (
     <ProjectMascot
@@ -275,22 +245,22 @@ function InboxProjectMark({
       name={project.mascotName}
       className="size-3 shrink-0"
     />
-  );
+  )
 }
 
 function peekInboxForRail(recents: RecentProject[], cwd: string) {
-  const projects = inboxProjectsForRail(recents, cwd);
+  const projects = inboxProjectsForRail(recents, cwd)
   const filters = pruneInboxFilters(
     loadInboxFilters(),
     projects.map((project) => project.path),
-  );
+  )
   return peekInboxList(projects, {
     assignedToMe: filters.assignedToMe,
     state: inboxFetchState(filters),
     search: "",
     linearHiddenTeamIds: loadHiddenLinearTeamIds(),
     jiraHiddenProjectIds: loadHiddenJiraProjectIds(),
-  });
+  })
 }
 
 function InboxSourceTab({
@@ -298,11 +268,11 @@ function InboxSourceTab({
   selected,
   onSelect,
 }: {
-  source: InboxSource;
-  selected: boolean;
-  onSelect: (source: InboxSource) => void;
+  source: InboxSource
+  selected: boolean
+  onSelect: (source: InboxSource) => void
 }) {
-  const label = INBOX_SOURCE_LABELS[source];
+  const label = INBOX_SOURCE_LABELS[source]
   return (
     <button
       type="button"
@@ -310,20 +280,15 @@ function InboxSourceTab({
       aria-selected={selected}
       onClick={() => onSelect(source)}
       className={`flex h-6 min-w-0 flex-1 items-center justify-center rounded-md px-2 text-[12px] leading-none ${
-        selected
-          ? "bg-selection text-content"
-          : "text-content/50 hover:bg-content/5 hover:text-content"
+        selected ? "bg-selection text-content" : "text-content/50 hover:bg-content/5 hover:text-content"
       }`}
     >
       <span className="flex items-center gap-1.5">
-        <InboxProviderMark
-          provider={source}
-          className="block size-3.5 shrink-0"
-        />
+        <InboxProviderMark provider={source} className="block size-3.5 shrink-0" />
         <span className="leading-none">{label}</span>
       </span>
     </button>
-  );
+  )
 }
 
 function InboxDetailTab({
@@ -332,10 +297,10 @@ function InboxDetailTab({
   selected,
   onSelect,
 }: {
-  label: string;
-  count?: number;
-  selected: boolean;
-  onSelect: () => void;
+  label: string
+  count?: number
+  selected: boolean
+  onSelect: () => void
 }) {
   return (
     <button
@@ -353,42 +318,36 @@ function InboxDetailTab({
           {count}
         </span>
       ) : null}
-      {selected ? (
-        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" />
-      ) : null}
+      {selected ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" /> : null}
     </button>
-  );
+  )
 }
 
 type CiRepairProps = {
-  repairSessions?: readonly SessionSummary[];
-  onRepairChecks?: (
-    item: InboxItem,
-    request: CiRepairRequest,
-    sessionId?: string,
-  ) => Promise<void>;
-};
+  repairSessions?: readonly SessionSummary[]
+  onRepairChecks?: (item: InboxItem, request: CiRepairRequest, sessionId?: string) => Promise<void>
+}
 
 type Props = {
-  onAsk: (item: InboxItem) => Promise<string>;
-  onAskRestart: (item: InboxItem) => Promise<string>;
-  onAskMount: (portal: InboxSessionPortal | null) => void;
-  cwd: string;
-  recents: RecentProject[];
-  besideRail?: boolean;
-  compactRail?: boolean;
-  onClose?: () => void;
-  onToggleSidebar?: () => void;
-  onStart?: (item: InboxItem, body?: string) => void | Promise<void>;
-  repairSessions?: CiRepairProps["repairSessions"];
-  onRepairChecks?: CiRepairProps["onRepairChecks"];
-  sessions?: readonly SessionSummary[];
-  onOpenSession?: (sessionId: string) => void | Promise<void>;
+  onAsk: (item: InboxItem) => Promise<string>
+  onAskRestart: (item: InboxItem) => Promise<string>
+  onAskMount: (portal: InboxSessionPortal | null) => void
+  cwd: string
+  recents: RecentProject[]
+  besideRail?: boolean
+  compactRail?: boolean
+  onClose?: () => void
+  onToggleSidebar?: () => void
+  onStart?: (item: InboxItem, body?: string) => void | Promise<void>
+  repairSessions?: CiRepairProps["repairSessions"]
+  onRepairChecks?: CiRepairProps["onRepairChecks"]
+  sessions?: readonly SessionSummary[]
+  onOpenSession?: (sessionId: string) => void | Promise<void>
   /** Session-card destination to reveal after the Inbox list loads. */
-  target?: LinkedWorkItem | null;
+  target?: LinkedWorkItem | null
   /** Opens Settings on the card where the given source is connected. */
-  onOpenIntegrations: (source: ConnectableInboxSource) => void;
-};
+  onOpenIntegrations: (source: ConnectableInboxSource) => void
+}
 
 export function InboxView({
   onAsk,
@@ -408,72 +367,52 @@ export function InboxView({
   target = null,
   onOpenIntegrations,
 }: Props) {
-  const [discussionOpen, setDiscussionOpen] = useState(false);
-  const listLock = useLockOverscroll<HTMLDivElement>();
-  const listScrollRef = useRef<HTMLDivElement>(null);
-  const loadMoreRef = useRef<HTMLLIElement>(null);
-  const [listLimit, setListLimit] = useState(LIST_PAGE_SIZE);
+  const [discussionOpen, setDiscussionOpen] = useState(false)
+  const listLock = useLockOverscroll<HTMLDivElement>()
+  const listScrollRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLLIElement>(null)
+  const [listLimit, setListLimit] = useState(LIST_PAGE_SIZE)
   const setListScrollRef = useCallback(
     (element: HTMLDivElement | null) => {
-      listLock(element);
-      listScrollRef.current = element;
+      listLock(element)
+      listScrollRef.current = element
     },
     [listLock],
-  );
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const logos = useTabGroupLogos();
-  const [groupMascots] = useState(loadTabGroupMascots);
-  const [groupColors] = useState(loadTabGroupColors);
-  const [groupCustomColors] = useState(loadTabGroupCustomColors);
+  )
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const logos = useTabGroupLogos()
+  const [groupMascots] = useState(loadTabGroupMascots)
+  const [groupColors] = useState(loadTabGroupColors)
+  const [groupCustomColors] = useState(loadTabGroupCustomColors)
 
-  const [searchInput, setSearchInput] = useState("");
-  const [items, setItems] = useState<InboxItem[]>(
-    () => peekInboxForRail(recents, cwd)?.items ?? [],
-  );
-  const [loading, setLoading] = useState(
-    () => peekInboxForRail(recents, cwd) == null,
-  );
-  const [revalidating, setRevalidating] = useState(false);
-  const [readStatusError, setReadStatusError] = useState<string | null>(null);
+  const [searchInput, setSearchInput] = useState("")
+  const [items, setItems] = useState<InboxItem[]>(() => peekInboxForRail(recents, cwd)?.items ?? [])
+  const [loading, setLoading] = useState(() => peekInboxForRail(recents, cwd) == null)
+  const [revalidating, setRevalidating] = useState(false)
+  const [readStatusError, setReadStatusError] = useState<string | null>(null)
   const [providerErrors, setProviderErrors] = useState<InboxProviderErrors>(
     () => peekInboxForRail(recents, cwd)?.errors ?? {},
-  );
-  const [refresh, setRefresh] = useState(0);
-  const targetSelectionKey = target ? linkedWorkItemInboxKey(target) : null;
-  const [selectedKey, setSelectedKey] = useState<string | null>(
-    targetSelectionKey,
-  );
-  const [targetItem, setTargetItem] = useState<InboxItem | null>(null);
-  const [filters, setFilters] = useState(loadInboxFilters);
-  const [connections, setConnections] = useState(loadInboxConnections);
-  const [source, setSource] = useState(() =>
-    resolveInboxSource(loadInboxSource(), connections),
-  );
-  const [connectMenuOpen, setConnectMenuOpen] = useState(false);
-  const connectButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [filterMenu, setFilterMenu] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  const [linearHiddenTeamIds, setLinearHiddenTeamIds] = useState(
-    loadHiddenLinearTeamIds,
-  );
-  const [linearTeams, setLinearTeams] = useState<LinearTeam[]>([]);
-  const [jiraHiddenProjectIds, setJiraHiddenProjectIds] = useState(
-    loadHiddenJiraProjectIds,
-  );
-  const [jiraProjects, setJiraProjects] = useState<JiraProject[]>([]);
-  const prevRefresh = useRef(refresh);
+  )
+  const [refresh, setRefresh] = useState(0)
+  const targetSelectionKey = target ? linkedWorkItemInboxKey(target) : null
+  const [selectedKey, setSelectedKey] = useState<string | null>(targetSelectionKey)
+  const [targetItem, setTargetItem] = useState<InboxItem | null>(null)
+  const [filters, setFilters] = useState(loadInboxFilters)
+  const [connections, setConnections] = useState(loadInboxConnections)
+  const [source, setSource] = useState(() => resolveInboxSource(loadInboxSource(), connections))
+  const [connectMenuOpen, setConnectMenuOpen] = useState(false)
+  const connectButtonRef = useRef<HTMLButtonElement | null>(null)
+  const [filterMenu, setFilterMenu] = useState<{ x: number; y: number } | null>(null)
+  const [linearHiddenTeamIds, setLinearHiddenTeamIds] = useState(loadHiddenLinearTeamIds)
+  const [linearTeams, setLinearTeams] = useState<LinearTeam[]>([])
+  const [jiraHiddenProjectIds, setJiraHiddenProjectIds] = useState(loadHiddenJiraProjectIds)
+  const [jiraProjects, setJiraProjects] = useState<JiraProject[]>([])
+  const prevRefresh = useRef(refresh)
 
-  const projects = useMemo(
-    () => inboxProjectsForRail(recents, cwd),
-    [cwd, recents],
-  );
-  const projectOptions = useMemo(
-    () => inboxProjectOptions(projects, logos),
-    [logos, projects],
-  );
-  const linearProjects = useMemo(() => linearProjectOptions(items), [items]);
+  const projects = useMemo(() => inboxProjectsForRail(recents, cwd), [cwd, recents])
+  const projectOptions = useMemo(() => inboxProjectOptions(projects, logos), [logos, projects])
+  const linearProjects = useMemo(() => linearProjectOptions(items), [items])
   const activeFilters = useMemo(
     () =>
       pruneInboxFilters(
@@ -481,14 +420,9 @@ export function InboxView({
         projects.map((project) => project.path),
       ),
     [filters, projects],
-  );
-  const filtersActive = hasActiveInboxFilters(
-    activeFilters,
-    source,
-    linearHiddenTeamIds,
-    jiraHiddenProjectIds,
-  );
-  const fetchState = inboxFetchState(activeFilters);
+  )
+  const filtersActive = hasActiveInboxFilters(activeFilters, source, linearHiddenTeamIds, jiraHiddenProjectIds)
+  const fetchState = inboxFetchState(activeFilters)
   const fetchQuery = useMemo<InboxQuery>(
     () => ({
       assignedToMe: activeFilters.assignedToMe,
@@ -497,13 +431,8 @@ export function InboxView({
       linearHiddenTeamIds,
       jiraHiddenProjectIds,
     }),
-    [
-      activeFilters.assignedToMe,
-      fetchState,
-      linearHiddenTeamIds,
-      jiraHiddenProjectIds,
-    ],
-  );
+    [activeFilters.assignedToMe, fetchState, linearHiddenTeamIds, jiraHiddenProjectIds],
+  )
 
   const resize = useDragResize({
     min: MIN_WIDTH,
@@ -511,71 +440,71 @@ export function InboxView({
     defaultWidth: DEFAULT_WIDTH,
     initial: rememberedWidth,
     onCommit: (width) => {
-      rememberedWidth = width;
+      rememberedWidth = width
     },
-  });
+  })
 
   useEffect(() => {
-    if (!target) return;
-    setSource("github");
-    setSearchInput("");
-  }, [target]);
+    if (!target) return
+    setSource("github")
+    setSearchInput("")
+  }, [target])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
       if (filterMenu) {
-        setFilterMenu(null);
-        return;
+        setFilterMenu(null)
+        return
       }
       if (connectMenuOpen) {
-        setConnectMenuOpen(false);
-        return;
+        setConnectMenuOpen(false)
+        return
       }
-      onCloseRef.current?.();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [connectMenuOpen, filterMenu]);
+      onCloseRef.current?.()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [connectMenuOpen, filterMenu])
 
   useEffect(() => {
     const onChange = () => {
-      setLinearHiddenTeamIds(loadHiddenLinearTeamIds());
-      setRefresh((value) => value + 1);
-    };
-    window.addEventListener(LINEAR_CHANGE_EVENT, onChange);
-    return () => window.removeEventListener(LINEAR_CHANGE_EVENT, onChange);
-  }, []);
+      setLinearHiddenTeamIds(loadHiddenLinearTeamIds())
+      setRefresh((value) => value + 1)
+    }
+    window.addEventListener(LINEAR_CHANGE_EVENT, onChange)
+    return () => window.removeEventListener(LINEAR_CHANGE_EVENT, onChange)
+  }, [])
 
   useEffect(() => {
     const onChange = () => {
-      setJiraHiddenProjectIds(loadHiddenJiraProjectIds());
-      setRefresh((value) => value + 1);
-    };
-    window.addEventListener(JIRA_CHANGE_EVENT, onChange);
-    return () => window.removeEventListener(JIRA_CHANGE_EVENT, onChange);
-  }, []);
+      setJiraHiddenProjectIds(loadHiddenJiraProjectIds())
+      setRefresh((value) => value + 1)
+    }
+    window.addEventListener(JIRA_CHANGE_EVENT, onChange)
+    return () => window.removeEventListener(JIRA_CHANGE_EVENT, onChange)
+  }, [])
 
   useEffect(() => {
-    const onChange = () => setRefresh((value) => value + 1);
-    window.addEventListener(GITLAB_CHANGE_EVENT, onChange);
-    window.addEventListener(AZUREDEVOPS_CHANGE_EVENT, onChange);
+    const onChange = () => setRefresh((value) => value + 1)
+    window.addEventListener(GITLAB_CHANGE_EVENT, onChange)
+    window.addEventListener(AZUREDEVOPS_CHANGE_EVENT, onChange)
     return () => {
-      window.removeEventListener(GITLAB_CHANGE_EVENT, onChange);
-      window.removeEventListener(AZUREDEVOPS_CHANGE_EVENT, onChange);
-    };
-  }, []);
+      window.removeEventListener(GITLAB_CHANGE_EVENT, onChange)
+      window.removeEventListener(AZUREDEVOPS_CHANGE_EVENT, onChange)
+    }
+  }, [])
 
   // The mount read does the real work: opening Settings unmounts this view, so
   // a token set there lands on the way back in. Reads can also overlap, and
   // only the newest may write, or a slow earlier answer restores a stale one.
   useEffect(() => {
-    let cancelled = false;
-    let latest = 0;
+    let cancelled = false
+    let latest = 0
     const read = () => {
-      const generation = ++latest;
+      const generation = ++latest
       void Promise.allSettled([
         githubStatus(),
         linearConnected(),
@@ -583,203 +512,172 @@ export function InboxView({
         gitlabConnected(),
         azureDevOpsConnected(),
       ]).then(([github, linear, jira, gitlab, azuredevops]) => {
-        if (cancelled || generation !== latest) return;
+        if (cancelled || generation !== latest) return
         setConnections((prev) => ({
-          github:
-            github.status === "fulfilled"
-              ? github.value.connected
-              : prev.github,
-          linear:
-            linear.status === "fulfilled"
-              ? linear.value.connected
-              : prev.linear,
+          github: github.status === "fulfilled" ? github.value.connected : prev.github,
+          linear: linear.status === "fulfilled" ? linear.value.connected : prev.linear,
           jira: jira.status === "fulfilled" ? jira.value.connected : prev.jira,
-          gitlab:
-            gitlab.status === "fulfilled"
-              ? gitlab.value.connected
-              : prev.gitlab,
-          azuredevops:
-            azuredevops.status === "fulfilled"
-              ? azuredevops.value.connected
-              : prev.azuredevops,
-        }));
-      });
-    };
-    read();
-    window.addEventListener(LINEAR_CHANGE_EVENT, read);
-    window.addEventListener(JIRA_CHANGE_EVENT, read);
-    window.addEventListener(GITLAB_CHANGE_EVENT, read);
-    window.addEventListener(AZUREDEVOPS_CHANGE_EVENT, read);
+          gitlab: gitlab.status === "fulfilled" ? gitlab.value.connected : prev.gitlab,
+          azuredevops: azuredevops.status === "fulfilled" ? azuredevops.value.connected : prev.azuredevops,
+        }))
+      })
+    }
+    read()
+    window.addEventListener(LINEAR_CHANGE_EVENT, read)
+    window.addEventListener(JIRA_CHANGE_EVENT, read)
+    window.addEventListener(GITLAB_CHANGE_EVENT, read)
+    window.addEventListener(AZUREDEVOPS_CHANGE_EVENT, read)
     return () => {
-      cancelled = true;
-      window.removeEventListener(LINEAR_CHANGE_EVENT, read);
-      window.removeEventListener(JIRA_CHANGE_EVENT, read);
-      window.removeEventListener(GITLAB_CHANGE_EVENT, read);
-      window.removeEventListener(AZUREDEVOPS_CHANGE_EVENT, read);
-    };
-  }, []);
+      cancelled = true
+      window.removeEventListener(LINEAR_CHANGE_EVENT, read)
+      window.removeEventListener(JIRA_CHANGE_EVENT, read)
+      window.removeEventListener(GITLAB_CHANGE_EVENT, read)
+      window.removeEventListener(AZUREDEVOPS_CHANGE_EVENT, read)
+    }
+  }, [])
 
   useEffect(() => {
-    saveInboxConnections(connections);
-  }, [connections]);
+    saveInboxConnections(connections)
+  }, [connections])
 
   // The initial source is resolved against cached status, so storage can still
   // name a provider this view has already fallen back from.
   useEffect(() => {
-    saveInboxSource(source);
+    saveInboxSource(source)
     // Mount only: the temporary switch to GitHub for a linked target must not
     // be persisted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [])
 
   // Disconnecting can pull the tab out from under the current selection.
   useEffect(() => {
-    const next = resolveInboxSource(source, connections);
-    if (next === source) return;
-    setSource(next);
-    saveInboxSource(next);
-  }, [connections, source]);
+    const next = resolveInboxSource(source, connections)
+    if (next === source) return
+    setSource(next)
+    saveInboxSource(next)
+  }, [connections, source])
 
-  const visibleSources = visibleInboxSources(connections);
-  const connectableSources = connectableInboxSources(connections);
-  const sourceAvailable = visibleSources.includes(source);
-  const noSourcesConnected = visibleSources.length === 0;
+  const visibleSources = visibleInboxSources(connections)
+  const connectableSources = connectableInboxSources(connections)
+  const sourceAvailable = visibleSources.includes(source)
+  const noSourcesConnected = visibleSources.length === 0
 
   // The roster has to come from Linear, not from the fetched issues: hiding a
   // team drops its issues, so a derived list could never offer it back.
   useEffect(() => {
-    if (source !== "linear") return;
-    let cancelled = false;
+    if (source !== "linear") return
+    let cancelled = false
     void listLinearTeams()
       .then((teams) => {
-        if (!cancelled) setLinearTeams(teams);
+        if (!cancelled) setLinearTeams(teams)
       })
       .catch(() => {
-        if (!cancelled) setLinearTeams([]);
-      });
+        if (!cancelled) setLinearTeams([])
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [source, linearHiddenTeamIds]);
+      cancelled = true
+    }
+  }, [source, linearHiddenTeamIds])
 
   // Same for Jira: hidden projects are excluded from the fetch itself.
   useEffect(() => {
-    if (source !== "jira") return;
-    let cancelled = false;
+    if (source !== "jira") return
+    let cancelled = false
     void listJiraProjects()
       .then((next) => {
-        if (!cancelled) setJiraProjects(next);
+        if (!cancelled) setJiraProjects(next)
       })
       .catch(() => {
-        if (!cancelled) setJiraProjects([]);
-      });
+        if (!cancelled) setJiraProjects([])
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [source, jiraHiddenProjectIds]);
+      cancelled = true
+    }
+  }, [source, jiraHiddenProjectIds])
 
   useEffect(() => {
-    const force = refresh !== prevRefresh.current;
-    prevRefresh.current = refresh;
-    const cached = peekInboxList(projects, fetchQuery);
+    const force = refresh !== prevRefresh.current
+    prevRefresh.current = refresh
+    const cached = peekInboxList(projects, fetchQuery)
     if (cached) {
-      setItems(cached.items);
-      setProviderErrors(cached.errors);
-      setLoading(false);
+      setItems(cached.items)
+      setProviderErrors(cached.errors)
+      setLoading(false)
     }
     if (!force && cached && inboxListIsFresh(projects, fetchQuery)) {
-      return;
+      return
     }
 
-    let cancelled = false;
-    if (cached) setRevalidating(true);
+    let cancelled = false
+    if (cached) setRevalidating(true)
     else {
-      setLoading(true);
-      setProviderErrors({});
+      setLoading(true)
+      setProviderErrors({})
     }
     void listInboxItems(projects, fetchQuery, { force })
       .then((next) => {
-        if (cancelled) return;
-        setItems(next.items);
-        setProviderErrors(next.errors);
+        if (cancelled) return
+        setItems(next.items)
+        setProviderErrors(next.errors)
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        if (cached) return;
-        setItems([]);
-        const message = err instanceof Error ? err.message : String(err);
+        if (cancelled) return
+        if (cached) return
+        setItems([])
+        const message = err instanceof Error ? err.message : String(err)
         setProviderErrors({
           github: message,
           linear: message,
           jira: message,
           gitlab: message,
           azuredevops: message,
-        });
+        })
       })
       .finally(() => {
-        if (cancelled) return;
-        setLoading(false);
-        setRevalidating(false);
-      });
+        if (cancelled) return
+        setLoading(false)
+        setRevalidating(false)
+      })
 
     return () => {
-      cancelled = true;
-    };
-  }, [fetchQuery, projects, refresh]);
+      cancelled = true
+    }
+  }, [fetchQuery, projects, refresh])
 
   useEffect(() => {
-    if (
-      !target ||
-      items.some((item) => inboxItemMatchesLinkedWorkItem(item, target))
-    ) {
-      return;
+    if (!target || items.some((item) => inboxItemMatchesLinkedWorkItem(item, target))) {
+      return
     }
-    let cancelled = false;
+    let cancelled = false
     void githubWorkItem(cwd, target.repo, target.kind, target.number)
       .then((item) => {
-        if (cancelled) return;
+        if (cancelled) return
         setTargetItem({
           ...item,
           projectPath: cwd,
           provider: "github",
-        });
+        })
       })
       .catch(() => {
         // The normal Inbox remains usable when an exact lookup is unavailable.
-      });
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [cwd, items, target, targetSelectionKey]);
+      cancelled = true
+    }
+  }, [cwd, items, target, targetSelectionKey])
 
   const visibleItems = useMemo(() => {
-    if (!sourceAvailable) return [];
-    const visible = applyInboxFilters(
-      items,
-      activeFilters,
-      searchInput,
-      Date.now(),
-      source,
-    );
-    if (!target || source !== "github") return visible;
+    if (!sourceAvailable) return []
+    const visible = applyInboxFilters(items, activeFilters, searchInput, Date.now(), source)
+    if (!target || source !== "github") return visible
     const targeted =
       items.find((item) => inboxItemMatchesLinkedWorkItem(item, target)) ??
-      (targetItem && inboxItemMatchesLinkedWorkItem(targetItem, target)
-        ? targetItem
-        : null);
-    if (!targeted || visible.includes(targeted)) return visible;
-    return [targeted, ...visible];
-  }, [
-    activeFilters,
-    items,
-    searchInput,
-    source,
-    sourceAvailable,
-    target,
-    targetItem,
-  ]);
+      (targetItem && inboxItemMatchesLinkedWorkItem(targetItem, target) ? targetItem : null)
+    if (!targeted || visible.includes(targeted)) return visible
+    return [targeted, ...visible]
+  }, [activeFilters, items, searchInput, source, sourceAvailable, target, targetItem])
 
-  const inboxSeenTick = useInboxSeenTick();
+  const inboxSeenTick = useInboxSeenTick()
   useEffect(() => {
     rememberInboxItems(
       items.map((item) => ({
@@ -787,8 +685,8 @@ export function InboxView({
         updatedAt: item.updatedAt,
         projectPath: item.projectPath,
       })),
-    );
-  }, [items]);
+    )
+  }, [items])
   const sourceEntries = useMemo(
     () =>
       sourceAvailable
@@ -800,113 +698,89 @@ export function InboxView({
             }))
         : [],
     [items, source, sourceAvailable],
-  );
-  const sourceHasUnseen = useMemo(
-    () => sourceEntries.some(isInboxEntryUnseen),
-    [inboxSeenTick, sourceEntries],
-  );
+  )
+  const sourceHasUnseen = useMemo(() => sourceEntries.some(isInboxEntryUnseen), [inboxSeenTick, sourceEntries])
 
-  const searchNarrowed = searchInput.trim().length > 0;
-  const narrowedByUser = searchNarrowed || filtersActive;
-  const sourceError = providerErrors[source] ?? null;
+  const searchNarrowed = searchInput.trim().length > 0
+  const narrowedByUser = searchNarrowed || filtersActive
+  const sourceError = providerErrors[source] ?? null
 
-  const selectedByKey = visibleItems.find(
-    (item) => inboxItemKey(item) === selectedKey,
-  );
-  const waitingForTarget =
-    !!targetSelectionKey && selectedKey === targetSelectionKey;
-  const selected =
-    selectedByKey ?? (waitingForTarget ? null : visibleItems[0]) ?? null;
+  const selectedByKey = visibleItems.find((item) => inboxItemKey(item) === selectedKey)
+  const waitingForTarget = !!targetSelectionKey && selectedKey === targetSelectionKey
+  const selected = selectedByKey ?? (waitingForTarget ? null : visibleItems[0]) ?? null
   const updateInboxItem = useCallback((next: InboxItem) => {
-    const key = inboxItemKey(next);
-    setItems((current) =>
-      current.map((entry) => (inboxItemKey(entry) === key ? next : entry)),
-    );
-    setTargetItem((current) =>
-      current && inboxItemKey(current) === key ? next : current,
-    );
-  }, []);
-  const shownItemCount = listWindowSize(visibleItems.length, listLimit);
-  const shownItems = visibleItems.slice(0, shownItemCount);
-  const hasMoreItems = shownItemCount < visibleItems.length;
+    const key = inboxItemKey(next)
+    setItems((current) => current.map((entry) => (inboxItemKey(entry) === key ? next : entry)))
+    setTargetItem((current) => (current && inboxItemKey(current) === key ? next : current))
+  }, [])
+  const shownItemCount = listWindowSize(visibleItems.length, listLimit)
+  const shownItems = visibleItems.slice(0, shownItemCount)
+  const hasMoreItems = shownItemCount < visibleItems.length
 
   useEffect(() => {
-    setListLimit(LIST_PAGE_SIZE);
-    const scroller = listScrollRef.current;
-    if (scroller) scroller.scrollTop = 0;
-  }, [
-    activeFilters,
-    jiraHiddenProjectIds,
-    linearHiddenTeamIds,
-    searchInput,
-    source,
-  ]);
+    setListLimit(LIST_PAGE_SIZE)
+    const scroller = listScrollRef.current
+    if (scroller) scroller.scrollTop = 0
+  }, [activeFilters, jiraHiddenProjectIds, linearHiddenTeamIds, searchInput, source])
 
   useEffect(() => {
-    if (!hasMoreItems) return;
-    const sentinel = loadMoreRef.current;
-    const root = listScrollRef.current;
-    if (!sentinel || !root) return;
+    if (!hasMoreItems) return
+    const sentinel = loadMoreRef.current
+    const root = listScrollRef.current
+    if (!sentinel || !root) return
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry?.isIntersecting) return;
-        setListLimit((current) => current + LIST_PAGE_SIZE);
+        if (!entry?.isIntersecting) return
+        setListLimit((current) => current + LIST_PAGE_SIZE)
       },
       { root, rootMargin: "240px" },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [hasMoreItems, shownItemCount]);
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMoreItems, shownItemCount])
 
   useEffect(() => {
     if (!selected) {
-      if (!targetSelectionKey) setSelectedKey(null);
-      return;
+      if (!targetSelectionKey) setSelectedKey(null)
+      return
     }
-    const key = inboxItemKey(selected);
+    const key = inboxItemKey(selected)
     // Keep waiting while the exact cache-miss lookup loads. Otherwise the
     // current list's first row replaces the requested key.
-    if (
-      targetSelectionKey &&
-      selectedKey === targetSelectionKey &&
-      key !== targetSelectionKey
-    ) {
-      return;
+    if (targetSelectionKey && selectedKey === targetSelectionKey && key !== targetSelectionKey) {
+      return
     }
-    if (key !== selectedKey) setSelectedKey(key);
-  }, [selected, selectedKey, targetSelectionKey]);
+    if (key !== selectedKey) setSelectedKey(key)
+  }, [selected, selectedKey, targetSelectionKey])
 
   const onFiltersChange = (next: InboxFilters) => {
     const pruned = pruneInboxFilters(
       next,
       projects.map((project) => project.path),
-    );
-    setFilters(pruned);
-    saveInboxFilters(pruned);
-  };
+    )
+    setFilters(pruned)
+    saveInboxFilters(pruned)
+  }
 
   const onSourceChange = (next: InboxSource) => {
-    setSource(next);
-    saveInboxSource(next);
-  };
+    setSource(next)
+    saveInboxSource(next)
+  }
 
   const onFilterButtonClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (filterMenu) {
-      setFilterMenu(null);
-      return;
+      setFilterMenu(null)
+      return
     }
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = event.currentTarget.getBoundingClientRect()
     setFilterMenu({
       x: rect.right - INBOX_FILTER_MENU_WIDTH,
       y: rect.bottom + 2,
-    });
-  };
+    })
+  }
 
   const list = (
-    <div
-      ref={resize.setPaneRef}
-      className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-stroke"
-    >
+    <div ref={resize.setPaneRef} className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-stroke">
       <div className="flex h-9 shrink-0 items-center gap-px border-b border-stroke px-2">
         {visibleSources.length > 0 ? (
           <div
@@ -916,12 +790,7 @@ export function InboxView({
             style={{ flexGrow: visibleSources.length }}
           >
             {visibleSources.map((option) => (
-              <InboxSourceTab
-                key={option}
-                source={option}
-                selected={source === option}
-                onSelect={onSourceChange}
-              />
+              <InboxSourceTab key={option} source={option} selected={source === option} onSelect={onSourceChange} />
             ))}
           </div>
         ) : null}
@@ -935,9 +804,7 @@ export function InboxView({
             title="Connect an inbox source"
             onClick={() => setConnectMenuOpen((open) => !open)}
             className={`flex h-6 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 text-[12px] leading-none ${
-              connectMenuOpen
-                ? "bg-selection text-content"
-                : "text-content/40 hover:bg-content/5 hover:text-content"
+              connectMenuOpen ? "bg-selection text-content" : "text-content/40 hover:bg-content/5 hover:text-content"
             }`}
           >
             <Plus className="size-3.5 shrink-0" strokeWidth={1.75} />
@@ -979,9 +846,7 @@ export function InboxView({
             disabled={!sourceHasUnseen}
             onClick={() =>
               setReadStatusError(
-                markInboxItemsSeen(sourceEntries)
-                  ? null
-                  : "Could not save read status. Please try again.",
+                markInboxItemsSeen(sourceEntries) ? null : "Could not save read status. Please try again.",
               )
             }
             className="grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-content/45"
@@ -995,10 +860,7 @@ export function InboxView({
             className="grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content"
           >
             {loading || revalidating ? (
-              <LoaderCircle
-                className="size-3.5 animate-spin"
-                strokeWidth={1.75}
-              />
+              <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.75} />
             ) : (
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
             )}
@@ -1010,14 +872,9 @@ export function InboxView({
           {readStatusError}
         </p>
       ) : null}
-      <div
-        ref={setListScrollRef}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-none"
-      >
+      <div ref={setListScrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-none">
         {noSourcesConnected ? (
-          <p className="px-3 py-3 text-[12px] text-content/50">
-            Add a connection to start using the Inbox.
-          </p>
+          <p className="px-3 py-3 text-[12px] text-content/50">Add a connection to start using the Inbox.</p>
         ) : sourceError && visibleItems.length === 0 ? (
           <p className="px-3 py-2 text-[12px] text-content/50">{sourceError}</p>
         ) : loading && items.length === 0 ? (
@@ -1055,12 +912,9 @@ export function InboxView({
         ) : (
           <ul className="flex flex-col gap-0.5 p-1.5">
             {shownItems.map((item) => {
-              const key = inboxItemKey(item);
-              const projectId = projectKey(item.projectPath);
-              const relatedSessions = relatedSessionsForInboxItem(
-                item,
-                sessions,
-              );
+              const key = inboxItemKey(item)
+              const projectId = projectKey(item.projectPath)
+              const relatedSessions = relatedSessionsForInboxItem(item, sessions)
               return (
                 <li key={key}>
                   <InboxCard
@@ -1079,16 +933,14 @@ export function InboxView({
                       markInboxItemSeen({
                         key,
                         updatedAt: item.updatedAt,
-                      });
-                      setSelectedKey(key);
+                      })
+                      setSelectedKey(key)
                     }}
                   />
                 </li>
-              );
+              )
             })}
-            {hasMoreItems ? (
-              <li ref={loadMoreRef} aria-hidden className="h-px list-none" />
-            ) : null}
+            {hasMoreItems ? <li ref={loadMoreRef} aria-hidden className="h-px list-none" /> : null}
           </ul>
         )}
       </div>
@@ -1103,7 +955,7 @@ export function InboxView({
         onDoubleClick={resize.onDoubleClick}
       />
     </div>
-  );
+  )
 
   const filtersPortal = filterMenu ? (
     <InboxFiltersMenu
@@ -1122,7 +974,7 @@ export function InboxView({
       onJiraProjectsChange={saveHiddenJiraProjectIds}
       onClose={() => setFilterMenu(null)}
     />
-  ) : null;
+  ) : null
 
   const connectPortal =
     connectMenuOpen && connectableSources.length > 0 ? (
@@ -1132,29 +984,16 @@ export function InboxView({
         onConnect={onOpenIntegrations}
         onClose={() => setConnectMenuOpen(false)}
       />
-    ) : null;
+    ) : null
 
   return (
-    <div
-      role="region"
-      aria-label="Inbox"
-      data-app-inbox
-      className="flex min-h-0 min-w-0 flex-1 flex-col text-content"
-    >
-      <div
-        className="flex h-10 shrink-0 select-none items-center border-b border-stroke"
-        data-tauri-drag-region="deep"
-      >
+    <div role="region" aria-label="Inbox" data-app-inbox className="flex min-h-0 min-w-0 flex-1 flex-col text-content">
+      <div className="flex h-10 shrink-0 select-none items-center border-b border-stroke" data-tauri-drag-region="deep">
         {IS_MAC && compactRail ? <div className="w-4 shrink-0" /> : null}
         {IS_MAC && !besideRail ? <div className="w-[78px] shrink-0" /> : null}
-        {besideRail ? null : (
-          <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />
-        )}
+        {besideRail ? null : <OverlayNav onBack={onClose} onToggleSidebar={onToggleSidebar} />}
         <div className="flex min-w-0 flex-1 items-center gap-2 px-3 text-[13px]">
-          <Inbox
-            className="size-3.5 shrink-0 text-content/45"
-            strokeWidth={1.75}
-          />
+          <Inbox className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
           <span className="min-w-0 truncate text-content">Inbox</span>
         </div>
         {IS_MAC ? null : <WindowControls />}
@@ -1169,9 +1008,7 @@ export function InboxView({
               cwd={cwd}
               projects={projectOptions}
               revision={refresh}
-              relatedSessions={
-                selected ? relatedSessionsForInboxItem(selected, sessions) : []
-              }
+              relatedSessions={selected ? relatedSessionsForInboxItem(selected, sessions) : []}
               onDiscuss={() => setDiscussionOpen(true)}
               onStart={onStart}
               repairSessions={repairSessions}
@@ -1195,7 +1032,7 @@ export function InboxView({
       {filtersPortal}
       {connectPortal}
     </div>
-  );
+  )
 }
 
 export function LinkedWorkItemPanel({
@@ -1208,110 +1045,90 @@ export function LinkedWorkItemPanel({
   visible = true,
   onClose,
 }: {
-  repairSessions?: CiRepairProps["repairSessions"];
-  onRepairChecks?: CiRepairProps["onRepairChecks"];
-  onOpenSession?: (sessionId: string) => void | Promise<void>;
-  target: LinkedWorkItem;
-  cwd: string;
-  recents: RecentProject[];
-  visible?: boolean;
-  onClose: () => void;
+  repairSessions?: CiRepairProps["repairSessions"]
+  onRepairChecks?: CiRepairProps["onRepairChecks"]
+  onOpenSession?: (sessionId: string) => void | Promise<void>
+  target: LinkedWorkItem
+  cwd: string
+  recents: RecentProject[]
+  visible?: boolean
+  onClose: () => void
 }) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const logos = useTabGroupLogos();
-  const projects = useMemo(
-    () => inboxProjectsForRail(recents, cwd),
-    [cwd, recents],
-  );
-  const projectOptions = useMemo(
-    () => inboxProjectOptions(projects, logos),
-    [logos, projects],
-  );
-  const cachedItem = peekGithubWorkItem(
-    target.repo,
-    target.kind,
-    target.number,
-  );
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const logos = useTabGroupLogos()
+  const projects = useMemo(() => inboxProjectsForRail(recents, cwd), [cwd, recents])
+  const projectOptions = useMemo(() => inboxProjectOptions(projects, logos), [logos, projects])
+  const cachedItem = peekGithubWorkItem(target.repo, target.kind, target.number)
   const [item, setItem] = useState<InboxItem | null>(() =>
     cachedItem ? { ...cachedItem, projectPath: cwd, provider: "github" } : null,
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(cachedItem == null);
+  )
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(cachedItem == null)
   const resize = useDragResize({
     min: LINKED_PANEL_MIN_WIDTH,
     max: () =>
       Math.max(
         LINKED_PANEL_MIN_WIDTH,
-        Math.round(
-          (typeof window === "undefined"
-            ? LINKED_PANEL_DEFAULT_WIDTH / 0.65
-            : window.innerWidth) * 0.65,
-        ),
+        Math.round((typeof window === "undefined" ? LINKED_PANEL_DEFAULT_WIDTH / 0.65 : window.innerWidth) * 0.65),
       ),
     defaultWidth: LINKED_PANEL_DEFAULT_WIDTH,
     initial: rememberedLinkedPanelWidth,
     direction: "left",
     onCommit: (width) => {
-      rememberedLinkedPanelWidth = width;
+      rememberedLinkedPanelWidth = width
     },
-  });
+  })
 
   useEffect(() => {
-    let cancelled = false;
-    const cached = peekGithubWorkItem(target.repo, target.kind, target.number);
-    setItem(
-      cached ? { ...cached, projectPath: cwd, provider: "github" } : null,
-    );
-    setError(null);
-    setLoading(cached == null);
+    let cancelled = false
+    const cached = peekGithubWorkItem(target.repo, target.kind, target.number)
+    setItem(cached ? { ...cached, projectPath: cwd, provider: "github" } : null)
+    setError(null)
+    setLoading(cached == null)
     void githubWorkItem(cwd, target.repo, target.kind, target.number)
       .then((next) => {
-        if (cancelled) return;
-        setItem({ ...next, projectPath: cwd, provider: "github" });
+        if (cancelled) return
+        setItem({ ...next, projectPath: cwd, provider: "github" })
       })
       .catch((reason: unknown) => {
-        if (cancelled) return;
-        setError(reason instanceof Error ? reason.message : String(reason));
+        if (cancelled) return
+        setError(reason instanceof Error ? reason.message : String(reason))
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+        if (!cancelled) setLoading(false)
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [cwd, target.kind, target.number, target.repo]);
+      cancelled = true
+    }
+  }, [cwd, target.kind, target.number, target.repo])
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [visible]);
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      onCloseRef.current()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [visible])
 
   // The pane takes its full width up front so the sessions reflow once, then
   // the sheet slides in on a transform. Animating the width instead would
   // rewrap the transcript and resize terminals on every frame.
   const [opening, setOpening] = useState(
     () =>
-      visible &&
-      !(
-        typeof window !== "undefined" &&
-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-      ),
-  );
+      visible && !(typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches),
+  )
   useEffect(() => {
-    if (!visible) setOpening(false);
-  }, [visible]);
-  const contentKey = item ? inboxItemKey(item) : error ? "error" : "loading";
-  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+    if (!visible) setOpening(false)
+  }, [visible])
+  const contentKey = item ? inboxItemKey(item) : error ? "error" : "loading"
+  const [revealedKey, setRevealedKey] = useState<string | null>(null)
 
-  const kindLabel = target.kind === "pr" ? "Pull request" : "Issue";
+  const kindLabel = target.kind === "pr" ? "Pull request" : "Issue"
   return (
     <aside
       ref={resize.setPaneRef}
@@ -1321,7 +1138,7 @@ export function LinkedWorkItemPanel({
       inert={!visible || undefined}
       data-linked-work-item-panel
       onAnimationEnd={(event) => {
-        if (event.animationName === "linked-panel-slide") setOpening(false);
+        if (event.animationName === "linked-panel-slide") setOpening(false)
       }}
       className={`relative min-h-0 max-w-full shrink-0 flex-col text-content max-[950px]:absolute max-[950px]:inset-y-0 max-[950px]:right-0 max-[950px]:z-30 max-[950px]:shadow-2xl ${
         visible ? "flex" : "hidden"
@@ -1343,10 +1160,7 @@ export function LinkedWorkItemPanel({
         }`}
       >
         <div className="absolute top-[5px] right-2 z-30">
-          <IconButton
-            label={`Close ${kindLabel.toLowerCase()} panel`}
-            onClick={onClose}
-          >
+          <IconButton label={`Close ${kindLabel.toLowerCase()} panel`} onClick={onClose}>
             <PanelLeft className="size-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
@@ -1354,7 +1168,7 @@ export function LinkedWorkItemPanel({
           key={contentKey}
           onAnimationEnd={(event) => {
             if (event.animationName === "linked-panel-reveal") {
-              setRevealedKey(contentKey);
+              setRevealedKey(contentKey)
             }
           }}
           className={`@container/linked min-h-0 min-w-0 flex-1 ${
@@ -1382,27 +1196,20 @@ export function LinkedWorkItemPanel({
               <p role="alert" className="max-w-sm text-[12px] text-content/55">
                 {error}
               </p>
-              <button
-                type="button"
-                onClick={() => void openUrl(target.url)}
-                className={ACTION_OUTLINE}
-              >
+              <button type="button" onClick={() => void openUrl(target.url)} className={ACTION_OUTLINE}>
                 <ExternalLink className="size-3.5" strokeWidth={1.75} />
                 Open on GitHub
               </button>
             </div>
           ) : (
             <div className="flex h-full items-center justify-center text-content/40">
-              <LoaderCircle
-                className="size-4 animate-spin"
-                strokeWidth={1.75}
-              />
+              <LoaderCircle className="size-4 animate-spin" strokeWidth={1.75} />
             </div>
           )}
         </div>
       </div>
     </aside>
-  );
+  )
 }
 
 function InboxDetailBody({
@@ -1418,17 +1225,17 @@ function InboxDetailBody({
   onOpenSession,
   onItemChange,
 }: {
-  item: InboxItem | null;
-  cwd: string;
-  projects: InboxProjectOption[];
-  revision?: number;
-  relatedSessions: readonly SessionSummary[];
-  onDiscuss?: () => void;
-  onStart?: (item: InboxItem, body?: string) => void | Promise<void>;
-  repairSessions?: CiRepairProps["repairSessions"];
-  onRepairChecks?: CiRepairProps["onRepairChecks"];
-  onOpenSession?: (sessionId: string) => void | Promise<void>;
-  onItemChange?: (item: InboxItem) => void;
+  item: InboxItem | null
+  cwd: string
+  projects: InboxProjectOption[]
+  revision?: number
+  relatedSessions: readonly SessionSummary[]
+  onDiscuss?: () => void
+  onStart?: (item: InboxItem, body?: string) => void | Promise<void>
+  repairSessions?: CiRepairProps["repairSessions"]
+  onRepairChecks?: CiRepairProps["onRepairChecks"]
+  onOpenSession?: (sessionId: string) => void | Promise<void>
+  onItemChange?: (item: InboxItem) => void
 }) {
   if (!item) {
     return (
@@ -1436,7 +1243,7 @@ function InboxDetailBody({
         <Inbox className="mb-3 size-6 text-content/30" strokeWidth={1.75} />
         <p className="text-[13px] text-content/45">Select an inbox item</p>
       </div>
-    );
+    )
   }
   return (
     <InboxDetail
@@ -1453,48 +1260,44 @@ function InboxDetailBody({
       onOpenSession={onOpenSession}
       onItemChange={onItemChange}
     />
-  );
+  )
 }
 
 type InboxStatusMark = {
-  Icon: IconComponent;
-  className: string;
-  label: string;
-};
+  Icon: IconComponent
+  className: string
+  label: string
+}
 
 /** Status reads from the glyph first and the color second, so it survives color blindness. */
 export function inboxStatusMark(item: InboxItem): InboxStatusMark {
-  const label = inboxItemStatus(item);
-  const pr = item.kind === "pr";
+  const label = inboxItemStatus(item)
+  const pr = item.kind === "pr"
   if (label === "Draft") {
     return {
       Icon: GitPullRequestDraft,
       className: "text-content/50",
       label,
-    };
+    }
   }
   if (label === "Merged") {
-    return { Icon: GitMerge, className: "text-violet-400/90", label };
+    return { Icon: GitMerge, className: "text-violet-400/90", label }
   }
   if (label === "Closed") {
-    if (
-      item.provider === "github" &&
-      item.kind === "issue" &&
-      item.stateReason?.trim().toLowerCase() === "completed"
-    ) {
-      return { Icon: CheckCircle, className: "text-violet-400/90", label };
+    if (item.provider === "github" && item.kind === "issue" && item.stateReason?.trim().toLowerCase() === "completed") {
+      return { Icon: CheckCircle, className: "text-violet-400/90", label }
     }
     return {
       Icon: pr ? GitPullRequestClosed : CircleX,
       className: "text-rose-400/90",
       label,
-    };
+    }
   }
   return {
     Icon: pr ? GitPullRequest : CircleDot,
     className: "text-emerald-400/90",
     label,
-  };
+  }
 }
 
 function InboxCard({
@@ -1506,34 +1309,29 @@ function InboxCard({
   relatedSessionCount,
   onSelect,
 }: {
-  item: InboxItem;
-  active: boolean;
-  logoPath: string | null;
-  mascotName: string | null;
-  mascotColor: string;
-  relatedSessionCount: number;
-  onSelect: () => void;
+  item: InboxItem
+  active: boolean
+  logoPath: string | null
+  mascotName: string | null
+  mascotColor: string
+  relatedSessionCount: number
+  onSelect: () => void
 }) {
-  useInboxSeenTick();
-  const status = inboxStatusMark(item);
-  const kindLabel =
-    item.kind === "pr"
-      ? item.provider === "gitlab"
-        ? "Merge request"
-        : "Pull request"
-      : "Issue";
-  const time = formatRelativeTime(item.updatedAt);
-  const name = projectName(item.projectPath);
-  const tracker = item.provider === "linear" || item.provider === "jira";
-  const source = tracker ? item.teamName || item.repo : item.repo || name;
+  useInboxSeenTick()
+  const status = inboxStatusMark(item)
+  const kindLabel = item.kind === "pr" ? (item.provider === "gitlab" ? "Merge request" : "Pull request") : "Issue"
+  const time = formatRelativeTime(item.updatedAt)
+  const name = projectName(item.projectPath)
+  const tracker = item.provider === "linear" || item.provider === "jira"
+  const source = tracker ? item.teamName || item.repo : item.repo || name
   const attentionLabel =
     item.provider === "gitlab" || item.provider === "azuredevops"
       ? gitlabAttentionLabel(item.attentionReason ?? "")
-      : "";
+      : ""
   const unseen = isInboxEntryUnseen({
     key: inboxItemKey(item),
     updatedAt: item.updatedAt,
-  });
+  })
 
   return (
     <button
@@ -1552,14 +1350,8 @@ function InboxCard({
     >
       <span className="flex items-center gap-2">
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <InboxProviderMark
-            provider={item.provider}
-            className="size-3.5 shrink-0"
-          />
-          <status.Icon
-            className={`size-3 shrink-0 ${status.className}`}
-            strokeWidth={1.75}
-          />
+          <InboxProviderMark provider={item.provider} className="size-3.5 shrink-0" />
+          <status.Icon className={`size-3 shrink-0 ${status.className}`} strokeWidth={1.75} />
           <span className="min-w-0 truncate text-[11px] text-content/50">
             {kindLabel} · {inboxItemRef(item)}
             {attentionLabel ? ` · ${attentionLabel}` : ""}
@@ -1576,35 +1368,18 @@ function InboxCard({
                 {relatedSessionCount}
               </span>
             ) : null}
-            {time ? (
-              <span className="text-[11px] tabular-nums text-content/45">
-                {time}
-              </span>
-            ) : null}
-            {unseen ? (
-              <span aria-hidden className="size-1.5 rounded-full bg-accent" />
-            ) : null}
+            {time ? <span className="text-[11px] tabular-nums text-content/45">{time}</span> : null}
+            {unseen ? <span aria-hidden className="size-1.5 rounded-full bg-accent" /> : null}
           </span>
         ) : null}
       </span>
-      <span className="mt-1 line-clamp-1 text-[13px] font-semibold leading-snug text-content">
-        {item.title}
-      </span>
+      <span className="mt-1 line-clamp-1 text-[13px] font-semibold leading-snug text-content">{item.title}</span>
       <span className="mt-1 flex min-w-0 items-center gap-2">
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-content/45">
           {tracker || !item.projectPath ? null : logoPath ? (
-            <ProjectLogoIcon
-              path={logoPath}
-              className="size-3.5 shrink-0 rounded-sm"
-              imageClassName="size-3.5"
-            />
+            <ProjectLogoIcon path={logoPath} className="size-3.5 shrink-0 rounded-sm" imageClassName="size-3.5" />
           ) : (
-            <ProjectMascot
-              project={name}
-              color={mascotColor}
-              name={mascotName}
-              className="size-3 shrink-0"
-            />
+            <ProjectMascot project={name} color={mascotColor} name={mascotName} className="size-3 shrink-0" />
           )}
           <span className="min-w-0 truncate">{source}</span>
         </span>
@@ -1617,22 +1392,19 @@ function InboxCard({
         ) : null}
       </span>
     </button>
-  );
+  )
 }
 
 export function inboxShowsFullFileDiff(item: InboxItem): boolean {
-  return item.provider === "github" && item.kind === "pr";
+  return item.provider === "github" && item.kind === "pr"
 }
 
-type GithubPrMergeAction = Extract<
-  GithubPrAction,
-  "merge" | "squash" | "rebase"
->;
+type GithubPrMergeAction = Extract<GithubPrAction, "merge" | "squash" | "rebase">
 
 const GITHUB_PR_MERGE_OPTIONS: Array<{
-  action: GithubPrMergeAction;
-  label: string;
-  description: string;
+  action: GithubPrMergeAction
+  label: string
+  description: string
 }> = [
   {
     action: "merge",
@@ -1649,18 +1421,18 @@ const GITHUB_PR_MERGE_OPTIONS: Array<{
     label: "Rebase and merge",
     description: "Add the commits without a merge commit.",
   },
-];
+]
 
 const PR_ACTION_PRESS =
-  "transition-transform duration-[120ms] ease-[var(--motion-ease-out)] active:scale-[0.97] motion-reduce:transition-none";
+  "transition-transform duration-[120ms] ease-[var(--motion-ease-out)] active:scale-[0.97] motion-reduce:transition-none"
 
 function githubPrActionCopy(
   action: GithubPrAction,
   baseRef: string,
   headRef: string,
 ): { title: string; detail: string; confirm: string; progress: string } {
-  const source = headRef ? `“${headRef}”` : "this branch";
-  const destination = baseRef ? `“${baseRef}”` : "the base branch";
+  const source = headRef ? `“${headRef}”` : "this branch"
+  const destination = baseRef ? `“${baseRef}”` : "the base branch"
   switch (action) {
     case "merge":
       return {
@@ -1668,52 +1440,49 @@ function githubPrActionCopy(
         detail: `Every commit from ${source} will be added to ${destination} with a merge commit.`,
         confirm: "Merge pull request",
         progress: "Merging…",
-      };
+      }
     case "squash":
       return {
         title: "Squash and merge?",
         detail: `The commits from ${source} will be combined into one commit on ${destination}.`,
         confirm: "Squash and merge",
         progress: "Merging…",
-      };
+      }
     case "rebase":
       return {
         title: "Rebase and merge?",
         detail: `The commits from ${source} will be rebased individually onto ${destination}.`,
         confirm: "Rebase and merge",
         progress: "Merging…",
-      };
+      }
     case "draft":
       return {
         title: "Convert to draft?",
-        detail:
-          "Reviewers will see that this pull request is not ready to merge.",
+        detail: "Reviewers will see that this pull request is not ready to merge.",
         confirm: "Convert to draft",
         progress: "Converting…",
-      };
+      }
     case "ready":
       return {
         title: "Mark as ready for review?",
-        detail:
-          "Reviewers will see that this pull request is ready for feedback.",
+        detail: "Reviewers will see that this pull request is ready for feedback.",
         confirm: "Ready for review",
         progress: "Updating…",
-      };
+      }
     case "close":
       return {
         title: "Close this pull request?",
-        detail:
-          "The pull request will close without merging. You can reopen it later.",
+        detail: "The pull request will close without merging. You can reopen it later.",
         confirm: "Close pull request",
         progress: "Closing…",
-      };
+      }
     case "reopen":
       return {
         title: "Reopen this pull request?",
         detail: "The pull request will return to the open state.",
         confirm: "Reopen pull request",
         progress: "Reopening…",
-      };
+      }
   }
 }
 
@@ -1723,75 +1492,67 @@ export function GithubPrActions({
   headRef,
   onChange,
 }: {
-  item: InboxItem;
-  baseRef: string;
-  headRef: string;
-  onChange?: (item: InboxItem) => void;
+  item: InboxItem
+  baseRef: string
+  headRef: string
+  onChange?: (item: InboxItem) => void
 }) {
-  const mergeGroup = useRef<HTMLDivElement>(null);
-  const [mergeAction, setMergeAction] = useState<GithubPrMergeAction>("merge");
-  const [mergeMenuOpen, setMergeMenuOpen] = useState(false);
+  const mergeGroup = useRef<HTMLDivElement>(null)
+  const [mergeAction, setMergeAction] = useState<GithubPrMergeAction>("merge")
+  const [mergeMenuOpen, setMergeMenuOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<{
-    action: GithubPrAction;
-    anchor: HTMLElement;
-  } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const state = item.state.trim().toLowerCase();
+    action: GithubPrAction
+    anchor: HTMLElement
+  } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const state = item.state.trim().toLowerCase()
   const selectedMerge =
-    GITHUB_PR_MERGE_OPTIONS.find((option) => option.action === mergeAction) ??
-    GITHUB_PR_MERGE_OPTIONS[0];
+    GITHUB_PR_MERGE_OPTIONS.find((option) => option.action === mergeAction) ?? GITHUB_PR_MERGE_OPTIONS[0]
 
   const askToRun = (action: GithubPrAction, anchor: HTMLElement) => {
-    setMergeMenuOpen(false);
-    setActionError(null);
-    setNotice(null);
-    setConfirmation({ action, anchor });
-  };
+    setMergeMenuOpen(false)
+    setActionError(null)
+    setNotice(null)
+    setConfirmation({ action, anchor })
+  }
 
   const dismissConfirmation = () => {
-    if (busy) return;
-    setConfirmation(null);
-    setActionError(null);
-  };
+    if (busy) return
+    setConfirmation(null)
+    setActionError(null)
+  }
 
   const runAction = async () => {
-    if (!confirmation || busy) return;
-    const action = confirmation.action;
-    setBusy(true);
-    setActionError(null);
+    if (!confirmation || busy) return
+    const action = confirmation.action
+    setBusy(true)
+    setActionError(null)
     try {
-      const next = await githubPrAction(
-        item.projectPath,
-        item.repo,
-        item.number,
-        action,
-      );
-      setConfirmation(null);
+      const next = await githubPrAction(item.projectPath, item.repo, item.number, action)
+      setConfirmation(null)
       setNotice(
         (action === "merge" || action === "squash" || action === "rebase") &&
           next.state.trim().toLowerCase() !== "merged"
           ? "Merge queued or auto-merge enabled."
           : null,
-      );
+      )
       onChange?.({
         ...item,
         ...next,
         projectPath: item.projectPath,
         provider: "github",
-      });
+      })
     } catch (error: unknown) {
-      setActionError(error instanceof Error ? error.message : String(error));
+      setActionError(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
-  const confirmCopy = confirmation
-    ? githubPrActionCopy(confirmation.action, baseRef, headRef)
-    : null;
-  const stateButton = `${ACTION_OUTLINE} ${PR_ACTION_PRESS} disabled:cursor-default disabled:opacity-40`;
+  const confirmCopy = confirmation ? githubPrActionCopy(confirmation.action, baseRef, headRef) : null
+  const stateButton = `${ACTION_OUTLINE} ${PR_ACTION_PRESS} disabled:cursor-default disabled:opacity-40`
 
   return (
     <>
@@ -1809,9 +1570,7 @@ export function GithubPrActions({
             className={`inline-flex items-center gap-1.5 px-3 text-[12px] font-medium hover:bg-background-base/10 disabled:cursor-default disabled:opacity-40 ${PR_ACTION_PRESS}`}
           >
             <GitMerge className="size-3.5" strokeWidth={1.75} />
-            {selectedMerge?.action === "merge"
-              ? "Merge pull request"
-              : selectedMerge?.label}
+            {selectedMerge?.action === "merge" ? "Merge pull request" : selectedMerge?.label}
           </button>
           <button
             type="button"
@@ -1896,30 +1655,22 @@ export function GithubPrActions({
               aria-checked={option.action === mergeAction}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
-                setMergeAction(option.action);
-                setMergeMenuOpen(false);
+                setMergeAction(option.action)
+                setMergeMenuOpen(false)
               }}
               className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left hover:bg-content/8 ${
-                option.action === mergeAction
-                  ? "bg-selection text-content"
-                  : "text-content/75"
+                option.action === mergeAction ? "bg-selection text-content" : "text-content/75"
               }`}
             >
               <span
                 aria-hidden
                 className={`mt-1 size-1.5 shrink-0 rounded-full ${
-                  option.action === mergeAction
-                    ? "bg-emerald-400"
-                    : "bg-content/20"
+                  option.action === mergeAction ? "bg-emerald-400" : "bg-content/20"
                 }`}
               />
               <span className="min-w-0">
-                <span className="block text-[12px] font-medium leading-tight">
-                  {option.label}
-                </span>
-                <span className="mt-0.5 block text-[11px] leading-snug text-content/45">
-                  {option.description}
-                </span>
+                <span className="block text-[12px] font-medium leading-tight">{option.label}</span>
+                <span className="mt-0.5 block text-[11px] leading-snug text-content/45">{option.description}</span>
               </span>
             </button>
           ))}
@@ -1938,18 +1689,11 @@ export function GithubPrActions({
           className="p-3"
         >
           <div className="flex flex-col gap-1">
-            <h2 className="text-[13px] font-medium text-content">
-              {confirmCopy.title}
-            </h2>
-            <p className="text-[12px] leading-snug text-content/55">
-              {confirmCopy.detail}
-            </p>
+            <h2 className="text-[13px] font-medium text-content">{confirmCopy.title}</h2>
+            <p className="text-[12px] leading-snug text-content/55">{confirmCopy.detail}</p>
           </div>
           {actionError ? (
-            <p
-              role="alert"
-              className="mt-2 break-words text-[11px] leading-snug text-rose-400"
-            >
+            <p role="alert" className="mt-2 break-words text-[11px] leading-snug text-rose-400">
               {actionError}
             </p>
           ) : null}
@@ -1976,19 +1720,14 @@ export function GithubPrActions({
                     : "bg-content text-background-base hover:bg-content/80"
               } ${PR_ACTION_PRESS}`}
             >
-              {busy ? (
-                <LoaderCircle
-                  className="size-3.5 animate-spin"
-                  strokeWidth={1.75}
-                />
-              ) : null}
+              {busy ? <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.75} /> : null}
               {busy ? confirmCopy.progress : confirmCopy.confirm}
             </button>
           </div>
         </Popover>
       ) : null}
     </>
-  );
+  )
 }
 
 export function InboxDetail({
@@ -2006,33 +1745,30 @@ export function InboxDetail({
   onOpenSession,
   onItemChange,
 }: {
-  item: InboxItem;
-  cwd: string;
-  projects: InboxProjectOption[];
-  revision: number;
-  relatedSessions: readonly SessionSummary[];
-  mode?: "inbox" | "panel";
-  visible?: boolean;
-  onDiscuss?: () => void;
-  onStart?: (item: InboxItem, body?: string) => void | Promise<void>;
-  repairSessions?: CiRepairProps["repairSessions"];
-  onRepairChecks?: CiRepairProps["onRepairChecks"];
-  onOpenSession?: (sessionId: string) => void | Promise<void>;
-  onItemChange?: (item: InboxItem) => void;
+  item: InboxItem
+  cwd: string
+  projects: InboxProjectOption[]
+  revision: number
+  relatedSessions: readonly SessionSummary[]
+  mode?: "inbox" | "panel"
+  visible?: boolean
+  onDiscuss?: () => void
+  onStart?: (item: InboxItem, body?: string) => void | Promise<void>
+  repairSessions?: CiRepairProps["repairSessions"]
+  onRepairChecks?: CiRepairProps["onRepairChecks"]
+  onOpenSession?: (sessionId: string) => void | Promise<void>
+  onItemChange?: (item: InboxItem) => void
 }) {
-  const detailLock = useLockOverscroll<HTMLDivElement>();
-  const panel = mode === "panel";
-  const linear = item.provider === "linear";
-  const jira = item.provider === "jira";
-  const tracker = linear || jira;
-  const jiraKey = jira ? (item.identifier ?? "") : "";
-  const gitlab = item.provider === "gitlab";
-  const azuredevops = item.provider === "azuredevops";
-  const isPr = !tracker && item.kind === "pr";
-  const githubKind =
-    item.provider === "github" && (item.kind === "issue" || item.kind === "pr")
-      ? item.kind
-      : null;
+  const detailLock = useLockOverscroll<HTMLDivElement>()
+  const panel = mode === "panel"
+  const linear = item.provider === "linear"
+  const jira = item.provider === "jira"
+  const tracker = linear || jira
+  const jiraKey = jira ? (item.identifier ?? "") : ""
+  const gitlab = item.provider === "gitlab"
+  const azuredevops = item.provider === "azuredevops"
+  const isPr = !tracker && item.kind === "pr"
+  const githubKind = item.provider === "github" && (item.kind === "issue" || item.kind === "pr") ? item.kind : null
   const externalActionLabel =
     item.kind === "pr"
       ? gitlab
@@ -2048,13 +1784,9 @@ export function InboxDetail({
             ? "Open on GitLab"
             : azuredevops
               ? "Open on ADO"
-              : "Open on GitHub";
-  const gitlabKind =
-    gitlab && (item.kind === "issue" || item.kind === "pr") ? item.kind : null;
-  const azureDevOpsKind =
-    azuredevops && (item.kind === "issue" || item.kind === "pr")
-      ? item.kind
-      : null;
+              : "Open on GitHub"
+  const gitlabKind = gitlab && (item.kind === "issue" || item.kind === "pr") ? item.kind : null
+  const azureDevOpsKind = azuredevops && (item.kind === "issue" || item.kind === "pr") ? item.kind : null
   const cached = linear
     ? peekLinearIssueDetails(item.id ?? "")
     : jira
@@ -2062,21 +1794,17 @@ export function InboxDetail({
       : gitlabKind
         ? peekGitlabWorkItemDetails(item.repo, gitlabKind, item.number)
         : azureDevOpsKind
-          ? peekAzureDevOpsWorkItemDetails(
-              item.repo,
-              azureDevOpsKind,
-              item.number,
-            )
+          ? peekAzureDevOpsWorkItemDetails(item.repo, azureDevOpsKind, item.number)
           : githubKind
             ? peekGithubWorkItemDetails(item.repo, githubKind, item.number)
-            : null;
+            : null
   const cachedDiff = isPr
     ? gitlab
       ? peekGitlabMrDiff(item.repo, item.number)
       : azuredevops
         ? peekAzureDevOpsMrDiff(item.repo, item.number)
         : peekGithubPrDiff(item.repo, item.number)
-    : null;
+    : null
   const cachedThread = linear
     ? peekLinearIssueThread(item.id ?? "")
     : jira
@@ -2084,91 +1812,64 @@ export function InboxDetail({
       : gitlabKind
         ? peekGitlabWorkItemThread(item.repo, gitlabKind, item.number)
         : azureDevOpsKind
-          ? peekAzureDevOpsWorkItemThread(
-              item.repo,
-              azureDevOpsKind,
-              item.number,
-            )
+          ? peekAzureDevOpsWorkItemThread(item.repo, azureDevOpsKind, item.number)
           : githubKind
             ? peekGithubWorkItemThread(item.repo, githubKind, item.number)
-            : null;
-  const [details, setDetails] = useState<GithubWorkItemDetails | null>(cached);
-  const [loading, setLoading] = useState(cached == null);
-  const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"summary" | "code" | "checks">("summary");
-  const [diffMode, setDiffMode] = useState<"hunks" | "full">("hunks");
+            : null
+  const [details, setDetails] = useState<GithubWorkItemDetails | null>(cached)
+  const [loading, setLoading] = useState(cached == null)
+  const [error, setError] = useState<string | null>(null)
+  const [tab, setTab] = useState<"summary" | "code" | "checks">("summary")
+  const [diffMode, setDiffMode] = useState<"hunks" | "full">("hunks")
   // Reopening the side panel reuses recent GitHub data. Inbox keeps refetching
   // so its explicit refresh stays live.
-  const panelMaxAge = panel ? GITHUB_WORK_ITEM_FRESH_MS : undefined;
-  const [diffFocusPath, setDiffFocusPath] = useState<string | undefined>();
+  const panelMaxAge = panel ? GITHUB_WORK_ITEM_FRESH_MS : undefined
+  const [diffFocusPath, setDiffFocusPath] = useState<string | undefined>()
   // The panel summary lists changed files, so it shares the Code tab's fetch.
-  const diffWanted = tab === "code" || (panel && tab === "summary");
-  const fullFile = inboxShowsFullFileDiff(item) && diffMode === "full";
-  const [prDiff, setPrDiff] = useState<GithubPrDiff | null>(cachedDiff);
-  const [diffLoading, setDiffLoading] = useState(isPr && cachedDiff == null);
-  const [diffError, setDiffError] = useState<string | null>(null);
+  const diffWanted = tab === "code" || (panel && tab === "summary")
+  const fullFile = inboxShowsFullFileDiff(item) && diffMode === "full"
+  const [prDiff, setPrDiff] = useState<GithubPrDiff | null>(cachedDiff)
+  const [diffLoading, setDiffLoading] = useState(isPr && cachedDiff == null)
+  const [diffError, setDiffError] = useState<string | null>(null)
   const [thread, setThread] = useState<
-    | GithubWorkItemThread
-    | LinearIssueThread
-    | JiraIssueThread
-    | GitlabWorkItemThread
-    | AzureDevOpsWorkItemThread
-    | null
-  >(cachedThread);
-  const [threadLoading, setThreadLoading] = useState(cachedThread == null);
-  const [threadError, setThreadError] = useState<string | null>(null);
-  const [replyTo, setReplyTo] = useState<InboxReplyTarget | null>(null);
-  const [posting, setPosting] = useState(false);
-  const [postError, setPostError] = useState<string | null>(null);
+    GithubWorkItemThread | LinearIssueThread | JiraIssueThread | GitlabWorkItemThread | AzureDevOpsWorkItemThread | null
+  >(cachedThread)
+  const [threadLoading, setThreadLoading] = useState(cachedThread == null)
+  const [threadError, setThreadError] = useState<string | null>(null)
+  const [replyTo, setReplyTo] = useState<InboxReplyTarget | null>(null)
+  const [posting, setPosting] = useState(false)
+  const [postError, setPostError] = useState<string | null>(null)
   const defaultProject =
-    projects.find((project) => sameProjectPath(project.path, cwd))?.path ??
-    projects[0]?.path ??
-    cwd;
-  const [startProject, setStartProject] = useState(defaultProject);
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
-  const chooseStartProject =
-    tracker || ((gitlab || azuredevops) && !item.projectPath);
-  const status = tracker
-    ? item.state || inboxItemStatus(item)
-    : inboxItemStatus(item);
-  const statusMark = inboxStatusMark(item);
+    projects.find((project) => sameProjectPath(project.path, cwd))?.path ?? projects[0]?.path ?? cwd
+  const [startProject, setStartProject] = useState(defaultProject)
+  const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
+  const chooseStartProject = tracker || ((gitlab || azuredevops) && !item.projectPath)
+  const status = tracker ? item.state || inboxItemStatus(item) : inboxItemStatus(item)
+  const statusMark = inboxStatusMark(item)
 
-  const source = tracker
-    ? item.teamName || item.repo
-    : item.repo || projectName(item.projectPath);
-  const attentionLabel =
-    gitlab || azuredevops
-      ? gitlabAttentionLabel(item.attentionReason ?? "")
-      : "";
-  const markdownCwd = chooseStartProject
-    ? startProject || cwd
-    : item.projectPath || cwd;
-  const authorName = details?.author?.trim() ?? "";
+  const source = tracker ? item.teamName || item.repo : item.repo || projectName(item.projectPath)
+  const attentionLabel = gitlab || azuredevops ? gitlabAttentionLabel(item.attentionReason ?? "") : ""
+  const markdownCwd = chooseStartProject ? startProject || cwd : item.projectPath || cwd
+  const authorName = details?.author?.trim() ?? ""
   const extraAssignees = item.assignees.filter(
-    (person) =>
-      !authorName ||
-      person.login.trim().toLowerCase() !== authorName.toLowerCase(),
-  );
-  const showAssignment =
-    extraAssignees.length > 0 || item.assignees.length === 0;
-  const reviewDecision =
-    details?.reviewDecision?.trim() || thread?.reviewDecision?.trim() || "";
-  const reviewLabel = githubReviewDecisionLabel(reviewDecision);
+    (person) => !authorName || person.login.trim().toLowerCase() !== authorName.toLowerCase(),
+  )
+  const showAssignment = extraAssignees.length > 0 || item.assignees.length === 0
+  const reviewDecision = details?.reviewDecision?.trim() || thread?.reviewDecision?.trim() || ""
+  const reviewLabel = githubReviewDecisionLabel(reviewDecision)
   const reviewClass =
     reviewDecision.toUpperCase() === "APPROVED"
       ? "text-emerald-400/90"
       : reviewDecision.toUpperCase() === "CHANGES_REQUESTED"
         ? "text-rose-400/90"
-        : "text-content/50";
-  const baseRef =
-    details?.baseRefName?.trim() || thread?.baseRefName?.trim() || "";
-  const headRef =
-    details?.headRefName?.trim() || thread?.headRefName?.trim() || "";
+        : "text-content/50"
+  const baseRef = details?.baseRefName?.trim() || thread?.baseRefName?.trim() || ""
+  const headRef = details?.headRefName?.trim() || thread?.headRefName?.trim() || ""
 
   // Checks load as soon as a GitHub PR is open, whatever tab is active. The
   // panel passes revision 0, so its loads ride on mount and the identity key.
-  const prChecksEnabled = githubKind === "pr";
+  const prChecksEnabled = githubKind === "pr"
   const prChecksView = useGithubPrChecks({
     cwd: item.projectPath || cwd,
     repo: item.repo,
@@ -2177,17 +1878,17 @@ export function InboxDetail({
     open: isPr && item.state.trim().toLowerCase() === "open",
     poll: visible && tab === "checks",
     revision,
-  });
+  })
   const prChecksOverall = prChecksEnabled
     ? summarizePrChecks({
         loading: prChecksView.loading,
         error: prChecksView.error,
         checks: prChecksView.checks?.checks ?? null,
       })
-    : null;
+    : null
 
   useEffect(() => {
-    let cancelled = false;
+    let cancelled = false
     const cachedDetails = linear
       ? peekLinearIssueDetails(item.id ?? "")
       : jira
@@ -2195,22 +1896,18 @@ export function InboxDetail({
         : gitlabKind
           ? peekGitlabWorkItemDetails(item.repo, gitlabKind, item.number)
           : azureDevOpsKind
-            ? peekAzureDevOpsWorkItemDetails(
-                item.repo,
-                azureDevOpsKind,
-                item.number,
-              )
+            ? peekAzureDevOpsWorkItemDetails(item.repo, azureDevOpsKind, item.number)
             : githubKind
               ? peekGithubWorkItemDetails(item.repo, githubKind, item.number)
-              : null;
+              : null
     if (cachedDetails) {
-      setDetails(cachedDetails);
-      setLoading(false);
-      setError(null);
+      setDetails(cachedDetails)
+      setLoading(false)
+      setError(null)
     } else {
-      setLoading(true);
-      setError(null);
-      setDetails(null);
+      setLoading(true)
+      setError(null)
+      setDetails(null)
     }
     const pending = linear
       ? item.id
@@ -2223,37 +1920,27 @@ export function InboxDetail({
         : gitlabKind
           ? gitlabWorkItemDetails(item.repo, gitlabKind, item.number)
           : azureDevOpsKind
-            ? azureDevOpsWorkItemDetails(
-                item.repo,
-                azureDevOpsKind,
-                item.number,
-              )
+            ? azureDevOpsWorkItemDetails(item.repo, azureDevOpsKind, item.number)
             : githubKind
-              ? githubWorkItemDetails(
-                  item.projectPath,
-                  item.repo,
-                  githubKind,
-                  item.number,
-                  { maxAgeMs: panelMaxAge },
-                )
-              : Promise.reject(new Error("Unknown inbox item"));
+              ? githubWorkItemDetails(item.projectPath, item.repo, githubKind, item.number, { maxAgeMs: panelMaxAge })
+              : Promise.reject(new Error("Unknown inbox item"))
     void pending
       .then((next) => {
-        if (cancelled) return;
-        setDetails(next);
-        setError(null);
+        if (cancelled) return
+        setDetails(next)
+        setError(null)
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        if (cachedDetails) return;
-        setError(err instanceof Error ? err.message : String(err));
+        if (cancelled) return
+        if (cachedDetails) return
+        setError(err instanceof Error ? err.message : String(err))
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+        if (!cancelled) setLoading(false)
+      })
     return () => {
-      cancelled = true;
-    };
+      cancelled = true
+    }
   }, [
     azureDevOpsKind,
     githubKind,
@@ -2267,173 +1954,155 @@ export function InboxDetail({
     linear,
     panelMaxAge,
     revision,
-  ]);
+  ])
 
   useEffect(() => {
-    let cancelled = false;
+    let cancelled = false
     if (linear) {
-      const id = item.id ?? "";
-      const cachedThread = peekLinearIssueThread(id);
+      const id = item.id ?? ""
+      const cachedThread = peekLinearIssueThread(id)
       if (cachedThread) {
-        setThread(cachedThread);
-        setThreadLoading(false);
-        setThreadError(null);
+        setThread(cachedThread)
+        setThreadLoading(false)
+        setThreadError(null)
       } else {
-        setThreadLoading(true);
-        setThreadError(null);
-        setThread(null);
+        setThreadLoading(true)
+        setThreadError(null)
+        setThread(null)
       }
       void linearIssueThread(id)
         .then((next) => {
-          if (cancelled) return;
-          setThread(next);
-          setThreadError(null);
+          if (cancelled) return
+          setThread(next)
+          setThreadError(null)
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
-          if (cachedThread) return;
-          setThreadError(err instanceof Error ? err.message : String(err));
+          if (cancelled) return
+          if (cachedThread) return
+          setThreadError(err instanceof Error ? err.message : String(err))
         })
         .finally(() => {
-          if (!cancelled) setThreadLoading(false);
-        });
+          if (!cancelled) setThreadLoading(false)
+        })
       return () => {
-        cancelled = true;
-      };
+        cancelled = true
+      }
     }
     if (jira) {
-      const cachedThread = peekJiraIssueThread(jiraKey);
+      const cachedThread = peekJiraIssueThread(jiraKey)
       if (cachedThread) {
-        setThread(cachedThread);
-        setThreadLoading(false);
-        setThreadError(null);
+        setThread(cachedThread)
+        setThreadLoading(false)
+        setThreadError(null)
       } else {
-        setThreadLoading(true);
-        setThreadError(null);
-        setThread(null);
+        setThreadLoading(true)
+        setThreadError(null)
+        setThread(null)
       }
       void jiraIssueThread(jiraKey)
         .then((next) => {
-          if (cancelled) return;
-          setThread(next);
-          setThreadError(null);
+          if (cancelled) return
+          setThread(next)
+          setThreadError(null)
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
-          if (cachedThread) return;
-          setThreadError(err instanceof Error ? err.message : String(err));
+          if (cancelled) return
+          if (cachedThread) return
+          setThreadError(err instanceof Error ? err.message : String(err))
         })
         .finally(() => {
-          if (!cancelled) setThreadLoading(false);
-        });
+          if (!cancelled) setThreadLoading(false)
+        })
       return () => {
-        cancelled = true;
-      };
+        cancelled = true
+      }
     }
     if (gitlabKind) {
-      const cachedThread = peekGitlabWorkItemThread(
-        item.repo,
-        gitlabKind,
-        item.number,
-      );
+      const cachedThread = peekGitlabWorkItemThread(item.repo, gitlabKind, item.number)
       if (cachedThread) {
-        setThread(cachedThread);
-        setThreadLoading(false);
-        setThreadError(null);
+        setThread(cachedThread)
+        setThreadLoading(false)
+        setThreadError(null)
       } else {
-        setThreadLoading(true);
-        setThreadError(null);
-        setThread(null);
+        setThreadLoading(true)
+        setThreadError(null)
+        setThread(null)
       }
       void gitlabWorkItemThread(item.repo, gitlabKind, item.number)
         .then((next) => {
-          if (cancelled) return;
-          setThread(next);
-          setThreadError(null);
+          if (cancelled) return
+          setThread(next)
+          setThreadError(null)
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
-          if (cachedThread) return;
-          setThreadError(err instanceof Error ? err.message : String(err));
+          if (cancelled) return
+          if (cachedThread) return
+          setThreadError(err instanceof Error ? err.message : String(err))
         })
         .finally(() => {
-          if (!cancelled) setThreadLoading(false);
-        });
+          if (!cancelled) setThreadLoading(false)
+        })
       return () => {
-        cancelled = true;
-      };
+        cancelled = true
+      }
     }
     if (azureDevOpsKind) {
-      const cachedThread = peekAzureDevOpsWorkItemThread(
-        item.repo,
-        azureDevOpsKind,
-        item.number,
-      );
+      const cachedThread = peekAzureDevOpsWorkItemThread(item.repo, azureDevOpsKind, item.number)
       if (cachedThread) {
-        setThread(cachedThread);
-        setThreadLoading(false);
-        setThreadError(null);
+        setThread(cachedThread)
+        setThreadLoading(false)
+        setThreadError(null)
       } else {
-        setThreadLoading(true);
-        setThreadError(null);
-        setThread(null);
+        setThreadLoading(true)
+        setThreadError(null)
+        setThread(null)
       }
       void azureDevOpsWorkItemThread(item.repo, azureDevOpsKind, item.number)
         .then((next) => {
-          if (cancelled) return;
-          setThread(next);
-          setThreadError(null);
+          if (cancelled) return
+          setThread(next)
+          setThreadError(null)
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
-          if (cachedThread) return;
-          setThreadError(err instanceof Error ? err.message : String(err));
+          if (cancelled) return
+          if (cachedThread) return
+          setThreadError(err instanceof Error ? err.message : String(err))
         })
         .finally(() => {
-          if (!cancelled) setThreadLoading(false);
-        });
+          if (!cancelled) setThreadLoading(false)
+        })
       return () => {
-        cancelled = true;
-      };
+        cancelled = true
+      }
     }
-    if (!githubKind) return;
-    const cachedThread = peekGithubWorkItemThread(
-      item.repo,
-      githubKind,
-      item.number,
-    );
+    if (!githubKind) return
+    const cachedThread = peekGithubWorkItemThread(item.repo, githubKind, item.number)
     if (cachedThread) {
-      setThread(cachedThread);
-      setThreadLoading(false);
-      setThreadError(null);
+      setThread(cachedThread)
+      setThreadLoading(false)
+      setThreadError(null)
     } else {
-      setThreadLoading(true);
-      setThreadError(null);
-      setThread(null);
+      setThreadLoading(true)
+      setThreadError(null)
+      setThread(null)
     }
-    void githubWorkItemThread(
-      item.projectPath,
-      item.repo,
-      githubKind,
-      item.number,
-      { maxAgeMs: panelMaxAge },
-    )
+    void githubWorkItemThread(item.projectPath, item.repo, githubKind, item.number, { maxAgeMs: panelMaxAge })
       .then((next) => {
-        if (cancelled) return;
-        setThread(next);
-        setThreadError(null);
+        if (cancelled) return
+        setThread(next)
+        setThreadError(null)
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        if (cachedThread) return;
-        setThreadError(err instanceof Error ? err.message : String(err));
+        if (cancelled) return
+        if (cachedThread) return
+        setThreadError(err instanceof Error ? err.message : String(err))
       })
       .finally(() => {
-        if (!cancelled) setThreadLoading(false);
-      });
+        if (!cancelled) setThreadLoading(false)
+      })
     return () => {
-      cancelled = true;
-    };
+      cancelled = true
+    }
   }, [
     azureDevOpsKind,
     githubKind,
@@ -2447,24 +2116,24 @@ export function InboxDetail({
     linear,
     panelMaxAge,
     revision,
-  ]);
+  ])
 
   useEffect(() => {
-    if (!isPr || !diffWanted) return;
-    let cancelled = false;
+    if (!isPr || !diffWanted) return
+    let cancelled = false
     const cachedDiff = gitlab
       ? peekGitlabMrDiff(item.repo, item.number)
       : azuredevops
         ? peekAzureDevOpsMrDiff(item.repo, item.number)
-        : peekGithubPrDiff(item.repo, item.number, fullFile);
+        : peekGithubPrDiff(item.repo, item.number, fullFile)
     if (cachedDiff) {
-      setPrDiff(cachedDiff);
-      setDiffLoading(false);
-      setDiffError(null);
+      setPrDiff(cachedDiff)
+      setDiffLoading(false)
+      setDiffError(null)
     } else {
-      setDiffLoading(true);
-      setDiffError(null);
-      setPrDiff(null);
+      setDiffLoading(true)
+      setDiffError(null)
+      setPrDiff(null)
     }
     const pending = gitlab
       ? gitlabMrDiff(item.repo, item.number)
@@ -2473,137 +2142,104 @@ export function InboxDetail({
         : githubPrDiff(item.projectPath, item.repo, item.number, {
             fullContext: fullFile,
             maxAgeMs: panelMaxAge,
-          });
+          })
     void pending
       .then((next) => {
-        if (cancelled) return;
-        setPrDiff(next);
-        setDiffError(null);
+        if (cancelled) return
+        setPrDiff(next)
+        setDiffError(null)
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        if (cachedDiff) return;
-        setDiffError(err instanceof Error ? err.message : String(err));
+        if (cancelled) return
+        if (cachedDiff) return
+        setDiffError(err instanceof Error ? err.message : String(err))
       })
       .finally(() => {
-        if (!cancelled) setDiffLoading(false);
-      });
+        if (!cancelled) setDiffLoading(false)
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [
-    azuredevops,
-    diffWanted,
-    fullFile,
-    gitlab,
-    isPr,
-    item.number,
-    item.projectPath,
-    item.repo,
-    panelMaxAge,
-    revision,
-  ]);
+      cancelled = true
+    }
+  }, [azuredevops, diffWanted, fullFile, gitlab, isPr, item.number, item.projectPath, item.repo, panelMaxAge, revision])
 
   // The side panel reveals its overview in one piece rather than letting the
   // description, files and activity land and reshuffle one after another.
-  const overviewSettling =
-    panel && (loading || threadLoading || (isPr && diffLoading));
+  const overviewSettling = panel && (loading || threadLoading || (isPr && diffLoading))
 
   const postComment = async (body: string) => {
-    setPosting(true);
-    setPostError(null);
+    setPosting(true)
+    setPostError(null)
     try {
       if (linear) {
-        const id = item.id ?? "";
-        await linearIssueComment(id, body, { parentId: replyTo?.id });
-        setReplyTo(null);
+        const id = item.id ?? ""
+        await linearIssueComment(id, body, { parentId: replyTo?.id })
+        setReplyTo(null)
         try {
-          setThread(await linearIssueThread(id, { force: true }));
+          setThread(await linearIssueThread(id, { force: true }))
         } catch (err: unknown) {
-          setPostError(err instanceof Error ? err.message : String(err));
+          setPostError(err instanceof Error ? err.message : String(err))
         }
-        return;
+        return
       }
       if (jira) {
-        await jiraIssueComment({ id: item.id ?? "", key: jiraKey }, body);
-        setReplyTo(null);
+        await jiraIssueComment({ id: item.id ?? "", key: jiraKey }, body)
+        setReplyTo(null)
         try {
-          setThread(await jiraIssueThread(jiraKey, { force: true }));
+          setThread(await jiraIssueThread(jiraKey, { force: true }))
         } catch (err: unknown) {
-          setPostError(err instanceof Error ? err.message : String(err));
+          setPostError(err instanceof Error ? err.message : String(err))
         }
-        return;
+        return
       }
       if (gitlabKind) {
-        await gitlabWorkItemComment(item.repo, gitlabKind, item.number, body);
-        setReplyTo(null);
+        await gitlabWorkItemComment(item.repo, gitlabKind, item.number, body)
+        setReplyTo(null)
         try {
           setThread(
             await gitlabWorkItemThread(item.repo, gitlabKind, item.number, {
               force: true,
             }),
-          );
+          )
         } catch (err: unknown) {
-          setPostError(err instanceof Error ? err.message : String(err));
+          setPostError(err instanceof Error ? err.message : String(err))
         }
-        return;
+        return
       }
       if (azureDevOpsKind) {
-        await azureDevOpsWorkItemComment(
-          item.repo,
-          azureDevOpsKind,
-          item.number,
-          body,
-        );
-        setReplyTo(null);
+        await azureDevOpsWorkItemComment(item.repo, azureDevOpsKind, item.number, body)
+        setReplyTo(null)
         try {
           setThread(
-            await azureDevOpsWorkItemThread(
-              item.repo,
-              azureDevOpsKind,
-              item.number,
-              {
-                force: true,
-              },
-            ),
-          );
+            await azureDevOpsWorkItemThread(item.repo, azureDevOpsKind, item.number, {
+              force: true,
+            }),
+          )
         } catch (err: unknown) {
-          setPostError(err instanceof Error ? err.message : String(err));
+          setPostError(err instanceof Error ? err.message : String(err))
         }
-        return;
+        return
       }
-      if (!githubKind) throw new Error("Unknown inbox item");
-      await githubWorkItemComment(
-        item.projectPath,
-        item.repo,
-        githubKind,
-        item.number,
-        body,
-        { inReplyTo: replyTo?.threadId },
-      );
-      setReplyTo(null);
+      if (!githubKind) throw new Error("Unknown inbox item")
+      await githubWorkItemComment(item.projectPath, item.repo, githubKind, item.number, body, {
+        inReplyTo: replyTo?.threadId,
+      })
+      setReplyTo(null)
       try {
         setThread(
-          await githubWorkItemThread(
-            item.projectPath,
-            item.repo,
-            githubKind,
-            item.number,
-            {
-              force: true,
-            },
-          ),
-        );
+          await githubWorkItemThread(item.projectPath, item.repo, githubKind, item.number, {
+            force: true,
+          }),
+        )
       } catch (err: unknown) {
-        setPostError(err instanceof Error ? err.message : String(err));
+        setPostError(err instanceof Error ? err.message : String(err))
       }
     } catch (err: unknown) {
-      setPostError(err instanceof Error ? err.message : String(err));
-      throw err;
+      setPostError(err instanceof Error ? err.message : String(err))
+      throw err
     } finally {
-      setPosting(false);
+      setPosting(false)
     }
-  };
+  }
 
   const identityRow = (
     <div
@@ -2613,27 +2249,14 @@ export function InboxDetail({
         panel ? "h-9 shrink-0 border-b border-stroke px-4 pr-[34px]" : ""
       }`}
     >
-      <InboxProviderMark
-        provider={item.provider}
-        className="size-3.5 shrink-0"
-      />
-      <span className="shrink-0">
-        {item.kind === "pr"
-          ? gitlab
-            ? "Merge request"
-            : "Pull request"
-          : "Issue"}
-      </span>
+      <InboxProviderMark provider={item.provider} className="size-3.5 shrink-0" />
+      <span className="shrink-0">{item.kind === "pr" ? (gitlab ? "Merge request" : "Pull request") : "Issue"}</span>
       <span className="shrink-0 tabular-nums">{inboxItemRef(item)}</span>
-      <span
-        className={`flex shrink-0 items-center gap-1 ${statusMark.className}`}
-      >
+      <span className={`flex shrink-0 items-center gap-1 ${statusMark.className}`}>
         <statusMark.Icon className="size-3.5" strokeWidth={1.75} />
         {status}
       </span>
-      {attentionLabel ? (
-        <span className="shrink-0 text-accent">{attentionLabel}</span>
-      ) : null}
+      {attentionLabel ? <span className="shrink-0 text-accent">{attentionLabel}</span> : null}
       {source ? <span className="min-w-0 truncate">{source}</span> : null}
       {panel ? (
         <button
@@ -2645,13 +2268,11 @@ export function InboxDetail({
           className={`${ACTION_PANEL_HEADER} ml-auto shrink-0 disabled:opacity-40`}
         >
           <ExternalLink className="size-3.5" strokeWidth={1.75} />
-          <span className="@max-[420px]/linked:hidden">
-            {externalActionLabel}
-          </span>
+          <span className="@max-[420px]/linked:hidden">{externalActionLabel}</span>
         </button>
       ) : null}
     </div>
-  );
+  )
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
@@ -2659,18 +2280,9 @@ export function InboxDetail({
       <div
         ref={panel ? detailLock : undefined}
         data-inbox-detail-scroll={panel ? "" : undefined}
-        className={
-          panel
-            ? "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none"
-            : "contents"
-        }
+        className={panel ? "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none" : "contents"}
       >
-        <div
-          data-inbox-detail-header
-          className={`relative border-b border-stroke ${
-            panel ? "" : "z-10 shrink-0"
-          }`}
-        >
+        <div data-inbox-detail-header className={`relative border-b border-stroke ${panel ? "" : "z-10 shrink-0"}`}>
           <div
             className={`mx-auto flex w-full max-w-5xl flex-col ${
               panel ? "gap-2 px-4 pt-4" : "gap-2.5 px-8 pt-5"
@@ -2690,11 +2302,7 @@ export function InboxDetail({
                 {authorName ? (
                   <InboxPerson
                     name={authorName}
-                    avatarUrl={inboxPersonAvatarUrl(
-                      item.provider,
-                      authorName,
-                      details?.authorAvatarUrl,
-                    )}
+                    avatarUrl={inboxPersonAvatarUrl(item.provider, authorName, details?.authorAvatarUrl)}
                     size={16}
                   />
                 ) : null}
@@ -2707,11 +2315,7 @@ export function InboxDetail({
                           <InboxPerson
                             key={person.login}
                             name={person.login}
-                            avatarUrl={inboxPersonAvatarUrl(
-                              item.provider,
-                              person.login,
-                              person.avatarUrl,
-                            )}
+                            avatarUrl={inboxPersonAvatarUrl(item.provider, person.login, person.avatarUrl)}
                             size={16}
                           />
                         ))}
@@ -2724,10 +2328,7 @@ export function InboxDetail({
                 {item.createdAt && formatRelativeTime(item.createdAt) ? (
                   <>
                     <span aria-hidden>·</span>
-                    <time
-                      dateTime={item.createdAt}
-                      title={new Date(item.createdAt).toLocaleString()}
-                    >
+                    <time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString()}>
                       Created {formatRelativeTime(item.createdAt)}
                     </time>
                   </>
@@ -2742,10 +2343,7 @@ export function InboxDetail({
                   <>
                     <span aria-hidden>·</span>
                     <span className="inline-flex min-w-0 items-center gap-1">
-                      <GitCompare
-                        className="size-3 shrink-0"
-                        strokeWidth={1.75}
-                      />
+                      <GitCompare className="size-3 shrink-0" strokeWidth={1.75} />
                       <span className="min-w-0 truncate">
                         {baseRef} ← {headRef}
                       </span>
@@ -2764,14 +2362,10 @@ export function InboxDetail({
                 <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                   <span className="mr-0.5 inline-flex shrink-0 items-center gap-1 text-[11px] text-content/45">
                     <MessageMultiple className="size-3.5" strokeWidth={1.75} />
-                    Related{" "}
-                    {relatedSessions.length === 1 ? "thread" : "threads"}
+                    Related {relatedSessions.length === 1 ? "thread" : "threads"}
                   </span>
                   {relatedSessions.map((session) => {
-                    const title = sessionDisplayTitle(
-                      session.title,
-                      session.harness,
-                    );
+                    const title = sessionDisplayTitle(session.title, session.harness)
                     return (
                       <button
                         key={session.id}
@@ -2781,13 +2375,9 @@ export function InboxDetail({
                         className="inline-flex min-w-0 max-w-64 items-center gap-1 rounded-md bg-content/5 px-2 py-1 text-[11px] text-content/70 hover:bg-content/10 hover:text-content"
                       >
                         <span className="truncate">{title}</span>
-                        {session.archived ? (
-                          <span className="shrink-0 text-content/40">
-                            Archived
-                          </span>
-                        ) : null}
+                        {session.archived ? <span className="shrink-0 text-content/40">Archived</span> : null}
                       </button>
-                    );
+                    )
                   })}
                 </div>
               ) : null}
@@ -2798,58 +2388,34 @@ export function InboxDetail({
                       type="button"
                       disabled={
                         starting ||
-                        (chooseStartProject &&
-                          (projects.length === 0 ||
-                            !startProject ||
-                            loading ||
-                            !!error))
+                        (chooseStartProject && (projects.length === 0 || !startProject || loading || !!error))
                       }
                       onClick={() => {
-                        if (starting) return;
-                        setStarting(true);
-                        setStartError(null);
-                        const next = chooseStartProject
-                          ? { ...item, projectPath: startProject }
-                          : item;
-                        void Promise.resolve(
-                          onStart(next, tracker ? details?.body : undefined),
-                        )
+                        if (starting) return
+                        setStarting(true)
+                        setStartError(null)
+                        const next = chooseStartProject ? { ...item, projectPath: startProject } : item
+                        void Promise.resolve(onStart(next, tracker ? details?.body : undefined))
                           .catch((err: unknown) => {
-                            setStartError(
-                              err instanceof Error ? err.message : String(err),
-                            );
+                            setStartError(err instanceof Error ? err.message : String(err))
                           })
-                          .finally(() => setStarting(false));
+                          .finally(() => setStarting(false))
                       }}
                       className={`${ACTION_FILLED} disabled:cursor-default disabled:opacity-40`}
                     >
                       {starting ? "Sending..." : "Send to agent"}
                     </button>
                     {chooseStartProject ? (
-                      <InboxProjectPicker
-                        projects={projects}
-                        value={startProject}
-                        onChange={setStartProject}
-                      />
+                      <InboxProjectPicker projects={projects} value={startProject} onChange={setStartProject} />
                     ) : null}
                   </>
                 ) : null}
                 {githubKind === "pr" ? (
-                  <GithubPrActions
-                    item={item}
-                    baseRef={baseRef}
-                    headRef={headRef}
-                    onChange={onItemChange}
-                  />
+                  <GithubPrActions item={item} baseRef={baseRef} headRef={headRef} onChange={onItemChange} />
                 ) : null}
                 {onDiscuss ? (
-                  <button
-                    type="button"
-                    onClick={onDiscuss}
-                    className={ACTION_OUTLINE}
-                  >
-                    <MessageSquare className="size-3.5" strokeWidth={1.75} />{" "}
-                    Ask
+                  <button type="button" onClick={onDiscuss} className={ACTION_OUTLINE}>
+                    <MessageSquare className="size-3.5" strokeWidth={1.75} /> Ask
                   </button>
                 ) : null}
                 {panel ? null : (
@@ -2865,31 +2431,23 @@ export function InboxDetail({
                   </button>
                 )}
               </div>
-              {startError ? (
-                <p className="text-[12px] text-red-400/90">{startError}</p>
-              ) : null}
+              {startError ? <p className="text-[12px] text-red-400/90">{startError}</p> : null}
             </header>
             {isPr ? (
               <div className="flex h-9 items-stretch gap-4">
                 <div
                   role="tablist"
-                  aria-label={
-                    gitlab ? "Merge request sections" : "Pull request sections"
-                  }
+                  aria-label={gitlab ? "Merge request sections" : "Pull request sections"}
                   className="flex items-stretch gap-4"
                 >
-                  <InboxDetailTab
-                    label="Summary"
-                    selected={tab === "summary"}
-                    onSelect={() => setTab("summary")}
-                  />
+                  <InboxDetailTab label="Summary" selected={tab === "summary"} onSelect={() => setTab("summary")} />
                   <InboxDetailTab
                     label="Code"
                     count={panel ? prDiff?.files.length : undefined}
                     selected={tab === "code"}
                     onSelect={() => {
-                      setDiffFocusPath(undefined);
-                      setTab("code");
+                      setDiffFocusPath(undefined)
+                      setTab("code")
                     }}
                   />
                   {prChecksOverall ? (
@@ -2911,9 +2469,7 @@ export function InboxDetail({
                       aria-pressed={diffMode === "hunks"}
                       onClick={() => setDiffMode("hunks")}
                       className={`rounded px-2.5 py-1 text-[11px] leading-none ${
-                        diffMode === "hunks"
-                          ? "bg-selection text-content"
-                          : "text-content/45 hover:text-content/70"
+                        diffMode === "hunks" ? "bg-selection text-content" : "text-content/45 hover:text-content/70"
                       }`}
                     >
                       Hunks
@@ -2923,9 +2479,7 @@ export function InboxDetail({
                       aria-pressed={diffMode === "full"}
                       onClick={() => setDiffMode("full")}
                       className={`rounded px-2.5 py-1 text-[11px] leading-none ${
-                        diffMode === "full"
-                          ? "bg-selection text-content"
-                          : "text-content/45 hover:text-content/70"
+                        diffMode === "full" ? "bg-selection text-content" : "text-content/45 hover:text-content/70"
                       }`}
                     >
                       Full file
@@ -2939,17 +2493,9 @@ export function InboxDetail({
         <div
           ref={panel ? undefined : detailLock}
           data-inbox-detail-scroll={panel ? undefined : ""}
-          className={
-            panel
-              ? "min-w-0"
-              : "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none"
-          }
+          className={panel ? "min-w-0" : "min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-none"}
         >
-          <div
-            className={`mx-auto flex w-full max-w-5xl flex-col ${
-              panel ? "gap-6 px-4 py-5" : "gap-5 px-8 py-5"
-            }`}
-          >
+          <div className={`mx-auto flex w-full max-w-5xl flex-col ${panel ? "gap-6 px-4 py-5" : "gap-5 px-8 py-5"}`}>
             {item.labels.length > 0 ? (
               <div className="flex flex-wrap gap-1">
                 {item.labels.map((label) => (
@@ -2960,10 +2506,7 @@ export function InboxDetail({
             {isPr && tab === "code" ? (
               diffLoading ? (
                 <div className="flex justify-center py-10 text-content/40">
-                  <LoaderCircle
-                    className="size-4 animate-spin"
-                    strokeWidth={1.75}
-                  />
+                  <LoaderCircle className="size-4 animate-spin" strokeWidth={1.75} />
                 </div>
               ) : diffError ? (
                 <p className="text-[13px] text-content/50">{diffError}</p>
@@ -2984,9 +2527,7 @@ export function InboxDetail({
                 cwd={item.projectPath || cwd}
                 repo={item.repo}
                 repair={
-                  onRepairChecks &&
-                  item.provider === "github" &&
-                  item.projectPath
+                  onRepairChecks && item.provider === "github" && item.projectPath
                     ? {
                         number: item.number,
                         onOpenSession,
@@ -2996,34 +2537,23 @@ export function InboxDetail({
                             !session.orchestrationLeadId &&
                             sameProjectPath(session.cwd, item.projectPath),
                         ),
-                        onStart: (request, sessionId) =>
-                          onRepairChecks(item, request, sessionId),
+                        onStart: (request, sessionId) => onRepairChecks(item, request, sessionId),
                       }
                     : undefined
                 }
               />
             ) : loading || overviewSettling ? (
               <div className="flex justify-center py-10 text-content/40">
-                <LoaderCircle
-                  className="size-4 animate-spin"
-                  strokeWidth={1.75}
-                />
+                <LoaderCircle className="size-4 animate-spin" strokeWidth={1.75} />
               </div>
             ) : error ? (
               <p className="text-[13px] text-content/50">{error}</p>
             ) : (
               <>
                 {panel ? (
-                  <InboxDescriptionSummary
-                    body={details?.body ?? ""}
-                    cwd={markdownCwd}
-                  />
+                  <InboxDescriptionSummary body={details?.body ?? ""} cwd={markdownCwd} />
                 ) : details?.body.trim() ? (
-                  <AgentMarkdown
-                    text={details.body}
-                    cwd={markdownCwd}
-                    allowRemoteMedia
-                  />
+                  <AgentMarkdown text={details.body} cwd={markdownCwd} allowRemoteMedia />
                 ) : (
                   <p className="text-[13px] text-content/45">No description</p>
                 )}
@@ -3033,8 +2563,8 @@ export function InboxDetail({
                     loading={diffLoading}
                     error={diffError}
                     onOpenFile={(path) => {
-                      setDiffFocusPath(path);
-                      setTab("code");
+                      setDiffFocusPath(path)
+                      setTab("code")
                     }}
                   />
                 ) : null}
@@ -3044,13 +2574,7 @@ export function InboxDetail({
                   error={threadError}
                   cwd={markdownCwd}
                   provider={item.provider}
-                  replyMode={
-                    linear
-                      ? "parent"
-                      : jira || gitlab || azuredevops
-                        ? undefined
-                        : "thread"
-                  }
+                  replyMode={linear ? "parent" : jira || gitlab || azuredevops ? undefined : "thread"}
                   onReply={setReplyTo}
                 />
                 <InboxCommentForm
@@ -3058,8 +2582,8 @@ export function InboxDetail({
                   posting={posting}
                   error={postError}
                   onCancelReply={() => {
-                    setReplyTo(null);
-                    setPostError(null);
+                    setReplyTo(null)
+                    setPostError(null)
                   }}
                   onSubmit={postComment}
                 />
@@ -3069,19 +2593,19 @@ export function InboxDetail({
         </div>
       </div>
     </div>
-  );
+  )
 }
 
 function CopyBranchNameButton({ branch }: { branch: string }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | null>(null);
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number | null>(null)
 
   useEffect(() => {
-    setCopied(false);
+    setCopied(false)
     return () => {
-      if (timer.current != null) window.clearTimeout(timer.current);
-    };
-  }, [branch]);
+      if (timer.current != null) window.clearTimeout(timer.current)
+    }
+  }, [branch])
 
   return (
     <button
@@ -3092,22 +2616,18 @@ function CopyBranchNameButton({ branch }: { branch: string }) {
       onClick={() => {
         void copyText(branch).then(
           () => {
-            playCue("copy");
-            setCopied(true);
-            if (timer.current != null) window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => setCopied(false), 2000);
+            playCue("copy")
+            setCopied(true)
+            if (timer.current != null) window.clearTimeout(timer.current)
+            timer.current = window.setTimeout(() => setCopied(false), 2000)
           },
           () => {},
-        );
+        )
       }}
     >
-      {copied ? (
-        <Check className="size-3" strokeWidth={1.75} />
-      ) : (
-        <Copy className="size-3" strokeWidth={1.75} />
-      )}
+      {copied ? <Check className="size-3" strokeWidth={1.75} /> : <Copy className="size-3" strokeWidth={1.75} />}
     </button>
-  );
+  )
 }
 
 function InboxPerson({
@@ -3116,17 +2636,17 @@ function InboxPerson({
   size = 20,
   className = "",
 }: {
-  name: string;
-  avatarUrl?: string;
-  size?: number;
-  className?: string;
+  name: string
+  avatarUrl?: string
+  size?: number
+  className?: string
 }) {
-  const [failed, setFailed] = useState(!avatarUrl);
-  const initial = name.trim().charAt(0).toUpperCase() || "?";
+  const [failed, setFailed] = useState(!avatarUrl)
+  const initial = name.trim().charAt(0).toUpperCase() || "?"
 
   useEffect(() => {
-    setFailed(!avatarUrl);
-  }, [avatarUrl]);
+    setFailed(!avatarUrl)
+  }, [avatarUrl])
 
   return (
     <span className={`inline-flex min-w-0 items-center gap-1.5 ${className}`}>
@@ -3157,7 +2677,7 @@ function InboxPerson({
       )}
       <span className="min-w-0 truncate">{name}</span>
     </span>
-  );
+  )
 }
 
 function InboxProjectPicker({
@@ -3165,39 +2685,36 @@ function InboxProjectPicker({
   value,
   onChange,
 }: {
-  projects: InboxProjectOption[];
-  value: string;
-  onChange: (path: string) => void;
+  projects: InboxProjectOption[]
+  value: string
+  onChange: (path: string) => void
 }) {
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const selected =
-    projects.find((project) => sameProjectPath(project.path, value)) ??
-    projects[0] ??
-    null;
+  const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const selected = projects.find((project) => sameProjectPath(project.path, value)) ?? projects[0] ?? null
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return
     const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node;
+      const target = event.target as Node
       if (button.current?.contains(target) || menu.current?.contains(target)) {
-        return;
+        return
       }
-      setOpen(false);
-    };
+      setOpen(false)
+    }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKey, true);
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      setOpen(false)
+    }
+    window.addEventListener("pointerdown", onPointerDown)
+    window.addEventListener("keydown", onKey, true)
     return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
+      window.removeEventListener("pointerdown", onPointerDown)
+      window.removeEventListener("keydown", onKey, true)
+    }
+  }, [open])
 
   return (
     <div className="relative">
@@ -3209,13 +2726,8 @@ function InboxProjectPicker({
         className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-md border border-content/10 bg-content/5 px-2 text-[12px] text-content/80 hover:bg-content/10 hover:text-content disabled:cursor-default disabled:opacity-40"
       >
         {selected ? <InboxProjectMark project={selected} /> : null}
-        <span className="min-w-0 truncate">
-          {selected?.name ?? "Choose project"}
-        </span>
-        <ChevronDown
-          className="size-3 shrink-0 text-content/45"
-          strokeWidth={1.75}
-        />
+        <span className="min-w-0 truncate">{selected?.name ?? "Choose project"}</span>
+        <ChevronDown className="size-3 shrink-0 text-content/45" strokeWidth={1.75} />
       </button>
       {open ? (
         <div
@@ -3224,9 +2736,7 @@ function InboxProjectPicker({
           className="absolute left-0 top-full z-30 mt-1 max-h-64 min-w-full max-w-64 overflow-y-auto rounded-lg border border-content/10 bg-content/10 p-1 shadow-xl backdrop-blur-xl outline-none"
         >
           {projects.map((project) => {
-            const active = selected
-              ? sameProjectPath(project.path, selected.path)
-              : false;
+            const active = selected ? sameProjectPath(project.path, selected.path) : false
             return (
               <button
                 key={project.path}
@@ -3234,34 +2744,26 @@ function InboxProjectPicker({
                 role="option"
                 aria-selected={active}
                 onClick={() => {
-                  onChange(project.path);
-                  setOpen(false);
+                  onChange(project.path)
+                  setOpen(false)
                 }}
                 className={`flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12px] ${
-                  active
-                    ? "bg-selection text-content"
-                    : "text-content/80 hover:bg-content/5 hover:text-content"
+                  active ? "bg-selection text-content" : "text-content/80 hover:bg-content/5 hover:text-content"
                 }`}
               >
                 <InboxProjectMark project={project} />
                 <span className="min-w-0 truncate">{project.name}</span>
               </button>
-            );
+            )
           })}
         </div>
       ) : null}
     </div>
-  );
+  )
 }
 
-function InboxLabel({
-  label,
-  compact = false,
-}: {
-  label: GithubLabel;
-  compact?: boolean;
-}) {
-  const color = labelColor(label.color);
+function InboxLabel({ label, compact = false }: { label: GithubLabel; compact?: boolean }) {
+  const color = labelColor(label.color)
   return (
     <span
       className={`inline-flex min-w-0 items-center gap-1 rounded px-1.5 py-px text-content/50 bg-content/8 ${
@@ -3269,19 +2771,15 @@ function InboxLabel({
       }`}
     >
       {color ? (
-        <span
-          aria-hidden
-          className="size-1.5 shrink-0 rounded-full"
-          style={{ backgroundColor: color }}
-        />
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
       ) : null}
       <span className="min-w-0 truncate">{label.name}</span>
     </span>
-  );
+  )
 }
 
 function labelColor(value: string): string | null {
-  const hex = value.trim().replace(/^#/, "");
-  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
-  return `#${hex}`;
+  const hex = value.trim().replace(/^#/, "")
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null
+  return `#${hex}`
 }

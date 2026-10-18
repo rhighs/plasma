@@ -20,17 +20,13 @@
   },
   "_claims": {
     "basic_information.item_name": {
-      "sources": [
-        "file:///Users/rhighs/repos/supercode/packages/plugin/src/tui/context.ts"
-      ],
+      "sources": ["file:///Users/rhighs/repos/supercode/packages/plugin/src/tui/context.ts"],
       "confidence": "low",
       "reason": "`packages/plugin/src/tui/context.ts` defines the TUI plugin context but does not identify or substantiate the research-item label “Current plugin and TUI contribution surface.”",
       "verdict": "unsupported"
     },
     "basic_information.category": {
-      "sources": [
-        "file:///Users/rhighs/repos/supercode/docs/architecture.md"
-      ],
+      "sources": ["file:///Users/rhighs/repos/supercode/docs/architecture.md"],
       "confidence": "low",
       "reason": "`docs/architecture.md` describes the TUI→server→core architecture but does not classify this research item as “Local architecture.”",
       "verdict": "unsupported"

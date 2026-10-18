@@ -24,6 +24,7 @@ test("exposes every standard HTTP API group", () => {
     "file",
     "command",
     "skill",
+    "watch",
     "rpc",
     "event",
     "pty",
@@ -814,10 +815,7 @@ test("event.subscribe skips an oversized event and keeps the stream", async () =
     baseUrl: "http://localhost:3000",
     fetch: async () =>
       new Response(
-        chunkedStream(
-          [before, huge, after].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
-          64 * 1024,
-        ),
+        chunkedStream([before, huge, after].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), 64 * 1024),
         { headers: { "content-type": "text/event-stream" } },
       ),
   })

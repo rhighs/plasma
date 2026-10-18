@@ -1,40 +1,30 @@
-import { X } from "../../shared/ui/icons";
-import type { InstalledUpdate } from "../model/updateNotice";
+import { X } from "../../shared/ui/icons"
+import type { InstalledUpdate } from "../model/updateNotice"
 
 type Props = {
-  update: InstalledUpdate | null;
-  onOpen: (version: string) => void;
-  onDismiss: () => void;
-};
+  update: InstalledUpdate | null
+  onOpen: (version: string) => void
+  onDismiss: () => void
+}
 
 export function UpdateRailCard({ update, onOpen, onDismiss }: Props) {
-  if (!update) return null;
+  if (!update) return null
 
   return (
-    <section
-      role="status"
-      className="relative overflow-hidden rounded-lg bg-content/12"
-    >
+    <section role="status" className="relative overflow-hidden rounded-lg bg-content/12">
       <button
         type="button"
         onClick={() => onOpen(update.version)}
         className="flex w-full items-start gap-2 rounded-lg px-2 py-2 pr-8 text-left hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       >
         <span className="mt-0.5 grid size-[18px] shrink-0 place-items-center">
-          <img
-            src="/supercode.png"
-            alt=""
-            aria-hidden
-            className="size-4 object-contain"
-          />
+          <img src="/supercode.png" alt="" aria-hidden className="size-4 object-contain" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[12px] font-medium leading-tight text-content">
             Updated to {update.version}
           </span>
-          <span className="mt-0.5 block truncate text-[11px] leading-tight text-content/50">
-            What's new
-          </span>
+          <span className="mt-0.5 block truncate text-[11px] leading-tight text-content/50">What's new</span>
         </span>
       </button>
       <button
@@ -46,5 +36,5 @@ export function UpdateRailCard({ update, onOpen, onDismiss }: Props) {
         <X className="size-3.5" strokeWidth={1.75} />
       </button>
     </section>
-  );
+  )
 }

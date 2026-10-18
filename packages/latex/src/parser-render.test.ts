@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { renderLatexToString } from "./render"
+import { renderLatexToString } from "./render.js"
 
 describe("parser rendering regressions", () => {
   test.each([

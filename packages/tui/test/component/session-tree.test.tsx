@@ -52,7 +52,8 @@ async function render(
       const id = url.pathname.match(/^\/api\/session\/([^/]+)(\/.*)?$/)
       const found = everything.find((item) => item.id === id?.[1])
       if (!found) return undefined
-      if (id?.[2] === undefined) return request.method === "DELETE" ? new Response(null, { status: 204 }) : json({ data: found })
+      if (id?.[2] === undefined)
+        return request.method === "DELETE" ? new Response(null, { status: 204 }) : json({ data: found })
       if (id[2] === "/message") return json({ data: [], cursor: {} })
       if (id[2] === "/inbox" || id[2] === "/permission") return json({ data: [] })
       return undefined
@@ -63,7 +64,11 @@ async function render(
 }
 
 /** The column the sidebar's right edge sits in. */
-const edge = (frame: string) => frame.split("\n").find((line) => line.includes("│"))?.indexOf("│") ?? -1
+const edge = (frame: string) =>
+  frame
+    .split("\n")
+    .find((line) => line.includes("│"))
+    ?.indexOf("│") ?? -1
 
 /** Frames the app has to draw before its session route, fetches and keymap have settled. */
 async function draw(setup: Awaited<ReturnType<typeof createAppFixture>>, passes = 40) {
@@ -138,7 +143,11 @@ test("the sidebar offers a new session and deletes the one on screen after a sec
     // The row carries the key that does the same thing, not another name for it.
     expect(frame).toContain("ctrl+x n")
     // The rows move as the sidebar changes, so read the row from the frame at click time.
-    const at = (text: string) => setup.captureCharFrame().split("\n").findIndex((line) => line.includes(text))
+    const at = (text: string) =>
+      setup
+        .captureCharFrame()
+        .split("\n")
+        .findIndex((line) => line.includes(text))
 
     // The first press arms the delete; the second one removes the session.
     await setup.mockMouse.click(4, at("delete session"))
@@ -186,7 +195,13 @@ test("a live run is a tree: the run expands into phases, a phase into its steps"
       type: "workflow.run.updated",
       data: { run },
     })
-    const step = (id: string, kind: WorkflowStep["kind"], title: string, state: WorkflowStep["state"], created: number) => ({
+    const step = (
+      id: string,
+      kind: WorkflowStep["kind"],
+      title: string,
+      state: WorkflowStep["state"],
+      created: number,
+    ) => ({
       runID: run.id,
       id,
       kind,
@@ -216,7 +231,11 @@ test("a live run is a tree: the run expands into phases, a phase into its steps"
     // A phase's steps stay out of the way until the phase opens.
     expect(tree).not.toContain("Sketch the tree")
 
-    const at = (text: string) => setup.captureCharFrame().split("\n").findIndex((line) => line.includes(text))
+    const at = (text: string) =>
+      setup
+        .captureCharFrame()
+        .split("\n")
+        .findIndex((line) => line.includes(text))
     await setup.mockMouse.click(6, at("1 plan"))
     const open = await setup.waitForFrame((candidate) => candidate.includes("Sketch the tree"))
     expect(open).toContain("✓ Sketch the tree")

@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Clock, Pause, Play, Trash2, Zap } from "../../../shared/ui/icons";
-import { mascotPath } from "../../projects/model/projectMascots";
-import type { AssistantState } from "../model/assistant";
-import { subscribeAssistantFiles } from "../model/assistantFiles";
+import { useEffect, useState, type ReactNode } from "react"
+import { Clock, Pause, Play, Trash2, Zap } from "../../../shared/ui/icons"
+import { mascotPath } from "../../projects/model/projectMascots"
+import type { AssistantState } from "../model/assistant"
+import { subscribeAssistantFiles } from "../model/assistantFiles"
 import {
   checkHabitsNow,
   habitScheduleLabel,
@@ -13,73 +13,63 @@ import {
   subscribeHabitsRunning,
   updateHabits,
   type Habit,
-} from "../model/assistantHabits";
-import { RunningFor, useHabitRunning } from "./HabitPage";
-import { Empty, Section } from "./assistantPanelParts";
+} from "../model/assistantHabits"
+import { RunningFor, useHabitRunning } from "./HabitPage"
+import { Empty, Section } from "./assistantPanelParts"
 
 /** Each Assistant's habits as last loaded, so switching back shows them at once. */
-const loadedHabits = new Map<string, Habit[]>();
+const loadedHabits = new Map<string, Habit[]>()
 
 /** The Assistant's habits, reloaded whenever its folder changes or a run ends. */
-export function useHabits(
-  assistantId: string,
-  status: AssistantState["status"],
-): Habit[] | undefined {
-  const [habits, setHabits] = useState<Habit[] | undefined>(() =>
-    loadedHabits.get(assistantId),
-  );
-  const working = status === "working";
+export function useHabits(assistantId: string, status: AssistantState["status"]): Habit[] | undefined {
+  const [habits, setHabits] = useState<Habit[] | undefined>(() => loadedHabits.get(assistantId))
+  const working = status === "working"
   useEffect(() => {
-    let live = true;
+    let live = true
     const refresh = () => {
       void loadHabits(assistantId)
         .then((next) => {
-          loadedHabits.set(assistantId, next);
-          if (live) setHabits(next);
+          loadedHabits.set(assistantId, next)
+          if (live) setHabits(next)
         })
-        .catch(() => {});
-    };
-    refresh();
-    const stop = subscribeAssistantFiles(refresh);
-    window.addEventListener("focus", refresh);
+        .catch(() => {})
+    }
+    refresh()
+    const stop = subscribeAssistantFiles(refresh)
+    window.addEventListener("focus", refresh)
     // Runs move nextRunAt along without a panel event; check now and then.
-    const timer = window.setInterval(refresh, 30_000);
+    const timer = window.setInterval(refresh, 30_000)
     return () => {
-      live = false;
-      stop();
-      window.removeEventListener("focus", refresh);
-      window.clearInterval(timer);
-    };
-  }, [assistantId, working]);
-  return habits;
+      live = false
+      stop()
+      window.removeEventListener("focus", refresh)
+      window.clearInterval(timer)
+    }
+  }, [assistantId, working])
+  return habits
 }
 
 export type HabitActions = {
-  runNow(id: string): void;
-  toggle(id: string): void;
-  remove(id: string): void;
-};
+  runNow(id: string): void
+  toggle(id: string): void
+  remove(id: string): void
+}
 
 /** Edits to the Assistant's habits from the panel, saved over what was read. */
 export function habitActions(assistantId: string): HabitActions {
-  const change = (
-    id: string,
-    edit: (habit: Habit) => Habit | null,
-    then?: () => void,
-  ) =>
+  const change = (id: string, edit: (habit: Habit) => Habit | null, then?: () => void) =>
     void updateHabits(assistantId, (list) => ({
       habits: list.flatMap((habit) => {
-        if (habit.id !== id) return [habit];
-        const next = edit(habit);
-        return next ? [next] : [];
+        if (habit.id !== id) return [habit]
+        const next = edit(habit)
+        return next ? [next] : []
       }),
       result: undefined,
     }))
       .then(then)
-      .catch((error) => console.warn("Could not change the habit", error));
+      .catch((error) => console.warn("Could not change the habit", error))
   return {
-    runNow: (id) =>
-      change(id, (habit) => ({ ...habit, runRequested: true }), checkHabitsNow),
+    runNow: (id) => change(id, (habit) => ({ ...habit, runRequested: true }), checkHabitsNow),
     toggle: (id) =>
       change(id, (habit) =>
         habit.enabled
@@ -91,21 +81,13 @@ export function habitActions(assistantId: string): HabitActions {
             },
       ),
     remove: (id) => change(id, () => null),
-  };
+  }
 }
 
-export function HabitRow({
-  habit,
-  actions,
-  onOpen,
-}: {
-  habit: Habit;
-  actions: HabitActions;
-  onOpen: () => void;
-}) {
-  const runningSince = useHabitRunning(habit.id);
-  const running = runningSince != null;
-  const starting = !running && habitStarting(habit);
+export function HabitRow({ habit, actions, onOpen }: { habit: Habit; actions: HabitActions; onOpen: () => void }) {
+  const runningSince = useHabitRunning(habit.id)
+  const running = runningSince != null
+  const starting = !running && habitStarting(habit)
   return (
     <li
       data-habit={habit.id}
@@ -154,18 +136,13 @@ export function HabitRow({
       </button>
       <span className="flex shrink-0 items-center pr-2 opacity-0 transition-opacity group-hover/habit:opacity-100 focus-within:opacity-100">
         <HabitButton
-          label={
-            running ? "Already running" : starting ? "Starting" : "Run now"
-          }
+          label={running ? "Already running" : starting ? "Starting" : "Run now"}
           disabled={running || starting}
           onClick={() => actions.runNow(habit.id)}
         >
           <Zap className="size-3.5" strokeWidth={1.75} />
         </HabitButton>
-        <HabitButton
-          label={habit.enabled ? "Pause" : "Resume"}
-          onClick={() => actions.toggle(habit.id)}
-        >
+        <HabitButton label={habit.enabled ? "Pause" : "Resume"} onClick={() => actions.toggle(habit.id)}>
           {habit.enabled ? (
             <Pause className="size-3.5" strokeWidth={1.75} />
           ) : (
@@ -177,7 +154,7 @@ export function HabitRow({
         </HabitButton>
       </span>
     </li>
-  );
+  )
 }
 
 export function HabitButton({
@@ -186,10 +163,10 @@ export function HabitButton({
   onClick,
   children,
 }: {
-  label: string;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
+  label: string
+  disabled?: boolean
+  onClick: () => void
+  children: ReactNode
 }) {
   return (
     <button
@@ -202,7 +179,7 @@ export function HabitButton({
     >
       {children}
     </button>
-  );
+  )
 }
 
 export function HabitsList({
@@ -211,49 +188,39 @@ export function HabitsList({
   onOpen,
   empty = <Empty>No habits yet</Empty>,
 }: {
-  habits: Habit[] | undefined;
-  actions: HabitActions;
-  onOpen: (id: string) => void;
+  habits: Habit[] | undefined
+  actions: HabitActions
+  onOpen: (id: string) => void
   /** Shown once loaded with none. */
-  empty?: ReactNode;
+  empty?: ReactNode
 }) {
-  const now = useTodayTick();
+  const now = useTodayTick()
   // Blank for the moment it loads, rather than a line the list replaces.
-  if (!habits) return null;
-  if (habits.length === 0) return <>{empty}</>;
+  if (!habits) return null
+  if (habits.length === 0) return <>{empty}</>
   // The day in three parts: what is still to come today, what already ran,
   // and the rest, soonest first with paused ones last.
-  const today = habitsToday(habits, now);
-  const upcoming = today.filter((item) => item.state !== "done");
-  const done = today.filter((item) => item.state === "done");
-  const shown = new Set(today.map((item) => item.habit.id));
+  const today = habitsToday(habits, now)
+  const upcoming = today.filter((item) => item.state !== "done")
+  const done = today.filter((item) => item.state === "done")
+  const shown = new Set(today.map((item) => item.habit.id))
   const later = habits
     .filter((habit) => !shown.has(habit.id))
-    .sort(
-      (a, b) =>
-        Number(b.enabled) - Number(a.enabled) || a.nextRunAt - b.nextRunAt,
-    );
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.nextRunAt - b.nextRunAt)
   const group = (title: string, items: Habit[]) =>
     items.length ? (
       <section aria-label={title} className="flex flex-col gap-1.5">
         <h4 className="px-2 text-[11px] font-medium uppercase tracking-wide text-content/40">
           {title}
-          <span className="ml-1.5 tabular-nums text-content/30">
-            {items.length}
-          </span>
+          <span className="ml-1.5 tabular-nums text-content/30">{items.length}</span>
         </h4>
         <ul className="flex flex-col gap-px">
           {items.map((habit) => (
-            <HabitRow
-              key={habit.id}
-              habit={habit}
-              actions={actions}
-              onOpen={() => onOpen(habit.id)}
-            />
+            <HabitRow key={habit.id} habit={habit} actions={actions} onOpen={() => onOpen(habit.id)} />
           ))}
         </ul>
       </section>
-    ) : null;
+    ) : null
   return (
     <div className="flex flex-col gap-4 pt-1">
       {group(
@@ -266,22 +233,22 @@ export function HabitsList({
       )}
       {group(today.length ? "Later" : "Scheduled", later)}
     </div>
-  );
+  )
 }
 
 /** Re-renders when a run starts or ends, and each minute for the day. */
 function useTodayTick(): number {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const tick = () => setNow(Date.now());
-    const timer = window.setInterval(tick, 60_000);
-    const stop = subscribeHabitsRunning(tick);
+    const tick = () => setNow(Date.now())
+    const timer = window.setInterval(tick, 60_000)
+    const stop = subscribeHabitsRunning(tick)
     return () => {
-      window.clearInterval(timer);
-      stop();
-    };
-  }, []);
-  return now;
+      window.clearInterval(timer)
+      stop()
+    }
+  }, [])
+  return now
 }
 
 /**
@@ -293,37 +260,30 @@ export function TodayHabits({
   actions,
   onOpen,
 }: {
-  habits: Habit[] | undefined;
-  actions: HabitActions;
-  onOpen: (id: string) => void;
+  habits: Habit[] | undefined
+  actions: HabitActions
+  onOpen: (id: string) => void
 }) {
-  const now = useTodayTick();
-  if (!habits) return null;
-  if (habits.length === 0) return <HabitsEmpty />;
-  const today = habitsToday(habits, now);
-  if (today.length === 0) return <div className="border-t border-stroke" />;
-  const upcoming = today.filter((item) => item.state !== "done");
-  const done = today.filter((item) => item.state === "done");
+  const now = useTodayTick()
+  if (!habits) return null
+  if (habits.length === 0) return <HabitsEmpty />
+  const today = habitsToday(habits, now)
+  if (today.length === 0) return <div className="border-t border-stroke" />
+  const upcoming = today.filter((item) => item.state !== "done")
+  const done = today.filter((item) => item.state === "done")
   const cards = (items: typeof today) => (
     <ul className="flex flex-col gap-px">
       {items.map(({ habit }) => (
-        <HabitRow
-          key={habit.id}
-          habit={habit}
-          actions={actions}
-          onOpen={() => onOpen(habit.id)}
-        />
+        <HabitRow key={habit.id} habit={habit} actions={actions} onOpen={() => onOpen(habit.id)} />
       ))}
     </ul>
-  );
+  )
   return (
     <>
-      {upcoming.length ? (
-        <Section title="Upcoming">{cards(upcoming)}</Section>
-      ) : null}
+      {upcoming.length ? <Section title="Upcoming">{cards(upcoming)}</Section> : null}
       {done.length ? <Section title="Done">{cards(done)}</Section> : null}
     </>
-  );
+  )
 }
 
 /**
@@ -343,7 +303,7 @@ const CLOCK = [
   "....##....##....",
   "......####......",
   "...##......##...",
-];
+]
 
 const CLOCK_GLOW = [
   "#..............#",
@@ -358,10 +318,10 @@ const CLOCK_GLOW = [
   "................",
   "..#..........#..",
   "#..............#",
-];
+]
 
-const CLOCK_PATH = mascotPath(CLOCK);
-const CLOCK_GLOW_PATH = mascotPath(CLOCK_GLOW);
+const CLOCK_PATH = mascotPath(CLOCK)
+const CLOCK_GLOW_PATH = mascotPath(CLOCK_GLOW)
 
 /** Empty state for an Assistant with no habits yet. */
 export function HabitsEmpty() {
@@ -379,5 +339,5 @@ export function HabitsEmpty() {
       </svg>
       <p className="text-[12px] text-content/45">No habits yet</p>
     </div>
-  );
+  )
 }

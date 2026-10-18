@@ -39,7 +39,13 @@ export function EmptyState(props: EmptyStateProps) {
         {props.title}
       </Text>
       {props.body === undefined ? null : (
-        <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.sm, lineHeight: theme.type.size.sm * theme.type.lineHeight.normal }}>
+        <Text
+          style={{
+            color: theme.text.secondary,
+            fontSize: theme.type.size.sm,
+            lineHeight: theme.type.size.sm * theme.type.lineHeight.normal,
+          }}
+        >
           {props.body}
         </Text>
       )}
@@ -105,7 +111,11 @@ export function ConnectionStatusLine(props: { readonly state: ConnectionState; r
         ? "Connecting…"
         : `Reconnecting (attempt ${state.attempt})`
   const color =
-    state.status === "connected" ? theme.feedback.success.text : state.status === "connecting" ? theme.text.muted : theme.feedback.warning.text
+    state.status === "connected"
+      ? theme.feedback.success.text
+      : state.status === "connecting"
+        ? theme.text.muted
+        : theme.feedback.warning.text
   const trailing =
     state.status === "connected"
       ? undefined

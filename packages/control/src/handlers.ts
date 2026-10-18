@@ -17,10 +17,9 @@ import { RateLimit } from "./ratelimit.js"
 import { Status } from "./status.js"
 
 /** Build-time identity of this process, surfaced by the liveness probe. */
-export class RuntimeInfo extends Context.Service<
-  RuntimeInfo,
-  { readonly version: string; readonly started: number }
->()("@supercode/control/RuntimeInfo") {}
+export class RuntimeInfo extends Context.Service<RuntimeInfo, { readonly version: string; readonly started: number }>()(
+  "@supercode/control/RuntimeInfo",
+) {}
 
 /** Every declared error type must be reachable from the handler that raises it. */
 export const unusedErrors = { ConflictError, UnauthorizedError } as const

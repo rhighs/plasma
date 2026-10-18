@@ -68,16 +68,23 @@ const workflowAnswer = (prompt: string, toolResult: string | undefined) => {
       verify: [],
       criteria: ["add returns the sum"],
     })
-  if (prompt.includes("Context: this informs the task")) return `explore-finding: ${prompt.includes("live") ? "root" : "grep check"}`
+  if (prompt.includes("Context: this informs the task"))
+    return `explore-finding: ${prompt.includes("live") ? "root" : "grep check"}`
   if (prompt.includes("Review the uncommitted changes"))
-    return JSON.stringify({ findings: [{ severity: "minor", file: "calc.js", issue: "no unit test", fix: "add one later" }] })
+    return JSON.stringify({
+      findings: [{ severity: "minor", file: "calc.js", issue: "no unit test", fix: "add one later" }],
+    })
   if (prompt.includes("Check whether the current code meets")) {
     const criteria = prompt
       .split("\n")
       .filter((line) => line.startsWith("- ") && !line.includes(": exit "))
       .map((line) => line.slice(2))
     return JSON.stringify({
-      criteria: criteria.map((criterion) => ({ criterion, status: "met", evidence: "calc.js returns a + b; verify passed" })),
+      criteria: criteria.map((criterion) => ({
+        criterion,
+        status: "met",
+        evidence: "calc.js returns a + b; verify passed",
+      })),
     })
   }
   if (prompt.includes("Implement this task")) return toolResult === undefined ? undefined : "implemented add()"
@@ -107,7 +114,9 @@ const server = Bun.serve({
       })
     if (!url.pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 })
     const body = (await req.json()) as { messages: Message[]; stream?: boolean }
-    const msgs = body.messages.filter((msg) => !(msg.role === "user" && text(msg.content).startsWith("<system-update>")))
+    const msgs = body.messages.filter(
+      (msg) => !(msg.role === "user" && text(msg.content).startsWith("<system-update>")),
+    )
     const lastUser = [...msgs].reverse().find((message) => message.role === "user")
     const prompt = text(lastUser?.content)
     if (!body.stream && prompt.startsWith("The user is asking a quick side question"))
@@ -116,7 +125,13 @@ const server = Bun.serve({
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
         model: "mock-model",
-        choices: [{ index: 0, message: { role: "assistant", content: "The last task was writing a large file." }, finish_reason: "stop" }],
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "The last task was writing a large file." },
+            finish_reason: "stop",
+          },
+        ],
         usage: { prompt_tokens: 100, completion_tokens: 9, total_tokens: 109 },
       })
     const toolResult = msgs.at(-1)?.role === "tool" ? text(msgs.at(-1)?.content) : undefined
@@ -235,16 +250,16 @@ const server = Bun.serve({
         const answer = prompt.startsWith("Recent conversation:")
           ? "run the tests"
           : prompt.startsWith("The user is asking a quick side question")
-          ? "The last task was writing a large file."
-          : staged
-          ? staged
-          : prompt.includes("write a file")
-          ? "file written"
-          : toolResult !== undefined
-            ? `tool said: ${toolResult.trim().slice(0, 80)}`
-            : prompt.includes("session goal")
-              ? goalAnswer(prompt, JSON.stringify(body.messages).includes("# Session goal"))
-              : `smoke-ok: ${prompt}`
+            ? "The last task was writing a large file."
+            : staged
+              ? staged
+              : prompt.includes("write a file")
+                ? "file written"
+                : toolResult !== undefined
+                  ? `tool said: ${toolResult.trim().slice(0, 80)}`
+                  : prompt.includes("session goal")
+                    ? goalAnswer(prompt, JSON.stringify(body.messages).includes("# Session goal"))
+                    : `smoke-ok: ${prompt}`
         for (const word of answer.split(" ")) send(chunk({ content: word + " " }))
         send(chunk({}, "stop"))
         send(usage(body))

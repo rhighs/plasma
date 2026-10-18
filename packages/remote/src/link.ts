@@ -105,9 +105,7 @@ export function nextDelay(attempt: number, options = defaultBackoff): number {
 const decodeToMachine = Schema.decodeUnknownOption(RemoteFrame.ToMachine)
 
 /** One connection attempt. The caller owns the scope. */
-export const connect = (
-  options: Options,
-): Effect.Effect<Connection, LinkError | TransportError, Scope.Scope> =>
+export const connect = (options: Options): Effect.Effect<Connection, LinkError | TransportError, Scope.Scope> =>
   Effect.gen(function* () {
     const client = RemoteClient.make({ baseUrl: options.serverURL })
     const challenge = yield* client.machineChallenge({
@@ -147,9 +145,7 @@ export const connect = (
     const settle = (info: CloseInfo) =>
       Effect.runSync(Deferred.succeed(closed, info).pipe(Effect.andThen(Queue.shutdown(incoming))))
     live.addEventListener("close", (event) => settle({ code: event.code, reason: event.reason ?? "" }))
-    live.addEventListener("error", () =>
-      settle({ code: RemoteFrame.closeCodes.unauthorized, reason: "socket error" }),
-    )
+    live.addEventListener("error", () => settle({ code: RemoteFrame.closeCodes.unauthorized, reason: "socket error" }))
 
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -225,13 +221,15 @@ const session = (options: Options): Effect.Effect<SessionOutcome, unknown, Scope
     })
 
     if (options.snapshot !== undefined) {
-      const snapshot = yield* options.snapshot().pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not read the local snapshot; publishing an empty one", { cause }).pipe(
-            Effect.as({ workspaces: [], sessions: [] } satisfies Snapshot),
+      const snapshot = yield* options
+        .snapshot()
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not read the local snapshot; publishing an empty one", { cause }).pipe(
+              Effect.as({ workspaces: [], sessions: [] } satisfies Snapshot),
+            ),
           ),
-        ),
-      )
+        )
       const revision = Date.now()
       yield* link.send({ t: "snapshot", kind: "workspaces", revision, data: snapshot.workspaces })
       yield* link.send({ t: "snapshot", kind: "sessions", revision, data: snapshot.sessions })
@@ -254,7 +252,10 @@ const session = (options: Options): Effect.Effect<SessionOutcome, unknown, Scope
 
     // Serve frames until the socket closes, whichever happens first.
     yield* Effect.raceFirst(
-      Queue.take(link.incoming).pipe(Effect.flatMap((frame) => serve(frame, link, options)), Effect.forever),
+      Queue.take(link.incoming).pipe(
+        Effect.flatMap((frame) => serve(frame, link, options)),
+        Effect.forever,
+      ),
       link.closed,
     ).pipe(Effect.catchCause(() => Effect.void))
 
@@ -292,11 +293,7 @@ export const drainOutbox = (
     }
   })
 
-const serve = (
-  frame: RemoteFrame.ToMachine,
-  link: Connection,
-  options: Options,
-): Effect.Effect<void> => {
+const serve = (frame: RemoteFrame.ToMachine, link: Connection, options: Options): Effect.Effect<void> => {
   switch (frame.t) {
     case "ping":
       // The server's heartbeat: answer it or the link is dropped for being dead.

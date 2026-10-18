@@ -101,7 +101,6 @@ const BedrockMessage = Schema.Union([
 type BedrockMessage = Schema.Schema.Type<typeof BedrockMessage>
 
 const BedrockSystemBlock = Schema.Union([BedrockTextBlock, BedrockCache.CachePointBlock])
-type BedrockSystemBlock = Schema.Schema.Type<typeof BedrockSystemBlock>
 
 const BedrockToolSpec = Schema.Struct({
   toolSpec: Schema.Struct({

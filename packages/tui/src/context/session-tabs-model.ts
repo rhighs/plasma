@@ -38,7 +38,11 @@ export function openSessionTab(tabs: SessionTab[], tab: SessionTab): SessionTab[
     return tabs
   return tabs.map((item, position) =>
     position === index
-      ? { ...item, ...(tab.title ? { title: tab.title } : {}), ...(tab.requesterID ? { requesterID: tab.requesterID } : {}) }
+      ? {
+          ...item,
+          ...(tab.title ? { title: tab.title } : {}),
+          ...(tab.requesterID ? { requesterID: tab.requesterID } : {}),
+        }
       : item,
   )
 }

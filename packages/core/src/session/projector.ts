@@ -116,19 +116,20 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     .get()
     .pipe(Effect.orDie)
   if (!parent) return yield* Effect.die(new Error(`Fork parent session not found: ${event.data.parentID}`))
-  const boundary = event.data.boundary.type === "empty"
-    ? undefined
-    : yield* db
-        .select({ seq: SessionMessageTable.seq })
-        .from(SessionMessageTable)
-        .where(
-          and(
-            eq(SessionMessageTable.session_id, event.data.parentID),
-            eq(SessionMessageTable.id, event.data.boundary.messageID),
-          ),
-        )
-        .get()
-        .pipe(Effect.orDie)
+  const boundary =
+    event.data.boundary.type === "empty"
+      ? undefined
+      : yield* db
+          .select({ seq: SessionMessageTable.seq })
+          .from(SessionMessageTable)
+          .where(
+            and(
+              eq(SessionMessageTable.session_id, event.data.parentID),
+              eq(SessionMessageTable.id, event.data.boundary.messageID),
+            ),
+          )
+          .get()
+          .pipe(Effect.orDie)
   if (!boundary && event.data.boundary.type !== "empty")
     return yield* Effect.die(new Error(`Fork boundary message not found: ${event.data.boundary.messageID}`))
   const copied = !boundary
@@ -249,18 +250,20 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     ]
     yield* db
       .insert(SessionMessageTable)
-      .values(messages.map((message, index) => {
-        const encoded = encodeMessage(message)
-        const { id, type, ...data } = encoded
-        return {
-          id: SessionMessage.ID.make(id),
-          session_id: event.data.sessionID,
-          type,
-          seq: seq + index,
-          time_created: event.created,
-          data,
-        }
-      }))
+      .values(
+        messages.map((message, index) => {
+          const encoded = encodeMessage(message)
+          const { id, type, ...data } = encoded
+          return {
+            id: SessionMessage.ID.make(id),
+            session_id: event.data.sessionID,
+            type,
+            seq: seq + index,
+            time_created: event.created,
+            data,
+          }
+        }),
+      )
       .run()
       .pipe(Effect.orDie)
     yield* Bus.reserveSequence(db, event.data.sessionID, seq + 1)

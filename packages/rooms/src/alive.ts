@@ -28,12 +28,10 @@ export function watchAlive(ctx: Context) {
   const allowWake = (target: Session.ID, now: number) =>
     Effect.gen(function* () {
       if (yield* ctx.session.active(target)) return true
-      const stopped = yield* ctx.session
-        .get({ sessionID: target })
-        .pipe(
-          Effect.map((session) => session.outcome === "interrupted"),
-          Effect.orElseSucceed(() => true),
-        )
+      const stopped = yield* ctx.session.get({ sessionID: target }).pipe(
+        Effect.map((session) => session.outcome === "interrupted"),
+        Effect.orElseSucceed(() => true),
+      )
       if (stopped) return false
       const times = recent(target, now)
       if (times.length >= WAKES_PER_HOUR) return false
@@ -57,9 +55,7 @@ export function watchAlive(ctx: Context) {
         // Core leaves ambient `notify: "all"` delivery on a rule-owned channel to its rule, so the
         // plugin still parks the post for members the round left out.
         ...members
-          .filter(
-            (member) => member.notify === "all" && member.sessionID !== post.from && !round.has(member.sessionID),
-          )
+          .filter((member) => member.notify === "all" && member.sessionID !== post.from && !round.has(member.sessionID))
           .map((member) => ({ sessionID: member.sessionID, wake: false })),
       ]
       const now = Date.now()

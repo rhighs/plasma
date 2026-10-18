@@ -1,39 +1,30 @@
-import { useRef, useState } from "react";
-import { Plus, X } from "../../../shared/ui/icons";
-import { prettyCwd, projectKey, projectName } from "../../../shared/lib/paths";
-import { loadRecents, projectRailItems } from "../../projects/model/recents";
+import { useRef, useState } from "react"
+import { Plus, X } from "../../../shared/ui/icons"
+import { prettyCwd, projectKey, projectName } from "../../../shared/lib/paths"
+import { loadRecents, projectRailItems } from "../../projects/model/recents"
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
   loadTabGroupMascots,
   resolveTabGroupColor,
   resolveTabGroupMascot,
-} from "../../workspace/model/tabGroups";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
-import { ProjectPickerPopover } from "../../projects/ui/SearchableProjectPicker";
-import {
-  addAssistantProject,
-  removeAssistantProject,
-  type AssistantProject,
-} from "../model/assistant";
+} from "../../workspace/model/tabGroups"
+import { ProjectMascot } from "../../projects/ui/ProjectMascot"
+import { ProjectPickerPopover } from "../../projects/ui/SearchableProjectPicker"
+import { addAssistantProject, removeAssistantProject, type AssistantProject } from "../model/assistant"
 
 /** A project as the rail shows it: its mascot in its color, then its name. */
 function ProjectFace({ path }: { path: string }) {
-  const key = projectKey(path);
-  const seed = projectName(path);
+  const key = projectKey(path)
+  const seed = projectName(path)
   return (
     <ProjectMascot
       project={seed}
-      color={resolveTabGroupColor(
-        key,
-        loadTabGroupColors(),
-        loadTabGroupCustomColors(),
-        seed,
-      )}
+      color={resolveTabGroupColor(key, loadTabGroupColors(), loadTabGroupCustomColors(), seed)}
       name={resolveTabGroupMascot(key, loadTabGroupMascots())}
       className="size-4 shrink-0"
     />
-  );
+  )
 }
 
 /**
@@ -44,38 +35,23 @@ export function AssistantProjects({
   assistantId,
   projects,
 }: {
-  assistantId: string;
-  projects: readonly AssistantProject[];
+  assistantId: string
+  projects: readonly AssistantProject[]
 }) {
-  const anchor = useRef<HTMLButtonElement>(null);
-  const [adding, setAdding] = useState(false);
-  const taken = new Set(projects.map((project) => projectKey(project.path)));
-  const choices = adding
-    ? projectRailItems(loadRecents(), "").filter(
-        (item) => !taken.has(projectKey(item.path)),
-      )
-    : [];
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [adding, setAdding] = useState(false)
+  const taken = new Set(projects.map((project) => projectKey(project.path)))
+  const choices = adding ? projectRailItems(loadRecents(), "").filter((item) => !taken.has(projectKey(item.path))) : []
   return (
-    <div
-      className="flex min-w-0 flex-col divide-y divide-stroke"
-      data-assistant-projects
-    >
+    <div className="flex min-w-0 flex-col divide-y divide-stroke" data-assistant-projects>
       {projects.map((project) => (
-        <div
-          key={project.path}
-          className="group flex min-h-12 min-w-0 items-center gap-3 px-3 py-2"
-        >
+        <div key={project.path} className="group flex min-h-12 min-w-0 items-center gap-3 px-3 py-2">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-content/5">
             <ProjectFace path={project.path} />
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-[13px] leading-5 text-content/90">
-              {project.name}
-            </span>
-            <span
-              className="truncate text-[11px] leading-4 text-content/40"
-              title={project.path}
-            >
+            <span className="truncate text-[13px] leading-5 text-content/90">{project.name}</span>
+            <span className="truncate text-[11px] leading-4 text-content/40" title={project.path}>
               {prettyCwd(project.path)}
             </span>
           </span>
@@ -110,13 +86,9 @@ export function AssistantProjects({
           onDismiss={() => setAdding(false)}
           onSelectProject={(path) => addAssistantProject(assistantId, path)}
           label="Add a project"
-          emptyMessage={
-            choices.length === 0
-              ? "It already works on every project."
-              : undefined
-          }
+          emptyMessage={choices.length === 0 ? "It already works on every project." : undefined}
         />
       ) : null}
     </div>
-  );
+  )
 }

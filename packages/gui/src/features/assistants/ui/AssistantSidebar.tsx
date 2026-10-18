@@ -1,11 +1,11 @@
-import type { CSSProperties, ReactNode } from "react";
-import { IconButton } from "../../../app/shell/TitleBar";
-import { useDragResize } from "../../../shared/hooks/useDragResize";
-import { PanelRightToggle } from "../../../shared/ui/icons";
+import type { CSSProperties, ReactNode } from "react"
+import { IconButton } from "../../../app/shell/TitleBar"
+import { useDragResize } from "../../../shared/hooks/useDragResize"
+import { PanelRightToggle } from "../../../shared/ui/icons"
 
-const MIN_WIDTH = 340;
-const DEFAULT_WIDTH = 400;
-let rememberedWidth = DEFAULT_WIDTH;
+const MIN_WIDTH = 340
+const DEFAULT_WIDTH = 400
+let rememberedWidth = DEFAULT_WIDTH
 
 /** The shared frame for an Assistant's details and turn sidebars. */
 export function AssistantSidebar({
@@ -16,12 +16,12 @@ export function AssistantSidebar({
   windowControls,
   children,
 }: {
-  open: boolean;
-  kind: "details" | "sessions";
-  label: string;
-  color: string;
-  windowControls?: ReactNode;
-  children: ReactNode;
+  open: boolean
+  kind: "details" | "sessions"
+  label: string
+  color: string
+  windowControls?: ReactNode
+  children: ReactNode
 }) {
   const resize = useDragResize({
     min: MIN_WIDTH,
@@ -32,9 +32,9 @@ export function AssistantSidebar({
     initial: rememberedWidth,
     direction: "left",
     onCommit: (width) => {
-      rememberedWidth = width;
+      rememberedWidth = width
     },
-  });
+  })
   return (
     <aside
       ref={resize.setPaneRef}
@@ -47,9 +47,7 @@ export function AssistantSidebar({
       style={
         {
           "--assistant-color": color,
-          "--assistant-window-controls-width": windowControls
-            ? "calc(7.5rem + 1px)"
-            : "0px",
+          "--assistant-window-controls-width": windowControls ? "calc(7.5rem + 1px)" : "0px",
         } as CSSProperties
       }
       className="assistant-details-panel relative flex h-full min-h-0 shrink-0 flex-col border-l border-stroke font-sans"
@@ -62,12 +60,10 @@ export function AssistantSidebar({
         onPointerDown={resize.onPointerDown}
         onDoubleClick={resize.onDoubleClick}
       />
-      {windowControls ? (
-        <div className="absolute right-0 top-0 z-30 h-10">{windowControls}</div>
-      ) : null}
+      {windowControls ? <div className="absolute right-0 top-0 z-30 h-10">{windowControls}</div> : null}
       {children}
     </aside>
-  );
+  )
 }
 
 export function AssistantSidebarHeader({
@@ -76,11 +72,11 @@ export function AssistantSidebarHeader({
   onClose,
   actions,
 }: {
-  title: string;
+  title: string
   /** Richer content in place of the plain title text. */
-  heading?: ReactNode;
-  onClose: () => void;
-  actions?: ReactNode;
+  heading?: ReactNode
+  onClose: () => void
+  actions?: ReactNode
 }) {
   return (
     <header
@@ -88,19 +84,13 @@ export function AssistantSidebarHeader({
       style={{ paddingRight: "var(--assistant-window-controls-width)" }}
       data-tauri-drag-region="deep"
     >
-      <h3 className="flex min-w-0 flex-1 items-center pl-4 text-[13px] font-medium text-content">
-        {heading ?? title}
-      </h3>
+      <h3 className="flex min-w-0 flex-1 items-center pl-4 text-[13px] font-medium text-content">{heading ?? title}</h3>
       <div className="flex shrink-0 items-center gap-0.5 px-3">
         {actions}
-        <IconButton
-          label={`Hide ${title.toLowerCase()}`}
-          active
-          onClick={onClose}
-        >
+        <IconButton label={`Hide ${title.toLowerCase()}`} active onClick={onClose}>
           <PanelRightToggle className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       </div>
     </header>
-  );
+  )
 }

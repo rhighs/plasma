@@ -177,7 +177,13 @@ export type { ListFilter }
 export function matchesSessionQuery(entry: SessionEntry, query: string, workspace?: string): boolean {
   const needle = query.trim().toLowerCase()
   if (needle === "") return true
-  const haystack = [entry.session.title, entry.session.session_id, entry.session.workspace_id, entry.machineName, workspace]
+  const haystack = [
+    entry.session.title,
+    entry.session.session_id,
+    entry.session.workspace_id,
+    entry.machineName,
+    workspace,
+  ]
     .filter((part) => part !== undefined)
     .join(" ")
     .toLowerCase()
@@ -305,8 +311,8 @@ export function SessionList(props: SessionListProps) {
       {silent.length === 0 || machineList.length === 0 ? null : (
         <View style={{ paddingBottom: theme.space.md, paddingHorizontal: theme.space.lg }}>
           <Note tone="warning" title="Some machines did not answer">
-            {silent.map((machine) => machine.name).join(", ")} — their sessions are not in this list. A machine that
-            has not reported is not a machine with nothing to show.
+            {silent.map((machine) => machine.name).join(", ")} — their sessions are not in this list. A machine that has
+            not reported is not a machine with nothing to show.
           </Note>
         </View>
       )}
@@ -435,7 +441,12 @@ function SectionLabel(props: { readonly label: string }) {
 }
 
 /** One filter target, at the touch floor the reference's 26px rows failed. */
-function FilterTab(props: { readonly label: string; readonly count: number; readonly selected: boolean; readonly onPress: () => void }) {
+function FilterTab(props: {
+  readonly label: string
+  readonly count: number
+  readonly selected: boolean
+  readonly onPress: () => void
+}) {
   const theme = useTheme()
   return (
     <Pressable
@@ -444,7 +455,11 @@ function FilterTab(props: { readonly label: string; readonly count: number; read
       accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
       style={({ pressed }) => ({
-        backgroundColor: props.selected ? theme.selection.default : pressed ? theme.selection.hover : theme.background.surface,
+        backgroundColor: props.selected
+          ? theme.selection.default
+          : pressed
+            ? theme.selection.hover
+            : theme.background.surface,
         borderColor: props.selected ? theme.border.strong : theme.border.default,
         borderRadius: theme.radius.pill,
         borderWidth: 1,
@@ -465,7 +480,6 @@ function FilterTab(props: { readonly label: string; readonly count: number; read
 }
 
 export function SessionListScreen(props: SessionListProps) {
-  const theme = useTheme()
   const remote = useRemote()
   return (
     <Screen
@@ -478,7 +492,9 @@ export function SessionListScreen(props: SessionListProps) {
             attempt: remote.connection?.attempt() ?? 0,
             error: remote.connection?.error(),
           }}
-          onResync={remote.connection === undefined ? undefined : () => remote.connection?.resync("Asked from the session list")}
+          onResync={
+            remote.connection === undefined ? undefined : () => remote.connection?.resync("Asked from the session list")
+          }
         />
       }
     >

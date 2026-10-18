@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { CUSTOM_OPTION_ID } from "../../../../features/sessions/model/userQuestion";
+import { describe, expect, it } from "vitest"
+import { CUSTOM_OPTION_ID } from "../../../../features/sessions/model/userQuestion"
 import {
   codexAsyncQuestions,
   codexAsyncQuestionResponse,
   codexQuestions,
   codexQuestionResponse,
-} from "./codexQuestions";
+} from "./codexQuestions"
 
 describe("Codex async question messages", () => {
   it("converts suggested choices and free-text questions with distinct IDs", () => {
@@ -16,7 +16,7 @@ describe("Codex async question messages", () => {
         { title: "Which scope?", options: ["Workspace", "Folder"] },
         { title: "Which scope?", options: null },
       ],
-    });
+    })
     expect(questions).toMatchObject([
       {
         id: "q1",
@@ -25,15 +25,15 @@ describe("Codex async question messages", () => {
         options: [{ label: "Workspace" }, { label: "Folder" }],
       },
       { id: "q2", prompt: "Which scope?", allowCustom: true, options: [] },
-    ]);
+    ])
     expect(
       codexAsyncQuestionResponse(questions, {
         kind: "answered",
         answers: { q1: ["Folder"] },
         custom: { q2: "Selected files" },
       }),
-    ).toBe("Which scope?\nFolder\n\nWhich scope?\nSelected files");
-  });
+    ).toBe("Which scope?\nFolder\n\nWhich scope?\nSelected files")
+  })
 
   it("sends custom text instead of the Other option and omits skipped questions", () => {
     const questions = codexAsyncQuestions({
@@ -43,16 +43,16 @@ describe("Codex async question messages", () => {
         { title: "Choose a source", options: ["Local"] },
         { title: "Anything else?", options: [] },
       ],
-    });
+    })
     expect(
       codexAsyncQuestionResponse(questions, {
         kind: "answered",
         answers: { q1: [CUSTOM_OPTION_ID] },
         custom: { q1: "External source" },
       }),
-    ).toBe("Choose a source\nExternal source");
-    expect(codexAsyncQuestionResponse(questions, { kind: "skipped" })).toBe("");
-  });
+    ).toBe("Choose a source\nExternal source")
+    expect(codexAsyncQuestionResponse(questions, { kind: "skipped" })).toBe("")
+  })
 
   it.each([
     { type: "agentMessage", questions: [{ title: "Ordinary message" }] },
@@ -60,8 +60,8 @@ describe("Codex async question messages", () => {
     { type: "agentMessage", delivery: "async", questions: [] },
     { type: "reasoning", delivery: "async", questions: [{ title: "Why?" }] },
   ])("ignores items without async questions", (item) => {
-    expect(codexAsyncQuestions(item)).toEqual([]);
-  });
+    expect(codexAsyncQuestions(item)).toEqual([])
+  })
 
   it.each([
     {},
@@ -76,9 +76,9 @@ describe("Codex async question messages", () => {
         delivery: "async",
         questions,
       }),
-    ).toThrow();
-  });
-});
+    ).toThrow()
+  })
+})
 
 describe("Codex question protocol", () => {
   it("returns selected labels and free text under the provider's IDs", () => {
@@ -93,7 +93,7 @@ describe("Codex question protocol", () => {
         { id: "reason", question: "Why?", isOther: false, options: null },
         { id: "skipped", question: "Anything else?", options: null },
       ],
-    });
+    })
     expect(
       codexQuestionResponse(questions, {
         kind: "answered",
@@ -105,8 +105,8 @@ describe("Codex question protocol", () => {
         scope: { answers: ["Selected folder"] },
         reason: { answers: ["Read docs"] },
       },
-    });
-  });
+    })
+  })
 
   it("does not offer an extra free-text choice for a closed question", () => {
     const [question] = codexQuestions({
@@ -118,15 +118,15 @@ describe("Codex question protocol", () => {
           options: [{ label: "Yes" }, { label: "No" }],
         },
       ],
-    });
-    expect(question.allowCustom).toBe(false);
+    })
+    expect(question.allowCustom).toBe(false)
     expect(
       codexQuestionResponse([question], {
         kind: "answered",
         answers: { q: ["No"] },
       }),
-    ).toEqual({ answers: { q: { answers: ["No"] } } });
-  });
+    ).toEqual({ answers: { q: { answers: ["No"] } } })
+  })
 
   it.each([
     { questions: [] },
@@ -144,6 +144,6 @@ describe("Codex question protocol", () => {
     },
     { questions: [{ id: "q", question: "Secret", isSecret: true }] },
   ])("rejects unsupported input without exposing a broken form", (input) => {
-    expect(() => codexQuestions(input)).toThrow();
-  });
-});
+    expect(() => codexQuestions(input)).toThrow()
+  })
+})

@@ -196,7 +196,13 @@ test("a burst of mcp.status.changed events refetches the server list once it set
     await setup.data.location.mcp.server.sync()
     expect(requests.filter((path) => path === "/api/mcp")).toHaveLength(1)
     for (const server of ["a", "b", "c", "d", "e"]) {
-      const event: SupercodeEvent = { id: `evt_${server}`, created: 1, type: "mcp.status.changed", location, data: { server } }
+      const event: SupercodeEvent = {
+        id: `evt_${server}`,
+        created: 1,
+        type: "mcp.status.changed",
+        location,
+        data: { server },
+      }
       listeners.forEach((listener) => listener({ name: event.type, details: event }))
     }
     expect(requests.filter((path) => path === "/api/mcp")).toHaveLength(1)

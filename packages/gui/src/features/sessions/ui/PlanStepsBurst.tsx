@@ -1,21 +1,21 @@
-import { useMemo, useRef, type CSSProperties } from "react";
-import { useCelebrationBox, useTurnCelebration } from "./turnCelebration";
+import { useMemo, useRef, type CSSProperties } from "react"
+import { useCelebrationBox, useTurnCelebration } from "./turnCelebration"
 
 // Last mark's delay plus its flight through the bubble, with fade slack.
-const CELEBRATE_MS = 3200;
-const FIRST_STEP_MS = 250;
-const STEP_GAP_MS = 170;
-const STEP_RISE_MS = 1650;
-const EMBER_COUNT = 6;
-const CHECK_PATH = "M3.2 6.3 5.1 8.2 8.8 4.2";
+const CELEBRATE_MS = 3200
+const FIRST_STEP_MS = 250
+const STEP_GAP_MS = 170
+const STEP_RISE_MS = 1650
+const EMBER_COUNT = 6
+const CHECK_PATH = "M3.2 6.3 5.1 8.2 8.8 4.2"
 
 /** Roomy bubbles get more steps; a one-word prompt still gets a short plan. */
 export function planStepCount(width: number): number {
-  return Math.max(2, Math.min(6, Math.floor(width / 64)));
+  return Math.max(2, Math.min(6, Math.floor(width / 64)))
 }
 
 function stepX(index: number, count: number): number {
-  return ((index + 0.5) / count) * 100;
+  return ((index + 0.5) / count) * 100
 }
 
 function makeEmbers(stepSpanMs: number) {
@@ -25,26 +25,20 @@ function makeEmbers(stepSpanMs: number) {
     delay: FIRST_STEP_MS + Math.random() * (stepSpanMs + 300),
     duration: 1000 + Math.random() * 600,
     drift: (Math.random() - 0.5) * 20,
-  }));
+  }))
 }
 
 /** Numbered plan marks tick off as they float up and out of a fresh turn. */
-export function PlanStepsBurst({
-  blockId,
-  startedAt,
-}: {
-  blockId: string;
-  startedAt?: number;
-}) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const active = useTurnCelebration(blockId, startedAt, CELEBRATE_MS);
-  const box = useCelebrationBox(ref, active);
-  const count = box ? planStepCount(box.width) : 0;
-  const spanMs = (count - 1) * STEP_GAP_MS;
+export function PlanStepsBurst({ blockId, startedAt }: { blockId: string; startedAt?: number }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const active = useTurnCelebration(blockId, startedAt, CELEBRATE_MS)
+  const box = useCelebrationBox(ref, active)
+  const count = box ? planStepCount(box.width) : 0
+  const spanMs = (count - 1) * STEP_GAP_MS
   // Parent re-renders mid-burst must not reshuffle the embers.
-  const embers = useMemo(() => makeEmbers(spanMs), [spanMs]);
+  const embers = useMemo(() => makeEmbers(spanMs), [spanMs])
 
-  if (!active) return null;
+  if (!active) return null
   return (
     <span aria-hidden ref={ref} className="plan-steps">
       {box ? (
@@ -90,5 +84,5 @@ export function PlanStepsBurst({
         </>
       ) : null}
     </span>
-  );
+  )
 }

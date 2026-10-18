@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
-import { type Bridge, createBridge, type ExtensionInfo, type PairingCode } from "./bridge"
-import { clearOwnerRecord, type OwnerRecord, readOwnerRecord, writeOwnerRecord } from "./discovery"
+import { type Bridge, createBridge, type ExtensionInfo, type PairingCode } from "./bridge.ts"
+import { clearOwnerRecord, type OwnerRecord, readOwnerRecord, writeOwnerRecord } from "./discovery.ts"
 
 export type ChannelStatus = {
   readonly mode: "owner" | "proxy" | "unavailable"
@@ -44,7 +44,27 @@ const REQUEST_TIMEOUT_MS = 15_000
 /** How often a settled unavailable channel may retry before the next call fails fast. */
 const UNAVAILABLE_RETRY_MS = 10_000
 
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object"
+
+const parsePairingCode = (value: unknown): PairingCode => {
+  if (!isRecord(value) || typeof value.code !== "string" || typeof value.expiresAt !== "number") {
+    throw new Error("browser bridge: owner returned an invalid pairing code")
+  }
+  return { code: value.code, expiresAt: value.expiresAt }
+}
+
+const parseExtensionInfo = (value: unknown): ExtensionInfo | undefined => {
+  if (!isRecord(value)) return
+  return {
+    ...(typeof value.version === "string" ? { version: value.version } : {}),
+    ...(typeof value.browser === "string" ? { browser: value.browser } : {}),
+    ...(Array.isArray(value.capabilities)
+      ? { capabilities: value.capabilities.filter((item): item is string => typeof item === "string") }
+      : {}),
+  }
+}
 
 /** The current owner bridge is gone; the caller may retry after relocating. */
 class OwnerUnreachable extends Error {}
@@ -68,7 +88,8 @@ const rpc = (record: OwnerRecord, payload: unknown, timeoutMs: number): Promise<
       if (!response.ok) {
         return { kind: "unreachable", message: `browser bridge: the owner responded ${response.status}` }
       }
-      const body = (await response.json()) as { ok?: unknown; result?: unknown; error?: unknown }
+      const parsed: unknown = await response.json()
+      const body = isRecord(parsed) ? parsed : {}
       if (body.ok === true) return { kind: "result", value: body.result }
       return {
         kind: "owner-error",
@@ -198,7 +219,7 @@ export async function createBrowserChannel(options: ChannelOptions): Promise<Bro
       if (bridge) return bridge.pair()
       if (!record) throw new OwnerUnreachable(error ?? `browser bridge: cannot listen on 127.0.0.1:${options.port}`)
       const outcome = await rpc(record, { op: "pair" }, PROBE_TIMEOUT_MS)
-      if (outcome.kind === "result") return outcome.value as PairingCode
+      if (outcome.kind === "result") return parsePairingCode(outcome.value)
       if (outcome.kind === "owner-error") throw new Error(outcome.message)
       throw new OwnerUnreachable(outcome.message)
     }, RELOCATE_MS)
@@ -206,18 +227,14 @@ export async function createBrowserChannel(options: ChannelOptions): Promise<Bro
   const proxyStatus = async (target: OwnerRecord): Promise<ChannelStatus> => {
     const outcome = await rpc(target, { op: "status" }, PROBE_TIMEOUT_MS + 1_000)
     if (outcome.kind === "result") {
-      const value = outcome.value as {
-        connected?: unknown
-        paired?: unknown
-        extension?: ExtensionInfo
-        events?: unknown
-      }
+      const value = isRecord(outcome.value) ? outcome.value : {}
+      const extension = parseExtensionInfo(value.extension)
       return {
         mode: "proxy",
         port: target.port,
         connected: value.connected === true,
         paired: value.paired === true,
-        ...(value.extension === undefined ? {} : { extension: value.extension }),
+        ...(extension === undefined ? {} : { extension }),
         events: Array.isArray(value.events) ? value.events.map(String) : [],
         owner: ownerInfo(target),
       }

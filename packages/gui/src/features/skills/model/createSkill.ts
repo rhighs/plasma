@@ -1,8 +1,8 @@
 /** Bundled Supercode skill: teach the agent how to write portable SKILL.md files. */
-export const CREATE_SKILL_NAME = "create-skill";
+export const CREATE_SKILL_NAME = "create-skill"
 
 export const CREATE_SKILL_DESCRIPTION =
-  "Create a Supercode skill as a SKILL.md in .agents/skills. Use when the user wants to author, write, save, or scaffold a skill, or asks about skill format.";
+  "Create a Supercode skill as a SKILL.md in .agents/skills. Use when the user wants to author, write, save, or scaffold a skill, or asks about skill format."
 
 export const CREATE_SKILL_BODY = `---
 name: create-skill
@@ -81,4 +81,4 @@ Bad: "Helps with code." / "I can review PRs."
 1. Confirm the file path
 2. Confirm name + description
 3. Do not copy the skill into harness-specific folders
-`;
+`

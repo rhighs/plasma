@@ -1,35 +1,33 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LAYER } from "../lib/layers";
-import { SearchableSelect } from "./SearchableSelect";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { LAYER } from "../lib/layers"
+import { SearchableSelect } from "./SearchableSelect"
 
-let root: Root;
-let container: HTMLDivElement;
+let root: Root
+let container: HTMLDivElement
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   vi.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
       disconnect() {}
     },
-  );
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  )
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  container.remove();
-  document.body
-    .querySelectorAll("[data-dialog-popover]")
-    .forEach((element) => element.parentElement?.remove());
-  vi.unstubAllGlobals();
-});
+  await act(async () => root.unmount())
+  container.remove()
+  document.body.querySelectorAll("[data-dialog-popover]").forEach((element) => element.parentElement?.remove())
+  vi.unstubAllGlobals()
+})
 
 it("raises menus above a containing modal by default", async () => {
   await act(async () => {
@@ -47,21 +45,19 @@ it("raises menus above a containing modal by default", async () => {
           onChange: vi.fn(),
         }),
       ),
-    );
-  });
+    )
+  })
 
-  const trigger = container.querySelector<HTMLButtonElement>("button")!;
-  await act(async () => trigger.click());
+  const trigger = container.querySelector<HTMLButtonElement>("button")!
+  await act(async () => trigger.click())
 
-  const menu = document.body.querySelector<HTMLElement>(
-    '[aria-label="Agent options"]',
-  );
-  expect(menu).not.toBeNull();
-  expect(menu!.parentElement!.style.zIndex).toBe(String(LAYER.dialogPopover));
-});
+  const menu = document.body.querySelector<HTMLElement>('[aria-label="Agent options"]')
+  expect(menu).not.toBeNull()
+  expect(menu!.parentElement!.style.zIndex).toBe(String(LAYER.dialogPopover))
+})
 
 it("does not scroll the page when a compact menu opens", async () => {
-  const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView")
   await act(async () => {
     root.render(
       createElement(SearchableSelect, {
@@ -77,16 +73,16 @@ it("does not scroll the page when a compact menu opens", async () => {
         ],
         onChange: vi.fn(),
       }),
-    );
-  });
+    )
+  })
 
-  const trigger = container.querySelector<HTMLButtonElement>("button")!;
-  await act(async () => trigger.click());
+  const trigger = container.querySelector<HTMLButtonElement>("button")!
+  await act(async () => trigger.click())
   await act(async () => {
-    await Promise.resolve();
-  });
+    await Promise.resolve()
+  })
 
-  expect(scrollIntoView).not.toHaveBeenCalled();
-  const option = document.body.querySelector('[role="option"]');
-  expect(option?.className).toContain("h-7");
-});
+  expect(scrollIntoView).not.toHaveBeenCalled()
+  const option = document.body.querySelector('[role="option"]')
+  expect(option?.className).toContain("h-7")
+})

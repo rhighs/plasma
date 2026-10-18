@@ -1,7 +1,9 @@
 import { Schema } from "effect"
-import type { CassetteMetadata, JsonValue } from "../api.js"
+import type { JsonValue } from "../api.js"
 import { HttpInteractionSchema } from "../http/model.js"
+import type { HttpInteraction } from "../http/model.js"
 import { WebSocketInteractionSchema } from "../websocket/model.js"
+import type { WebSocketInteraction } from "../websocket/model.js"
 
 export type { CassetteMetadata, JsonValue } from "../api.js"
 
@@ -26,8 +28,9 @@ export type Interaction = Schema.Schema.Type<typeof InteractionSchema>
 
 export const isHttpInteraction = InteractionSchema.guards.http
 export const isWebSocketInteraction = InteractionSchema.guards.websocket
-export const httpInteractions = (interactions: ReadonlyArray<Interaction>) => interactions.filter(isHttpInteraction)
-export const webSocketInteractions = (interactions: ReadonlyArray<Interaction>) =>
+export const httpInteractions = (interactions: ReadonlyArray<Interaction>): ReadonlyArray<HttpInteraction> =>
+  interactions.filter(isHttpInteraction)
+export const webSocketInteractions = (interactions: ReadonlyArray<Interaction>): ReadonlyArray<WebSocketInteraction> =>
   interactions.filter(isWebSocketInteraction)
 
 export const CassetteSchema = Schema.Struct({

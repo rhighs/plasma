@@ -1,91 +1,80 @@
-import { invoke } from "@tauri-apps/api/core";
-import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session";
-import { loadSoundsEnabled, playCue } from "../../settings/model/sounds";
-import {
-  allowsProjectNotification,
-  type NotificationSubject,
-} from "./notificationPreferences";
-import { assistantReplyText } from "../../assistants/model/assistantReaction";
-import { knownNotificationProject } from "./notificationProjects";
+import { invoke } from "@tauri-apps/api/core"
+import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../../sessions/model/session"
+import { loadSoundsEnabled, playCue } from "../../settings/model/sounds"
+import { allowsProjectNotification, type NotificationSubject } from "./notificationPreferences"
+import { assistantReplyText } from "../../assistants/model/assistantReaction"
+import { knownNotificationProject } from "./notificationProjects"
 
-const KEY = "supercode.notifications";
+const KEY = "supercode.notifications"
 
 /** Off until the user opts in; enabling asks the OS for permission. */
-export const NOTIFICATIONS_DEFAULT = false;
+export const NOTIFICATIONS_DEFAULT = false
 
-export const NOTIFICATIONS_CHANGE_EVENT = "supercode:notifications-change";
+export const NOTIFICATIONS_CHANGE_EVENT = "supercode:notifications-change"
 
 /** Rust emits this with the session id when a notification is clicked. */
-export const NOTIFICATION_CLICK_EVENT = "supercode:notification-click";
+export const NOTIFICATION_CLICK_EVENT = "supercode:notification-click"
 
-export type NotificationPermission =
-  "prompt" | "granted" | "denied" | "unsupported";
+export type NotificationPermission = "prompt" | "granted" | "denied" | "unsupported"
 
 export function loadNotificationsEnabled(): boolean {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw == null) return NOTIFICATIONS_DEFAULT;
-    return raw === "1" || raw === "true";
+    const raw = localStorage.getItem(KEY)
+    if (raw == null) return NOTIFICATIONS_DEFAULT
+    return raw === "1" || raw === "true"
   } catch {
-    return NOTIFICATIONS_DEFAULT;
+    return NOTIFICATIONS_DEFAULT
   }
 }
 
 export function saveNotificationsEnabled(value: boolean) {
   try {
-    localStorage.setItem(KEY, value ? "1" : "0");
+    localStorage.setItem(KEY, value ? "1" : "0")
   } catch {
     // private mode / quota
   }
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<boolean>(NOTIFICATIONS_CHANGE_EVENT, { detail: value }),
-  );
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent<boolean>(NOTIFICATIONS_CHANGE_EVENT, { detail: value }))
 }
 
-let permission: NotificationPermission = "prompt";
+let permission: NotificationPermission = "prompt"
 
 /** Last permission the OS reported; refreshed by the probes below. */
 export function cachedNotificationPermission(): NotificationPermission {
-  return permission;
+  return permission
 }
 
 export async function probeNotificationPermission(): Promise<NotificationPermission> {
   try {
-    permission = await invoke<NotificationPermission>(
-      "notification_permission",
-    );
+    permission = await invoke<NotificationPermission>("notification_permission")
   } catch {
-    permission = "unsupported";
+    permission = "unsupported"
   }
-  return permission;
+  return permission
 }
 
 /** Shows the OS prompt when undecided; otherwise reports the current state. */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
   try {
-    permission = await invoke<NotificationPermission>(
-      "request_notification_permission",
-    );
+    permission = await invoke<NotificationPermission>("request_notification_permission")
   } catch {
-    permission = "unsupported";
+    permission = "unsupported"
   }
-  return permission;
+  return permission
 }
 
 export function openNotificationSettings(): Promise<void> {
-  return invoke<void>("open_notification_settings");
+  return invoke<void>("open_notification_settings")
 }
 
 /**
  * Tracked from Tauri's focus event rather than `document.hasFocus()`, which
  * WKWebView keeps reporting true after the window drops to the background.
  */
-let windowFocused =
-  typeof document !== "undefined" ? document.hasFocus() : true;
+let windowFocused = typeof document !== "undefined" ? document.hasFocus() : true
 
 export function setWindowFocused(focused: boolean) {
-  windowFocused = focused;
+  windowFocused = focused
 }
 
 /**
@@ -99,113 +88,91 @@ export function shouldNotify({
   windowFocused,
   sessionVisible,
 }: {
-  enabled: boolean;
-  permission: NotificationPermission;
-  windowFocused: boolean;
-  sessionVisible: boolean;
+  enabled: boolean
+  permission: NotificationPermission
+  windowFocused: boolean
+  sessionVisible: boolean
 }): boolean {
-  if (!enabled || (windowFocused && sessionVisible)) return false;
-  return permission === "granted" || permission === "prompt";
+  if (!enabled || (windowFocused && sessionVisible)) return false
+  return permission === "granted" || permission === "prompt"
 }
 
 export type InputNotificationEvent = {
-  kind: "approval" | "question";
-  requestId: number;
-};
-export type NotificationEvent = "finished" | InputNotificationEvent;
+  kind: "approval" | "question"
+  requestId: number
+}
+export type NotificationEvent = "finished" | InputNotificationEvent
 
 type PendingInputNotification = {
-  session: Session;
-  event: InputNotificationEvent;
-};
+  session: Session
+  event: InputNotificationEvent
+}
 
 /** Track each request, including a new request in an already-waiting session. */
-export function pendingInputNotifications(
-  sessions: Session[],
-): Map<string, PendingInputNotification> {
-  const pending = new Map<string, PendingInputNotification>();
+export function pendingInputNotifications(sessions: Session[]): Map<string, PendingInputNotification> {
+  const pending = new Map<string, PendingInputNotification>()
   for (const session of sessions) {
-    if (session.inboxAsk) continue;
+    if (session.inboxAsk) continue
     for (const block of session.blocks) {
       if (block.approval && !block.approval.decided) {
-        pending.set(
-          JSON.stringify([session.id, "approval", block.approval.requestId]),
-          {
-            session,
-            event: { kind: "approval", requestId: block.approval.requestId },
-          },
-        );
+        pending.set(JSON.stringify([session.id, "approval", block.approval.requestId]), {
+          session,
+          event: { kind: "approval", requestId: block.approval.requestId },
+        })
       }
     }
     if (session.pendingQuestion) {
-      pending.set(
-        JSON.stringify([
-          session.id,
-          "question",
-          session.pendingQuestion.requestId,
-        ]),
-        {
-          session,
-          event: {
-            kind: "question",
-            requestId: session.pendingQuestion.requestId,
-          },
+      pending.set(JSON.stringify([session.id, "question", session.pendingQuestion.requestId]), {
+        session,
+        event: {
+          kind: "question",
+          requestId: session.pendingQuestion.requestId,
         },
-      );
+      })
     }
   }
-  return pending;
+  return pending
 }
 
 /** App name, then the session title, then the reply itself. */
 export type NotificationText = {
-  title: string;
-  subtitle: string;
-  body: string;
-};
+  title: string
+  subtitle: string
+  body: string
+}
 
-const BODY_MAX = 240;
+const BODY_MAX = 240
 
-export function notificationText(
-  session: Session,
-  event: NotificationEvent,
-): NotificationText {
-  const title = "Supercode";
-  const subtitle = sessionDisplayTitle(session.title, session.harness);
-  const harness = HARNESS_TITLE[session.harness];
+export function notificationText(session: Session, event: NotificationEvent): NotificationText {
+  const title = "Supercode"
+  const subtitle = sessionDisplayTitle(session.title, session.harness)
+  const harness = HARNESS_TITLE[session.harness]
   if (event !== "finished") {
     if (event.kind === "question") {
-      const question =
-        session.pendingQuestion?.requestId === event.requestId
-          ? session.pendingQuestion
-          : undefined;
-      const prompt = question?.title || question?.questions[0]?.prompt;
+      const question = session.pendingQuestion?.requestId === event.requestId ? session.pendingQuestion : undefined
+      const prompt = question?.title || question?.questions[0]?.prompt
       return {
         title,
         subtitle,
         body: clip(prompt || `${harness} has a question for you`),
-      };
+      }
     }
     const pending = session.blocks.find(
-      (block) =>
-        block.approval?.requestId === event.requestId &&
-        !block.approval.decided,
-    );
-    const what = pending?.tool?.title || pending?.text;
+      (block) => block.approval?.requestId === event.requestId && !block.approval.decided,
+    )
+    const what = pending?.tool?.title || pending?.text
     return {
       title,
       subtitle,
       body: clip(what ? `Approve: ${what}` : `${harness} needs your approval`),
-    };
+    }
   }
-  const reply = [...session.blocks]
-    .reverse()
-    .find((block) => block.role === "assistant" && block.text.trim());
+  const reply = [...session.blocks].reverse().find((block) => block.role === "assistant" && block.text.trim())
   return {
     title,
     subtitle,
     body: clip((reply && assistantReplyText(reply.text)) || `${harness} finished`),
-  };
+  }
 }
 
 /** First paragraph, whitespace collapsed; macOS wraps and truncates the rest. */
@@ -214,10 +181,8 @@ function clip(text: string): string {
     text
       .split(/\n\s*\n/)
       .map((part) => part.replace(/\s+/g, " ").trim())
-      .find((part) => part.length > 0) ?? "";
-  return paragraph.length > BODY_MAX
-    ? `${paragraph.slice(0, BODY_MAX - 1)}…`
-    : paragraph;
+      .find((part) => part.length > 0) ?? ""
+  return paragraph.length > BODY_MAX ? `${paragraph.slice(0, BODY_MAX - 1)}…` : paragraph
 }
 
 /**
@@ -230,22 +195,19 @@ export async function notifySession(
   event: NotificationEvent,
   sessionVisible: boolean,
 ): Promise<boolean> {
-  if (session.inboxAsk) return false;
-  const occurredAt = Date.now();
-  const project = knownNotificationProject(session.cwd);
-  if (!project) return false;
+  if (session.inboxAsk) return false
+  const occurredAt = Date.now()
+  const project = knownNotificationProject(session.cwd)
+  if (!project) return false
   return notifyProjectSession(session, event, sessionVisible, {
     projectId: project.id,
     category: event === "finished" ? "agentFinished" : "agentInput",
     occurredAt,
-  });
+  })
 }
 
-export function announceSessionFinished(
-  session: Session,
-  sessionVisible: boolean,
-): Promise<void> {
-  return announceSession(session, "finished", sessionVisible);
+export function announceSessionFinished(session: Session, sessionVisible: boolean): Promise<void> {
+  return announceSession(session, "finished", sessionVisible)
 }
 
 export function announceSessionInput(
@@ -253,32 +215,23 @@ export function announceSessionInput(
   event: InputNotificationEvent,
   sessionVisible: boolean,
 ): Promise<void> {
-  return announceSession(session, event, sessionVisible);
+  return announceSession(session, event, sessionVisible)
 }
 
 /** One policy decision covers both the OS banner and its in-app sound fallback. */
-async function announceSession(
-  session: Session,
-  event: NotificationEvent,
-  sessionVisible: boolean,
-): Promise<void> {
-  if (session.inboxAsk) return;
-  const occurredAt = Date.now();
-  const project = knownNotificationProject(session.cwd);
-  if (!project) return;
-  const finished = event === "finished";
+async function announceSession(session: Session, event: NotificationEvent, sessionVisible: boolean): Promise<void> {
+  if (session.inboxAsk) return
+  const occurredAt = Date.now()
+  const project = knownNotificationProject(session.cwd)
+  if (!project) return
+  const finished = event === "finished"
   const subject: NotificationSubject = {
     projectId: project.id,
     category: finished ? "agentFinished" : "agentInput",
     occurredAt,
-  };
-  const sent = await notifyProjectSession(
-    session,
-    event,
-    sessionVisible,
-    subject,
-  );
-  if (!sent) playCue(finished ? "turnFinished" : "inputRequested", subject);
+  }
+  const sent = await notifyProjectSession(session, event, sessionVisible, subject)
+  if (!sent) playCue(finished ? "turnFinished" : "inputRequested", subject)
 }
 
 async function notifyProjectSession(
@@ -287,15 +240,15 @@ async function notifyProjectSession(
   sessionVisible: boolean,
   subject: NotificationSubject,
 ): Promise<boolean> {
-  if (!allowsProjectNotification(subject)) return false;
+  if (!allowsProjectNotification(subject)) return false
   const decision = shouldNotify({
     enabled: loadNotificationsEnabled(),
     permission,
     windowFocused,
     sessionVisible,
-  });
-  if (!decision) return false;
-  const { title, subtitle, body } = notificationText(session, event);
+  })
+  if (!decision) return false
+  const { title, subtitle, body } = notificationText(session, event)
   try {
     await invoke("show_notification", {
       sessionId: session.id,
@@ -303,9 +256,9 @@ async function notifyProjectSession(
       subtitle,
       body,
       sound: loadSoundsEnabled(),
-    });
-    return true;
+    })
+    return true
   } catch {
-    return false;
+    return false
   }
 }

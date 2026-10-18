@@ -1,4 +1,5 @@
 /* oxlint-disable */
+// ast-grep-ignore: no-star-import
 import type * as Effect from "effect/Effect"
 import { applyEffectWrapper, type QueryEffectHKTBase } from "drizzle-orm/effect-core/query-effect"
 import { entityKind } from "drizzle-orm/entity"

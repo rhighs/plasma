@@ -38,7 +38,8 @@ export function readCookie(header: string | undefined, name: string): string | u
 
 export function extractToken(headers: RequestHeaders): string | undefined {
   const authorization = headers.authorization
-  if (authorization !== undefined && /^bearer\s+/i.test(authorization)) return authorization.replace(/^bearer\s+/i, "").trim()
+  if (authorization !== undefined && /^bearer\s+/i.test(authorization))
+    return authorization.replace(/^bearer\s+/i, "").trim()
   return readCookie(headers.cookie, accessCookie)
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest"
 import {
   appendPreparingHandoff,
   appendReadyHandoff,
@@ -17,18 +17,15 @@ import {
   shouldAskOutgoingAgent,
   userMessagesAfterHandoff,
   wrapHandoffPrompt,
-} from "./handoff";
-import { newSession, type Block, type Session } from "./session";
+} from "./handoff"
+import { newSession, type Block, type Session } from "./session"
 
-function sessionWith(
-  blocks: Block[],
-  extra?: Partial<Session>,
-): Session {
+function sessionWith(blocks: Block[], extra?: Partial<Session>): Session {
   return {
     ...newSession("claude", "/tmp/project"),
     blocks,
     ...extra,
-  };
+  }
 }
 
 describe("planComposerSwitch", () => {
@@ -36,14 +33,11 @@ describe("planComposerSwitch", () => {
     expect(planComposerSwitch(newSession("claude", "/tmp"), "codex")).toEqual({
       kind: "empty",
       forget: "claude",
-    });
-  });
+    })
+  })
 
   it("arms a handoff for later instead of running it on picker change", () => {
-    const session = sessionWith(
-      [{ id: "u1", role: "user", text: "hey" }],
-      { providerSessionId: "acp-1" },
-    );
+    const session = sessionWith([{ id: "u1", role: "user", text: "hey" }], { providerSessionId: "acp-1" })
     expect(planComposerSwitch(session, "codex")).toEqual({
       kind: "arm",
       pending: {
@@ -52,8 +46,8 @@ describe("planComposerSwitch", () => {
         fromSettings: session.modelSettings,
         fromProviderSessionId: "acp-1",
       },
-    });
-  });
+    })
+  })
 
   it("keeps the original provider when retargeting before send", () => {
     const session = sessionWith([{ id: "u1", role: "user", text: "hey" }], {
@@ -64,13 +58,13 @@ describe("planComposerSwitch", () => {
         fromSettings: {},
         fromProviderSessionId: "acp-1",
       },
-    });
-    const plan = planComposerSwitch(session, "supercode");
+    })
+    const plan = planComposerSwitch(session, "supercode")
     expect(plan).toMatchObject({
       kind: "arm",
       pending: { from: "claude", fromProviderSessionId: "acp-1" },
-    });
-  });
+    })
+  })
 
   it("reverts to the original provider if the user switches back", () => {
     const session = sessionWith([{ id: "u1", role: "user", text: "hey" }], {
@@ -81,13 +75,13 @@ describe("planComposerSwitch", () => {
         fromSettings: {},
         fromProviderSessionId: "acp-1",
       },
-    });
+    })
     expect(planComposerSwitch(session, "claude")).toEqual({
       kind: "revert",
       restoreProviderSessionId: "acp-1",
-    });
-  });
-});
+    })
+  })
+})
 
 describe("deterministic handoff", () => {
   it("recaps the chat and files edited, without a Goal heading", () => {
@@ -121,13 +115,13 @@ describe("deterministic handoff", () => {
         { cwd: "/tmp/project" },
       ),
       "add dark mode",
-    );
-    expect(brief).not.toMatch(/##\s*Goal/i);
-    expect(brief).not.toContain("add dark mode");
-    expect(brief).toContain("hey whats up");
-    expect(brief).toContain("src/index.css");
-    expect(brief).not.toContain("CHANGELOG.md");
-  });
+    )
+    expect(brief).not.toMatch(/##\s*Goal/i)
+    expect(brief).not.toContain("add dark mode")
+    expect(brief).toContain("hey whats up")
+    expect(brief).toContain("src/index.css")
+    expect(brief).not.toContain("CHANGELOG.md")
+  })
 
   it("labels live task progress separately from an authored plan", () => {
     const brief = buildDeterministicHandoff(
@@ -136,10 +130,10 @@ describe("deterministic handoff", () => {
         { id: "tasks", role: "tasks", text: "[x] Inspect\n[~] Implement" },
         { id: "plan", role: "plan", text: "Use two layers." },
       ]),
-    );
-    expect(brief).toContain("## Plan\nUse two layers.");
-    expect(brief).toContain("## Current tasks\n[x] Inspect\n[~] Implement");
-  });
+    )
+    expect(brief).toContain("## Plan\nUse two layers.")
+    expect(brief).toContain("## Current tasks\n[x] Inspect\n[~] Implement")
+  })
 
   it("keeps a short recent recap instead of the whole transcript", () => {
     const brief = buildDeterministicHandoff(
@@ -157,14 +151,14 @@ describe("deterministic handoff", () => {
         { id: "u4", role: "user", text: "fourth" },
       ]),
       "fourth",
-    );
-    expect(brief).not.toMatch(/##\s*Goal/i);
-    expect(brief).not.toContain("fourth");
-    expect(brief).toContain("third");
-    expect(brief).toContain("earlier messages omitted");
-    expect(brief).not.toContain("first");
-    expect(brief.length).toBeLessThan(2_100);
-  });
+    )
+    expect(brief).not.toMatch(/##\s*Goal/i)
+    expect(brief).not.toContain("fourth")
+    expect(brief).toContain("third")
+    expect(brief).toContain("earlier messages omitted")
+    expect(brief).not.toContain("first")
+    expect(brief.length).toBeLessThan(2_100)
+  })
 
   it("does not treat a greeting-only chat as having session edits", () => {
     const session = sessionWith([
@@ -180,8 +174,8 @@ describe("deterministic handoff", () => {
           preview: { kind: "read", path: "/tmp/project/src/App.tsx" },
         },
       },
-    ]);
-    expect(hasSessionEdits(session)).toBe(false);
+    ])
+    expect(hasSessionEdits(session)).toBe(false)
     expect(
       shouldAskOutgoingAgent({
         ...session,
@@ -192,36 +186,28 @@ describe("deterministic handoff", () => {
           fromProviderSessionId: "acp-1",
         },
       }),
-    ).toBe(false);
-  });
+    ).toBe(false)
+  })
 
   it("prefers a long agent recap over the fallback and drops a Goal heading", () => {
     const agent =
-      "## Goal\nadd dark mode\n\n## Session so far\nShipped tokens.\n\n## Files edited in this session\n- src/index.css";
-    const session = sessionWith([
-      { id: "u1", role: "user", text: "fallback packet" },
-    ]);
-    expect(chooseHandoffBrief(agent, session)).toContain("Shipped tokens");
-    expect(chooseHandoffBrief(agent, session)).toContain("src/index.css");
-    expect(chooseHandoffBrief(agent, session)).not.toMatch(/##\s*Goal/i);
-    expect(chooseHandoffBrief("too short", session)).toBe(
-      "## Session so far\nUser: fallback packet",
-    );
-  });
-});
+      "## Goal\nadd dark mode\n\n## Session so far\nShipped tokens.\n\n## Files edited in this session\n- src/index.css"
+    const session = sessionWith([{ id: "u1", role: "user", text: "fallback packet" }])
+    expect(chooseHandoffBrief(agent, session)).toContain("Shipped tokens")
+    expect(chooseHandoffBrief(agent, session)).toContain("src/index.css")
+    expect(chooseHandoffBrief(agent, session)).not.toMatch(/##\s*Goal/i)
+    expect(chooseHandoffBrief("too short", session)).toBe("## Session so far\nUser: fallback packet")
+  })
+})
 
 describe("handoff block lifecycle", () => {
   it("keeps the inject pending until the incoming harness accepts a turn", () => {
-    let session = appendPreparingHandoff(
-      sessionWith([{ id: "u1", role: "user", text: "go" }]),
-      "claude",
-      "codex",
-    );
-    session = completeHandoff(session, "Left: tests");
-    expect(pendingHandoff(session)?.text).toContain("Left: tests");
-    session = consumeHandoff(session);
-    expect(pendingHandoff(session)).toBeNull();
-  });
+    let session = appendPreparingHandoff(sessionWith([{ id: "u1", role: "user", text: "go" }]), "claude", "codex")
+    session = completeHandoff(session, "Left: tests")
+    expect(pendingHandoff(session)?.text).toContain("Left: tests")
+    session = consumeHandoff(session)
+    expect(pendingHandoff(session)).toBeNull()
+  })
 
   it("keeps a ready divider pending so a failed first turn can retry the wrap", () => {
     const session = appendReadyHandoff(
@@ -229,12 +215,12 @@ describe("handoff block lifecycle", () => {
       "claude",
       "codex",
       "Session so far: go",
-    );
+    )
     expect(pendingHandoff(session)).toEqual({
       from: "claude",
       to: "codex",
       text: "Session so far: go",
-    });
+    })
     const afterFailedSend = {
       ...session,
       blocks: [
@@ -242,12 +228,10 @@ describe("handoff block lifecycle", () => {
         { id: "u2", role: "user", text: "hey what is this" },
         { id: "e1", role: "system", text: "codex did not start. codex exited" },
       ],
-    };
-    expect(pendingHandoff(afterFailedSend)?.from).toBe("claude");
-    expect(userMessagesAfterHandoff(afterFailedSend)).toEqual([
-      "hey what is this",
-    ]);
-  });
+    }
+    expect(pendingHandoff(afterFailedSend)?.from).toBe("claude")
+    expect(userMessagesAfterHandoff(afterFailedSend)).toEqual(["hey what is this"])
+  })
 
   it("tracks the outgoing child while a switch is armed or preparing", () => {
     const armed = sessionWith([{ id: "u1", role: "user", text: "go" }], {
@@ -257,43 +241,33 @@ describe("handoff block lifecycle", () => {
         fromModel: "codex:gpt-5.6-sol",
         fromSettings: {},
       },
-    });
-    expect(sessionChildHarnesses(armed).sort()).toEqual(["claude", "codex"]);
+    })
+    expect(sessionChildHarnesses(armed).sort()).toEqual(["claude", "codex"])
 
     const preparing = {
-      ...appendPreparingHandoff(
-        sessionWith([{ id: "u1", role: "user", text: "go" }]),
-        "codex",
-        "claude",
-      ),
+      ...appendPreparingHandoff(sessionWith([{ id: "u1", role: "user", text: "go" }]), "codex", "claude"),
       harness: "claude" as const,
-    };
-    expect(sessionChildHarnesses(preparing).sort()).toEqual([
-      "claude",
-      "codex",
-    ]);
-  });
-});
+    }
+    expect(sessionChildHarnesses(preparing).sort()).toEqual(["claude", "codex"])
+  })
+})
 
 describe("sessionThroughTurn", () => {
   it("keeps blocks through the chosen turn and drops later ones", () => {
     const first: Block[] = [
       { id: "u1", role: "user", text: "go" },
       { id: "a1", role: "assistant", text: "working" },
-    ];
-    const later: Block[] = [{ id: "u2", role: "user", text: "keep going" }];
-    const session = sessionWith([...first, ...later]);
-    expect(sessionThroughTurn(session, first).blocks).toEqual(first);
-  });
+    ]
+    const later: Block[] = [{ id: "u2", role: "user", text: "keep going" }]
+    const session = sessionWith([...first, ...later])
+    expect(sessionThroughTurn(session, first).blocks).toEqual(first)
+  })
 
   it("returns the session when the turn is not in the transcript", () => {
-    const session = sessionWith([{ id: "u1", role: "user", text: "go" }]);
-    expect(
-      sessionThroughTurn(session, [{ id: "missing", role: "user", text: "go" }])
-        .blocks,
-    ).toEqual(session.blocks);
-  });
-});
+    const session = sessionWith([{ id: "u1", role: "user", text: "go" }])
+    expect(sessionThroughTurn(session, [{ id: "missing", role: "user", text: "go" }]).blocks).toEqual(session.blocks)
+  })
+})
 
 describe("handoff composer card", () => {
   it("keeps the recap and a short request for the chip", () => {
@@ -311,8 +285,8 @@ describe("handoff composer card", () => {
       brief: "Session so far: footer",
       request: "fix the footer please",
       files: 2,
-    });
-  });
+    })
+  })
 
   it("drops empty request and file fields on the transcript card", () => {
     expect(
@@ -325,60 +299,41 @@ describe("handoff composer card", () => {
           files: [],
         }),
       ),
-    ).toEqual({ from: "claude", to: "codex", kind: "handoff" });
-  });
-});
+    ).toEqual({ from: "claude", to: "codex", kind: "handoff" })
+  })
+})
 
 describe("wrapHandoffPrompt", () => {
   it("leads with the user request and says this is not a new session", () => {
-    const prompt = wrapHandoffPrompt(
-      "Session so far: hello",
-      "claude",
-      "do the sidebar",
-    );
-    expect(prompt).toContain("not a new session");
-    expect(prompt).toContain("do the sidebar");
-    expect(prompt).toContain("Claude Code");
-    expect(prompt.indexOf("do the sidebar")).toBeLessThan(
-      prompt.indexOf("Session so far"),
-    );
-  });
+    const prompt = wrapHandoffPrompt("Session so far: hello", "claude", "do the sidebar")
+    expect(prompt).toContain("not a new session")
+    expect(prompt).toContain("do the sidebar")
+    expect(prompt).toContain("Claude Code")
+    expect(prompt.indexOf("do the sidebar")).toBeLessThan(prompt.indexOf("Session so far"))
+  })
 
   it("does not forward a Goal heading in the recap", () => {
     const prompt = wrapHandoffPrompt(
       "## Goal\nhey whats happening\n\n## Session so far\nUser: hey",
       "claude",
       "hey whats happening",
-    );
-    expect(prompt).toContain("hey whats happening");
-    expect(prompt).toContain("Session so far");
-    expect(prompt).not.toMatch(/##\s*Goal/i);
-  });
+    )
+    expect(prompt).toContain("hey whats happening")
+    expect(prompt).toContain("Session so far")
+    expect(prompt).not.toMatch(/##\s*Goal/i)
+  })
 
   it("includes user messages sent after the switch when retrying", () => {
-    const prompt = wrapHandoffPrompt(
-      "## Session so far\nhey what is this",
-      "claude",
-      "hello",
-      ["hey what is this"],
-    );
-    expect(prompt).toContain("hello");
-    expect(prompt).toContain("hey what is this");
-    expect(prompt).toContain("before this message");
-  });
+    const prompt = wrapHandoffPrompt("## Session so far\nhey what is this", "claude", "hello", ["hey what is this"])
+    expect(prompt).toContain("hello")
+    expect(prompt).toContain("hey what is this")
+    expect(prompt).toContain("before this message")
+  })
 
   it("tells the outgoing agent not to inspect git", () => {
-    expect(buildOutgoingHandoffPrompt("add dark mode")).toContain(
-      "Do not run git",
-    );
-    expect(buildOutgoingHandoffPrompt("add dark mode")).toContain(
-      "add dark mode",
-    );
-    expect(buildOutgoingHandoffPrompt("add dark mode")).toContain(
-      "Do not paste the whole transcript",
-    );
-    expect(buildOutgoingHandoffPrompt("add dark mode")).not.toContain(
-      "Goal (the user request)",
-    );
-  });
-});
+    expect(buildOutgoingHandoffPrompt("add dark mode")).toContain("Do not run git")
+    expect(buildOutgoingHandoffPrompt("add dark mode")).toContain("add dark mode")
+    expect(buildOutgoingHandoffPrompt("add dark mode")).toContain("Do not paste the whole transcript")
+    expect(buildOutgoingHandoffPrompt("add dark mode")).not.toContain("Goal (the user request)")
+  })
+})

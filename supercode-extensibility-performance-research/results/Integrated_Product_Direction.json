@@ -20,17 +20,13 @@
   },
   "_claims": {
     "basic_information.item_name": {
-      "sources": [
-        "file:///Users/rhighs/repos/supercode/docs/architecture.md"
-      ],
+      "sources": ["file:///Users/rhighs/repos/supercode/docs/architecture.md"],
       "confidence": "low",
       "reason": "The cited `docs/architecture.md` identifies Supercode’s runtime topology, but never states the research-item name “Integrated product direction”.",
       "verdict": "unsupported"
     },
     "basic_information.category": {
-      "sources": [
-        "file:///Users/rhighs/repos/supercode/supercode-extensibility-performance-research/outline.yaml"
-      ],
+      "sources": ["file:///Users/rhighs/repos/supercode/supercode-extensibility-performance-research/outline.yaml"],
       "confidence": "high",
       "reason": "`outline.yaml` directly pairs `name: Integrated product direction` with `category: Comparative synthesis`, a matching primary research-plan record.",
       "verdict": "supported"

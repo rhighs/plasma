@@ -3,7 +3,7 @@ import { useRenderer, type JSX } from "@opentui/solid"
 import { createMemo, createSignal, Show } from "solid-js"
 import { clock, GLYPH, SEP } from "../../component/progress/format"
 import { accent } from "../../component/progress/pipeline-view"
-import { seconds, spinAt, useNow } from "../../component/progress/pulse"
+import { spinAt, useNow } from "../../component/progress/pulse"
 import { changes, outcome, running, target, toolMeta, verb } from "../../component/progress/verb"
 import { useTheme } from "../../context/theme"
 import { canonicalToolName, finiteNumber } from "../../util/tool-display"
@@ -16,7 +16,11 @@ export function compactCell(name: string, verbosity: Verbosity) {
   return verbosity !== "high" && COMPACT.has(canonicalToolName(name))
 }
 
-const first = (text: string) => text.split("\n").find((line) => line.trim())?.trim() ?? ""
+const first = (text: string) =>
+  text
+    .split("\n")
+    .find((line) => line.trim())
+    ?.trim() ?? ""
 
 export function cellFailed(part: SessionMessageAssistantTool) {
   if (part.state.status === "error") return true

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest"
 import {
   applyInboxFilters,
   DEFAULT_INBOX_FILTERS,
@@ -18,12 +18,10 @@ import {
   resolveInboxSource,
   saveInboxConnections,
   visibleInboxSources,
-} from "./inboxFilters";
-import type { InboxItem } from "./githubTasks";
+} from "./inboxFilters"
+import type { InboxItem } from "./githubTasks"
 
-function item(
-  overrides: Partial<InboxItem> & Pick<InboxItem, "number" | "updatedAt">,
-): InboxItem {
+function item(overrides: Partial<InboxItem> & Pick<InboxItem, "number" | "updatedAt">): InboxItem {
   return {
     kind: "issue",
     title: "Item",
@@ -36,7 +34,7 @@ function item(
     projectPath: "/tmp/web",
     provider: "github",
     ...overrides,
-  };
+  }
 }
 
 describe("filterInboxByProject", () => {
@@ -52,11 +50,9 @@ describe("filterInboxByProject", () => {
         updatedAt: "2026-08-27T10:00:00Z",
         projectPath: "/tmp/docs",
       }),
-    ];
-    expect(
-      filterInboxByProject(rows, ["/tmp/web/"]).map((row) => row.number),
-    ).toEqual([2]);
-  });
+    ]
+    expect(filterInboxByProject(rows, ["/tmp/web/"]).map((row) => row.number)).toEqual([2])
+  })
 
   it("keeps Linear issues that are not tied to a folder", () => {
     const rows = [
@@ -72,12 +68,10 @@ describe("filterInboxByProject", () => {
         projectPath: "",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    ];
-    expect(
-      filterInboxByProject(rows, ["/tmp/web"]).map((row) => row.number),
-    ).toEqual([9]);
-  });
-});
+    ]
+    expect(filterInboxByProject(rows, ["/tmp/web"]).map((row) => row.number)).toEqual([9])
+  })
+})
 
 describe("linearProjectOptions", () => {
   function linearItem(number: number, project?: { id: string; name: string }) {
@@ -89,7 +83,7 @@ describe("linearProjectOptions", () => {
       projectId: project?.id ?? "",
       projectName: project?.name ?? "",
       updatedAt: "2026-08-27T10:00:00Z",
-    });
+    })
   }
 
   it("collects distinct projects sorted by name", () => {
@@ -97,32 +91,30 @@ describe("linearProjectOptions", () => {
       linearItem(1, { id: "p2", name: "Onboarding" }),
       linearItem(2, { id: "p1", name: "Billing" }),
       linearItem(3, { id: "p1", name: "Billing" }),
-    ];
+    ]
     expect(linearProjectOptions(rows)).toEqual([
       { id: "p1", name: "Billing" },
       { id: "p2", name: "Onboarding" },
-    ]);
-  });
+    ])
+  })
 
   it("appends a No project row when an issue sits outside every project", () => {
-    const rows = [linearItem(1, { id: "p1", name: "Billing" }), linearItem(2)];
+    const rows = [linearItem(1, { id: "p1", name: "Billing" }), linearItem(2)]
     expect(linearProjectOptions(rows)).toEqual([
       { id: "p1", name: "Billing" },
       { id: LINEAR_NO_PROJECT, name: "No project" },
-    ]);
-  });
+    ])
+  })
 
   it("ignores GitHub items", () => {
-    const rows = [item({ number: 1, updatedAt: "2026-08-27T10:00:00Z" })];
-    expect(linearProjectOptions(rows)).toEqual([]);
-  });
+    const rows = [item({ number: 1, updatedAt: "2026-08-27T10:00:00Z" })]
+    expect(linearProjectOptions(rows)).toEqual([])
+  })
 
   it("falls back to the id when a project has no name", () => {
-    expect(
-      linearProjectOptions([linearItem(1, { id: "p1", name: "" })]),
-    ).toEqual([{ id: "p1", name: "p1" }]);
-  });
-});
+    expect(linearProjectOptions([linearItem(1, { id: "p1", name: "" })])).toEqual([{ id: "p1", name: "p1" }])
+  })
+})
 
 describe("filterInboxByLinearProject", () => {
   const rows = [
@@ -145,36 +137,24 @@ describe("filterInboxByLinearProject", () => {
       updatedAt: "2026-08-27T10:00:00Z",
     }),
     item({ number: 3, updatedAt: "2026-08-27T10:00:00Z" }),
-  ];
+  ]
 
   it("keeps everything when nothing is hidden", () => {
-    expect(
-      filterInboxByLinearProject(rows, []).map((row) => row.number),
-    ).toEqual([1, 2, 3]);
-  });
+    expect(filterInboxByLinearProject(rows, []).map((row) => row.number)).toEqual([1, 2, 3])
+  })
 
   it("hides the selected project", () => {
-    expect(
-      filterInboxByLinearProject(rows, ["p1"]).map((row) => row.number),
-    ).toEqual([2, 3]);
-  });
+    expect(filterInboxByLinearProject(rows, ["p1"]).map((row) => row.number)).toEqual([2, 3])
+  })
 
   it("hides project-less issues via the No project sentinel", () => {
-    expect(
-      filterInboxByLinearProject(rows, [LINEAR_NO_PROJECT]).map(
-        (row) => row.number,
-      ),
-    ).toEqual([1, 3]);
-  });
+    expect(filterInboxByLinearProject(rows, [LINEAR_NO_PROJECT]).map((row) => row.number)).toEqual([1, 3])
+  })
 
   it("never hides GitHub items", () => {
-    expect(
-      filterInboxByLinearProject(rows, ["p1", LINEAR_NO_PROJECT]).map(
-        (row) => row.number,
-      ),
-    ).toEqual([3]);
-  });
-});
+    expect(filterInboxByLinearProject(rows, ["p1", LINEAR_NO_PROJECT]).map((row) => row.number)).toEqual([3])
+  })
+})
 
 describe("filterInboxByKind", () => {
   it("hides selected kinds", () => {
@@ -187,15 +167,11 @@ describe("filterInboxByKind", () => {
         provider: "linear",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    ];
-    expect(filterInboxByKind(rows, ["pr"]).map((row) => row.number)).toEqual([
-      1, 9,
-    ]);
-    expect(
-      filterInboxByKind(rows, ["linear"]).map((row) => row.number),
-    ).toEqual([1, 2]);
-  });
-});
+    ]
+    expect(filterInboxByKind(rows, ["pr"]).map((row) => row.number)).toEqual([1, 9])
+    expect(filterInboxByKind(rows, ["linear"]).map((row) => row.number)).toEqual([1, 2])
+  })
+})
 
 describe("filterInboxByProvider", () => {
   it("keeps GitHub, GitLab, or Linear items", () => {
@@ -212,18 +188,12 @@ describe("filterInboxByProvider", () => {
         provider: "linear",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    ];
-    expect(
-      filterInboxByProvider(rows, "github").map((row) => row.number),
-    ).toEqual([1]);
-    expect(
-      filterInboxByProvider(rows, "linear").map((row) => row.number),
-    ).toEqual([9]);
-    expect(
-      filterInboxByProvider(rows, "gitlab").map((row) => row.number),
-    ).toEqual([2]);
-  });
-});
+    ]
+    expect(filterInboxByProvider(rows, "github").map((row) => row.number)).toEqual([1])
+    expect(filterInboxByProvider(rows, "linear").map((row) => row.number)).toEqual([9])
+    expect(filterInboxByProvider(rows, "gitlab").map((row) => row.number)).toEqual([2])
+  })
+})
 
 describe("filterInboxByStatus", () => {
   const rows = [
@@ -242,15 +212,11 @@ describe("filterInboxByStatus", () => {
       updatedAt: "2026-08-27T10:00:00Z",
       state: "merged",
     }),
-  ];
+  ]
 
   it("keeps every item when no status is selected", () => {
-    expect(
-      filterInboxByStatus(rows, DEFAULT_INBOX_FILTERS.status).map(
-        (row) => row.number,
-      ),
-    ).toEqual([1, 2, 3, 4]);
-  });
+    expect(filterInboxByStatus(rows, DEFAULT_INBOX_FILTERS.status).map((row) => row.number)).toEqual([1, 2, 3, 4])
+  })
 
   it("matches any selected status", () => {
     expect(
@@ -260,12 +226,12 @@ describe("filterInboxByStatus", () => {
         closed: true,
         merged: false,
       }).map((row) => row.number),
-    ).toEqual([1, 3]);
-  });
-});
+    ).toEqual([1, 3])
+  })
+})
 
 describe("filterInboxByTime", () => {
-  const now = new Date("2026-08-27T15:00:00").getTime();
+  const now = new Date("2026-08-27T15:00:00").getTime()
 
   it("keeps items updated today", () => {
     const rows = [
@@ -277,12 +243,10 @@ describe("filterInboxByTime", () => {
         number: 2,
         updatedAt: new Date("2026-08-20T10:00:00").toISOString(),
       }),
-    ];
-    expect(
-      filterInboxByTime(rows, "today", now).map((row) => row.number),
-    ).toEqual([1]);
-  });
-});
+    ]
+    expect(filterInboxByTime(rows, "today", now).map((row) => row.number)).toEqual([1])
+  })
+})
 
 describe("applyInboxFilters", () => {
   it("combines project, kind, and search filters", () => {
@@ -301,15 +265,13 @@ describe("applyInboxFilters", () => {
         projectPath: "/tmp/docs",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    ];
+    ]
     expect(
-      applyInboxFilters(
-        rows,
-        { ...DEFAULT_INBOX_FILTERS, hiddenProjects: ["/tmp/docs"] },
-        "checkout",
-      ).map((row) => row.number),
-    ).toEqual([1]);
-  });
+      applyInboxFilters(rows, { ...DEFAULT_INBOX_FILTERS, hiddenProjects: ["/tmp/docs"] }, "checkout").map(
+        (row) => row.number,
+      ),
+    ).toEqual([1])
+  })
 
   it("scopes to a provider tab", () => {
     const rows = [
@@ -326,17 +288,11 @@ describe("applyInboxFilters", () => {
         provider: "linear",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    ];
+    ]
     expect(
-      applyInboxFilters(
-        rows,
-        DEFAULT_INBOX_FILTERS,
-        "checkout",
-        Date.now(),
-        "linear",
-      ).map((row) => row.number),
-    ).toEqual([9]);
-  });
+      applyInboxFilters(rows, DEFAULT_INBOX_FILTERS, "checkout", Date.now(), "linear").map((row) => row.number),
+    ).toEqual([9])
+  })
 
   it("ignores GitHub-only status filters on the Linear tab", () => {
     const rows = [
@@ -346,7 +302,7 @@ describe("applyInboxFilters", () => {
         provider: "linear",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    ];
+    ]
     expect(
       applyInboxFilters(
         rows,
@@ -358,8 +314,8 @@ describe("applyInboxFilters", () => {
         Date.now(),
         "linear",
       ).map((row) => row.number),
-    ).toEqual([9]);
-  });
+    ).toEqual([9])
+  })
 
   it("ignores local project exclusions in GitLab's attention view", () => {
     const gitlab = item({
@@ -368,7 +324,7 @@ describe("applyInboxFilters", () => {
       repo: "acme/web",
       projectPath: "/tmp/web",
       updatedAt: "2026-08-27T10:00:00Z",
-    });
+    })
     expect(
       applyInboxFilters(
         [gitlab],
@@ -381,14 +337,14 @@ describe("applyInboxFilters", () => {
         Date.now(),
         "gitlab",
       ),
-    ).toEqual([gitlab]);
-  });
-});
+    ).toEqual([gitlab])
+  })
+})
 
 describe("hasActiveInboxFilters", () => {
   it("is false for defaults", () => {
-    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS)).toBe(false);
-  });
+    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS)).toBe(false)
+  })
 
   it("is true when a project is hidden", () => {
     expect(
@@ -396,8 +352,8 @@ describe("hasActiveInboxFilters", () => {
         ...DEFAULT_INBOX_FILTERS,
         hiddenProjects: ["/tmp/web"],
       }),
-    ).toBe(true);
-  });
+    ).toBe(true)
+  })
 
   it("ignores GitHub-only filters on the Linear tab", () => {
     expect(
@@ -409,50 +365,34 @@ describe("hasActiveInboxFilters", () => {
         },
         "linear",
       ),
-    ).toBe(false);
-  });
+    ).toBe(false)
+  })
 
   it("is true when a Linear project is hidden on the Linear tab", () => {
-    expect(
-      hasActiveInboxFilters(
-        { ...DEFAULT_INBOX_FILTERS, hiddenLinearProjects: ["p1"] },
-        "linear",
-      ),
-    ).toBe(true);
-  });
+    expect(hasActiveInboxFilters({ ...DEFAULT_INBOX_FILTERS, hiddenLinearProjects: ["p1"] }, "linear")).toBe(true)
+  })
 
   it("ignores hidden Linear projects on the GitHub tab", () => {
-    expect(
-      hasActiveInboxFilters(
-        { ...DEFAULT_INBOX_FILTERS, hiddenLinearProjects: ["p1"] },
-        "github",
-      ),
-    ).toBe(false);
-  });
+    expect(hasActiveInboxFilters({ ...DEFAULT_INBOX_FILTERS, hiddenLinearProjects: ["p1"] }, "github")).toBe(false)
+  })
 
   it("is true when a Linear team is hidden on the Linear tab", () => {
-    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS, "linear", ["t1"])).toBe(
-      true,
-    );
-  });
+    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS, "linear", ["t1"])).toBe(true)
+  })
 
   it("ignores hidden Linear teams on the GitHub tab", () => {
-    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS, "github", ["t1"])).toBe(
-      false,
-    );
-  });
+    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS, "github", ["t1"])).toBe(false)
+  })
 
   it("is false on the Linear tab when no team is hidden", () => {
-    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS, "linear", [])).toBe(
-      false,
-    );
-  });
-});
+    expect(hasActiveInboxFilters(DEFAULT_INBOX_FILTERS, "linear", [])).toBe(false)
+  })
+})
 
 describe("inboxFetchState", () => {
   it("fetches everything while no status is selected", () => {
-    expect(inboxFetchState(DEFAULT_INBOX_FILTERS)).toBe("all");
-  });
+    expect(inboxFetchState(DEFAULT_INBOX_FILTERS)).toBe("all")
+  })
 
   it("narrows to open once only open or draft is selected", () => {
     expect(
@@ -460,14 +400,14 @@ describe("inboxFetchState", () => {
         ...DEFAULT_INBOX_FILTERS,
         status: { ...DEFAULT_INBOX_FILTERS.status, open: true },
       }),
-    ).toBe("open");
+    ).toBe("open")
     expect(
       inboxFetchState({
         ...DEFAULT_INBOX_FILTERS,
         status: { ...DEFAULT_INBOX_FILTERS.status, draft: true },
       }),
-    ).toBe("open");
-  });
+    ).toBe("open")
+  })
 
   it("widens to all when closed or merged is selected", () => {
     expect(
@@ -475,25 +415,24 @@ describe("inboxFetchState", () => {
         ...DEFAULT_INBOX_FILTERS,
         status: { ...DEFAULT_INBOX_FILTERS.status, closed: true },
       }),
-    ).toBe("all");
+    ).toBe("all")
     expect(
       inboxFetchState({
         ...DEFAULT_INBOX_FILTERS,
         status: { ...DEFAULT_INBOX_FILTERS.status, open: true, merged: true },
       }),
-    ).toBe("all");
-  });
-});
+    ).toBe("all")
+  })
+})
 
 describe("pruneInboxFilters", () => {
   it("drops hidden projects that are no longer in the rail", () => {
-    const pruned = pruneInboxFilters(
-      { ...DEFAULT_INBOX_FILTERS, hiddenProjects: ["/tmp/web", "/tmp/gone"] },
-      ["/tmp/web"],
-    );
-    expect(pruned.hiddenProjects).toEqual(["/tmp/web"]);
-  });
-});
+    const pruned = pruneInboxFilters({ ...DEFAULT_INBOX_FILTERS, hiddenProjects: ["/tmp/web", "/tmp/gone"] }, [
+      "/tmp/web",
+    ])
+    expect(pruned.hiddenProjects).toEqual(["/tmp/web"])
+  })
+})
 
 describe("visibleInboxSources", () => {
   it("drops sources that are known to be disconnected", () => {
@@ -505,7 +444,7 @@ describe("visibleInboxSources", () => {
         gitlab: false,
         azuredevops: false,
       }),
-    ).toEqual([]);
+    ).toEqual([])
     expect(
       visibleInboxSources({
         github: true,
@@ -514,7 +453,7 @@ describe("visibleInboxSources", () => {
         gitlab: false,
         azuredevops: false,
       }),
-    ).toEqual(["github"]);
+    ).toEqual(["github"])
     expect(
       visibleInboxSources({
         github: false,
@@ -523,7 +462,7 @@ describe("visibleInboxSources", () => {
         gitlab: false,
         azuredevops: false,
       }),
-    ).toEqual(["linear", "jira"]);
+    ).toEqual(["linear", "jira"])
     expect(
       visibleInboxSources({
         github: true,
@@ -532,8 +471,8 @@ describe("visibleInboxSources", () => {
         gitlab: true,
         azuredevops: true,
       }),
-    ).toEqual(["github", "linear", "jira", "gitlab", "azuredevops"]);
-  });
+    ).toEqual(["github", "linear", "jira", "gitlab", "azuredevops"])
+  })
 
   it("keeps unresolved sources visible so tabs do not flash away", () => {
     expect(
@@ -544,9 +483,9 @@ describe("visibleInboxSources", () => {
         gitlab: null,
         azuredevops: null,
       }),
-    ).toEqual(["github", "linear", "jira", "gitlab", "azuredevops"]);
-  });
-});
+    ).toEqual(["github", "linear", "jira", "gitlab", "azuredevops"])
+  })
+})
 
 describe("connectableInboxSources", () => {
   it("offers only the sources confirmed to be disconnected", () => {
@@ -558,7 +497,7 @@ describe("connectableInboxSources", () => {
         gitlab: true,
         azuredevops: true,
       }),
-    ).toEqual(["linear", "jira"]);
+    ).toEqual(["linear", "jira"])
     expect(
       connectableInboxSources({
         github: false,
@@ -567,8 +506,8 @@ describe("connectableInboxSources", () => {
         gitlab: false,
         azuredevops: false,
       }),
-    ).toEqual(["github", "linear", "jira", "gitlab", "azuredevops"]);
-  });
+    ).toEqual(["github", "linear", "jira", "gitlab", "azuredevops"])
+  })
 
   it("offers nothing while the checks are unresolved", () => {
     expect(
@@ -579,9 +518,9 @@ describe("connectableInboxSources", () => {
         gitlab: null,
         azuredevops: null,
       }),
-    ).toEqual([]);
-  });
-});
+    ).toEqual([])
+  })
+})
 
 describe("resolveInboxSource", () => {
   it("falls back to the first visible source when the selection disconnects", () => {
@@ -593,7 +532,7 @@ describe("resolveInboxSource", () => {
         gitlab: true,
         azuredevops: false,
       }),
-    ).toBe("github");
+    ).toBe("github")
     expect(
       resolveInboxSource("github", {
         github: false,
@@ -602,8 +541,8 @@ describe("resolveInboxSource", () => {
         gitlab: true,
         azuredevops: false,
       }),
-    ).toBe("gitlab");
-  });
+    ).toBe("gitlab")
+  })
 
   it("keeps GitHub as an internal fallback when every source is disconnected", () => {
     expect(
@@ -614,8 +553,8 @@ describe("resolveInboxSource", () => {
         gitlab: false,
         azuredevops: false,
       }),
-    ).toBe("github");
-  });
+    ).toBe("github")
+  })
 
   it("leaves a still-visible selection alone", () => {
     expect(
@@ -626,7 +565,7 @@ describe("resolveInboxSource", () => {
         gitlab: false,
         azuredevops: false,
       }),
-    ).toBe("linear");
+    ).toBe("linear")
     expect(
       resolveInboxSource("github", {
         github: true,
@@ -635,37 +574,37 @@ describe("resolveInboxSource", () => {
         gitlab: false,
         azuredevops: false,
       }),
-    ).toBe("github");
-  });
-});
+    ).toBe("github")
+  })
+})
 
 function mockLocalStorage() {
-  const data = new Map<string, string>();
+  const data = new Map<string, string>()
   const storage = {
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => {
-      data.set(key, value);
+      data.set(key, value)
     },
     removeItem: (key: string) => {
-      data.delete(key);
+      data.delete(key)
     },
     clear: () => {
-      data.clear();
+      data.clear()
     },
     key: (index: number) => [...data.keys()][index] ?? null,
     get length() {
-      return data.size;
+      return data.size
     },
-  };
+  }
   Object.defineProperty(globalThis, "localStorage", {
     value: storage,
     configurable: true,
-  });
+  })
 }
 
 describe("inbox connection cache", () => {
-  const KEY = "supercode.inboxConnections";
-  beforeEach(mockLocalStorage);
+  const KEY = "supercode.inboxConnections"
+  beforeEach(mockLocalStorage)
 
   it("round-trips the last known connect state", () => {
     saveInboxConnections({
@@ -674,15 +613,15 @@ describe("inbox connection cache", () => {
       jira: true,
       gitlab: false,
       azuredevops: false,
-    });
+    })
     expect(loadInboxConnections()).toEqual({
       github: true,
       linear: true,
       jira: true,
       gitlab: false,
       azuredevops: false,
-    });
-  });
+    })
+  })
 
   it("reads unknown when nothing is stored", () => {
     expect(loadInboxConnections()).toEqual({
@@ -691,25 +630,25 @@ describe("inbox connection cache", () => {
       jira: null,
       gitlab: null,
       azuredevops: null,
-    });
-  });
+    })
+  })
 
   it("reads unknown rather than trusting a malformed value", () => {
-    localStorage.setItem(KEY, "not json");
+    localStorage.setItem(KEY, "not json")
     expect(loadInboxConnections()).toEqual({
       github: null,
       linear: null,
       jira: null,
       gitlab: null,
       azuredevops: null,
-    });
-    localStorage.setItem(KEY, '{"linear":"yes"}');
+    })
+    localStorage.setItem(KEY, '{"linear":"yes"}')
     expect(loadInboxConnections()).toEqual({
       github: null,
       linear: null,
       jira: null,
       gitlab: null,
       azuredevops: null,
-    });
-  });
-});
+    })
+  })
+})

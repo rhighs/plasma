@@ -1,70 +1,61 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { ToolPreview } from "../model/session";
-import { FilePreview } from "../../files/ui/FilePreview";
-import { Popover } from "../../../shared/ui/Popover";
-import { X } from "../../../shared/ui/icons";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
+import type { ToolPreview } from "../model/session"
+import { FilePreview } from "../../files/ui/FilePreview"
+import { Popover } from "../../../shared/ui/Popover"
+import { X } from "../../../shared/ui/icons"
 
 type Props = {
-  preview: ToolPreview;
-  label: string;
-  status: "pending" | "accepted" | "rejected";
-  cwd?: string;
-  onOpen?: () => void;
-  onOpenFile?: (path: string) => void;
-  className?: string;
-  children: ReactNode;
-};
+  preview: ToolPreview
+  label: string
+  status: "pending" | "accepted" | "rejected"
+  cwd?: string
+  onOpen?: () => void
+  onOpenFile?: (path: string) => void
+  className?: string
+  children: ReactNode
+}
 
 /** A quiet file chip that reveals the tool's own edit, independent of git. */
-export function ToolDiffPreview({
-  preview,
-  label,
-  status,
-  cwd,
-  onOpen,
-  onOpenFile,
-  className,
-  children,
-}: Props) {
-  const id = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const surface = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hovered = useRef(false);
-  const [open, setOpen] = useState(false);
+export function ToolDiffPreview({ preview, label, status, cwd, onOpen, onOpenFile, className, children }: Props) {
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const surface = useRef<HTMLDivElement>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const hovered = useRef(false)
+  const [open, setOpen] = useState(false)
 
   function clearTimer() {
-    clearTimeout(timer.current);
+    clearTimeout(timer.current)
   }
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => clearTimeout(timer.current), [])
 
   function show() {
-    clearTimer();
-    setOpen(true);
+    clearTimer()
+    setOpen(true)
   }
 
   function dismiss(restoreFocus = false) {
-    clearTimer();
+    clearTimer()
     // Restore before closing so focus does not reopen the preview.
     if (restoreFocus && surface.current?.contains(document.activeElement)) {
-      trigger.current?.focus();
+      trigger.current?.focus()
     }
-    hovered.current = false;
-    setOpen(false);
+    hovered.current = false
+    setOpen(false)
   }
 
   function scheduleClose() {
-    clearTimer();
+    clearTimer()
     timer.current = setTimeout(() => {
       if (
         !hovered.current &&
         document.activeElement !== trigger.current &&
         !surface.current?.contains(document.activeElement)
       ) {
-        setOpen(false);
+        setOpen(false)
       }
-    }, 180);
+    }, 180)
   }
 
   const description =
@@ -74,7 +65,7 @@ export function ToolDiffPreview({
         ? "Attempted changes · tool did not complete"
         : preview.contentOnly
           ? "Written content · previous contents unavailable"
-          : "Change preview";
+          : "Change preview"
 
   return (
     <>
@@ -83,39 +74,35 @@ export function ToolDiffPreview({
         type="button"
         className={`${className ?? ""} focus-visible:outline-2 focus-visible:outline-sky-400/60`}
         aria-label={
-          onOpen
-            ? `Open ${label}`
-            : `Preview ${preview.contentOnly ? "written content" : "changes"}: ${label}`
+          onOpen ? `Open ${label}` : `Preview ${preview.contentOnly ? "written content" : "changes"}: ${label}`
         }
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onPointerEnter={(event) => {
-          if (event.pointerType === "touch") return;
-          hovered.current = true;
-          clearTimer();
-          timer.current = setTimeout(() => setOpen(true), 300);
+          if (event.pointerType === "touch") return
+          hovered.current = true
+          clearTimer()
+          timer.current = setTimeout(() => setOpen(true), 300)
         }}
         onPointerLeave={() => {
-          hovered.current = false;
-          scheduleClose();
+          hovered.current = false
+          scheduleClose()
         }}
         onFocus={show}
         onBlur={scheduleClose}
         onClick={(event) => {
-          event.stopPropagation();
-          dismiss();
-          onOpen?.();
+          event.stopPropagation()
+          dismiss()
+          onOpen?.()
         }}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" && open) {
-            event.preventDefault();
-            surface.current?.focus();
+            event.preventDefault()
+            surface.current?.focus()
           } else if (event.key === "Tab" && !event.shiftKey && open) {
-            event.preventDefault();
-            surface.current
-              ?.querySelector<HTMLElement>("button, [tabindex='0']")
-              ?.focus();
+            event.preventDefault()
+            surface.current?.querySelector<HTMLElement>("button, [tabindex='0']")?.focus()
           }
         }}
       >
@@ -134,23 +121,21 @@ export function ToolDiffPreview({
           className="overflow-auto overscroll-contain"
           onDismiss={(reason) => dismiss(reason === "escape")}
           onPointerEnter={() => {
-            hovered.current = true;
-            clearTimer();
+            hovered.current = true
+            clearTimer()
           }}
           onPointerLeave={() => {
-            hovered.current = false;
-            scheduleClose();
+            hovered.current = false
+            scheduleClose()
           }}
           onFocus={show}
           onBlur={scheduleClose}
           onKeyDown={(event) => {
-            if (event.key !== "Tab" || !event.shiftKey) return;
-            const first = surface.current?.querySelector(
-              "button, [tabindex='0']",
-            );
+            if (event.key !== "Tab" || !event.shiftKey) return
+            const first = surface.current?.querySelector("button, [tabindex='0']")
             if (event.target === first || event.target === surface.current) {
-              event.preventDefault();
-              trigger.current?.focus();
+              event.preventDefault()
+              trigger.current?.focus()
             }
           }}
         >
@@ -173,8 +158,8 @@ export function ToolDiffPreview({
             onOpenFile={
               onOpenFile
                 ? (path) => {
-                    dismiss();
-                    onOpenFile(path);
+                    dismiss()
+                    onOpenFile(path)
                   }
                 : undefined
             }
@@ -182,5 +167,5 @@ export function ToolDiffPreview({
         </Popover>
       ) : null}
     </>
-  );
+  )
 }

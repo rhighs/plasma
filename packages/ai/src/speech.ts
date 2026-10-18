@@ -15,7 +15,7 @@ export type SpeechOptions = MediaModel.Options
 export type SpeechRoute = MediaRoute.AnyRoute<SpeechRequestFor, SpeechEvent, SpeechResponse>
 
 export class SpeechModel<Options extends SpeechOptions = SpeechOptions> extends MediaModel<SpeechRoute, Options> {
-  declare protected readonly _SpeechModel: void
+  protected declare readonly _SpeechModel: void
 
   /** The number of type arguments selects the kind: `<Options>`, `<Options, Frame, State>`, or `<Options, Token>`. */
   static fromRoute<Options extends SpeechOptions>(
@@ -79,7 +79,7 @@ export class SpeechRequest extends Schema.Class<SpeechRequest>("Speech.Request")
   providerOptions: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   http: Schema.optional(HttpOptions),
 }) {
-  declare protected readonly _SpeechRequest: void
+  protected declare readonly _SpeechRequest: void
 }
 
 export type SpeechRequestFor<Options extends SpeechOptions = SpeechOptions> = Omit<

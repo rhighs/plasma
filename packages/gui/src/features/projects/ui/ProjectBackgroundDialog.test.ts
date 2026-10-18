@@ -1,53 +1,50 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectBackgroundDialog } from "./ProjectBackgroundDialog";
-import {
-  loadProjectChatBackgroundSettings,
-  saveProjectChatBackgroundSettings,
-} from "../model/projectChatBackground";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ProjectBackgroundDialog } from "./ProjectBackgroundDialog"
+import { loadProjectChatBackgroundSettings, saveProjectChatBackgroundSettings } from "../model/projectChatBackground"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
   convertFileSrc: (path: string) => path,
-}));
+}))
 
-let root: Root;
-let container: HTMLDivElement;
+let root: Root
+let container: HTMLDivElement
 
 function mockLocalStorage() {
-  const data = new Map<string, string>();
+  const data = new Map<string, string>()
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => data.set(key, value),
     removeItem: (key: string) => data.delete(key),
     clear: () => data.clear(),
-  });
+  })
 }
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  mockLocalStorage();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  mockLocalStorage()
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
-      throw new Error("Preview unavailable in test");
+      throw new Error("Preview unavailable in test")
     }),
-  );
-  localStorage.clear();
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  )
+  localStorage.clear()
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  container.remove();
-  localStorage.clear();
-  vi.unstubAllGlobals();
-});
+  await act(async () => root.unmount())
+  container.remove()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+})
 
 describe("project background dialog", () => {
   it("offers only the image when locked to a dimmed Haze", async () => {
@@ -57,7 +54,7 @@ describe("project background dialog", () => {
       sessionOpacity: 0.24,
       scope: "all",
       effect: "gradient-blur",
-    });
+    })
 
     await act(async () =>
       root.render(
@@ -68,15 +65,15 @@ describe("project background dialog", () => {
           onClose: vi.fn(),
         }),
       ),
-    );
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("Change image");
-    expect(dialog.textContent).toContain("Remove background image");
-    expect(dialog.textContent).not.toContain("Background effect");
-    expect(dialog.querySelector('input[type="range"]')).toBeNull();
-    expect(dialog.querySelector('[role="radiogroup"]')).toBeNull();
-    expect(dialog.querySelector(".gradient-blur-background")).not.toBeNull();
-  });
+    )
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.textContent).toContain("Change image")
+    expect(dialog.textContent).toContain("Remove background image")
+    expect(dialog.textContent).not.toContain("Background effect")
+    expect(dialog.querySelector('input[type="range"]')).toBeNull()
+    expect(dialog.querySelector('[role="radiogroup"]')).toBeNull()
+    expect(dialog.querySelector(".gradient-blur-background")).not.toBeNull()
+  })
 
   it("changes the effect only for the selected project", async () => {
     saveProjectChatBackgroundSettings("/work/alpha", {
@@ -85,14 +82,14 @@ describe("project background dialog", () => {
       sessionOpacity: 0.3,
       scope: "all",
       effect: "none",
-    });
+    })
     saveProjectChatBackgroundSettings("/work/beta", {
       path: "/backgrounds/beta.png",
       emptyOpacity: 0.2,
       sessionOpacity: 0.3,
       scope: "all",
       effect: "ascii",
-    });
+    })
 
     await act(async () =>
       root.render(
@@ -102,49 +99,35 @@ describe("project background dialog", () => {
           onClose: vi.fn(),
         }),
       ),
-    );
-    const dialog = document.querySelector<HTMLElement>(
-      '[role="dialog"][aria-modal="true"]',
-    )!;
-    expect(dialog.className).toContain("max-h-[calc(100dvh-32px)]");
-    expect(dialog.parentElement?.className).toContain("top-1/2");
-    expect(dialog.parentElement?.className).toContain("-translate-y-1/2");
+    )
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!
+    expect(dialog.className).toContain("max-h-[calc(100dvh-32px)]")
+    expect(dialog.parentElement?.className).toContain("top-1/2")
+    expect(dialog.parentElement?.className).toContain("-translate-y-1/2")
 
     const heading = Array.from(dialog.querySelectorAll("span")).find(
       (node) => node.textContent === "Background effect",
-    )!;
-    expect(heading.nextElementSibling?.textContent).toBe(
-      "Shows the original artwork.",
-    );
+    )!
+    expect(heading.nextElementSibling?.textContent).toBe("Shows the original artwork.")
     expect(
-      heading.parentElement?.nextElementSibling?.querySelector(
-        '[aria-label="Project background effect: None"]',
-      ),
-    ).not.toBeNull();
+      heading.parentElement?.nextElementSibling?.querySelector('[aria-label="Project background effect: None"]'),
+    ).not.toBeNull()
 
-    const trigger = document.querySelector<HTMLButtonElement>(
-      '[aria-label="Project background effect: None"]',
-    )!;
-    expect(trigger.className).toContain("bg-transparent");
-    expect(trigger.className).not.toContain("bg-background-base");
-    await act(async () => trigger.click());
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Project background effect: None"]')!
+    expect(trigger.className).toContain("bg-transparent")
+    expect(trigger.className).not.toContain("bg-background-base")
+    await act(async () => trigger.click())
     const dither = Array.from(
       document.querySelectorAll<HTMLButtonElement>(
         '[role="listbox"][aria-label="Project background effect"] [role="option"]',
       ),
-    ).find((option) => option.textContent?.includes("Dither"))!;
-    await act(async () => dither.click());
+    ).find((option) => option.textContent?.includes("Dither"))!
+    await act(async () => dither.click())
 
-    expect(trigger.getAttribute("aria-label")).toBe(
-      "Project background effect: Dither",
-    );
-    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe(
-      "dither",
-    );
-    expect(loadProjectChatBackgroundSettings("/work/beta")?.effect).toBe(
-      "ascii",
-    );
-  });
+    expect(trigger.getAttribute("aria-label")).toBe("Project background effect: Dither")
+    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe("dither")
+    expect(loadProjectChatBackgroundSettings("/work/beta")?.effect).toBe("ascii")
+  })
 
   it("previews a project Haze background with its own image and visibility", async () => {
     saveProjectChatBackgroundSettings("/work/alpha", {
@@ -153,7 +136,7 @@ describe("project background dialog", () => {
       sessionOpacity: 0.55,
       scope: "empty",
       effect: "gradient-blur",
-    });
+    })
     await act(async () =>
       root.render(
         createElement(ProjectBackgroundDialog, {
@@ -162,20 +145,12 @@ describe("project background dialog", () => {
           onClose: vi.fn(),
         }),
       ),
-    );
+    )
 
-    const preview = document.querySelector<HTMLElement>(
-      ".gradient-blur-background",
-    )!;
-    expect(preview.style.opacity).toBe("0.35");
-    expect(preview.style.getPropertyValue("--chat-background-image")).toContain(
-      "alpha.png",
-    );
-    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe(
-      "gradient-blur",
-    );
-    expect(
-      document.querySelector('[aria-label="Project background effect: Haze"]'),
-    ).not.toBeNull();
-  });
-});
+    const preview = document.querySelector<HTMLElement>(".gradient-blur-background")!
+    expect(preview.style.opacity).toBe("0.35")
+    expect(preview.style.getPropertyValue("--chat-background-image")).toContain("alpha.png")
+    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe("gradient-blur")
+    expect(document.querySelector('[aria-label="Project background effect: Haze"]')).not.toBeNull()
+  })
+})

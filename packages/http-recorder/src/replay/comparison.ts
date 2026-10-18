@@ -17,7 +17,7 @@ export const canonicalizeJson = (value: unknown): unknown => {
   return value
 }
 
-export const safeText = (value: unknown) => {
+export const safeText = (value: unknown): string => {
   if (value === undefined) return "undefined"
   if (secretFindings(value).length > 0) return JSON.stringify(REDACTED)
   const text = JSON.stringify(value)
@@ -25,5 +25,5 @@ export const safeText = (value: unknown) => {
   return text.length > 300 ? `${text.slice(0, 300)}...` : text
 }
 
-export const jsonBody = (body: string) => Option.getOrUndefined(decodeJson(body))
-export const isJsonRecord = isRecord
+export const jsonBody = (body: string): unknown | undefined => Option.getOrUndefined(decodeJson(body))
+export const isJsonRecord: (value: unknown) => value is Record<string, unknown> = isRecord

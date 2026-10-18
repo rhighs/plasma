@@ -83,9 +83,12 @@ test("a search opens a backfilled thought group and shows its body", async () =>
       maxPasses: 100,
     })
     setup.mockInput.pressEnter()
-    await setup.waitForFrame((frame) => !frame.includes("search session") && frame.includes("Backfilled reasoning marker."), {
-      maxPasses: 100,
-    })
+    await setup.waitForFrame(
+      (frame) => !frame.includes("search session") && frame.includes("Backfilled reasoning marker."),
+      {
+        maxPasses: 100,
+      },
+    )
   } finally {
     setup.renderer.destroy()
     await task

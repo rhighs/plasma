@@ -166,7 +166,7 @@ const table = sqliteTable("session", {
 
 ## Checks
 
-- Run `bun run check` from the repository root as the canonical full lint and type-check verification. It now also runs Biome over `plugins/**` (`bun run check:plugins`; `bun run fix:plugins` writes fixes).
+- Run `bun run check` from the repository root as the canonical full repository gate. It runs shared Biome formatting/lint, Oxlint and ast-grep rules, typechecks, the CLI build, generated-client and guard checks, and the workspace test lane. `bun run check:biome` is the non-writing formatter/linter check; `bun run fix:biome` writes fixes.
 - During focused iteration, run `bun typecheck` from the affected package directory (for example, `packages/core`). Never run `tsc` directly.
 
 ## V2 Session Core

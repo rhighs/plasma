@@ -1,4 +1,4 @@
-import type { MathCell, MathLayout, MathNode, MathStyle, MathVariant, RenderLatexOptions, SymbolRole } from "./types"
+import type { MathCell, MathLayout, MathNode, MathStyle, MathVariant, RenderLatexOptions, SymbolRole } from "./types.js"
 
 interface Box {
   width: number
@@ -619,7 +619,7 @@ function applyVariant(value: string, variant: MathVariant | undefined): string {
     .map((char) => {
       const exception = exceptions[variant]?.[char]
       if (exception) return exception
-      const code = char.codePointAt(0)!
+      const code = char.codePointAt(0) ?? 0
       if (code >= 65 && code <= 90) return String.fromCodePoint(range[0] + code - 65)
       if (code >= 97 && code <= 122) return String.fromCodePoint(range[1] + code - 97)
       if (range[2] !== undefined && code >= 48 && code <= 57) return String.fromCodePoint(range[2] + code - 48)

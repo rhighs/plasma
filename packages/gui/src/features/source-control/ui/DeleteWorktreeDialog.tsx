@@ -1,43 +1,30 @@
-import {
-  useState,
-  type ComponentType,
-  type FormEvent,
-  type ReactNode,
-} from "react";
-import { prettyCwd } from "../../../shared/lib/paths";
-import { type Worktree } from "../model/worktrees";
-import { Modal } from "../../../shared/ui/Modal";
-import {
-  CircleAlert,
-  CloudUpload,
-  FileDiff,
-  Folder,
-  GitBranch,
-  Loader,
-  MessageSquare,
-} from "../../../shared/ui/icons";
+import { useState, type ComponentType, type FormEvent, type ReactNode } from "react"
+import { prettyCwd } from "../../../shared/lib/paths"
+import { type Worktree } from "../model/worktrees"
+import { Modal } from "../../../shared/ui/Modal"
+import { CircleAlert, CloudUpload, FileDiff, Folder, GitBranch, Loader, MessageSquare } from "../../../shared/ui/icons"
 
 const TONE = {
   danger: "text-red-400",
   warn: "text-amber-400",
   muted: "text-content/35",
-};
+}
 
 function Consequence({
   icon: Icon,
   tone = "muted",
   children,
 }: {
-  icon: ComponentType<{ className?: string }>;
-  tone?: keyof typeof TONE;
-  children: ReactNode;
+  icon: ComponentType<{ className?: string }>
+  tone?: keyof typeof TONE
+  children: ReactNode
 }) {
   return (
     <li className="flex items-start gap-2.5">
       <Icon className={`mt-px size-3.5 shrink-0 ${TONE[tone]}`} />
       <span className="min-w-0 flex-1">{children}</span>
     </li>
-  );
+  )
 }
 
 export function DeleteWorktreeDialog({
@@ -48,70 +35,53 @@ export function DeleteWorktreeDialog({
   onClose,
   onDeleted,
 }: {
-  cwd: string;
-  tree: Worktree;
-  sessionCount?: number;
-  onRemove: (
-    cwd: string,
-    path: string,
-    force: boolean,
-    deleteSessions: boolean,
-  ) => Promise<void>;
-  onClose: () => void;
-  onDeleted: () => void;
+  cwd: string
+  tree: Worktree
+  sessionCount?: number
+  onRemove: (cwd: string, path: string, force: boolean, deleteSessions: boolean) => Promise<void>
+  onClose: () => void
+  onDeleted: () => void
 }) {
-  const [busy, setBusy] = useState(false);
-  const [deleteSessions, setDeleteSessions] = useState(false);
-  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false)
+  const [deleteSessions, setDeleteSessions] = useState(false)
+  const [error, setError] = useState<string>()
   const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(undefined);
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
     try {
       // Confirmation covers the complete destructive action, including any
       // local changes that appeared after the last status refresh.
-      await onRemove(cwd, tree.path, true, deleteSessions);
-      onDeleted();
+      await onRemove(cwd, tree.path, true, deleteSessions)
+      onDeleted()
     } catch (e) {
-      setError(String(e));
+      setError(String(e))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
   return (
     <Modal
       title="Delete worktree?"
       size="sm"
       onClose={() => {
-        if (!busy) onClose();
+        if (!busy) onClose()
       }}
     >
-      <form
-        className="flex flex-col gap-3.5 p-4 text-[13px] leading-[1.5]"
-        onSubmit={(e) => void submit(e)}
-      >
-        <p className="text-content/75">
-          This permanently deletes the working copy and everything inside it.
-        </p>
+      <form className="flex flex-col gap-3.5 p-4 text-[13px] leading-[1.5]" onSubmit={(e) => void submit(e)}>
+        <p className="text-content/75">This permanently deletes the working copy and everything inside it.</p>
         <div className="rounded-lg border border-content/10 bg-content/5 p-3">
           <p className="flex items-start gap-2.5 text-[12px] text-content/55">
             <Folder className="mt-px size-3.5 shrink-0 text-content/35" />
-            <span className="min-w-0 flex-1 break-all font-mono">
-              {prettyCwd(tree.path)}
-            </span>
+            <span className="min-w-0 flex-1 break-all font-mono">{prettyCwd(tree.path)}</span>
           </p>
           <ul className="mt-2.5 flex flex-col gap-2 border-t border-content/8 pt-2.5 text-[12.5px] text-content/75">
             {sessionCount > 0 && (
-              <Consequence
-                icon={MessageSquare}
-                tone={deleteSessions ? "danger" : "muted"}
-              >
-                {sessionCount} session{sessionCount === 1 ? "" : "s"} using this
-                worktree {sessionCount === 1 ? "is" : "are"}{" "}
-                {deleteSessions
-                  ? "permanently deleted."
-                  : "kept. Select a branch or worktree to continue them."}
+              <Consequence icon={MessageSquare} tone={deleteSessions ? "danger" : "muted"}>
+                {sessionCount} session{sessionCount === 1 ? "" : "s"} using this worktree{" "}
+                {sessionCount === 1 ? "is" : "are"}{" "}
+                {deleteSessions ? "permanently deleted." : "kept. Select a branch or worktree to continue them."}
               </Consequence>
             )}
             {tree.dirty && (
@@ -121,18 +91,13 @@ export function DeleteWorktreeDialog({
             )}
             {tree.dirty == null && (
               <Consequence icon={CircleAlert} tone="warn">
-                Changes could not be checked. Anything uncommitted here is
-                discarded.
+                Changes could not be checked. Anything uncommitted here is discarded.
               </Consequence>
             )}
             <Consequence icon={GitBranch}>
               {tree.branch ? (
                 <>
-                  The{" "}
-                  <span className="font-medium text-content">
-                    {tree.branch}
-                  </span>{" "}
-                  branch and its commits are kept.
+                  The <span className="font-medium text-content">{tree.branch}</span> branch and its commits are kept.
                 </>
               ) : (
                 "The branch is kept."
@@ -140,18 +105,14 @@ export function DeleteWorktreeDialog({
             </Consequence>
             {!!tree.unpushed && (
               <Consequence icon={CloudUpload}>
-                {tree.unpushed} commit{tree.unpushed === 1 ? " is" : "s are"}{" "}
-                not on a remote. They stay on the branch.
+                {tree.unpushed} commit{tree.unpushed === 1 ? " is" : "s are"} not on a remote. They stay on the branch.
               </Consequence>
             )}
           </ul>
         </div>
         {sessionCount > 0 && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-content/10 p-3">
-            <span
-              id="delete-worktree-sessions-label"
-              className="text-[12.5px] text-content/75"
-            >
+            <span id="delete-worktree-sessions-label" className="text-[12.5px] text-content/75">
               Also delete associated sessions
             </span>
             <button
@@ -196,5 +157,5 @@ export function DeleteWorktreeDialog({
         </div>
       </form>
     </Modal>
-  );
+  )
 }

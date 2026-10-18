@@ -1,4 +1,4 @@
-import type { TaskInfo, WorkflowStep } from "@supercode/client"
+import type { TaskInfo } from "@supercode/client"
 import { Plugin } from "@supercode/plugin/tui"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
@@ -23,13 +23,13 @@ import { closeWorkflowPanel, PANEL, WorkflowPanel, WorkflowPanelControl } from "
 import { saveWorkflow, startWorkflow } from "./actions"
 import { openWorkflowLauncher } from "./dialog-workflow"
 
-const FINISHED_SHOWN = 5
+const _FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
 type Control = (typeof CONTROL)[number]
 
 import { liveWatchers, upsertWatch } from "../../context/watch"
 
-const TERMINAL = new Set<TaskInfo["status"]>(["completed", "failed", "cancelled", "timed_out"])
+const _TERMINAL = new Set<TaskInfo["status"]>(["completed", "failed", "cancelled", "timed_out"])
 
 export const glyph = (status: TaskInfo["status"]) =>
   ({
@@ -408,8 +408,7 @@ export default Plugin.define({
             {
               id: "workflow.save",
               title: "Save workflow script",
-              description:
-                "Save this session's dynamic workflow script as a named workflow in the project or globally",
+              description: "Save this session's dynamic workflow script as a named workflow in the project or globally",
               group: "Session",
               palette: true,
               enabled: () => {
@@ -640,7 +639,6 @@ export default Plugin.define({
   },
 })
 
-
 /** One muted line while watchers are live: what is watching and how much it has fed in. */
 function WatcherLine(props: { context: Plugin.Context; sessionID: string }) {
   const theme = props.context.theme
@@ -649,7 +647,10 @@ function WatcherLine(props: { context: Plugin.Context; sessionID: string }) {
     <Show when={live().length > 0}>
       <text fg={theme.text.muted} wrapMode="none" truncate>
         {live()
-          .map((watch) => `${watch.state === "paused" ? "paused" : "watching"} ${watch.command.split("\n")[0]} · ${watch.injections}`)
+          .map(
+            (watch) =>
+              `${watch.state === "paused" ? "paused" : "watching"} ${watch.command.split("\n")[0]} · ${watch.injections}`,
+          )
           .join(" · ")}
       </text>
     </Show>

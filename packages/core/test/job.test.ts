@@ -19,12 +19,27 @@ describe("Job", () => {
       const old = Task.ID.create()
       const next = Task.ID.create()
       const recovery = {
-        kind: "subagent" as const, parentSessionID: SessionSchema.ID.make("ses_generation_parent"),
-        childSessionID: child, agent: "explore", description: "Generation cancellation",
+        kind: "subagent" as const,
+        parentSessionID: SessionSchema.ID.make("ses_generation_parent"),
+        childSessionID: child,
+        agent: "explore",
+        description: "Generation cancellation",
       }
-      yield* jobs.start({ id: child, generation: old, type: "subagent", recovery: { ...recovery, taskID: old }, run: Effect.never })
+      yield* jobs.start({
+        id: child,
+        generation: old,
+        type: "subagent",
+        recovery: { ...recovery, taskID: old },
+        run: Effect.never,
+      })
       expect(yield* jobs.cancel(child, { generation: old })).toMatchObject({ recovery: { taskID: old } })
-      yield* jobs.start({ id: child, generation: next, type: "subagent", recovery: { ...recovery, taskID: next }, run: Effect.never })
+      yield* jobs.start({
+        id: child,
+        generation: next,
+        type: "subagent",
+        recovery: { ...recovery, taskID: next },
+        run: Effect.never,
+      })
       expect(yield* jobs.cancel(child, { generation: old })).toBeUndefined()
       expect(yield* jobs.get(child)).toMatchObject({ status: "running", recovery: { taskID: next } })
       yield* jobs.cancel(child, { generation: next })

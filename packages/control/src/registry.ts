@@ -186,9 +186,10 @@ export function make(): Effect.Effect<Interface, never, Database.Service> {
     const revision: Interface["revision"] = (machineID) =>
       Effect.gen(function* () {
         const rows = (yield* Effect.promise(
-          () => db.sql`SELECT index_revision FROM machine WHERE id = ${machineID} LIMIT 1` as Promise<
-            ReadonlyArray<{ index_revision: number }>
-          >,
+          () =>
+            db.sql`SELECT index_revision FROM machine WHERE id = ${machineID} LIMIT 1` as Promise<
+              ReadonlyArray<{ index_revision: number }>
+            >,
         ).pipe(Effect.orDie)) as ReadonlyArray<{ index_revision: number }>
         // bigint arrives as a number or a string depending on magnitude.
         return Number(rows[0]?.index_revision ?? 0)
@@ -198,12 +199,11 @@ export function make(): Effect.Effect<Interface, never, Database.Service> {
       Effect.gen(function* () {
         // The foreign keys cascade on machine deletion, but unpairing revokes
         // rather than deletes, so the index is cleared explicitly.
-        yield* Effect.promise(
-          () =>
-            db.sql.begin(async (tx) => {
-              await tx`DELETE FROM workspace_index WHERE machine_id = ${machineID}`
-              await tx`DELETE FROM session_index WHERE machine_id = ${machineID}`
-            }),
+        yield* Effect.promise(() =>
+          db.sql.begin(async (tx) => {
+            await tx`DELETE FROM workspace_index WHERE machine_id = ${machineID}`
+            await tx`DELETE FROM session_index WHERE machine_id = ${machineID}`
+          }),
         ).pipe(Effect.orDie)
       })
 

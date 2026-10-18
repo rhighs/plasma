@@ -5,10 +5,7 @@ export function selectTheme(document: ThemeDocument, mode?: Mode): ThemeDefiniti
   return selectThemeMode(document, mode).theme
 }
 
-export function selectThemeMode(
-  document: ThemeDocument,
-  mode: Mode = "light",
-): { theme: ThemeDefinition; mode: Mode } {
+export function selectThemeMode(document: ThemeDocument, mode: Mode = "light"): { theme: ThemeDefinition; mode: Mode } {
   const modes = themeModes(document)
   const selectedMode = modes.includes(mode) ? mode : modes[0]
   const selected = document[selectedMode]
@@ -20,6 +17,6 @@ export function themeModes(document: ThemeDocument): readonly Mode[] {
   return (["light", "dark"] as const).filter((mode) => document[mode] !== undefined)
 }
 
-export function supportsThemeMode(document: ThemeDocument, mode: Mode) {
+export function supportsThemeMode(document: ThemeDocument, mode: Mode): boolean {
   return themeModes(document).includes(mode)
 }

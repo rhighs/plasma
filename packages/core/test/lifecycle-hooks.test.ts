@@ -58,14 +58,21 @@ describe("LifecycleHooks", () => {
 
   it.live("collects context from plain and JSON output and honors JSON decisions", () =>
     Effect.gen(function* () {
-      const outcome = yield* run({
-        AfterTool: [
-          { command: "echo remember the tests" },
-          { command: `echo '{"context": "lint is strict", "decision": "block", "reason": "fix lint first"}'` },
-          { command: "echo never runs" },
-        ],
-      }, { event: "AfterTool" })
-      expect(outcome).toEqual({ blocked: true, reason: "fix lint first", context: ["remember the tests", "lint is strict"] })
+      const outcome = yield* run(
+        {
+          AfterTool: [
+            { command: "echo remember the tests" },
+            { command: `echo '{"context": "lint is strict", "decision": "block", "reason": "fix lint first"}'` },
+            { command: "echo never runs" },
+          ],
+        },
+        { event: "AfterTool" },
+      )
+      expect(outcome).toEqual({
+        blocked: true,
+        reason: "fix lint first",
+        context: ["remember the tests", "lint is strict"],
+      })
     }),
   )
 

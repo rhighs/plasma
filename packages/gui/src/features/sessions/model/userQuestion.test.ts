@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest"
 import {
   CUSTOM_OPTION_ID,
   buildQuestionReply,
@@ -7,7 +7,7 @@ import {
   questionPromptTitle,
   questionsFromUnknown,
   selectedAnswerLabels,
-} from "./userQuestion";
+} from "./userQuestion"
 
 describe("questionsFromUnknown", () => {
   it("parses Claude-style AskUserQuestion input", () => {
@@ -26,23 +26,20 @@ describe("questionsFromUnknown", () => {
           header: "Sections",
           question: "Which sections should I include?",
           multiSelect: true,
-          options: [
-            { label: "Introduction" },
-            { label: "Conclusion" },
-          ],
+          options: [{ label: "Introduction" }, { label: "Conclusion" }],
         },
       ],
-    });
-    expect(questions).toHaveLength(2);
+    })
+    expect(questions).toHaveLength(2)
     expect(questions[0]).toMatchObject({
       prompt: "How should I format the output?",
       header: "Format",
       multiSelect: false,
       allowCustom: true,
-    });
-    expect(questions[1]?.multiSelect).toBe(true);
-    expect(questionPromptTitle(questions)).toBe("Format");
-  });
+    })
+    expect(questions[1]?.multiSelect).toBe(true)
+    expect(questionPromptTitle(questions)).toBe("Format")
+  })
 
   it("parses Cursor-style ask_question params without adding Other", () => {
     const questions = questionsFromUnknown({
@@ -58,18 +55,15 @@ describe("questionsFromUnknown", () => {
           ],
         },
       ],
-    });
+    })
     expect(questions[0]).toMatchObject({
       id: "q1",
       prompt: "Which mode should I use?",
       multiSelect: true,
       allowCustom: false,
-    });
-    expect(questions[0]?.options.map((option) => option.id)).toEqual([
-      "agent",
-      "plan",
-    ]);
-  });
+    })
+    expect(questions[0]?.options.map((option) => option.id)).toEqual(["agent", "plan"])
+  })
 
   it("honors OpenCode custom/multiple flags", () => {
     const questions = questionsFromUnknown({
@@ -81,14 +75,14 @@ describe("questionsFromUnknown", () => {
           options: [{ label: "Alpha" }],
         },
       ],
-    });
+    })
     expect(questions[0]).toMatchObject({
       prompt: "Pick a name",
       multiSelect: false,
       allowCustom: false,
-    });
-  });
-});
+    })
+  })
+})
 
 describe("question answers", () => {
   const questions = questionsFromUnknown({
@@ -98,32 +92,20 @@ describe("question answers", () => {
         options: [{ label: "a.ts" }, { label: "b.ts" }],
       },
     ],
-  });
-  const question = questions[0]!;
+  })
+  const question = questions[0]!
 
   it("requires a selection before continue", () => {
-    expect(questionAnswersComplete(questions, {}, {})).toBe(false);
-    expect(
-      questionAnswersComplete(questions, { [question.id]: ["a.ts"] }, {}),
-    ).toBe(true);
-  });
+    expect(questionAnswersComplete(questions, {}, {})).toBe(false)
+    expect(questionAnswersComplete(questions, { [question.id]: ["a.ts"] }, {})).toBe(true)
+  })
 
   it("requires custom text when Other is selected", () => {
-    expect(
-      questionAnswersComplete(
-        questions,
-        { [question.id]: [CUSTOM_OPTION_ID] },
-        {},
-      ),
-    ).toBe(false);
-    expect(
-      questionAnswersComplete(
-        questions,
-        { [question.id]: [CUSTOM_OPTION_ID] },
-        { [question.id]: "c.ts" },
-      ),
-    ).toBe(true);
-  });
+    expect(questionAnswersComplete(questions, { [question.id]: [CUSTOM_OPTION_ID] }, {})).toBe(false)
+    expect(questionAnswersComplete(questions, { [question.id]: [CUSTOM_OPTION_ID] }, { [question.id]: "c.ts" })).toBe(
+      true,
+    )
+  })
 
   it("maps selected ids back to labels and custom text", () => {
     expect(
@@ -131,16 +113,16 @@ describe("question answers", () => {
         kind: "answered",
         answers: { [question.id]: ["b.ts"] },
       }),
-    ).toEqual(["b.ts"]);
+    ).toEqual(["b.ts"])
     expect(
       selectedAnswerLabels(question, {
         kind: "answered",
         answers: { [question.id]: [CUSTOM_OPTION_ID] },
         custom: { [question.id]: "c.ts" },
       }),
-    ).toEqual(["c.ts"]);
-  });
-});
+    ).toEqual(["c.ts"])
+  })
+})
 
 describe("buildQuestionReply", () => {
   const questions = questionsFromUnknown({
@@ -157,27 +139,21 @@ describe("buildQuestionReply", () => {
         options: [{ label: "a.ts" }, { label: "b.ts" }],
       },
     ],
-  });
-  const language = questions[0]!;
-  const files = questions[1]!;
+  })
+  const language = questions[0]!
+  const files = questions[1]!
 
   it("skips the whole prompt when no question was answered", () => {
-    expect(buildQuestionReply(questions, {}, {})).toEqual({ kind: "skipped" });
-    expect(questionIsComplete(language, {}, {})).toBe(false);
-  });
+    expect(buildQuestionReply(questions, {}, {})).toEqual({ kind: "skipped" })
+    expect(questionIsComplete(language, {}, {})).toBe(false)
+  })
 
   it("keeps answers for questions that were filled and drops skipped ones", () => {
-    expect(
-      buildQuestionReply(
-        questions,
-        { [files.id]: ["a.ts", "b.ts"] },
-        {},
-      ),
-    ).toEqual({
+    expect(buildQuestionReply(questions, { [files.id]: ["a.ts", "b.ts"] }, {})).toEqual({
       kind: "answered",
       answers: { [files.id]: ["a.ts", "b.ts"] },
-    });
-  });
+    })
+  })
 
   it("includes every completed question", () => {
     expect(
@@ -196,6 +172,6 @@ describe("buildQuestionReply", () => {
         [files.id]: ["a.ts"],
       },
       custom: { [language.id]: "Python" },
-    });
-  });
-});
+    })
+  })
+})

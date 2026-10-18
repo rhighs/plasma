@@ -1,32 +1,32 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Block } from "../model/session";
-import { AgentTranscript } from "./AgentTranscript";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Block } from "../model/session"
+import { AgentTranscript } from "./AgentTranscript"
 
-let container: HTMLDivElement;
-let root: Root;
+let container: HTMLDivElement
+let root: Root
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   vi.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
       disconnect() {}
     },
-  );
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  )
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
 
 describe("tool error disclosure", () => {
   it("keeps grouped error output collapsed until its failed row is clicked", () => {
@@ -42,41 +42,34 @@ describe("tool error disclosure", () => {
           detail: "Error: listen EPERM\n    at Server.setupListenHandle",
         },
       },
-    ];
+    ]
 
-    act(() =>
-      root.render(createElement(AgentTranscript, { blocks, busy: true })),
-    );
+    act(() => root.render(createElement(AgentTranscript, { blocks, busy: true })))
 
-    const trigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-label^="Show error details for"]',
-    );
-    expect(trigger).not.toBeNull();
-    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(container.textContent).not.toContain("Server.setupListenHandle");
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label^="Show error details for"]')
+    expect(trigger).not.toBeNull()
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false")
+    expect(container.textContent).not.toContain("Server.setupListenHandle")
 
-    const failedRow = container.querySelector<HTMLElement>(
-      '[aria-label^="Failed tool call:"]',
-    );
-    const message = Array.from(failedRow?.querySelectorAll("span") ?? []).find(
-      (element) => element.textContent?.includes("npm run dev"),
-    );
-    expect(message).not.toBeNull();
+    const failedRow = container.querySelector<HTMLElement>('[aria-label^="Failed tool call:"]')
+    const message = Array.from(failedRow?.querySelectorAll("span") ?? []).find((element) =>
+      element.textContent?.includes("npm run dev"),
+    )
+    expect(message).not.toBeNull()
 
-    act(() => message?.click());
-    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
-    expect(container.textContent).toContain("Server.setupListenHandle");
+    act(() => message?.click())
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true")
+    expect(container.textContent).toContain("Server.setupListenHandle")
 
-    act(() => trigger?.click());
-    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(container.textContent).not.toContain("Server.setupListenHandle");
-  });
-});
+    act(() => trigger?.click())
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false")
+    expect(container.textContent).not.toContain("Server.setupListenHandle")
+  })
+})
 
 describe("Supercode CLI disclosure", () => {
   it("shows a compact row without a disclosure for a successful call", () => {
-    const command =
-      "/repo/target/debug/Supercode.app/Contents/MacOS/supercode-gui app notes.list";
+    const command = "/repo/target/debug/Supercode.app/Contents/MacOS/supercode-gui app notes.list"
     const blocks: Block[] = [
       { id: "user", role: "user", text: "/supercode list notes" },
       {
@@ -89,22 +82,18 @@ describe("Supercode CLI disclosure", () => {
           detail: '{"ok":true,"result":{"notes":[{"title":"Ideas"}]}}',
         },
       },
-    ];
-    act(() =>
-      root.render(createElement(AgentTranscript, { blocks, busy: true })),
-    );
+    ]
+    act(() => root.render(createElement(AgentTranscript, { blocks, busy: true })))
 
-    const row = container.querySelector<HTMLElement>(
-      '[data-supercode-tool-call="notes.list"]',
-    );
-    expect(row?.querySelector("button")).toBeNull();
-    expect(row?.querySelector("pre")).toBeNull();
-    expect(row?.textContent).toContain("Ransupercode-gui app notes.list");
-    expect(row?.querySelector('img[src="/supercode.png"]')).not.toBeNull();
-    expect(row?.querySelector(".bg-content\\/6")).not.toBeNull();
-    expect(container.textContent).not.toContain("Contents/MacOS/supercode");
-    expect(container.textContent).not.toContain('"title":"Ideas"');
-  });
+    const row = container.querySelector<HTMLElement>('[data-supercode-tool-call="notes.list"]')
+    expect(row?.querySelector("button")).toBeNull()
+    expect(row?.querySelector("pre")).toBeNull()
+    expect(row?.textContent).toContain("Ransupercode-gui app notes.list")
+    expect(row?.querySelector('img[src="/supercode.png"]')).not.toBeNull()
+    expect(row?.querySelector(".bg-content\\/6")).not.toBeNull()
+    expect(container.textContent).not.toContain("Contents/MacOS/supercode")
+    expect(container.textContent).not.toContain('"title":"Ideas"')
+  })
 
   it("reveals a failed call's error when clicked", () => {
     const blocks: Block[] = [
@@ -115,19 +104,17 @@ describe("Supercode CLI disclosure", () => {
         text: "supercode-gui app notes.list",
         tool: { kind: "shell", status: "failed", detail: "Connection refused" },
       },
-    ];
-    act(() =>
-      root.render(createElement(AgentTranscript, { blocks, busy: true })),
-    );
+    ]
+    act(() => root.render(createElement(AgentTranscript, { blocks, busy: true })))
 
     const trigger = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Show error details for Supercode: List notes"]',
-    );
-    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(container.textContent).not.toContain("Connection refused");
+    )
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false")
+    expect(container.textContent).not.toContain("Connection refused")
 
-    act(() => trigger?.click());
-    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
-    expect(container.textContent).toContain("Connection refused");
-  });
-});
+    act(() => trigger?.click())
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true")
+    expect(container.textContent).toContain("Connection refused")
+  })
+})

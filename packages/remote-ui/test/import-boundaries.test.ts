@@ -37,9 +37,7 @@ describe("platform neutrality", () => {
     // credentials, and hands them to this package as data. `remote/provider.tsx`
     // type-imports them, so there is no runtime edge — which is also why this
     // package cannot reach the control plane, or a platform API, on its own.
-    expect(
-      build.inputs.some((input) => input.includes(`${sep}remote-client${sep}src${sep}connection.ts`)),
-    ).toBe(false)
+    expect(build.inputs.some((input) => input.includes(`${sep}remote-client${sep}src${sep}connection.ts`))).toBe(false)
     // The local runtime must not be reachable from a client component.
     expect(within(build.inputs, core)).toEqual([])
     expect(within(build.inputs, server)).toEqual([])
@@ -111,7 +109,12 @@ async function bundle(specifier: string) {
 
 /** React primitives, and the JSX runtime the compiler emits for them. */
 function isAllowedPrimitive(specifier: string) {
-  return specifier === "react" || specifier === "react-native" || specifier.startsWith("react/") || specifier.startsWith("react-native/")
+  return (
+    specifier === "react" ||
+    specifier === "react-native" ||
+    specifier.startsWith("react/") ||
+    specifier.startsWith("react-native/")
+  )
 }
 
 function isPlatformModule(input: string) {

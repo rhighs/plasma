@@ -25,13 +25,23 @@ test("state-dependent surfaces hide while their command is unreachable", () => {
 test("falls back to the advertised slash command when nothing is bound", () => {
   const surfaces: ShortcutSurface[] = [{ id: "mcp.list", label: "mcp servers", fallback: "/mcps", always: true }]
   expect(
-    resolveShortcutSurfaces(surfaces, { get: () => undefined, has: () => true, reachable: () => true, leader: () => [] }),
+    resolveShortcutSurfaces(surfaces, {
+      get: () => undefined,
+      has: () => true,
+      reachable: () => true,
+      leader: () => [],
+    }),
   ).toEqual([{ id: "mcp.list", key: "/mcps", label: "mcp servers" }])
 })
 
 test("drops surfaces for commands this build does not register", () => {
   const surfaces: ShortcutSurface[] = [{ id: "ghost.command", label: "ghost", always: true }]
-  expect(resolveShortcutSurfaces(surfaces, { get: () => "ctrl+g", has: () => false, reachable: () => true, leader: () => [] })).toEqual(
-    [],
-  )
+  expect(
+    resolveShortcutSurfaces(surfaces, {
+      get: () => "ctrl+g",
+      has: () => false,
+      reachable: () => true,
+      leader: () => [],
+    }),
+  ).toEqual([])
 })

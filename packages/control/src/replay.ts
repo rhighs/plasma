@@ -51,7 +51,10 @@ export type Plan =
 
 export interface Interface {
   /** Answers a fresh subscription: fetch the window forward from its anchor. */
-  readonly open: (socket: Bun.ServerWebSocket<ClientSocket.ClientData>, frame: RemoteFrame.Subscribe) => Effect.Effect<void>
+  readonly open: (
+    socket: Bun.ServerWebSocket<ClientSocket.ClientData>,
+    frame: RemoteFrame.Subscribe,
+  ) => Effect.Effect<void>
   /** Applies one machine frame, at most once, and refetches across a hole. */
   readonly event: (machineID: string, frame: RemoteFrame.Event) => Effect.Effect<void>
   /** A machine came back: every subscription it owes a window to is refetched. */
@@ -67,9 +70,9 @@ export class Service extends Context.Service<Service, Interface>()("@supercode/c
 /** Reads the machine's window payload; anything else is not a window. */
 export function windowOf(data: unknown): { messages: ReadonlyArray<unknown>; anchor: string | undefined } | undefined {
   if (typeof data !== "object" || data === null) return undefined
-  const messages = (data as { messages?: unknown }).messages
+  const messages = "messages" in data ? data.messages : undefined
   if (!Array.isArray(messages)) return undefined
-  const anchor = (data as { anchor?: unknown }).anchor
+  const anchor = "anchor" in data ? data.anchor : undefined
   return { messages, anchor: typeof anchor === "string" ? anchor : undefined }
 }
 

@@ -1,33 +1,33 @@
-import { useState } from "react";
-import { MessageSquarePlus, X } from "../../../shared/ui/icons";
-import { Popover, type PopoverAnchor } from "../../../shared/ui/Popover";
-import { diffCommentLocation, formatDiffComment } from "../model/diffComment";
-import { MOD } from "../../../platform/tauri/platform";
-import { requestAddToChat } from "../../sessions/model/quoteDraft";
-import type { UnifiedLine } from "../model/unifiedDiff";
+import { useState } from "react"
+import { MessageSquarePlus, X } from "../../../shared/ui/icons"
+import { Popover, type PopoverAnchor } from "../../../shared/ui/Popover"
+import { diffCommentLocation, formatDiffComment } from "../model/diffComment"
+import { MOD } from "../../../platform/tauri/platform"
+import { requestAddToChat } from "../../sessions/model/quoteDraft"
+import type { UnifiedLine } from "../model/unifiedDiff"
 
 export type DiffCommentComposerTarget = {
-  line: UnifiedLine;
-  anchor: PopoverAnchor;
-};
+  line: UnifiedLine
+  anchor: PopoverAnchor
+}
 
 export function DiffCommentComposer({
   path,
   target,
   onDismiss,
 }: {
-  path: string;
-  target: DiffCommentComposerTarget;
-  onDismiss: () => void;
+  path: string
+  target: DiffCommentComposerTarget
+  onDismiss: () => void
 }) {
-  const [comment, setComment] = useState("");
-  const location = diffCommentLocation({ path, line: target.line });
+  const [comment, setComment] = useState("")
+  const location = diffCommentLocation({ path, line: target.line })
   const addToChat = () => {
-    const text = formatDiffComment({ path, line: target.line }, comment);
-    if (!text) return;
-    requestAddToChat(text, "plain");
-    onDismiss();
-  };
+    const text = formatDiffComment({ path, line: target.line }, comment)
+    if (!text) return
+    requestAddToChat(text, "plain")
+    onDismiss()
+  }
 
   return (
     <Popover
@@ -43,15 +43,12 @@ export function DiffCommentComposer({
     >
       <form
         onSubmit={(event) => {
-          event.preventDefault();
-          addToChat();
+          event.preventDefault()
+          addToChat()
         }}
       >
         <div className="mb-1.5 flex items-center gap-2 px-0.5">
-          <span
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-content/55"
-            title={location}
-          >
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-content/55" title={location}>
             {location}
           </span>
           <button
@@ -70,13 +67,9 @@ export function DiffCommentComposer({
           value={comment}
           onChange={(event) => setComment(event.target.value)}
           onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              (event.metaKey || event.ctrlKey) &&
-              comment.trim()
-            ) {
-              event.preventDefault();
-              addToChat();
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && comment.trim()) {
+              event.preventDefault()
+              addToChat()
             }
           }}
           placeholder="Leave a comment…"
@@ -95,5 +88,5 @@ export function DiffCommentComposer({
         </div>
       </form>
     </Popover>
-  );
+  )
 }

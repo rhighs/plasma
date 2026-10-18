@@ -20,7 +20,10 @@ import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { createApi, createEventStream, createFetch, directory, json } from "../fixture/tui-client"
 
 const demoDirectory = "/tmp/supercode/demo"
-const location = { directory: demoDirectory, project: { id: "proj_test", directory: demoDirectory, canonical: demoDirectory } }
+const location = {
+  directory: demoDirectory,
+  project: { id: "proj_test", directory: demoDirectory, canonical: demoDirectory },
+}
 
 const skills = [
   {
@@ -201,7 +204,10 @@ test("opens from the command palette", async () => {
   await setup.waitForFrame((frame) => frame.includes("commands"))
   // "skills" also matches the General setting row and the prompt.skills keybind row;
   // walk to the command row, which is the only one in the Prompt group.
-  const selected = () => markSelected(setup.captureSpans()).split("\n").find((line) => line.includes("▸"))
+  const selected = () =>
+    markSelected(setup.captureSpans())
+      .split("\n")
+      .find((line) => line.includes("▸"))
   await setup.mockInput.typeText("skills")
   await setup.waitForFrame(() => selected() !== undefined)
   for (let step = 0; step < 20 && !selected()?.includes("Prompt"); step++) {

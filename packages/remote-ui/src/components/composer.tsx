@@ -287,7 +287,12 @@ export function Composer(props: ComposerProps) {
   return (
     <View style={{ gap: theme.space.sm }}>
       {queue.length === 0 ? null : (
-        <QueueCard queue={queue} paused={props.queuePaused === true} onAction={queueAction} onResume={props.onResumeQueue} />
+        <QueueCard
+          queue={queue}
+          paused={props.queuePaused === true}
+          onAction={queueAction}
+          onResume={props.onResumeQueue}
+        />
       )}
       <View
         style={{
@@ -300,9 +305,15 @@ export function Composer(props: ComposerProps) {
         }}
       >
         {props.editing === true ? (
-          <View style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm, justifyContent: "space-between" }}>
-            <Text style={{ color: theme.text.secondary, flex: 1, fontSize: theme.type.size.sm }}>Editing your last prompt</Text>
-            {props.onCancelEdit === undefined ? null : <ComposerControl label="Cancel edit" onPress={props.onCancelEdit} tone="secondary" />}
+          <View
+            style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm, justifyContent: "space-between" }}
+          >
+            <Text style={{ color: theme.text.secondary, flex: 1, fontSize: theme.type.size.sm }}>
+              Editing your last prompt
+            </Text>
+            {props.onCancelEdit === undefined ? null : (
+              <ComposerControl label="Cancel edit" onPress={props.onCancelEdit} tone="secondary" />
+            )}
           </View>
         ) : null}
 
@@ -329,7 +340,15 @@ export function Composer(props: ComposerProps) {
         />
 
         {refusal === undefined ? null : (
-          <Text style={{ color: action.kind === "refused" && action.reason === "offline" ? theme.feedback.warning.text : theme.text.muted, fontSize: theme.type.size.xs }}>
+          <Text
+            style={{
+              color:
+                action.kind === "refused" && action.reason === "offline"
+                  ? theme.feedback.warning.text
+                  : theme.text.muted,
+              fontSize: theme.type.size.xs,
+            }}
+          >
             {refusal}
           </Text>
         )}
@@ -344,7 +363,9 @@ export function Composer(props: ComposerProps) {
                 key={mode}
                 accessibilityLabel={activeMode === mode ? `Remove ${modeLabel(mode)} mode` : `${modeLabel(mode)} mode`}
                 label={modeLabel(mode)}
-                onPress={() => props.onChangeText(setMode(props.value, activeMode === mode ? undefined : mode, capabilities.modes))}
+                onPress={() =>
+                  props.onChangeText(setMode(props.value, activeMode === mode ? undefined : mode, capabilities.modes))
+                }
                 selected={activeMode === mode}
               />
             ))}
@@ -406,8 +427,12 @@ function QueueCard(props: {
             paddingVertical: theme.space.sm,
           }}
         >
-          <Text style={{ color: theme.feedback.info.text, flex: 1, fontSize: theme.type.size.sm }}>{queuePausedNote}</Text>
-          {props.onResume === undefined ? null : <ComposerControl label="Resume" onPress={props.onResume} tone="secondary" />}
+          <Text style={{ color: theme.feedback.info.text, flex: 1, fontSize: theme.type.size.sm }}>
+            {queuePausedNote}
+          </Text>
+          {props.onResume === undefined ? null : (
+            <ComposerControl label="Resume" onPress={props.onResume} tone="secondary" />
+          )}
         </View>
       ) : null}
       {props.queue.map((item, index) => (
@@ -416,7 +441,11 @@ function QueueCard(props: {
           <View style={{ gap: theme.space.sm, padding: theme.space.md }}>
             <Text
               numberOfLines={4}
-              style={{ color: theme.text.primary, fontSize: theme.type.size.lg, lineHeight: theme.type.size.lg * theme.type.lineHeight.normal }}
+              style={{
+                color: theme.text.primary,
+                fontSize: theme.type.size.lg,
+                lineHeight: theme.type.size.lg * theme.type.lineHeight.normal,
+              }}
             >
               {item.text}
             </Text>
@@ -477,7 +506,9 @@ function PrimaryControl(props: { readonly action: ComposerAction; readonly onPre
       })}
     >
       {stop ? (
-        <View style={{ backgroundColor: theme.action.primaryText, borderRadius: theme.radius.xs, height: 12, width: 12 }} />
+        <View
+          style={{ backgroundColor: theme.action.primaryText, borderRadius: theme.radius.xs, height: 12, width: 12 }}
+        />
       ) : (
         <Text
           style={{
@@ -509,9 +540,21 @@ function ComposerControl(props: {
   const tone = props.tone ?? "chip"
   const selected = props.selected === true
   const background =
-    tone === "primary" ? theme.action.primary : tone === "secondary" ? theme.action.secondary : selected ? theme.selection.strong : "transparent"
+    tone === "primary"
+      ? theme.action.primary
+      : tone === "secondary"
+        ? theme.action.secondary
+        : selected
+          ? theme.selection.strong
+          : "transparent"
   const color =
-    tone === "primary" ? theme.action.primaryText : tone === "secondary" ? theme.action.secondaryText : selected ? theme.text.primary : theme.text.secondary
+    tone === "primary"
+      ? theme.action.primaryText
+      : tone === "secondary"
+        ? theme.action.secondaryText
+        : selected
+          ? theme.text.primary
+          : theme.text.secondary
 
   const body = (
     <Text numberOfLines={1} style={{ color, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.medium }}>

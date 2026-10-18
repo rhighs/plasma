@@ -1,10 +1,6 @@
-import { useId, useState, useSyncExternalStore } from "react";
-import {
-  getCiRepairs,
-  subscribeCiRepairs,
-  type TrackedCiRepair,
-} from "../model/ciRepairTracking";
-import { sameProjectPath } from "../../projects/model/recents";
+import { useId, useState, useSyncExternalStore } from "react"
+import { getCiRepairs, subscribeCiRepairs, type TrackedCiRepair } from "../model/ciRepairTracking"
+import { sameProjectPath } from "../../projects/model/recents"
 import {
   CheckCircle,
   ChevronRight,
@@ -13,15 +9,11 @@ import {
   LoaderCircle,
   MessageSquare,
   type IconComponent,
-} from "../../../shared/ui/icons";
-import type { CheckRepair } from "./CheckRepairForm";
-import type { GithubPrChecksView } from "../hooks/useGithubPrChecks";
-import type {
-  GithubPrCheck,
-  GithubPrChecks,
-  GithubPrCheckState,
-} from "../model/githubPrChecks";
-import { githubActionsJobId } from "../model/githubPrChecks";
+} from "../../../shared/ui/icons"
+import type { CheckRepair } from "./CheckRepairForm"
+import type { GithubPrChecksView } from "../hooks/useGithubPrChecks"
+import type { GithubPrCheck, GithubPrChecks, GithubPrCheckState } from "../model/githubPrChecks"
+import { githubActionsJobId } from "../model/githubPrChecks"
 
 type RepairState =
   | GithubPrCheckState
@@ -31,13 +23,13 @@ type RepairState =
   | "refreshing"
   | "stopped"
   | "interrupted"
-  | "agent-error";
+  | "agent-error"
 type RepairItem = {
-  attempt: TrackedCiRepair;
-  check: TrackedCiRepair["checks"][number];
-  state: RepairState;
-};
-export type RepairGroup = { sessionId: string; items: RepairItem[] };
+  attempt: TrackedCiRepair
+  check: TrackedCiRepair["checks"][number]
+  state: RepairState
+}
+export type RepairGroup = { sessionId: string; items: RepairItem[] }
 
 export function findCheckRepair(
   groups: RepairGroup[],
@@ -46,27 +38,14 @@ export function findCheckRepair(
 ): RepairItem | undefined {
   const candidates = groups
     .flatMap((group) => group.items)
-    .filter(
-      (item) =>
-        item.check.name === check.name &&
-        item.check.workflow === check.workflow,
-    );
-  const exact = candidates.find(
-    (item) =>
-      item.attempt.headOid === current.headOid && item.check.url === check.url,
-  );
-  if (exact) return exact;
+    .filter((item) => item.check.name === check.name && item.check.workflow === check.workflow)
+  const exact = candidates.find((item) => item.attempt.headOid === current.headOid && item.check.url === check.url)
+  if (exact) return exact
   // A new commit changes job URLs. Match by name only when both sides are unique.
-  if (
-    candidates.length !== 1 ||
-    candidates[0].attempt.headOid === current.headOid
-  )
-    return undefined;
-  return current.checks.filter(
-    (item) => item.name === check.name && item.workflow === check.workflow,
-  ).length === 1
+  if (candidates.length !== 1 || candidates[0].attempt.headOid === current.headOid) return undefined
+  return current.checks.filter((item) => item.name === check.name && item.workflow === check.workflow).length === 1
     ? candidates[0]
-    : undefined;
+    : undefined
 }
 
 function repairState(
@@ -75,23 +54,18 @@ function repairState(
   view: GithubPrChecksView,
   ambiguous: boolean,
 ): RepairState {
-  if (attempt.phase === "running") return "repairing";
-  if (attempt.phase === "failed") return "agent-error";
-  if (attempt.phase === "cancelled") return "stopped";
-  if (attempt.phase === "interrupted") return "interrupted";
-  if (view.stale || view.error) return "stale";
-  if (view.loading || view.refreshing) return "refreshing";
-  const current = view.checks;
-  if (!current || current.headOid === attempt.headOid || ambiguous)
-    return "waiting";
-  const matches = current.checks.filter(
-    (item) => item.name === check.name && item.workflow === check.workflow,
-  );
-  const originals = attempt.checks.filter(
-    (item) => item.name === check.name && item.workflow === check.workflow,
-  );
-  if (matches.length !== 1 || originals.length !== 1) return "waiting";
-  const latest = matches[0];
+  if (attempt.phase === "running") return "repairing"
+  if (attempt.phase === "failed") return "agent-error"
+  if (attempt.phase === "cancelled") return "stopped"
+  if (attempt.phase === "interrupted") return "interrupted"
+  if (view.stale || view.error) return "stale"
+  if (view.loading || view.refreshing) return "refreshing"
+  const current = view.checks
+  if (!current || current.headOid === attempt.headOid || ambiguous) return "waiting"
+  const matches = current.checks.filter((item) => item.name === check.name && item.workflow === check.workflow)
+  const originals = attempt.checks.filter((item) => item.name === check.name && item.workflow === check.workflow)
+  if (matches.length !== 1 || originals.length !== 1) return "waiting"
+  const latest = matches[0]
   // Only a distinct, newer job can verify a completed repair attempt.
   if (
     (githubActionsJobId(check.url, attempt.repo) && latest.url === check.url) ||
@@ -99,8 +73,8 @@ function repairState(
     !Number.isFinite(Date.parse(latest.startedAt)) ||
     Date.parse(latest.startedAt) < attempt.startedAt
   )
-    return "waiting";
-  return latest.state;
+    return "waiting"
+  return latest.state
 }
 
 export function useCheckRepairs(
@@ -109,67 +83,50 @@ export function useCheckRepairs(
   number: number | undefined,
   view: GithubPrChecksView,
 ): RepairGroup[] {
-  const attempts = useSyncExternalStore(
-    subscribeCiRepairs,
-    getCiRepairs,
-    getCiRepairs,
-  );
-  const seen = new Map<string, { headOid: string; urls: Set<string | null> }>();
-  const groups = new Map<string, RepairGroup>();
-  const counts = new Map<string, number>();
+  const attempts = useSyncExternalStore(subscribeCiRepairs, getCiRepairs, getCiRepairs)
+  const seen = new Map<string, { headOid: string; urls: Set<string | null> }>()
+  const groups = new Map<string, RepairGroup>()
+  const counts = new Map<string, number>()
   for (const attempt of attempts) {
     if (
       !sameProjectPath(attempt.cwd, cwd) ||
       attempt.repo.toLowerCase() !== repo.toLowerCase() ||
       attempt.number !== number
     )
-      continue;
+      continue
     for (const check of attempt.checks) {
-      const key = JSON.stringify([check.workflow, check.name]);
-      const previous = seen.get(key);
-      if (
-        previous &&
-        (previous.headOid !== attempt.headOid || previous.urls.has(check.url))
-      )
-        continue;
-      if (previous) previous.urls.add(check.url);
-      else
-        seen.set(key, { headOid: attempt.headOid, urls: new Set([check.url]) });
+      const key = JSON.stringify([check.workflow, check.name])
+      const previous = seen.get(key)
+      if (previous && (previous.headOid !== attempt.headOid || previous.urls.has(check.url))) continue
+      if (previous) previous.urls.add(check.url)
+      else seen.set(key, { headOid: attempt.headOid, urls: new Set([check.url]) })
       const group = groups.get(attempt.sessionId) ?? {
         sessionId: attempt.sessionId,
         items: [],
-      };
+      }
       group.items.push({
         attempt,
         check,
         state: "waiting",
-      });
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      groups.set(attempt.sessionId, group);
+      })
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+      groups.set(attempt.sessionId, group)
     }
   }
   for (const group of groups.values()) {
     for (const item of group.items) {
-      const key = JSON.stringify([item.check.workflow, item.check.name]);
-      item.state = repairState(
-        item.attempt,
-        item.check,
-        view,
-        (counts.get(key) ?? 0) > 1,
-      );
+      const key = JSON.stringify([item.check.workflow, item.check.name])
+      item.state = repairState(item.attempt, item.check, view, (counts.get(key) ?? 0) > 1)
     }
   }
-  return [...groups.values()];
+  return [...groups.values()]
 }
 
-const neutral = "text-content/55";
-const positive = "text-emerald-700 dark:text-emerald-400";
-const negative = "text-rose-700 dark:text-rose-400";
-const active = "text-amber-700 dark:text-amber-400";
-const states: Record<
-  RepairState,
-  { label: string; summary: string; Icon: IconComponent; color: string }
-> = {
+const neutral = "text-content/55"
+const positive = "text-emerald-700 dark:text-emerald-400"
+const negative = "text-rose-700 dark:text-rose-400"
+const active = "text-amber-700 dark:text-amber-400"
+const states: Record<RepairState, { label: string; summary: string; Icon: IconComponent; color: string }> = {
   repairing: {
     label: "Repairing",
     summary: "Repair in progress",
@@ -248,20 +205,20 @@ const states: Record<
     Icon: CircleX,
     color: negative,
   },
-};
+}
 function StatusIcon({ state }: { state: RepairState }) {
-  const { Icon, color } = states[state];
+  const { Icon, color } = states[state]
   return (
     <Icon
       aria-hidden="true"
       strokeWidth={1.75}
       className={`size-3.5 shrink-0 ${color} ${["repairing", "refreshing", "pending"].includes(state) ? "animate-spin motion-reduce:animate-none" : ""}`}
     />
-  );
+  )
 }
 
 export function CheckRepairStatus({ item }: { item: RepairItem }) {
-  const status = states[item.state];
+  const status = states[item.state]
   return (
     <span
       data-repair-status
@@ -272,7 +229,7 @@ export function CheckRepairStatus({ item }: { item: RepairItem }) {
       <StatusIcon state={item.state} />
       {status.label}
     </span>
-  );
+  )
 }
 
 function RepairCard({
@@ -281,16 +238,15 @@ function RepairCard({
   view,
   onShowCheck,
 }: {
-  group: RepairGroup;
-  repair: CheckRepair;
-  view: GithubPrChecksView;
-  onShowCheck?: (check: RepairItem["check"]) => void;
+  group: RepairGroup
+  repair: CheckRepair
+  view: GithubPrChecksView
+  onShowCheck?: (check: RepairItem["check"]) => void
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const detailsId = useId();
-  const counts = new Map<RepairState, number>();
-  for (const item of group.items)
-    counts.set(item.state, (counts.get(item.state) ?? 0) + 1);
+  const [expanded, setExpanded] = useState(false)
+  const detailsId = useId()
+  const counts = new Map<RepairState, number>()
+  for (const item of group.items) counts.set(item.state, (counts.get(item.state) ?? 0) + 1)
   const priority: RepairState[] = [
     "repairing",
     "agent-error",
@@ -305,18 +261,15 @@ function RepairCard({
     "unknown",
     "skipping",
     "pass",
-  ];
-  const lead = priority.find((state) => counts.has(state))!;
-  const label = `${group.items.length} ${group.items.length === 1 ? "check" : "checks"}`;
-  const single = group.items.length === 1 ? group.items[0] : undefined;
+  ]
+  const lead = priority.find((state) => counts.has(state))!
+  const label = `${group.items.length} ${group.items.length === 1 ? "check" : "checks"}`
+  const single = group.items.length === 1 ? group.items[0] : undefined
   const canShowCheck =
     single?.state === "pass" &&
     onShowCheck &&
-    view.checks?.checks.filter(
-      (check) =>
-        check.name === single.check.name &&
-        check.workflow === single.check.workflow,
-    ).length === 1;
+    view.checks?.checks.filter((check) => check.name === single.check.name && check.workflow === single.check.workflow)
+      .length === 1
   return (
     <div className="overflow-hidden rounded-lg border border-stroke bg-content/[0.02]">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
@@ -330,20 +283,10 @@ function RepairCard({
         >
           <StatusIcon state={lead} />
           <span className="min-w-0 flex-1">
-            <span
-              role="status"
-              className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] font-medium"
-            >
+            <span role="status" className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] font-medium">
               {[...counts].map(([state, count]) => (
                 <span key={state} className={states[state].color}>
-                  {[
-                    "pass",
-                    "fail",
-                    "pending",
-                    "cancel",
-                    "skipping",
-                    "unknown",
-                  ].includes(state)
+                  {["pass", "fail", "pending", "cancel", "skipping", "unknown"].includes(state)
                     ? single
                       ? states[state].label
                       : `${count} ${states[state].summary}`
@@ -354,11 +297,7 @@ function RepairCard({
               ))}
             </span>
             <span
-              title={
-                single
-                  ? `${single.check.workflow}: ${single.check.name}`
-                  : undefined
-              }
+              title={single ? `${single.check.workflow}: ${single.check.name}` : undefined}
               className="mt-0.5 block truncate text-[11px] text-content/65"
             >
               {single ? single.check.name : `CI repair for ${label}`}
@@ -390,10 +329,7 @@ function RepairCard({
         ) : null}
       </div>
       {expanded ? (
-        <div
-          id={detailsId}
-          className="space-y-2 border-t border-stroke px-3 py-2.5 text-[11px] text-content/55"
-        >
+        <div id={detailsId} className="space-y-2 border-t border-stroke px-3 py-2.5 text-[11px] text-content/55">
           <p>Included checks</p>
           <ul className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
             {group.items.map(({ check }) => (
@@ -407,16 +343,13 @@ function RepairCard({
             ))}
           </ul>
           <p>
-            Latest PR commit:{" "}
-            <span className="font-mono">
-              {view.checks?.headOid.slice(0, 7) || "Unavailable"}
-            </span>
-            . Results appear in the checks below.
+            Latest PR commit: <span className="font-mono">{view.checks?.headOid.slice(0, 7) || "Unavailable"}</span>.
+            Results appear in the checks below.
           </p>
         </div>
       ) : null}
     </div>
-  );
+  )
 }
 
 export function CheckRepairProgress({
@@ -426,25 +359,19 @@ export function CheckRepairProgress({
   view,
   onShowCheck,
 }: {
-  cwd: string;
-  repo: string;
-  repair: CheckRepair;
-  view: GithubPrChecksView;
-  onShowCheck?: (check: RepairItem["check"]) => void;
+  cwd: string
+  repo: string
+  repair: CheckRepair
+  view: GithubPrChecksView
+  onShowCheck?: (check: RepairItem["check"]) => void
 }) {
-  const groups = useCheckRepairs(cwd, repo, repair.number, view);
-  if (!groups.length) return null;
+  const groups = useCheckRepairs(cwd, repo, repair.number, view)
+  if (!groups.length) return null
   return (
     <div className="space-y-2" aria-label="Repair progress">
       {groups.map((group) => (
-        <RepairCard
-          key={group.sessionId}
-          group={group}
-          repair={repair}
-          view={view}
-          onShowCheck={onShowCheck}
-        />
+        <RepairCard key={group.sessionId} group={group} repair={repair} view={view} onShowCheck={onShowCheck} />
       ))}
     </div>
-  );
+  )
 }

@@ -8,10 +8,10 @@ vi.mock("../../../integrations/harness/core/registry", () => ({
           },
         }
       : undefined,
-}));
+}))
 
-import { describe, expect, it, vi } from "vitest";
-import { nativeSkillContextForSession } from "./sessionSkills";
+import { describe, expect, it, vi } from "vitest"
+import { nativeSkillContextForSession } from "./sessionSkills"
 
 describe("nativeSkillContextForSession", () => {
   it("scopes OMP warmup to the active conversation worktree", () => {
@@ -22,8 +22,8 @@ describe("nativeSkillContextForSession", () => {
         cwd: "/repo",
         worktreeCwd: "/worktree",
       }),
-    ).toEqual({ harness: "omp", cwd: "/worktree", sessionId: "thread" });
-  });
+    ).toEqual({ harness: "omp", cwd: "/worktree", sessionId: "thread" })
+  })
   it("uses a Pi session worktree", () => {
     expect(
       nativeSkillContextForSession({
@@ -31,12 +31,10 @@ describe("nativeSkillContextForSession", () => {
         cwd: "/repo",
         worktreeCwd: "/repo-worktree",
       }),
-    ).toEqual({ harness: "pi", cwd: "/repo-worktree" });
-  });
+    ).toEqual({ harness: "pi", cwd: "/repo-worktree" })
+  })
 
   it("ignores a non-Pi session", () => {
-    expect(
-      nativeSkillContextForSession({ harness: "claude", cwd: "/repo" }),
-    ).toBeNull();
-  });
-});
+    expect(nativeSkillContextForSession({ harness: "claude", cwd: "/repo" })).toBeNull()
+  })
+})

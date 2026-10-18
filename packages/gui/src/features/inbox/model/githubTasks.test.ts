@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest"
 import {
   collectInboxResults,
   composeInboxMessage,
@@ -22,11 +22,9 @@ import {
   sortInboxItems,
   uniqueInboxProjects,
   type InboxItem,
-} from "./githubTasks";
+} from "./githubTasks"
 
-function item(
-  overrides: Partial<InboxItem> & Pick<InboxItem, "number" | "updatedAt">,
-): InboxItem {
+function item(overrides: Partial<InboxItem> & Pick<InboxItem, "number" | "updatedAt">): InboxItem {
   return {
     kind: "issue",
     title: "Item",
@@ -39,7 +37,7 @@ function item(
     projectPath: "/tmp/web",
     provider: "github",
     ...overrides,
-  };
+  }
 }
 
 describe("formatGithubQuery", () => {
@@ -51,8 +49,8 @@ describe("formatGithubQuery", () => {
         state: "open",
         search: "",
       }),
-    ).toBe("assignee:@me is:issue is:open");
-  });
+    ).toBe("assignee:@me is:issue is:open")
+  })
 
   it("appends free text after the qualifiers", () => {
     expect(
@@ -62,104 +60,84 @@ describe("formatGithubQuery", () => {
         state: "open",
         search: "  checkout  ",
       }),
-    ).toBe("is:pr is:open checkout");
-  });
-});
+    ).toBe("is:pr is:open checkout")
+  })
+})
 
 describe("githubAvatarUrl", () => {
   it("builds the GitHub avatar URL", () => {
-    expect(githubAvatarUrl("maya")).toBe(
-      "https://avatars.githubusercontent.com/maya?s=64",
-    );
-  });
+    expect(githubAvatarUrl("maya")).toBe("https://avatars.githubusercontent.com/maya?s=64")
+  })
 
   it("encodes bot logins", () => {
-    expect(githubAvatarUrl("dependabot[bot]")).toBe(
-      "https://avatars.githubusercontent.com/dependabot%5Bbot%5D?s=64",
-    );
-  });
+    expect(githubAvatarUrl("dependabot[bot]")).toBe("https://avatars.githubusercontent.com/dependabot%5Bbot%5D?s=64")
+  })
 
   it("returns empty for a blank login", () => {
-    expect(githubAvatarUrl("  ")).toBe("");
-  });
-});
+    expect(githubAvatarUrl("  ")).toBe("")
+  })
+})
 
 describe("inboxPersonAvatarUrl", () => {
   it("prefers an explicit avatar", () => {
-    expect(
-      inboxPersonAvatarUrl(
-        "linear",
-        "Ada",
-        "https://uploads.linear.app/ada.png",
-      ),
-    ).toBe("https://uploads.linear.app/ada.png");
-  });
+    expect(inboxPersonAvatarUrl("linear", "Ada", "https://uploads.linear.app/ada.png")).toBe(
+      "https://uploads.linear.app/ada.png",
+    )
+  })
 
   it("falls back to GitHub avatars for GitHub people", () => {
-    expect(inboxPersonAvatarUrl("github", "maya")).toBe(
-      "https://avatars.githubusercontent.com/maya?s=64",
-    );
-  });
+    expect(inboxPersonAvatarUrl("github", "maya")).toBe("https://avatars.githubusercontent.com/maya?s=64")
+  })
 
   it("does not invent a GitHub avatar for Linear names", () => {
-    expect(inboxPersonAvatarUrl("linear", "Ada")).toBe("");
-  });
+    expect(inboxPersonAvatarUrl("linear", "Ada")).toBe("")
+  })
 
   it("uses GitLab's explicit avatar URL", () => {
-    expect(
-      inboxPersonAvatarUrl(
-        "gitlab",
-        "maya",
-        "https://gitlab.example.com/uploads/maya.png",
-      ),
-    ).toBe("https://gitlab.example.com/uploads/maya.png");
-  });
-});
+    expect(inboxPersonAvatarUrl("gitlab", "maya", "https://gitlab.example.com/uploads/maya.png")).toBe(
+      "https://gitlab.example.com/uploads/maya.png",
+    )
+  })
+})
 
 describe("formatRelativeTime", () => {
   it("formats hours ago", () => {
-    const now = Date.parse("2026-08-27T12:00:00Z");
-    expect(formatRelativeTime("2026-08-27T10:00:00Z", now, "en")).toBe(
-      "2 hours ago",
-    );
-  });
+    const now = Date.parse("2026-08-27T12:00:00Z")
+    expect(formatRelativeTime("2026-08-27T10:00:00Z", now, "en")).toBe("2 hours ago")
+  })
 
   it("returns empty for an unreadable timestamp", () => {
-    expect(formatRelativeTime("not-a-date")).toBe("");
-  });
-});
+    expect(formatRelativeTime("not-a-date")).toBe("")
+  })
+})
 
 describe("githubReviewDecisionLabel", () => {
   it("labels GitHub review rollups", () => {
-    expect(githubReviewDecisionLabel("APPROVED")).toBe("Approved");
-    expect(githubReviewDecisionLabel("changes_requested")).toBe(
-      "Changes requested",
-    );
-    expect(githubReviewDecisionLabel("REVIEW_REQUIRED")).toBe(
-      "Review required",
-    );
-    expect(githubReviewDecisionLabel("")).toBe("");
-  });
-});
+    expect(githubReviewDecisionLabel("APPROVED")).toBe("Approved")
+    expect(githubReviewDecisionLabel("changes_requested")).toBe("Changes requested")
+    expect(githubReviewDecisionLabel("REVIEW_REQUIRED")).toBe("Review required")
+    expect(githubReviewDecisionLabel("")).toBe("")
+  })
+})
 
 describe("githubReviewStateLabel", () => {
   it("labels a submitted review", () => {
-    expect(githubReviewStateLabel("APPROVED")).toBe("Approved");
-    expect(githubReviewStateLabel("COMMENTED")).toBe("Commented");
-    expect(githubReviewStateLabel("PENDING")).toBe("");
-  });
-});
+    expect(githubReviewStateLabel("APPROVED")).toBe("Approved")
+    expect(githubReviewStateLabel("COMMENTED")).toBe("Commented")
+    expect(githubReviewStateLabel("PENDING")).toBe("")
+  })
+})
 
 describe("gitlabAttentionLabel", () => {
   it("labels the GitLab actions that put work in the attention view", () => {
-    expect(gitlabAttentionLabel("assigned")).toBe("Assigned to you");
-    expect(gitlabAttentionLabel("mentioned")).toBe("Mentioned you");
-    expect(gitlabAttentionLabel("review_requested")).toBe("Review requested");
-    expect(gitlabAttentionLabel("marked")).toBe("Added to your to-dos");
-    expect(gitlabAttentionLabel("unknown_action")).toBe("Unknown action");
-    expect(gitlabAttentionLabel("")).toBe("");
-  });
-});
+    expect(gitlabAttentionLabel("assigned")).toBe("Assigned to you")
+    expect(gitlabAttentionLabel("mentioned")).toBe("Mentioned you")
+    expect(gitlabAttentionLabel("review_requested")).toBe("Review requested")
+    expect(gitlabAttentionLabel("marked")).toBe("Added to your to-dos")
+    expect(gitlabAttentionLabel("unknown_action")).toBe("Unknown action")
+    expect(gitlabAttentionLabel("")).toBe("")
+  })
+})
 
 describe("sortInboxItems", () => {
   it("orders by newest update, mixing issues and pull requests", () => {
@@ -176,35 +154,35 @@ describe("sortInboxItems", () => {
         updatedAt: "2026-08-27T10:00:00Z",
         title: "newer pr",
       }),
-    ]);
-    expect(sorted.map((row) => row.number)).toEqual([2, 1]);
-  });
-});
+    ])
+    expect(sorted.map((row) => row.number)).toEqual([2, 1])
+  })
+})
 
 describe("inboxListCacheKey", () => {
   it("includes hidden Linear team ids", () => {
-    const projects = [{ path: "/tmp/web" }];
+    const projects = [{ path: "/tmp/web" }]
     const base = {
       assignedToMe: false,
       state: "open" as const,
       search: "",
-    };
+    }
     expect(inboxListCacheKey(projects, base)).not.toBe(
       inboxListCacheKey(projects, { ...base, linearHiddenTeamIds: ["t2"] }),
-    );
-  });
-});
+    )
+  })
+})
 
 describe("collectInboxResults", () => {
   it("keeps items from projects that succeeded", () => {
-    const kept = item({ number: 4, updatedAt: "2026-08-27T11:00:00Z" });
+    const kept = item({ number: 4, updatedAt: "2026-08-27T11:00:00Z" })
     expect(
       collectInboxResults([
         { status: "fulfilled", value: [kept] },
         { status: "rejected", reason: new Error("gh missing") },
       ]),
-    ).toEqual({ items: [kept] });
-  });
+    ).toEqual({ items: [kept] })
+  })
 
   it("reports an error when every project fetch failed", () => {
     expect(
@@ -212,9 +190,9 @@ describe("collectInboxResults", () => {
         { status: "rejected", reason: new Error("not a github repo") },
         { status: "rejected", reason: "command not found" },
       ]),
-    ).toEqual({ items: [], error: "not a github repo" });
-  });
-});
+    ).toEqual({ items: [], error: "not a github repo" })
+  })
+})
 
 describe("dedupeInboxItems", () => {
   it("keeps one card per GitHub issue across local checkouts", () => {
@@ -231,17 +209,12 @@ describe("dedupeInboxItems", () => {
         projectPath: "/tmp/supercode",
         repo: "Superaligned-To/supercode",
       }),
-    ];
-    const deduped = dedupeInboxItems(rows, [
-      "/tmp/supercode",
-      "/tmp/agent-terminal",
-    ]);
-    expect(deduped).toHaveLength(1);
-    expect(deduped[0]?.projectPath).toBe("/tmp/supercode");
-    expect(inboxItemKey(deduped[0]!)).toBe(
-      "github:superaligned-to/supercode:issue:10",
-    );
-  });
+    ]
+    const deduped = dedupeInboxItems(rows, ["/tmp/supercode", "/tmp/agent-terminal"])
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0]?.projectPath).toBe("/tmp/supercode")
+    expect(inboxItemKey(deduped[0]!)).toBe("github:superaligned-to/supercode:issue:10")
+  })
 
   it("keeps same-number items from a fork and its parent separate", () => {
     const rows = [
@@ -255,9 +228,9 @@ describe("dedupeInboxItems", () => {
         updatedAt: "2026-08-27T10:00:00Z",
         repo: "acme/web",
       }),
-    ];
-    expect(dedupeInboxItems(rows)).toHaveLength(2);
-  });
+    ]
+    expect(dedupeInboxItems(rows)).toHaveLength(2)
+  })
 
   it("keeps identical repo/kind/number triples from different providers", () => {
     const rows = [
@@ -282,16 +255,12 @@ describe("dedupeInboxItems", () => {
         updatedAt: "2026-08-27T10:00:00Z",
         repo: "acme/web",
       }),
-    ];
-    const deduped = dedupeInboxItems(rows);
-    expect(deduped).toHaveLength(3);
-    expect(deduped.map((entry) => entry.provider).sort()).toEqual([
-      "azuredevops",
-      "github",
-      "gitlab",
-    ]);
-  });
-});
+    ]
+    const deduped = dedupeInboxItems(rows)
+    expect(deduped).toHaveLength(3)
+    expect(deduped.map((entry) => entry.provider).sort()).toEqual(["azuredevops", "github", "gitlab"])
+  })
+})
 
 describe("groupProjectsByRepo", () => {
   it("fetches each GitHub remote once", () => {
@@ -301,8 +270,8 @@ describe("groupProjectsByRepo", () => {
         { path: "/tmp/agent-terminal", repo: "Superaligned-To/supercode" },
         { path: "/tmp/docs", repo: "acme/docs" },
       ]).map((project) => project.path),
-    ).toEqual(["/tmp/supercode", "/tmp/docs"]);
-  });
+    ).toEqual(["/tmp/supercode", "/tmp/docs"])
+  })
 
   it("fetches a shared upstream once while preserving its preferred checkout", () => {
     expect(
@@ -316,32 +285,25 @@ describe("groupProjectsByRepo", () => {
       { path: "/tmp/fork-a", repo: "maya/web" },
       { path: "/tmp/fork-a", repo: "acme/web" },
       { path: "/tmp/fork-b", repo: "lin/web" },
-    ]);
-  });
-});
+    ])
+  })
+})
 
 describe("GitHub repository cache keys", () => {
   it("separates same-number items from different repositories", () => {
-    expect(detailsCacheKey("maya/web", "issue", 10)).not.toBe(
-      detailsCacheKey("acme/web", "issue", 10),
-    );
-    expect(prDiffCacheKey("maya/web", 10)).not.toBe(
-      prDiffCacheKey("acme/web", 10),
-    );
-  });
-});
+    expect(detailsCacheKey("maya/web", "issue", 10)).not.toBe(detailsCacheKey("acme/web", "issue", 10))
+    expect(prDiffCacheKey("maya/web", 10)).not.toBe(prDiffCacheKey("acme/web", 10))
+  })
+})
 
 describe("uniqueInboxProjects", () => {
   it("drops duplicate paths", () => {
-    expect(
-      uniqueInboxProjects([
-        { path: "/tmp/web/" },
-        { path: "/tmp/web" },
-        { path: "/tmp/docs" },
-      ]),
-    ).toEqual([{ path: "/tmp/web" }, { path: "/tmp/docs" }]);
-  });
-});
+    expect(uniqueInboxProjects([{ path: "/tmp/web/" }, { path: "/tmp/web" }, { path: "/tmp/docs" }])).toEqual([
+      { path: "/tmp/web" },
+      { path: "/tmp/docs" },
+    ])
+  })
+})
 
 describe("inboxProjectsForRail", () => {
   it("puts the current project first", () => {
@@ -353,9 +315,9 @@ describe("inboxProjectsForRail", () => {
         ],
         "/tmp/web",
       ).map((project) => project.path),
-    ).toEqual(["/tmp/web", "/tmp/docs"]);
-  });
-});
+    ).toEqual(["/tmp/web", "/tmp/docs"])
+  })
+})
 
 describe("filterInboxItems", () => {
   const items = [
@@ -375,28 +337,20 @@ describe("filterInboxItems", () => {
       projectPath: "/tmp/docs",
       updatedAt: "2026-08-27T09:00:00Z",
     }),
-  ];
+  ]
 
   it("keeps every item when the query is empty", () => {
-    expect(filterInboxItems(items, "  ")).toHaveLength(2);
-  });
+    expect(filterInboxItems(items, "  ")).toHaveLength(2)
+  })
 
   it("matches title, number, kind, repo, and labels", () => {
-    expect(
-      filterInboxItems(items, "checkout").map((row) => row.number),
-    ).toEqual([12]);
-    expect(filterInboxItems(items, "#4").map((row) => row.number)).toEqual([4]);
-    expect(filterInboxItems(items, "pull").map((row) => row.number)).toEqual([
-      12,
-    ]);
-    expect(filterInboxItems(items, "docs").map((row) => row.number)).toEqual([
-      4,
-    ]);
-    expect(filterInboxItems(items, "bug").map((row) => row.number)).toEqual([
-      12,
-    ]);
-  });
-});
+    expect(filterInboxItems(items, "checkout").map((row) => row.number)).toEqual([12])
+    expect(filterInboxItems(items, "#4").map((row) => row.number)).toEqual([4])
+    expect(filterInboxItems(items, "pull").map((row) => row.number)).toEqual([12])
+    expect(filterInboxItems(items, "docs").map((row) => row.number)).toEqual([4])
+    expect(filterInboxItems(items, "bug").map((row) => row.number)).toEqual([12])
+  })
+})
 
 describe("inboxStartDraft", () => {
   it("seeds the composer with the kind, title, and URL", () => {
@@ -410,10 +364,8 @@ describe("inboxStartDraft", () => {
           updatedAt: "2026-08-27T10:00:00Z",
         }),
       ),
-    ).toBe(
-      "Work on this GitHub issue:\n\n#10 Normalize streamed plan\nhttps://github.com/acme/web/issues/10\n",
-    );
-  });
+    ).toBe("Work on this GitHub issue:\n\n#10 Normalize streamed plan\nhttps://github.com/acme/web/issues/10\n")
+  })
 
   it("labels pull requests", () => {
     expect(
@@ -426,8 +378,8 @@ describe("inboxStartDraft", () => {
           updatedAt: "2026-08-27T10:00:00Z",
         }),
       ),
-    ).toContain("Work on this GitHub pull request:");
-  });
+    ).toContain("Work on this GitHub pull request:")
+  })
 
   it("seeds Linear issues with the identifier", () => {
     expect(
@@ -442,10 +394,8 @@ describe("inboxStartDraft", () => {
           updatedAt: "2026-08-27T10:00:00Z",
         }),
       ),
-    ).toBe(
-      "Work on this Linear issue:\n\nENG-9 Fix auth\nhttps://linear.app/acme/issue/ENG-9\n",
-    );
-  });
+    ).toBe("Work on this Linear issue:\n\nENG-9 Fix auth\nhttps://linear.app/acme/issue/ENG-9\n")
+  })
 
   it("uses GitLab merge request wording", () => {
     expect(
@@ -461,8 +411,8 @@ describe("inboxStartDraft", () => {
       ),
     ).toBe(
       "Work on this GitLab merge request:\n\n#12 Fix checkout\nhttps://gitlab.example.com/acme/web/-/merge_requests/12\n",
-    );
-  });
+    )
+  })
 
   it("includes a Linear description when provided", () => {
     expect(
@@ -478,9 +428,9 @@ describe("inboxStartDraft", () => {
         }),
         "Steps to reproduce the login failure.",
       ),
-    ).toContain("Steps to reproduce the login failure.");
-  });
-});
+    ).toContain("Steps to reproduce the login failure.")
+  })
+})
 
 describe("inboxItemKey", () => {
   it("keys Linear issues by identifier", () => {
@@ -494,8 +444,8 @@ describe("inboxItemKey", () => {
           updatedAt: "2026-08-27T10:00:00Z",
         }),
       ),
-    ).toBe("linear:eng-9");
-  });
+    ).toBe("linear:eng-9")
+  })
 
   it("keeps GitLab identities separate from GitHub", () => {
     const gitlab = item({
@@ -504,13 +454,11 @@ describe("inboxItemKey", () => {
       repo: "acme/web",
       url: "https://gitlab.example.com/acme/web/-/issues/9",
       updatedAt: "2026-08-27T10:00:00Z",
-    });
-    expect(inboxItemKey(gitlab)).toBe("gitlab:acme/web:issue:9");
-    expect(inboxItemKey(gitlab)).not.toBe(
-      inboxItemKey({ ...gitlab, provider: "github" }),
-    );
-  });
-});
+    })
+    expect(inboxItemKey(gitlab)).toBe("gitlab:acme/web:issue:9")
+    expect(inboxItemKey(gitlab)).not.toBe(inboxItemKey({ ...gitlab, provider: "github" }))
+  })
+})
 
 describe("inboxComposerCard", () => {
   it("builds a Linear chip without putting the draft in the title", () => {
@@ -526,7 +474,7 @@ describe("inboxComposerCard", () => {
         updatedAt: "2026-08-27T10:00:00Z",
       }),
       "Reset the session cookie.",
-    );
+    )
     expect(card).toMatchObject({
       provider: "linear",
       kind: "linear",
@@ -534,10 +482,10 @@ describe("inboxComposerCard", () => {
       title: "Fix auth",
       source: "Engineering",
       url: "https://linear.app/acme/issue/ENG-9",
-    });
-    expect(card.prompt).toContain("Work on this Linear issue:");
-    expect(card.prompt).toContain("Reset the session cookie.");
-  });
+    })
+    expect(card.prompt).toContain("Work on this Linear issue:")
+    expect(card.prompt).toContain("Reset the session cookie.")
+  })
 
   it("builds a GitHub chip from the repo and issue number", () => {
     const card = inboxComposerCard(
@@ -548,15 +496,15 @@ describe("inboxComposerCard", () => {
         url: "https://github.com/acme/web/issues/10",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    );
+    )
     expect(card).toMatchObject({
       provider: "github",
       kind: "issue",
       identifier: "#10",
       title: "Normalize streamed plan",
       source: "acme/web",
-    });
-  });
+    })
+  })
 
   it("builds a GitLab chip from the project and issue number", () => {
     const card = inboxComposerCard(
@@ -567,16 +515,16 @@ describe("inboxComposerCard", () => {
         url: "https://gitlab.example.com/acme/web/-/issues/10",
         updatedAt: "2026-08-27T10:00:00Z",
       }),
-    );
+    )
     expect(card).toMatchObject({
       provider: "gitlab",
       kind: "issue",
       identifier: "#10",
       title: "Normalize streamed plan",
       source: "acme/web",
-    });
-  });
-});
+    })
+  })
+})
 
 describe("composeInboxMessage", () => {
   it("sends the hidden prompt when the textarea is empty", () => {
@@ -592,10 +540,8 @@ describe("composeInboxMessage", () => {
         ),
         "  ",
       ),
-    ).toBe(
-      "Work on this GitHub issue:\n\n#10 Normalize streamed plan\nhttps://github.com/acme/web/issues/10",
-    );
-  });
+    ).toBe("Work on this GitHub issue:\n\n#10 Normalize streamed plan\nhttps://github.com/acme/web/issues/10")
+  })
 
   it("appends a user note after the hidden prompt", () => {
     expect(
@@ -610,10 +556,10 @@ describe("composeInboxMessage", () => {
         ),
         "Start with the parser.",
       ),
-    ).toContain("\n\nStart with the parser.");
-  });
+    ).toContain("\n\nStart with the parser.")
+  })
 
   it("returns the typed text when there is no card", () => {
-    expect(composeInboxMessage(undefined, " hello ")).toBe("hello");
-  });
-});
+    expect(composeInboxMessage(undefined, " hello ")).toBe("hello")
+  })
+})

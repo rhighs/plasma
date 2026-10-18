@@ -81,7 +81,9 @@ export function DialogSkills() {
           searchText: [skill.id, skill.description, where].filter(Boolean).join(" "),
           description: skill.description?.replace(/\s+/g, " ").trim(),
           footer: usageLabel(skill.usage),
-          details: [where ? `${where} · ${abbreviateHome(skill.path, paths.home)}` : abbreviateHome(skill.path, paths.home)],
+          details: [
+            where ? `${where} · ${abbreviateHome(skill.path, paths.home)}` : abbreviateHome(skill.path, paths.home),
+          ],
           onSelect: () => open(skill),
         }
       })
@@ -100,7 +102,10 @@ export function DialogSkills() {
           onTrigger: (option) => {
             const skill = (skills() ?? []).find((item) => item.id === option.value)
             if (!skill) return
-            void clipboard.write(skill.path).then((result) => toast.show(copyNotice(result))).catch(toast.error)
+            void clipboard
+              .write(skill.path)
+              .then((result) => toast.show(copyNotice(result)))
+              .catch(toast.error)
           },
         },
       ]}

@@ -1,6 +1,6 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import React from "react"
+import ReactDOM from "react-dom/client"
+import { getCurrentWindow } from "@tauri-apps/api/window"
 import {
   applyAccentColor,
   activateWindowAppearance,
@@ -19,14 +19,14 @@ import {
   loadThemePreference,
   loadThemeSaturation,
   watchSystemColorScheme,
-} from "../settings/model/appearance";
-import { FloatingAssistantChat } from "./ui/FloatingAssistantChat";
-import { homeDir } from "../../platform/tauri/fs";
-import { setHomeDir } from "../../shared/lib/paths";
-import { installNativeContextMenuGuard } from "../../shared/lib/nativeContextMenu";
-import "../../styles/index.css";
+} from "../settings/model/appearance"
+import { FloatingAssistantChat } from "./ui/FloatingAssistantChat"
+import { homeDir } from "../../platform/tauri/fs"
+import { setHomeDir } from "../../shared/lib/paths"
+import { installNativeContextMenuGuard } from "../../shared/lib/nativeContextMenu"
+import "../../styles/index.css"
 
-let appearanceKey = "";
+let appearanceKey = ""
 function applyFloatingAppearance() {
   const nextKey = JSON.stringify([
     loadAccentColor(),
@@ -37,32 +37,32 @@ function applyFloatingAppearance() {
     loadSidebarOpacity(),
     loadSidebarBlur(),
     loadBodyGlass(),
-  ]);
-  if (nextKey === appearanceKey) return;
-  appearanceKey = nextKey;
-  document.documentElement.classList.add("is-mac");
-  applyAccentColor(loadAccentColor());
-  applyThemeTint(loadThemeHue(), loadThemeSaturation());
-  applyThemeDarkLightness(loadThemeDarkLightness());
-  applySidebarOpacity(loadSidebarOpacity());
-  applySidebarBlur(loadSidebarBlur());
-  applyBodyGlass(loadBodyGlass());
-  const scheme = applyThemePreference(loadThemePreference());
-  activateWindowAppearance();
+  ])
+  if (nextKey === appearanceKey) return
+  appearanceKey = nextKey
+  document.documentElement.classList.add("is-mac")
+  applyAccentColor(loadAccentColor())
+  applyThemeTint(loadThemeHue(), loadThemeSaturation())
+  applyThemeDarkLightness(loadThemeDarkLightness())
+  applySidebarOpacity(loadSidebarOpacity())
+  applySidebarBlur(loadSidebarBlur())
+  applyBodyGlass(loadBodyGlass())
+  const scheme = applyThemePreference(loadThemePreference())
+  activateWindowAppearance()
   void getCurrentWindow()
     .setTheme(scheme)
-    .catch(() => undefined);
+    .catch(() => undefined)
 }
 
-applyFloatingAppearance();
-watchSystemColorScheme();
-installNativeContextMenuGuard();
-window.addEventListener("storage", applyFloatingAppearance);
+applyFloatingAppearance()
+watchSystemColorScheme()
+installNativeContextMenuGuard()
+window.addEventListener("storage", applyFloatingAppearance)
 void homeDir()
   .then(setHomeDir)
-  .catch(() => undefined);
+  .catch(() => undefined)
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <FloatingAssistantChat onShown={applyFloatingAppearance} />
   </React.StrictMode>,
-);
+)

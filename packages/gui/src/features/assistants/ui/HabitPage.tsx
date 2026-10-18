@@ -1,14 +1,8 @@
-import {
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
-import { Pause, Play, Trash2, Zap } from "../../../shared/ui/icons";
-import { IconButton } from "../../../app/shell/TitleBar";
-import { PageHeader } from "./assistantPanelParts";
-import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown";
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
+import { Pause, Play, Trash2, Zap } from "../../../shared/ui/icons"
+import { IconButton } from "../../../app/shell/TitleBar"
+import { PageHeader } from "./assistantPanelParts"
+import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown"
 import {
   habitRunningSince,
   habitScheduleLabel,
@@ -16,43 +10,41 @@ import {
   subscribeHabitsRunning,
   type Habit,
   type HabitRun,
-} from "../model/assistantHabits";
+} from "../model/assistantHabits"
 
 const dayTime = new Intl.DateTimeFormat(undefined, {
   weekday: "short",
   hour: "numeric",
   minute: "2-digit",
-});
+})
 const dateTime = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
   hour: "numeric",
   minute: "2-digit",
-});
+})
 
 export function when(at: number, now = Date.now()): string {
-  const date = new Date(at);
-  const today = new Date(now);
+  const date = new Date(at)
+  const today = new Date(now)
   if (date.toDateString() === today.toDateString())
-    return `Today ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(at)}`;
-  return now - at < 6 * 24 * 60 * 60 * 1000
-    ? dayTime.format(at)
-    : dateTime.format(at);
+    return `Today ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(at)}`
+  return now - at < 6 * 24 * 60 * 60 * 1000 ? dayTime.format(at) : dateTime.format(at)
 }
 
 function duration(ms: number): string {
-  const seconds = Math.max(1, Math.round(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return rest ? `${minutes}m ${rest}s` : `${minutes}m`
 }
 
 const OUTCOME: Record<HabitRun["outcome"], { label: string; dot: string }> = {
   posted: { label: "Messaged you", dot: "bg-[var(--assistant-color)]" },
   quiet: { label: "Nothing to report", dot: "bg-content/25" },
   failed: { label: "Couldn't finish", dot: "bg-red-500/70" },
-};
+}
 
 /** One habit up close: what it does, when, and how its recent runs went. */
 export function HabitPage({
@@ -64,18 +56,18 @@ export function HabitPage({
   onToggle,
   onRemove,
 }: {
-  habit: Habit;
+  habit: Habit
   /** The Assistant's color, for runs that reached the user. */
-  color: string;
-  cwd: string;
-  onBack: () => void;
-  onRunNow: () => void;
-  onToggle: () => void;
-  onRemove: () => void;
+  color: string
+  cwd: string
+  onBack: () => void
+  onRunNow: () => void
+  onToggle: () => void
+  onRemove: () => void
 }) {
-  const runningSince = useHabitRunning(habit.id);
-  const starting = runningSince == null && habitStarting(habit);
-  const runs = habit.runs ?? [];
+  const runningSince = useHabitRunning(habit.id)
+  const starting = runningSince == null && habitStarting(habit)
+  const runs = habit.runs ?? []
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
@@ -84,22 +76,13 @@ export function HabitPage({
     >
       <PageHeader title={habit.name} onBack={onBack}>
         <IconButton
-          label={
-            runningSince != null
-              ? "Already running"
-              : starting
-                ? "Starting"
-                : "Run now"
-          }
+          label={runningSince != null ? "Already running" : starting ? "Starting" : "Run now"}
           disabled={runningSince != null || starting}
           onClick={onRunNow}
         >
           <Zap className="size-3.5" strokeWidth={1.75} />
         </IconButton>
-        <IconButton
-          label={habit.enabled ? "Pause" : "Resume"}
-          onClick={onToggle}
-        >
+        <IconButton label={habit.enabled ? "Pause" : "Resume"} onClick={onToggle}>
           {habit.enabled ? (
             <Pause className="size-3.5" strokeWidth={1.75} />
           ) : (
@@ -113,9 +96,7 @@ export function HabitPage({
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-none">
         <dl className="flex flex-col gap-0.5 px-4 py-3 text-[12px]">
-          <Row label="Runs">
-            {habit.enabled ? habitScheduleLabel(habit.schedule) : "Paused"}
-          </Row>
+          <Row label="Runs">{habit.enabled ? habitScheduleLabel(habit.schedule) : "Paused"}</Row>
           {starting ? (
             <Row label="Next">Starting…</Row>
           ) : habit.enabled ? (
@@ -124,17 +105,13 @@ export function HabitPage({
         </dl>
 
         <Section title="What it does">
-          <p className="whitespace-pre-wrap px-2 text-[12px] leading-5 text-content/75">
-            {habit.instructions}
-          </p>
+          <p className="whitespace-pre-wrap px-2 text-[12px] leading-5 text-content/75">{habit.instructions}</p>
         </Section>
 
         <Section title="Recent runs">
           {runningSince != null ? <RunningRow since={runningSince} /> : null}
           {runs.length === 0 && runningSince == null ? (
-            <p className="px-2 py-3 text-[12px] text-content/40">
-              It hasn't run yet.
-            </p>
+            <p className="px-2 py-3 text-[12px] text-content/40">It hasn't run yet.</p>
           ) : (
             <ul className="flex flex-col gap-px">
               {runs.map((run) => (
@@ -145,7 +122,7 @@ export function HabitPage({
         </Section>
       </div>
     </div>
-  );
+  )
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -154,35 +131,31 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <dt className="flex h-7 items-center text-content/45">{label}</dt>
       <dd className="min-w-0 truncate text-content/85">{children}</dd>
     </div>
-  );
+  )
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-t border-stroke px-2 pb-4 pt-3">
-      <h4 className="px-2 pb-2 text-[11px] font-medium uppercase tracking-wide text-content/40">
-        {title}
-      </h4>
+      <h4 className="px-2 pb-2 text-[11px] font-medium uppercase tracking-wide text-content/40">{title}</h4>
       {children}
     </section>
-  );
+  )
 }
 
 /** When the habit's current run started, or undefined while it is idle. */
 export function useHabitRunning(habitId: string): number | undefined {
-  return useSyncExternalStore(subscribeHabitsRunning, () =>
-    habitRunningSince(habitId),
-  );
+  return useSyncExternalStore(subscribeHabitsRunning, () => habitRunningSince(habitId))
 }
 
 /** How long it has been running, ticking each second. */
 export function RunningFor({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return <span className="tabular-nums">{duration(now - since)}</span>;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return <span className="tabular-nums">{duration(now - since)}</span>
 }
 
 function RunningRow({ since }: { since: number }) {
@@ -194,14 +167,14 @@ function RunningRow({ since }: { since: number }) {
         <RunningFor since={since} />
       </span>
     </div>
-  );
+  )
 }
 
 function RunRow({ run, cwd }: { run: HabitRun; cwd: string }) {
-  const [open, setOpen] = useState(false);
-  const detail = run.report ?? run.error;
-  const outcome = OUTCOME[run.outcome];
-  const expanded = open && !!detail;
+  const [open, setOpen] = useState(false)
+  const detail = run.report ?? run.error
+  const outcome = OUTCOME[run.outcome]
+  const expanded = open && !!detail
   return (
     // An open run is one card: the row and its report share a background,
     // and the report starts where the outcome text does.
@@ -216,9 +189,7 @@ function RunRow({ run, cwd }: { run: HabitRun; cwd: string }) {
         }`}
       >
         <span className={`size-2 shrink-0 rounded-full ${outcome.dot}`} />
-        <span className="min-w-0 flex-1 truncate text-content/85">
-          {outcome.label}
-        </span>
+        <span className="min-w-0 flex-1 truncate text-content/85">{outcome.label}</span>
         <span className="shrink-0 tabular-nums text-content/40">
           {when(run.at)}
           {run.durationMs ? ` · ${duration(run.durationMs)}` : ""}
@@ -240,5 +211,5 @@ function RunRow({ run, cwd }: { run: HabitRun; cwd: string }) {
         </div>
       ) : null}
     </li>
-  );
+  )
 }

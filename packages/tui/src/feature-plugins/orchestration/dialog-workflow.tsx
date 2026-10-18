@@ -167,9 +167,7 @@ export function WorkflowLauncher(props: {
 
   // Keep the cursor visible inside the scrollbox without owning a scroll model.
   const reveal = () => {
-    const index = visuals().findIndex(
-      (visual) => visual.kind === "item" && visual.item === selected(),
-    )
+    const index = visuals().findIndex((visual) => visual.kind === "item" && visual.item === selected())
     if (index < 0 || !scroll?.height) return
     const target = scroll.getChildren()[index]
     if (!target) return
@@ -184,17 +182,8 @@ export function WorkflowLauncher(props: {
     ),
   )
 
-  const hints = () =>
-    [
-      "↑↓ move",
-      "⏎ run or open",
-      savable() ? "alt+s save" : "",
-      "esc close",
-    ]
-      .filter(Boolean)
-      .join(SEP)
-  const meta = () =>
-    loaded() ? `${definitions().length} workflows${SEP}${runs().length} recent` : "loading…"
+  const hints = () => ["↑↓ move", "⏎ run or open", savable() ? "alt+s save" : "", "esc close"].filter(Boolean).join(SEP)
+  const meta = () => (loaded() ? `${definitions().length} workflows${SEP}${runs().length} recent` : "loading…")
 
   return (
     <box flexDirection="column" flexShrink={1} minHeight={0}>
@@ -265,12 +254,7 @@ export function WorkflowLauncher(props: {
   )
 }
 
-function LauncherRow(props: {
-  context: Context
-  visual: Visual
-  selected: boolean
-  onSelect: () => void
-}) {
+function LauncherRow(props: { context: Context; visual: Visual; selected: boolean; onSelect: () => void }) {
   const theme = () => props.context.theme
   if (props.visual.kind === "header")
     return (
@@ -297,7 +281,9 @@ function LauncherRow(props: {
         onSelect={props.onSelect}
       />
     )
-  return <RunRow context={props.context} run={props.visual.item.run} selected={props.selected} onSelect={props.onSelect} />
+  return (
+    <RunRow context={props.context} run={props.visual.item.run} selected={props.selected} onSelect={props.onSelect} />
+  )
 }
 
 function DefinitionRow(props: {
@@ -308,8 +294,7 @@ function DefinitionRow(props: {
 }) {
   const theme = () => props.context.theme
   const phases = () => (props.definition.phases ?? []).map((phase) => phase.title).join(SEP)
-  const details = () =>
-    [phases() ? `phases${SEP}${phases()}` : "", props.definition.path ?? ""].filter(Boolean)
+  const details = () => [phases() ? `phases${SEP}${phases()}` : "", props.definition.path ?? ""].filter(Boolean)
   return (
     <box
       flexDirection="column"
@@ -343,12 +328,7 @@ function DefinitionRow(props: {
   )
 }
 
-function RunRow(props: {
-  context: Context
-  run: WorkflowRun
-  selected: boolean
-  onSelect: () => void
-}) {
+function RunRow(props: { context: Context; run: WorkflowRun; selected: boolean; onSelect: () => void }) {
   const theme = () => props.context.theme
   const input = () => props.run.input?.split("\n")[0]?.trim()
   const age = () => clock(Math.max(0, Date.now() - (props.run.time.completed ?? props.run.time.updated)))

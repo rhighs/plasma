@@ -1,6 +1,6 @@
-import type { AgentModel } from "../../../../features/sessions/model/models";
-import { setHarnessModels } from "../../../../features/sessions/model/models";
-import type { SupercodeCatalog, SupercodeTransport } from "./supercodeTransport";
+import type { AgentModel } from "../../../../features/sessions/model/models"
+import { setHarnessModels } from "../../../../features/sessions/model/models"
+import type { SupercodeCatalog, SupercodeTransport } from "./supercodeTransport"
 
 /**
  * Supercode's catalog is the server's: providers and models are whatever the
@@ -10,22 +10,22 @@ import type { SupercodeCatalog, SupercodeTransport } from "./supercodeTransport"
 export function modelsFromCatalog(catalog: SupercodeCatalog): AgentModel[] {
   return catalog.models
     .map((model) => {
-      const provider = catalog.providers.find((entry) => entry.id === model.providerID);
+      const provider = catalog.providers.find((entry) => entry.id === model.providerID)
       return {
         id: `supercode:${model.providerID}/${model.id}`,
         harness: "supercode" as const,
         name: model.name,
         nativeId: model.id,
         provider: { id: model.providerID, name: provider?.name ?? model.providerID },
-      };
+      }
     })
-    .sort((left, right) => left.name.localeCompare(right.name));
+    .sort((left, right) => left.name.localeCompare(right.name))
 }
 
 export async function refreshSupercodeCatalog(transport: SupercodeTransport): Promise<void> {
-  const catalog = await transport.catalog();
-  const models = modelsFromCatalog(catalog);
-  if (models.length > 0) setHarnessModels("supercode", models);
+  const catalog = await transport.catalog()
+  const models = modelsFromCatalog(catalog)
+  if (models.length > 0) setHarnessModels("supercode", models)
 }
 
 export const SUPERCODE_FALLBACK_MODELS: AgentModel[] = [
@@ -35,4 +35,4 @@ export const SUPERCODE_FALLBACK_MODELS: AgentModel[] = [
     name: "Server default",
     nativeId: "default",
   },
-];
+]

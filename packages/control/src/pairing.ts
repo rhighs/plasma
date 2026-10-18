@@ -47,7 +47,7 @@ const notFound = () => new PairingRequestNotFoundError({ message: "No such pairi
 function freshUserCode() {
   const bytes = crypto.getRandomValues(new Uint8Array(8))
   const body = Array.from(bytes, (byte) => userCodeAlphabet[byte % userCodeAlphabet.length]).join("")
-  return `${body.slice(0, 4)}-${body.slice(4)}` as RemotePairing.UserCode
+  return RemotePairing.UserCode.make(`${body.slice(0, 4)}-${body.slice(4)}`)
 }
 
 export function make(
@@ -193,8 +193,7 @@ export function make(
         const row = rows[0]
         if (row === undefined) return yield* Effect.fail(notFound())
         const status = statusOf(row, Date.now())
-        if (status === "expired" || status === "consumed" || status === "denied")
-          return yield* Effect.fail(notFound())
+        if (status === "expired" || status === "consumed" || status === "denied") return yield* Effect.fail(notFound())
         if (status === "approved" && row.approved_by === null) return yield* Effect.fail(notFound())
         return previewOf(row)
       })
@@ -206,8 +205,7 @@ export function make(
         const timestamp = Date.now()
         if (row === undefined) return yield* Effect.fail(notFound())
         const status = statusOf(row, timestamp)
-        if (status === "expired" || status === "consumed" || status === "denied")
-          return yield* Effect.fail(notFound())
+        if (status === "expired" || status === "consumed" || status === "denied") return yield* Effect.fail(notFound())
 
         // Once a request belongs to an account, no other account may touch it,
         // and no account may re-approve it into a second machine.
@@ -219,7 +217,8 @@ export function make(
 
         if (!input.approve) {
           yield* Effect.promise(
-            () => db.sql`UPDATE pairing_request SET denied_at = ${timestamp} WHERE id = ${row.id} AND denied_at IS NULL`,
+            () =>
+              db.sql`UPDATE pairing_request SET denied_at = ${timestamp} WHERE id = ${row.id} AND denied_at IS NULL`,
           ).pipe(Effect.orDie)
           yield* audit.record({
             accountID,

@@ -11,28 +11,22 @@ import {
   splitPane,
   type PaneEdge,
   type WorkspaceTab,
-} from "./layout";
-import { projectName } from "../../../shared/lib/paths";
-import { sameProjectPath } from "../../projects/model/recents";
-import {
-  sessionWorkCwd,
-  type Session,
-} from "../../sessions/model/session";
+} from "./layout"
+import { projectName } from "../../../shared/lib/paths"
+import { sameProjectPath } from "../../projects/model/recents"
+import { sessionWorkCwd, type Session } from "../../sessions/model/session"
 
-export function workspaceTabCwd(
-  tab: WorkspaceTab,
-  sessions: readonly Pick<Session, "id" | "cwd">[],
-): string | null {
+export function workspaceTabCwd(tab: WorkspaceTab, sessions: readonly Pick<Session, "id" | "cwd">[]): string | null {
   for (const id of leafIds(tab.layout)) {
-    const session = sessions.find((entry) => entry.id === id);
-    if (session?.cwd && session.cwd !== "~") return session.cwd;
+    const session = sessions.find((entry) => entry.id === id)
+    if (session?.cwd && session.cwd !== "~") return session.cwd
   }
 
-  const file = focusedFileTab(tab);
-  const cwd = file?.projectCwd ?? file?.cwd;
-  if (cwd && cwd !== "~") return cwd;
+  const file = focusedFileTab(tab)
+  const cwd = file?.projectCwd ?? file?.cwd
+  if (cwd && cwd !== "~") return cwd
 
-  return null;
+  return null
 }
 
 /** Working copy a tab runs in: its first session's worktree, else the folder
@@ -42,11 +36,11 @@ export function workspaceTabWorktree(
   sessions: readonly Pick<Session, "id" | "cwd" | "worktreeCwd">[],
 ): string | null {
   for (const id of leafIds(tab.layout)) {
-    const session = sessions.find((entry) => entry.id === id);
-    if (session?.cwd && session.cwd !== "~") return sessionWorkCwd(session);
+    const session = sessions.find((entry) => entry.id === id)
+    if (session?.cwd && session.cwd !== "~") return sessionWorkCwd(session)
   }
-  const cwd = focusedFileTab(tab)?.cwd;
-  return cwd && cwd !== "~" ? cwd : null;
+  const cwd = focusedFileTab(tab)?.cwd
+  return cwd && cwd !== "~" ? cwd : null
 }
 
 /** Tabs without a working copy show in every worktree. */
@@ -55,40 +49,31 @@ export function tabInWorktree(
   sessions: readonly Pick<Session, "id" | "cwd" | "worktreeCwd">[],
   worktree: string,
 ): boolean {
-  const cwd = workspaceTabWorktree(tab, sessions);
-  return !cwd || sameProjectPath(cwd, worktree);
+  const cwd = workspaceTabWorktree(tab, sessions)
+  return !cwd || sameProjectPath(cwd, worktree)
 }
 
 export function focusedWorkspaceTabCwd(
   tab: WorkspaceTab,
   sessions: readonly Pick<Session, "id" | "cwd">[],
 ): string | null {
-  const session = sessions.find((entry) => entry.id === tab.focusedId);
-  const file = focusedFileTab(tab);
-  return (
-    session?.cwd ?? file?.projectCwd ?? file?.cwd ?? workspaceTabCwd(tab, sessions)
-  );
+  const session = sessions.find((entry) => entry.id === tab.focusedId)
+  const file = focusedFileTab(tab)
+  return session?.cwd ?? file?.projectCwd ?? file?.cwd ?? workspaceTabCwd(tab, sessions)
 }
 
-export function workspaceTabProject(
-  tab: WorkspaceTab,
-  sessions: Session[],
-): string | null {
-  const cwd = workspaceTabCwd(tab, sessions);
-  if (!cwd) return null;
-  const name = projectName(cwd);
-  return name === "~" ? null : name;
+export function workspaceTabProject(tab: WorkspaceTab, sessions: Session[]): string | null {
+  const cwd = workspaceTabCwd(tab, sessions)
+  if (!cwd) return null
+  const name = projectName(cwd)
+  return name === "~" ? null : name
 }
 
-export function findTabForProject(
-  tabs: WorkspaceTab[],
-  sessions: Session[],
-  path: string,
-): WorkspaceTab | undefined {
+export function findTabForProject(tabs: WorkspaceTab[], sessions: Session[], path: string): WorkspaceTab | undefined {
   return tabs.find((tab) => {
-    const cwd = workspaceTabCwd(tab, sessions);
-    return cwd ? sameProjectPath(cwd, path) : false;
-  });
+    const cwd = workspaceTabCwd(tab, sessions)
+    return cwd ? sameProjectPath(cwd, path) : false
+  })
 }
 
 /** A tab is only openable as a chat when its session object is also mounted. */
@@ -97,8 +82,8 @@ export function findOpenSessionTab(
   sessions: readonly Pick<Session, "id">[],
   sessionId: string,
 ): WorkspaceTab | undefined {
-  if (!sessions.some((session) => session.id === sessionId)) return undefined;
-  return tabs.find((tab) => leafIds(tab.layout).includes(sessionId));
+  if (!sessions.some((session) => session.id === sessionId)) return undefined
+  return tabs.find((tab) => leafIds(tab.layout).includes(sessionId))
 }
 
 /** Show another session in the focused pane without changing the active tab. */
@@ -108,21 +93,17 @@ export function switchSessionInTab(
   currentSessionId: string,
   targetSessionId: string,
 ): WorkspaceTab[] | null {
-  const activeTab = tabs.find((tab) => tab.id === activeTabId);
-  if (!activeTab || activeTab.diffFocused) return null;
-  if (activeTab.focusedId !== currentSessionId) return null;
-  if (!leafIds(activeTab.layout).includes(currentSessionId)) return null;
-  if (currentSessionId === targetSessionId) return null;
+  const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  if (!activeTab || activeTab.diffFocused) return null
+  if (activeTab.focusedId !== currentSessionId) return null
+  if (!leafIds(activeTab.layout).includes(currentSessionId)) return null
+  if (currentSessionId === targetSessionId) return null
 
-  const targetTab = tabs.find((tab) =>
-    leafIds(tab.layout).includes(targetSessionId),
-  );
+  const targetTab = tabs.find((tab) => leafIds(tab.layout).includes(targetSessionId))
   if (targetTab?.id === activeTabId) {
     return tabs.map((tab) =>
-      tab.id === activeTabId
-        ? { ...tab, focusedId: targetSessionId, diffFocused: false }
-        : tab,
-    );
+      tab.id === activeTabId ? { ...tab, focusedId: targetSessionId, diffFocused: false } : tab,
+    )
   }
 
   return tabs.map((tab) => {
@@ -132,18 +113,17 @@ export function switchSessionInTab(
         layout: replaceLeafId(tab.layout, currentSessionId, targetSessionId),
         focusedId: targetSessionId,
         diffFocused: false,
-      };
+      }
     }
     if (tab.id === targetTab?.id) {
       return {
         ...tab,
         layout: replaceLeafId(tab.layout, targetSessionId, currentSessionId),
-        focusedId:
-          tab.focusedId === targetSessionId ? currentSessionId : tab.focusedId,
-      };
+        focusedId: tab.focusedId === targetSessionId ? currentSessionId : tab.focusedId,
+      }
     }
-    return tab;
-  });
+    return tab
+  })
 }
 
 /** Add a chat beside a file-only tab so an add-to-chat request has a target. */
@@ -152,41 +132,33 @@ export function openAddToChatSessionPane({
   sessions,
   sessionId,
 }: {
-  tab: WorkspaceTab;
-  sessions: readonly Pick<Session, "id">[];
-  sessionId: string;
+  tab: WorkspaceTab
+  sessions: readonly Pick<Session, "id">[]
+  sessionId: string
 }): WorkspaceTab | null {
-  const paneIds = leafIds(tab.layout);
-  const sessionIds = new Set(sessions.map((session) => session.id));
-  if (paneIds.some((id) => sessionIds.has(id))) return null;
+  const paneIds = leafIds(tab.layout)
+  const sessionIds = new Set(sessions.map((session) => session.id))
+  if (paneIds.some((id) => sessionIds.has(id))) return null
 
-  const sourceId = paneIds.includes(tab.focusedId)
-    ? tab.focusedId
-    : firstLeafId(tab.layout);
+  const sourceId = paneIds.includes(tab.focusedId) ? tab.focusedId : firstLeafId(tab.layout)
   return {
     ...tab,
     layout: splitPane(tab.layout, sourceId, "right", sessionId),
     focusedId: sessionId,
     diffFocused: false,
-  };
+  }
 }
 
-export function filterTabsForProject(
-  tabs: WorkspaceTab[],
-  sessions: Session[],
-  path: string,
-): WorkspaceTab[] {
+export function filterTabsForProject(tabs: WorkspaceTab[], sessions: Session[], path: string): WorkspaceTab[] {
   return tabs.filter((tab) => {
-    const cwd = workspaceTabCwd(tab, sessions);
-    return cwd ? sameProjectPath(cwd, path) : false;
-  });
+    const cwd = workspaceTabCwd(tab, sessions)
+    return cwd ? sameProjectPath(cwd, path) : false
+  })
 }
 
-export type WorkspaceTabCloseScope = "project" | "workspace";
+export type WorkspaceTabCloseScope = "project" | "workspace"
 
-export type WorkspaceTabClosePlan =
-  | { action: "keep" }
-  | { action: "close"; nextActiveTabId?: string };
+export type WorkspaceTabClosePlan = { action: "keep" } | { action: "close"; nextActiveTabId?: string }
 
 export function planWorkspaceTabClose({
   tabs,
@@ -195,52 +167,52 @@ export function planWorkspaceTabClose({
   scope,
   worktreeOf,
 }: {
-  tabs: WorkspaceTab[];
-  sessions: Session[];
-  closingTabId: string;
-  scope: WorkspaceTabCloseScope;
+  tabs: WorkspaceTab[]
+  sessions: Session[]
+  closingTabId: string
+  scope: WorkspaceTabCloseScope
   /** When given, the next tab also has to share the closing tab's worktree,
    * so closing a tab never leaves the worktree on screen. */
-  worktreeOf?: (tab: WorkspaceTab) => string | null;
+  worktreeOf?: (tab: WorkspaceTab) => string | null
 }): WorkspaceTabClosePlan {
-  const closingIndex = tabs.findIndex((tab) => tab.id === closingTabId);
-  if (closingIndex < 0) return { action: "keep" };
+  const closingIndex = tabs.findIndex((tab) => tab.id === closingTabId)
+  if (closingIndex < 0) return { action: "keep" }
 
-  const remaining = tabs.filter((tab) => tab.id !== closingTabId);
-  if (remaining.length === 0) return { action: "keep" };
+  const remaining = tabs.filter((tab) => tab.id !== closingTabId)
+  if (remaining.length === 0) return { action: "keep" }
 
-  const globalTarget = remaining[Math.max(0, closingIndex - 1)] ?? remaining[0];
+  const globalTarget = remaining[Math.max(0, closingIndex - 1)] ?? remaining[0]
   if (scope === "workspace") {
-    return { action: "close", nextActiveTabId: globalTarget?.id };
+    return { action: "close", nextActiveTabId: globalTarget?.id }
   }
 
-  const closingCwd = workspaceTabCwd(tabs[closingIndex], sessions);
+  const closingCwd = workspaceTabCwd(tabs[closingIndex], sessions)
   if (!closingCwd) {
-    return { action: "close", nextActiveTabId: globalTarget?.id };
+    return { action: "close", nextActiveTabId: globalTarget?.id }
   }
-  const closingWorktree = worktreeOf?.(tabs[closingIndex]) ?? null;
+  const closingWorktree = worktreeOf?.(tabs[closingIndex]) ?? null
   const sameScope = (tab: WorkspaceTab) => {
-    const cwd = workspaceTabCwd(tab, sessions);
-    if (!cwd || !sameProjectPath(cwd, closingCwd)) return false;
-    const worktree = closingWorktree && worktreeOf?.(tab);
-    return !worktree || sameProjectPath(worktree, closingWorktree);
-  };
+    const cwd = workspaceTabCwd(tab, sessions)
+    if (!cwd || !sameProjectPath(cwd, closingCwd)) return false
+    const worktree = closingWorktree && worktreeOf?.(tab)
+    return !worktree || sameProjectPath(worktree, closingWorktree)
+  }
 
   for (let index = closingIndex - 1; index >= 0; index -= 1) {
     if (sameScope(tabs[index])) {
-      return { action: "close", nextActiveTabId: tabs[index].id };
+      return { action: "close", nextActiveTabId: tabs[index].id }
     }
   }
 
   for (let index = closingIndex + 1; index < tabs.length; index += 1) {
     if (sameScope(tabs[index])) {
-      return { action: "close", nextActiveTabId: tabs[index].id };
+      return { action: "close", nextActiveTabId: tabs[index].id }
     }
   }
 
   // Deck mode is one project (and worktree) at a time. Closing the last tab
   // there must not jump to another one's tab; the caller keeps this one.
-  return { action: "keep" };
+  return { action: "keep" }
 }
 
 /**
@@ -258,48 +230,44 @@ export function applyPlaceSessionOnPane({
   scope,
   createReplacement,
 }: {
-  tabs: WorkspaceTab[];
-  sessions: Session[];
-  sessionId: string;
-  targetId: string;
-  edge: PaneEdge;
-  replaceTarget: boolean;
-  scope: WorkspaceTabCloseScope;
-  createReplacement: (seed: Session | undefined) => Session;
+  tabs: WorkspaceTab[]
+  sessions: Session[]
+  sessionId: string
+  targetId: string
+  edge: PaneEdge
+  replaceTarget: boolean
+  scope: WorkspaceTabCloseScope
+  createReplacement: (seed: Session | undefined) => Session
 }): {
-  tabs: WorkspaceTab[];
-  sessions: Session[];
-  activeTabId: string;
+  tabs: WorkspaceTab[]
+  sessions: Session[]
+  activeTabId: string
 } | null {
-  if (sessionId === targetId) return null;
-  const targetIndex = tabs.findIndex((tab) =>
-    leafIds(tab.layout).includes(targetId),
-  );
-  if (targetIndex < 0) return null;
+  if (sessionId === targetId) return null
+  const targetIndex = tabs.findIndex((tab) => leafIds(tab.layout).includes(targetId))
+  if (targetIndex < 0) return null
 
-  let nextSessions = replaceTarget
-    ? sessions.filter((session) => session.id !== targetId)
-    : sessions;
-  const targetTabId = tabs[targetIndex]!.id;
+  let nextSessions = replaceTarget ? sessions.filter((session) => session.id !== targetId) : sessions
+  const targetTabId = tabs[targetIndex]!.id
 
   let nextTabs = tabs.map((tab, index) => {
-    if (index !== targetIndex) return tab;
+    if (index !== targetIndex) return tab
     const layout = replaceTarget
       ? replaceLeafId(tab.layout, targetId, sessionId)
-      : placePane(tab.layout, sessionId, targetId, edge);
-    return { ...tab, layout, focusedId: sessionId, diffFocused: false };
-  });
+      : placePane(tab.layout, sessionId, targetId, edge)
+    return { ...tab, layout, focusedId: sessionId, diffFocused: false }
+  })
 
   for (const tab of [...nextTabs]) {
-    if (tab.id === targetTabId) continue;
-    if (!leafIds(tab.layout).includes(sessionId)) continue;
-    const tabIndex = nextTabs.findIndex((entry) => entry.id === tab.id);
-    if (tabIndex < 0) continue;
+    if (tab.id === targetTabId) continue
+    if (!leafIds(tab.layout).includes(sessionId)) continue
+    const tabIndex = nextTabs.findIndex((entry) => entry.id === tab.id)
+    if (tabIndex < 0) continue
 
-    const closed = closeLeaf(tab, sessionId);
+    const closed = closeLeaf(tab, sessionId)
     if (closed) {
-      nextTabs[tabIndex] = closed;
-      continue;
+      nextTabs[tabIndex] = closed
+      continue
     }
 
     const closePlan = planWorkspaceTabClose({
@@ -307,16 +275,14 @@ export function applyPlaceSessionOnPane({
       sessions: nextSessions,
       closingTabId: tab.id,
       scope,
-    });
+    })
     if (closePlan.action === "close") {
-      nextTabs = nextTabs.filter((entry) => entry.id !== tab.id);
-      continue;
+      nextTabs = nextTabs.filter((entry) => entry.id !== tab.id)
+      continue
     }
 
-    const replacement = createReplacement(
-      nextSessions.find((session) => session.id === sessionId),
-    );
-    nextSessions = [...nextSessions, replacement];
+    const replacement = createReplacement(nextSessions.find((session) => session.id === sessionId))
+    nextSessions = [...nextSessions, replacement]
     nextTabs[tabIndex] = {
       ...tab,
       layout: leaf(replacement.id),
@@ -325,10 +291,10 @@ export function applyPlaceSessionOnPane({
       terminalPanes: [],
       diffOpen: false,
       diffFocused: false,
-    };
+    }
   }
 
-  return { tabs: nextTabs, sessions: nextSessions, activeTabId: targetTabId };
+  return { tabs: nextTabs, sessions: nextSessions, activeTabId: targetTabId }
 }
 
 /**
@@ -343,52 +309,45 @@ export function applyPlaceTabOnPane({
   edge,
   replaceTarget,
 }: {
-  tabs: WorkspaceTab[];
-  sessions: Session[];
-  sourceTabId: string;
-  targetId: string;
-  edge: PaneEdge;
-  replaceTarget: boolean;
+  tabs: WorkspaceTab[]
+  sessions: Session[]
+  sourceTabId: string
+  targetId: string
+  edge: PaneEdge
+  replaceTarget: boolean
 }): {
-  tabs: WorkspaceTab[];
-  sessions: Session[];
-  activeTabId: string;
-  focusedId: string;
+  tabs: WorkspaceTab[]
+  sessions: Session[]
+  activeTabId: string
+  focusedId: string
 } | null {
-  const source = tabs.find((tab) => tab.id === sourceTabId);
-  const target = tabs.find((tab) => leafIds(tab.layout).includes(targetId));
-  if (!source || !target || source.id === target.id) return null;
+  const source = tabs.find((tab) => tab.id === sourceTabId)
+  const target = tabs.find((tab) => leafIds(tab.layout).includes(targetId))
+  if (!source || !target || source.id === target.id) return null
 
-  const targetIds = new Set(leafIds(target.layout));
-  if (leafIds(source.layout).some((id) => targetIds.has(id))) return null;
+  const targetIds = new Set(leafIds(target.layout))
+  if (leafIds(source.layout).some((id) => targetIds.has(id))) return null
 
   const layout = replaceTarget
     ? replacePaneWithLayout(target.layout, targetId, source.layout)
-    : placeLayout(target.layout, source.layout, targetId, edge);
+    : placeLayout(target.layout, source.layout, targetId, edge)
   const merged: WorkspaceTab = {
     ...target,
     layout,
     focusedId: source.focusedId,
     editorPanes: [...target.editorPanes, ...source.editorPanes],
-    terminalPanes: [
-      ...(target.terminalPanes ?? []),
-      ...(source.terminalPanes ?? []),
-    ],
+    terminalPanes: [...(target.terminalPanes ?? []), ...(source.terminalPanes ?? [])],
     diffFocused: false,
-  };
-  const nextTabs = tabs
-    .filter((tab) => tab.id !== source.id)
-    .map((tab) => (tab.id === target.id ? merged : tab));
-  const nextSessions = replaceTarget
-    ? sessions.filter((session) => session.id !== targetId)
-    : sessions;
+  }
+  const nextTabs = tabs.filter((tab) => tab.id !== source.id).map((tab) => (tab.id === target.id ? merged : tab))
+  const nextSessions = replaceTarget ? sessions.filter((session) => session.id !== targetId) : sessions
 
   return {
     tabs: nextTabs,
     sessions: nextSessions,
     activeTabId: target.id,
     focusedId: source.focusedId,
-  };
+  }
 }
 
 /**
@@ -402,51 +361,40 @@ export function applyDetachPaneToTab({
   position,
   createTabId = () => crypto.randomUUID(),
 }: {
-  tabs: WorkspaceTab[];
-  paneId: string;
-  targetTabId: string;
-  position: "before" | "after";
-  createTabId?: () => string;
+  tabs: WorkspaceTab[]
+  paneId: string
+  targetTabId: string
+  position: "before" | "after"
+  createTabId?: () => string
 }): {
-  tabs: WorkspaceTab[];
-  activeTabId: string;
-  focusedId: string;
+  tabs: WorkspaceTab[]
+  activeTabId: string
+  focusedId: string
 } | null {
-  const sourceIndex = tabs.findIndex((tab) =>
-    leafIds(tab.layout).includes(paneId),
-  );
+  const sourceIndex = tabs.findIndex((tab) => leafIds(tab.layout).includes(paneId))
   if (sourceIndex < 0 || leafIds(tabs[sourceIndex]!.layout).length < 2) {
-    return null;
+    return null
   }
 
-  const source = tabs[sourceIndex]!;
-  const remaining = closeLeaf(source, paneId);
-  if (!remaining) return null;
+  const source = tabs[sourceIndex]!
+  const remaining = closeLeaf(source, paneId)
+  if (!remaining) return null
 
-  const editorPane = source.editorPanes.find((pane) => pane.id === paneId);
-  const terminalPane = (source.terminalPanes ?? []).find(
-    (pane) => pane.id === paneId,
-  );
+  const editorPane = source.editorPanes.find((pane) => pane.id === paneId)
+  const terminalPane = (source.terminalPanes ?? []).find((pane) => pane.id === paneId)
   const nextSource: WorkspaceTab = {
     ...remaining,
     editorPanes: source.editorPanes.filter((pane) => pane.id !== paneId),
-    terminalPanes: (source.terminalPanes ?? []).filter(
-      (pane) => pane.id !== paneId,
-    ),
-  };
-  const withoutDetached = tabs.map((tab, index) =>
-    index === sourceIndex ? nextSource : tab,
-  );
-  const targetIndex = withoutDetached.findIndex(
-    (tab) => tab.id === targetTabId,
-  );
-  if (targetIndex < 0) return null;
+    terminalPanes: (source.terminalPanes ?? []).filter((pane) => pane.id !== paneId),
+  }
+  const withoutDetached = tabs.map((tab, index) => (index === sourceIndex ? nextSource : tab))
+  const targetIndex = withoutDetached.findIndex((tab) => tab.id === targetTabId)
+  if (targetIndex < 0) return null
 
-  const insertAt = targetIndex + (position === "after" ? 1 : 0);
+  const insertAt = targetIndex + (position === "after" ? 1 : 0)
   const keepsSourceGroup =
     !!source.groupId &&
-    (withoutDetached[insertAt - 1]?.groupId === source.groupId ||
-      withoutDetached[insertAt]?.groupId === source.groupId);
+    (withoutDetached[insertAt - 1]?.groupId === source.groupId || withoutDetached[insertAt]?.groupId === source.groupId)
   const detached: WorkspaceTab = {
     kind: "session",
     id: createTabId(),
@@ -457,16 +405,14 @@ export function applyDetachPaneToTab({
     diffOpen: false,
     diffFocused: false,
     ...(keepsSourceGroup ? { groupId: source.groupId } : {}),
-  };
-  const nextTabs = withoutDetached.slice();
-  nextTabs.splice(insertAt, 0, detached);
-  return { tabs: nextTabs, activeTabId: detached.id, focusedId: paneId };
+  }
+  const nextTabs = withoutDetached.slice()
+  nextTabs.splice(insertAt, 0, detached)
+  return { tabs: nextTabs, activeTabId: detached.id, focusedId: paneId }
 }
 
-export function isGroupableProject(
-  project: string | null,
-): project is string {
-  return !!project && project !== "~";
+export function isGroupableProject(project: string | null): project is string {
+  return !!project && project !== "~"
 }
 
 export function replaceGroupInTabOrder(
@@ -475,7 +421,7 @@ export function replaceGroupInTabOrder(
   length: number,
   newGroupIds: string[],
 ): string[] {
-  const next = allIds.slice();
-  next.splice(startIndex, length, ...newGroupIds);
-  return next;
+  const next = allIds.slice()
+  next.splice(startIndex, length, ...newGroupIds)
+  return next
 }

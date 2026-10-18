@@ -61,7 +61,9 @@ const handler = Effect.fn("cli.session.prune")(function* (
   }
   process.stdout.write(`Deleted ${count}${EOL}`)
   if (sessions.length)
-    process.stdout.write(`Run \`supercode db vacuum\` with the service stopped to return the freed space to disk.${EOL}`)
+    process.stdout.write(
+      `Run \`supercode db vacuum\` with the service stopped to return the freed space to disk.${EOL}`,
+    )
 })
 
 export default Runtime.handler(Commands.commands.session.commands.prune, (input) =>

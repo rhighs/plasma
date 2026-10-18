@@ -66,10 +66,7 @@ function setup(
     const found = stores.get(key)
     if (found) return found
     const value = { ...input.initial }
-    const entry = [
-      value,
-      async (mutation: (draft: Record<string, unknown>) => void) => void mutation(value),
-    ] as const
+    const entry = [value, async (mutation: (draft: Record<string, unknown>) => void) => void mutation(value)] as const
     stores.set(key, entry)
     return entry
   }

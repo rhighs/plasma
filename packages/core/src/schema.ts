@@ -55,7 +55,9 @@ export type DeepMutable<T> = T extends string | number | boolean | bigint | symb
  *   const id = QuestionID.make("question-1")
  *   Schema.decodeUnknownEffect(QuestionID)(input)
  */
-type NewtypeSchema<Self, Tag extends string, S extends Schema.Top> = (abstract new (_: never) => {
+type NewtypeSchema<Self, Tag extends string, S extends Schema.Top> = (abstract new (
+  _: never,
+) => {
   readonly _newtype: Tag
 }) &
   Schema.BottomWithoutNew<

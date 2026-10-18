@@ -127,7 +127,7 @@ export const make = <Key, E, Reason = never>(options: {
             }).pipe(
               Effect.andThen(
                 execution.publishSettlement
-                  ? options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void
+                  ? (options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)
                   : Effect.void,
               ),
             ),

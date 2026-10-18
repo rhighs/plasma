@@ -446,4 +446,3 @@ export function moveOpenSession(session: SessionInfo, event: Extract<SupercodeEv
     time: { ...session.time, updated: Math.max(session.time.updated, event.created) },
   }
 }
-

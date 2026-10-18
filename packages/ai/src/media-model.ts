@@ -12,7 +12,7 @@ import { AIError, HttpOptions, InvalidRequestError, ModelID, ProviderID } from "
 export class MediaModel<Route, Options> {
   // As with `LanguageModel`, the route type is erased over `Options`; `fromRoute` and the constructor trust that the
   // route accepts every request this model's `Options` admit.
-  declare protected readonly _Options: Options
+  protected declare readonly _Options: Options
   readonly id: ModelID
   readonly provider: ProviderID
   readonly route: Route

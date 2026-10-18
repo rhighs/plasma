@@ -1,20 +1,20 @@
 // @vitest-environment happy-dom
 // oxlint-disable no-restricted-globals -- these tests reflect over globals on purpose (Proxy traps, global mocking).
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Habit } from "../../features/assistants/model/assistantHabits";
-import type { Block, Session } from "../../features/sessions/model/session";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import type { Habit } from "../../features/assistants/model/assistantHabits"
+import type { Block, Session } from "../../features/sessions/model/session"
 
-let stored: Habit[] = [];
-let fileVersion = 0;
+let stored: Habit[] = []
+let fileVersion = 0
 const ASSISTANT = {
   id: "assistant-1",
   sessionId: "assistant",
   mascot: "skull",
   color: "#fff",
   projects: ["/code/app"],
-};
+}
 
 vi.mock("../../features/assistants/model/assistant", async (original) => ({
   ...(await original<object>()),
@@ -26,10 +26,9 @@ vi.mock("../../features/assistants/model/assistant", async (original) => ({
     color: "#fff",
     projects: [{ path: "/code/app", name: "app" }],
   }),
-}));
+}))
 vi.mock("../../features/assistants/model/assistantFiles", async (original) => {
-  const actual =
-    await original<typeof import("../../features/assistants/model/assistantFiles")>();
+  const actual = await original<typeof import("../../features/assistants/model/assistantFiles")>()
   return {
     ...actual,
     loadAssistantFiles: vi.fn(async () => ({
@@ -49,48 +48,43 @@ vi.mock("../../features/assistants/model/assistantFiles", async (original) => {
     // Model the native store's atomic compare-and-save, including conflicts
     // between independent window schedulers.
     writeAgentFile: vi.fn(async (_assistantId, _path, text, expectedHash) => {
-      if (expectedHash !== String(fileVersion))
-        throw new actual.AssistantFileConflict();
-      stored = JSON.parse(text) as Habit[];
-      return String(++fileVersion);
+      if (expectedHash !== String(fileVersion)) throw new actual.AssistantFileConflict()
+      stored = JSON.parse(text) as Habit[]
+      return String(++fileVersion)
     }),
-  };
-});
+  }
+})
 
-const { useAssistantHabits } = await import("./useAssistantHabits");
-const { shouldPersistSession } =
-  await import("../../features/sessions/data/sessionStore");
-const { checkHabitsNow, noteHabitRunLaunch, relayApproval } =
-  await import("../../features/assistants/model/assistantHabits");
-const { loadAssistantFiles } = await import("../../features/assistants/model/assistantFiles");
+const { useAssistantHabits } = await import("./useAssistantHabits")
+const { shouldPersistSession } = await import("../../features/sessions/data/sessionStore")
+const { checkHabitsNow, noteHabitRunLaunch, relayApproval } = await import(
+  "../../features/assistants/model/assistantHabits"
+)
+const { loadAssistantFiles } = await import("../../features/assistants/model/assistantFiles")
 
-let root: Root;
-let extraRoots: Root[] = [];
-const originalWindow = window;
+let root: Root
+let extraRoots: Root[] = []
+const originalWindow = window
 beforeEach(() => {
-  fileVersion = 0;
-  extraRoots = [];
-  vi.clearAllMocks();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const values = new Map<string, string>();
+  fileVersion = 0
+  extraRoots = []
+  vi.clearAllMocks()
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const values = new Map<string, string>()
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
-  });
-  root = createRoot(document.createElement("div"));
-});
+  })
+  root = createRoot(document.createElement("div"))
+})
 afterEach(() => {
-  vi.stubGlobal("window", originalWindow);
-  act(() => root.unmount());
-  for (const extra of extraRoots) act(() => extra.unmount());
-  vi.unstubAllGlobals();
-});
+  vi.stubGlobal("window", originalWindow)
+  act(() => root.unmount())
+  for (const extra of extraRoots) act(() => extra.unmount())
+  vi.unstubAllGlobals()
+})
 
-function setup(
-  reply: string,
-  approve?: { wait: Promise<void> },
-  waitingHabit = false,
-) {
+function setup(reply: string, approve?: { wait: Promise<void> }, waitingHabit = false) {
   stored = [
     {
       id: "h1",
@@ -106,12 +100,11 @@ function setup(
       createdAt: 0,
       nextRunAt: Date.now() - 60_000,
     },
-  ];
-  if (waitingHabit)
-    stored.push({ ...stored[0], id: "h2", name: "Waiting habit" });
-  const host = makeHost(reply, approve);
-  mountHost(host);
-  return host;
+  ]
+  if (waitingHabit) stored.push({ ...stored[0], id: "h2", name: "Waiting habit" })
+  const host = makeHost(reply, approve)
+  mountHost(host)
+  return host
 }
 
 function makeHost(reply: string, approve?: { wait: Promise<void> }) {
@@ -121,14 +114,14 @@ function makeHost(reply: string, approve?: { wait: Promise<void> }) {
     harness: "claude",
     model: "claude:x",
     blocks: [],
-  } as unknown as Session;
-  const sessions: Session[] = [assistant];
+  } as unknown as Session
+  const sessions: Session[] = [assistant]
   const host = {
     sessions: () => sessions,
     open: vi.fn(async () => assistant),
     add: vi.fn((session: Session) => sessions.push(session)),
     run: vi.fn(async (id: string, prompt: string) => {
-      const run = sessions.find((session) => session.id === id)!;
+      const run = sessions.find((session) => session.id === id)!
       if (approve) {
         run.blocks = [
           { id: "u", role: "user", text: prompt },
@@ -139,12 +132,12 @@ function makeHost(reply: string, approve?: { wait: Promise<void> }) {
             tool: { title: "git push" },
             approval: { requestId: 7 },
           },
-        ];
-        await approve.wait;
+        ]
+        await approve.wait
         run.blocks[1] = {
           ...run.blocks[1],
           approval: { requestId: 7, decided: "allow" },
-        };
+        }
       }
       run.blocks = [
         ...run.blocks,
@@ -156,134 +149,122 @@ function makeHost(reply: string, approve?: { wait: Promise<void> }) {
           tool: { title: "gh run list" },
         },
         { id: "a", role: "assistant", text: reply },
-      ];
-      return { status: "completed" as const, text: reply };
+      ]
+      return { status: "completed" as const, text: reply }
     }),
     remove: vi.fn(async () => {}),
     post: vi.fn(),
     // Like the app: the request is relayed, so later polls skip it.
-    askApproval: vi.fn(
-      (assistantId: string, _habit: Habit, runId: string, block: Block) =>
-        relayApproval({
-          assistantId,
-          runId,
-          requestId: block.approval!.requestId,
-          blockId: "b",
-        }),
+    askApproval: vi.fn((assistantId: string, _habit: Habit, runId: string, block: Block) =>
+      relayApproval({
+        assistantId,
+        runId,
+        requestId: block.approval!.requestId,
+        blockId: "b",
+      }),
     ),
     endApprovals: vi.fn(),
-  };
-  return host;
+  }
+  return host
 }
 
-function mountHost(
-  host: ReturnType<typeof makeHost>,
-  target = root,
-  surface = originalWindow,
-) {
+function mountHost(host: ReturnType<typeof makeHost>, target = root, surface = originalWindow) {
   function Probe() {
-    useAssistantHabits(host);
-    return null;
+    useAssistantHabits(host)
+    return null
   }
-  vi.stubGlobal("window", surface);
-  act(() => target.render(createElement(Probe)));
-  vi.stubGlobal("window", originalWindow);
+  vi.stubGlobal("window", surface)
+  act(() => target.render(createElement(Probe)))
+  vi.stubGlobal("window", originalWindow)
 }
 
 /** Separate native windows have separate owner slots and share the file store. */
 function isolatedWindow(): Window {
-  let owner: unknown;
+  let owner: unknown
   return new Proxy(originalWindow, {
     get(target, key) {
-      if (key === "__assistantHabitsScheduler") return owner;
-      const value = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) : value;
+      if (key === "__assistantHabitsScheduler") return owner
+      const value = Reflect.get(target, key)
+      return typeof value === "function" ? value.bind(target) : value
     },
     set(target, key, value) {
       if (key === "__assistantHabitsScheduler") {
-        owner = value;
-        return true;
+        owner = value
+        return true
       }
-      return Reflect.set(target, key, value);
+      return Reflect.set(target, key, value)
     },
     deleteProperty(target, key) {
       if (key === "__assistantHabitsScheduler") {
-        owner = undefined;
-        return true;
+        owner = undefined
+        return true
       }
-      return Reflect.deleteProperty(target, key);
+      return Reflect.deleteProperty(target, key)
     },
-  });
+  })
 }
 
 function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => (resolve = done));
-  return { promise, resolve };
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => (resolve = done))
+  return { promise, resolve }
 }
 
 it("runs a due habit in a hidden session and posts what it found", async () => {
-  const host = setup("CI is red on main since #712.");
-  await vi.waitFor(() => expect(host.post).toHaveBeenCalled());
-  const [assistantId, habit, text, name] = host.post.mock.calls[0];
-  expect([assistantId, habit.id, text, name]).toEqual([
-    "assistant",
-    "h1",
-    "CI is red on main since #712.",
-    "Skull",
-  ]);
-  const prompt = host.run.mock.calls[0][1] as string;
-  expect(prompt.startsWith("/operator ")).toBe(true);
-  expect(prompt).toContain("Habit: Morning CI check");
-  const runId = host.add.mock.calls[0][0].id;
+  const host = setup("CI is red on main since #712.")
+  await vi.waitFor(() => expect(host.post).toHaveBeenCalled())
+  const [assistantId, habit, text, name] = host.post.mock.calls[0]
+  expect([assistantId, habit.id, text, name]).toEqual(["assistant", "h1", "CI is red on main since #712.", "Skull"])
+  const prompt = host.run.mock.calls[0][1] as string
+  expect(prompt.startsWith("/operator ")).toBe(true)
+  expect(prompt).toContain("Habit: Morning CI check")
+  const runId = host.add.mock.calls[0][0].id
   // Nobody watches a habit's run, so it never stops to ask before each step.
-  expect(host.add.mock.calls[0][0].runtimeMode).toBe("full-access");
+  expect(host.add.mock.calls[0][0].runtimeMode).toBe("full-access")
   // Never saved, so it can never show up with the project's chats.
-  expect(host.add.mock.calls[0][0].ephemeral).toBe(true);
-  expect(shouldPersistSession(host.add.mock.calls[0][0])).toBe(false);
-  expect(host.endApprovals).toHaveBeenCalledWith(runId);
-  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("posted"));
+  expect(host.add.mock.calls[0][0].ephemeral).toBe(true)
+  expect(shouldPersistSession(host.add.mock.calls[0][0])).toBe(false)
+  expect(host.endApprovals).toHaveBeenCalledWith(runId)
+  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("posted"))
   expect(stored[0].runs?.[0]).toMatchObject({
     outcome: "posted",
     report: "CI is red on main since #712.",
-  });
-  expect(host.remove).toHaveBeenCalledWith(runId);
-  expect(stored[0].nextRunAt).toBeGreaterThan(Date.now());
-});
+  })
+  expect(host.remove).toHaveBeenCalledWith(runId)
+  expect(stored[0].nextRunAt).toBeGreaterThan(Date.now())
+})
 
 it("posts nothing when the run has nothing to say", async () => {
-  const host = setup("NOTHING_TO_REPORT");
-  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("quiet"));
-  expect(host.post).not.toHaveBeenCalled();
-  expect(host.remove).toHaveBeenCalled();
-});
+  const host = setup("NOTHING_TO_REPORT")
+  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("quiet"))
+  expect(host.post).not.toHaveBeenCalled()
+  expect(host.remove).toHaveBeenCalled()
+})
 
 it("puts the sessions a run started on its report", async () => {
-  const host = setup("Started #910 in a background session.");
-  const run = host.run.getMockImplementation()!;
+  const host = setup("Started #910 in a background session.")
+  const run = host.run.getMockImplementation()!
   const launch = {
     sessionId: "app-910",
     cwd: "/code/app",
     title: "Fix #910",
     harness: "claude" as const,
     model: "claude:x",
-  };
+  }
   host.run.mockImplementation(async (id: string, prompt: string) => {
-    noteHabitRunLaunch(id, launch);
+    noteHabitRunLaunch(id, launch)
     // A retried request must not list it twice.
-    noteHabitRunLaunch(id, launch);
-    return run(id, prompt);
-  });
-  await vi.waitFor(() => expect(host.post).toHaveBeenCalled());
-  expect(host.post.mock.calls[0][2]).toBe(
-    "Started #910 in a background session.",
-  );
-  expect(host.post.mock.calls[0][5]).toEqual([launch]);
-});
+    noteHabitRunLaunch(id, launch)
+    return run(id, prompt)
+  })
+  await vi.waitFor(() => expect(host.post).toHaveBeenCalled())
+  expect(host.post.mock.calls[0][2]).toBe("Started #910 in a background session.")
+  expect(host.post.mock.calls[0][5]).toEqual([launch])
+})
 
 it("posts the sessions a quiet run started", async () => {
-  const host = setup("NOTHING_TO_REPORT");
-  const run = host.run.getMockImplementation()!;
+  const host = setup("NOTHING_TO_REPORT")
+  const run = host.run.getMockImplementation()!
   host.run.mockImplementation(async (id: string, prompt: string) => {
     noteHabitRunLaunch(id, {
       sessionId: "app-1",
@@ -291,32 +272,32 @@ it("posts the sessions a quiet run started", async () => {
       title: "Look into CI",
       harness: "claude",
       model: "claude:x",
-    });
-    return run(id, prompt);
-  });
-  await vi.waitFor(() => expect(host.post).toHaveBeenCalled());
-  expect(host.post.mock.calls[0][2]).toBe("Started a session.");
-  expect(host.post.mock.calls[0][5]).toHaveLength(1);
-});
+    })
+    return run(id, prompt)
+  })
+  await vi.waitFor(() => expect(host.post).toHaveBeenCalled())
+  expect(host.post.mock.calls[0][2]).toBe("Started a session.")
+  expect(host.post.mock.calls[0][5]).toHaveLength(1)
+})
 
 it("lets a long-running habit finish and post after thirty minutes", async () => {
-  vi.useFakeTimers();
-  const hold = deferred();
-  const host = setup("PR review complete.");
-  const run = host.run.getMockImplementation()!;
+  vi.useFakeTimers()
+  const hold = deferred()
+  const host = setup("PR review complete.")
+  const run = host.run.getMockImplementation()!
   host.run.mockImplementationOnce(async (id, prompt) => {
-    await hold.promise;
-    return run(id, prompt);
-  });
+    await hold.promise
+    return run(id, prompt)
+  })
   try {
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
-    });
-    expect(host.run).toHaveBeenCalledTimes(1);
-    expect(host.remove).not.toHaveBeenCalled();
-    expect(stored[0].lastOutcome).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(30 * 60 * 1000)
+    })
+    expect(host.run).toHaveBeenCalledTimes(1)
+    expect(host.remove).not.toHaveBeenCalled()
+    expect(stored[0].lastOutcome).toBeUndefined()
 
-    await act(async () => hold.resolve());
+    await act(async () => hold.resolve())
     expect(host.post).toHaveBeenCalledWith(
       "assistant",
       expect.objectContaining({ id: "h1" }),
@@ -324,171 +305,157 @@ it("lets a long-running habit finish and post after thirty minutes", async () =>
       "Skull",
       [],
       [],
-    );
-    expect(stored[0].lastOutcome).toBe("posted");
-    expect(host.remove).toHaveBeenCalledTimes(1);
+    )
+    expect(stored[0].lastOutcome).toBe("posted")
+    expect(host.remove).toHaveBeenCalledTimes(1)
   } finally {
-    await act(async () => hold.resolve());
-    vi.useRealTimers();
+    await act(async () => hold.resolve())
+    vi.useRealTimers()
   }
-});
+})
 
 it("stops and records a habit that is still running after one hour", async () => {
-  vi.useFakeTimers();
-  const hold = deferred();
-  const host = setup("PR review complete.");
+  vi.useFakeTimers()
+  const hold = deferred()
+  const host = setup("PR review complete.")
   host.run.mockImplementationOnce(async () => {
-    await hold.promise;
-    return { status: "completed", text: "PR review complete." };
-  });
+    await hold.promise
+    return { status: "completed", text: "PR review complete." }
+  })
   try {
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 - 2_000);
-    });
-    expect(host.run).toHaveBeenCalledTimes(1);
-    expect(host.remove).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 - 2_000)
+    })
+    expect(host.run).toHaveBeenCalledTimes(1)
+    expect(host.remove).not.toHaveBeenCalled()
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_000);
-    });
-    expect(host.remove).toHaveBeenCalledTimes(1);
-    expect(host.post).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000)
+    })
+    expect(host.remove).toHaveBeenCalledTimes(1)
+    expect(host.post).not.toHaveBeenCalled()
     expect(stored[0]).toMatchObject({
       lastOutcome: "failed",
       lastError: "It took too long and was stopped.",
-    });
+    })
   } finally {
-    await act(async () => hold.resolve());
-    vi.useRealTimers();
+    await act(async () => hold.resolve())
+    vi.useRealTimers()
   }
-});
+})
 
-it(
-  "puts an approval the run still asks for to the user, once",
-  { timeout: 15_000 },
-  async () => {
-    let allow!: () => void;
-    const wait = new Promise<void>((resolve) => (allow = resolve));
-    const host = setup("Pushed the fix.", { wait });
-    await vi.waitFor(() => expect(host.askApproval).toHaveBeenCalled(), {
-      timeout: 5_000,
-    });
-    const [assistantId, habit, runId, block] = host.askApproval.mock.calls[0];
-    expect([assistantId, habit.id, block.approval.requestId]).toEqual([
-      "assistant",
-      "h1",
-      7,
-    ]);
-    expect(runId).toBe(host.add.mock.calls[0][0].id);
-    // Still waiting on the user through the next poll: not asked again.
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    allow();
-    await vi.waitFor(() => expect(host.post).toHaveBeenCalled(), {
-      timeout: 5_000,
-    });
-    expect(host.askApproval).toHaveBeenCalledTimes(1);
-  },
-);
+it("puts an approval the run still asks for to the user, once", { timeout: 15_000 }, async () => {
+  let allow!: () => void
+  const wait = new Promise<void>((resolve) => (allow = resolve))
+  const host = setup("Pushed the fix.", { wait })
+  await vi.waitFor(() => expect(host.askApproval).toHaveBeenCalled(), {
+    timeout: 5_000,
+  })
+  const [assistantId, habit, runId, block] = host.askApproval.mock.calls[0]
+  expect([assistantId, habit.id, block.approval.requestId]).toEqual(["assistant", "h1", 7])
+  expect(runId).toBe(host.add.mock.calls[0][0].id)
+  // Still waiting on the user through the next poll: not asked again.
+  await new Promise((resolve) => setTimeout(resolve, 2_500))
+  allow()
+  await vi.waitFor(() => expect(host.post).toHaveBeenCalled(), {
+    timeout: 5_000,
+  })
+  expect(host.askApproval).toHaveBeenCalledTimes(1)
+})
 
 it("starts a habit asked to run now without waiting for the next minute", async () => {
-  const host = setup("CI is red.");
-  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("posted"));
-  const scheduled = stored[0].nextRunAt;
-  stored = [{ ...stored[0], runRequested: true }];
-  checkHabitsNow();
-  await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(2));
-  await vi.waitFor(() => expect(stored[0].runs).toHaveLength(2));
-  expect(stored[0].runRequested).toBeUndefined();
-  expect(stored[0].nextRunAt).toBe(scheduled);
-});
+  const host = setup("CI is red.")
+  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("posted"))
+  const scheduled = stored[0].nextRunAt
+  stored = [{ ...stored[0], runRequested: true }]
+  checkHabitsNow()
+  await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(stored[0].runs).toHaveLength(2))
+  expect(stored[0].runRequested).toBeUndefined()
+  expect(stored[0].nextRunAt).toBe(scheduled)
+})
 
 it("launches a due habit only once across independent window schedulers", async () => {
-  const first = setup("NOTHING_TO_REPORT");
-  const second = makeHost("NOTHING_TO_REPORT");
-  const extra = createRoot(document.createElement("div"));
-  extraRoots.push(extra);
-  mountHost(second, extra, isolatedWindow());
-  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("quiet"));
-  await act(async () => {});
-  expect(first.run.mock.calls.length + second.run.mock.calls.length).toBe(1);
-  expect(stored[0].runs).toHaveLength(1);
-});
+  const first = setup("NOTHING_TO_REPORT")
+  const second = makeHost("NOTHING_TO_REPORT")
+  const extra = createRoot(document.createElement("div"))
+  extraRoots.push(extra)
+  mountHost(second, extra, isolatedWindow())
+  await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("quiet"))
+  await act(async () => {})
+  expect(first.run.mock.calls.length + second.run.mock.calls.length).toBe(1)
+  expect(stored[0].runs).toHaveLength(1)
+})
 
 it.each(["removed", "paused", "rescheduled"] as const)(
   "does not launch a waiting habit that was %s during an earlier run",
   async (change) => {
-    const hold = deferred();
-    const host = setup("NOTHING_TO_REPORT", undefined, true);
+    const hold = deferred()
+    const host = setup("NOTHING_TO_REPORT", undefined, true)
     host.run.mockImplementationOnce(async () => {
-      await hold.promise;
-      return { status: "completed", text: "NOTHING_TO_REPORT" };
-    });
+      await hold.promise
+      return { status: "completed", text: "NOTHING_TO_REPORT" }
+    })
     try {
-      await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(1))
       stored = stored.flatMap((habit) => {
-        if (habit.id !== "h2") return [habit];
-        if (change === "removed") return [];
+        if (habit.id !== "h2") return [habit]
+        if (change === "removed") return []
         return [
           {
             ...habit,
-            ...(change === "paused"
-              ? { enabled: false }
-              : { nextRunAt: Date.now() + 60_000 }),
+            ...(change === "paused" ? { enabled: false } : { nextRunAt: Date.now() + 60_000 }),
           },
-        ];
-      });
-      fileVersion++;
+        ]
+      })
+      fileVersion++
     } finally {
-      hold.resolve();
+      hold.resolve()
     }
-    await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("quiet"));
-    await act(async () => {});
-    expect(host.run).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(stored[0].lastOutcome).toBe("quiet"))
+    await act(async () => {})
+    expect(host.run).toHaveBeenCalledTimes(1)
   },
-);
+)
 
 it("rechecks a habit removed while its files were being prepared", async () => {
-  const hold = deferred();
-  const load = vi.mocked(loadAssistantFiles);
-  const files = await load(ASSISTANT.id);
+  const hold = deferred()
+  const load = vi.mocked(loadAssistantFiles)
+  const files = await load(ASSISTANT.id)
   load.mockImplementationOnce(async () => {
-    await hold.promise;
-    return files;
-  });
-  const host = setup("NOTHING_TO_REPORT");
+    await hold.promise
+    return files
+  })
+  const host = setup("NOTHING_TO_REPORT")
   try {
-    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-    stored = [];
-    fileVersion++;
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    stored = []
+    fileVersion++
   } finally {
-    hold.resolve();
+    hold.resolve()
   }
-  await act(async () => {});
-  expect(host.run).not.toHaveBeenCalled();
-  expect(host.add).not.toHaveBeenCalled();
-});
+  await act(async () => {})
+  expect(host.run).not.toHaveBeenCalled()
+  expect(host.add).not.toHaveBeenCalled()
+})
 
 it("uses a waiting habit's latest instructions when it launches", async () => {
-  const hold = deferred();
-  const host = setup("NOTHING_TO_REPORT", undefined, true);
+  const hold = deferred()
+  const host = setup("NOTHING_TO_REPORT", undefined, true)
   host.run.mockImplementationOnce(async () => {
-    await hold.promise;
-    return { status: "completed", text: "NOTHING_TO_REPORT" };
-  });
+    await hold.promise
+    return { status: "completed", text: "NOTHING_TO_REPORT" }
+  })
   try {
-    await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(1))
     stored = stored.map((habit) =>
-      habit.id === "h2"
-        ? { ...habit, instructions: "Inspect only the release branch." }
-        : habit,
-    );
-    fileVersion++;
+      habit.id === "h2" ? { ...habit, instructions: "Inspect only the release branch." } : habit,
+    )
+    fileVersion++
   } finally {
-    hold.resolve();
+    hold.resolve()
   }
-  await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(2));
-  expect(host.run.mock.calls[1][1]).toContain(
-    "Inspect only the release branch.",
-  );
-  await vi.waitFor(() => expect(stored[1].lastOutcome).toBe("quiet"));
-});
+  await vi.waitFor(() => expect(host.run).toHaveBeenCalledTimes(2))
+  expect(host.run.mock.calls[1][1]).toContain("Inspect only the release branch.")
+  await vi.waitFor(() => expect(stored[1].lastOutcome).toBe("quiet"))
+})

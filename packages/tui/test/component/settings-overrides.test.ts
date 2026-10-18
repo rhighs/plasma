@@ -8,10 +8,7 @@ const mode = serverEntries.find((s) => s.id === "model")!
 
 test("latest keys badge the project value over the global one (AE1)", () => {
   const global = { model: "acme/a" }
-  const entries = [
-    doc(global, "/home/.config/supercode/supercode.json"),
-    doc({ model: "acme/b" }, "/p/supercode.json"),
-  ]
+  const entries = [doc(global, "/home/.config/supercode/supercode.json"), doc({ model: "acme/b" }, "/p/supercode.json")]
   const hit = override(mode, global, entries)
   expect(hit).toEqual({ value: "acme/b" })
   expect(badge(mode, hit!.value)).toBe("overridden by project → acme/b")

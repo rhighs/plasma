@@ -1,23 +1,23 @@
-import { useMemo } from "react";
-import type { GithubPrDiff } from "../model/githubTasks";
-import { mergePrDiff, parsePrPatch, type PrDiffFile } from "../../source-control/model/prDiff";
-import { blocksFromLines, type UnifiedLine } from "../../source-control/model/unifiedDiff";
-import { UnifiedDiffView, type UnifiedDiffFileModel } from "../../source-control/ui/UnifiedDiffView";
+import { useMemo } from "react"
+import type { GithubPrDiff } from "../model/githubTasks"
+import { mergePrDiff, parsePrPatch, type PrDiffFile } from "../../source-control/model/prDiff"
+import { blocksFromLines, type UnifiedLine } from "../../source-control/model/unifiedDiff"
+import { UnifiedDiffView, type UnifiedDiffFileModel } from "../../source-control/ui/UnifiedDiffView"
 
 type Props = {
-  diff: GithubPrDiff;
+  diff: GithubPrDiff
   /** When true, show the whole file (no fold rows). */
-  fullFile?: boolean;
+  fullFile?: boolean
   /** File to open and scroll to, such as one picked from the summary. */
-  focusPath?: string;
-};
+  focusPath?: string
+}
 
 export function InboxPrDiff({ diff, fullFile = false, focusPath }: Props) {
   const files = useMemo(() => {
-    const parsed = mergePrDiff(diff.files, parsePrPatch(diff.patch));
-    const context = fullFile ? Number.POSITIVE_INFINITY : undefined;
-    return parsed.map((file) => toModel(file, diff.truncated, context));
-  }, [diff, fullFile]);
+    const parsed = mergePrDiff(diff.files, parsePrPatch(diff.patch))
+    const context = fullFile ? Number.POSITIVE_INFINITY : undefined
+    return parsed.map((file) => toModel(file, diff.truncated, context))
+  }, [diff, fullFile])
 
   return (
     <UnifiedDiffView
@@ -29,22 +29,15 @@ export function InboxPrDiff({ diff, fullFile = false, focusPath }: Props) {
       initialExpansion="first"
       focusPath={focusPath}
     />
-  );
+  )
 }
 
-function toModel(
-  file: PrDiffFile,
-  truncated: boolean,
-  context?: number,
-): UnifiedDiffFileModel {
-  const lines = file.lines.map(toUnifiedLine);
+function toModel(file: PrDiffFile, truncated: boolean, context?: number): UnifiedDiffFileModel {
+  const lines = file.lines.map(toUnifiedLine)
   return {
     id: file.path,
     path: file.path,
-    label:
-      file.status === "renamed" && file.previousPath
-        ? `${file.previousPath} → ${file.path}`
-        : file.path,
+    label: file.status === "renamed" && file.previousPath ? `${file.previousPath} → ${file.path}` : file.path,
     binary: file.binary,
     emptyMessage:
       !file.binary && file.lines.length === 0
@@ -55,7 +48,7 @@ function toModel(
     additions: file.additions,
     deletions: file.deletions,
     blocks: blocksFromLines(lines, context),
-  };
+  }
 }
 
 function toUnifiedLine(line: PrDiffFile["lines"][number]): UnifiedLine {
@@ -64,5 +57,5 @@ function toUnifiedLine(line: PrDiffFile["lines"][number]): UnifiedLine {
     text: line.text,
     oldNumber: line.oldNumber,
     newNumber: line.newNumber,
-  };
+  }
 }

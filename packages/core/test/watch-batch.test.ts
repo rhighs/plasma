@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { WatchBatch } from "@supercode/core/watch/batch"
 
-const window = (lines: readonly string[], start = 0) => lines.reduce((state, line) => WatchBatch.push(state, line), WatchBatch.empty(start))
+const window = (lines: readonly string[], start = 0) =>
+  lines.reduce((state, line) => WatchBatch.push(state, line), WatchBatch.empty(start))
 
 describe("watch batch", () => {
   test("normalises ANSI, timestamps, hex ids and numbers into one signature", () => {
@@ -41,11 +42,12 @@ describe("watch batch", () => {
   })
 
   test("renders a chatty window as one bounded item with per-signature counts", () => {
-    const lines = [...Array.from({ length: 11 }, () => "ECONNREFUSED"), ...Array.from({ length: 2 }, (_, i) => `retry ${i + 1}/10`)]
+    const lines = [
+      ...Array.from({ length: 11 }, () => "ECONNREFUSED"),
+      ...Array.from({ length: 2 }, (_, i) => `retry ${i + 1}/10`),
+    ]
     const flushed = WatchBatch.flush(window(lines), { now: 10_000, windowMs: 10_000, used: 0 })
-    expect(flushed.item).toBe(
-      "13 matching lines in 10s · first: ECONNREFUSED\nECONNREFUSED ×11 · retry <n>/<n> ×2",
-    )
+    expect(flushed.item).toBe("13 matching lines in 10s · first: ECONNREFUSED\nECONNREFUSED ×11 · retry <n>/<n> ×2")
     expect(flushed.lines).toBe(13)
   })
 

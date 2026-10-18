@@ -32,8 +32,6 @@ import { useTheme, type Theme } from "../theme/index.js"
  * without a renderer.
  */
 
-// ---------------------------------------------------------------- the stream
-
 /**
  * Why the stream is not continuous at one point.
  *
@@ -198,8 +196,6 @@ function indexOf(entries: ReadonlyArray<TranscriptEntry>): Map<string, number> {
   return held
 }
 
-// -------------------------------------------------------------------- rows
-
 export type ToolState = "streaming" | "running" | "completed" | "error"
 
 /** One file a tool changed, with the counts the summary strip shows. */
@@ -313,7 +309,11 @@ function rowsOfMessage(id: string, payload: unknown): ReadonlyArray<TranscriptRo
   }
 }
 
-function rowsOfAssistant(id: string, message: Record<string, unknown>, at: number | undefined): ReadonlyArray<TranscriptRow> {
+function rowsOfAssistant(
+  id: string,
+  message: Record<string, unknown>,
+  at: number | undefined,
+): ReadonlyArray<TranscriptRow> {
   const content = Array.isArray(message["content"]) ? message["content"] : []
   const settled = isSettled(message)
   const rows = content.flatMap((item, index): ReadonlyArray<TranscriptRow> => {
@@ -467,7 +467,10 @@ function detailOf(state: Record<string, unknown>): { readonly detail?: string; r
   return {}
 }
 
-function detailOfText(text: string, truncated: boolean): { readonly detail: string; readonly detailTruncated: boolean } {
+function detailOfText(
+  text: string,
+  truncated: boolean,
+): { readonly detail: string; readonly detailTruncated: boolean } {
   const capped = text.length > detailLimit
   return {
     detail: capped ? text.slice(0, detailLimit) : text,
@@ -500,8 +503,6 @@ function changesOf(files: unknown): ReadonlyArray<TranscriptChange> {
     ]
   })
 }
-
-// -------------------------------------------------------------------- turns
 
 export interface TranscriptTurn {
   /** Stable across stream updates: the prompt's id, or the first row's. */
@@ -588,7 +589,19 @@ function isLiveTool(row: TranscriptRow): boolean {
 export function foldSummary(work: ReadonlyArray<TranscriptRow>, live: boolean): string | undefined {
   const tools = work.filter((row): row is ToolRow => row.kind === "tool")
   const group = (names: ReadonlyArray<string>) => tools.filter((row) => names.includes(row.name))
-  const counted = ["read", "edit", "write", "patch", "shell", "glob", "grep", "websearch", "webfetch", "subagent", "workflow"]
+  const counted = [
+    "read",
+    "edit",
+    "write",
+    "patch",
+    "shell",
+    "glob",
+    "grep",
+    "websearch",
+    "webfetch",
+    "subagent",
+    "workflow",
+  ]
   const parts = [
     tally(group(["read"]), live ? "Reading" : "Read", "file", true),
     tally(group(["edit", "write", "patch"]), live ? "Editing" : "Edited", "file", true),
@@ -616,8 +629,6 @@ function tally(rows: ReadonlyArray<ToolRow>, verb: string, noun: string, files: 
   return `${verb} ${size === 1 ? `a ${noun}` : `${size} ${noun}s`}`
 }
 
-// --------------------------------------------------------------- the clock
-
 const day = 86_400_000
 
 /** 'Today 14:32', 'Yesterday 09:04', or the date — the transcript's time spine. */
@@ -636,7 +647,11 @@ function dayKey(at: number): string {
 }
 
 function sameDay(left: Date, right: Date): boolean {
-  return left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate()
+  return (
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate()
+  )
 }
 
 function pad(value: number): string {
@@ -651,8 +666,6 @@ export function durationLabel(millis: number): string {
   const seconds = Math.round((millis % 60_000) / 1_000)
   return `${minutes}m ${pad(seconds)}s`
 }
-
-// ------------------------------------------------------------- the scroller
 
 export interface ScrollMetrics {
   readonly offset: number
@@ -681,8 +694,6 @@ export function anchoredOffset(metrics: ScrollMetrics, content: number): number 
   const grew = content - metrics.content
   return Math.max(0, Math.min(metrics.offset + grew, Math.max(0, content - metrics.viewport)))
 }
-
-// ----------------------------------------------------------------- views
 
 export interface TranscriptProps {
   /** The reader's rows, from `rowsOf`. */
@@ -780,11 +791,7 @@ export function Transcript(props: TranscriptProps) {
                     onToggle={() => toggle(turn.key, open)}
                   />
                 )}
-                {open
-                  ? turn.work.map((row) => (
-                      <WorkRow key={row.id} row={row} onOpenFile={props.onOpenFile} />
-                    ))
-                  : null}
+                {open ? turn.work.map((row) => <WorkRow key={row.id} row={row} onOpenFile={props.onOpenFile} />) : null}
                 {turn.reply === undefined ? null : <ReplyBlock row={turn.reply} />}
               </View>
             )
@@ -858,7 +865,11 @@ function PromptBubble(props: { readonly row: PromptRow }) {
           {props.row.text}
         </Text>
         {!long ? null : (
-          <Pressable accessibilityRole="button" onPress={() => setExpanded((value) => !value)} style={{ minHeight: 44, justifyContent: "center" }}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setExpanded((value) => !value)}
+            style={{ minHeight: 44, justifyContent: "center" }}
+          >
             <Text style={{ color: theme.text.link, fontSize: theme.type.size.sm }}>
               {expanded ? "Show less" : "Show more"}
             </Text>
@@ -885,7 +896,11 @@ function ReplyBlock(props: { readonly row: ReplyRow }) {
         {props.row.text}
       </Text>
       {props.row.streaming ? (
-        <Text accessibilityElementsHidden importantForAccessibility="no" style={{ color: theme.accent.color, fontSize: theme.type.size.lg }}>
+        <Text
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+          style={{ color: theme.accent.color, fontSize: theme.type.size.lg }}
+        >
           ▍
         </Text>
       ) : null}
@@ -914,12 +929,20 @@ function FoldLine(props: {
       onPress={props.onToggle}
       style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm, minHeight: 44 }}
     >
-      <Text accessibilityElementsHidden importantForAccessibility="no" style={{ color: theme.text.muted, fontSize: theme.type.size.sm }}>
+      <Text
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+        style={{ color: theme.text.muted, fontSize: theme.type.size.sm }}
+      >
         {props.open ? "▾" : "▸"}
       </Text>
       <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.lg }}>{props.summary}</Text>
       {props.live ? (
-        <Text style={{ color: theme.status.working, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.medium }}>Working…</Text>
+        <Text
+          style={{ color: theme.status.working, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.medium }}
+        >
+          Working…
+        </Text>
       ) : props.duration === undefined ? null : (
         <Text style={{ color: theme.text.faint, fontSize: theme.type.size.xs }}>{durationLabel(props.duration)}</Text>
       )}
@@ -992,7 +1015,11 @@ function ToolLine(props: { readonly row: ToolRow; readonly onOpenFile?: (file: s
         onPress={() => setOpen((value) => !value)}
         style={{ alignItems: "flex-start", flexDirection: "row", gap: theme.space.sm, minHeight: 44 }}
       >
-        <Text accessibilityElementsHidden importantForAccessibility="no" style={{ color, fontSize: theme.type.size.md }}>
+        <Text
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+          style={{ color, fontSize: theme.type.size.md }}
+        >
           {glyph}
         </Text>
         <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.lg }}>{row.verb}</Text>
@@ -1001,7 +1028,9 @@ function ToolLine(props: { readonly row: ToolRow; readonly onOpenFile?: (file: s
             {row.target}
           </Text>
         )}
-        {row.background === true ? <Text style={{ color: theme.text.muted, fontSize: theme.type.size.xs }}>background</Text> : null}
+        {row.background === true ? (
+          <Text style={{ color: theme.text.muted, fontSize: theme.type.size.xs }}>background</Text>
+        ) : null}
         {row.duration === undefined ? null : (
           <Text style={{ color: theme.text.faint, fontSize: theme.type.size.xs }}>{durationLabel(row.duration)}</Text>
         )}
@@ -1119,9 +1148,12 @@ function GapLine(props: { readonly row: GapRow }) {
 }
 
 export function gapReasonText(reason: TranscriptGapReason): string {
-  if (reason === "anchor_unavailable") return "The machine could not replay from where you left off, so work between these points was never delivered."
-  if (reason === "queue_overflow") return "The stream dropped frames faster than this device could take them, so work between these points was never delivered."
-  if (reason === "machine_restarted") return "The machine's connector restarted and lost its live state, so work between these points was never delivered."
+  if (reason === "anchor_unavailable")
+    return "The machine could not replay from where you left off, so work between these points was never delivered."
+  if (reason === "queue_overflow")
+    return "The stream dropped frames faster than this device could take them, so work between these points was never delivered."
+  if (reason === "machine_restarted")
+    return "The machine's connector restarted and lost its live state, so work between these points was never delivered."
   return "This client could not fill everything between these points, so work here was never delivered."
 }
 
@@ -1172,8 +1204,6 @@ function toolStateLabel(state: ToolState): string {
   return "waiting"
 }
 
-// ------------------------------------------------------------- narrowing
-
 /**
  * Epoch millis for a wire instant.
  *
@@ -1187,7 +1217,9 @@ function millisOf(value: unknown): number | undefined {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
 }
 
 function stringOf(value: unknown): string | undefined {

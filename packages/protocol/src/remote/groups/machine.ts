@@ -61,7 +61,8 @@ export const MachineGroup = HttpApiGroup.make("remote.machine")
       OpenApi.annotations({
         identifier: "machine.get",
         summary: "Read one machine",
-        description: "A machine owned by another account reports not-found rather than forbidden, so existence is not leaked.",
+        description:
+          "A machine owned by another account reports not-found rather than forbidden, so existence is not leaked.",
       }),
     ),
   )
@@ -72,7 +73,11 @@ export const MachineGroup = HttpApiGroup.make("remote.machine")
       success: RemoteMachine.Info,
       error: [MachineNotFoundError, UnauthorizedError],
     }).annotateMerge(
-      OpenApi.annotations({ identifier: "machine.rename", summary: "Rename a machine", description: "Changes the display name only." }),
+      OpenApi.annotations({
+        identifier: "machine.rename",
+        summary: "Rename a machine",
+        description: "Changes the display name only.",
+      }),
     ),
   )
   .add(
@@ -92,7 +97,11 @@ export const MachineGroup = HttpApiGroup.make("remote.machine")
   .add(
     HttpApiEndpoint.get("machine.session.list", "/api/remote/machine/:id/session", {
       params: { id: RemoteMachine.ID },
-      query: { limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(200))) },
+      query: {
+        limit: Schema.optional(
+          Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(200)),
+        ),
+      },
       success: SessionList,
       error: [MachineNotFoundError, UnauthorizedError],
     }).annotateMerge(

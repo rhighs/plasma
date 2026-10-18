@@ -34,7 +34,9 @@ function leaves(value: object, path = ""): Array<[string, string | number]> {
 }
 
 function paths(value: object): string[] {
-  return leaves(value).map(([path]) => path).sort()
+  return leaves(value)
+    .map(([path]) => path)
+    .sort()
 }
 
 /** Paths whose value is `undefined`: what an unguarded merge would leave in a custom theme. */
@@ -75,7 +77,11 @@ function luminance(rgb: [number, number, number]): number {
 function contrast(foreground: string, background: string, canvas: string): number {
   const paint = (front: string, behind: [number, number, number]) => {
     const share = alpha(front)
-    return channels(front).map((value, index) => value * share + behind[index] * (1 - share)) as [number, number, number]
+    return channels(front).map((value, index) => value * share + behind[index] * (1 - share)) as [
+      number,
+      number,
+      number,
+    ]
   }
   const surface = paint(background, channels(canvas))
   const [lighter, darker] = [luminance(paint(foreground, surface)), luminance(surface)].sort((a, b) => b - a)
@@ -101,7 +107,10 @@ describe("the theme", () => {
 
       const notSizes = leaves(theme).filter(
         ([path, value]) =>
-          (path.startsWith("space.") || path.startsWith("radius.") || path.startsWith("type.size.") || path === "glass.blur") &&
+          (path.startsWith("space.") ||
+            path.startsWith("radius.") ||
+            path.startsWith("type.size.") ||
+            path === "glass.blur") &&
           !(typeof value === "number" && value > 0),
       )
       expect(notSizes).toEqual([])
@@ -193,7 +202,17 @@ describe("the theme", () => {
     expect(Object.values(theme.radius).sort((a, b) => a - b)).toEqual([4, 6, 8, 10, 12, 16, 9999])
     // The type scale runs from the smallest chip the client will draw to a
     // markdown h1, with the reference's own leadings under it.
-    expect(theme.type.size).toEqual({ micro: 10, xs: 11, sm: 12, md: 13, lg: 14, xl: 16, heading: 18, title: 22, emoji: 60 })
+    expect(theme.type.size).toEqual({
+      micro: 10,
+      xs: 11,
+      sm: 12,
+      md: 13,
+      lg: 14,
+      xl: 16,
+      heading: 18,
+      title: 22,
+      emoji: 60,
+    })
     expect(theme.type.lineHeight.label).toBe(1.4)
     expect(theme.type.lineHeight.prose * theme.type.size.lg).toBeCloseTo(24, 0)
     expect(theme.type.lineHeight.normal * theme.type.size.md).toBeCloseTo(20, 0)
@@ -270,7 +289,9 @@ describe("the theme", () => {
     // composite a blur.
     expect(resolve("dark").glass).toEqual({ background: "#151515", opacity: 0.85, blur: 24 })
     expect(resolve("light").glass.background).toBe("#f7f7f7")
-    expect(resolve("light", { overrides: { glass: { blur: 40 } } })).toMatchObject({ glass: { blur: 40, opacity: 0.85 } })
+    expect(resolve("light", { overrides: { glass: { blur: 40 } } })).toMatchObject({
+      glass: { blur: 40, opacity: 0.85 },
+    })
     expect(resolve("dark", { overrides: { glass: { background: "#222222" } } }).glass.background).toBe("#222222")
   })
 

@@ -22,11 +22,11 @@ export class Config extends Context.Service<Config, Info>()("@supercode/ServerAu
   }
 }
 
-export function required(config: Info) {
+export function required(config: Info): boolean {
   return Option.isSome(config.password) && config.password.value !== ""
 }
 
-export function authorized(credentials: DecodedCredentials, config: Info) {
+export function authorized(credentials: DecodedCredentials, config: Info): boolean {
   if (Option.isNone(config.password) || credentials.username !== config.username) return false
   return Redacted.value(credentials.password) === config.password.value
 }

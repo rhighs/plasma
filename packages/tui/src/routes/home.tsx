@@ -83,7 +83,12 @@ export function Home() {
         <box flexGrow={1} minHeight={0} />
         <box width="100%" zIndex={1000} flexShrink={0} position="relative">
           <DialogSheet />
-          <Prompt ref={bind} placeholders={placeholder} disabled={forms().length > 0} visible={dialog.stack.length === 0} />
+          <Prompt
+            ref={bind}
+            placeholders={placeholder}
+            disabled={forms().length > 0}
+            visible={dialog.stack.length === 0}
+          />
         </box>
       </box>
       <box width="100%" flexShrink={0}>

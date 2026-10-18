@@ -1,7 +1,7 @@
 import { SyntaxStyle, type RGBA, type ThemeTokenStyle } from "@opentui/core"
 import type { ResolvedThemeTokens } from "./index.js"
 
-export function generateSyntax(theme: ResolvedThemeTokens) {
+export function generateSyntax(theme: ResolvedThemeTokens): SyntaxStyle {
   const step = 200
   const syntax = theme.syntax
   const markdown = theme.markdown
@@ -101,7 +101,7 @@ function rule(
 /** Kept in step with `ULTRACODE_GLOW_STEPS` in the TUI's prompt/ultracode module. */
 const ULTRACODE_GLOW_STEPS = 7
 
-function ultracodeRules(theme: ResolvedThemeTokens) {
+function ultracodeRules(theme: ResolvedThemeTokens): ReadonlyArray<ThemeTokenStyle> {
   const hues = Array.from({ length: ULTRACODE_GLOW_STEPS }, (_, index) => {
     const hue = theme.categorical[index % Math.max(1, theme.categorical.length)] ?? theme.categorical[0]
     return hue?.[400] ?? theme.hue.accent[400]

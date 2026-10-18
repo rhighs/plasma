@@ -437,11 +437,7 @@ const layer = Layer.effect(
                     ),
                   )
                   .get()
-            if (
-              !input.user &&
-              (own || channel.rule !== "static") &&
-              (own?.cursor ?? 0) === seq - 1
-            )
+            if (!input.user && (own || channel.rule !== "static") && (own?.cursor ?? 0) === seq - 1)
               yield* tx
                 .insert(ChannelMemberTable)
                 .values({ channel_id: channel.id, session_id: input.sessionID, time_joined: now, cursor: seq })
@@ -545,7 +541,10 @@ const layer = Layer.effect(
               .orderBy(desc(ChannelPostTable.seq))
               .limit(Math.max(1, Math.min(Math.floor(input.last), LIMITS.read)))
               .all()
-              .pipe(Effect.orDie, Effect.map((rows) => rows.toReversed()))
+              .pipe(
+                Effect.orDie,
+                Effect.map((rows) => rows.toReversed()),
+              )
           : db
               .select()
               .from(ChannelPostTable)

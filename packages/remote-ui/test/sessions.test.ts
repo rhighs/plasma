@@ -3,7 +3,13 @@ import { DateTime } from "effect"
 import type { RemoteFrame } from "@supercode/schema/remote-frame"
 import type { RemoteMachine } from "@supercode/schema/remote-machine"
 import { relativeTime, sessionTitle } from "../src/data/format.js"
-import { entriesOf, filterEntries, groupSessions, type SessionEntry, type MachineSessions } from "../src/data/sessions.js"
+import {
+  entriesOf,
+  filterEntries,
+  groupSessions,
+  type SessionEntry,
+  type MachineSessions,
+} from "../src/data/sessions.js"
 
 const session = (session_id: string, extra: Partial<RemoteFrame.Session> = {}): RemoteFrame.Session => ({
   session_id,

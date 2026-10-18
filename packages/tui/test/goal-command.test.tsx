@@ -106,7 +106,9 @@ test("/goal with a goal reopens the condition prefilled and replaces it on submi
   await using app = await fixture({ theme: "dark", goal: { text: "Ship the parser", status: "active" } })
   app.setup.mockInput.typeText("/goal ")
   app.setup.mockInput.pressEnter()
-  await app.setup.waitForFrame((frame) => frame.includes("change the session goal") && frame.includes("Ship the parser"))
+  await app.setup.waitForFrame(
+    (frame) => frame.includes("change the session goal") && frame.includes("Ship the parser"),
+  )
   expect(app.requests).toEqual([])
   app.setup.mockInput.pressEnter()
   await app.started.promise

@@ -67,7 +67,11 @@ export interface Interface {
   readonly watchers: (machineID: string, sessionID?: string) => Effect.Effect<ReadonlyArray<Watcher>>
   readonly send: (socket: Bun.ServerWebSocket<ClientData>, frame: RemoteFrame.ToClient) => Effect.Effect<void>
   /** Fan-out to the clients watching one machine, optionally narrowed to a session. */
-  readonly publish: (machineID: string, sessionID: string | undefined, frame: RemoteFrame.ToClient) => Effect.Effect<number>
+  readonly publish: (
+    machineID: string,
+    sessionID: string | undefined,
+    frame: RemoteFrame.ToClient,
+  ) => Effect.Effect<number>
   /** Tells the clients watching a machine that their window must be refetched. */
   readonly resync: (
     machineID: string,
@@ -184,7 +188,11 @@ export function make(): Effect.Effect<Interface, never> {
       }
     }
 
-    const deliver = (socket: Bun.ServerWebSocket<ClientData>, frame: RemoteFrame.ToClient, keys: ReadonlyArray<string>) => {
+    const deliver = (
+      socket: Bun.ServerWebSocket<ClientData>,
+      frame: RemoteFrame.ToClient,
+      keys: ReadonlyArray<string>,
+    ) => {
       if (socket.data.dropped >= dropBudget) return false
       const status = socket.sendText(JSON.stringify(frame))
       if (status >= 0) {

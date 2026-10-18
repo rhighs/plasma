@@ -31,6 +31,7 @@ export const RemoteApi = HttpApi.make("remote")
   .annotateMerge(
     OpenApi.annotations({
       title: "supercode remote",
-      description: "Control-plane API for the remote control product. Requires an account access token unless stated otherwise.",
+      description:
+        "Control-plane API for the remote control product. Requires an account access token unless stated otherwise.",
     }),
   )

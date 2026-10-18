@@ -67,7 +67,13 @@ export function SignInScreen(props: SignInScreenProps) {
     <Screen title="Supercode Remote">
       <View style={column}>
         <View style={{ gap: theme.space.xs }}>
-          <Text style={{ color: theme.text.primary, fontSize: theme.type.size.heading, fontWeight: theme.type.weight.semibold }}>
+          <Text
+            style={{
+              color: theme.text.primary,
+              fontSize: theme.type.size.heading,
+              fontWeight: theme.type.weight.semibold,
+            }}
+          >
             Sign in
           </Text>
           <Text
@@ -110,7 +116,10 @@ export function SignInScreen(props: SignInScreenProps) {
           <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.sm }}>
             To add a machine, run this on it and approve the code it prints:
           </Text>
-          <Text selectable style={{ color: theme.formfield.text, fontSize: theme.type.size.md, fontWeight: theme.type.weight.medium }}>
+          <Text
+            selectable
+            style={{ color: theme.formfield.text, fontSize: theme.type.size.md, fontWeight: theme.type.weight.medium }}
+          >
             supercode remote pair
           </Text>
         </View>

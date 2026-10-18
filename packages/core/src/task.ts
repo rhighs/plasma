@@ -66,9 +66,16 @@ export interface Interface {
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input: ListInput) => Effect.Effect<Info[]>
   /** Marks the task running in a Session. A dependent task still blocked by unfinished work cannot start. */
-  readonly start: (id: ID, input: { readonly sessionID?: SessionSchema.ID; readonly owner?: string }) => Effect.Effect<Info, NotFoundError | TransitionError>
+  readonly start: (
+    id: ID,
+    input: { readonly sessionID?: SessionSchema.ID; readonly owner?: string },
+  ) => Effect.Effect<Info, NotFoundError | TransitionError>
   /** Takes a ready task for a participant, like a teammate picking it off the shared list. */
-  readonly claim: (id: ID, owner: string, sessionID?: SessionSchema.ID) => Effect.Effect<Info, NotFoundError | TransitionError>
+  readonly claim: (
+    id: ID,
+    owner: string,
+    sessionID?: SessionSchema.ID,
+  ) => Effect.Effect<Info, NotFoundError | TransitionError>
   readonly assign: (id: ID, owner: string) => Effect.Effect<Info, NotFoundError | TransitionError>
   readonly waiting: (id: ID, waiting: boolean) => Effect.Effect<Info, NotFoundError>
   readonly patch: (
@@ -246,7 +253,8 @@ const layer = Layer.effect(
 
     const start: Interface["start"] = Effect.fn("Task.start")(function* (id, input) {
       const task = yield* read(id)
-      if (Task.terminal(task.status)) return yield* new TransitionError({ id, message: `Task is already ${task.status}` })
+      if (Task.terminal(task.status))
+        return yield* new TransitionError({ id, message: `Task is already ${task.status}` })
       const pending = yield* unfinished(task.dependencies)
       if (pending.length > 0)
         return yield* new TransitionError({ id, message: `Task is blocked by ${pending.join(", ")}` })
@@ -272,7 +280,8 @@ const layer = Layer.effect(
 
     const assign: Interface["assign"] = Effect.fn("Task.assign")(function* (id, owner) {
       const task = yield* read(id)
-      if (Task.terminal(task.status)) return yield* new TransitionError({ id, message: `Task is already ${task.status}` })
+      if (Task.terminal(task.status))
+        return yield* new TransitionError({ id, message: `Task is already ${task.status}` })
       return yield* write(id, { owner })
     })
 
@@ -426,9 +435,13 @@ const layer = Layer.effect(
         set.delete(done)
         return current
       }
-      const settled = yield* (timeout === undefined
-        ? Deferred.await(done)
-        : Deferred.await(done).pipe(Effect.timeoutOption(timeout), Effect.map((x) => x._tag === "Some" ? x.value : undefined))
+      const settled = yield* (
+        timeout === undefined
+          ? Deferred.await(done)
+          : Deferred.await(done).pipe(
+              Effect.timeoutOption(timeout),
+              Effect.map((x) => (x._tag === "Some" ? x.value : undefined)),
+            )
       ).pipe(Effect.ensuring(Effect.sync(() => set.delete(done))))
       return settled ?? (yield* read(id))
     })

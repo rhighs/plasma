@@ -5,7 +5,6 @@ import { Machines } from "@supercode/control/machines"
 import { Pairing } from "@supercode/control/pairing"
 import { makeAppLayer } from "@supercode/control/server"
 import { RemoteAccount } from "@supercode/schema/remote-account"
-import { RemotePairing } from "@supercode/schema/remote-pairing"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { generateKeyPairSync } from "node:crypto"
@@ -58,8 +57,7 @@ const withServices = <A, E>(use: Effect.Effect<A, E, Services>) =>
     return yield* use
   }).pipe(Effect.provide(makeAppLayer(settings)))
 
-const run = <A, E>(use: Effect.Effect<A, E, Services>) =>
-  Effect.runPromise(withServices(use))
+const run = <A, E>(use: Effect.Effect<A, E, Services>) => Effect.runPromise(withServices(use))
 
 const register = (email: string, password = "correct horse battery") =>
   Effect.gen(function* () {
@@ -168,10 +166,13 @@ describe.skipIf(databaseUrl === undefined)("pairing ceremony", () => {
         const started = yield* startPairing(machineKey())
         const db = yield* Database.Service
         yield* Effect.promise(
-          () => db.sql`UPDATE pairing_request SET expires_at = ${Date.now() - 1000} WHERE user_code = ${started.user_code}`,
+          () =>
+            db.sql`UPDATE pairing_request SET expires_at = ${Date.now() - 1000} WHERE user_code = ${started.user_code}`,
         ).pipe(Effect.orDie)
         const pairing = yield* Pairing.Service
-        return yield* pairing.approve(owner.account.id, { user_code: started.user_code, approve: true }).pipe(Effect.flip)
+        return yield* pairing
+          .approve(owner.account.id, { user_code: started.user_code, approve: true })
+          .pipe(Effect.flip)
       }),
     )
 

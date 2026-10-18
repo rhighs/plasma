@@ -155,7 +155,7 @@ export type Route =
       readonly type: "plugin"
       readonly id: string
       readonly name: string
-      readonly data?: Record<string, any>
+      readonly data?: Record<string, unknown>
     }
 
 export type Destination = Route | Omit<Extract<Route, { readonly type: "plugin" }>, "id">
@@ -170,7 +170,7 @@ export const TuiRoutes = {
 
 export interface Page {
   readonly name: string
-  readonly render: (input: { readonly data?: Record<string, any> }) => JSX.Element
+  readonly render: (input: { readonly data?: Record<string, unknown> }) => JSX.Element
 }
 
 type PromptFooterInput = {
@@ -535,7 +535,7 @@ export interface UI {
 }
 
 export interface Context {
-  readonly options: Readonly<Record<string, any>>
+  readonly options: Readonly<Record<string, unknown>>
   readonly location: LocationRef | undefined
   readonly app: App
   readonly renderer: CliRenderer

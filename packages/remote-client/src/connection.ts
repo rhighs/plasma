@@ -115,6 +115,10 @@ export interface Options {
   readonly onFrame: (frame: RemoteFrame.ToClient) => void
   /** Reports every status transition, for a view that renders connection state. */
   readonly onStatus?: (status: Status, attempt: number, error?: string) => void
+  /** Classifies a ticket failure that cannot be repaired by reconnecting. */
+  readonly isTerminal?: (error: unknown) => boolean
+  /** Called once when `isTerminal` stops the reconnect loop. */
+  readonly onTerminal?: (error: unknown) => void
   readonly lifecycle?: Adapter
   readonly open?: (url: string) => SocketLike
   /**
@@ -303,7 +307,11 @@ export function open(options: Options): Connection {
   let current: AbortController | undefined
 
   const record = (state: Progress["data"]["status"], nextAttempt: number, error?: string) => {
-    history.push({ type: "client.connection", created: Date.now(), data: { status: state, attempt: nextAttempt, error } })
+    history.push({
+      type: "client.connection",
+      created: Date.now(),
+      data: { status: state, attempt: nextAttempt, error },
+    })
     if (history.length > historyLimit) history.shift()
   }
 
@@ -396,7 +404,8 @@ export function open(options: Options): Connection {
       resolve(notConnected())
     })
 
-  const key = (machineID: string, sessionID?: string) => (sessionID === undefined ? machineID : `${machineID}/${sessionID}`)
+  const key = (machineID: string, sessionID?: string) =>
+    sessionID === undefined ? machineID : `${machineID}/${sessionID}`
 
   const subscriptionFrame = (subscription: Subscription): RemoteFrame.Subscribe => ({
     t: "sub",
@@ -465,13 +474,17 @@ export function open(options: Options): Connection {
 
       const opened = await raced(reader.next(), dialRequest.signal)
       if (opened === undefined || opened.type !== "open")
-        return { error: reasonOf(dialRequest.signal) ?? new Error("The client socket could not be opened"), connectedAt }
+        return {
+          error: reasonOf(dialRequest.signal) ?? new Error("The client socket could not be opened"),
+          connectedAt,
+        }
 
       // A ticket that was accepted but never greeted is not a connection; the
       // welcome is the control plane saying the socket is usable.
       const greeted = await raced(reader.next(), dialRequest.signal)
       if (greeted === undefined) return { error: reasonOf(dialRequest.signal), connectedAt }
-      if (greeted.type !== "message") return { error: new Error("The client socket closed before it greeted"), connectedAt }
+      if (greeted.type !== "message")
+        return { error: new Error("The client socket closed before it greeted"), connectedAt }
       const frame = parse(greeted.event.data)
       if (frame === undefined || frame.t !== "welcome")
         return { error: new Error("The client socket did not start with a welcome"), connectedAt }
@@ -519,6 +532,12 @@ export function open(options: Options): Connection {
       const result = await dial(controller.signal, attempts)
       abort.signal.removeEventListener("abort", cancel)
       if (abort.signal.aborted || !started || generation !== active) return
+      if (result.error !== undefined && options.isTerminal?.(result.error)) {
+        started = false
+        record("disconnected", attempts, errorMessage(result.error))
+        options.onTerminal?.(result.error)
+        return
+      }
       if (result.connectedAt !== undefined && Date.now() - result.connectedAt >= delay) attempts = 0
       attempts += 1
       const message = errorMessage(result.error)

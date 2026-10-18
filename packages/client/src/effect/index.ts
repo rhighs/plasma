@@ -1,9 +1,7 @@
-// TODO: Keep additional network capabilities inside Schema and Protocol as the client grows; /effect must never import
-// Core or Server. Preserve these datatype exports so internal model reorganizations do not require caller migrations.
 import type { Effect } from "effect"
 import type { Supercode } from "./client.js"
 
-export * from "./generated/index"
+export * from "./generated/index.js"
 export { Supercode } from "./client.js"
 export type {
   AgentApi,

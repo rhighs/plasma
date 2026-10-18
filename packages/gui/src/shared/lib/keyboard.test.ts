@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { isImeComposition } from "./keyboard";
+import { describe, expect, it } from "vitest"
+import { isImeComposition } from "./keyboard"
 
 function keyEvent(
   overrides: Partial<Pick<KeyboardEvent, "isComposing" | "keyCode">> = {},
@@ -8,19 +8,19 @@ function keyEvent(
     isComposing: false,
     keyCode: 13,
     ...overrides,
-  };
+  }
 }
 
 describe("isImeComposition", () => {
   it("detects an active IME composition", () => {
-    expect(isImeComposition(keyEvent({ isComposing: true }))).toBe(true);
-  });
+    expect(isImeComposition(keyEvent({ isComposing: true }))).toBe(true)
+  })
 
   it("detects the legacy IME key code used by WebKit", () => {
-    expect(isImeComposition(keyEvent({ keyCode: 229 }))).toBe(true);
-  });
+    expect(isImeComposition(keyEvent({ keyCode: 229 }))).toBe(true)
+  })
 
   it("leaves ordinary keyboard events alone", () => {
-    expect(isImeComposition(keyEvent())).toBe(false);
-  });
-});
+    expect(isImeComposition(keyEvent())).toBe(false)
+  })
+})

@@ -24,10 +24,11 @@ import { HttpApiClient } from "effect/unstable/httpapi"
 
 export type Raw = HttpApiClient.ForApi<typeof RemoteApi>
 
-export type Endpoint<Group extends keyof Raw, Name extends keyof Raw[Group]> =
-  Raw[Group][Name] extends (request: infer Request) => Effect.Effect<infer A, infer E, never>
-    ? (request: Request, options?: RequestOptions) => Promise<A>
-    : never
+export type Endpoint<Group extends keyof Raw, Name extends keyof Raw[Group]> = Raw[Group][Name] extends (
+  request: infer Request,
+) => Effect.Effect<infer A, infer _E, never>
+  ? (request: Request, options?: RequestOptions) => Promise<A>
+  : never
 
 export interface RequestOptions {
   /** Aborts the request. TanStack Query passes its own signal here. */
@@ -121,13 +122,16 @@ export function make(options: Options): Client {
         revoke: (request, requestOptions) =>
           call(raw["remote.account.session"]["account.session.revoke"](request))(requestOptions),
       },
-      logout: (request, requestOptions) => call(raw["remote.account.session"]["account.logout"](request))(requestOptions),
+      logout: (request, requestOptions) =>
+        call(raw["remote.account.session"]["account.logout"](request))(requestOptions),
     },
     pairing: {
       start: (request, requestOptions) => call(raw["remote.pairing"]["pairing.start"](request))(requestOptions),
       poll: (request, requestOptions) => call(raw["remote.pairing"]["pairing.poll"](request))(requestOptions),
-      preview: (request, requestOptions) => call(raw["remote.pairing.approval"]["pairing.preview"](request))(requestOptions),
-      approve: (request, requestOptions) => call(raw["remote.pairing.approval"]["pairing.approve"](request))(requestOptions),
+      preview: (request, requestOptions) =>
+        call(raw["remote.pairing.approval"]["pairing.preview"](request))(requestOptions),
+      approve: (request, requestOptions) =>
+        call(raw["remote.pairing.approval"]["pairing.approve"](request))(requestOptions),
     },
     machines: {
       list: (request, requestOptions) => call(raw["remote.machine"]["machine.list"](request))(requestOptions),
@@ -135,7 +139,8 @@ export function make(options: Options): Client {
       rename: (request, requestOptions) => call(raw["remote.machine"]["machine.rename"](request))(requestOptions),
       workspaces: (request, requestOptions) =>
         call(raw["remote.machine"]["machine.workspace.list"](request))(requestOptions),
-      sessions: (request, requestOptions) => call(raw["remote.machine"]["machine.session.list"](request))(requestOptions),
+      sessions: (request, requestOptions) =>
+        call(raw["remote.machine"]["machine.session.list"](request))(requestOptions),
       revoke: (request, requestOptions) => call(raw["remote.machine"]["machine.revoke"](request))(requestOptions),
     },
     client: {

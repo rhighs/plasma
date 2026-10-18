@@ -1,5 +1,5 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core"
+import { openUrl } from "@tauri-apps/plugin-opener"
 import {
   createContext,
   isValidElement,
@@ -14,8 +14,8 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
-} from "react";
-import { harden } from "rehype-harden";
+} from "react"
+import { harden } from "rehype-harden"
 import {
   Block,
   CodeBlock,
@@ -25,31 +25,27 @@ import {
   useIsCodeFenceIncomplete,
   type BlockProps,
   type Components,
-} from "streamdown";
-import type { PluggableList } from "unified";
-import { ExplorerMenu, type ExplorerMenuItem } from "../../files/ui/ExplorerMenu";
-import { FileActionError } from "../../files/ui/FileActionError";
-import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
-import { boundedCode } from "../../files/editor/codeHighlightPlugin";
-import { createLazyMermaidPlugin } from "../../files/editor/mermaidPlugin";
-import {
-  displayPath,
-  isExtensionlessFileName,
-  resolveWorkspaceFileReference,
-} from "../../../shared/lib/paths";
-import type { EditorNavigation, OpenFileFn } from "../../search/model/search";
-import { remarkWorkspaceFileLinks } from "../../files/model/markdownFileLinks";
-import { isAtxHeadingLine } from "../../files/model/markdownSource";
-import { useColorScheme } from "../../../shared/hooks/useColorScheme";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { copyText } from "../../../platform/tauri/clipboard";
-import { openPathWithDefaultApp, revealPath } from "../../../platform/tauri/fs";
-import { INBOX_MEDIA_PREFIXES, isInboxMediaUrl } from "../../inbox/model/inboxMedia";
-import { isNoteImagePath } from "../../notes";
-import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform";
-import { InboxMedia } from "../../inbox/ui/InboxMedia";
-import { isLocalMediaPath, LocalMedia } from "./LocalMedia";
-import { rehypeHardBreaks } from "./hardBreaks";
+} from "streamdown"
+import type { PluggableList } from "unified"
+import { ExplorerMenu, type ExplorerMenuItem } from "../../files/ui/ExplorerMenu"
+import { FileActionError } from "../../files/ui/FileActionError"
+import { FileTypeIcon } from "../../files/ui/FileTypeIcon"
+import { boundedCode } from "../../files/editor/codeHighlightPlugin"
+import { createLazyMermaidPlugin } from "../../files/editor/mermaidPlugin"
+import { displayPath, isExtensionlessFileName, resolveWorkspaceFileReference } from "../../../shared/lib/paths"
+import type { EditorNavigation, OpenFileFn } from "../../search/model/search"
+import { remarkWorkspaceFileLinks } from "../../files/model/markdownFileLinks"
+import { isAtxHeadingLine } from "../../files/model/markdownSource"
+import { useColorScheme } from "../../../shared/hooks/useColorScheme"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { copyText } from "../../../platform/tauri/clipboard"
+import { openPathWithDefaultApp, revealPath } from "../../../platform/tauri/fs"
+import { INBOX_MEDIA_PREFIXES, isInboxMediaUrl } from "../../inbox/model/inboxMedia"
+import { isNoteImagePath } from "../../notes"
+import { IS_MAC, IS_WIN } from "../../../platform/tauri/platform"
+import { InboxMedia } from "../../inbox/ui/InboxMedia"
+import { isLocalMediaPath, LocalMedia } from "./LocalMedia"
+import { rehypeHardBreaks } from "./hardBreaks"
 import {
   pacedRevealPreferred,
   rehypeWordFade,
@@ -58,24 +54,24 @@ import {
   useStreamedText,
   useWordFading,
   WORD_FADE_MS,
-} from "./wordFade";
-import { isFenceBlock, parseStreamingMarkdown } from "./streamingMarkdown";
-import { HighlightedCodeBlock } from "./HighlightedCodeBlock";
+} from "./wordFade"
+import { isFenceBlock, parseStreamingMarkdown } from "./streamingMarkdown"
+import { HighlightedCodeBlock } from "./HighlightedCodeBlock"
 
 const MERMAID_BASE_CONFIG = {
   startOnLoad: false,
   securityLevel: "strict",
   suppressErrorRendering: true,
-} as const;
+} as const
 
 const mermaid = createLazyMermaidPlugin({
   config: {
     ...MERMAID_BASE_CONFIG,
     theme: "dark",
   },
-});
+})
 
-const MARKDOWN_PLUGINS = { code: boundedCode, mermaid };
+const MARKDOWN_PLUGINS = { code: boundedCode, mermaid }
 
 const MARKDOWN_REHYPE_PLUGINS: PluggableList = [
   defaultRehypePlugins.raw,
@@ -91,7 +87,7 @@ const MARKDOWN_REHYPE_PLUGINS: PluggableList = [
       imageBlockPolicy: "remove" as const,
     },
   ],
-];
+]
 
 const INBOX_MEDIA_REHYPE_PLUGINS: PluggableList = [
   defaultRehypePlugins.raw,
@@ -106,51 +102,34 @@ const INBOX_MEDIA_REHYPE_PLUGINS: PluggableList = [
       imageBlockPolicy: "remove" as const,
     },
   ],
-];
+]
 
 // A reply that streams renders its words as spans that fade in as they land.
-const FADING_MARKDOWN_REHYPE_PLUGINS: PluggableList = [
-  ...MARKDOWN_REHYPE_PLUGINS,
-  rehypeWordFade,
-];
+const FADING_MARKDOWN_REHYPE_PLUGINS: PluggableList = [...MARKDOWN_REHYPE_PLUGINS, rehypeWordFade]
 
-const FADING_INBOX_MEDIA_REHYPE_PLUGINS: PluggableList = [
-  ...INBOX_MEDIA_REHYPE_PLUGINS,
-  rehypeWordFade,
-];
+const FADING_INBOX_MEDIA_REHYPE_PLUGINS: PluggableList = [...INBOX_MEDIA_REHYPE_PLUGINS, rehypeWordFade]
 
 type FileLinkMenu = {
-  x: number;
-  y: number;
-  path: string;
-  navigation?: EditorNavigation;
-};
+  x: number
+  y: number
+  path: string
+  navigation?: EditorNavigation
+}
 
 const FileOpenContext = createContext<{
-  cwd?: string;
-  onOpenFile?: OpenFileFn;
-  onFileContextMenu?: (
-    event: ReactMouseEvent,
-    path: string,
-    navigation?: EditorNavigation,
-  ) => void;
-}>({});
+  cwd?: string
+  onOpenFile?: OpenFileFn
+  onFileContextMenu?: (event: ReactMouseEvent, path: string, navigation?: EditorNavigation) => void
+}>({})
 
-const RemoteMediaContext = createContext(false);
+const RemoteMediaContext = createContext(false)
 /** Show local images and videos a reply links to, rather than the links. */
-const LocalMediaContext = createContext(false);
-const MarkdownFadeContext = createContext(false);
+const LocalMediaContext = createContext(false)
+const MarkdownFadeContext = createContext(false)
 
-const REVEAL_LABEL = IS_MAC
-  ? "Reveal in Finder"
-  : IS_WIN
-    ? "Reveal in File Explorer"
-    : "Open Containing Folder";
+const REVEAL_LABEL = IS_MAC ? "Reveal in Finder" : IS_WIN ? "Reveal in File Explorer" : "Open Containing Folder"
 
-function fileLinkMenuItems(
-  canOpenInSupercode: boolean,
-  canCopyRelativePath: boolean,
-): ExplorerMenuItem[] {
+function fileLinkMenuItems(canOpenInSupercode: boolean, canCopyRelativePath: boolean): ExplorerMenuItem[] {
   return [
     {
       kind: "item",
@@ -171,7 +150,7 @@ function fileLinkMenuItems(
           },
         ]
       : []),
-  ];
+  ]
 }
 
 const LANGUAGE_FROM_EXT: Record<string, string> = {
@@ -188,7 +167,7 @@ const LANGUAGE_FROM_EXT: Record<string, string> = {
   cpp: "cpp",
   cc: "cpp",
   cxx: "cpp",
-};
+}
 
 const LANGUAGE_FILE_NAMES: Record<string, string> = {
   bash: "code.sh",
@@ -224,20 +203,20 @@ const LANGUAGE_FILE_NAMES: Record<string, string> = {
   yaml: "code.yaml",
   yml: "code.yaml",
   zsh: "code.sh",
-};
+}
 
 // Shiki (via Streamdown's CodeBlock) treats these as plaintext and renders no
 // syntax colors at all, which is common in agent output (pseudocode, file
 // trees, command output) fenced as `text` or left untagged. Falling back to
 // the JS grammar for these still colors strings, numbers, and punctuation,
 // matching what most agent-output fences actually look like.
-const PLAINTEXT_FENCE_LANGUAGES = new Set(["text", "plaintext", "txt", ""]);
+const PLAINTEXT_FENCE_LANGUAGES = new Set(["text", "plaintext", "txt", ""])
 
 function highlightLanguageFor(language: string): string {
-  return PLAINTEXT_FENCE_LANGUAGES.has(language.toLowerCase()) ? "js" : language;
+  return PLAINTEXT_FENCE_LANGUAGES.has(language.toLowerCase()) ? "js" : language
 }
 
-type MarkdownLinkProps = ComponentProps<"a"> & { node?: unknown };
+type MarkdownLinkProps = ComponentProps<"a"> & { node?: unknown }
 
 function MarkdownLink({
   href,
@@ -249,13 +228,13 @@ function MarkdownLink({
   dir,
   ...props
 }: MarkdownLinkProps) {
-  const allowRemoteMedia = useContext(RemoteMediaContext);
-  const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
-  const file = href ? resolveWorkspaceFileReference(href, cwd) : undefined;
-  const label = textContent(children);
-  const localMedia = useContext(LocalMediaContext);
+  const allowRemoteMedia = useContext(RemoteMediaContext)
+  const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext)
+  const file = href ? resolveWorkspaceFileReference(href, cwd) : undefined
+  const label = textContent(children)
+  const localMedia = useContext(LocalMediaContext)
   if (allowRemoteMedia && href && isInboxMediaUrl(href)) {
-    return <InboxMedia src={href} alt={label} />;
+    return <InboxMedia src={href} alt={label} />
   }
 
   const link = (
@@ -265,29 +244,29 @@ function MarkdownLink({
       {...props}
       dir={dir ?? "auto"}
       onClick={(event) => {
-        onClick?.(event);
-        if (event.defaultPrevented) return;
+        onClick?.(event)
+        if (event.defaultPrevented) return
         if (file && onOpenFile) {
-          event.preventDefault();
-          onOpenFile(file.path, file.navigation);
-          return;
+          event.preventDefault()
+          onOpenFile(file.path, file.navigation)
+          return
         }
-        event.preventDefault();
+        event.preventDefault()
         if (href && /^https?:\/\//i.test(href)) {
           void openUrl(href).catch((error) => {
-            console.error("Failed to open web link:", error);
-          });
+            console.error("Failed to open web link:", error)
+          })
         }
       }}
       onContextMenu={(event) => {
-        onContextMenu?.(event);
-        if (event.defaultPrevented || !file || !onFileContextMenu) return;
-        onFileContextMenu(event, file.path, file.navigation);
+        onContextMenu?.(event)
+        if (event.defaultPrevented || !file || !onFileContextMenu) return
+        onFileContextMenu(event, file.path, file.navigation)
       }}
     >
       {children}
     </a>
-  );
+  )
   if (localMedia && file && isLocalMediaPath(file.path)) {
     return (
       <LocalMedia
@@ -296,33 +275,22 @@ function MarkdownLink({
         onOpen={onOpenFile ? () => onOpenFile(file.path) : undefined}
         fallback={link}
       />
-    );
+    )
   }
-  return link;
+  return link
 }
 
-type MarkdownCodeProps = ComponentProps<"code"> & { node?: unknown };
+type MarkdownCodeProps = ComponentProps<"code"> & { node?: unknown }
 
-function MarkdownCode({
-  children,
-  className,
-  node,
-  onContextMenu,
-  ...props
-}: MarkdownCodeProps) {
-  const incomplete = useIsCodeFenceIncomplete();
-  const block = Object.prototype.hasOwnProperty.call(props, "data-block");
+function MarkdownCode({ children, className, node, onContextMenu, ...props }: MarkdownCodeProps) {
+  const incomplete = useIsCodeFenceIncomplete()
+  const block = Object.prototype.hasOwnProperty.call(props, "data-block")
   if (!block) {
-    const text = textContent(children);
-    const fileName = inlineFileName(text);
-    const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
-    const file = fileName
-      ? resolveWorkspaceFileReference(text, cwd)
-      : undefined;
-    const open =
-      file && onOpenFile
-        ? () => onOpenFile(file.path, file.navigation)
-        : undefined;
+    const text = textContent(children)
+    const fileName = inlineFileName(text)
+    const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext)
+    const file = fileName ? resolveWorkspaceFileReference(text, cwd) : undefined
+    const open = file && onOpenFile ? () => onOpenFile(file.path, file.navigation) : undefined
     return (
       <code
         {...props}
@@ -334,16 +302,16 @@ function MarkdownCode({
         tabIndex={open ? 0 : undefined}
         onClick={open}
         onContextMenu={(event) => {
-          onContextMenu?.(event);
-          if (event.defaultPrevented || !file || !onFileContextMenu) return;
-          onFileContextMenu(event, file.path, file.navigation);
+          onContextMenu?.(event)
+          if (event.defaultPrevented || !file || !onFileContextMenu) return
+          onFileContextMenu(event, file.path, file.navigation)
         }}
         onKeyDown={
           open
             ? (event) => {
                 if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  open();
+                  event.preventDefault()
+                  open()
                 }
               }
             : undefined
@@ -356,30 +324,24 @@ function MarkdownCode({
         ) : null}
         {children}
       </code>
-    );
+    )
   }
 
-  const meta = codeMeta(node);
-  const fence = parseCodeFence(className, meta);
+  const meta = codeMeta(node)
+  const fence = parseCodeFence(className, meta)
   if (fence.language.toLowerCase() === "mermaid") {
-    return (
-      <MermaidBlock code={textContent(children)} incomplete={incomplete} />
-    );
+    return <MermaidBlock code={textContent(children)} incomplete={incomplete} />
   }
-  const iconName =
-    fence.fileName ??
-    (fence.language ? fileNameForLanguage(fence.language) : "");
-  const lineNumbers = !/\bnoLineNumbers\b/.test(meta);
-  const code = textContent(children);
+  const iconName = fence.fileName ?? (fence.language ? fileNameForLanguage(fence.language) : "")
+  const lineNumbers = !/\bnoLineNumbers\b/.test(meta)
+  const code = textContent(children)
   // highlightLanguageFor swaps the fence language for "js" so Shiki still
   // colors plaintext fences, but Streamdown's CodeBlock reuses that same
   // value for the header label. Without this, a `text` fence would show a
   // "js" header, and an untagged fence would gain a header it never had.
   // Render our own label with the original language instead, and hide
   // Streamdown's via CSS (see .markdown-code-fallback-label in index.css).
-  const isPlaintextFallback = PLAINTEXT_FENCE_LANGUAGES.has(
-    fence.language.toLowerCase(),
-  );
+  const isPlaintextFallback = PLAINTEXT_FENCE_LANGUAGES.has(fence.language.toLowerCase())
 
   return (
     <div className="markdown-code-shell" dir="ltr">
@@ -402,19 +364,19 @@ function MarkdownCode({
         startLine={fence.startLine}
       />
     </div>
-  );
+  )
 }
 
 function CodeCopyButton({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | null>(null);
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number | null>(null)
 
   useEffect(() => {
-    setCopied(false);
+    setCopied(false)
     return () => {
-      if (timer.current != null) window.clearTimeout(timer.current);
-    };
-  }, [code]);
+      if (timer.current != null) window.clearTimeout(timer.current)
+    }
+  }, [code])
 
   return (
     <button
@@ -425,12 +387,12 @@ function CodeCopyButton({ code }: { code: string }) {
       onClick={() => {
         void copyText(code.replace(/\r?\n$/, "")).then(
           () => {
-            setCopied(true);
-            if (timer.current != null) window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => setCopied(false), 1500);
+            setCopied(true)
+            if (timer.current != null) window.clearTimeout(timer.current)
+            timer.current = window.setTimeout(() => setCopied(false), 1500)
           },
           () => {},
-        );
+        )
       }}
     >
       <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -438,73 +400,50 @@ function CodeCopyButton({ code }: { code: string }) {
           <path d="M12 4H6a2 2 0 0 0-2 2v6" />
           <rect x="7" y="7" width="9" height="9" rx="1.5" />
         </g>
-        <path
-          className="markdown-code-copy-check"
-          d="M4.5 10.5 8.2 14 15.5 6.5"
-        />
+        <path className="markdown-code-copy-check" d="M4.5 10.5 8.2 14 15.5 6.5" />
       </svg>
     </button>
-  );
+  )
 }
 
-type MarkdownImageProps = ComponentProps<"img"> & { node?: unknown };
+type MarkdownImageProps = ComponentProps<"img"> & { node?: unknown }
 
-const noteImageSrcCache = new Map<string, string>();
+const noteImageSrcCache = new Map<string, string>()
 
-function NoteAssetImage({
-  asset,
-  alt,
-  ...props
-}: Omit<MarkdownImageProps, "src" | "node"> & { asset: string }) {
-  const [src, setSrc] = useState(() => noteImageSrcCache.get(asset));
+function NoteAssetImage({ asset, alt, ...props }: Omit<MarkdownImageProps, "src" | "node"> & { asset: string }) {
+  const [src, setSrc] = useState(() => noteImageSrcCache.get(asset))
 
   useEffect(() => {
-    if (src) return;
-    let cancelled = false;
+    if (src) return
+    let cancelled = false
     void invoke<string>("notes_image_path", { asset })
       .then((path) => {
-        const next = convertFileSrc(path);
-        noteImageSrcCache.set(asset, next);
-        if (!cancelled) setSrc(next);
+        const next = convertFileSrc(path)
+        noteImageSrcCache.set(asset, next)
+        if (!cancelled) setSrc(next)
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
     return () => {
-      cancelled = true;
-    };
-  }, [asset, src]);
+      cancelled = true
+    }
+  }, [asset, src])
 
-  return (
-    <img
-      {...props}
-      src={src}
-      alt={alt ?? ""}
-      data-note-image={asset}
-      draggable={false}
-      loading="lazy"
-    />
-  );
+  return <img {...props} src={src} alt={alt ?? ""} data-note-image={asset} draggable={false} loading="lazy" />
 }
 
-function MarkdownImage({
-  src,
-  alt,
-  node: _node,
-  ...props
-}: MarkdownImageProps) {
-  const allowRemoteMedia = useContext(RemoteMediaContext);
-  const localMedia = useContext(LocalMediaContext);
-  const { cwd, onOpenFile } = useContext(FileOpenContext);
-  const url = typeof src === "string" ? src.trim() : "";
+function MarkdownImage({ src, alt, node: _node, ...props }: MarkdownImageProps) {
+  const allowRemoteMedia = useContext(RemoteMediaContext)
+  const localMedia = useContext(LocalMediaContext)
+  const { cwd, onOpenFile } = useContext(FileOpenContext)
+  const url = typeof src === "string" ? src.trim() : ""
   if (url.startsWith("data:image/")) {
-    return <img {...props} src={url} alt={alt ?? ""} />;
+    return <img {...props} src={url} alt={alt ?? ""} />
   }
   if (isNoteImagePath(url)) {
-    return <NoteAssetImage {...props} asset={url} alt={alt} />;
+    return <NoteAssetImage {...props} asset={url} alt={alt} />
   }
   const file =
-    localMedia && url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)
-      ? resolveWorkspaceFileReference(url, cwd)
-      : undefined;
+    localMedia && url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? resolveWorkspaceFileReference(url, cwd) : undefined
   if (file && isLocalMediaPath(file.path)) {
     return (
       <LocalMedia
@@ -513,17 +452,17 @@ function MarkdownImage({
         onOpen={onOpenFile ? () => onOpenFile(file.path) : undefined}
         fallback={null}
       />
-    );
+    )
   }
-  if (!allowRemoteMedia || !url || !isInboxMediaUrl(url)) return null;
-  return <InboxMedia src={url} alt={alt} />;
+  if (!allowRemoteMedia || !url || !isInboxMediaUrl(url)) return null
+  return <InboxMedia src={url} alt={alt} />
 }
 
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLink,
   code: MarkdownCode,
   img: MarkdownImage,
-} satisfies Components;
+} satisfies Components
 
 /**
  * With dir="auto" Streamdown wraps each block in
@@ -534,21 +473,19 @@ const MARKDOWN_COMPONENTS = {
  * comes from the block inside it.
  */
 function DirectionalBlock({ dir, ...props }: BlockProps) {
-  const fading = useContext(MarkdownFadeContext);
+  const fading = useContext(MarkdownFadeContext)
   // Streamdown retains a parsed prose tree after the fade plugin changes.
   // Remount prose to remove its word spans, but keep literal fences mounted:
   // rebuilding all their highlighted tokens at fade-end causes a long frame.
-  const fence = isFenceBlock(props.content);
-  const block = (
-    <Block key={fence ? "code" : fading ? "fade" : "plain"} {...props} />
-  );
+  const fence = isFenceBlock(props.content)
+  const block = <Block key={fence ? "code" : fading ? "fade" : "plain"} {...props} />
   return dir ? (
     <div dir={dir} className="agent-markdown-block">
       {block}
     </div>
   ) : (
     block
-  );
+  )
 }
 
 export const AgentMarkdown = memo(function AgentMarkdown({
@@ -562,54 +499,45 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   localMedia,
   hardBreaks,
 }: {
-  text: string;
-  streaming?: boolean;
+  text: string
+  streaming?: boolean
   /** Pace newly arrived output even if it finished before its first paint. */
-  revealOnMount?: boolean;
-  className?: string;
-  cwd?: string;
-  onOpenFile?: OpenFileFn;
-  allowRemoteMedia?: boolean;
+  revealOnMount?: boolean
+  className?: string
+  cwd?: string
+  onOpenFile?: OpenFileFn
+  allowRemoteMedia?: boolean
   /** Show local images and videos the text links to, in place of the links. */
-  localMedia?: boolean;
+  localMedia?: boolean
   /** Show a newline inside a block as a line break, as a document does (#591). */
-  hardBreaks?: boolean;
+  hardBreaks?: boolean
 }) {
-  const [fileMenu, setFileMenu] = useState<FileLinkMenu | null>(null);
-  const [fileActionError, setFileActionError] = useState<string | null>(null);
-  const onFileContextMenu = useCallback(
-    (event: ReactMouseEvent, path: string, navigation?: EditorNavigation) => {
-      event.preventDefault();
-      event.stopPropagation();
-      setFileMenu({ x: event.clientX, y: event.clientY, path, navigation });
-    },
-    [],
-  );
-  const fileOpen = useMemo(
-    () => ({ cwd, onOpenFile, onFileContextMenu }),
-    [cwd, onOpenFile, onFileContextMenu],
-  );
+  const [fileMenu, setFileMenu] = useState<FileLinkMenu | null>(null)
+  const [fileActionError, setFileActionError] = useState<string | null>(null)
+  const onFileContextMenu = useCallback((event: ReactMouseEvent, path: string, navigation?: EditorNavigation) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setFileMenu({ x: event.clientX, y: event.clientY, path, navigation })
+  }, [])
+  const fileOpen = useMemo(() => ({ cwd, onOpenFile, onFileContextMenu }), [cwd, onOpenFile, onFileContextMenu])
   const remarkPlugins = useMemo<PluggableList>(
-    () => [
-      ...Object.values(defaultRemarkPlugins),
-      [remarkWorkspaceFileLinks, { cwd }],
-    ],
+    () => [...Object.values(defaultRemarkPlugins), [remarkWorkspaceFileLinks, { cwd }]],
     [cwd],
-  );
-  const remoteMedia = !!allowRemoteMedia;
+  )
+  const remoteMedia = !!allowRemoteMedia
   // Read once: switching reveal hooks while mounted would break hook order.
-  const [pacedReveal] = useState(pacedRevealPreferred);
-  const useReveal = pacedReveal ? usePacedText : useStreamedText;
-  const paced = useReveal(text, !!streaming, revealOnMount);
-  const cadence = useCadenceFade(paced.text);
-  const fadeMs = pacedReveal ? WORD_FADE_MS : cadence.durationMs;
-  const fading = useWordFading(!!streaming || paced.revealing, fadeMs);
+  const [pacedReveal] = useState(pacedRevealPreferred)
+  const useReveal = pacedReveal ? usePacedText : useStreamedText
+  const paced = useReveal(text, !!streaming, revealOnMount)
+  const cadence = useCadenceFade(paced.text)
+  const fadeMs = pacedReveal ? WORD_FADE_MS : cadence.durationMs
+  const fading = useWordFading(!!streaming || paced.revealing, fadeMs)
   const fadeStyle = pacedReveal
     ? undefined
     : ({
         "--word-fade-ms": `${fadeMs}ms`,
         "--word-fade-ease": cadence.easing,
-      } as CSSProperties);
+      } as CSSProperties)
   // Spans stay while words are fading so a word already on screen keeps its
   // element. Dropping one mid-fade would remount it and fade it again. Once
   // the fade is over they come off, or a finished reply would keep a span per
@@ -620,51 +548,50 @@ export const AgentMarkdown = memo(function AgentMarkdown({
       : FADING_MARKDOWN_REHYPE_PLUGINS
     : remoteMedia
       ? INBOX_MEDIA_REHYPE_PLUGINS
-      : MARKDOWN_REHYPE_PLUGINS;
+      : MARKDOWN_REHYPE_PLUGINS
   // Hard breaks go last, so nothing after them undoes them, and after the word
   // fade, whose word spans would otherwise hide the newlines from them.
   const rehypePlugins = useMemo(
-    () =>
-      hardBreaks ? [...baseRehypePlugins, rehypeHardBreaks] : baseRehypePlugins,
+    () => (hardBreaks ? [...baseRehypePlugins, rehypeHardBreaks] : baseRehypePlugins),
     [baseRehypePlugins, hardBreaks],
-  );
+  )
 
   const onFileMenuPick = (id: string) => {
-    if (!fileMenu) return;
-    const path = fileMenu.path;
-    setFileMenu(null);
-    setFileActionError(null);
+    if (!fileMenu) return
+    const path = fileMenu.path
+    setFileMenu(null)
+    setFileActionError(null)
 
     if (id === "open-supercode") {
-      if (fileMenu.navigation) onOpenFile?.(path, fileMenu.navigation);
-      else onOpenFile?.(path);
-      return;
+      if (fileMenu.navigation) onOpenFile?.(path, fileMenu.navigation)
+      else onOpenFile?.(path)
+      return
     }
 
-    let action: Promise<void>;
+    let action: Promise<void>
     switch (id) {
       case "open-default":
-        action = openPathWithDefaultApp(path);
-        break;
+        action = openPathWithDefaultApp(path)
+        break
       case "reveal":
-        action = revealPath(path);
-        break;
+        action = revealPath(path)
+        break
       case "copy-path":
-        action = copyText(path);
-        break;
+        action = copyText(path)
+        break
       case "copy-relative-path":
-        action = copyText(displayPath(path, cwd));
-        break;
+        action = copyText(displayPath(path, cwd))
+        break
       default:
-        return;
+        return
     }
     void action.catch((error) => {
-      console.error(`Failed to run file-link action ${id}:`, error);
+      console.error(`Failed to run file-link action ${id}:`, error)
       setFileActionError(
         `Could not ${id === "open-default" ? "open the file in its default app" : "complete the file action"}: ${String(error)}`,
-      );
-    });
-  };
+      )
+    })
+  }
 
   return (
     <RemoteMediaContext.Provider value={remoteMedia}>
@@ -702,17 +629,14 @@ export const AgentMarkdown = memo(function AgentMarkdown({
               />
             ) : null}
             {fileActionError ? (
-              <FileActionError
-                message={fileActionError}
-                onDismiss={() => setFileActionError(null)}
-              />
+              <FileActionError message={fileActionError} onDismiss={() => setFileActionError(null)} />
             ) : null}
           </>
         </FileOpenContext.Provider>
       </LocalMediaContext.Provider>
     </RemoteMediaContext.Provider>
-  );
-});
+  )
+})
 
 export const MarkdownPreview = memo(function MarkdownPreview({
   text,
@@ -722,14 +646,14 @@ export const MarkdownPreview = memo(function MarkdownPreview({
   header,
   hardBreaks,
 }: {
-  text: string;
-  streaming?: boolean;
-  cwd?: string;
-  onOpenFile?: OpenFileFn;
-  header?: ReactNode;
-  hardBreaks?: boolean;
+  text: string
+  streaming?: boolean
+  cwd?: string
+  onOpenFile?: OpenFileFn
+  header?: ReactNode
+  hardBreaks?: boolean
 }) {
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
 
   return (
     <div
@@ -741,24 +665,14 @@ export const MarkdownPreview = memo(function MarkdownPreview({
     >
       <div className="px-6 py-8">
         {header}
-        <AgentMarkdown
-          text={text}
-          streaming={streaming}
-          cwd={cwd}
-          onOpenFile={onOpenFile}
-          hardBreaks={hardBreaks}
-        />
+        <AgentMarkdown text={text} streaming={streaming} cwd={cwd} onOpenFile={onOpenFile} hardBreaks={hardBreaks} />
       </div>
     </div>
-  );
-});
+  )
+})
 
-export const MarkdownSource = memo(function MarkdownSource({
-  text,
-}: {
-  text: string;
-}) {
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+export const MarkdownSource = memo(function MarkdownSource({ text }: { text: string }) {
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
 
   return (
     <div
@@ -772,11 +686,11 @@ export const MarkdownSource = memo(function MarkdownSource({
         <MarkdownSourceHighlight text={text} />
       </pre>
     </div>
-  );
-});
+  )
+})
 
 export function MarkdownSourceHighlight({ text }: { text: string }) {
-  if (!text) return null;
+  if (!text) return null
   return (
     <>
       {text.split(/(\n)/).map((part, index) =>
@@ -791,30 +705,24 @@ export function MarkdownSourceHighlight({ text }: { text: string }) {
         ),
       )}
     </>
-  );
+  )
 }
 
-function MermaidBlock({
-  code,
-  incomplete,
-}: {
-  code: string;
-  incomplete: boolean;
-}) {
-  const [svg, setSvg] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const colorScheme = useColorScheme();
+function MermaidBlock({ code, incomplete }: { code: string; incomplete: boolean }) {
+  const [svg, setSvg] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const colorScheme = useColorScheme()
 
   useEffect(() => {
     if (incomplete) {
-      setSvg(null);
-      setFailed(false);
-      return;
+      setSvg(null)
+      setFailed(false)
+      return
     }
-    let cancelled = false;
-    setSvg(null);
-    setFailed(false);
-    const id = `mermaid-${Math.abs(hashCode(code)).toString(36)}-${Date.now().toString(36)}`;
+    let cancelled = false
+    setSvg(null)
+    setFailed(false)
+    const id = `mermaid-${Math.abs(hashCode(code)).toString(36)}-${Date.now().toString(36)}`
     void mermaid
       .getMermaid({
         ...MERMAID_BASE_CONFIG,
@@ -822,16 +730,16 @@ function MermaidBlock({
       })
       .render(id, code)
       .then((result) => {
-        if (cancelled) return;
-        setSvg(result.svg);
+        if (cancelled) return
+        setSvg(result.svg)
       })
       .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
+        if (!cancelled) setFailed(true)
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [code, incomplete, colorScheme]);
+      cancelled = true
+    }
+  }, [code, incomplete, colorScheme])
 
   if (incomplete || failed) {
     return (
@@ -840,20 +748,13 @@ function MermaidBlock({
           <FileTypeIcon name="diagram.mmd" isDir={false} />
         </span>
         <CodeCopyButton code={code} />
-        <CodeBlock
-          code={code}
-          isIncomplete={incomplete}
-          language="mermaid"
-          lineNumbers={false}
-        />
+        <CodeBlock code={code} isIncomplete={incomplete} language="mermaid" lineNumbers={false} />
       </div>
-    );
+    )
   }
 
   if (!svg) {
-    return (
-      <div className="h-32 animate-pulse rounded-[10px] border border-content/10 bg-content/6" />
-    );
+    return <div className="h-32 animate-pulse rounded-[10px] border border-content/10 bg-content/6" />
   }
 
   return (
@@ -863,143 +764,119 @@ function MermaidBlock({
       dir="ltr"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
-  );
+  )
 }
 
 function hashCode(value: string): number {
-  let hash = 0;
+  let hash = 0
   for (let i = 0; i < value.length; i++) {
-    hash = (hash << 5) - hash + value.charCodeAt(i);
-    hash |= 0;
+    hash = (hash << 5) - hash + value.charCodeAt(i)
+    hash |= 0
   }
-  return hash;
+  return hash
 }
 
 function codeMeta(node: unknown): string {
-  if (!node || typeof node !== "object" || !("properties" in node)) return "";
-  const properties = node.properties;
-  if (
-    !properties ||
-    typeof properties !== "object" ||
-    !("metastring" in properties)
-  ) {
-    return "";
+  if (!node || typeof node !== "object" || !("properties" in node)) return ""
+  const properties = node.properties
+  if (!properties || typeof properties !== "object" || !("metastring" in properties)) {
+    return ""
   }
-  return typeof properties.metastring === "string" ? properties.metastring : "";
+  return typeof properties.metastring === "string" ? properties.metastring : ""
 }
 
 function textContent(value: ReactNode): string {
-  if (typeof value === "string" || typeof value === "number")
-    return String(value);
-  if (Array.isArray(value)) return value.map(textContent).join("");
+  if (typeof value === "string" || typeof value === "number") return String(value)
+  if (Array.isArray(value)) return value.map(textContent).join("")
   if (isValidElement<{ children?: ReactNode }>(value)) {
-    return textContent(value.props.children);
+    return textContent(value.props.children)
   }
-  return "";
+  return ""
 }
 
 function parseCodeFence(
   className: string | undefined,
   meta: string,
 ): {
-  language: string;
-  startLine?: number;
-  fileName?: string;
-  filePath?: string;
+  language: string
+  startLine?: number
+  fileName?: string
+  filePath?: string
 } {
-  const raw = className?.match(/\blanguage-([^\s]+)/)?.[1] ?? "";
-  const metaStart = meta.match(/\bstartLine=(\d+)/);
-  const metaStartLine = metaStart ? Number(metaStart[1]) : undefined;
+  const raw = className?.match(/\blanguage-([^\s]+)/)?.[1] ?? ""
+  const metaStart = meta.match(/\bstartLine=(\d+)/)
+  const metaStartLine = metaStart ? Number(metaStart[1]) : undefined
 
-  const citation = raw.match(/^(\d+):(\d+):(.+)$/);
+  const citation = raw.match(/^(\d+):(\d+):(.+)$/)
   if (citation) {
-    const filePath = citation[3];
-    const fileName = filePath.split(/[/\\]/).filter(Boolean).pop() ?? filePath;
+    const filePath = citation[3]
+    const fileName = filePath.split(/[/\\]/).filter(Boolean).pop() ?? filePath
     return {
       language: languageFromFileName(fileName),
       startLine: Number(citation[1]),
       fileName,
       filePath,
-    };
+    }
   }
 
   if (/[/\\]/.test(raw)) {
-    const fileName = raw.split(/[/\\]/).filter(Boolean).pop() ?? raw;
+    const fileName = raw.split(/[/\\]/).filter(Boolean).pop() ?? raw
     return {
       language: languageFromFileName(fileName),
       startLine: metaStartLine,
       fileName,
       filePath: raw,
-    };
+    }
   }
 
-  return { language: raw, startLine: metaStartLine };
+  return { language: raw, startLine: metaStartLine }
 }
 
-function MarkdownCodePath({
-  path,
-  startLine,
-}: {
-  path: string;
-  startLine?: number;
-}) {
-  const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
-  const file = resolveWorkspaceFileReference(path, cwd);
+function MarkdownCodePath({ path, startLine }: { path: string; startLine?: number }) {
+  const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext)
+  const file = resolveWorkspaceFileReference(path, cwd)
   if (!file || !onOpenFile) {
-    return <span className="markdown-code-path">{path}</span>;
+    return <span className="markdown-code-path">{path}</span>
   }
-  const navigation =
-    file.navigation ??
-    (startLine && startLine > 0 ? { line: startLine } : undefined);
+  const navigation = file.navigation ?? (startLine && startLine > 0 ? { line: startLine } : undefined)
   return (
     <button
       type="button"
       className="markdown-code-path markdown-code-path-link"
       title={file.path}
       onClick={() => onOpenFile(file.path, navigation)}
-      onContextMenu={(event) =>
-        onFileContextMenu?.(event, file.path, navigation)
-      }
+      onContextMenu={(event) => onFileContextMenu?.(event, file.path, navigation)}
     >
       {path}
     </button>
-  );
+  )
 }
 
 function languageFromFileName(fileName: string): string {
-  const lower = fileName.toLowerCase();
-  if (lower === "dockerfile") return "dockerfile";
-  if (lower === "makefile") return "makefile";
-  const ext = lower.includes(".")
-    ? lower.slice(lower.lastIndexOf(".") + 1)
-    : lower;
-  return LANGUAGE_FROM_EXT[ext] ?? ext;
+  const lower = fileName.toLowerCase()
+  if (lower === "dockerfile") return "dockerfile"
+  if (lower === "makefile") return "makefile"
+  const ext = lower.includes(".") ? lower.slice(lower.lastIndexOf(".") + 1) : lower
+  return LANGUAGE_FROM_EXT[ext] ?? ext
 }
 
 function fileNameForLanguage(language: string): string {
-  const key = language.toLowerCase();
-  return LANGUAGE_FILE_NAMES[key] ?? `code.${key}`;
+  const key = language.toLowerCase()
+  return LANGUAGE_FILE_NAMES[key] ?? `code.${key}`
 }
 
 function inlineFileName(value: string): string | undefined {
-  const text = value.trim();
-  if (!text || text.length > 240 || /\s/.test(text)) return undefined;
+  const text = value.trim()
+  if (!text || text.length > 240 || /\s/.test(text)) return undefined
 
-  const withoutLocation = text.replace(
-    /(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/,
-    "",
-  );
-  const fileName = withoutLocation.split(/[/\\]/).filter(Boolean).pop();
-  if (!fileName || !/^[\w%@+().-]+$/.test(fileName)) return undefined;
+  const withoutLocation = text.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/, "")
+  const fileName = withoutLocation.split(/[/\\]/).filter(Boolean).pop()
+  if (!fileName || !/^[\w%@+().-]+$/.test(fileName)) return undefined
 
   if (isExtensionlessFileName(fileName)) {
-    return fileName;
+    return fileName
   }
 
-  const extension = fileName.includes(".")
-    ? fileName.split(".").pop()
-    : undefined;
-  return extension && /^[a-z][a-z0-9+-]{0,11}$/i.test(extension)
-    ? fileName
-    : undefined;
+  const extension = fileName.includes(".") ? fileName.split(".").pop() : undefined
+  return extension && /^[a-z][a-z0-9+-]{0,11}$/i.test(extension) ? fileName : undefined
 }

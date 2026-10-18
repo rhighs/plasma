@@ -1,18 +1,14 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ComponentProps } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveAgent } from "../model/liveAgents";
-import { LiveAgentsPreview } from "./LiveAgentsPreview";
+import { act, createElement, type ComponentProps } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { LiveAgent } from "../model/liveAgents"
+import { LiveAgentsPreview } from "./LiveAgentsPreview"
 
-let container: HTMLDivElement;
-let root: Root;
+let container: HTMLDivElement
+let root: Root
 
-function agent(
-  id: string,
-  cwd: string,
-  patch: Partial<LiveAgent> = {},
-): LiveAgent {
+function agent(id: string, cwd: string, patch: Partial<LiveAgent> = {}): LiveAgent {
   return {
     id,
     cwd,
@@ -23,32 +19,32 @@ function agent(
     needsApproval: false,
     done: false,
     ...patch,
-  };
+  }
 }
 
 function render(props: ComponentProps<typeof LiveAgentsPreview>) {
-  act(() => root.render(createElement(LiveAgentsPreview, props)));
+  act(() => root.render(createElement(LiveAgentsPreview, props)))
 }
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const stored = new Map<string, string>();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const stored = new Map<string, string>()
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => stored.set(key, value),
     removeItem: (key: string) => stored.delete(key),
     clear: () => stored.clear(),
-  });
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
-});
+  })
+  container = document.createElement("div")
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
 
 describe("LiveAgentsPreview", () => {
   it("keeps the incoming activity order and the global four-agent cap", () => {
@@ -64,33 +60,24 @@ describe("LiveAgentsPreview", () => {
       groupColors: {},
       groupCustomColors: {},
       groupMascots: {},
-    });
+    })
 
-    const cards = Array.from(
-      container.querySelectorAll<HTMLElement>("[data-live-agent-card]"),
-    );
-    expect(cards.map((card) => card.dataset.liveAgentCard)).toEqual([
-      "a-1",
-      "b-1",
-      "a-2",
-      "b-2",
-    ]);
-    expect(cards[0].textContent).toContain("Alpha");
-    expect(cards[1].textContent).toContain("Beta");
-    expect(cards[0].querySelector(".mascot-active")).not.toBeNull();
-    expect(container.textContent).toContain("1 more");
+    const cards = Array.from(container.querySelectorAll<HTMLElement>("[data-live-agent-card]"))
+    expect(cards.map((card) => card.dataset.liveAgentCard)).toEqual(["a-1", "b-1", "a-2", "b-2"])
+    expect(cards[0].textContent).toContain("Alpha")
+    expect(cards[1].textContent).toContain("Beta")
+    expect(cards[0].querySelector(".mascot-active")).not.toBeNull()
+    expect(container.textContent).toContain("1 more")
 
-    const more = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("1 more"),
-    )!;
-    act(() => more.click());
-    expect(container.querySelectorAll("[data-live-agent-card]")).toHaveLength(
-      5,
-    );
-  });
+    const more = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("1 more"),
+    )!
+    act(() => more.click())
+    expect(container.querySelectorAll("[data-live-agent-card]")).toHaveLength(5)
+  })
 
   it("selects an agent from the activity list", () => {
-    const onSelect = vi.fn();
+    const onSelect = vi.fn()
     render({
       agents: [agent("a", "/repo/a"), agent("b", "/repo/b")],
       onSelect,
@@ -98,15 +85,11 @@ describe("LiveAgentsPreview", () => {
       groupColors: {},
       groupCustomColors: {},
       groupMascots: {},
-    });
+    })
 
-    act(() =>
-      container
-        .querySelector<HTMLButtonElement>('[data-live-agent-card="b"]')!
-        .click(),
-    );
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith("b");
-  });
+    act(() => container.querySelector<HTMLButtonElement>('[data-live-agent-card="b"]')!.click())
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("b")
+  })
 
   it("keeps elapsed timers out of its live region", () => {
     render({
@@ -115,11 +98,11 @@ describe("LiveAgentsPreview", () => {
       groupColors: {},
       groupCustomColors: {},
       groupMascots: {},
-    });
+    })
 
-    const liveRegion = container.querySelector('[aria-live="polite"]')!;
-    expect(liveRegion.textContent).toBe("2 working agents");
-    expect(liveRegion.textContent).not.toMatch(/\d+s/);
-    expect(container.querySelector("[role=status]")).toBeNull();
-  });
-});
+    const liveRegion = container.querySelector('[aria-live="polite"]')!
+    expect(liveRegion.textContent).toBe("2 working agents")
+    expect(liveRegion.textContent).not.toMatch(/\d+s/)
+    expect(container.querySelector("[role=status]")).toBeNull()
+  })
+})

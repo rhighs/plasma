@@ -2,11 +2,7 @@
   "version": 1,
   "metadata": {
     "model": "jev-1.13-free",
-    "tags": [
-      "prefix:opencode-zen-evaluation",
-      "provider:opencode",
-      "protocol:system-one"
-    ],
+    "tags": ["prefix:opencode-zen-evaluation", "provider:opencode", "protocol:system-one"],
     "name": "opencode-zen-evaluation/evaluates-choice-score-and-boolean-questions",
     "recordedAt": "2026-09-22T03:44:57.511Z"
   },

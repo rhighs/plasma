@@ -30,7 +30,8 @@ export const Input = Schema.Struct({
     description: "status/cancel/save: a run ID. Defaults to this session's latest run.",
   }),
   scope: Schema.optionalKey(Schema.Literals(["project", "global"])).annotate({
-    description: "save: write to .supercode/workflows in the project, or the global workflows directory. Defaults to project.",
+    description:
+      "save: write to .supercode/workflows in the project, or the global workflows directory. Defaults to project.",
   }),
 })
 

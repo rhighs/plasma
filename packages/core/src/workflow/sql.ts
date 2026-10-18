@@ -24,7 +24,10 @@ export const WorkflowRunTable = sqliteTable(
     ...Timestamps,
     time_completed: integer(),
   },
-  (table) => [index("workflow_run_session_idx").on(table.session_id), index("workflow_run_status_idx").on(table.status)],
+  (table) => [
+    index("workflow_run_session_idx").on(table.session_id),
+    index("workflow_run_status_idx").on(table.status),
+  ],
 )
 
 export const WorkflowStepTable = sqliteTable(

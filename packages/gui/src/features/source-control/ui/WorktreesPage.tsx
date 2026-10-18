@@ -1,27 +1,14 @@
-import { useMemo, useState } from "react";
-import { CreateWorktreeDialog } from "./CreateWorktreeDialog";
-import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog";
-import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker";
-import {
-  FolderOpen,
-  FolderTree,
-  GitBranch,
-  Loader,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "../../../shared/ui/icons";
-import { revealPath } from "../../../platform/tauri/fs";
-import { useProjectWorktrees } from "../hooks/useProjectWorktrees";
-import { isEqualOrInside, pathKey, prettyCwd, projectName } from "../../../shared/lib/paths";
-import { loadArchivedProjects, type RecentProject } from "../../projects/model/recents";
-import type { Session } from "../../sessions/model/session";
-import {
-  checkWorktreeRemoval,
-  worktreeSessionIds,
-  type RemoveWorktree,
-  type Worktree,
-} from "../model/worktrees";
+import { useMemo, useState } from "react"
+import { CreateWorktreeDialog } from "./CreateWorktreeDialog"
+import { DeleteWorktreeDialog } from "./DeleteWorktreeDialog"
+import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker"
+import { FolderOpen, FolderTree, GitBranch, Loader, Plus, RefreshCw, Trash2 } from "../../../shared/ui/icons"
+import { revealPath } from "../../../platform/tauri/fs"
+import { useProjectWorktrees } from "../hooks/useProjectWorktrees"
+import { isEqualOrInside, pathKey, prettyCwd, projectName } from "../../../shared/lib/paths"
+import { loadArchivedProjects, type RecentProject } from "../../projects/model/recents"
+import type { Session } from "../../sessions/model/session"
+import { checkWorktreeRemoval, worktreeSessionIds, type RemoveWorktree, type Worktree } from "../model/worktrees"
 
 export function WorktreesPage({
   cwd,
@@ -31,45 +18,37 @@ export function WorktreesPage({
   onCheckRemove = checkWorktreeRemoval,
   onDeleteSessions,
 }: {
-  cwd: string;
-  recents?: RecentProject[];
-  liveSessions?: Session[];
-  onRemove: RemoveWorktree;
-  onCheckRemove?: RemoveWorktree;
-  onDeleteSessions?: (sessionIds: readonly string[]) => Promise<boolean>;
+  cwd: string
+  recents?: RecentProject[]
+  liveSessions?: Session[]
+  onRemove: RemoveWorktree
+  onCheckRemove?: RemoveWorktree
+  onDeleteSessions?: (sessionIds: readonly string[]) => Promise<boolean>
 }) {
   const projects = useMemo(() => {
-    const choices: RecentProject[] = [];
-    const seen = new Set<string>();
+    const choices: RecentProject[] = []
+    const seen = new Set<string>()
     const add = (choice: RecentProject) => {
-      if (!choice.path || choice.path === "~") return;
-      const key = pathKey(choice.path);
-      if (seen.has(key)) return;
-      seen.add(key);
-      choices.push(choice);
-    };
-    add({ path: cwd, openedAt: Number.MAX_SAFE_INTEGER });
-    recents.forEach(add);
-    loadArchivedProjects().forEach((item) =>
-      add({ path: item.path, openedAt: item.archivedAt }),
-    );
-    return choices;
-  }, [cwd, recents]);
-  const [project, setProject] = useState(
-    cwd === "~" ? (projects[0]?.path ?? "") : cwd,
-  );
-  const { data, error: loadError, refresh } = useProjectWorktrees(project);
-  const worktrees = data?.worktrees.filter((tree) => !tree.isMain) ?? [];
-  const [error, setError] = useState<string>();
-  const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState<Worktree>();
-  const [refreshingAfterFailure, setRefreshingAfterFailure] = useState(false);
+      if (!choice.path || choice.path === "~") return
+      const key = pathKey(choice.path)
+      if (seen.has(key)) return
+      seen.add(key)
+      choices.push(choice)
+    }
+    add({ path: cwd, openedAt: Number.MAX_SAFE_INTEGER })
+    recents.forEach(add)
+    loadArchivedProjects().forEach((item) => add({ path: item.path, openedAt: item.archivedAt }))
+    return choices
+  }, [cwd, recents])
+  const [project, setProject] = useState(cwd === "~" ? (projects[0]?.path ?? "") : cwd)
+  const { data, error: loadError, refresh } = useProjectWorktrees(project)
+  const worktrees = data?.worktrees.filter((tree) => !tree.isMain) ?? []
+  const [error, setError] = useState<string>()
+  const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState<Worktree>()
+  const [refreshingAfterFailure, setRefreshingAfterFailure] = useState(false)
   return (
-    <div
-      data-setting-id="project-worktrees"
-      id="setting-project-worktrees"
-      className="flex flex-col gap-4"
-    >
+    <div data-setting-id="project-worktrees" id="setting-project-worktrees" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-1">
         <SearchableProjectPicker
           cwd={project || "~"}
@@ -77,9 +56,9 @@ export function WorktreesPage({
           className="w-fit max-w-full shrink-0"
           buttonClassName="h-7.5 max-w-full gap-2 bg-content/5 px-2.5 text-[13px] hover:bg-content/12 active:scale-[0.98]"
           onSelectProject={(path) => {
-            setProject(path);
-            setError(undefined);
-            setDeleting(undefined);
+            setProject(path)
+            setError(undefined)
+            setDeleting(undefined)
           }}
         />
         <button
@@ -94,17 +73,12 @@ export function WorktreesPage({
       </div>
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 flex-1 text-[12px] text-content/50">
-          Sessions can share a worktree. Deleting one keeps its sessions by
-          default and discards uncommitted changes. Its branch and commits are
-          kept.
+          Sessions can share a worktree. Deleting one keeps its sessions by default and discards uncommitted changes.
+          Its branch and commits are kept.
         </p>
         <button
           type="button"
-          title={
-            loadError
-              ? `Refresh failed: ${loadError}. Click to retry.`
-              : "Refresh worktrees"
-          }
+          title={loadError ? `Refresh failed: ${loadError}. Click to retry.` : "Refresh worktrees"}
           aria-label="Refresh worktrees"
           disabled={!project}
           onClick={refresh}
@@ -120,9 +94,7 @@ export function WorktreesPage({
         </p>
       )}
       {!project ? (
-        <p className="text-[12px] text-content/50">
-          Add a project to manage its worktrees.
-        </p>
+        <p className="text-[12px] text-content/50">Add a project to manage its worktrees.</p>
       ) : !data && loadError ? (
         <p role="alert" className="break-words text-[12px] text-red-400">
           {loadError}
@@ -143,35 +115,27 @@ export function WorktreesPage({
       ) : (
         <div className="divide-y divide-stroke overflow-hidden rounded-xl border border-stroke">
           {worktrees.map((tree) => {
-            const count = worktreeSessionIds(tree, liveSessions).length;
+            const count = worktreeSessionIds(tree, liveSessions).length
             const blocked = tree.locked
               ? "Unlock this worktree in Git first"
               : !tree.branch
                 ? "Create a branch before deleting this detached worktree"
-                : undefined;
+                : undefined
             return (
               <div key={tree.path} className="flex items-start gap-3 p-4">
                 <FolderTree className="mt-0.5 size-4 shrink-0 text-content/45" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13px] font-medium">
-                      {projectName(tree.path)}
-                    </span>
+                    <span className="text-[13px] font-medium">{projectName(tree.path)}</span>
                     {pathKey(tree.path) === pathKey(project) && (
-                      <span className="text-[10px] text-content/40">
-                        Selected project folder
-                      </span>
+                      <span className="text-[10px] text-content/40">Selected project folder</span>
                     )}
                   </div>
-                  <p className="mt-1 break-all text-[11px] text-content/40">
-                    {prettyCwd(tree.path)}
-                  </p>
+                  <p className="mt-1 break-all text-[11px] text-content/40">{prettyCwd(tree.path)}</p>
                   <p className="mt-2 flex items-center gap-1.5 text-[11px] text-content/55">
                     <GitBranch className="size-3 shrink-0" />
                     <span className="min-w-0 break-all">
-                      {tree.branch
-                        ? `Current branch: ${tree.branch}`
-                        : `Detached at ${tree.head.slice(0, 7)}`}
+                      {tree.branch ? `Current branch: ${tree.branch}` : `Detached at ${tree.head.slice(0, 7)}`}
                     </span>
                   </p>
                   <p className="mt-2 flex flex-wrap gap-x-3 text-[11px] text-content/55">
@@ -201,9 +165,7 @@ export function WorktreesPage({
                   disabled={tree.missing}
                   aria-label={`Reveal ${tree.branch ?? "worktree"}`}
                   title="Reveal folder"
-                  onClick={() =>
-                    void revealPath(tree.path).catch((e) => setError(String(e)))
-                  }
+                  onClick={() => void revealPath(tree.path).catch((e) => setError(String(e)))}
                   className="rounded-md p-1.5 text-content/40 hover:bg-content/8 hover:text-content disabled:opacity-30"
                 >
                   <FolderOpen className="size-4" />
@@ -214,15 +176,15 @@ export function WorktreesPage({
                   aria-label={`Delete ${tree.branch ?? "worktree"}`}
                   title={blocked ?? "Delete worktree"}
                   onClick={() => {
-                    setError(undefined);
-                    setDeleting(tree);
+                    setError(undefined)
+                    setDeleting(tree)
                   }}
                   className="rounded-md p-1.5 text-content/40 hover:bg-red-500/10 hover:text-red-400 disabled:opacity-25"
                 >
                   <Trash2 className="size-4" />
                 </button>
               </div>
-            );
+            )
           })}
         </div>
       )}
@@ -237,8 +199,8 @@ export function WorktreesPage({
           baseCwd={project}
           defaultRoot={data?.defaultRoot}
           onCreated={() => {
-            setCreating(false);
-            refresh();
+            setCreating(false)
+            refresh()
           }}
           onCancel={() => setCreating(false)}
         />
@@ -250,51 +212,45 @@ export function WorktreesPage({
           sessionCount={worktreeSessionIds(deleting, liveSessions).length}
           onRemove={async (cwd, path, force, deleteSessions) => {
             // Check predictable blockers before any conversation is destroyed.
-            await onCheckRemove(cwd, path, force);
-            const sessionIds = worktreeSessionIds(deleting, liveSessions);
-            let sessionsDeleted = false;
+            await onCheckRemove(cwd, path, force)
+            const sessionIds = worktreeSessionIds(deleting, liveSessions)
+            let sessionsDeleted = false
             try {
               if (sessionIds.length && deleteSessions) {
                 if (!onDeleteSessions) {
-                  throw new Error(
-                    "Sessions still use this worktree and could not be deleted.",
-                  );
+                  throw new Error("Sessions still use this worktree and could not be deleted.")
                 }
                 if (!(await onDeleteSessions(sessionIds))) {
-                  throw new Error(
-                    "Some sessions could not be deleted, so the worktree was kept.",
-                  );
+                  throw new Error("Some sessions could not be deleted, so the worktree was kept.")
                 }
-                sessionsDeleted = true;
+                sessionsDeleted = true
               }
-              await onRemove(cwd, path, force, !deleteSessions);
+              await onRemove(cwd, path, force, !deleteSessions)
             } catch (error) {
               const failure = sessionsDeleted
-                ? new Error(
-                    `The sessions were deleted, but the worktree was kept. ${String(error)}`,
-                  )
-                : error;
+                ? new Error(`The sessions were deleted, but the worktree was kept. ${String(error)}`)
+                : error
               // A partial deletion invalidates the dialog's saved session IDs.
               // Require a fresh listing before another destructive attempt.
-              setDeleting(undefined);
-              setError(String(failure));
-              setRefreshingAfterFailure(true);
-              await refresh();
-              setRefreshingAfterFailure(false);
-              throw failure;
+              setDeleting(undefined)
+              setError(String(failure))
+              setRefreshingAfterFailure(true)
+              await refresh()
+              setRefreshingAfterFailure(false)
+              throw failure
             }
           }}
           onClose={() => setDeleting(undefined)}
           onDeleted={() => {
             if (isEqualOrInside(project, deleting.path)) {
-              const main = data?.worktrees.find((tree) => tree.isMain);
-              if (main) setProject(main.path);
+              const main = data?.worktrees.find((tree) => tree.isMain)
+              if (main) setProject(main.path)
             }
-            setDeleting(undefined);
-            refresh();
+            setDeleting(undefined)
+            refresh()
           }}
         />
       )}
     </div>
-  );
+  )
 }

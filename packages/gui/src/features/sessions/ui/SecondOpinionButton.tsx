@@ -5,7 +5,7 @@ import {
   MessageMultiple,
   Replace,
   type IconComponent,
-} from "../../../shared/ui/icons";
+} from "../../../shared/ui/icons"
 import {
   useEffect,
   useMemo,
@@ -13,16 +13,16 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+} from "react"
 import {
   getHarnessAvailabilitySnapshot,
   hasProbedHarnessAvailability,
   isHarnessAvailable,
   probeHarnessAvailability,
   subscribeHarnessAvailability,
-} from "../../../integrations/harness/core/availability";
-import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
+} from "../../../integrations/harness/core/availability"
+import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
 import {
   getModelSnapshot,
   getPickerVisibilitySnapshot,
@@ -34,52 +34,45 @@ import {
   preferredModelId,
   subscribeModels,
   subscribePickerVisibility,
-} from "../model/models";
-import { LAYER } from "../../../shared/lib/layers";
-import { secondOpinionTargets } from "../model/secondOpinion";
-import {
-  HARNESS_TITLE,
-  type HarnessId,
-  type ModelTarget,
-} from "../model/session";
-import { HarnessIcon } from "./HarnessIcon";
-import { Popover } from "../../../shared/ui/Popover";
+} from "../model/models"
+import { LAYER } from "../../../shared/lib/layers"
+import { secondOpinionTargets } from "../model/secondOpinion"
+import { HARNESS_TITLE, type HarnessId, type ModelTarget } from "../model/session"
+import { HarnessIcon } from "./HarnessIcon"
+import { Popover } from "../../../shared/ui/Popover"
 
 type Props = {
-  from: HarnessId;
-  fromModel?: string;
-  fromSettings?: Record<string, string>;
-  onPick: (target: ModelTarget) => void;
-  icon?: IconComponent;
-  title?: string;
-  disabledTitle?: string;
-  description?: string;
-  menuLabel?: string;
-  includeCurrent?: boolean;
+  from: HarnessId
+  fromModel?: string
+  fromSettings?: Record<string, string>
+  onPick: (target: ModelTarget) => void
+  icon?: IconComponent
+  title?: string
+  disabledTitle?: string
+  description?: string
+  menuLabel?: string
+  includeCurrent?: boolean
   /**
    * Hide `fromModel` from `from`'s own model list instead of offering it
    * back as a target. Only the plain "Second opinion" button sets this —
    * `BuildTargetButton` still needs to reselect the same model to change
    * its effort, so it leaves this off.
    */
-  excludeFromModel?: boolean;
-  disabled?: boolean;
-  triggerClassName?: string;
-};
+  excludeFromModel?: boolean
+  disabled?: boolean
+  triggerClassName?: string
+}
 
-const MENU_WIDTH = 240;
-const SUBMENU_WIDTH = 240;
-const SUBMENU_MAX_HEIGHT = 288;
-const EFFORT_MENU_WIDTH = 200;
+const MENU_WIDTH = 240
+const SUBMENU_WIDTH = 240
+const SUBMENU_MAX_HEIGHT = 288
+const EFFORT_MENU_WIDTH = 200
 /** The flyout tucks under the parent menu's edge rather than floating free. */
-const SUBMENU_OVERLAP = -4;
+const SUBMENU_OVERLAP = -4
 /** Neither menu is inside the other, so a click in one is not a click away. */
-const SELF = "[data-provider-target]";
+const SELF = "[data-provider-target]"
 
-export function HandoffButton({
-  from,
-  onPick,
-}: Pick<Props, "from" | "onPick">) {
+export function HandoffButton({ from, onPick }: Pick<Props, "from" | "onPick">) {
   return (
     <SecondOpinionButton
       from={from}
@@ -90,7 +83,7 @@ export function HandoffButton({
       description="Hand this session to another agent to continue the work."
       menuLabel="Hand this session to another agent"
     />
-  );
+  )
 }
 
 export function BuildTargetButton({
@@ -100,11 +93,11 @@ export function BuildTargetButton({
   disabled,
   onPick,
 }: {
-  from: HarnessId;
-  model?: string;
-  settings?: Record<string, string>;
-  disabled?: boolean;
-  onPick: (target: ModelTarget) => void;
+  from: HarnessId
+  model?: string
+  settings?: Record<string, string>
+  disabled?: boolean
+  onPick: (target: ModelTarget) => void
 }) {
   return (
     <SecondOpinionButton
@@ -121,7 +114,7 @@ export function BuildTargetButton({
       disabled={disabled}
       triggerClassName="flex h-6 w-6 shrink-0 items-center justify-center rounded-r-md border-l border-background-base/20 bg-content text-background-base hover:bg-content/90 disabled:pointer-events-none disabled:opacity-40"
     />
-  );
+  )
 }
 
 export function SecondOpinionButton({
@@ -143,119 +136,108 @@ export function SecondOpinionButton({
     subscribeHarnessAvailability,
     getHarnessAvailabilitySnapshot,
     getHarnessAvailabilitySnapshot,
-  );
+  )
   const visibilityVersion = useSyncExternalStore(
     subscribePickerVisibility,
     getPickerVisibilitySnapshot,
     getPickerVisibilitySnapshot,
-  );
-  const catalogVersion = useSyncExternalStore(
-    subscribeModels,
-    getModelSnapshot,
-    getModelSnapshot,
-  );
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const [modelActive, setModelActive] = useState(0);
-  const [effortActive, setEffortActive] = useState(0);
-  const [menuLevel, setMenuLevel] = useState<"providers" | "models" | "effort">(
-    "providers",
-  );
-  const button = useRef<HTMLButtonElement>(null);
-  const [activeRow, setActiveRow] = useState<HTMLButtonElement | null>(null);
-  const [activeModelRow, setActiveModelRow] =
-    useState<HTMLButtonElement | null>(null);
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  )
+  const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const [modelActive, setModelActive] = useState(0)
+  const [effortActive, setEffortActive] = useState(0)
+  const [menuLevel, setMenuLevel] = useState<"providers" | "models" | "effort">("providers")
+  const button = useRef<HTMLButtonElement>(null)
+  const [activeRow, setActiveRow] = useState<HTMLButtonElement | null>(null)
+  const [activeModelRow, setActiveModelRow] = useState<HTMLButtonElement | null>(null)
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
 
-  const probed = hasProbedHarnessAvailability();
+  const probed = hasProbedHarnessAvailability()
   const targets = useMemo(() => {
-    void availabilityVersion;
-    void visibilityVersion;
+    void availabilityVersion
+    void visibilityVersion
     return secondOpinionTargets(from, {
       installed: isHarnessAvailable,
       visible: isPickerProviderVisible,
       probed,
       includeCurrent,
-    });
-  }, [from, includeCurrent, probed, availabilityVersion, visibilityVersion]);
+    })
+  }, [from, includeCurrent, probed, availabilityVersion, visibilityVersion])
 
-  const activeHarness = targets[active];
+  const activeHarness = targets[active]
   const models = useMemo(() => {
-    void catalogVersion;
-    if (!activeHarness) return [];
-    const list = modelsFor(activeHarness);
+    void catalogVersion
+    if (!activeHarness) return []
+    const list = modelsFor(activeHarness)
     // The current model is not a second opinion on itself, so it is not an
     // option once the picker lets the turn's own harness back in.
     return excludeFromModel && activeHarness === from && fromModel
       ? list.filter((model) => model.id !== fromModel)
-      : list;
-  }, [activeHarness, catalogVersion, from, fromModel, excludeFromModel]);
+      : list
+  }, [activeHarness, catalogVersion, from, fromModel, excludeFromModel])
   const preferred =
     activeHarness != null
       ? activeHarness === from && fromModel && !excludeFromModel
         ? fromModel
         : preferredModelId(activeHarness)
-      : undefined;
-  const activeModel = models[modelActive];
-  const activeEffort = activeModel
-    ? modelEffortSetting(activeModel)
-    : undefined;
+      : undefined
+  const activeModel = models[modelActive]
+  const activeEffort = activeModel ? modelEffortSetting(activeModel) : undefined
   const selectedEffortValue = activeEffort
     ? activeModel.id === fromModel
       ? (fromSettings?.[activeEffort.id] ?? activeEffort.value)
       : activeEffort.value
-    : undefined;
+    : undefined
 
   useEffect(() => {
-    if (!open) return;
-    void probeHarnessAvailability();
-  }, [open]);
+    if (!open) return
+    void probeHarnessAvailability()
+  }, [open])
 
   useEffect(() => {
-    if (!open || !activeHarness) return;
-    void refreshHarnessCatalogs([activeHarness]);
-  }, [open, activeHarness]);
+    if (!open || !activeHarness) return
+    void refreshHarnessCatalogs([activeHarness])
+  }, [open, activeHarness])
 
   useEffect(() => {
-    setActive(0);
-    setMenuLevel("providers");
-  }, [open, targets.join(",")]);
+    setActive(0)
+    setMenuLevel("providers")
+  }, [open, targets.join(",")])
 
   useEffect(() => {
     if (!activeHarness) {
-      setModelActive(0);
-      return;
+      setModelActive(0)
+      return
     }
-    const index = models.findIndex((model) => model.id === preferred);
-    setModelActive(index >= 0 ? index : 0);
-  }, [activeHarness, preferred, models]);
+    const index = models.findIndex((model) => model.id === preferred)
+    setModelActive(index >= 0 ? index : 0)
+  }, [activeHarness, preferred, models])
 
   useEffect(() => {
     if (!activeEffort) {
-      setEffortActive(0);
-      return;
+      setEffortActive(0)
+      return
     }
-    const index = activeEffort.options.findIndex(
-      (option) => option.value === selectedEffortValue,
-    );
-    setEffortActive(index >= 0 ? index : 0);
-  }, [activeEffort, selectedEffortValue]);
+    const index = activeEffort.options.findIndex((option) => option.value === selectedEffortValue)
+    setEffortActive(index >= 0 ? index : 0)
+  }, [activeEffort, selectedEffortValue])
 
   useEffect(() => {
-    activeModelRow?.scrollIntoView({ block: "nearest" });
-  }, [activeModelRow]);
+    activeModelRow?.scrollIntoView({ block: "nearest" })
+  }, [activeModelRow])
 
   useEffect(() => {
-    if (!open) return;
-    const close = () => setOpen(false);
-    window.addEventListener("resize", close);
-    return () => window.removeEventListener("resize", close);
-  }, [open]);
+    if (!open) return
+    const close = () => setOpen(false)
+    window.addEventListener("resize", close)
+    return () => window.removeEventListener("resize", close)
+  }, [open])
 
   const dismiss = (restoreFocus: boolean) => {
-    setOpen(false);
-    if (restoreFocus) button.current?.focus();
-  };
+    setOpen(false)
+    if (restoreFocus) button.current?.focus()
+  }
 
   // With the current model hidden, a target harness only counts as usable
   // if it still has a model left to offer once that exclusion is applied.
@@ -267,100 +249,93 @@ export function SecondOpinionButton({
     !excludeFromModel || !fromModel
       ? true
       : targets.some((harness) => {
-          if (!hasLiveCatalog(harness)) return true;
-          const list = modelsFor(harness);
-          return harness === from
-            ? list.some((model) => model.id !== fromModel)
-            : list.length > 0;
-        });
-  const noTargets = targets.length === 0 || !hasSelectableModel;
-  const disabled = disabledByCaller || noTargets;
-  const label = noTargets ? disabledTitle : title;
+          if (!hasLiveCatalog(harness)) return true
+          const list = modelsFor(harness)
+          return harness === from ? list.some((model) => model.id !== fromModel) : list.length > 0
+        })
+  const noTargets = targets.length === 0 || !hasSelectableModel
+  const disabled = disabledByCaller || noTargets
+  const label = noTargets ? disabledTitle : title
 
   const pick = (model: (typeof models)[number], effortValue?: string) => {
-    const effort = modelEffortSetting(model);
+    const effort = modelEffortSetting(model)
     const modelSettings = mergeModelSettings(model, {
       ...(model.id === fromModel ? fromSettings : undefined),
       ...(effort && effortValue ? { [effort.id]: effortValue } : {}),
-    });
-    setOpen(false);
-    onPick({ harness: model.harness, model: model.id, modelSettings });
-  };
+    })
+    setOpen(false)
+    onPick({ harness: model.harness, model: model.id, modelSettings })
+  }
 
   const openModels = () => {
-    if (models.length > 0) setMenuLevel("models");
-  };
+    if (models.length > 0) setMenuLevel("models")
+  }
 
   const openEffortOrPick = (model: (typeof models)[number]) => {
     if (modelEffortSetting(model)?.options.length) {
-      setMenuLevel("effort");
+      setMenuLevel("effort")
     } else {
-      pick(model);
+      pick(model)
     }
-  };
+  }
 
   const moveHarness = (dir: 1 | -1) => {
-    if (targets.length === 0) return;
-    setMenuLevel("providers");
-    setActive((index) => (index + dir + targets.length) % targets.length);
-  };
+    if (targets.length === 0) return
+    setMenuLevel("providers")
+    setActive((index) => (index + dir + targets.length) % targets.length)
+  }
 
   const moveModel = (dir: 1 | -1) => {
-    if (models.length === 0) return;
-    setModelActive((index) => (index + dir + models.length) % models.length);
-  };
+    if (models.length === 0) return
+    setModelActive((index) => (index + dir + models.length) % models.length)
+  }
 
   const moveEffort = (dir: 1 | -1) => {
-    if (!activeEffort?.options.length) return;
-    setEffortActive(
-      (index) =>
-        (index + dir + activeEffort.options.length) %
-        activeEffort.options.length,
-    );
-  };
+    if (!activeEffort?.options.length) return
+    setEffortActive((index) => (index + dir + activeEffort.options.length) % activeEffort.options.length)
+  }
 
   const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowDown") {
-      event.preventDefault();
-      if (menuLevel === "effort") moveEffort(1);
-      else if (menuLevel === "models") moveModel(1);
-      else moveHarness(1);
-      return;
+      event.preventDefault()
+      if (menuLevel === "effort") moveEffort(1)
+      else if (menuLevel === "models") moveModel(1)
+      else moveHarness(1)
+      return
     }
     if (event.key === "ArrowUp") {
-      event.preventDefault();
-      if (menuLevel === "effort") moveEffort(-1);
-      else if (menuLevel === "models") moveModel(-1);
-      else moveHarness(-1);
-      return;
+      event.preventDefault()
+      if (menuLevel === "effort") moveEffort(-1)
+      else if (menuLevel === "models") moveModel(-1)
+      else moveHarness(-1)
+      return
     }
     if (event.key === "ArrowRight") {
-      event.preventDefault();
-      if (menuLevel === "providers") openModels();
-      else if (menuLevel === "models" && activeEffort?.options.length)
-        setMenuLevel("effort");
-      return;
+      event.preventDefault()
+      if (menuLevel === "providers") openModels()
+      else if (menuLevel === "models" && activeEffort?.options.length) setMenuLevel("effort")
+      return
     }
     if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      setMenuLevel(menuLevel === "effort" ? "models" : "providers");
-      return;
+      event.preventDefault()
+      setMenuLevel(menuLevel === "effort" ? "models" : "providers")
+      return
     }
     if (event.key === "Enter") {
-      event.preventDefault();
-      if (!activeHarness) return;
+      event.preventDefault()
+      if (!activeHarness) return
       if (menuLevel === "effort") {
-        const option = activeEffort?.options[effortActive];
-        if (activeModel && option) pick(activeModel, option.value);
-        return;
+        const option = activeEffort?.options[effortActive]
+        if (activeModel && option) pick(activeModel, option.value)
+        return
       }
       if (menuLevel === "models") {
-        if (activeModel) openEffortOrPick(activeModel);
-        return;
+        if (activeModel) openEffortOrPick(activeModel)
+        return
       }
-      openModels();
+      openModels()
     }
-  };
+  }
 
   const showSubmenu =
     open &&
@@ -368,7 +343,7 @@ export function SecondOpinionButton({
     activeRow != null &&
     activeRow.dataset.providerIndex === String(active) &&
     activeHarness != null &&
-    models.length > 0;
+    models.length > 0
   const showEffort =
     showSubmenu &&
     menuLevel === "effort" &&
@@ -376,7 +351,7 @@ export function SecondOpinionButton({
     activeModelRow.dataset.modelIndex === String(modelActive) &&
     activeModel != null &&
     activeEffort != null &&
-    activeEffort.options.length > 0;
+    activeEffort.options.length > 0
 
   return (
     <>
@@ -391,14 +366,12 @@ export function SecondOpinionButton({
         className={
           triggerClassName ??
           `rounded-md p-1 disabled:pointer-events-none disabled:opacity-40 ${
-            open
-              ? "bg-content/8 text-content/70"
-              : "text-content/40 hover:bg-content/8 hover:text-content/70"
+            open ? "bg-content/8 text-content/70" : "text-content/40 hover:bg-content/8 hover:text-content/70"
           }`
         }
         onClick={() => {
-          if (disabled) return;
-          setOpen((value) => !value);
+          if (disabled) return
+          setOpen((value) => !value)
         }}
       >
         <Icon className="size-3.5" strokeWidth={1.75} />
@@ -421,19 +394,15 @@ export function SecondOpinionButton({
             className="p-1 font-sans"
           >
             <div className="px-1.5 pb-2 pt-1.5">
-              <p className="text-[11px] leading-3 text-content/50 text-balance">
-                {description}
-              </p>
+              <p className="text-[11px] leading-3 text-content/50 text-balance">{description}</p>
             </div>
             <div className="mx-1 mb-1 h-px bg-content/10" />
             {targets.length === 0 ? (
-              <div className="px-2.5 py-2 text-[12px] leading-4 text-content/50">
-                {disabledTitle}
-              </div>
+              <div className="px-2.5 py-2 text-[12px] leading-4 text-content/50">{disabledTitle}</div>
             ) : (
               targets.map((harness, index) => {
-                const highlighted = index === active;
-                const available = isHarnessAvailable(harness);
+                const highlighted = index === active
+                const available = isHarnessAvailable(harness)
                 return (
                   <button
                     key={harness}
@@ -441,20 +410,18 @@ export function SecondOpinionButton({
                     data-provider-index={index}
                     type="button"
                     role="menuitem"
-                    aria-haspopup={
-                      modelsFor(harness).length > 0 ? "menu" : undefined
-                    }
+                    aria-haspopup={modelsFor(harness).length > 0 ? "menu" : undefined}
                     aria-expanded={highlighted && showSubmenu}
                     disabled={!available && probed}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => {
-                      setActive(index);
-                      setMenuLevel("models");
+                      setActive(index)
+                      setMenuLevel("models")
                     }}
                     onClick={() => {
-                      if (!available && probed) return;
-                      setActive(index);
-                      if (modelsFor(harness).length > 0) setMenuLevel("models");
+                      if (!available && probed) return
+                      setActive(index)
+                      if (modelsFor(harness).length > 0) setMenuLevel("models")
                     }}
                     className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-none ${
                       !available && probed
@@ -465,17 +432,12 @@ export function SecondOpinionButton({
                     }`}
                   >
                     <HarnessIcon harness={harness} className="size-3.5" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {HARNESS_TITLE[harness]}
-                    </span>
+                    <span className="min-w-0 flex-1 truncate">{HARNESS_TITLE[harness]}</span>
                     {modelsFor(harness).length > 0 ? (
-                      <ChevronRight
-                        className="size-3.5 shrink-0 text-content/40"
-                        strokeWidth={1.75}
-                      />
+                      <ChevronRight className="size-3.5 shrink-0 text-content/40" strokeWidth={1.75} />
                     ) : null}
                   </button>
-                );
+                )
               })
             )}
           </Popover>
@@ -493,16 +455,12 @@ export function SecondOpinionButton({
               role="menu"
               aria-label={`${HARNESS_TITLE[activeHarness]} models`}
               ignore={SELF}
-              onMouseEnter={() =>
-                setMenuLevel((level) =>
-                  level === "providers" ? "models" : level,
-                )
-              }
+              onMouseEnter={() => setMenuLevel((level) => (level === "providers" ? "models" : level))}
               data-provider-target
               className="overflow-y-auto overscroll-none p-1"
             >
               {models.map((model, index) => {
-                const highlighted = index === modelActive;
+                const highlighted = index === modelActive
                 return (
                   <button
                     key={model.id}
@@ -510,48 +468,30 @@ export function SecondOpinionButton({
                     data-model-index={index}
                     type="button"
                     role="menuitem"
-                    aria-haspopup={
-                      modelEffortSetting(model)?.options.length
-                        ? "menu"
-                        : undefined
-                    }
+                    aria-haspopup={modelEffortSetting(model)?.options.length ? "menu" : undefined}
                     aria-expanded={highlighted && showEffort}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => {
-                      setModelActive(index);
-                      setMenuLevel(
-                        modelEffortSetting(model)?.options.length
-                          ? "effort"
-                          : "models",
-                      );
+                      setModelActive(index)
+                      setMenuLevel(modelEffortSetting(model)?.options.length ? "effort" : "models")
                     }}
                     onClick={() => {
-                      setModelActive(index);
-                      openEffortOrPick(model);
+                      setModelActive(index)
+                      openEffortOrPick(model)
                     }}
                     className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-none ${
-                      highlighted
-                        ? "bg-selection text-content"
-                        : "text-content hover:bg-content/5"
+                      highlighted ? "bg-selection text-content" : "text-content hover:bg-content/5"
                     }`}
                   >
-                    <span className="min-w-0 flex-1 truncate">
-                      {model.name}
-                    </span>
+                    <span className="min-w-0 flex-1 truncate">{model.name}</span>
                     {model.id === preferred ? (
-                      <Check
-                        className="size-3 shrink-0 text-content/45"
-                        strokeWidth={2}
-                      />
+                      <Check className="size-3 shrink-0 text-content/45" strokeWidth={2} />
                     ) : null}
                     {modelEffortSetting(model)?.options.length ? (
-                      <ChevronRight
-                        className="size-3.5 shrink-0 text-content/40"
-                        strokeWidth={1.75}
-                      />
+                      <ChevronRight className="size-3.5 shrink-0 text-content/40" strokeWidth={1.75} />
                     ) : null}
                   </button>
-                );
+                )
               })}
             </Popover>
           ) : null}
@@ -571,8 +511,8 @@ export function SecondOpinionButton({
               className="p-1 font-sans"
             >
               {activeEffort.options.map((option, index) => {
-                const highlighted = index === effortActive;
-                const selected = option.value === selectedEffortValue;
+                const highlighted = index === effortActive
+                const selected = option.value === selectedEffortValue
                 return (
                   <button
                     key={option.value}
@@ -586,22 +526,15 @@ export function SecondOpinionButton({
                       highlighted ? "bg-selection" : "hover:bg-content/5"
                     }`}
                   >
-                    <span className="min-w-0 flex-1 truncate">
-                      {option.label}
-                    </span>
-                    {selected ? (
-                      <Check
-                        className="size-3.5 shrink-0 text-content/50"
-                        strokeWidth={2}
-                      />
-                    ) : null}
+                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                    {selected ? <Check className="size-3.5 shrink-0 text-content/50" strokeWidth={2} /> : null}
                   </button>
-                );
+                )
               })}
             </Popover>
           ) : null}
         </>
       ) : null}
     </>
-  );
+  )
 }

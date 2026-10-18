@@ -1,13 +1,10 @@
-import { File, X } from "../../../shared/ui/icons";
-import { useState } from "react";
-import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
-import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
-import {
-  noteSourceProject,
-  type NoteCardMeta,
-} from "../notes";
-import { projectKey } from "../../../shared/lib/paths";
+import { File, X } from "../../../shared/ui/icons"
+import { useState } from "react"
+import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon"
+import { ProjectMascot } from "../../projects/ui/ProjectMascot"
+import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos"
+import { noteSourceProject, type NoteCardMeta } from "../notes"
+import { projectKey } from "../../../shared/lib/paths"
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
@@ -15,40 +12,30 @@ import {
   resolveTabGroupColor,
   resolveTabGroupLogo,
   resolveTabGroupMascot,
-} from "../../workspace/model/tabGroups";
+} from "../../workspace/model/tabGroups"
 
 type Props = {
-  card: NoteCardMeta;
-  onDismiss?: () => void;
-  embedded?: boolean;
-};
+  card: NoteCardMeta
+  onDismiss?: () => void
+  embedded?: boolean
+}
 
 export function NoteMiniCard({ card, onDismiss, embedded = false }: Props) {
-  const logos = useTabGroupLogos();
-  const [mascots] = useState(loadTabGroupMascots);
-  const [colors] = useState(loadTabGroupColors);
-  const [customColors] = useState(loadTabGroupCustomColors);
-  const project = noteSourceProject(card.sourceCwd);
-  const key = card.sourceCwd ? projectKey(card.sourceCwd) : null;
-  const logoPath = key ? resolveTabGroupLogo(key, logos) : null;
-  const mascotName = key ? resolveTabGroupMascot(key, mascots) : null;
-  const mascotColor =
-    key && project
-      ? resolveTabGroupColor(key, colors, customColors, project)
-      : undefined;
+  const logos = useTabGroupLogos()
+  const [mascots] = useState(loadTabGroupMascots)
+  const [colors] = useState(loadTabGroupColors)
+  const [customColors] = useState(loadTabGroupCustomColors)
+  const project = noteSourceProject(card.sourceCwd)
+  const key = card.sourceCwd ? projectKey(card.sourceCwd) : null
+  const logoPath = key ? resolveTabGroupLogo(key, logos) : null
+  const mascotName = key ? resolveTabGroupMascot(key, mascots) : null
+  const mascotColor = key && project ? resolveTabGroupColor(key, colors, customColors, project) : undefined
 
   const inner = (
-    <div
-      className={`relative rounded-md border border-content/10 bg-content/6 px-2.5 py-2 ${
-        onDismiss ? "pr-8" : ""
-      }`}
-    >
+    <div className={`relative rounded-md border border-content/10 bg-content/6 px-2.5 py-2 ${onDismiss ? "pr-8" : ""}`}>
       <div className="flex w-full flex-col text-left">
         <span className="flex min-w-0 items-center gap-1.5">
-          <File
-            className="size-3.5 shrink-0 text-content/45"
-            strokeWidth={1.75}
-          />
+          <File className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
           <span className="min-w-0 truncate text-[11px] text-content/50">
             Note{!embedded && card.slug ? ` · ${card.slug}` : ""}
           </span>
@@ -59,18 +46,9 @@ export function NoteMiniCard({ card, onDismiss, embedded = false }: Props) {
         {!embedded && project ? (
           <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-content/45">
             {logoPath ? (
-              <ProjectLogoIcon
-                path={logoPath}
-                className="size-3.5 shrink-0 rounded-sm"
-                imageClassName="size-3.5"
-              />
+              <ProjectLogoIcon path={logoPath} className="size-3.5 shrink-0 rounded-sm" imageClassName="size-3.5" />
             ) : (
-              <ProjectMascot
-                project={project}
-                color={mascotColor}
-                name={mascotName}
-                className="size-3 shrink-0"
-              />
+              <ProjectMascot project={project} color={mascotColor} name={mascotName} className="size-3 shrink-0" />
             )}
             <span className="min-w-0 truncate">{project}</span>
           </span>
@@ -88,8 +66,8 @@ export function NoteMiniCard({ card, onDismiss, embedded = false }: Props) {
         </button>
       ) : null}
     </div>
-  );
+  )
 
-  if (embedded) return inner;
-  return <div className="px-3 pt-2">{inner}</div>;
+  if (embedded) return inner
+  return <div className="px-3 pt-2">{inner}</div>
 }

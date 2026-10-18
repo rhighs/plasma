@@ -17,11 +17,13 @@ it.live("rejects conflicting fork boundaries and null-only-where-supported wire 
     })
     const request = (path: string, body: unknown) =>
       Effect.promise(async () => {
-        const response = await handler(new Request(`http://supercode.local${path}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }))
+        const response = await handler(
+          new Request(`http://supercode.local${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        )
         return { status: response.status, body: (await response.json()) as Record<string, unknown> }
       })
     const created = yield* request("/api/session", { location: { directory: tmp.path } })
@@ -67,11 +69,13 @@ it.live("serializes stored v2 forks from session.log with version 2", () =>
     })
     const post = (url: string, body: unknown) =>
       Effect.promise(async () => {
-        const response = await handler(new Request(`http://supercode.local${url}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }))
+        const response = await handler(
+          new Request(`http://supercode.local${url}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        )
         expect(response.status).toBe(200)
         return (await response.json()) as { data: { id: string } }
       })
@@ -97,14 +101,21 @@ it.live("serializes stored v2 forks from session.log with version 2", () =>
       0,
       Date.now(),
       "session.forked.2",
-      JSON.stringify({ sessionID: fork.data.id, parentID: parent.data.id, boundary: { type: "through", messageID: "msg_legacy" } }),
+      JSON.stringify({
+        sessionID: fork.data.id,
+        parentID: parent.data.id,
+        boundary: { type: "through", messageID: "msg_legacy" },
+      }),
     )
     const response = yield* Effect.promise(() =>
       handler(new Request(`http://supercode.local/api/experimental/session/${fork.data.id}/log`)),
     )
     expect(response.status).toBe(200)
     const text = yield* Effect.promise(() => response.text())
-    const frame = text.split("\n").filter((line) => line.startsWith("data: ")).find((line) => line.includes('"session.forked"'))
+    const frame = text
+      .split("\n")
+      .filter((line) => line.startsWith("data: "))
+      .find((line) => line.includes('"session.forked"'))
     expect(frame).toBeDefined()
     const event = JSON.parse(frame!.slice("data: ".length)) as { durable?: { version: number }; data?: unknown }
     expect(event).toMatchObject({

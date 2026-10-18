@@ -4,7 +4,7 @@ import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
 import type { SessionHooks } from "@supercode/plugin/effect/session"
 import type { ShellCreateBefore } from "@supercode/plugin/effect/shell"
-import { Shell as ShellSchema } from "@supercode/schema/shell"
+import { ID, Info } from "@supercode/schema/shell"
 import type { Tool } from "@supercode/schema/tool"
 import { Deferred, Effect, Schema, Scope } from "effect"
 import { Config } from "../../config.js"
@@ -207,8 +207,7 @@ export const Plugin = {
     )
 
     const owned = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, id: string | undefined) {
-      if (!id || !Schema.is(ShellSchema.ID)(id))
-        return yield* new ToolFailure({ message: "A valid shellID is required" })
+      if (!id || !Schema.is(ID)(id)) return yield* new ToolFailure({ message: "A valid shellID is required" })
       const info = yield* shell
         .get(id)
         .pipe(Effect.mapError(() => new ToolFailure({ message: `Shell not found: ${id}` })))
@@ -217,7 +216,7 @@ export const Plugin = {
       return info
     })
 
-    const line = (info: ShellSchema.Info) =>
+    const line = (info: Info) =>
       `${info.id} [${info.status}]${info.exit !== undefined ? ` exit=${info.exit}` : ""} ${info.command}`
 
     yield* ctx.tool

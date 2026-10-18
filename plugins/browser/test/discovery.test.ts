@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { clearOwnerRecord, readOwnerRecord, writeOwnerRecord } from "../src/discovery"
+import { clearOwnerRecord, readOwnerRecord, writeOwnerRecord } from "../src/discovery.ts"
 
 const dirs: string[] = []
 
@@ -28,7 +28,7 @@ describe("owner record", () => {
     }
     await writeOwnerRecord(file, record)
     expect(await readOwnerRecord(file)).toEqual(record)
-    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600)
   })
 
   test("ignores missing and malformed records", async () => {

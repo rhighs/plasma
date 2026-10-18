@@ -1,16 +1,13 @@
-import type { GitChangedFile, GitFileDiffKind } from "../../../platform/tauri/fs";
+import type { GitChangedFile, GitFileDiffKind } from "../../../platform/tauri/fs"
 
 export type WorkingTreeDiffEntry = {
-  id: string;
-  kind: GitFileDiffKind;
-  file: GitChangedFile;
-};
+  id: string
+  kind: GitFileDiffKind
+  file: GitChangedFile
+}
 
-export function workingTreeDiffEntryId(
-  kind: GitFileDiffKind,
-  relative: string,
-): string {
-  return `${kind}:${relative}`;
+export function workingTreeDiffEntryId(kind: GitFileDiffKind, relative: string): string {
+  return `${kind}:${relative}`
 }
 
 /**
@@ -21,8 +18,8 @@ export function workingTreeDiffEntries(
   files: readonly GitChangedFile[],
   scope?: GitFileDiffKind,
 ): WorkingTreeDiffEntry[] {
-  const entries: WorkingTreeDiffEntry[] = [];
-  const kinds = scope ? [scope] : (["staged", "unstaged"] as const);
+  const entries: WorkingTreeDiffEntry[] = []
+  const kinds = scope ? [scope] : (["staged", "unstaged"] as const)
   for (const kind of kinds) {
     for (const file of files) {
       if (kind === "staged" ? file.staged : file.unstaged) {
@@ -30,16 +27,16 @@ export function workingTreeDiffEntries(
           id: workingTreeDiffEntryId(kind, file.relative),
           kind,
           file,
-        });
+        })
       }
     }
   }
-  return entries;
+  return entries
 }
 
 export function workingTreeDiffEntryLabel(entry: WorkingTreeDiffEntry): string {
-  if (!entry.file.staged || !entry.file.unstaged) return entry.file.relative;
-  return `${entry.file.relative} (${entry.kind === "staged" ? "Staged" : "Unstaged"})`;
+  if (!entry.file.staged || !entry.file.unstaged) return entry.file.relative
+  return `${entry.file.relative} (${entry.kind === "staged" ? "Staged" : "Unstaged"})`
 }
 
 export function workingTreeDiffFocusId(
@@ -47,12 +44,11 @@ export function workingTreeDiffFocusId(
   focusPath: string | undefined,
   focusKind?: GitFileDiffKind,
 ): string | undefined {
-  if (!focusPath) return undefined;
+  if (!focusPath) return undefined
   return entries.find(
     (entry) =>
-      (!focusKind || entry.kind === focusKind) &&
-      (entry.file.path === focusPath || entry.file.relative === focusPath),
-  )?.id;
+      (!focusKind || entry.kind === focusKind) && (entry.file.path === focusPath || entry.file.relative === focusPath),
+  )?.id
 }
 
 export function prioritizeWorkingTreeDiffEntries(
@@ -60,9 +56,9 @@ export function prioritizeWorkingTreeDiffEntries(
   focusPath: string | undefined,
   focusKind?: GitFileDiffKind,
 ): WorkingTreeDiffEntry[] {
-  const focusId = workingTreeDiffFocusId(entries, focusPath, focusKind);
-  if (!focusId) return [...entries];
-  const focused = entries.find((entry) => entry.id === focusId);
-  if (!focused) return [...entries];
-  return [focused, ...entries.filter((entry) => entry !== focused)];
+  const focusId = workingTreeDiffFocusId(entries, focusPath, focusKind)
+  if (!focusId) return [...entries]
+  const focused = entries.find((entry) => entry.id === focusId)
+  if (!focused) return [...entries]
+  return [focused, ...entries.filter((entry) => entry !== focused)]
 }

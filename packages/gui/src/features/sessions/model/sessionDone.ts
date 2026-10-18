@@ -7,23 +7,23 @@ export function nextUnseenFinishedSessions({
   focusedSessionId,
   untrackedIds,
 }: {
-  previousBusyIds: ReadonlySet<string>;
-  busyIds: ReadonlySet<string>;
-  previousUnseenIds: ReadonlySet<string>;
-  focusedSessionId?: string;
+  previousBusyIds: ReadonlySet<string>
+  busyIds: ReadonlySet<string>
+  previousUnseenIds: ReadonlySet<string>
+  focusedSessionId?: string
   /** Sessions the user cannot focus or see as done, such as orchestration
    * workers and inbox discussions. An unseen session stays loaded until it
    * is looked at, so marking one of these would keep it in memory for good. */
-  untrackedIds?: ReadonlySet<string>;
+  untrackedIds?: ReadonlySet<string>
 }): Set<string> {
-  const next = new Set(previousUnseenIds);
+  const next = new Set(previousUnseenIds)
   for (const id of previousBusyIds) {
-    if (!busyIds.has(id) && id !== focusedSessionId) next.add(id);
+    if (!busyIds.has(id) && id !== focusedSessionId) next.add(id)
   }
-  for (const id of busyIds) next.delete(id);
-  if (focusedSessionId) next.delete(focusedSessionId);
-  if (untrackedIds) for (const id of untrackedIds) next.delete(id);
-  return next;
+  for (const id of busyIds) next.delete(id)
+  if (focusedSessionId) next.delete(focusedSessionId)
+  if (untrackedIds) for (const id of untrackedIds) next.delete(id)
+  return next
 }
 
 /**
@@ -38,19 +38,18 @@ export function nextUnseenReplyCounts({
   focusedSessionId,
   trackedIds,
 }: {
-  previousBusyIds: ReadonlySet<string>;
-  busyIds: ReadonlySet<string>;
-  previousCounts: ReadonlyMap<string, number>;
-  focusedSessionId?: string;
+  previousBusyIds: ReadonlySet<string>
+  busyIds: ReadonlySet<string>
+  previousCounts: ReadonlyMap<string, number>
+  focusedSessionId?: string
   /** Only these sessions are counted; others are dropped. */
-  trackedIds: ReadonlySet<string>;
+  trackedIds: ReadonlySet<string>
 }): Map<string, number> {
-  const next = new Map(previousCounts);
+  const next = new Map(previousCounts)
   for (const id of previousBusyIds) {
-    if (!busyIds.has(id) && id !== focusedSessionId && trackedIds.has(id))
-      next.set(id, (next.get(id) ?? 0) + 1);
+    if (!busyIds.has(id) && id !== focusedSessionId && trackedIds.has(id)) next.set(id, (next.get(id) ?? 0) + 1)
   }
-  if (focusedSessionId) next.delete(focusedSessionId);
-  for (const id of next.keys()) if (!trackedIds.has(id)) next.delete(id);
-  return next;
+  if (focusedSessionId) next.delete(focusedSessionId)
+  for (const id of next.keys()) if (!trackedIds.has(id)) next.delete(id)
+  return next
 }

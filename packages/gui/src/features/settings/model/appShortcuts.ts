@@ -1,13 +1,9 @@
-import {
-  keybindingPressed,
-  matchCustomKeybinding,
-  type ShortcutEvent,
-} from "./settings";
+import { keybindingPressed, matchCustomKeybinding, type ShortcutEvent } from "./settings"
 
 type AppShortcutEvent = ShortcutEvent & {
-  key: string;
-  isComposing: boolean;
-};
+  key: string
+  isComposing: boolean
+}
 
 /** command, key, and whether Shift must be held. */
 const APP_SHORTCUTS: [string, string, boolean][] = [
@@ -22,9 +18,9 @@ const APP_SHORTCUTS: [string, string, boolean][] = [
   ["App: Search", "k", false],
   ["App: Settings", ",", false],
   ["App: Find in Files", "f", true],
-];
+]
 
-const APP_COMMANDS = new Set(APP_SHORTCUTS.map(([command]) => command));
+const APP_COMMANDS = new Set(APP_SHORTCUTS.map(([command]) => command))
 
 /**
  * Which app command a key press should run, or null. Ignores the event during
@@ -32,18 +28,17 @@ const APP_COMMANDS = new Set(APP_SHORTCUTS.map(([command]) => command));
  * rebound or disabled shortcut through `keybindingPressed`.
  */
 export function resolveAppShortcut(event: AppShortcutEvent): string | null {
-  if (event.isComposing) return null;
+  if (event.isComposing) return null
   // A rebound chord is resolved before the default table, otherwise recording
   // a new combination could never fire, and it may legitimately be Alt-only.
-  const custom = matchCustomKeybinding(event);
-  if (custom && APP_COMMANDS.has(custom))
-    return keybindingPressed(custom, event, false) ? custom : null;
-  if (!event.metaKey && !event.ctrlKey) return null;
-  if (event.altKey) return null;
-  const key = event.key.toLowerCase();
+  const custom = matchCustomKeybinding(event)
+  if (custom && APP_COMMANDS.has(custom)) return keybindingPressed(custom, event, false) ? custom : null
+  if (!event.metaKey && !event.ctrlKey) return null
+  if (event.altKey) return null
+  const key = event.key.toLowerCase()
   for (const [command, expected, shift] of APP_SHORTCUTS) {
-    if (key !== expected || event.shiftKey !== shift) continue;
-    return keybindingPressed(command, event, true) ? command : null;
+    if (key !== expected || event.shiftKey !== shift) continue
+    return keybindingPressed(command, event, true) ? command : null
   }
-  return null;
+  return null
 }

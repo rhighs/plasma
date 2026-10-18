@@ -1,48 +1,48 @@
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { LAYER } from "../../../shared/lib/layers";
-import { prettyCwd } from "../../../shared/lib/paths";
-import { projectSessionCount } from "../model/projectData";
+import { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { LAYER } from "../../../shared/lib/layers"
+import { prettyCwd } from "../../../shared/lib/paths"
+import { projectSessionCount } from "../model/projectData"
 
 type Props = {
-  name: string;
-  path: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-};
+  name: string
+  path: string
+  onCancel: () => void
+  onConfirm: () => void
+}
 
 /**
  * Delete drops the project from the rail and its saved chats. The folder on
  * disk is left alone; opening it again brings the project back empty.
  */
 export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) {
-  const [sessions, setSessions] = useState<number | null>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
+  const [sessions, setSessions] = useState<number | null>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    cancelRef.current?.focus();
-  }, []);
+    cancelRef.current?.focus()
+  }, [])
 
   useEffect(() => {
-    let cancelled = false;
+    let cancelled = false
     void projectSessionCount(path).then((count) => {
-      if (!cancelled) setSessions(count);
-    });
+      if (!cancelled) setSessions(count)
+    })
     return () => {
-      cancelled = true;
-    };
-  }, [path]);
+      cancelled = true
+    }
+  }, [path])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCancel();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onCancel]);
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      onCancel()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [onCancel])
 
   return createPortal(
     <div className="fixed inset-0" style={{ zIndex: LAYER.dialog }}>
@@ -55,13 +55,10 @@ export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) 
         className="absolute z-[1] left-1/2 top-[22%] flex w-[min(420px,calc(100vw-24px))] -translate-x-1/2 flex-col gap-3 rounded-lg border border-content/10 bg-background-base dark:bg-content/5 p-4 shadow-xl backdrop-blur-xl"
       >
         <div className="flex flex-col gap-1">
-          <h2 className="text-[13px] font-medium leading-tight text-content">
-            Delete “{name}”?
-          </h2>
+          <h2 className="text-[13px] font-medium leading-tight text-content">Delete “{name}”?</h2>
           <p className="text-[12px] leading-snug text-content/55">
-            All conversations for this project will be deleted. It also
-            leaves the sidebar. The folder on disk stays put, and opening it
-            again brings the project back empty.
+            All conversations for this project will be deleted. It also leaves the sidebar. The folder on disk stays
+            put, and opening it again brings the project back empty.
           </p>
           {sessions != null && sessions > 0 ? (
             <p className="text-[12px] leading-snug text-content/45">
@@ -70,9 +67,7 @@ export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) 
                 : `${sessions} saved conversations will be removed.`}
             </p>
           ) : null}
-          <p className="truncate text-[11px] leading-tight text-content/40">
-            {prettyCwd(path)}
-          </p>
+          <p className="truncate text-[11px] leading-tight text-content/40">{prettyCwd(path)}</p>
         </div>
 
         <div className="flex justify-end gap-2">
@@ -95,5 +90,5 @@ export function RemoveProjectDialog({ name, path, onCancel, onConfirm }: Props) 
       </div>
     </div>,
     document.body,
-  );
+  )
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { renderLatex } from "./render"
+import { renderLatex } from "./render.js"
 
 describe("root geometry", () => {
   test.each([

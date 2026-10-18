@@ -20,7 +20,10 @@ const identityFor = (email: string, options: { readonly verified?: boolean } = {
 })
 
 /** A verifier that answers with one fixed identity. */
-const accepting = (identity: Google.Identity): Google.Verifier => () => Effect.succeed(identity)
+const accepting =
+  (identity: Google.Identity): Google.Verifier =>
+  () =>
+    Effect.succeed(identity)
 
 const pkce = () => {
   const verifier = randomBytes(32).toString("base64url")
@@ -44,7 +47,8 @@ const startGoogle = async (
       }),
     },
   )
-  if (started.status !== 200) throw new Error(`google.start failed (${started.status}): ${JSON.stringify(started.body)}`)
+  if (started.status !== 200)
+    throw new Error(`google.start failed (${started.status}): ${JSON.stringify(started.body)}`)
   const authorize = new URL(started.body.authorize_url)
   const state = authorize.searchParams.get("state")
   if (state === null) throw new Error("google.start returned no state")
@@ -81,9 +85,7 @@ describe.skipIf(databaseUrl === undefined)("google sign-in", () => {
       // The app opens this URL in the system browser; Google returns to this
       // deployment's callback, never to the app's scheme directly.
       expect(started.authorize.origin).toBe("https://accounts.google.com")
-      expect(started.authorize.searchParams.get("redirect_uri")).toBe(
-        `${settings.publicBaseUrl}${googleCallbackPath}`,
-      )
+      expect(started.authorize.searchParams.get("redirect_uri")).toBe(`${settings.publicBaseUrl}${googleCallbackPath}`)
       expect(started.authorize.searchParams.get("scope")).toBe("openid email")
       expect(started.redirectURI).toBe("supercode://remote/google")
 

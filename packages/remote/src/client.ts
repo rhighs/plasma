@@ -20,9 +20,7 @@ export class TransportError extends Schema.TaggedError<TransportError>()("Remote
 }) {}
 
 export interface Interface {
-  readonly pairingStart: (
-    input: RemotePairing.StartInput,
-  ) => Effect.Effect<RemotePairing.StartResult, TransportError>
+  readonly pairingStart: (input: RemotePairing.StartInput) => Effect.Effect<RemotePairing.StartResult, TransportError>
   readonly pairingPoll: (deviceCode: string) => Effect.Effect<RemotePairing.PollResult, TransportError>
   readonly machineChallenge: (
     input: RemoteMachine.ChallengeInput,
@@ -52,8 +50,8 @@ export function make(options: { readonly baseUrl: string }): Interface {
           }),
         catch: (cause) => new TransportError({ message: "Could not reach the control plane", cause }),
       })
-      const decoded = yield* Effect.tryPromise({
-        try: () => response.json() as Promise<unknown>,
+      const decoded: unknown = yield* Effect.tryPromise({
+        try: () => response.json(),
         catch: (cause) => new TransportError({ message: "The control plane returned an unreadable body", cause }),
       })
       if (!response.ok)
@@ -73,7 +71,8 @@ export function make(options: { readonly baseUrl: string }): Interface {
 
   return {
     pairingStart: (input) => post(RemotePairing.StartResult, "/api/remote/pairing", input),
-    pairingPoll: (deviceCode) => post(RemotePairing.PollResult, "/api/remote/pairing/poll", { device_code: deviceCode }),
+    pairingPoll: (deviceCode) =>
+      post(RemotePairing.PollResult, "/api/remote/pairing/poll", { device_code: deviceCode }),
     machineChallenge: (input) => post(RemoteMachine.Challenge, "/api/remote/machine/challenge", input),
   }
 }

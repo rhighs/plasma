@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { foldUnifiedLines, type UnifiedLine } from "./unifiedDiff";
+import { describe, expect, it } from "vitest"
+import { foldUnifiedLines, type UnifiedLine } from "./unifiedDiff"
 import {
   flattenVisibleRows,
   layoutRows,
@@ -7,7 +7,7 @@ import {
   UNIFIED_FOLD_PX,
   UNIFIED_LINE_PX,
   windowRows,
-} from "./unifiedDiffWindow";
+} from "./unifiedDiffWindow"
 
 describe("flattenVisibleRows", () => {
   it("keeps fold bars and revealed context as separate rows", () => {
@@ -15,14 +15,12 @@ describe("flattenVisibleRows", () => {
       ...rangeContext(1, 10),
       { kind: "add", text: "new", oldNumber: null, newNumber: 11 },
       ...rangeContext(12, 20),
-    ];
-    const blocks = foldUnifiedLines(lines, 2);
-    const rows = flattenVisibleRows(blocks, () => undefined);
-    expect(rows.some((row) => row.type === "fold")).toBe(true);
-    expect(rows.some((row) => row.type === "line" && row.line.text === "new")).toBe(
-      true,
-    );
-  });
+    ]
+    const blocks = foldUnifiedLines(lines, 2)
+    const rows = flattenVisibleRows(blocks, () => undefined)
+    expect(rows.some((row) => row.type === "fold")).toBe(true)
+    expect(rows.some((row) => row.type === "line" && row.line.text === "new")).toBe(true)
+  })
 
   it("marks every changed line in a hunk as stageable", () => {
     const rows = flattenVisibleRows(
@@ -38,19 +36,13 @@ describe("flattenVisibleRows", () => {
       ],
       () => undefined,
       true,
-    );
-    const staged = rows.filter((row) => row.type === "line" && row.stage);
-    expect(staged).toHaveLength(2);
-    expect(staged.map((row) => row.type === "line" && row.line.kind)).toEqual([
-      "del",
-      "add",
-    ]);
-    expect(staged.map((row) => row.type === "line" && row.line.pos)).toEqual([
-      4,
-      4,
-    ]);
-  });
-});
+    )
+    const staged = rows.filter((row) => row.type === "line" && row.stage)
+    expect(staged).toHaveLength(2)
+    expect(staged.map((row) => row.type === "line" && row.line.kind)).toEqual(["del", "add"])
+    expect(staged.map((row) => row.type === "line" && row.line.pos)).toEqual([4, 4])
+  })
+})
 
 describe("windowRows", () => {
   it("keeps total height stable across a window", () => {
@@ -64,14 +56,12 @@ describe("windowRows", () => {
         oldNumber: index + 1,
         newNumber: index + 1,
       },
-    }));
-    const window = windowRows(rows, 400, 800, 100);
-    expect(window.padTop + window.padBottom + rowsHeight(rows.slice(window.start, window.end))).toBe(
-      rowsHeight(rows),
-    );
-    expect(window.start).toBeGreaterThan(0);
-    expect(window.end).toBeLessThan(rows.length);
-  });
+    }))
+    const window = windowRows(rows, 400, 800, 100)
+    expect(window.padTop + window.padBottom + rowsHeight(rows.slice(window.start, window.end))).toBe(rowsHeight(rows))
+    expect(window.start).toBeGreaterThan(0)
+    expect(window.end).toBeLessThan(rows.length)
+  })
 
   it("renders nothing when the viewport is still above the file", () => {
     const rows = Array.from({ length: 10 }, (_, index) => ({
@@ -84,14 +74,14 @@ describe("windowRows", () => {
         oldNumber: index + 1,
         newNumber: index + 1,
       },
-    }));
+    }))
     expect(windowRows(rows, -2000, -1600, 100)).toEqual({
       start: 0,
       end: 0,
       padTop: 0,
       padBottom: rowsHeight(rows),
-    });
-  });
+    })
+  })
 
   it("returns an empty slice when the view is below the last row", () => {
     const rows = [
@@ -101,15 +91,15 @@ describe("windowRows", () => {
         hidden: 12,
         height: UNIFIED_FOLD_PX,
       },
-    ];
-    const window = windowRows(rows, 400, 800, 0);
+    ]
+    const window = windowRows(rows, 400, 800, 0)
     expect(window).toEqual({
       start: 1,
       end: 1,
       padTop: UNIFIED_FOLD_PX,
       padBottom: 0,
-    });
-  });
+    })
+  })
 
   it("reuses cumulative layout for exact mixed-height boundaries", () => {
     const rows = [
@@ -141,32 +131,32 @@ describe("windowRows", () => {
           newNumber: 12,
         },
       },
-    ];
-    const layout = layoutRows(rows);
+    ]
+    const layout = layoutRows(rows)
     expect(layout.offsets).toEqual([
       0,
       UNIFIED_LINE_PX,
       UNIFIED_LINE_PX + UNIFIED_FOLD_PX,
       UNIFIED_LINE_PX * 2 + UNIFIED_FOLD_PX,
-    ]);
+    ])
     expect(windowRows(rows, UNIFIED_LINE_PX, 40, 0, layout)).toEqual({
       start: 1,
       end: 2,
       padTop: UNIFIED_LINE_PX,
       padBottom: UNIFIED_LINE_PX,
-    });
-  });
-});
+    })
+  })
+})
 
 function rangeContext(from: number, to: number): UnifiedLine[] {
-  const lines: UnifiedLine[] = [];
+  const lines: UnifiedLine[] = []
   for (let number = from; number <= to; number += 1) {
     lines.push({
       kind: "context",
       text: `c${number}`,
       oldNumber: number,
       newNumber: number,
-    });
+    })
   }
-  return lines;
+  return lines
 }

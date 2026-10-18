@@ -112,7 +112,12 @@ const messageEntries = Effect.fnUntraced(function* (
   )
   const size = sql<number>`octet_length(${SessionMessageTable.data})`
   const heads = yield* db
-    .select({ id: SessionMessageTable.id, seq: SessionMessageTable.seq, updated: SessionMessageTable.time_updated, size })
+    .select({
+      id: SessionMessageTable.id,
+      seq: SessionMessageTable.seq,
+      updated: SessionMessageTable.time_updated,
+      size,
+    })
     .from(SessionMessageTable)
     .where(range)
     .orderBy(asc(SessionMessageTable.seq))
@@ -146,9 +151,7 @@ const messageEntries = Effect.fnUntraced(function* (
     rows,
     (read) =>
       decodeMessageRow(read.row).pipe(
-        Effect.map((message) =>
-          cached.set(read.row.id, { updated: read.row.time_updated, size: read.size, message }),
-        ),
+        Effect.map((message) => cached.set(read.row.id, { updated: read.row.time_updated, size: read.size, message })),
       ),
     { discard: true },
   )

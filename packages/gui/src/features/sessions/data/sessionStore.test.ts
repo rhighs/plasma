@@ -1,16 +1,8 @@
-import {
-  appendUser,
-  applyHarnessEvents,
-} from "../../../integrations/harness/core/apply";
-import { describe, expect, it } from "vitest";
-import { mapCodexNotification } from "../../../integrations/harness/providers/codex/codexProtocol";
-import { toolCallLabel } from "../model/transcriptActivity";
-import {
-  newSession,
-  type Block,
-  type BtwThread,
-  type Session,
-} from "../model/session";
+import { appendUser, applyHarnessEvents } from "../../../integrations/harness/core/apply"
+import { describe, expect, it } from "vitest"
+import { mapCodexNotification } from "../../../integrations/harness/providers/codex/codexProtocol"
+import { toolCallLabel } from "../model/transcriptActivity"
+import { newSession, type Block, type BtwThread, type Session } from "../model/session"
 import {
   backfillClaudeShellCommands,
   backfillCodexShellCommands,
@@ -18,57 +10,51 @@ import {
   persistFingerprint,
   sanitizeSessionForPersist,
   shouldPersistSession,
-} from "./sessionStore";
+} from "./sessionStore"
 
 it("persists sidebar visibility without making the session ephemeral", () => {
-  const session = newSession("codex", "/tmp");
-  session.blocks = [{ id: "u", role: "user", text: "Review" }];
-  const hidden = { ...session, sidebarHidden: true };
-  expect(shouldPersistSession(hidden)).toBe(true);
-  expect(sanitizeSessionForPersist(hidden).sidebarHidden).toBe(true);
-  expect(persistFingerprint(hidden)).not.toBe(persistFingerprint(session));
-});
+  const session = newSession("codex", "/tmp")
+  session.blocks = [{ id: "u", role: "user", text: "Review" }]
+  const hidden = { ...session, sidebarHidden: true }
+  expect(shouldPersistSession(hidden)).toBe(true)
+  expect(sanitizeSessionForPersist(hidden).sidebarHidden).toBe(true)
+  expect(persistFingerprint(hidden)).not.toBe(persistFingerprint(session))
+})
 
 it("fingerprints queued message edits, ordering, errors and pause state", () => {
-  const session = newSession("codex", "/tmp");
-  const first = { id: "first", text: "One", attachments: [] };
-  const second = { id: "second", text: "Two", attachments: [] };
-  session.queuedMessages = [first, second];
-  const original = persistFingerprint(session);
+  const session = newSession("codex", "/tmp")
+  const first = { id: "first", text: "One", attachments: [] }
+  const second = { id: "second", text: "Two", attachments: [] }
+  session.queuedMessages = [first, second]
+  const original = persistFingerprint(session)
   expect(
     persistFingerprint({
       ...session,
       queuedMessages: [...session.queuedMessages],
     }),
-  ).toBe(original);
-  expect(persistFingerprint({ ...session, queueStatus: "paused" })).not.toBe(
-    original,
-  );
-  expect(
-    persistFingerprint({ ...session, queuedMessages: [second, first] }),
-  ).not.toBe(original);
+  ).toBe(original)
+  expect(persistFingerprint({ ...session, queueStatus: "paused" })).not.toBe(original)
+  expect(persistFingerprint({ ...session, queuedMessages: [second, first] })).not.toBe(original)
   expect(
     persistFingerprint({
       ...session,
       queuedMessages: [{ ...first, error: "Offline" }, second],
     }),
-  ).not.toBe(original);
+  ).not.toBe(original)
   expect(
     persistFingerprint({
       ...session,
       queuedMessages: [{ ...first, text: "Edited" }, second],
     }),
-  ).not.toBe(original);
-  expect(persistFingerprint({ ...session, queuedMessages: [second] })).not.toBe(
-    original,
-  );
-});
+  ).not.toBe(original)
+  expect(persistFingerprint({ ...session, queuedMessages: [second] })).not.toBe(original)
+})
 
 it("keeps host-owned transcripts out of local session storage", () => {
-  const session = newSession("codex", "remote://env/home/me/repo");
-  session.blocks = [{ id: "turn", role: "user", text: "Continue" }];
-  expect(shouldPersistSession(session)).toBe(false);
-});
+  const session = newSession("codex", "remote://env/home/me/repo")
+  session.blocks = [{ id: "turn", role: "user", text: "Continue" }]
+  expect(shouldPersistSession(session)).toBe(false)
+})
 
 describe("Claude Shell row recovery", () => {
   it("restores only matching placeholder rows and preserves tool output", () => {
@@ -91,26 +77,26 @@ describe("Claude Shell row recovery", () => {
         text: "Read file.ts",
         tool: { callId: "toolu_read", kind: "read" },
       },
-    ];
-    const command = `npm run check:web ${"--filter tests ".repeat(20)}`.trim();
+    ]
+    const command = `npm run check:web ${"--filter tests ".repeat(20)}`.trim()
     const repaired = backfillClaudeShellCommands(blocks, {
       toolu_shell: command,
       toolu_read: "ignore me",
-    });
+    })
     expect(repaired[0]).toMatchObject({
       text: command,
       tool: { title: command, status: "completed", detail: "tests passed" },
-    });
-    expect(repaired[1]).toBe(blocks[1]);
-    expect(backfillClaudeShellCommands(repaired, {})).toBe(repaired);
-  });
-});
+    })
+    expect(repaired[1]).toBe(blocks[1])
+    expect(backfillClaudeShellCommands(repaired, {})).toBe(repaired)
+  })
+})
 
 describe("Codex Shell row recovery", () => {
   it("relabels from the command saved on the row, keeping redactions", () => {
     // The command Codex sent with the item is already on the row as its preview
     // title. Reading it back means whatever Codex redacted stays redacted.
-    const redacted = "/usr/bin/zsh -lc 'curl -H \"token=[redacted]\" example'";
+    const redacted = "/usr/bin/zsh -lc 'curl -H \"token=[redacted]\" example'"
     const blocks: Block[] = [
       {
         id: "shell",
@@ -123,11 +109,11 @@ describe("Codex Shell row recovery", () => {
           preview: { kind: "shell", title: redacted },
         },
       },
-    ];
-    const repaired = backfillCodexShellCommands(blocks);
-    expect(repaired[0].text).not.toBe("Shell");
-    expect(repaired[0].tool?.preview?.title).toContain("[redacted]");
-  });
+    ]
+    const repaired = backfillCodexShellCommands(blocks)
+    expect(repaired[0].text).not.toBe("Shell")
+    expect(repaired[0].tool?.preview?.title).toContain("[redacted]")
+  })
 
   it("leaves a row with no usable saved command as it is", () => {
     // A weak preview title names no command, so there is nothing to relabel
@@ -144,9 +130,9 @@ describe("Codex Shell row recovery", () => {
           preview: { kind: "shell", title: "Shell" },
         },
       },
-    ];
-    expect(backfillCodexShellCommands(blocks)).toBe(blocks);
-  });
+    ]
+    expect(backfillCodexShellCommands(blocks)).toBe(blocks)
+  })
 
   it("labels placeholder rows with the saved command and rebuilds the preview", () => {
     const blocks: Block[] = [
@@ -172,8 +158,8 @@ describe("Codex Shell row recovery", () => {
         text: "Read file.ts",
         tool: { callId: "exec-2", kind: "read" },
       },
-    ];
-    const repaired = backfillCodexShellCommands(blocks);
+    ]
+    const repaired = backfillCodexShellCommands(blocks)
     expect(repaired[0]).toMatchObject({
       text: "Find files",
       tool: {
@@ -185,10 +171,10 @@ describe("Codex Shell row recovery", () => {
           title: "rg --files -g AGENTS.md -g '!node_modules'",
         },
       },
-    });
-    expect(repaired[1]).toBe(blocks[1]);
-    expect(backfillCodexShellCommands(repaired)).toBe(repaired);
-  });
+    })
+    expect(repaired[1]).toBe(blocks[1])
+    expect(backfillCodexShellCommands(repaired)).toBe(repaired)
+  })
 
   it("keeps the raw command when no readable intent is inferred", () => {
     const blocks: Block[] = [
@@ -203,10 +189,10 @@ describe("Codex Shell row recovery", () => {
           preview: { kind: "shell", title: "git commit -m 'Fix shell labels'" },
         },
       },
-    ];
-    const repaired = backfillCodexShellCommands(blocks);
-    expect(repaired[0].text).toBe("git commit -m 'Fix shell labels'");
-  });
+    ]
+    const repaired = backfillCodexShellCommands(blocks)
+    expect(repaired[0].text).toBe("git commit -m 'Fix shell labels'")
+  })
 
   // A row repaired from the saved preview has to read the same as one rendered
   // live, or reopening a session would relabel work the user already saw.
@@ -225,13 +211,10 @@ describe("Codex Shell row recovery", () => {
           path: null,
         },
       ],
-    };
-    let live = newSession("codex", "/home/me/proj");
-    live = applyHarnessEvents(
-      live,
-      mapCodexNotification("item/started", { item }).events,
-    );
-    const liveRow = live.blocks[0];
+    }
+    let live = newSession("codex", "/home/me/proj")
+    live = applyHarnessEvents(live, mapCodexNotification("item/started", { item }).events)
+    const liveRow = live.blocks[0]
 
     // The same row as the buggy build saved it. No recovered map: the command
     // is already on the row, which is how it reads in production.
@@ -242,34 +225,30 @@ describe("Codex Shell row recovery", () => {
         text: "Shell",
         tool: { ...liveRow.tool, title: "Shell" },
       },
-    ];
-    const [recovered] = backfillCodexShellCommands(saved);
+    ]
+    const [recovered] = backfillCodexShellCommands(saved)
 
-    expect(recovered.text).not.toBe("Shell");
-    expect(recovered.text).toBe(liveRow.text);
-    expect(recovered.tool?.title).toBe(liveRow.tool?.title);
-    expect(toolCallLabel(recovered, "/home/me/proj")).toBe(
-      toolCallLabel(liveRow, "/home/me/proj"),
-    );
-  });
-});
+    expect(recovered.text).not.toBe("Shell")
+    expect(recovered.text).toBe(liveRow.text)
+    expect(recovered.tool?.title).toBe(liveRow.tool?.title)
+    expect(toolCallLabel(recovered, "/home/me/proj")).toBe(toolCallLabel(liveRow, "/home/me/proj"))
+  })
+})
 
 describe("isPersistableId", () => {
   it("accepts alphanumeric ids with hyphens and underscores", () => {
-    expect(isPersistableId("acp-session-1")).toBe(true);
-    expect(isPersistableId("abc_123")).toBe(true);
-  });
+    expect(isPersistableId("acp-session-1")).toBe(true)
+    expect(isPersistableId("abc_123")).toBe(true)
+  })
 
   it("rejects filesystem paths", () => {
-    expect(isPersistableId("/Users/me/.pi/agent/sessions/abc.jsonl")).toBe(
-      false,
-    );
-  });
-});
+    expect(isPersistableId("/Users/me/.pi/agent/sessions/abc.jsonl")).toBe(false)
+  })
+})
 
 describe("persisting a subagent's trail", () => {
   const withRun = (steps: Block["agentRun"]) => {
-    const session = newSession("claude", "/tmp/project");
+    const session = newSession("claude", "/tmp/project")
     session.blocks = [
       {
         id: "a1",
@@ -278,9 +257,9 @@ describe("persisting a subagent's trail", () => {
         tool: { callId: "agent-1", kind: "agent", status: "completed" },
         agentRun: steps,
       },
-    ];
-    return sanitizeSessionForPersist(session)?.blocks[0].agentRun;
-  };
+    ]
+    return sanitizeSessionForPersist(session)?.blocks[0].agentRun
+  }
 
   it("keeps the run so a reopened session can still be inspected", () => {
     expect(
@@ -313,8 +292,8 @@ describe("persisting a subagent's trail", () => {
         },
         { id: "s2", kind: "message", text: "Nothing to flag." },
       ],
-    });
-  });
+    })
+  })
 
   it("drops steps a provider left malformed", () => {
     expect(
@@ -326,33 +305,33 @@ describe("persisting a subagent's trail", () => {
           { id: "s3", kind: "tool", text: "Read src/App.tsx" },
         ] as never,
       })?.steps,
-    ).toEqual([{ id: "s3", kind: "tool", text: "Read src/App.tsx" }]);
-  });
+    ).toEqual([{ id: "s3", kind: "tool", text: "Read src/App.tsx" }])
+  })
 
   it("keeps only the tail of a long run", () => {
     const steps = Array.from({ length: 260 }, (_, index) => ({
       id: `s${index}`,
       kind: "tool" as const,
       text: `Read file-${index}.ts`,
-    }));
-    const saved = withRun({ name: "Correctness review", steps });
-    expect(saved?.steps).toHaveLength(100);
-    expect(saved?.steps[99].id).toBe("s259");
-  });
-});
+    }))
+    const saved = withRun({ name: "Correctness review", steps })
+    expect(saved?.steps).toHaveLength(100)
+    expect(saved?.steps[99].id).toBe("s259")
+  })
+})
 
 describe("sanitizeSessionForPersist", () => {
   it("persists accepted Assistant launches on user turns and fingerprints their addition", () => {
-    const session = newSession("codex", "/repo");
-    session.blocks = [{ id: "user", role: "user", text: "Review" }];
-    const before = persistFingerprint(session);
+    const session = newSession("codex", "/repo")
+    session.blocks = [{ id: "user", role: "user", text: "Review" }]
+    const before = persistFingerprint(session)
     const launch = {
       sessionId: "app-review",
       cwd: "/repo",
       title: "Review",
       harness: "codex" as const,
       model: "gpt-6",
-    };
+    }
     session.blocks = [
       { ...session.blocks[0], assistantSpawnedSessions: [launch] },
       {
@@ -361,46 +340,41 @@ describe("sanitizeSessionForPersist", () => {
         text: "Started",
         assistantSpawnedSessions: [launch],
       },
-    ];
-    const saved = sanitizeSessionForPersist(session);
-    expect(saved.blocks[0].assistantSpawnedSessions).toEqual([launch]);
-    expect(saved.blocks[1].assistantSpawnedSessions).toBeUndefined();
-    expect(persistFingerprint(session)).not.toBe(before);
+    ]
+    const saved = sanitizeSessionForPersist(session)
+    expect(saved.blocks[0].assistantSpawnedSessions).toEqual([launch])
+    expect(saved.blocks[1].assistantSpawnedSessions).toBeUndefined()
+    expect(persistFingerprint(session)).not.toBe(before)
     expect(
       sanitizeSessionForPersist({
         ...session,
         blocks: JSON.parse(JSON.stringify(saved.blocks)),
       }).blocks,
-    ).toEqual(saved.blocks);
-  });
+    ).toEqual(saved.blocks)
+  })
   it("keeps the stripped /operator turn marker for later turns", () => {
-    const submitted = appendUser(
-      newSession("codex", "/repo"),
-      "list notes",
-      [],
-      {
-        supercode: true,
-      },
-    );
+    const submitted = appendUser(newSession("codex", "/repo"), "list notes", [], {
+      supercode: true,
+    })
     expect(sanitizeSessionForPersist(submitted).blocks[0]).toMatchObject({
       role: "user",
       text: "list notes",
       supercode: true,
-    });
-  });
+    })
+  })
 
   it("persists the request ID for an agent-sent follow-up", () => {
     const submitted = appendUser(newSession("codex", "/repo"), "Continue", [], {
       appRequestId: "app-source-request-1",
-    });
+    })
     expect(sanitizeSessionForPersist(submitted).blocks[0]).toMatchObject({
       text: "Continue",
       appRequestId: "app-source-request-1",
-    });
-  });
+    })
+  })
 
   it("persists the request ID on an unsent agent-created draft", () => {
-    const session = newSession("codex", "/repo");
+    const session = newSession("codex", "/repo")
     session.blocks = [
       {
         id: "draft",
@@ -409,29 +383,29 @@ describe("sanitizeSessionForPersist", () => {
         draft: true,
         appRequestId: "app-source-draft-1",
       },
-    ];
+    ]
     expect(sanitizeSessionForPersist(session).blocks[0]).toMatchObject({
       draft: true,
       appRequestId: "app-source-draft-1",
-    });
-  });
+    })
+  })
 
   it("keeps an unsent user turn appended to a started thread", () => {
-    const session = newSession("codex", "/repo");
+    const session = newSession("codex", "/repo")
     session.blocks = [
       { id: "sent", role: "user", text: "Start here" },
       { id: "reply", role: "assistant", text: "Done" },
       { id: "draft", role: "user", text: "Explore this", draft: true },
-    ];
+    ]
     expect(sanitizeSessionForPersist(session).blocks).toEqual([
       { id: "sent", role: "user", text: "Start here" },
       { id: "reply", role: "assistant", text: "Done" },
       { id: "draft", role: "user", text: "Explore this", draft: true },
-    ]);
-  });
+    ])
+  })
 
   it("persists generated image metadata without binary payloads", () => {
-    const session = newSession("codex", "/repo");
+    const session = newSession("codex", "/repo")
     session.blocks = [
       { id: "u", role: "user", text: "Draw this" },
       {
@@ -446,7 +420,7 @@ describe("sanitizeSessionForPersist", () => {
           alt: "A clean product photo",
         },
       },
-    ];
+    ]
 
     expect(sanitizeSessionForPersist(session).blocks[1]).toEqual({
       id: "image",
@@ -459,11 +433,11 @@ describe("sanitizeSessionForPersist", () => {
         size: 8,
         alt: "A clean product photo",
       },
-    });
-  });
+    })
+  })
 
   it("drops malformed generated image metadata", () => {
-    const session = newSession("codex", "/repo");
+    const session = newSession("codex", "/repo")
     session.blocks = [
       { id: "u", role: "user", text: "Draw this" },
       {
@@ -477,29 +451,27 @@ describe("sanitizeSessionForPersist", () => {
           size: 0,
         },
       },
-    ];
+    ]
 
-    expect(sanitizeSessionForPersist(session).blocks).toEqual([
-      { id: "u", role: "user", text: "Draw this" },
-    ]);
-  });
+    expect(sanitizeSessionForPersist(session).blocks).toEqual([{ id: "u", role: "user", text: "Draw this" }])
+  })
 
   it("persists a removed worktree as an explicit unselected working-copy state", () => {
-    const session = newSession("codex", "/repo");
-    session.worktreeCwd = "/repo-worktrees/feature";
-    session.worktreeRemoved = true;
-    session.blocks = [{ id: "u", role: "user", text: "Build feature" }];
+    const session = newSession("codex", "/repo")
+    session.worktreeCwd = "/repo-worktrees/feature"
+    session.worktreeRemoved = true
+    session.blocks = [{ id: "u", role: "user", text: "Build feature" }]
     expect(sanitizeSessionForPersist(session)).toMatchObject({
       worktreeCwd: "/repo-worktrees/feature",
       worktreeRemoved: true,
-    });
-  });
+    })
+  })
 
   it("preserves an internal worker's lead, hidden turns, and token metrics", () => {
     const session = {
       ...newSession("claude", "/repo"),
       orchestrationLeadId: "lead",
-    };
+    }
     session.blocks = [
       {
         id: "u",
@@ -508,24 +480,24 @@ describe("sanitizeSessionForPersist", () => {
         internal: true,
         turnMetrics: { inputTokens: 100, outputTokens: 20 },
       },
-    ];
-    const saved = sanitizeSessionForPersist(session);
+    ]
+    const saved = sanitizeSessionForPersist(session)
     expect(saved.blocks[0]).toMatchObject({
       orchestrationLeadId: "lead",
       internal: true,
       turnMetrics: { inputTokens: 100, outputTokens: 20 },
-    });
-    expect(session.blocks[0].orchestrationLeadId).toBeUndefined();
+    })
+    expect(session.blocks[0].orchestrationLeadId).toBeUndefined()
     expect(
       sanitizeSessionForPersist({
         ...session,
         orchestrationLeadId: undefined,
         blocks: saved.blocks,
       }).blocks[0],
-    ).toEqual(saved.blocks[0]);
-  });
+    ).toEqual(saved.blocks[0])
+  })
   it("persists model provenance recorded on a user turn", () => {
-    const session = newSession("claude", "/tmp/project", "claude:opus-5");
+    const session = newSession("claude", "/tmp/project", "claude:opus-5")
     session.blocks = [
       {
         id: "u1",
@@ -537,17 +509,17 @@ describe("sanitizeSessionForPersist", () => {
           name: "Claude Opus 5",
         },
       },
-    ];
+    ]
 
     expect(sanitizeSessionForPersist(session).blocks[0]?.turnModel).toEqual({
       harness: "claude",
       id: "claude:opus-5",
       name: "Claude Opus 5",
-    });
-  });
+    })
+  })
 
   it("persists a BTW thread's model and provider settings", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     const thread: BtwThread = {
       id: "btw-1",
       sourceEndBlockId: "u1",
@@ -563,18 +535,14 @@ describe("sanitizeSessionForPersist", () => {
         reasoningEffort: "high",
         serviceTier: "fast",
       },
-    };
-    session.blocks = [
-      { id: "u1", role: "user", text: "Explain this", btwThreads: [thread] },
-    ];
+    }
+    session.blocks = [{ id: "u1", role: "user", text: "Explain this", btwThreads: [thread] }]
 
-    expect(sanitizeSessionForPersist(session).blocks[0]?.btwThreads).toEqual([
-      thread,
-    ]);
-  });
+    expect(sanitizeSessionForPersist(session).blocks[0]?.btwThreads).toEqual([thread])
+  })
 
   it("persists provider metrics recorded on a user turn", () => {
-    const session = newSession("claude", "/tmp/project");
+    const session = newSession("claude", "/tmp/project")
     session.blocks = [
       {
         id: "u1",
@@ -587,65 +555,59 @@ describe("sanitizeSessionForPersist", () => {
           cacheHitPercent: 40,
         },
       },
-    ];
+    ]
 
     expect(sanitizeSessionForPersist(session).blocks[0]?.turnMetrics).toEqual({
       inputTokens: 100,
       outputTokens: 20,
       cacheReadTokens: 80,
       cacheHitPercent: 40,
-    });
-  });
+    })
+  })
 
   it("persists a canonical GitHub work-item identity", () => {
-    const session = newSession("codex", "/tmp/project");
-    session.blocks = [{ id: "u1", role: "user", text: "fix PR #42" }];
+    const session = newSession("codex", "/tmp/project")
+    session.blocks = [{ id: "u1", role: "user", text: "fix PR #42" }]
     session.linkedWorkItem = {
       kind: "pr",
       repo: "openai/codex",
       number: 42,
       url: "https://example.com/not-trusted",
-    };
+    }
 
     expect(sanitizeSessionForPersist(session).linkedWorkItem).toEqual({
       kind: "pr",
       repo: "openai/codex",
       number: 42,
       url: "https://github.com/openai/codex/pull/42",
-    });
-  });
+    })
+  })
 
   it("persists the automation that started a session", () => {
-    const session = newSession("codex", "/tmp/project");
-    session.blocks = [{ id: "u1", role: "user", text: "review PRs" }];
-    session.automationId = "automation-1";
-    expect(sanitizeSessionForPersist(session).automationId).toBe(
-      "automation-1",
-    );
-  });
+    const session = newSession("codex", "/tmp/project")
+    session.blocks = [{ id: "u1", role: "user", text: "review PRs" }]
+    session.automationId = "automation-1"
+    expect(sanitizeSessionForPersist(session).automationId).toBe("automation-1")
+  })
 
   it("omits a path-like provider session id so upsert can still snapshot git", () => {
-    const session = newSession("codex", "/tmp/project");
-    session.providerSessionId = "/Users/me/.pi/agent/sessions/abc.jsonl";
-    session.blocks = [{ id: "u1", role: "user", text: "hey" }];
+    const session = newSession("codex", "/tmp/project")
+    session.providerSessionId = "/Users/me/.pi/agent/sessions/abc.jsonl"
+    session.blocks = [{ id: "u1", role: "user", text: "hey" }]
 
-    expect(
-      sanitizeSessionForPersist(session).providerSessionId,
-    ).toBeUndefined();
-  });
+    expect(sanitizeSessionForPersist(session).providerSessionId).toBeUndefined()
+  })
 
   it("keeps a UUID provider session id", () => {
-    const session = newSession("codex", "/tmp/project");
-    session.providerSessionId = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
-    session.blocks = [{ id: "u1", role: "user", text: "hey" }];
+    const session = newSession("codex", "/tmp/project")
+    session.providerSessionId = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+    session.blocks = [{ id: "u1", role: "user", text: "hey" }]
 
-    expect(sanitizeSessionForPersist(session).providerSessionId).toBe(
-      "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-    );
-  });
+    expect(sanitizeSessionForPersist(session).providerSessionId).toBe("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
+  })
 
   it("keeps a handoff divider and settles a preparing one", () => {
-    const session = newSession("claude", "/tmp/project");
+    const session = newSession("claude", "/tmp/project")
     session.blocks = [
       { id: "u1", role: "user", text: "hey" },
       {
@@ -654,16 +616,16 @@ describe("sanitizeSessionForPersist", () => {
         text: "",
         handoff: { from: "claude", to: "codex", status: "preparing" },
       },
-    ];
-    const persisted = sanitizeSessionForPersist(session);
+    ]
+    const persisted = sanitizeSessionForPersist(session)
     expect(persisted.blocks[1]).toMatchObject({
       role: "handoff",
       handoff: { from: "claude", to: "codex", status: "ready", pending: true },
-    });
-  });
+    })
+  })
 
   it("keeps valid interjection chrome only on system blocks", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       {
         id: "i1",
@@ -677,19 +639,19 @@ describe("sanitizeSessionForPersist", () => {
         text: "Not chrome",
         interjection: { customType: "advisor", severity: "nit" },
       },
-    ];
+    ]
 
-    const persisted = sanitizeSessionForPersist(session);
+    const persisted = sanitizeSessionForPersist(session)
     expect(persisted.blocks[0]).toMatchObject({
       role: "system",
       text: "Review the fallback.",
       interjection: { customType: "advisor", severity: "blocker" },
-    });
-    expect(persisted.blocks[1]?.interjection).toBeUndefined();
-  });
+    })
+    expect(persisted.blocks[1]?.interjection).toBeUndefined()
+  })
 
   it("drops malformed interjection metadata without dropping its system row", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       {
         id: "i1",
@@ -700,17 +662,17 @@ describe("sanitizeSessionForPersist", () => {
           severity: "unknown",
         } as unknown as Block["interjection"],
       },
-    ];
+    ]
 
     expect(sanitizeSessionForPersist(session).blocks[0]).toEqual({
       id: "i1",
       role: "system",
       text: "Still visible",
-    });
-  });
+    })
+  })
 
   it("keeps a notice flag on system blocks and drops anything else", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       {
         id: "e1",
@@ -736,17 +698,17 @@ describe("sanitizeSessionForPersist", () => {
         text: "hi",
         notice: "error" as Block["notice"],
       },
-    ];
+    ]
 
-    const persisted = sanitizeSessionForPersist(session).blocks;
-    expect(persisted[0]?.notice).toBe("error");
-    expect(persisted[1]?.notice).toBe("interrupt");
-    expect(persisted[2]?.notice).toBeUndefined();
-    expect(persisted[3]?.notice).toBeUndefined();
-  });
+    const persisted = sanitizeSessionForPersist(session).blocks
+    expect(persisted[0]?.notice).toBe("error")
+    expect(persisted[1]?.notice).toBe("interrupt")
+    expect(persisted[2]?.notice).toBeUndefined()
+    expect(persisted[3]?.notice).toBeUndefined()
+  })
 
   it("keeps a second-opinion card on the user turn", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       {
         id: "u1",
@@ -759,7 +721,7 @@ describe("sanitizeSessionForPersist", () => {
           files: 2,
         },
       },
-    ];
+    ]
     expect(sanitizeSessionForPersist(session).blocks[0]).toMatchObject({
       role: "user",
       text: "Second opinion",
@@ -769,11 +731,11 @@ describe("sanitizeSessionForPersist", () => {
         request: "fix the footer",
         files: 2,
       },
-    });
-  });
+    })
+  })
 
   it("keeps a handoff card kind on the user turn", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       {
         id: "u1",
@@ -785,16 +747,16 @@ describe("sanitizeSessionForPersist", () => {
           kind: "handoff",
         },
       },
-    ];
+    ]
     expect(sanitizeSessionForPersist(session).blocks[0]).toMatchObject({
       role: "user",
       text: "Handoff",
       secondOpinion: { from: "claude", to: "codex", kind: "handoff" },
-    });
-  });
+    })
+  })
 
   it("keeps a note card on the user turn without the note body", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       {
         id: "u1",
@@ -807,7 +769,7 @@ describe("sanitizeSessionForPersist", () => {
           sourceCwd: "/tmp/project",
         },
       },
-    ];
+    ]
     expect(sanitizeSessionForPersist(session).blocks[0]).toEqual({
       id: "u1",
       role: "user",
@@ -818,11 +780,11 @@ describe("sanitizeSessionForPersist", () => {
         title: "agent-os project overview",
         sourceCwd: "/tmp/project",
       },
-    });
-  });
+    })
+  })
 
   it("keeps edited and approved plan metadata", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       { id: "u1", role: "user", text: "plan this" },
       {
@@ -837,7 +799,7 @@ describe("sanitizeSessionForPersist", () => {
           edited: true,
         },
       },
-    ];
+    ]
     expect(sanitizeSessionForPersist(session).blocks[1]).toMatchObject({
       role: "plan",
       text: "# Edited plan",
@@ -848,11 +810,11 @@ describe("sanitizeSessionForPersist", () => {
         approvedText: "# Edited plan",
         edited: true,
       },
-    });
-  });
+    })
+  })
 
   it("keeps structured task lists", () => {
-    const session = newSession("codex", "/tmp/project");
+    const session = newSession("codex", "/tmp/project")
     session.blocks = [
       { id: "u1", role: "user", text: "fix it" },
       {
@@ -868,42 +830,36 @@ describe("sanitizeSessionForPersist", () => {
           ],
         },
       },
-    ];
-    expect(sanitizeSessionForPersist(session).blocks[1]).toEqual(
-      session.blocks[1],
-    );
-  });
-});
+    ]
+    expect(sanitizeSessionForPersist(session).blocks[1]).toEqual(session.blocks[1])
+  })
+})
 
 describe("persistFingerprint", () => {
-  const user: Block = { id: "u1", role: "user", text: "hi" };
-  const answer: Block = { id: "a1", role: "assistant", text: "done" };
+  const user: Block = { id: "u1", role: "user", text: "hi" }
+  const answer: Block = { id: "a1", role: "assistant", text: "done" }
 
   // One base session: `newSession` mints a fresh id, and the id is part of the
   // fingerprint, so variants have to be spread off a single session.
   const base = (blocks: Block[] = [user, answer]): Session => ({
     ...newSession("codex", "/tmp/project"),
     blocks,
-  });
+  })
 
   it("is stable while nothing changes", () => {
-    const session = base();
-    expect(persistFingerprint(session)).toBe(persistFingerprint(session));
-  });
+    const session = base()
+    expect(persistFingerprint(session)).toBe(persistFingerprint(session))
+  })
 
   it("matches a copy holding the same blocks", () => {
-    const session = base();
-    expect(persistFingerprint({ ...session })).toBe(
-      persistFingerprint(session),
-    );
-  });
+    const session = base()
+    expect(persistFingerprint({ ...session })).toBe(persistFingerprint(session))
+  })
 
   it("changes when an automation origin is stamped", () => {
-    const before = base();
-    expect(
-      persistFingerprint({ ...before, automationId: "automation-1" }),
-    ).not.toBe(persistFingerprint(before));
-  });
+    const before = base()
+    expect(persistFingerprint({ ...before, automationId: "automation-1" })).not.toBe(persistFingerprint(before))
+  })
 
   it("changes when a block in the middle is replaced", () => {
     const tool: Block = {
@@ -911,14 +867,14 @@ describe("persistFingerprint", () => {
       role: "tool",
       text: "run",
       tool: { status: "running" },
-    };
-    const before = base([user, tool, answer]);
+    }
+    const before = base([user, tool, answer])
     const after = {
       ...before,
       blocks: [user, { ...tool, tool: { status: "completed" } }, answer],
-    };
-    expect(persistFingerprint(after)).not.toBe(persistFingerprint(before));
-  });
+    }
+    expect(persistFingerprint(after)).not.toBe(persistFingerprint(before))
+  })
 
   it("changes when an approval is decided", () => {
     const approval: Block = {
@@ -926,69 +882,56 @@ describe("persistFingerprint", () => {
       role: "approval",
       text: "allow?",
       approval: { requestId: 1 },
-    };
-    const before = base([user, approval]);
+    }
+    const before = base([user, approval])
     const after = {
       ...before,
-      blocks: [
-        user,
-        { ...approval, approval: { requestId: 1, decided: "allow" as const } },
-      ],
-    };
-    expect(persistFingerprint(after)).not.toBe(persistFingerprint(before));
-  });
+      blocks: [user, { ...approval, approval: { requestId: 1, decided: "allow" as const } }],
+    }
+    expect(persistFingerprint(after)).not.toBe(persistFingerprint(before))
+  })
 
   it("changes when a block is appended", () => {
-    const before = base([user]);
-    expect(persistFingerprint({ ...before, blocks: [user, answer] })).not.toBe(
-      persistFingerprint(before),
-    );
-  });
+    const before = base([user])
+    expect(persistFingerprint({ ...before, blocks: [user, answer] })).not.toBe(persistFingerprint(before))
+  })
 
   it("changes when a persisted field changes", () => {
-    const before = base();
-    expect(persistFingerprint({ ...before, title: "Renamed" })).not.toBe(
-      persistFingerprint(before),
-    );
-  });
+    const before = base()
+    expect(persistFingerprint({ ...before, title: "Renamed" })).not.toBe(persistFingerprint(before))
+  })
 
   it("ignores state that is never written", () => {
-    const before = base();
-    expect(persistFingerprint({ ...before, busy: true })).toBe(
-      persistFingerprint(before),
-    );
-  });
+    const before = base()
+    expect(persistFingerprint({ ...before, busy: true })).toBe(persistFingerprint(before))
+  })
 
   it("treats a path-like provider session id as absent", () => {
-    const session = base();
+    const session = base()
     expect(
       persistFingerprint({
         ...session,
         providerSessionId: "/Users/me/.pi/agent/sessions/abc.jsonl",
       }),
-    ).toBe(persistFingerprint(session));
-  });
+    ).toBe(persistFingerprint(session))
+  })
 
   it("matches persist for a zero context window", () => {
-    const session = base();
-    expect(
-      persistFingerprint({ ...session, context: { used: 10, window: 0 } }),
-    ).toBe(persistFingerprint({ ...session, context: { used: 10 } }));
-  });
-});
+    const session = base()
+    expect(persistFingerprint({ ...session, context: { used: 10, window: 0 } })).toBe(
+      persistFingerprint({ ...session, context: { used: 10 } }),
+    )
+  })
+})
 it("saves the exact CI context alongside the compact user message", () => {
-  const context =
-    "Checked commit: abc123\n\nRun tests failed at src/app.test.ts:42\nExpected 2, received 1";
-  const session = appendUser(
-    newSession("codex", "/tmp/project"),
-    "Fix 1 failed CI check for acme/web PR #42.",
-    [],
-    { ciContext: context },
-  );
-  const saved = JSON.parse(JSON.stringify(sanitizeSessionForPersist(session)));
+  const context = "Checked commit: abc123\n\nRun tests failed at src/app.test.ts:42\nExpected 2, received 1"
+  const session = appendUser(newSession("codex", "/tmp/project"), "Fix 1 failed CI check for acme/web PR #42.", [], {
+    ciContext: context,
+  })
+  const saved = JSON.parse(JSON.stringify(sanitizeSessionForPersist(session)))
   expect(saved.blocks[0]).toMatchObject({
     role: "user",
     text: "Fix 1 failed CI check for acme/web PR #42.",
     ciContext: context,
-  });
-});
+  })
+})

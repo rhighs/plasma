@@ -41,7 +41,9 @@ export default function WebShellLayout() {
     <View style={{ backgroundColor: theme.background.surface, flex: 1, gap: theme.space.md, height: "100%" }}>
       <View style={{ gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingTop: theme.space.lg }}>
         <Pressable accessibilityRole="button" onPress={() => router.push("/")}>
-          <Text style={{ color: theme.text.primary, fontSize: theme.type.size.lg, fontWeight: theme.type.weight.semibold }}>
+          <Text
+            style={{ color: theme.text.primary, fontSize: theme.type.size.lg, fontWeight: theme.type.weight.semibold }}
+          >
             Supercode Remote
           </Text>
         </Pressable>
@@ -99,7 +101,9 @@ export default function WebShellLayout() {
           >
             <Text style={{ color: theme.text.primary, fontSize: theme.type.size.lg }}>☰</Text>
           </Pressable>
-          <Text style={{ color: theme.text.primary, fontSize: theme.type.size.md, fontWeight: theme.type.weight.medium }}>
+          <Text
+            style={{ color: theme.text.primary, fontSize: theme.type.size.md, fontWeight: theme.type.weight.medium }}
+          >
             Supercode Remote
           </Text>
         </View>

@@ -14,20 +14,20 @@ const PROVIDER_NAMES: Record<string, string> = {
   "opencode-go": "OpenCode Go",
   openrouter: "OpenRouter",
   xai: "xAI",
-};
+}
 
 /** Resolve a provider slug to its display name, title-casing unknown providers. */
 export function upstreamProviderName(providerID: string): string {
-  return PROVIDER_NAMES[providerID] ?? titleCaseSlug(providerID);
+  return PROVIDER_NAMES[providerID] ?? titleCaseSlug(providerID)
 }
 
 /** Capitalize slug segments separated by hyphens, underscores, or slashes. */
 export function titleCaseSlug(value: string): string {
-  const segments: string[] = [];
+  const segments: string[] = []
   for (const segment of value.split(/[-_/]+/)) {
     if (segment.length > 0) {
-      segments.push(segment.charAt(0).toUpperCase() + segment.slice(1));
+      segments.push(segment.charAt(0).toUpperCase() + segment.slice(1))
     }
   }
-  return segments.join(" ");
+  return segments.join(" ")
 }

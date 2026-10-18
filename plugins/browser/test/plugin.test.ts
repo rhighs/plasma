@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import plugin from "../src/plugin"
+import plugin from "../src/plugin.ts"
 
 type Registered = {
   name: string
@@ -57,7 +57,8 @@ describe("plugin", () => {
     const cleanup = await plugin.setup(mock.context as never)
     try {
       expect(mock.tools).toHaveLength(1)
-      const tool = mock.tools[0]
+      const tool = mock.tools.at(0)
+      if (!tool) throw new Error("browser tool was not registered")
       expect(tool.name).toBe("browser")
 
       const status = await tool.execute({ operation: "status" }, {})

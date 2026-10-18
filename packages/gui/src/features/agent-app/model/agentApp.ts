@@ -1,12 +1,12 @@
-import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
-import { looksLikeProject } from "../../projects/model/recents";
+import { isHarnessAvailable } from "../../../integrations/harness/core/availability"
+import { looksLikeProject } from "../../projects/model/recents"
 import {
   mergeModelSettings,
   modelEffortSetting,
   modelsFor,
   preferredModelId,
   resolveModel,
-} from "../../sessions/model/models";
+} from "../../sessions/model/models"
 import {
   HARNESSES,
   RUNTIME_MODE_HINT,
@@ -14,7 +14,7 @@ import {
   RUNTIME_MODES,
   type HarnessId,
   type Session,
-} from "../../sessions/model/session";
+} from "../../sessions/model/session"
 import {
   addSessionToFolder,
   createFolderWithSessions,
@@ -22,31 +22,22 @@ import {
   placeSessionInFolder,
   saveSessionFolders,
   setFolderCustomColor,
-} from "../../sessions/model/sessionFolders";
-import {
-  normalizeNoteTags,
-  noteTitle,
-  type Note,
-  type NoteUpsert,
-} from "../../notes";
+} from "../../sessions/model/sessionFolders"
+import { normalizeNoteTags, noteTitle, type Note, type NoteUpsert } from "../../notes"
 import {
   ARTIFACT_KINDS,
   type Artifact,
   type ArtifactCard,
   type ArtifactKind,
   type ArtifactUpsert,
-} from "../../artifacts/artifacts";
-import type { QuickLaunch } from "../../quick-composer/model/quickComposer";
-import type { Worktree, Worktrees } from "../../source-control/model/worktrees";
-import { pathKey, projectName } from "../../../shared/lib/paths";
-import type { SplitDir } from "../../workspace/model/layout";
-import { consumeOperatorCommand } from "../../sessions/model/operatorCommand";
-import { sessionConversationPage, type SessionReadOptions } from "./sessionConversation";
-import {
-  CARD_FIELDS,
-  parseCard,
-  type AssistantCard,
-} from "../../assistants/model/assistantCards";
+} from "../../artifacts/artifacts"
+import type { QuickLaunch } from "../../quick-composer/model/quickComposer"
+import type { Worktree, Worktrees } from "../../source-control/model/worktrees"
+import { pathKey, projectName } from "../../../shared/lib/paths"
+import type { SplitDir } from "../../workspace/model/layout"
+import { consumeOperatorCommand } from "../../sessions/model/operatorCommand"
+import { sessionConversationPage, type SessionReadOptions } from "./sessionConversation"
+import { CARD_FIELDS, parseCard, type AssistantCard } from "../../assistants/model/assistantCards"
 import {
   HABITS_MAX,
   checkHabitsNow,
@@ -56,13 +47,13 @@ import {
   newHabit,
   nextHabitRunAt,
   type Habit,
-} from "../../assistants/model/assistantHabits";
+} from "../../assistants/model/assistantHabits"
 import {
   memoryWithinBudget,
   AssistantFileConflict,
   type AgentFilePath,
   type AssistantFiles,
-} from "../../assistants/model/assistantFiles";
+} from "../../assistants/model/assistantFiles"
 import {
   addMemoryEntry,
   archiveMemoryEntries,
@@ -74,99 +65,76 @@ import {
   sinceDate,
   supersedeMemoryEntry,
   topicName,
-} from "../../assistants/model/assistantMemory";
+} from "../../assistants/model/assistantMemory"
 
 export type AppSessionListing = {
-  id: string;
-  title: string;
-  harness: HarnessId;
-  model: string;
-  busy: boolean;
-  hasDraft: boolean;
-  archived: boolean;
-};
+  id: string
+  title: string
+  harness: HarnessId
+  model: string
+  busy: boolean
+  hasDraft: boolean
+  archived: boolean
+}
 
 export type AppSessionPlacement = {
-  direction: SplitDir;
-  besideSessionId: string;
-};
+  direction: SplitDir
+  besideSessionId: string
+}
 
 export type AgentAppHost = {
-  start(
-    launch: QuickLaunch,
-    id: string,
-    placement?: AppSessionPlacement,
-    notifyAssistantId?: string,
-  ): Promise<void>;
-  sessions(cwd: string): Promise<AppSessionListing[]>;
-  session(id: string): Promise<Session | null>;
-  readConversation?(session: Session, options: SessionReadOptions): Promise<ReturnType<typeof sessionConversationPage>>;
+  start(launch: QuickLaunch, id: string, placement?: AppSessionPlacement, notifyAssistantId?: string): Promise<void>
+  sessions(cwd: string): Promise<AppSessionListing[]>
+  session(id: string): Promise<Session | null>
+  readConversation?(session: Session, options: SessionReadOptions): Promise<ReturnType<typeof sessionConversationPage>>
   send(
     id: string,
     prompt: string,
     requestId: string,
     notifyAssistantId?: string,
-  ): Promise<{ alreadySubmitted: boolean }>;
-  draft(
-    id: string,
-    prompt: string,
-    requestId: string,
-  ): Promise<{ alreadySaved: boolean; draft: boolean }>;
-  stop(id: string): Promise<void>;
-  remove(id: string, mode: "archive" | "delete"): Promise<void>;
-  worktrees(cwd: string): Promise<Worktrees>;
-  createWorktree(
-    cwd: string,
-    branch: string,
-    base: string,
-    existing: boolean,
-  ): Promise<Worktree>;
-  notes(): Promise<Note[]>;
-  note(id: string): Promise<Note | null>;
-  saveNote(note: NoteUpsert): Promise<Note>;
-  artifacts?(): Promise<Artifact[]>;
-  artifact?(id: string): Promise<Artifact | null>;
-  saveArtifact?(artifact: ArtifactUpsert): Promise<Artifact>;
-  postArtifact?(sourceSessionId: string, card: ArtifactCard): void | Promise<void>;
+  ): Promise<{ alreadySubmitted: boolean }>
+  draft(id: string, prompt: string, requestId: string): Promise<{ alreadySaved: boolean; draft: boolean }>
+  stop(id: string): Promise<void>
+  remove(id: string, mode: "archive" | "delete"): Promise<void>
+  worktrees(cwd: string): Promise<Worktrees>
+  createWorktree(cwd: string, branch: string, base: string, existing: boolean): Promise<Worktree>
+  notes(): Promise<Note[]>
+  note(id: string): Promise<Note | null>
+  saveNote(note: NoteUpsert): Promise<Note>
+  artifacts?(): Promise<Artifact[]>
+  artifact?(id: string): Promise<Artifact | null>
+  saveArtifact?(artifact: ArtifactUpsert): Promise<Artifact>
+  postArtifact?(sourceSessionId: string, card: ArtifactCard): void | Promise<void>
   /** Whether the session is an Assistant's own conversation, which owns memory. */
-  isAssistant(sessionId: string): boolean;
+  isAssistant(sessionId: string): boolean
   /**
    * The Assistant a session works for: its own conversation or one of its habit
    * runs. Its projects are the ones it may name with "project".
    */
-  assistantOf?(sessionId: string): {
-    id: string;
-    projects: readonly string[];
-    showStartedSessionsInSidebar?: boolean;
-    /** Files the sessions it starts into a folder named after it. */
-    folder?: { name: string; color: string };
-  } | undefined;
+  assistantOf?(sessionId: string):
+    | {
+        id: string
+        projects: readonly string[]
+        showStartedSessionsInSidebar?: boolean
+        /** Files the sessions it starts into a folder named after it. */
+        folder?: { name: string; color: string }
+      }
+    | undefined
   /** A hidden run of one of an Assistant's habits: it may remember, not schedule. */
-  isHabitRun?(sessionId: string): boolean;
+  isHabitRun?(sessionId: string): boolean
   /** Puts a card in the Assistant's chat, or holds it for a habit run's report. */
-  postCard?(sourceSessionId: string, card: AssistantCard): void;
+  postCard?(sourceSessionId: string, card: AssistantCard): void
   habits?: {
-    load(assistantId: string): Promise<Habit[]>;
-    update<T>(
-      assistantId: string,
-      change: (habits: Habit[]) => { habits: Habit[]; result: T },
-    ): Promise<T>;
-  };
-  agentFiles(assistantId: string): Promise<AssistantFiles>;
-  readAgentFile(
-    assistantId: string,
-    path: AgentFilePath,
-  ): Promise<{ text: string | null; hash: string }>;
+    load(assistantId: string): Promise<Habit[]>
+    update<T>(assistantId: string, change: (habits: Habit[]) => { habits: Habit[]; result: T }): Promise<T>
+  }
+  agentFiles(assistantId: string): Promise<AssistantFiles>
+  readAgentFile(assistantId: string, path: AgentFilePath): Promise<{ text: string | null; hash: string }>
   /** Throws `AssistantFileConflict` when the file moved past `hash`. */
-  writeAgentFile(
-    assistantId: string,
-    path: AgentFilePath,
-    text: string,
-    hash: string,
-  ): Promise<string>;
+  writeAgentFile(assistantId: string, path: AgentFilePath, text: string, hash: string): Promise<string>
   /** The clock entries are dated by; tests pin it. */
-  now?(): Date;
-};
+  now?(): Date
+}
 
 const FIELDS = new Map<string, readonly string[]>([
   ["models.list", []],
@@ -220,29 +188,25 @@ const FIELDS = new Map<string, readonly string[]>([
   ["habits.run", ["id"]],
   ["habits.remove", ["id"]],
   ["chat.card", [...CARD_FIELDS]],
-]);
+])
 
 function fields(action: string, input: Record<string, unknown>) {
-  const allowed = FIELDS.get(action);
-  if (!allowed) throw new Error(`Unknown app action: ${action}`);
-  const unknown = Object.keys(input).filter((key) => !allowed.includes(key));
-  if (unknown.length)
-    throw new Error(`Unknown ${action} fields: ${unknown.join(", ")}`);
+  const allowed = FIELDS.get(action)
+  if (!allowed) throw new Error(`Unknown app action: ${action}`)
+  const unknown = Object.keys(input).filter((key) => !allowed.includes(key))
+  if (unknown.length) throw new Error(`Unknown ${action} fields: ${unknown.join(", ")}`)
 }
 
 function requiredString(value: unknown, name: string, max = 30_000): string {
   if (typeof value !== "string" || !value.trim() || value.length > max)
-    throw new Error(
-      `${name} must be a non-empty string under ${max} characters`,
-    );
-  return value.trim();
+    throw new Error(`${name} must be a non-empty string under ${max} characters`)
+  return value.trim()
 }
 
 function agentPrompt(value: unknown): string {
-  const prompt = requiredString(value, "prompt", 240_000);
-  if (consumeOperatorCommand(prompt).matched)
-    throw new Error("App calls cannot enable /operator in another session");
-  return prompt;
+  const prompt = requiredString(value, "prompt", 240_000)
+  if (consumeOperatorCommand(prompt).matched) throw new Error("App calls cannot enable /operator in another session")
+  return prompt
 }
 
 function completionRecipient(
@@ -251,45 +215,29 @@ function completionRecipient(
   host: AgentAppHost,
   defaultForAssistant = false,
 ): string | undefined {
-  const requested = input.notifyOnComplete;
-  if (requested !== undefined && typeof requested !== "boolean")
-    throw new Error("notifyOnComplete must be a boolean");
-  const isAssistant = host.isAssistant(source.id);
-  if (!(requested ?? (defaultForAssistant && isAssistant && !input.draft)))
-    return undefined;
-  if (!isAssistant)
-    throw new Error(
-      "Completion notifications are only available in an Assistant's chat",
-    );
-  if (input.draft === true)
-    throw new Error("An unsent draft cannot send a completion notification");
-  return source.id;
+  const requested = input.notifyOnComplete
+  if (requested !== undefined && typeof requested !== "boolean") throw new Error("notifyOnComplete must be a boolean")
+  const isAssistant = host.isAssistant(source.id)
+  if (!(requested ?? (defaultForAssistant && isAssistant && !input.draft))) return undefined
+  if (!isAssistant) throw new Error("Completion notifications are only available in an Assistant's chat")
+  if (input.draft === true) throw new Error("An unsent draft cannot send a completion notification")
+  return source.id
 }
 
-function optionalString(
-  value: unknown,
-  name: string,
-  max = 512,
-): string | undefined {
-  return value === undefined ? undefined : requiredString(value, name, max);
+function optionalString(value: unknown, name: string, max = 512): string | undefined {
+  return value === undefined ? undefined : requiredString(value, name, max)
 }
 
 function noteBody(value: unknown): string {
   if (typeof value !== "string" || value.length > 240_000)
-    throw new Error("body must be a string under 240000 characters");
-  return value.replace(/\r\n?/g, "\n");
+    throw new Error("body must be a string under 240000 characters")
+  return value.replace(/\r\n?/g, "\n")
 }
 
 function noteTags(value: unknown): string[] {
-  if (
-    !Array.isArray(value) ||
-    value.length > 20 ||
-    value.some((tag) => typeof tag !== "string" || tag.length > 48)
-  )
-    throw new Error(
-      "tags must be an array of at most 20 strings under 48 characters each",
-    );
-  return normalizeNoteTags(value as string[]);
+  if (!Array.isArray(value) || value.length > 20 || value.some((tag) => typeof tag !== "string" || tag.length > 48))
+    throw new Error("tags must be an array of at most 20 strings under 48 characters each")
+  return normalizeNoteTags(value as string[])
 }
 
 /**
@@ -297,51 +245,34 @@ function noteTags(value: unknown): string[] {
  * several, so it names one with "project" (its path or name), and may leave it
  * out when it has one project or is in one of its own.
  */
-function requireProject(
-  source: Session,
-  input: Record<string, unknown>,
-  host: AgentAppHost,
-): string {
-  const assistant = host.assistantOf?.(source.id);
-  const named = optionalString(input.project, "project", 4096);
+function requireProject(source: Session, input: Record<string, unknown>, host: AgentAppHost): string {
+  const assistant = host.assistantOf?.(source.id)
+  const named = optionalString(input.project, "project", 4096)
   if (!assistant) {
-    if (named) throw new Error("project is only for an Assistant");
-    if (!looksLikeProject(source.cwd))
-      throw new Error("Choose a project folder in this session first");
-    return source.cwd;
+    if (named) throw new Error("project is only for an Assistant")
+    if (!looksLikeProject(source.cwd)) throw new Error("Choose a project folder in this session first")
+    return source.cwd
   }
   const choices = () =>
     assistant.projects.length
       ? assistant.projects.map((path) => `${projectName(path)} (${path})`).join(", ")
-      : "none yet; the user adds them from your details panel";
+      : "none yet; the user adds them from your details panel"
   if (named) {
-    const byPath = assistant.projects.find(
-      (path) => pathKey(path) === pathKey(named),
-    );
-    const byName = assistant.projects.filter(
-      (path) => projectName(path) === named,
-    );
-    const match = byPath ?? (byName.length === 1 ? byName[0] : undefined);
-    if (!match) throw new Error(`Not one of your projects. Yours: ${choices()}`);
-    return match;
+    const byPath = assistant.projects.find((path) => pathKey(path) === pathKey(named))
+    const byName = assistant.projects.filter((path) => projectName(path) === named)
+    const match = byPath ?? (byName.length === 1 ? byName[0] : undefined)
+    if (!match) throw new Error(`Not one of your projects. Yours: ${choices()}`)
+    return match
   }
-  const own = assistant.projects.find(
-    (path) => pathKey(path) === pathKey(source.cwd),
-  );
-  if (own) return own;
-  if (assistant.projects.length === 1) return assistant.projects[0];
-  throw new Error(`Pass "project" to choose one. Yours: ${choices()}`);
+  const own = assistant.projects.find((path) => pathKey(path) === pathKey(source.cwd))
+  if (own) return own
+  if (assistant.projects.length === 1) return assistant.projects[0]
+  throw new Error(`Pass "project" to choose one. Yours: ${choices()}`)
 }
 
 /** An Assistant's chat lives outside its projects; project access follows its roster. */
-export function canAccessAgentAppProject(
-  source: Session,
-  cwd: string,
-  assistantProjects?: readonly string[],
-): boolean {
-  return (assistantProjects ?? [source.cwd]).some(
-    (project) => pathKey(project) === pathKey(cwd),
-  );
+export function canAccessAgentAppProject(source: Session, cwd: string, assistantProjects?: readonly string[]): boolean {
+  return (assistantProjects ?? [source.cwd]).some((project) => pathKey(project) === pathKey(cwd))
 }
 
 async function projectSession(
@@ -350,13 +281,12 @@ async function projectSession(
   input: Record<string, unknown>,
   host: AgentAppHost,
 ): Promise<Session> {
-  const cwd = requireProject(source, input, host);
+  const cwd = requireProject(source, input, host)
   if (!(await host.sessions(cwd)).some((session) => session.id === id))
-    throw new Error("Session was not found in this project");
-  const target = await host.session(id);
-  if (!target || pathKey(target.cwd) !== pathKey(cwd))
-    throw new Error("Session was not found in this project");
-  return target;
+    throw new Error("Session was not found in this project")
+  const target = await host.session(id)
+  if (!target || pathKey(target.cwd) !== pathKey(cwd)) throw new Error("Session was not found in this project")
+  return target
 }
 
 /** Two short body paragraphs, with a hard cap independent of Markdown length. */
@@ -368,134 +298,90 @@ export function notePreview(body: string): string {
     .filter(Boolean)
     .slice(0, 2)
     .join("\n\n")
-    .slice(0, 400);
+    .slice(0, 400)
 }
 
 /**
  * Puts a session an Assistant started into the sidebar folder named after it,
  * making that folder in its color the first time.
  */
-function fileInAssistantFolder(
-  cwd: string,
-  sessionId: string,
-  folder: { name: string; color: string },
-): void {
-  const folders = loadSessionFolders(cwd);
-  const own = folders.find((entry) => entry.name === folder.name);
+function fileInAssistantFolder(cwd: string, sessionId: string, folder: { name: string; color: string }): void {
+  const folders = loadSessionFolders(cwd)
+  const own = folders.find((entry) => entry.name === folder.name)
   if (own) {
-    saveSessionFolders(cwd, addSessionToFolder(folders, own.id, sessionId));
-    return;
+    saveSessionFolders(cwd, addSessionToFolder(folders, own.id, sessionId))
+    return
   }
-  const created = createFolderWithSessions(folders, [sessionId], folder.name);
-  saveSessionFolders(
-    cwd,
-    setFolderCustomColor(created.folders, created.id, folder.color),
-  );
+  const created = createFolderWithSessions(folders, [sessionId], folder.name)
+  saveSessionFolders(cwd, setFolderCustomColor(created.folders, created.id, folder.color))
 }
 
-function startLaunch(
-  source: Session,
-  input: Record<string, unknown>,
-  host: AgentAppHost,
-): QuickLaunch {
-  const cwd = requireProject(source, input, host);
-  const prompt = agentPrompt(input.prompt);
-  const draft = input.draft ?? false;
-  if (typeof draft !== "boolean") throw new Error("draft must be a boolean");
-  const harness = input.harness ?? source.harness;
+function startLaunch(source: Session, input: Record<string, unknown>, host: AgentAppHost): QuickLaunch {
+  const cwd = requireProject(source, input, host)
+  const prompt = agentPrompt(input.prompt)
+  const draft = input.draft ?? false
+  if (typeof draft !== "boolean") throw new Error("draft must be a boolean")
+  const harness = input.harness ?? source.harness
   if (!HARNESSES.includes(harness as HarnessId))
-    throw new Error("Unknown harness; run models.list for available providers");
-  const chosenHarness = harness as HarnessId;
-  if (!isHarnessAvailable(chosenHarness))
-    throw new Error(`${chosenHarness} is not available in Supercode`);
-  const requestedModel = optionalString(input.model, "model");
+    throw new Error("Unknown harness; run models.list for available providers")
+  const chosenHarness = harness as HarnessId
+  if (!isHarnessAvailable(chosenHarness)) throw new Error(`${chosenHarness} is not available in Supercode`)
+  const requestedModel = optionalString(input.model, "model")
   const model = requestedModel
     ? modelsFor(chosenHarness).find((entry) => entry.id === requestedModel)
-    : resolveModel(
-        chosenHarness,
-        chosenHarness === source.harness
-          ? source.model
-          : preferredModelId(chosenHarness),
-      );
-  if (!model || model.harness !== chosenHarness)
-    throw new Error("Unknown model; run models.list for exact model IDs");
-  const rawSettings = input.modelSettings;
-  if (
-    rawSettings !== undefined &&
-    (!rawSettings ||
-      typeof rawSettings !== "object" ||
-      Array.isArray(rawSettings))
-  )
-    throw new Error(
-      "modelSettings must be an object of setting IDs and values",
-    );
+    : resolveModel(chosenHarness, chosenHarness === source.harness ? source.model : preferredModelId(chosenHarness))
+  if (!model || model.harness !== chosenHarness) throw new Error("Unknown model; run models.list for exact model IDs")
+  const rawSettings = input.modelSettings
+  if (rawSettings !== undefined && (!rawSettings || typeof rawSettings !== "object" || Array.isArray(rawSettings)))
+    throw new Error("modelSettings must be an object of setting IDs and values")
   const requestedSettings = {
     ...((rawSettings ?? {}) as Record<string, unknown>),
-  };
+  }
   if (input.effort !== undefined) {
-    const effort = modelEffortSetting(model);
-    if (!effort)
-      throw new Error(`${model.id} does not expose an effort setting`);
-    requestedSettings[effort.id] = requiredString(input.effort, "effort", 128);
+    const effort = modelEffortSetting(model)
+    if (!effort) throw new Error(`${model.id} does not expose an effort setting`)
+    requestedSettings[effort.id] = requiredString(input.effort, "effort", 128)
   }
   for (const [key, value] of Object.entries(requestedSettings)) {
-    const setting = model.settings?.find((entry) => entry.id === key);
-    if (
-      !setting ||
-      typeof value !== "string" ||
-      !setting.options.some((option) => option.value === value)
-    )
-      throw new Error(
-        `Invalid model setting ${key}; run models.list for allowed values`,
-      );
+    const setting = model.settings?.find((entry) => entry.id === key)
+    if (!setting || typeof value !== "string" || !setting.options.some((option) => option.value === value))
+      throw new Error(`Invalid model setting ${key}; run models.list for allowed values`)
   }
-  const runtimeMode = input.runtimeMode ?? source.runtimeMode;
+  const runtimeMode = input.runtimeMode ?? source.runtimeMode
   if (!RUNTIME_MODES.includes(runtimeMode as Session["runtimeMode"]))
-    throw new Error(`runtimeMode must be one of: ${RUNTIME_MODES.join(", ")}`);
-  const reveal = input.reveal ?? false;
-  if (typeof reveal !== "boolean") throw new Error("reveal must be a boolean");
-  const workspaceMode = input.workspaceMode ?? "current";
+    throw new Error(`runtimeMode must be one of: ${RUNTIME_MODES.join(", ")}`)
+  const reveal = input.reveal ?? false
+  if (typeof reveal !== "boolean") throw new Error("reveal must be a boolean")
+  const workspaceMode = input.workspaceMode ?? "current"
   if (workspaceMode !== "current" && workspaceMode !== "worktree")
-    throw new Error("workspaceMode must be current or worktree");
-  const worktreeBase = optionalString(input.worktreeBase, "worktreeBase");
-  if (worktreeBase && workspaceMode !== "worktree")
-    throw new Error("worktreeBase requires workspaceMode worktree");
-  const worktreeCwd = optionalString(input.worktreeCwd, "worktreeCwd");
-  if (worktreeCwd && workspaceMode !== "current")
-    throw new Error("worktreeCwd requires workspaceMode current");
-  const currentWorktree =
-    worktreeCwd ||
-    (pathKey(cwd) === pathKey(source.cwd) ? source.worktreeCwd : undefined);
+    throw new Error("workspaceMode must be current or worktree")
+  const worktreeBase = optionalString(input.worktreeBase, "worktreeBase")
+  if (worktreeBase && workspaceMode !== "worktree") throw new Error("worktreeBase requires workspaceMode worktree")
+  const worktreeCwd = optionalString(input.worktreeCwd, "worktreeCwd")
+  if (worktreeCwd && workspaceMode !== "current") throw new Error("worktreeCwd requires workspaceMode current")
+  const currentWorktree = worktreeCwd || (pathKey(cwd) === pathKey(source.cwd) ? source.worktreeCwd : undefined)
   return {
     cwd,
     prompt,
-    ...(host.assistantOf?.(source.id)?.showStartedSessionsInSidebar !== true
-      ? { sidebarHidden: true }
-      : {}),
+    ...(host.assistantOf?.(source.id)?.showStartedSessionsInSidebar !== true ? { sidebarHidden: true } : {}),
     ...(draft ? { draft: true } : {}),
     harness: chosenHarness,
     model: model.id,
     modelSettings: mergeModelSettings(model, {
-      ...(chosenHarness === source.harness && model.id === source.model
-        ? source.modelSettings
-        : {}),
+      ...(chosenHarness === source.harness && model.id === source.model ? source.modelSettings : {}),
       ...(requestedSettings as Record<string, string>),
     }),
     runtimeMode: runtimeMode as Session["runtimeMode"],
     // An Assistant delegates work without navigating the user out of their chat.
     reveal: host.isAssistant(source.id) ? false : reveal,
     workspaceMode,
-    ...(workspaceMode === "current" && currentWorktree
-      ? { worktreeCwd: currentWorktree }
-      : {}),
+    ...(workspaceMode === "current" && currentWorktree ? { worktreeCwd: currentWorktree } : {}),
     ...(worktreeBase ? { worktreeBase } : {}),
-  };
+  }
 }
 
 function memoryPath(topic: unknown): AgentFilePath {
-  return topic === undefined
-    ? "MEMORY.md"
-    : `memory/${topicName(requiredString(topic, "topic", 80))}.md`;
+  return topic === undefined ? "MEMORY.md" : `memory/${topicName(requiredString(topic, "topic", 80))}.md`
 }
 
 async function handleSoul(
@@ -504,32 +390,24 @@ async function handleSoul(
   input: Record<string, unknown>,
   host: AgentAppHost,
 ): Promise<unknown> {
-  const assistantId = host.isAssistant(source.id)
-    ? host.assistantOf?.(source.id)?.id
-    : undefined;
-  if (!assistantId)
-    throw new Error("Only an Assistant's own conversation can manage its soul");
+  const assistantId = host.isAssistant(source.id) ? host.assistantOf?.(source.id)?.id : undefined
+  if (!assistantId) throw new Error("Only an Assistant's own conversation can manage its soul")
   if (action === "soul.read") {
-    const files = await host.agentFiles(assistantId);
-    return { file: "SOUL.md", text: files.soul, hash: files.soulHash };
+    const files = await host.agentFiles(assistantId)
+    return { file: "SOUL.md", text: files.soul, hash: files.soulHash }
   }
   if (typeof input.text !== "string" || input.text.length > 240_000)
-    throw new Error("text must be a string under 240000 characters");
-  const expectedHash = requiredString(input.expectedHash, "expectedHash", 128);
+    throw new Error("text must be a string under 240000 characters")
+  const expectedHash = requiredString(input.expectedHash, "expectedHash", 128)
   try {
-    const hash = await host.writeAgentFile(
-      assistantId,
-      "SOUL.md",
-      input.text,
-      expectedHash,
-    );
-    return { file: "SOUL.md", updated: true, hash };
+    const hash = await host.writeAgentFile(assistantId, "SOUL.md", input.text, expectedHash)
+    return { file: "SOUL.md", updated: true, hash }
   } catch (error) {
     if (error instanceof AssistantFileConflict)
       throw new Error(
         "SOUL.md changed since you read it. Run soul.read and reapply the user's requested changes to the current text before calling soul.update again.",
-      );
-    throw error;
+      )
+    throw error
   }
 }
 
@@ -544,19 +422,15 @@ async function editAgentFile<T>(
   edit: (text: string) => { text: string; result: T },
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const current = await host.readAgentFile(assistantId, path);
+    const current = await host.readAgentFile(assistantId, path)
     const fallback =
-      current.text == null && path !== "MEMORY.md"
-        ? `# ${path.slice("memory/".length, -".md".length)}\n\n`
-        : "";
-    const next = edit(current.text ?? fallback);
+      current.text == null && path !== "MEMORY.md" ? `# ${path.slice("memory/".length, -".md".length)}\n\n` : ""
+    const next = edit(current.text ?? fallback)
     try {
-      if (next.text !== (current.text ?? ""))
-        await host.writeAgentFile(assistantId, path, next.text, current.hash);
-      return next.result;
+      if (next.text !== (current.text ?? "")) await host.writeAgentFile(assistantId, path, next.text, current.hash)
+      return next.result
     } catch (error) {
-      if (!(error instanceof AssistantFileConflict) || attempt >= 2)
-        throw error;
+      if (!(error instanceof AssistantFileConflict) || attempt >= 2) throw error
     }
   }
 }
@@ -572,20 +446,20 @@ async function keepMemoryInBudget(
   keep: string,
   date: string,
 ): Promise<string[]> {
-  const memory = await host.readAgentFile(assistantId, "MEMORY.md");
-  const fitted = fitMemoryBudget(memory.text ?? "", keep, date);
-  if (!fitted.moved.length) return [];
+  const memory = await host.readAgentFile(assistantId, "MEMORY.md")
+  const fitted = fitMemoryBudget(memory.text ?? "", keep, date)
+  if (!fitted.moved.length) return []
   await editAgentFile(host, assistantId, "memory/archive.md", (archive) => ({
     text: archiveMemoryEntries(archive, fitted.moved, date),
     result: undefined,
-  }));
+  }))
   try {
-    await host.writeAgentFile(assistantId, "MEMORY.md", fitted.text, memory.hash);
+    await host.writeAgentFile(assistantId, "MEMORY.md", fitted.text, memory.hash)
   } catch (error) {
-    if (!(error instanceof AssistantFileConflict)) throw error;
-    return [];
+    if (!(error instanceof AssistantFileConflict)) throw error
+    return []
   }
-  return fitted.moved;
+  return fitted.moved
 }
 
 async function handleMemory(
@@ -594,102 +468,84 @@ async function handleMemory(
   input: Record<string, unknown>,
   host: AgentAppHost,
 ): Promise<unknown> {
-  const assistantId = host.assistantOf?.(source.id)?.id;
-  if (!assistantId) throw new Error("Memory belongs to the Assistant's conversation");
-  const path = memoryPath(input.topic);
-  const date = memoryDate(host.now?.() ?? new Date());
-  const until = optionalString(input.until, "until", 10);
+  const assistantId = host.assistantOf?.(source.id)?.id
+  if (!assistantId) throw new Error("Memory belongs to the Assistant's conversation")
+  const path = memoryPath(input.topic)
+  const date = memoryDate(host.now?.() ?? new Date())
+  const until = optionalString(input.until, "until", 10)
   const report = async (result: Record<string, unknown>, keep?: string) => {
-    const moved =
-      path === "MEMORY.md" && keep
-        ? await keepMemoryInBudget(host, assistantId, keep, date)
-        : [];
+    const moved = path === "MEMORY.md" && keep ? await keepMemoryInBudget(host, assistantId, keep, date) : []
     return {
       file: path,
       ...result,
-      ...(moved.length
-        ? { movedToArchive: moved.length, moved: moved.slice(0, 5) }
-        : {}),
-    };
-  };
+      ...(moved.length ? { movedToArchive: moved.length, moved: moved.slice(0, 5) } : {}),
+    }
+  }
   switch (action) {
     case "memory.search": {
-      const query =
-        input.query === undefined
-          ? ""
-          : requiredString(input.query, "query", 500);
+      const query = input.query === undefined ? "" : requiredString(input.query, "query", 500)
       const since =
         input.since === undefined
           ? undefined
-          : sinceDate(
-              requiredString(input.since, "since", 20),
-              host.now?.() ?? new Date(),
-            );
-      const files = await host.agentFiles(assistantId);
+          : sinceDate(requiredString(input.since, "since", 20), host.now?.() ?? new Date())
+      const files = await host.agentFiles(assistantId)
       const paths: AgentFilePath[] = [
         "MEMORY.md",
         ...files.topics.map((topic) => `memory/${topic}.md` as const),
         "memory/archive.md",
-      ];
+      ]
       const texts = await Promise.all(
         paths.map(async (file) => ({
           file,
-          text:
-            file === "MEMORY.md"
-              ? files.memory
-              : ((await host.readAgentFile(assistantId, file)).text ?? ""),
+          text: file === "MEMORY.md" ? files.memory : ((await host.readAgentFile(assistantId, file)).text ?? ""),
         })),
-      );
-      const hits = searchMemory(texts, query, { since });
-      return hits.length
-        ? { hits }
-        : { hits, note: "Nothing in memory matches. It may never have been saved." };
+      )
+      const hits = searchMemory(texts, query, { since })
+      return hits.length ? { hits } : { hits, note: "Nothing in memory matches. It may never have been saved." }
     }
     case "memory.read": {
       if (path !== "MEMORY.md") {
-        const topic = await host.readAgentFile(assistantId, path);
-        if (topic.text == null) throw new Error("No such memory topic");
-        return { file: path, text: topic.text };
+        const topic = await host.readAgentFile(assistantId, path)
+        if (topic.text == null) throw new Error("No such memory topic")
+        return { file: path, text: topic.text }
       }
-      const files = await host.agentFiles(assistantId);
-      const budget = memoryWithinBudget(files.memory);
+      const files = await host.agentFiles(assistantId)
+      const budget = memoryWithinBudget(files.memory)
       return {
         file: path,
         text: files.memory,
         lines: budget.lines,
         notLoaded: budget.droppedLines,
         topics: files.topics,
-      };
+      }
     }
     case "memory.add": {
-      const entry = memoryEntry(requiredString(input.fact, "fact"), date, until);
+      const entry = memoryEntry(requiredString(input.fact, "fact"), date, until)
       const added = await editAgentFile(host, assistantId, path, (text) => {
-        const next = addMemoryEntry(text, entry);
-        return { text: next.text, result: next.added };
-      });
-      return added
-        ? report({ added: entry }, entry)
-        : { file: path, alreadyRemembered: true };
+        const next = addMemoryEntry(text, entry)
+        return { text: next.text, result: next.added }
+      })
+      return added ? report({ added: entry }, entry) : { file: path, alreadyRemembered: true }
     }
     case "memory.replace": {
-      const find = requiredString(input.find, "find", 2000);
-      const entry = memoryEntry(requiredString(input.fact, "fact"), date, until);
+      const find = requiredString(input.find, "find", 2000)
+      const entry = memoryEntry(requiredString(input.fact, "fact"), date, until)
       await editAgentFile(host, assistantId, path, (text) => ({
         text: supersedeMemoryEntry(text, find, entry, date),
         result: undefined,
-      }));
-      return report({ superseded: find, added: entry }, entry);
+      }))
+      return report({ superseded: find, added: entry }, entry)
     }
     case "memory.remove": {
-      const find = requiredString(input.find, "find", 2000);
+      const find = requiredString(input.find, "find", 2000)
       const removed = await editAgentFile(host, assistantId, path, (text) => {
-        const next = removeMemoryEntry(text, find);
-        return { text: next.text, result: next.removed };
-      });
-      return { file: path, removed };
+        const next = removeMemoryEntry(text, find)
+        return { text: next.text, result: next.removed }
+      })
+      return { file: path, removed }
     }
   }
-  throw new Error(`Unknown app action: ${action}`);
+  throw new Error(`Unknown app action: ${action}`)
 }
 
 function habitView(habit: Habit) {
@@ -708,7 +564,7 @@ function habitView(habit: Habit) {
           ...(habit.lastError ? { lastError: habit.lastError } : {}),
         }
       : {}),
-  };
+  }
 }
 
 async function handleHabits(
@@ -717,115 +573,97 @@ async function handleHabits(
   input: Record<string, unknown>,
   host: AgentAppHost,
 ): Promise<unknown> {
-  const habits = host.habits;
+  const habits = host.habits
   // A habit's own run cannot schedule more runs.
-  const assistantId = host.isAssistant(source.id)
-    ? host.assistantOf?.(source.id)?.id
-    : undefined;
-  if (!habits || !assistantId)
-    throw new Error("Only an Assistant's own conversation can manage its habits");
-  const now = host.now?.() ?? new Date();
+  const assistantId = host.isAssistant(source.id) ? host.assistantOf?.(source.id)?.id : undefined
+  if (!habits || !assistantId) throw new Error("Only an Assistant's own conversation can manage its habits")
+  const now = host.now?.() ?? new Date()
   const find = (list: Habit[]) => {
-    const id = requiredString(input.id, "id", 128);
-    const habit = list.find((entry) => entry.id === id);
-    if (!habit) throw new Error("No habit with that id; run habits.list");
-    return habit;
-  };
+    const id = requiredString(input.id, "id", 128)
+    const habit = list.find((entry) => entry.id === id)
+    if (!habit) throw new Error("No habit with that id; run habits.list")
+    return habit
+  }
   switch (action) {
     case "habits.list":
-      return { habits: (await habits.load(assistantId)).map(habitView) };
+      return { habits: (await habits.load(assistantId)).map(habitView) }
     case "habits.add": {
-      const name = requiredString(input.name, "name", 80);
-      const instructions = requiredString(input.instructions, "instructions", 4_000);
-      const schedule = habitSchedule(input.schedule);
+      const name = requiredString(input.name, "name", 80)
+      const instructions = requiredString(input.instructions, "instructions", 4_000)
+      const schedule = habitSchedule(input.schedule)
       const habit = await habits.update(assistantId, (list) => {
-        if (list.length >= HABITS_MAX)
-          throw new Error(`An Assistant can have at most ${HABITS_MAX} habits`);
-        const created = newHabit(
-          { name, instructions, schedule },
-          now.getTime(),
-        );
-        return { habits: [...list, created], result: created };
-      });
-      return { habit: habitView(habit) };
+        if (list.length >= HABITS_MAX) throw new Error(`An Assistant can have at most ${HABITS_MAX} habits`)
+        const created = newHabit({ name, instructions, schedule }, now.getTime())
+        return { habits: [...list, created], result: created }
+      })
+      return { habit: habitView(habit) }
     }
     case "habits.update": {
       const patch = {
-        ...(input.name === undefined
-          ? {}
-          : { name: requiredString(input.name, "name", 80) }),
+        ...(input.name === undefined ? {} : { name: requiredString(input.name, "name", 80) }),
         ...(input.instructions === undefined
           ? {}
           : {
-              instructions: requiredString(
-                input.instructions,
-                "instructions",
-                4_000,
-              ),
+              instructions: requiredString(input.instructions, "instructions", 4_000),
             }),
-        ...(input.schedule === undefined
-          ? {}
-          : { schedule: habitSchedule(input.schedule) }),
-      };
+        ...(input.schedule === undefined ? {} : { schedule: habitSchedule(input.schedule) }),
+      }
       if (input.enabled !== undefined && typeof input.enabled !== "boolean")
-        throw new Error("enabled must be true or false");
+        throw new Error("enabled must be true or false")
       const habit = await habits.update(assistantId, (list) => {
-        const current = find(list);
+        const current = find(list)
         const next: Habit = {
           ...current,
           ...patch,
-          ...(input.enabled === undefined
-            ? {}
-            : { enabled: input.enabled as boolean }),
-        };
+          ...(input.enabled === undefined ? {} : { enabled: input.enabled as boolean }),
+        }
         // A new schedule, or turning it back on, counts from now.
         if (patch.schedule || (next.enabled && !current.enabled))
-          next.nextRunAt = nextHabitRunAt(next.schedule, now.getTime());
+          next.nextRunAt = nextHabitRunAt(next.schedule, now.getTime())
         return {
           habits: list.map((entry) => (entry.id === next.id ? next : entry)),
           result: next,
-        };
-      });
-      return { habit: habitView(habit) };
+        }
+      })
+      return { habit: habitView(habit) }
     }
     case "habits.run": {
-      const running = habitRunningSince(requiredString(input.id, "id", 128));
+      const running = habitRunningSince(requiredString(input.id, "id", 128))
       if (running != null)
         throw new Error(
           `That habit is already running (started ${new Date(running).toLocaleTimeString()}); its result will be posted here when it ends`,
-        );
+        )
       const habit = await habits.update(assistantId, (list) => {
-        const next = { ...find(list), runRequested: true };
+        const next = { ...find(list), runRequested: true }
         return {
           habits: list.map((entry) => (entry.id === next.id ? next : entry)),
           result: next,
-        };
-      });
-      checkHabitsNow();
+        }
+      })
+      checkHabitsNow()
       return {
         habit: habitView(habit),
         note: "It starts now, on its own. Whatever it finds is posted to this chat, or nothing if there is nothing to say.",
-      };
+      }
     }
     case "habits.remove": {
       const removed = await habits.update(assistantId, (list) => {
-        const habit = find(list);
+        const habit = find(list)
         return {
           habits: list.filter((entry) => entry.id !== habit.id),
           result: habit,
-        };
-      });
-      return { removed: removed.name };
+        }
+      })
+      return { removed: removed.name }
     }
   }
-  throw new Error(`Unknown app action: ${action}`);
+  throw new Error(`Unknown app action: ${action}`)
 }
 
 function artifactKind(value: unknown): ArtifactKind {
-  if (value === undefined) return "document";
-  if (ARTIFACT_KINDS.includes(value as ArtifactKind))
-    return value as ArtifactKind;
-  throw new Error('Unsupported artifact kind; use "document" or "html"');
+  if (value === undefined) return "document"
+  if (ARTIFACT_KINDS.includes(value as ArtifactKind)) return value as ArtifactKind
+  throw new Error('Unsupported artifact kind; use "document" or "html"')
 }
 
 async function handleArtifacts(
@@ -836,25 +674,17 @@ async function handleArtifacts(
   host: AgentAppHost,
 ): Promise<unknown> {
   if (!(host.isAssistant(source.id) || host.isHabitRun?.(source.id)))
-    throw new Error("Only an Assistant can create or read artifacts");
-  if (!host.artifact) throw new Error("Artifacts are unavailable");
+    throw new Error("Only an Assistant can create or read artifacts")
+  if (!host.artifact) throw new Error("Artifacts are unavailable")
   if (action === "artifacts.list") {
-    if (!host.artifacts) throw new Error("Artifacts are unavailable");
-    const kind =
-      input.kind === undefined ? undefined : artifactKind(input.kind);
-    const limit = input.limit ?? 30;
-    const offset = input.offset ?? 0;
-    if (
-      !Number.isInteger(limit) ||
-      (limit as number) < 1 ||
-      (limit as number) > 100
-    )
-      throw new Error("limit must be an integer from 1 to 100");
-    if (!Number.isInteger(offset) || (offset as number) < 0)
-      throw new Error("offset must be a non-negative integer");
-    const artifacts = (await host.artifacts()).filter(
-      (artifact) => kind === undefined || artifact.kind === kind,
-    );
+    if (!host.artifacts) throw new Error("Artifacts are unavailable")
+    const kind = input.kind === undefined ? undefined : artifactKind(input.kind)
+    const limit = input.limit ?? 30
+    const offset = input.offset ?? 0
+    if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 100)
+      throw new Error("limit must be an integer from 1 to 100")
+    if (!Number.isInteger(offset) || (offset as number) < 0) throw new Error("offset must be a non-negative integer")
+    const artifacts = (await host.artifacts()).filter((artifact) => kind === undefined || artifact.kind === kind)
     return {
       total: artifacts.length,
       offset,
@@ -866,56 +696,39 @@ async function handleArtifacts(
           title,
           updatedAt,
         })),
-    };
+    }
   }
   if (action === "artifacts.read") {
-    const artifact = await host.artifact(requiredString(input.id, "id", 256));
-    if (!artifact) throw new Error("Artifact was not found");
-    return artifact;
+    const artifact = await host.artifact(requiredString(input.id, "id", 256))
+    if (!artifact) throw new Error("Artifact was not found")
+    return artifact
   }
-  if (!host.saveArtifact || !host.postArtifact)
-    throw new Error("Artifacts are unavailable");
-  const kind = artifactKind(input.kind);
-  const id = optionalString(input.id, "id", 256);
-  if (id && !/^[A-Za-z0-9_-]+$/.test(id))
-    throw new Error("Invalid artifact ID");
-  const title =
-    input.title === undefined
-      ? undefined
-      : requiredString(input.title, "title", 200);
-  const body = input.body === undefined ? undefined : noteBody(input.body);
-  const summary =
-    input.summary === undefined
-      ? undefined
-      : requiredString(input.summary, "summary", 280);
-  let artifact: Artifact;
+  if (!host.saveArtifact || !host.postArtifact) throw new Error("Artifacts are unavailable")
+  const kind = artifactKind(input.kind)
+  const id = optionalString(input.id, "id", 256)
+  if (id && !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid artifact ID")
+  const title = input.title === undefined ? undefined : requiredString(input.title, "title", 200)
+  const body = input.body === undefined ? undefined : noteBody(input.body)
+  const summary = input.summary === undefined ? undefined : requiredString(input.summary, "summary", 280)
+  let artifact: Artifact
   if (id) {
-    if (title === undefined && body === undefined)
-      throw new Error("Supply title or body to update an artifact");
-    const current = await host.artifact(id);
-    if (!current) throw new Error("Artifact was not found");
-    if (current.kind !== kind)
-      throw new Error("An artifact's kind cannot be changed");
+    if (title === undefined && body === undefined) throw new Error("Supply title or body to update an artifact")
+    const current = await host.artifact(id)
+    if (!current) throw new Error("Artifact was not found")
+    if (current.kind !== kind) throw new Error("An artifact's kind cannot be changed")
     artifact = await host.saveArtifact({
       id,
       kind,
       title: title ?? current.title,
       body: body ?? current.body,
-    });
+    })
   } else {
-    if (body === undefined)
-      throw new Error("body is required to create an artifact");
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
-      throw new Error("Invalid request ID");
-    const createdId = `artifact-${source.id}-${requestId}`;
-    const existing = await host.artifact(createdId);
-    if (
-      existing &&
-      (existing.kind !== kind ||
-        existing.title !== (title ?? noteTitle(body)) ||
-        existing.body !== body)
-    )
-      throw new Error("Request ID was already used for another artifact");
+    if (body === undefined) throw new Error("body is required to create an artifact")
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new Error("Invalid request ID")
+    const createdId = `artifact-${source.id}-${requestId}`
+    const existing = await host.artifact(createdId)
+    if (existing && (existing.kind !== kind || existing.title !== (title ?? noteTitle(body)) || existing.body !== body))
+      throw new Error("Request ID was already used for another artifact")
     artifact =
       existing ??
       (await host.saveArtifact({
@@ -925,16 +738,16 @@ async function handleArtifacts(
         body,
         sourceSessionId: source.id,
         ...(looksLikeProject(source.cwd) ? { sourceCwd: source.cwd } : {}),
-      }));
+      }))
   }
   const card: ArtifactCard = {
     id: artifact.id,
     kind: artifact.kind,
     title: artifact.title,
     ...(summary ? { summary } : {}),
-  };
-  await host.postArtifact(source.id, card);
-  return { ...card, saved: true, attached: true };
+  }
+  await host.postArtifact(source.id, card)
+  return { ...card, saved: true, attached: true }
 }
 
 export async function handleAgentApp(
@@ -944,29 +757,22 @@ export async function handleAgentApp(
   input: Record<string, unknown>,
   host: AgentAppHost,
 ): Promise<unknown> {
-  fields(action, input);
-  if (action.startsWith("artifacts."))
-    return handleArtifacts(source, requestId, action, input, host);
-  if (action.startsWith("soul."))
-    return handleSoul(source, action, input, host);
-  if (action.startsWith("memory."))
-    return handleMemory(source, action, input, host);
-  if (action.startsWith("habits."))
-    return handleHabits(source, action, input, host);
+  fields(action, input)
+  if (action.startsWith("artifacts.")) return handleArtifacts(source, requestId, action, input, host)
+  if (action.startsWith("soul.")) return handleSoul(source, action, input, host)
+  if (action.startsWith("memory.")) return handleMemory(source, action, input, host)
+  if (action.startsWith("habits.")) return handleHabits(source, action, input, host)
   if (action === "chat.card") {
-    if (
-      !host.postCard ||
-      !(host.isAssistant(source.id) || host.isHabitRun?.(source.id))
-    )
-      throw new Error("Only an Assistant can put cards in its chat");
-    const card = parseCard(input);
-    host.postCard(source.id, card);
+    if (!host.postCard || !(host.isAssistant(source.id) || host.isHabitRun?.(source.id)))
+      throw new Error("Only an Assistant can put cards in its chat")
+    const card = parseCard(input)
+    host.postCard(source.id, card)
     return {
       posted: card.type,
       note: host.isAssistant(source.id)
         ? "It shows in the chat where you are in your reply."
         : "It goes out with your report, after its text; if you stay quiet, it is dropped.",
-    };
+    }
   }
   switch (action) {
     case "models.list":
@@ -985,132 +791,101 @@ export async function handleAgentApp(
             settings: model.settings ?? [],
           })),
         })),
-      };
+      }
     case "sessions.list": {
-      const cwd = requireProject(source, input, host);
-      return { cwd, sessions: await host.sessions(cwd) };
+      const cwd = requireProject(source, input, host)
+      return { cwd, sessions: await host.sessions(cwd) }
     }
     case "sessions.read": {
-      const id = requiredString(input.sessionId, "sessionId", 256);
-      const target = id === source.id && host.isAssistant?.(id)
-        ? source : await projectSession(source, id, input, host);
+      const id = requiredString(input.sessionId, "sessionId", 256)
+      const target = id === source.id && host.isAssistant?.(id) ? source : await projectSession(source, id, input, host)
       const options = {
         before: optionalString(input.before, "before", 256),
         limit: input.limit as number | undefined,
         maxChars: input.maxChars as number | undefined,
-      };
-      return host.readConversation ? host.readConversation(target, options) : sessionConversationPage(target, options);
+      }
+      return host.readConversation ? host.readConversation(target, options) : sessionConversationPage(target, options)
     }
     case "sessions.send": {
-      const id = requiredString(input.sessionId, "sessionId", 256);
-      const prompt = agentPrompt(input.prompt);
-      const notifyAssistantId = completionRecipient(source, input, host);
-      if (id === source.id)
-        throw new Error(
-          "Use the current conversation to continue this session",
-        );
-      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
-        throw new Error("Invalid request ID");
-      await projectSession(source, id, input, host);
+      const id = requiredString(input.sessionId, "sessionId", 256)
+      const prompt = agentPrompt(input.prompt)
+      const notifyAssistantId = completionRecipient(source, input, host)
+      if (id === source.id) throw new Error("Use the current conversation to continue this session")
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new Error("Invalid request ID")
+      await projectSession(source, id, input, host)
       const result = await host.send(
         id,
         prompt,
         `app-${source.id}-${requestId}`,
         ...(notifyAssistantId ? [notifyAssistantId] : []),
-      );
+      )
       return {
         sessionId: id,
         submitted: true,
         ...result,
         ...(notifyAssistantId ? { notifyOnComplete: true } : {}),
-      };
+      }
     }
     case "sessions.draft": {
-      const id = requiredString(input.sessionId, "sessionId", 256);
-      const prompt = agentPrompt(input.prompt);
-      if (id === source.id)
-        throw new Error("Use the composer to save a draft in this session");
-      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
-        throw new Error("Invalid request ID");
-      await projectSession(source, id, input, host);
-      const result = await host.draft(
-        id,
-        prompt,
-        `app-${source.id}-${requestId}`,
-      );
-      return { sessionId: id, saved: true, ...result };
+      const id = requiredString(input.sessionId, "sessionId", 256)
+      const prompt = agentPrompt(input.prompt)
+      if (id === source.id) throw new Error("Use the composer to save a draft in this session")
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new Error("Invalid request ID")
+      await projectSession(source, id, input, host)
+      const result = await host.draft(id, prompt, `app-${source.id}-${requestId}`)
+      return { sessionId: id, saved: true, ...result }
     }
     case "sessions.stop":
     case "sessions.archive":
     case "sessions.delete": {
-      const id = requiredString(input.sessionId, "sessionId", 256);
-      if (id === source.id)
-        throw new Error("Cannot stop, archive or delete the calling session");
-      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
-        throw new Error("Invalid request ID");
-      const target = await projectSession(source, id, input, host);
-      if (
-        target.orchestrationLeadId ||
-        host.isAssistant(id) ||
-        host.isHabitRun?.(id)
-      )
-        throw new Error("Only regular project sessions can be managed here");
+      const id = requiredString(input.sessionId, "sessionId", 256)
+      if (id === source.id) throw new Error("Cannot stop, archive or delete the calling session")
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new Error("Invalid request ID")
+      const target = await projectSession(source, id, input, host)
+      if (target.orchestrationLeadId || host.isAssistant(id) || host.isHabitRun?.(id))
+        throw new Error("Only regular project sessions can be managed here")
       if (action === "sessions.stop") {
-        await host.stop(id);
-        return { sessionId: id, stopped: true };
+        await host.stop(id)
+        return { sessionId: id, stopped: true }
       }
-      const mode = action === "sessions.archive" ? "archive" : "delete";
-      await host.remove(id, mode);
+      const mode = action === "sessions.archive" ? "archive" : "delete"
+      await host.remove(id, mode)
       return {
         sessionId: id,
         [mode === "archive" ? "archived" : "deleted"]: true,
-      };
+      }
     }
     case "sessions.start": {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
-        throw new Error(
-          "request ID must use letters, digits, underscores or hyphens",
-        );
-      const launch = startLaunch(source, input, host);
-      const notifyAssistantId = completionRecipient(source, input, host, true);
+        throw new Error("request ID must use letters, digits, underscores or hyphens")
+      const launch = startLaunch(source, input, host)
+      const notifyAssistantId = completionRecipient(source, input, host, true)
       if (input.worktreeCwd !== undefined) {
         const chosen = (await host.worktrees(launch.cwd)).worktrees.find(
-          (tree) =>
-            !tree.missing &&
-            pathKey(tree.path) === pathKey(launch.worktreeCwd!),
-        );
-        if (!chosen)
-          throw new Error(
-            "Worktree is unavailable in this project; run worktrees.list",
-          );
-        launch.worktreeCwd =
-          pathKey(chosen.path) === pathKey(launch.cwd)
-            ? undefined
-            : chosen.path;
+          (tree) => !tree.missing && pathKey(tree.path) === pathKey(launch.worktreeCwd!),
+        )
+        if (!chosen) throw new Error("Worktree is unavailable in this project; run worktrees.list")
+        launch.worktreeCwd = pathKey(chosen.path) === pathKey(launch.cwd) ? undefined : chosen.path
       }
-      const placement = input.placement ?? "tab";
+      const placement = input.placement ?? "tab"
       if (placement !== "tab" && placement !== "right" && placement !== "down")
-        throw new Error("placement must be tab, right or down");
+        throw new Error("placement must be tab, right or down")
       if (input.besideSessionId !== undefined && placement === "tab")
-        throw new Error("besideSessionId requires placement right or down");
+        throw new Error("besideSessionId requires placement right or down")
       const besideSessionId =
-        placement === "tab"
-          ? undefined
-          : (optionalString(input.besideSessionId, "besideSessionId", 256) ??
-            source.id);
-      const id = `app-${source.id}-${requestId}`;
+        placement === "tab" ? undefined : (optionalString(input.besideSessionId, "besideSessionId", 256) ?? source.id)
+      const id = `app-${source.id}-${requestId}`
       if (besideSessionId)
         await host.start(
           launch,
           id,
           { direction: placement as SplitDir, besideSessionId },
           ...(notifyAssistantId ? [notifyAssistantId] : []),
-        );
-      else if (notifyAssistantId) await host.start(launch, id, undefined, notifyAssistantId);
-      else await host.start(launch, id);
-      const folder = host.assistantOf?.(source.id)?.folder;
-      if (folder && !launch.sidebarHidden)
-        fileInAssistantFolder(launch.cwd, id, folder);
+        )
+      else if (notifyAssistantId) await host.start(launch, id, undefined, notifyAssistantId)
+      else await host.start(launch, id)
+      const folder = host.assistantOf?.(source.id)?.folder
+      if (folder && !launch.sidebarHidden) fileInAssistantFolder(launch.cwd, id, folder)
       return {
         id,
         cwd: launch.cwd,
@@ -1119,23 +894,21 @@ export async function handleAgentApp(
         submitted: !launch.draft,
         draft: !!launch.draft,
         ...(notifyAssistantId ? { notifyOnComplete: true } : {}),
-      };
+      }
     }
     case "worktrees.list":
-      return host.worktrees(requireProject(source, input, host));
+      return host.worktrees(requireProject(source, input, host))
     case "worktrees.create": {
-      const cwd = requireProject(source, input, host);
-      const branch = requiredString(input.branch, "branch", 400);
-      const existing = input.existing ?? false;
-      if (typeof existing !== "boolean")
-        throw new Error("existing must be a boolean");
-      const base = optionalString(input.base, "base", 400);
-      if (existing && base)
-        throw new Error("base cannot be set for an existing branch");
-      return host.createWorktree(cwd, branch, base ?? "HEAD", existing);
+      const cwd = requireProject(source, input, host)
+      const branch = requiredString(input.branch, "branch", 400)
+      const existing = input.existing ?? false
+      if (typeof existing !== "boolean") throw new Error("existing must be a boolean")
+      const base = optionalString(input.base, "base", 400)
+      if (existing && base) throw new Error("base cannot be set for an existing branch")
+      return host.createWorktree(cwd, branch, base ?? "HEAD", existing)
     }
     case "folders.list": {
-      const cwd = requireProject(source, input, host);
+      const cwd = requireProject(source, input, host)
       return {
         cwd,
         folders: loadSessionFolders(cwd).map(({ id, name, sessionIds }) => ({
@@ -1143,105 +916,83 @@ export async function handleAgentApp(
           name,
           sessionIds,
         })),
-      };
+      }
     }
     case "folders.move": {
-      const cwd = requireProject(source, input, host);
-      const sessionId = requiredString(input.sessionId, "sessionId", 256);
-      const folderId = optionalString(input.folderId, "folderId", 256);
-      const newFolderName = optionalString(
-        input.newFolderName,
-        "newFolderName",
-        100,
-      );
-      if (!!folderId === !!newFolderName)
-        throw new Error("Supply exactly one of folderId or newFolderName");
-      if (
-        !(await host.sessions(cwd)).some((session) => session.id === sessionId)
-      )
-        throw new Error("Session was not found in this project");
-      const folders = loadSessionFolders(cwd);
+      const cwd = requireProject(source, input, host)
+      const sessionId = requiredString(input.sessionId, "sessionId", 256)
+      const folderId = optionalString(input.folderId, "folderId", 256)
+      const newFolderName = optionalString(input.newFolderName, "newFolderName", 100)
+      if (!!folderId === !!newFolderName) throw new Error("Supply exactly one of folderId or newFolderName")
+      if (!(await host.sessions(cwd)).some((session) => session.id === sessionId))
+        throw new Error("Session was not found in this project")
+      const folders = loadSessionFolders(cwd)
       if (folderId && !folders.some((folder) => folder.id === folderId))
-        throw new Error("Folder was not found in this project");
+        throw new Error("Folder was not found in this project")
       const next = placeSessionInFolder(
         folders,
         sessionId,
-        folderId
-          ? { kind: "existing", folderId }
-          : { kind: "new", name: newFolderName! },
-      );
-      saveSessionFolders(cwd, next);
-      const folder = next.find((entry) => entry.sessionIds.includes(sessionId));
-      return { sessionId, folderId: folder?.id, folderName: folder?.name };
+        folderId ? { kind: "existing", folderId } : { kind: "new", name: newFolderName! },
+      )
+      saveSessionFolders(cwd, next)
+      const folder = next.find((entry) => entry.sessionIds.includes(sessionId))
+      return { sessionId, folderId: folder?.id, folderName: folder?.name }
     }
     case "notes.list": {
-      const limit = input.limit ?? 30;
-      const offset = input.offset ?? 0;
-      if (
-        !Number.isInteger(limit) ||
-        (limit as number) < 1 ||
-        (limit as number) > 100
-      )
-        throw new Error("limit must be an integer from 1 to 100");
-      if (!Number.isInteger(offset) || (offset as number) < 0)
-        throw new Error("offset must be a non-negative integer");
-      const notes = await host.notes();
+      const limit = input.limit ?? 30
+      const offset = input.offset ?? 0
+      if (!Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > 100)
+        throw new Error("limit must be an integer from 1 to 100")
+      if (!Number.isInteger(offset) || (offset as number) < 0) throw new Error("offset must be a non-negative integer")
+      const notes = await host.notes()
       return {
         total: notes.length,
         offset,
-        notes: notes
-          .slice(offset as number, (offset as number) + (limit as number))
-          .map((note) => ({
-            id: note.id,
-            title: note.title,
-            preview: notePreview(note.body),
-            tags: note.tags,
-            sourceCwd: note.sourceCwd,
-          })),
-      };
+        notes: notes.slice(offset as number, (offset as number) + (limit as number)).map((note) => ({
+          id: note.id,
+          title: note.title,
+          preview: notePreview(note.body),
+          tags: note.tags,
+          sourceCwd: note.sourceCwd,
+        })),
+      }
     }
     case "notes.read": {
-      const id = requiredString(input.id, "id", 256);
-      const note = await host.note(id);
-      if (!note) throw new Error("Note was not found");
-      return note;
+      const id = requiredString(input.id, "id", 256)
+      const note = await host.note(id)
+      if (!note) throw new Error("Note was not found")
+      return note
     }
     case "notes.write": {
-      const id = optionalString(input.id, "id", 256);
-      if (id && !/^[A-Za-z0-9_-]+$/.test(id))
-        throw new Error("Invalid note ID");
-      const title =
-        input.title === undefined
-          ? undefined
-          : requiredString(input.title, "title", 200);
-      const body = input.body === undefined ? undefined : noteBody(input.body);
-      const tags = input.tags === undefined ? undefined : noteTags(input.tags);
+      const id = optionalString(input.id, "id", 256)
+      if (id && !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid note ID")
+      const title = input.title === undefined ? undefined : requiredString(input.title, "title", 200)
+      const body = input.body === undefined ? undefined : noteBody(input.body)
+      const tags = input.tags === undefined ? undefined : noteTags(input.tags)
       if (id) {
         if (title === undefined && body === undefined && tags === undefined)
-          throw new Error("Supply title, body or tags to update a note");
-        const current = await host.note(id);
-        if (!current) throw new Error("Note was not found");
+          throw new Error("Supply title, body or tags to update a note")
+        const current = await host.note(id)
+        if (!current) throw new Error("Note was not found")
         return host.saveNote({
           id,
           title: title ?? current.title,
           body: body ?? current.body,
           tags: tags ?? current.tags,
-        });
+        })
       }
-      if (body === undefined)
-        throw new Error("body is required to create a note");
-      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
-        throw new Error("Invalid request ID");
-      const createdId = `app-${source.id}-${requestId}`;
-      const existing = await host.note(createdId);
+      if (body === undefined) throw new Error("body is required to create a note")
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new Error("Invalid request ID")
+      const createdId = `app-${source.id}-${requestId}`
+      const existing = await host.note(createdId)
       if (existing) {
         if (
           existing.title !== (title ?? noteTitle(body)) ||
           existing.body !== body ||
           JSON.stringify(existing.tags) !== JSON.stringify(tags ?? [])
         )
-          throw new Error("Request ID was already used for another note");
-        return existing;
+          throw new Error("Request ID was already used for another note")
+        return existing
       }
       return host.saveNote({
         id: createdId,
@@ -1250,7 +1001,7 @@ export async function handleAgentApp(
         tags: tags ?? [],
         sourceSessionId: source.id,
         ...(looksLikeProject(source.cwd) ? { sourceCwd: source.cwd } : {}),
-      });
+      })
     }
   }
 }

@@ -55,7 +55,7 @@ const request = LLM.request({
 
 // 3. `generate` sends the request and collects the event stream into one
 // response object. `response.text` is the collected text output.
-const generateOnce = Effect.gen(function* () {
+const _generateOnce = Effect.gen(function* () {
   const response = yield* LLM.generate(request)
 
   console.log("\n== generate ==")
@@ -65,7 +65,7 @@ const generateOnce = Effect.gen(function* () {
 
 // 4. `stream` exposes provider output as common `LLMEvent`s for UIs that want
 // incremental text, reasoning, tool input, usage, or finish events.
-const streamText = LLM.stream(request).pipe(
+const _streamText = LLM.stream(request).pipe(
   Stream.tap((event) =>
     Effect.sync(() => {
       if (event.type === "text-delta") process.stdout.write(`\ntext: ${event.text}`)
@@ -127,7 +127,7 @@ const WeatherReport = Schema.Struct({
   highFahrenheit: Schema.Number,
 })
 
-const generateStructuredObject = Effect.gen(function* () {
+const _generateStructuredObject = Effect.gen(function* () {
   const response = yield* LLM.generateObject({
     model,
     system: "Return only structured weather data.",
@@ -142,7 +142,7 @@ const generateStructuredObject = Effect.gen(function* () {
 
 // If the shape is only known at runtime, pass raw JSON Schema instead. The
 // `.object` type is `unknown`; callers that need static types should validate it.
-const generateDynamicObject = LLM.generateObject({
+const _generateDynamicObject = LLM.generateObject({
   model,
   prompt: "Extract the city and forecast from: San Francisco is sunny.",
   jsonSchema: {
@@ -205,7 +205,7 @@ const FakeAdapter = Route.make({
 
 // A provider module exports a configured facade. Configuration happens before
 // model selection; model selectors accept ids only.
-const FakeEcho = {
+const _FakeEcho = {
   id: ProviderID.make("fake-echo"),
   configure: () => ({
     id: ProviderID.make("fake-echo"),
@@ -216,7 +216,7 @@ const FakeEcho = {
 // 8. Image generation uses the same facade and the same request/generate shape.
 // `response.image` is a `Media.Asset`: bytes decode lazily and are cached, and
 // `Media.write` persists them through the Effect `FileSystem`.
-const generateImage = Effect.gen(function* () {
+const _generateImage = Effect.gen(function* () {
   const response = yield* Image.generate({
     model: openai.image("gpt-image-1-mini"),
     prompt: "A flat black circle centered on a plain white background.",

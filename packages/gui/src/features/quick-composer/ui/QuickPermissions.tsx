@@ -1,39 +1,19 @@
-import { useEffect, useId, useRef, useState } from "react";
-import {
-  Check,
-  Lock,
-  Pencil,
-  Shield,
-  Sparkles,
-} from "../../../shared/ui/icons";
-import {
-  RUNTIME_MODES,
-  RUNTIME_MODE_HINT,
-  RUNTIME_MODE_LABEL,
-  type RuntimeMode,
-} from "../../sessions/model/session";
+import { useEffect, useId, useRef, useState } from "react"
+import { Check, Lock, Pencil, Shield, Sparkles } from "../../../shared/ui/icons"
+import { RUNTIME_MODES, RUNTIME_MODE_HINT, RUNTIME_MODE_LABEL, type RuntimeMode } from "../../sessions/model/session"
 
 const ICONS = {
   supervised: Lock,
   "auto-accept-edits": Pencil,
   auto: Sparkles,
   "full-access": Shield,
-};
+}
 
-export function QuickPermissionIcon({
-  mode,
-  className,
-}: {
-  mode: RuntimeMode;
-  className?: string;
-}) {
-  const Icon = ICONS[mode];
+export function QuickPermissionIcon({ mode, className }: { mode: RuntimeMode; className?: string }) {
+  const Icon = ICONS[mode]
   return (
-    <Icon
-      className={`${className ?? ""} ${mode === "full-access" ? "text-amber-400/90" : ""}`}
-      strokeWidth={1.75}
-    />
-  );
+    <Icon className={`${className ?? ""} ${mode === "full-access" ? "text-amber-400/90" : ""}`} strokeWidth={1.75} />
+  )
 }
 
 export function QuickPermissions({
@@ -41,20 +21,20 @@ export function QuickPermissions({
   onChange,
   onClose,
 }: {
-  value: RuntimeMode;
-  onChange: (mode: RuntimeMode) => void;
-  onClose: () => void;
+  value: RuntimeMode
+  onChange: (mode: RuntimeMode) => void
+  onClose: () => void
 }) {
-  const root = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const [active, setActive] = useState(RUNTIME_MODES.indexOf(value));
+  const root = useRef<HTMLDivElement>(null)
+  const id = useId()
+  const [active, setActive] = useState(RUNTIME_MODES.indexOf(value))
   useEffect(() => {
-    root.current?.focus({ preventScroll: true });
-  }, []);
+    root.current?.focus({ preventScroll: true })
+  }, [])
   const pick = (mode: RuntimeMode) => {
-    onChange(mode);
-    onClose();
-  };
+    onChange(mode)
+    onClose()
+  }
 
   return (
     <div
@@ -66,19 +46,16 @@ export function QuickPermissions({
       className="min-h-0 overflow-y-auto overscroll-none border-t border-stroke p-2 outline-none"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
+          event.preventDefault()
+          event.stopPropagation()
+          onClose()
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          event.preventDefault();
-          const step = event.key === "ArrowDown" ? 1 : -1;
-          setActive(
-            (index) =>
-              (index + step + RUNTIME_MODES.length) % RUNTIME_MODES.length,
-          );
+          event.preventDefault()
+          const step = event.key === "ArrowDown" ? 1 : -1
+          setActive((index) => (index + step + RUNTIME_MODES.length) % RUNTIME_MODES.length)
         } else if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          pick(RUNTIME_MODES[active]);
+          event.preventDefault()
+          pick(RUNTIME_MODES[active])
         }
       }}
     >
@@ -91,8 +68,8 @@ export function QuickPermissions({
           tabIndex={-1}
           aria-selected={value === mode}
           onMouseDown={(event) => {
-            event.preventDefault();
-            root.current?.focus({ preventScroll: true });
+            event.preventDefault()
+            root.current?.focus({ preventScroll: true })
           }}
           onMouseEnter={() => setActive(index)}
           onClick={() => pick(mode)}
@@ -100,18 +77,12 @@ export function QuickPermissions({
         >
           <QuickPermissionIcon mode={mode} className="size-4 shrink-0" />
           <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-medium">
-              {RUNTIME_MODE_LABEL[mode]}
-            </span>
-            <span className="mt-0.5 block text-[11px] text-content/45">
-              {RUNTIME_MODE_HINT[mode]}
-            </span>
+            <span className="block text-[13px] font-medium">{RUNTIME_MODE_LABEL[mode]}</span>
+            <span className="mt-0.5 block text-[11px] text-content/45">{RUNTIME_MODE_HINT[mode]}</span>
           </span>
-          {value === mode ? (
-            <Check className="size-3.5 shrink-0 text-accent" />
-          ) : null}
+          {value === mode ? <Check className="size-3.5 shrink-0 text-accent" /> : null}
         </button>
       ))}
     </div>
-  );
+  )
 }

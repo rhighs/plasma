@@ -1,4 +1,4 @@
-import { MEMORY_MAX_BYTES, MEMORY_MAX_LINES } from "./assistantFiles";
+import { MEMORY_MAX_BYTES, MEMORY_MAX_LINES } from "./assistantFiles"
 
 /**
  * Edits to the agent's memory files, as text in and text out. The app CLI's
@@ -8,15 +8,15 @@ import { MEMORY_MAX_BYTES, MEMORY_MAX_LINES } from "./assistantFiles";
  */
 
 /** One entry is at most this long, so a single note cannot crowd out the rest. */
-export const MEMORY_ENTRY_MAX = 1000;
+export const MEMORY_ENTRY_MAX = 1000
 
-const DATED = /^- (?:~~)?(\d{4}-\d{2}-\d{2}) · /;
-const UNTIL = / · until (\d{4}-\d{2}-\d{2})\s*$/;
+const DATED = /^- (?:~~)?(\d{4}-\d{2}-\d{2}) · /
+const UNTIL = / · until (\d{4}-\d{2}-\d{2})\s*$/
 
 /** Local calendar date, the way entries are dated. */
 export function memoryDate(now = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
 const SECRETS: RegExp[] = [
@@ -28,38 +28,28 @@ const SECRETS: RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   /\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi,
-];
+]
 
 /** Anything that looks like a credential, replaced before it reaches disk. */
 export function redactSecrets(text: string): string {
-  return SECRETS.reduce(
-    (out, pattern) =>
-      out.replace(pattern, (match) => `«redacted ${match.length} chars»`),
-    text,
-  );
+  return SECRETS.reduce((out, pattern) => out.replace(pattern, (match) => `«redacted ${match.length} chars»`), text)
 }
 
 /** A fact as one dated bullet: `- 2026-10-04 · fact · until 2026-11-01`. */
-export function memoryEntry(
-  fact: string,
-  date: string,
-  until?: string,
-): string {
-  const text = redactSecrets(fact).replace(/\s+/g, " ").trim();
-  if (!text) throw new Error("fact must not be empty");
-  if (text.length > MEMORY_ENTRY_MAX)
-    throw new Error(`fact must be under ${MEMORY_ENTRY_MAX} characters`);
-  if (until !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(until))
-    throw new Error("until must be a date like 2026-10-31");
-  return `- ${date} · ${text}${until ? ` · until ${until}` : ""}`;
+export function memoryEntry(fact: string, date: string, until?: string): string {
+  const text = redactSecrets(fact).replace(/\s+/g, " ").trim()
+  if (!text) throw new Error("fact must not be empty")
+  if (text.length > MEMORY_ENTRY_MAX) throw new Error(`fact must be under ${MEMORY_ENTRY_MAX} characters`)
+  if (until !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new Error("until must be a date like 2026-10-31")
+  return `- ${date} · ${text}${until ? ` · until ${until}` : ""}`
 }
 
 function lines(text: string): string[] {
-  return text.trim() ? text.replace(/\s+$/, "").split("\n") : [];
+  return text.trim() ? text.replace(/\s+$/, "").split("\n") : []
 }
 
 function join(list: string[]): string {
-  return list.length ? `${list.join("\n")}\n` : "";
+  return list.length ? `${list.join("\n")}\n` : ""
 }
 
 /** The fact a line holds, without its date, strike-through or until. */
@@ -70,71 +60,51 @@ function factOf(line: string): string {
     .replace(UNTIL, "")
     .replace(/~~/g, "")
     .replace(/ · superseded \d{4}-\d{2}-\d{2}$/, "")
-    .trim();
+    .trim()
 }
 
 /** Appends the entry unless the same fact is already there. */
-export function addMemoryEntry(
-  text: string,
-  entry: string,
-): { text: string; added: boolean } {
-  const list = lines(text);
-  const fact = factOf(entry);
-  if (list.some((line) => !line.includes("~~") && factOf(line) === fact))
-    return { text: join(list), added: false };
-  return { text: join([...list, entry]), added: true };
+export function addMemoryEntry(text: string, entry: string): { text: string; added: boolean } {
+  const list = lines(text)
+  const fact = factOf(entry)
+  if (list.some((line) => !line.includes("~~") && factOf(line) === fact)) return { text: join(list), added: false }
+  return { text: join([...list, entry]), added: true }
 }
 
 /** The one live line containing `find`; anything else is an error. */
 function findLine(list: string[], find: string): number {
-  const needle = find.trim();
-  if (!needle) throw new Error("find must not be empty");
-  const hits = list.flatMap((line, index) =>
-    line.includes(needle) && !line.includes("~~") ? [index] : [],
-  );
-  if (hits.length === 0)
-    throw new Error("No memory entry contains that text; read memory first");
-  if (hits.length > 1)
-    throw new Error(
-      `${hits.length} entries contain that text; quote more of the one you mean`,
-    );
-  return hits[0];
+  const needle = find.trim()
+  if (!needle) throw new Error("find must not be empty")
+  const hits = list.flatMap((line, index) => (line.includes(needle) && !line.includes("~~") ? [index] : []))
+  if (hits.length === 0) throw new Error("No memory entry contains that text; read memory first")
+  if (hits.length > 1) throw new Error(`${hits.length} entries contain that text; quote more of the one you mean`)
+  return hits[0]
 }
 
 /**
  * Strikes the old line through and adds the new fact after it, so the file
  * itself shows what changed and when.
  */
-export function supersedeMemoryEntry(
-  text: string,
-  find: string,
-  entry: string,
-  date: string,
-): string {
-  const list = lines(text);
-  const index = findLine(list, find);
-  const old = list[index];
-  const struck = old.startsWith("- ")
-    ? `- ~~${old.slice(2)}~~ · superseded ${date}`
-    : `~~${old}~~ · superseded ${date}`;
-  list.splice(index, 1, struck, entry);
-  return join(list);
+export function supersedeMemoryEntry(text: string, find: string, entry: string, date: string): string {
+  const list = lines(text)
+  const index = findLine(list, find)
+  const old = list[index]
+  const struck = old.startsWith("- ") ? `- ~~${old.slice(2)}~~ · superseded ${date}` : `~~${old}~~ · superseded ${date}`
+  list.splice(index, 1, struck, entry)
+  return join(list)
 }
 
 /** Takes a line out entirely, for an entry that was simply wrong. */
-export function removeMemoryEntry(
-  text: string,
-  find: string,
-): { text: string; removed: string } {
-  const list = lines(text);
-  const index = findLine(list, find);
-  const [removed] = list.splice(index, 1);
-  return { text: join(list), removed };
+export function removeMemoryEntry(text: string, find: string): { text: string; removed: string } {
+  const list = lines(text)
+  const index = findLine(list, find)
+  const [removed] = list.splice(index, 1)
+  return { text: join(list), removed }
 }
 
 function overBudget(list: string[]): boolean {
-  const bytes = new TextEncoder().encode(join(list)).length;
-  return list.length > MEMORY_MAX_LINES || bytes > MEMORY_MAX_BYTES;
+  const bytes = new TextEncoder().encode(join(list)).length
+  return list.length > MEMORY_MAX_LINES || bytes > MEMORY_MAX_BYTES
 }
 
 /**
@@ -148,41 +118,37 @@ export function fitMemoryBudget(
   keep: string | undefined,
   date: string,
 ): { text: string; moved: string[] } {
-  const list = lines(text);
-  const moved: string[] = [];
-  const movable = (line: string) => DATED.test(line) && line !== keep;
+  const list = lines(text)
+  const moved: string[] = []
+  const movable = (line: string) => DATED.test(line) && line !== keep
   const expired = (line: string) => {
-    const until = line.match(UNTIL)?.[1];
-    return !!until && until < date;
-  };
+    const until = line.match(UNTIL)?.[1]
+    return !!until && until < date
+  }
   const passes = [
     (line: string) => movable(line) && line.includes("~~"),
     (line: string) => movable(line) && expired(line),
     movable,
-  ];
+  ]
   for (const pick of passes) {
     while (overBudget(list)) {
-      const index = list.findIndex(pick);
-      if (index < 0) break;
-      moved.push(...list.splice(index, 1));
+      const index = list.findIndex(pick)
+      if (index < 0) break
+      moved.push(...list.splice(index, 1))
     }
   }
-  return { text: join(list), moved };
+  return { text: join(list), moved }
 }
 
 /** Lines moved out of MEMORY.md, appended to the archive with the day. */
-export function archiveMemoryEntries(
-  archive: string,
-  moved: string[],
-  date: string,
-): string {
-  const header = lines(archive).length ? lines(archive) : ["# Archive", ""];
-  return join([...header, ...moved.map((line) => `${line} · moved ${date}`)]);
+export function archiveMemoryEntries(archive: string, moved: string[], date: string): string {
+  const header = lines(archive).length ? lines(archive) : ["# Archive", ""]
+  return join([...header, ...moved.map((line) => `${line} · moved ${date}`)])
 }
 
 /** A topic file's name: letters, numbers, spaces, dots and dashes. */
 export function topicName(value: string): string {
-  const name = value.trim().replace(/\.md$/i, "");
+  const name = value.trim().replace(/\.md$/i, "")
   if (
     !name ||
     name.length > 80 ||
@@ -190,20 +156,18 @@ export function topicName(value: string): string {
     name.toLowerCase() === "archive" ||
     !/^[A-Za-z0-9 ._-]+$/.test(name)
   )
-    throw new Error(
-      "topic must be a short name of letters, numbers, spaces, dots and dashes",
-    );
-  return name;
+    throw new Error("topic must be a short name of letters, numbers, spaces, dots and dashes")
+  return name
 }
 
-export type MemoryHit = { file: string; line: string; date?: string };
+export type MemoryHit = { file: string; line: string; date?: string }
 
 /** Words too common to say anything about which note a question is after. */
 const STOPWORDS = new Set(
   "the and for are was were with that this what when where which who how why did does have has had you your our not but can will from into about there their them then than just any all its it's".split(
     " ",
   ),
-);
+)
 
 function queryWords(query: string): string[] {
   return [
@@ -214,22 +178,18 @@ function queryWords(query: string): string[] {
         .map((word) => word.replace(/^[.-]+|[.-]+$/g, ""))
         .filter((word) => word.length >= 3 && !STOPWORDS.has(word)),
     ),
-  ];
+  ]
 }
 
 /** `2026-10-01`, or a span back from `today`: `7d`, `24h`, `2w`. */
 export function sinceDate(value: string, today: Date): string {
-  const span = value.trim().match(/^(\d{1,4})\s*([hdw])$/i);
+  const span = value.trim().match(/^(\d{1,4})\s*([hdw])$/i)
   if (span) {
-    const hours =
-      Number(span[1]) *
-      ({ h: 1, d: 24, w: 24 * 7 } as const)[
-        span[2].toLowerCase() as "h" | "d" | "w"
-      ];
-    return memoryDate(new Date(today.getTime() - hours * 3_600_000));
+    const hours = Number(span[1]) * ({ h: 1, d: 24, w: 24 * 7 } as const)[span[2].toLowerCase() as "h" | "d" | "w"]
+    return memoryDate(new Date(today.getTime() - hours * 3_600_000))
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
-  throw new Error('since must be a date like 2026-10-01 or a span like "7d"');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim()
+  throw new Error('since must be a date like 2026-10-01 or a span like "7d"')
 }
 
 /**
@@ -242,98 +202,90 @@ export function searchMemory(
   query: string,
   options: { since?: string; limit?: number } = {},
 ): MemoryHit[] {
-  const words = queryWords(query);
-  if (!words.length && !options.since)
-    throw new Error("query needs at least one word of three letters or more");
-  const needed = words.length >= 4 ? 2 : words.length ? 1 : 0;
-  const hits: (MemoryHit & { score: number })[] = [];
+  const words = queryWords(query)
+  if (!words.length && !options.since) throw new Error("query needs at least one word of three letters or more")
+  const needed = words.length >= 4 ? 2 : words.length ? 1 : 0
+  const hits: (MemoryHit & { score: number })[] = []
   for (const { file, text } of files) {
     for (const line of text.split("\n")) {
-      if (!line.trim() || line.startsWith("# ")) continue;
-      const date = line.match(DATED)?.[1];
-      if (options.since && (!date || date < options.since)) continue;
-      const lower = line.toLowerCase();
-      const score = words.filter((word) => lower.includes(word)).length;
-      if (score < needed) continue;
-      hits.push({ file, line, ...(date ? { date } : {}), score });
+      if (!line.trim() || line.startsWith("# ")) continue
+      const date = line.match(DATED)?.[1]
+      if (options.since && (!date || date < options.since)) continue
+      const lower = line.toLowerCase()
+      const score = words.filter((word) => lower.includes(word)).length
+      if (score < needed) continue
+      hits.push({ file, line, ...(date ? { date } : {}), score })
     }
   }
   return hits
-    .sort(
-      (a, b) => b.score - a.score || (b.date ?? "").localeCompare(a.date ?? ""),
-    )
+    .sort((a, b) => b.score - a.score || (b.date ?? "").localeCompare(a.date ?? ""))
     .slice(0, options.limit ?? 20)
-    .map(({ score: _score, ...hit }) => hit);
+    .map(({ score: _score, ...hit }) => hit)
 }
 
 /** One line of MEMORY.md as the Memory page lists it. */
 export type MemoryLine = {
   /** Index of the line in the file, for removing it. */
-  index: number;
+  index: number
   /** The fact itself, without its bullet, date or markers. */
-  text: string;
-  date?: string;
-  until?: string;
+  text: string
+  date?: string
+  until?: string
   /** Superseded by a newer entry; kept for the record. */
-  struck: boolean;
-};
+  struck: boolean
+}
 
 /**
  * MEMORY.md as a list of facts. Blank lines and headings are left out; any
  * other line is a fact, dated or not, so a hand-written file lists too.
  */
 export function memoryLines(text: string): MemoryLine[] {
-  const out: MemoryLine[] = [];
+  const out: MemoryLine[] = []
   text.split("\n").forEach((raw, index) => {
-    const line = raw.trim();
-    if (!line || /^#{1,6}\s/.test(line)) return;
-    const struck = /^- ~~/.test(line);
-    const date = line.match(DATED)?.[1];
-    const until = line.match(UNTIL)?.[1];
+    const line = raw.trim()
+    if (!line || /^#{1,6}\s/.test(line)) return
+    const struck = /^- ~~/.test(line)
+    const date = line.match(DATED)?.[1]
+    const until = line.match(UNTIL)?.[1]
     const fact = line
       .replace(/^[-*]\s+/, "")
       .replace(/~~/g, "")
       .replace(/^\d{4}-\d{2}-\d{2} · /, "")
       .replace(UNTIL, "")
       .replace(/ · (?:superseded|moved) \d{4}-\d{2}-\d{2}.*$/, "")
-      .trim();
-    if (!fact) return;
+      .trim()
+    if (!fact) return
     out.push({
       index,
       text: fact,
       struck,
       ...(date ? { date } : {}),
       ...(until ? { until } : {}),
-    });
-  });
-  return out;
+    })
+  })
+  return out
 }
 
 /** The file without one of its lines. */
 export function withoutLine(text: string, index: number): string {
-  const lines = text.split("\n");
-  lines.splice(index, 1);
-  return lines.join("\n");
+  const lines = text.split("\n")
+  lines.splice(index, 1)
+  return lines.join("\n")
 }
 
 /**
  * The file with one fact reworded in place. A dated entry is redated to
  * today and keeps its until; a line the user wrote stays undated.
  */
-export function withLineEdited(
-  text: string,
-  index: number,
-  fact: string,
-  date: string,
-): string {
-  const lines = text.split("\n");
-  const old = lines[index] ?? "";
+export function withLineEdited(text: string, index: number, fact: string, date: string): string {
+  const lines = text.split("\n")
+  const old = lines[index] ?? ""
   if (DATED.test(old.trim())) {
-    lines[index] = memoryEntry(fact, date, old.match(UNTIL)?.[1]);
+    lines[index] = memoryEntry(fact, date, old.match(UNTIL)?.[1])
   } else {
-    const clean = redactSecrets(fact).replace(/\s+/g, " ").trim();
-    if (!clean) throw new Error("fact must not be empty");
-    lines[index] = `${old.match(/^\s*[-*]\s+/)?.[0] ?? ""}${clean}`;
+    const clean = redactSecrets(fact).replace(/\s+/g, " ").trim()
+    if (!clean) throw new Error("fact must not be empty")
+    lines[index] = `${old.match(/^\s*[-*]\s+/)?.[0] ?? ""}${clean}`
   }
-  return lines.join("\n");
+  return lines.join("\n")
 }

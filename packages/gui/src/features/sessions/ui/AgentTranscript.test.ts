@@ -1,8 +1,8 @@
-import { createElement, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { vi, describe, expect, it } from "vitest";
-import type { Block } from "../model/session";
-import { AgentTranscript } from "./AgentTranscript";
+import { createElement, type ReactNode } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { vi, describe, expect, it } from "vitest"
+import type { Block } from "../model/session"
+import { AgentTranscript } from "./AgentTranscript"
 
 function tool(id: string, approval?: Block["approval"]): Block {
   return {
@@ -11,17 +11,11 @@ function tool(id: string, approval?: Block["approval"]): Block {
     text: `Inspect hidden-detail-${id}`,
     tool: { kind: "shell", status: approval ? "pending" : "completed" },
     ...(approval ? { approval } : {}),
-  };
+  }
 }
 
-function render(
-  blocks: Block[],
-  busy = false,
-  latestTurnAccessory?: ReactNode,
-) {
-  return renderToStaticMarkup(
-    createElement(AgentTranscript, { blocks, busy, latestTurnAccessory }),
-  );
+function render(blocks: Block[], busy = false, latestTurnAccessory?: ReactNode) {
+  return renderToStaticMarkup(createElement(AgentTranscript, { blocks, busy, latestTurnAccessory }))
 }
 
 describe("AgentTranscript collapsed work", () => {
@@ -35,30 +29,25 @@ describe("AgentTranscript collapsed work", () => {
         durationMs: 2_000,
       },
       { id: "answer", role: "assistant", text: "Done" },
-    ]);
-    expect(markup).toContain('aria-label="Worked for 2s"');
-    expect(markup).toContain("flex shrink-0 items-center gap-2.5");
-    expect(markup).not.toContain("ml-auto flex shrink-0 items-center gap-2.5");
-  });
+    ])
+    expect(markup).toContain('aria-label="Worked for 2s"')
+    expect(markup).toContain("flex shrink-0 items-center gap-2.5")
+    expect(markup).not.toContain("ml-auto flex shrink-0 items-center gap-2.5")
+  })
 
   it("shows a /operator request without the command in its amber bubble", () => {
-    const markup = render([
-      { id: "user", role: "user", text: "list my notes", supercode: true },
-    ]);
-    expect(markup).toContain('data-supercode="true"');
-    expect(markup).toContain("list my notes");
-    expect(markup).not.toContain("/operator");
+    const markup = render([{ id: "user", role: "user", text: "list my notes", supercode: true }])
+    expect(markup).toContain('data-supercode="true"')
+    expect(markup).toContain("list my notes")
+    expect(markup).not.toContain("/operator")
 
-    const legacy = render([
-      { id: "old", role: "user", text: "/supercode list my notes" },
-    ]);
-    expect(legacy).toContain('data-supercode="true"');
-    expect(legacy).not.toContain("/supercode");
-  });
+    const legacy = render([{ id: "old", role: "user", text: "/supercode list my notes" }])
+    expect(legacy).toContain('data-supercode="true"')
+    expect(legacy).not.toContain("/supercode")
+  })
 
   it("shows Supercode CLI actions instead of their long shell commands", () => {
-    const command =
-      "/repo/target/debug/Supercode.app/Contents/MacOS/supercode-gui";
+    const command = "/repo/target/debug/Supercode.app/Contents/MacOS/supercode-gui"
     const markup = render(
       [
         { id: "user", role: "user", text: "/supercode list my notes" },
@@ -76,20 +65,20 @@ describe("AgentTranscript collapsed work", () => {
         },
       ],
       true,
-    );
-    expect(markup).toContain("Using Supercode");
-    expect(markup).toContain('data-supercode-tool-call="--help"');
-    expect(markup).toContain('data-supercode-tool-call="notes.list"');
-    expect(markup).toContain("supercode-gui app --help");
-    expect(markup).toContain("supercode-gui app notes.list");
-    expect(markup).toContain("Ran");
-    expect(markup).toContain("Running");
-    expect(markup).not.toContain("Contents/MacOS/supercode");
-    expect(markup).not.toContain("Show error details for Supercode");
-  });
+    )
+    expect(markup).toContain("Using Supercode")
+    expect(markup).toContain('data-supercode-tool-call="--help"')
+    expect(markup).toContain('data-supercode-tool-call="notes.list"')
+    expect(markup).toContain("supercode-gui app --help")
+    expect(markup).toContain("supercode-gui app notes.list")
+    expect(markup).toContain("Ran")
+    expect(markup).toContain("Running")
+    expect(markup).not.toContain("Contents/MacOS/supercode")
+    expect(markup).not.toContain("Show error details for Supercode")
+  })
 
   it("shows the full command before approving a Supercode CLI call", () => {
-    const command = "supercode-gui app sessions.send --json '{\"prompt\":\"private-marker\"}'";
+    const command = 'supercode-gui app sessions.send --json \'{"prompt":"private-marker"}\''
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
         blocks: [
@@ -105,10 +94,10 @@ describe("AgentTranscript collapsed work", () => {
         busy: true,
         onApproval: () => {},
       }),
-    );
-    expect(markup).toContain('data-supercode-tool-call="sessions.send"');
-    expect(markup).toContain("private-marker");
-    expect(markup).toContain("Allow</button>");
+    )
+    expect(markup).toContain('data-supercode-tool-call="sessions.send"')
+    expect(markup).toContain("private-marker")
+    expect(markup).toContain("Allow</button>")
 
     const compound = renderToStaticMarkup(
       createElement(AgentTranscript, {
@@ -125,11 +114,11 @@ describe("AgentTranscript collapsed work", () => {
         busy: true,
         onApproval: () => {},
       }),
-    );
-    expect(compound).not.toContain("data-supercode-tool-call");
-    expect(compound).toContain("echo extra");
-    expect(compound).toContain("Allow</button>");
-  });
+    )
+    expect(compound).not.toContain("data-supercode-tool-call")
+    expect(compound).toContain("echo extra")
+    expect(compound).toContain("Allow</button>")
+  })
 
   it("keeps a failed Supercode call compact until its error is opened", () => {
     const markup = render([
@@ -140,13 +129,13 @@ describe("AgentTranscript collapsed work", () => {
         text: "supercode-gui app notes.list",
         tool: { kind: "shell", status: "failed", detail: "Connection refused" },
       },
-    ]);
-    expect(markup).toContain('data-supercode-tool-call="notes.list"');
-    expect(markup).toContain("Ran");
-    expect(markup).toContain("supercode-gui app notes.list");
-    expect(markup).toContain("Show error details for Supercode: List notes");
-    expect(markup).not.toContain("Connection refused");
-  });
+    ])
+    expect(markup).toContain('data-supercode-tool-call="notes.list"')
+    expect(markup).toContain("Ran")
+    expect(markup).toContain("supercode-gui app notes.list")
+    expect(markup).toContain("Show error details for Supercode: List notes")
+    expect(markup).not.toContain("Connection refused")
+  })
 
   it("offers the saved CI context in a collapsed disclosure beside the short request", () => {
     const markup = render([
@@ -154,18 +143,15 @@ describe("AgentTranscript collapsed work", () => {
         id: "ci-repair",
         role: "user",
         text: "Fix 1 failed CI check for acme/web PR #42.",
-        ciContext:
-          "Checked commit: abc123\n\nRun tests: expected <main>, received <script>",
+        ciContext: "Checked commit: abc123\n\nRun tests: expected <main>, received <script>",
       },
-    ]);
-    expect(markup).toContain("Fix 1 failed CI check for acme/web PR #42.");
-    expect(markup).toMatch(/<details\b[^>]*>/);
-    expect(markup).not.toMatch(/<details\b[^>]*\bopen[\s=>]/);
-    expect(markup).toContain("CI context</span>");
-    expect(markup).toContain(
-      "Checked commit: abc123\n\nRun tests: expected &lt;main&gt;, received &lt;script&gt;",
-    );
-  });
+    ])
+    expect(markup).toContain("Fix 1 failed CI check for acme/web PR #42.")
+    expect(markup).toMatch(/<details\b[^>]*>/)
+    expect(markup).not.toMatch(/<details\b[^>]*\bopen[\s=>]/)
+    expect(markup).toContain("CI context</span>")
+    expect(markup).toContain("Checked commit: abc123\n\nRun tests: expected &lt;main&gt;, received &lt;script&gt;")
+  })
 
   it("hides provider authentication errors handled by the sign-in modal", () => {
     const markup = renderToStaticMarkup(
@@ -180,12 +166,12 @@ describe("AgentTranscript collapsed work", () => {
           },
         ],
       }),
-    );
+    )
 
-    expect(markup).not.toContain("Authentication required");
-    expect(markup).not.toContain("Sign in to Grok Build");
-    expect(markup).not.toContain("<button");
-  });
+    expect(markup).not.toContain("Authentication required")
+    expect(markup).not.toContain("Sign in to Grok Build")
+    expect(markup).not.toContain("<button")
+  })
 
   it("reveals an orchestration result after the finished turn and before its action row", () => {
     const card: Block = {
@@ -199,9 +185,7 @@ describe("AgentTranscript collapsed work", () => {
         request: "Build",
         author: { harness: "claude", model: "claude:test", name: "Lead" },
         settings: {
-          choices: [
-            { harness: "claude", model: "claude:test", name: "Worker" },
-          ],
+          choices: [{ harness: "claude", model: "claude:test", name: "Worker" }],
           maxWorkers: 2,
         },
         status: "ready",
@@ -209,7 +193,7 @@ describe("AgentTranscript collapsed work", () => {
         summary: "Implement and verify",
         tasks: [],
       },
-    };
+    }
     const blocks: Block[] = [
       {
         id: "user",
@@ -225,44 +209,38 @@ describe("AgentTranscript collapsed work", () => {
         role: "assistant",
         text: "The investigation is complete.",
       },
-    ];
-    expect(render(blocks, true)).not.toContain("data-orchestration-review");
-    const finished = render(blocks);
+    ]
+    expect(render(blocks, true)).not.toContain("data-orchestration-review")
+    const finished = render(blocks)
     expect(finished.indexOf("The investigation is complete.")).toBeLessThan(
       finished.indexOf("data-orchestration-result"),
-    );
-    expect(finished.indexOf("data-orchestration-review")).toBeLessThan(
-      finished.indexOf('aria-label="Worked for 1s"'),
-    );
-    expect(finished.match(/data-orchestration-review/g)).toHaveLength(1);
-    card.orchestration!.status = "planning";
-    expect(render(blocks)).not.toContain("data-orchestration-review");
-  });
+    )
+    expect(finished.indexOf("data-orchestration-review")).toBeLessThan(finished.indexOf('aria-label="Worked for 1s"'))
+    expect(finished.match(/data-orchestration-review/g)).toHaveLength(1)
+    card.orchestration!.status = "planning"
+    expect(render(blocks)).not.toContain("data-orchestration-review")
+  })
   it("renders a standalone user URL as a compact link preview", () => {
-    const markup = render([
-      { id: "user", role: "user", text: "https://www.example.com/docs" },
-    ]);
+    const markup = render([{ id: "user", role: "user", text: "https://www.example.com/docs" }])
 
-    expect(markup).toContain("data-user-link-preview");
-    expect(markup).toContain("example.com/docs");
-    expect(markup).toContain("Open example.com");
-    expect(markup).toContain("user-link-preview-title");
-    expect(markup).toContain("user-message-with-link");
-    expect(markup).toContain("user-message-bubble");
-    expect(markup).not.toContain("text-ellipsis");
-  });
+    expect(markup).toContain("data-user-link-preview")
+    expect(markup).toContain("example.com/docs")
+    expect(markup).toContain("Open example.com")
+    expect(markup).toContain("user-link-preview-title")
+    expect(markup).toContain("user-message-with-link")
+    expect(markup).toContain("user-message-bubble")
+    expect(markup).not.toContain("text-ellipsis")
+  })
 
   it("renders an unsent turn with send and remove controls", () => {
-    const markup = render([
-      { id: "draft", role: "user", text: "Explore this", draft: true },
-    ]);
+    const markup = render([{ id: "draft", role: "user", text: "Explore this", draft: true }])
 
-    expect(markup).toContain('data-draft="true"');
-    expect(markup).toContain("border-dashed");
-    expect(markup).toContain('aria-label="Send draft"');
-    expect(markup).toContain('aria-label="Remove draft"');
-    expect(markup).toContain(">Draft</span>");
-  });
+    expect(markup).toContain('data-draft="true"')
+    expect(markup).toContain("border-dashed")
+    expect(markup).toContain('aria-label="Send draft"')
+    expect(markup).toContain('aria-label="Remove draft"')
+    expect(markup).toContain(">Draft</span>")
+  })
 
   it("keeps surrounding prose and previews its first URL", () => {
     const markup = render([
@@ -271,13 +249,13 @@ describe("AgentTranscript collapsed work", () => {
         role: "user",
         text: "Please check https://example.com/docs",
       },
-    ]);
+    ])
 
-    expect(markup).toContain("data-user-link-preview");
-    expect(markup).toContain("Please check");
-    expect(markup).toContain("Open example.com");
-    expect(markup).not.toContain("Please check https://example.com/docs");
-  });
+    expect(markup).toContain("data-user-link-preview")
+    expect(markup).toContain("Please check")
+    expect(markup).toContain("Open example.com")
+    expect(markup).not.toContain("Please check https://example.com/docs")
+  })
 
   it("renders GitHub pull requests as compact work item chips", () => {
     const markup = render([
@@ -286,16 +264,16 @@ describe("AgentTranscript collapsed work", () => {
         role: "user",
         text: "Review https://github.com/acme/widgets/pull/73 please",
       },
-    ]);
+    ])
 
-    expect(markup).toContain('data-github-work-item-chip="pr"');
-    expect(markup).toContain('data-compact="true"');
-    expect(markup).toContain("#73");
-    expect(markup).not.toContain(">acme/widgets</span>");
-    expect(markup).toContain("Review");
-    expect(markup).toContain("please");
-    expect(markup).not.toContain("user-link-preview-title");
-  });
+    expect(markup).toContain('data-github-work-item-chip="pr"')
+    expect(markup).toContain('data-compact="true"')
+    expect(markup).toContain("#73")
+    expect(markup).not.toContain(">acme/widgets</span>")
+    expect(markup).toContain("Review")
+    expect(markup).toContain("please")
+    expect(markup).not.toContain("user-link-preview-title")
+  })
 
   it("keeps each completed turn's recorded model label", () => {
     const blocks: Block[] = [
@@ -311,18 +289,18 @@ describe("AgentTranscript collapsed work", () => {
         },
       },
       { id: "answer", role: "assistant", text: "Remembered." },
-    ];
+    ]
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
         blocks,
         harness: "claude",
         model: "claude:opus-5",
       }),
-    );
+    )
 
-    expect(markup).toContain("Claude Sonnet 5 worked for 9s");
-    expect(markup).not.toContain("Claude Opus 5 worked for 9s");
-  });
+    expect(markup).toContain("Claude Sonnet 5 worked for 9s")
+    expect(markup).not.toContain("Claude Opus 5 worked for 9s")
+  })
 
   it("credits an Assistant's turns to the Assistant, whichever model ran them", () => {
     const blocks: Block[] = [
@@ -338,7 +316,7 @@ describe("AgentTranscript collapsed work", () => {
         },
       },
       { id: "answer", role: "assistant", text: "Remembered." },
-    ];
+    ]
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
         blocks,
@@ -346,15 +324,15 @@ describe("AgentTranscript collapsed work", () => {
         harness: "claude",
         model: "claude:opus-5",
       }),
-    );
+    )
 
-    expect(markup).toContain("AssistantCat worked for 9s");
-    expect(markup).not.toContain("Claude Sonnet 5 worked for 9s");
-  });
+    expect(markup).toContain("AssistantCat worked for 9s")
+    expect(markup).not.toContain("Claude Sonnet 5 worked for 9s")
+  })
 
   it("marks when an Assistant's messages were sent, and keeps its footer to copy, note and time", () => {
-    const now = new Date(2026, 9, 5, 12).getTime();
-    vi.setSystemTime(now);
+    const now = new Date(2026, 9, 5, 12).getTime()
+    vi.setSystemTime(now)
     const turn = (id: string, startedAt: number): Block[] => [
       {
         id,
@@ -365,12 +343,12 @@ describe("AgentTranscript collapsed work", () => {
         turnMetrics: { outputTokens: 900 },
       },
       { id: `${id}-answer`, role: "assistant", text: "Done." },
-    ];
+    ]
     const blocks = [
       ...turn("yesterday", now - 26 * 60 * 60 * 1000),
       ...turn("morning", now - 3 * 60 * 60 * 1000),
       ...turn("soon-after", now - 3 * 60 * 60 * 1000 + 10 * 60 * 1000),
-    ];
+    ]
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
         blocks,
@@ -379,14 +357,14 @@ describe("AgentTranscript collapsed work", () => {
         hideTurnMetrics: true,
         onSaveNote: () => {},
       }),
-    );
-    expect(markup.match(/data-day-separator/g)).toHaveLength(2);
-    expect(markup).toContain(">Yesterday</span>");
-    expect(markup).toContain(">Today</span>");
-    expect(markup).toContain("Save as note");
-    expect(markup).not.toContain("900");
-    vi.useRealTimers();
-  });
+    )
+    expect(markup.match(/data-day-separator/g)).toHaveLength(2)
+    expect(markup).toContain(">Yesterday</span>")
+    expect(markup).toContain(">Today</span>")
+    expect(markup).toContain("Save as note")
+    expect(markup).not.toContain("900")
+    vi.useRealTimers()
+  })
 
   it("does not assign the current model to a legacy completed turn", () => {
     const blocks: Block[] = [
@@ -397,18 +375,18 @@ describe("AgentTranscript collapsed work", () => {
         durationMs: 9_000,
       },
       { id: "answer", role: "assistant", text: "Old answer." },
-    ];
+    ]
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
         blocks,
         harness: "claude",
         model: "claude:opus-5",
       }),
-    );
+    )
 
-    expect(markup).toContain("Worked for 9s");
-    expect(markup).not.toContain("Claude Opus 5 worked for 9s");
-  });
+    expect(markup).toContain("Worked for 9s")
+    expect(markup).not.toContain("Claude Opus 5 worked for 9s")
+  })
   it("marks the edited message with a quiet visual state instead of a text banner", () => {
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
@@ -416,32 +394,32 @@ describe("AgentTranscript collapsed work", () => {
         onEditLastTurn: () => {},
         editingLastTurn: true,
       }),
-    );
+    )
 
-    expect(markup).toContain('data-editing-last-turn="true"');
-    expect(markup).toContain("edit-last-turn-bubble");
-    expect(markup).toContain('aria-label="Cancel edit"');
-    expect(markup).not.toContain("Editing this message");
-  });
+    expect(markup).toContain('data-editing-last-turn="true"')
+    expect(markup).toContain("edit-last-turn-bubble")
+    expect(markup).toContain('aria-label="Cancel edit"')
+    expect(markup).not.toContain("Editing this message")
+  })
 
   it("renders the summary and answer without mounting a large completed tool trail", () => {
     const blocks: Block[] = [
       { id: "user", role: "user", text: "Check the project" },
       ...Array.from({ length: 1357 }, (_, index) => tool(String(index))),
       { id: "answer", role: "assistant", text: "The project checks passed." },
-    ];
-    const markup = render(blocks);
-    expect(markup).toContain("The project checks passed.");
-    expect(markup).toContain("Show the work");
-    expect(markup.includes("hidden-detail-")).toBe(false);
-    const short = render([blocks[0], tool("one"), tool("two"), blocks.at(-1)!]);
-    const tagCount = (html: string) => html.match(/<[a-z]/g)?.length ?? 0;
-    expect(tagCount(markup)).toBe(tagCount(short));
-  });
+    ]
+    const markup = render(blocks)
+    expect(markup).toContain("The project checks passed.")
+    expect(markup).toContain("Show the work")
+    expect(markup.includes("hidden-detail-")).toBe(false)
+    const short = render([blocks[0], tool("one"), tool("two"), blocks.at(-1)!])
+    const tagCount = (html: string) => html.match(/<[a-z]/g)?.length ?? 0
+    expect(tagCount(markup)).toBe(tagCount(short))
+  })
 
   it("keeps live work visible before the assistant answers", () => {
-    expect(render([tool("live")], true)).toContain("hidden-detail-live");
-  });
+    expect(render([tool("live")], true)).toContain("hidden-detail-live")
+  })
 
   it("keeps an unresolved approval visible even when narration follows it", () => {
     const markup = render(
@@ -454,11 +432,11 @@ describe("AgentTranscript collapsed work", () => {
         },
       ],
       true,
-    );
-    expect(markup).toContain("hidden-detail-approval");
-    expect(markup).toContain("Please approve the command.");
-    expect(markup.includes('aria-label="Show the work"')).toBe(false);
-  });
+    )
+    expect(markup).toContain("hidden-detail-approval")
+    expect(markup).toContain("Please approve the command.")
+    expect(markup.includes('aria-label="Show the work"')).toBe(false)
+  })
 
   it("opens a failed subagent's own row on its provider reason", () => {
     const markup = render(
@@ -480,12 +458,12 @@ describe("AgentTranscript collapsed work", () => {
       // Live keeps the run pinned on its own row; settled keeps it there too —
       // a run that died parks under the fold line, already open on the reason.
       true,
-    );
+    )
 
-    expect(markup).toContain("Inspect auth");
-    expect(markup).toContain("failed");
-    expect(markup).toContain("Child process disconnected");
-    expect(markup).toContain("Hide Inspect auth&#x27;s work");
+    expect(markup).toContain("Inspect auth")
+    expect(markup).toContain("failed")
+    expect(markup).toContain("Child process disconnected")
+    expect(markup).toContain("Hide Inspect auth&#x27;s work")
 
     const settledMarkup = render([
       { id: "user", role: "user", text: "Delegate this", startedAt: 1_000 },
@@ -501,10 +479,10 @@ describe("AgentTranscript collapsed work", () => {
         },
       },
       { id: "answer", role: "assistant", text: "I could not finish." },
-    ]);
-    expect(settledMarkup).toContain("Child process disconnected");
-    expect(settledMarkup).toContain("Hide Inspect auth&#x27;s work");
-  });
+    ])
+    expect(settledMarkup).toContain("Child process disconnected")
+    expect(settledMarkup).toContain("Hide Inspect auth&#x27;s work")
+  })
 
   it("gives each running subagent its own row above the work that folds", () => {
     const markup = render(
@@ -544,27 +522,27 @@ describe("AgentTranscript collapsed work", () => {
         { id: "answer", role: "assistant", text: "Both reviewers agree." },
       ],
       true,
-    );
+    )
 
     // A row each, named, hopping while the run is live — no grouped header.
-    expect(markup).toContain("Correctness review");
-    expect(markup).toContain("Quality review");
-    expect(markup).toContain("Haiku 4.5");
-    expect(markup).toContain("custom-review-model");
-    expect(markup).toContain("mascot-active");
-    expect(markup).not.toContain("are working");
+    expect(markup).toContain("Correctness review")
+    expect(markup).toContain("Quality review")
+    expect(markup).toContain("Haiku 4.5")
+    expect(markup).toContain("custom-review-model")
+    expect(markup).toContain("mascot-active")
+    expect(markup).not.toContain("are working")
     // A row counts its agent's work; it does not echo the call in flight,
     // which put a second scrolling command line on every row.
-    expect(markup).toContain("1 step");
-    expect(markup).not.toContain("Read src/App.tsx");
-    expect(markup).not.toContain("starting up");
+    expect(markup).toContain("1 step")
+    expect(markup).not.toContain("Read src/App.tsx")
+    expect(markup).not.toContain("starting up")
     // The name carries the shimmer while the run is live, and each row opens
     // on its own.
-    expect(markup).toContain("shimmer-text");
-    expect(markup).toContain("Show Correctness review&#x27;s work");
+    expect(markup).toContain("shimmer-text")
+    expect(markup).toContain("Show Correctness review&#x27;s work")
     // The rows sit outside the fold, so they stay put as the work collapses.
-    expect(markup).toContain("Both reviewers agree.");
-  });
+    expect(markup).toContain("Both reviewers agree.")
+  })
 
   it("keeps the turn's status line at the top of the turn above a stack", () => {
     const markup = render(
@@ -583,24 +561,22 @@ describe("AgentTranscript collapsed work", () => {
         { id: "answer", role: "assistant", text: "Both reviewers agree." },
       ],
       true,
-    );
+    )
 
     // The line the work folds behind sits above everything it folds, and a
     // stack of delegated runs no longer pushes it down the turn.
-    const statusAt = markup.indexOf("Show the work");
-    const stackAt = markup.indexOf("Independently review");
-    expect(statusAt).toBeGreaterThan(-1);
-    expect(stackAt).toBeGreaterThan(statusAt);
+    const statusAt = markup.indexOf("Show the work")
+    const stackAt = markup.indexOf("Independently review")
+    expect(statusAt).toBeGreaterThan(-1)
+    expect(stackAt).toBeGreaterThan(statusAt)
     // The work around it is collapsed away, and the stack is still on screen:
     // it is pinned outside the fold's body, not inside it.
-    expect(markup).not.toContain("hidden-detail-t1");
-    expect(markup).not.toContain("Splitting the review in two.");
+    expect(markup).not.toContain("hidden-detail-t1")
+    expect(markup).not.toContain("Splitting the review in two.")
     // A row-length name is capped, and the whole brief stays on the hover.
-    expect(markup).toContain(
-      "Independently review the current repository&#x27;s recent…",
-    );
-    expect(markup).toContain("Inspect the uncommitted diff.");
-  });
+    expect(markup).toContain("Independently review the current repository&#x27;s recent…")
+    expect(markup).toContain("Inspect the uncommitted diff.")
+  })
 
   it("groups an opened subagent's trail the way the main transcript does", () => {
     const markup = render(
@@ -625,25 +601,23 @@ describe("AgentTranscript collapsed work", () => {
         { id: "answer", role: "assistant", text: "It could not finish." },
       ],
       true,
-    );
+    )
 
     // The run's own words title a group, with the calls they introduced under
     // it — not one flat dump of every step it took.
-    expect(markup).toContain("Reading the diff first.");
-    expect(markup).toContain("Show the steps for Reading the diff first.");
+    expect(markup).toContain("Reading the diff first.")
+    expect(markup).toContain("Show the steps for Reading the diff first.")
     // An open row holds its wash, so the panel reads as hanging off it.
-    expect(markup).toContain("hover:bg-content/8 bg-content/8");
+    expect(markup).toContain("hover:bg-content/8 bg-content/8")
     // The panel opens straight onto its phases. A scroll window of its own
     // here would nest one 17.5rem scroller inside the window each phase
     // already keeps, and the inner one could never reach its last row.
-    expect(markup).toContain(
-      'data-open="true"><div class="flex min-w-0 flex-col pb-1">',
-    );
+    expect(markup).toContain('data-open="true"><div class="flex min-w-0 flex-col pb-1">')
     // A settled group stays folded behind its header, so opening a long run
     // no longer dumps every call it made on screen at once.
-    expect(markup).toContain('class="zen-phase-body" data-open="false"');
-    expect(markup).not.toContain("src/lib/session.ts");
-  });
+    expect(markup).toContain('class="zen-phase-body" data-open="false"')
+    expect(markup).not.toContain("src/lib/session.ts")
+  })
 
   it("offers failed subagent tool results in the same error control as top-level tools", () => {
     const markup = render([
@@ -667,10 +641,10 @@ describe("AgentTranscript collapsed work", () => {
           ],
         },
       },
-    ]);
+    ])
 
-    expect(markup).toContain("Show error details for npm test");
-  });
+    expect(markup).toContain("Show error details for npm test")
+  })
 
   it("counts a failed step on a folded subagent row, so it is not hidden", () => {
     const markup = render([
@@ -696,10 +670,10 @@ describe("AgentTranscript collapsed work", () => {
           ],
         },
       },
-    ]);
+    ])
 
-    expect(markup).toContain("3 steps, 1 failed");
-  });
+    expect(markup).toContain("3 steps, 1 failed")
+  })
 
   it("opens a lone subagent straight into its own transcript", () => {
     const markup = render(
@@ -726,15 +700,15 @@ describe("AgentTranscript collapsed work", () => {
         { id: "answer", role: "assistant", text: "Clean." },
       ],
       true,
-    );
+    )
 
     // One agent needs no stack header: its own row is the row.
-    expect(markup).not.toContain("Show every subagent");
-    expect(markup).toContain("Correctness review");
-    expect(markup).toContain("1 step");
-    expect(markup).not.toContain("done");
-    expect(markup).toContain("Show Correctness review&#x27;s work");
-  });
+    expect(markup).not.toContain("Show every subagent")
+    expect(markup).toContain("Correctness review")
+    expect(markup).toContain("1 step")
+    expect(markup).not.toContain("done")
+    expect(markup).toContain("Show Correctness review&#x27;s work")
+  })
 
   it("places a session accessory after the latest reply and before its action row", () => {
     const markup = render(
@@ -750,15 +724,11 @@ describe("AgentTranscript collapsed work", () => {
       ],
       false,
       createElement("aside", { "data-test-review": true }, "Changed files"),
-    );
+    )
 
-    expect(markup.indexOf("Done changing files.")).toBeLessThan(
-      markup.indexOf("Changed files"),
-    );
-    expect(markup.indexOf("Changed files")).toBeLessThan(
-      markup.indexOf('aria-label="Worked for 1s"'),
-    );
-  });
+    expect(markup.indexOf("Done changing files.")).toBeLessThan(markup.indexOf("Changed files"))
+    expect(markup.indexOf("Changed files")).toBeLessThan(markup.indexOf('aria-label="Worked for 1s"'))
+  })
 
   it("renders an advisor interjection between answered work phases", () => {
     // Live: the interjection lands on its own labeled row. Once the turn
@@ -777,14 +747,14 @@ describe("AgentTranscript collapsed work", () => {
         { id: "ack", role: "assistant", text: "Checked." },
       ],
       true,
-    );
+    )
 
-    expect(markup).toContain("Complete answer.");
-    expect(markup).toContain('aria-label="Interjection: Advisor"');
-    expect(markup).toContain("Concern");
-    expect(markup).toContain("Check the fallback.");
-    expect(markup).toContain("Checked.");
-  });
+    expect(markup).toContain("Complete answer.")
+    expect(markup).toContain('aria-label="Interjection: Advisor"')
+    expect(markup).toContain("Concern")
+    expect(markup).toContain("Check the fallback.")
+    expect(markup).toContain("Checked.")
+  })
 
   it("folds a settled turn's interjections into the work trail", () => {
     const blocks: Block[] = [
@@ -814,24 +784,22 @@ describe("AgentTranscript collapsed work", () => {
         role: "assistant",
         text: "The investigation is complete.",
       },
-    ];
+    ]
 
-    const settled = render(blocks);
+    const settled = render(blocks)
     // One fold line for the whole trail: the calls, and the notes they
     // absorbed. The dividers themselves stay behind the fold until opened.
-    expect(settled).toContain("Ran 2 commands · 3 notes");
-    expect(settled).toContain("The investigation is complete.");
-    expect(settled).not.toContain('aria-label="Interjection:');
-    expect(settled).not.toContain("ping from #general");
+    expect(settled).toContain("Ran 2 commands · 3 notes")
+    expect(settled).toContain("The investigation is complete.")
+    expect(settled).not.toContain('aria-label="Interjection:')
+    expect(settled).not.toContain("ping from #general")
 
     // While the turn is live the same notes still land as their own rows.
-    const live = render(blocks, true);
-    expect(live.match(/aria-label="Interjection: irc:incoming"/g)).toHaveLength(
-      3,
-    );
-    expect(live).toContain("ping from #general");
-  });
-});
+    const live = render(blocks, true)
+    expect(live.match(/aria-label="Interjection: irc:incoming"/g)).toHaveLength(3)
+    expect(live).toContain("ping from #general")
+  })
+})
 
 describe("Assistant inline work", () => {
   function renderAssistant(blocks: Block[], busy = false) {
@@ -843,79 +811,66 @@ describe("Assistant inline work", () => {
         agentName: "AssistantCat",
         onApproval: () => {},
       }),
-    );
+    )
   }
 
-  it.each([true, false])(
-    "keeps narration hidden and shows the final reply only after completion (busy=%s)",
-    (busy) => {
-      const blocks: Block[] = [
-        { id: "user", role: "user", text: "Check this", durationMs: 9_000 },
+  it.each([true, false])("keeps narration hidden and shows the final reply only after completion (busy=%s)", (busy) => {
+    const blocks: Block[] = [
+      { id: "user", role: "user", text: "Check this", durationMs: 9_000 },
+      {
+        id: "intro",
+        role: "assistant",
+        text: "I will check the first part.",
+      },
+      tool("one"),
+      tool("two"),
+      {
+        id: "progress",
+        role: "assistant",
+        text: "The first part passed. Checking the next part.",
+      },
+      {
+        ...tool("three"),
+        tool: { kind: "shell", status: busy ? "in_progress" : "completed" },
+      },
+      ...(!busy
+        ? [
+            {
+              id: "answer",
+              role: "assistant" as const,
+              text: "Everything passed.",
+            },
+          ]
+        : []),
+    ]
+    const markup = renderAssistant(blocks, busy)
+    const header = markup.indexOf(busy ? "Running command…" : "AssistantCat worked for 9s")
+    expect(header).toBeGreaterThanOrEqual(markup.indexOf("AssistantCat"))
+    expect(markup).not.toContain("I will check the first part.")
+    expect(markup).not.toContain("The first part passed. Checking the next part.")
+    expect(markup.match(/data-assistant-work/g)).toHaveLength(1)
+    if (!busy) expect(markup.indexOf("Everything passed.")).toBeGreaterThan(header)
+    expect(markup).not.toContain("hidden-detail-")
+    expect(markup).not.toContain('aria-label="Show the work"')
+    expect(markup).not.toContain("aria-expanded")
+    expect(markup).not.toContain("zen-phase-step")
+  })
+
+  it.each([true, false])("keeps a single tool call in the activity trail (busy=%s)", (busy) => {
+    const markup = renderAssistant(
+      [
+        { id: "user", role: "user", text: "Run this", durationMs: 1_000 },
         {
-          id: "intro",
-          role: "assistant",
-          text: "I will check the first part.",
-        },
-        tool("one"),
-        tool("two"),
-        {
-          id: "progress",
-          role: "assistant",
-          text: "The first part passed. Checking the next part.",
-        },
-        {
-          ...tool("three"),
+          ...tool("single"),
           tool: { kind: "shell", status: busy ? "in_progress" : "completed" },
         },
-        ...(!busy
-          ? [
-              {
-                id: "answer",
-                role: "assistant" as const,
-                text: "Everything passed.",
-              },
-            ]
-          : []),
-      ];
-      const markup = renderAssistant(blocks, busy);
-      const header = markup.indexOf(
-        busy ? "Running command…" : "AssistantCat worked for 9s",
-      );
-      expect(header).toBeGreaterThanOrEqual(markup.indexOf("AssistantCat"));
-      expect(markup).not.toContain("I will check the first part.");
-      expect(markup).not.toContain(
-        "The first part passed. Checking the next part.",
-      );
-      expect(markup.match(/data-assistant-work/g)).toHaveLength(1);
-      if (!busy)
-        expect(markup.indexOf("Everything passed.")).toBeGreaterThan(header);
-      expect(markup).not.toContain("hidden-detail-");
-      expect(markup).not.toContain('aria-label="Show the work"');
-      expect(markup).not.toContain("aria-expanded");
-      expect(markup).not.toContain("zen-phase-step");
-    },
-  );
-
-  it.each([true, false])(
-    "keeps a single tool call in the activity trail (busy=%s)",
-    (busy) => {
-      const markup = renderAssistant(
-        [
-          { id: "user", role: "user", text: "Run this", durationMs: 1_000 },
-          {
-            ...tool("single"),
-            tool: { kind: "shell", status: busy ? "in_progress" : "completed" },
-          },
-        ],
-        busy,
-      );
-      expect(markup).toContain(
-        busy ? "Running command…" : "AssistantCat worked for 1s",
-      );
-      expect(markup).not.toContain("hidden-detail-single");
-      expect(markup).not.toContain("aria-expanded");
-    },
-  );
+      ],
+      busy,
+    )
+    expect(markup).toContain(busy ? "Running command…" : "AssistantCat worked for 1s")
+    expect(markup).not.toContain("hidden-detail-single")
+    expect(markup).not.toContain("aria-expanded")
+  })
 
   it("keeps approval controls available, then returns the call to the activity trail", () => {
     const user: Block = {
@@ -923,14 +878,14 @@ describe("Assistant inline work", () => {
       role: "user",
       text: "Run this",
       durationMs: 1_000,
-    };
-    const approval = tool("approval", { requestId: 1 });
-    const waiting = renderAssistant([user, approval], true);
-    expect(waiting).toContain("hidden-detail-approval");
-    expect(waiting).toContain("Allow</button>");
-    expect(waiting).toContain("Deny</button>");
-    expect(waiting).toContain("Waiting for approval…");
-    expect(waiting).not.toContain('aria-label="Show the steps');
+    }
+    const approval = tool("approval", { requestId: 1 })
+    const waiting = renderAssistant([user, approval], true)
+    expect(waiting).toContain("hidden-detail-approval")
+    expect(waiting).toContain("Allow</button>")
+    expect(waiting).toContain("Deny</button>")
+    expect(waiting).toContain("Waiting for approval…")
+    expect(waiting).not.toContain('aria-label="Show the steps')
     const approved = renderAssistant([
       user,
       {
@@ -938,11 +893,11 @@ describe("Assistant inline work", () => {
         approval: { requestId: 1, decided: "allow" },
         tool: { kind: "shell", status: "completed" },
       },
-    ]);
-    expect(approved).toContain("AssistantCat worked for 1s");
-    expect(approved).not.toContain("hidden-detail-approval");
-    expect(approved).not.toContain("Allow</button>");
-  });
+    ])
+    expect(approved).toContain("AssistantCat worked for 1s")
+    expect(approved).not.toContain("hidden-detail-approval")
+    expect(approved).not.toContain("Allow</button>")
+  })
 
   it("keeps delegated tool work compact, including failed runs", () => {
     const markup = renderAssistant([
@@ -959,21 +914,19 @@ describe("Assistant inline work", () => {
         },
         agentRun: {
           name: "Auth review",
-          steps: [
-            { id: "step", kind: "message", text: "Private delegated work" },
-          ],
+          steps: [{ id: "step", kind: "message", text: "Private delegated work" }],
         },
       },
       { id: "answer", role: "assistant", text: "The review could not finish." },
-    ]);
-    expect(markup).not.toContain("I will ask for a review.");
-    expect(markup).not.toContain("Subagent failed");
-    expect(markup).toContain("The review could not finish.");
-    expect(markup).not.toContain("Private provider failure detail");
-    expect(markup).not.toContain("Private delegated work");
-    expect(markup).not.toContain("aria-expanded");
-  });
-});
+    ])
+    expect(markup).not.toContain("I will ask for a review.")
+    expect(markup).not.toContain("Subagent failed")
+    expect(markup).toContain("The review could not finish.")
+    expect(markup).not.toContain("Private provider failure detail")
+    expect(markup).not.toContain("Private delegated work")
+    expect(markup).not.toContain("aria-expanded")
+  })
+})
 
 describe("worker assignment prompts", () => {
   it("hides the assignment envelope and keeps the task text", () => {
@@ -990,10 +943,10 @@ describe("worker assignment prompts", () => {
           { id: "a1", role: "assistant", text: "Looking now" },
         ],
       }),
-    );
-    expect(markup).toContain("Review the current branch against main.");
-    expect(markup).toContain("Looking now");
-    expect(markup).not.toContain("supercode_assignment");
-    expect(markup).not.toContain("You are a worker managed by a Supercode lead");
-  });
-});
+    )
+    expect(markup).toContain("Review the current branch against main.")
+    expect(markup).toContain("Looking now")
+    expect(markup).not.toContain("supercode_assignment")
+    expect(markup).not.toContain("You are a worker managed by a Supercode lead")
+  })
+})

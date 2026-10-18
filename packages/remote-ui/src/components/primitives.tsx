@@ -128,7 +128,8 @@ export interface ChipProps {
 export function Chip(props: ChipProps) {
   const theme = useTheme()
   const feedback = props.tone === undefined || props.tone === "neutral" ? undefined : theme.feedback[props.tone]
-  const background = feedback?.background ?? (props.selected === true ? theme.background.raised : theme.background.surface)
+  const background =
+    feedback?.background ?? (props.selected === true ? theme.background.raised : theme.background.surface)
   const border = feedback?.border ?? (props.selected === true ? theme.border.strong : theme.border.default)
   const labelColor = feedback?.text ?? theme.text.secondary
 
@@ -151,7 +152,12 @@ export function Chip(props: ChipProps) {
 
   if (props.onPress === undefined) return <View style={style}>{body}</View>
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: props.selected === true }} onPress={props.onPress} style={style}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: props.selected === true }}
+      onPress={props.onPress}
+      style={style}
+    >
       {body}
     </Pressable>
   )

@@ -70,12 +70,7 @@ import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "./component/dialog-agent"
 import { DialogSessionList } from "./component/dialog-session-list"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
-import {
-  clampSidebarWidth,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_WIDTH,
-  SessionTree,
-} from "./component/session-tree"
+import { clampSidebarWidth, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, SessionTree } from "./component/session-tree"
 import { ThemeErrorToast } from "./component/theme-error-toast"
 import { TmuxEscapeToast } from "./component/tmux-escape-toast"
 import { createThemeSource, ThemeProvider, useTheme } from "./context/theme"
@@ -107,7 +102,6 @@ import { SessionTerminalsProvider } from "./context/session-terminals"
 import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
-
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 const startupRequestTimeout = 10_000
@@ -422,10 +416,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                         <ToastProvider>
                                           <RouteProvider
                                             initialRoute={
-                                              restoredSessionRoute(
-                                                input.reload?.initialState,
-                                                input.args.prompt,
-                                              ) ??
+                                              restoredSessionRoute(input.reload?.initialState, input.args.prompt) ??
                                               (input.args.continue
                                                 ? {
                                                     type: "session",
@@ -445,7 +436,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                           <TmuxEscapeToast />
                                                           <LocalProvider>
                                                             <PromptStashProvider>
-                                                               <SessionDialogProvider>
+                                                              <SessionDialogProvider>
                                                                 <FrecencyProvider>
                                                                   <PromptHistoryProvider>
                                                                     <PromptRefProvider>
@@ -469,7 +460,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                     </PromptRefProvider>
                                                                   </PromptHistoryProvider>
                                                                 </FrecencyProvider>
-                                                               </SessionDialogProvider>
+                                                              </SessionDialogProvider>
                                                             </PromptStashProvider>
                                                           </LocalProvider>
                                                         </ThemeProvider>
@@ -533,7 +524,7 @@ function SessionDialogProvider(props: ParentProps) {
 }
 
 function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: TuiReloadState) => void }) {
-  const log = useLog({ component: "app" })
+  const _log = useLog({ component: "app" })
   const app = useTuiApp()
   const startup = useTuiStartup()
   const config = useConfig()
@@ -663,8 +654,7 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
   const [treeLayout, updateLayout] = useStorage().store<{ sidebarWidth?: number; paneWidth?: number }>("layout", {
     initial: {},
   })
-  const treeWidth = () =>
-    dimensions().width >= SIDEBAR_MIN_WIDTH ? (treeLayout.sidebarWidth ?? SIDEBAR_WIDTH) : 0
+  const treeWidth = () => (dimensions().width >= SIDEBAR_MIN_WIDTH ? (treeLayout.sidebarWidth ?? SIDEBAR_WIDTH) : 0)
   const treeResize = createPaneResize({
     value: () => treeWidth(),
     defaultValue: () => SIDEBAR_WIDTH,
@@ -676,12 +666,12 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
         draft.sidebarWidth = width
       }).catch((error) => console.error("Failed to persist the TUI layout", error)),
   })
-  let treeRelease = false
+  let _treeRelease = false
   const finishTreeResize = (event: Parameters<typeof treeResize.onMouseUp>[0]) => {
     if (treeResize.resizing()) {
-      treeRelease = true
+      _treeRelease = true
       queueMicrotask(() => {
-        treeRelease = false
+        _treeRelease = false
       })
     }
     treeResize.onMouseUp(event)
@@ -1430,36 +1420,34 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
             <PaneResizeHandle resize={treeResize} left={treeWidth() - 2} highlight="left" />
           </Show>
           <box flexGrow={1} minWidth={0} flexDirection="column">
-          <Show when={plugins.ready()}>
-            <box flexGrow={1} minHeight={0} flexDirection="column">
-              <Switch>
-                <Match when={route.data.type === "home"}>
-                  <Home />
-                </Match>
-                <Match when={route.data.type === "session"}>
-                  <Show when={route.data.type === "session" ? route.data.sessionID : undefined} keyed>
-                    {(sessionID) => (
-                      <SessionFrame sessionID={sessionID} />
-                    )}
-                  </Show>
-                </Match>
-                <Match when={route.data.type === "plugin"}>
-                  <PluginRoute
-                    fallback={(id, name) => (
-                      <PluginRouteMissing id={id} name={name} onHome={() => route.navigate({ type: "home" })} />
-                    )}
-                  />
-                </Match>
-                <Match when={route.data.type === "settings"}>
-                  <SettingsPage />
-                </Match>
-              </Switch>
-            </box>
-            <Slot path="app" />
-            <Show when={route.data.type === "settings" || route.data.type === "plugin"}>
-              <DialogSheet />
+            <Show when={plugins.ready()}>
+              <box flexGrow={1} minHeight={0} flexDirection="column">
+                <Switch>
+                  <Match when={route.data.type === "home"}>
+                    <Home />
+                  </Match>
+                  <Match when={route.data.type === "session"}>
+                    <Show when={route.data.type === "session" ? route.data.sessionID : undefined} keyed>
+                      {(sessionID) => <SessionFrame sessionID={sessionID} />}
+                    </Show>
+                  </Match>
+                  <Match when={route.data.type === "plugin"}>
+                    <PluginRoute
+                      fallback={(id, name) => (
+                        <PluginRouteMissing id={id} name={name} onHome={() => route.navigate({ type: "home" })} />
+                      )}
+                    />
+                  </Match>
+                  <Match when={route.data.type === "settings"}>
+                    <SettingsPage />
+                  </Match>
+                </Switch>
+              </box>
+              <Slot path="app" />
+              <Show when={route.data.type === "settings" || route.data.type === "plugin"}>
+                <DialogSheet />
+              </Show>
             </Show>
-          </Show>
           </box>
         </box>
       </box>

@@ -1,21 +1,16 @@
-import { CircleDot, GitPullRequest, X } from "../../../shared/ui/icons";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import type { GithubLabel, InboxComposerCard } from "../model/githubTasks";
-import { InboxProviderMark } from "./InboxProviderMark";
+import { CircleDot, GitPullRequest, X } from "../../../shared/ui/icons"
+import { openUrl } from "@tauri-apps/plugin-opener"
+import type { GithubLabel, InboxComposerCard } from "../model/githubTasks"
+import { InboxProviderMark } from "./InboxProviderMark"
 
 type Props = {
-  card: InboxComposerCard;
-  onDismiss?: () => void;
-};
+  card: InboxComposerCard
+  onDismiss?: () => void
+}
 
 export function InboxMiniCard({ card, onDismiss }: Props) {
-  const KindIcon = card.kind === "pr" ? GitPullRequest : CircleDot;
-  const kindLabel =
-    card.kind === "pr"
-      ? card.provider === "gitlab"
-        ? "Merge request"
-        : "Pull request"
-      : "Issue";
+  const KindIcon = card.kind === "pr" ? GitPullRequest : CircleDot
+  const kindLabel = card.kind === "pr" ? (card.provider === "gitlab" ? "Merge request" : "Pull request") : "Issue"
   const providerLabel =
     card.provider === "linear"
       ? "Linear"
@@ -25,7 +20,7 @@ export function InboxMiniCard({ card, onDismiss }: Props) {
           ? "GitLab"
           : card.provider === "azuredevops"
             ? "ADO"
-            : "GitHub";
+            : "GitHub"
 
   return (
     <div className="px-3 pt-2">
@@ -36,31 +31,21 @@ export function InboxMiniCard({ card, onDismiss }: Props) {
           aria-label={`Open ${kindLabel} ${card.identifier} in ${providerLabel}`}
           disabled={!card.url}
           onClick={() => {
-            if (card.url) void openUrl(card.url);
+            if (card.url) void openUrl(card.url)
           }}
           className="flex w-full flex-col text-left disabled:cursor-default"
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            <InboxProviderMark
-              provider={card.provider}
-              className="size-3.5 shrink-0"
-            />
-            <KindIcon
-              className="size-3 shrink-0 text-content/45"
-              strokeWidth={1.75}
-            />
+            <InboxProviderMark provider={card.provider} className="size-3.5 shrink-0" />
+            <KindIcon className="size-3 shrink-0 text-content/45" strokeWidth={1.75} />
             <span className="min-w-0 truncate text-[11px] text-content/50">
               {kindLabel} · {card.identifier}
             </span>
           </span>
-          <span className="mt-1 line-clamp-1 text-[13px] font-semibold leading-snug text-content">
-            {card.title}
-          </span>
+          <span className="mt-1 line-clamp-1 text-[13px] font-semibold leading-snug text-content">{card.title}</span>
           <span className="mt-1 flex min-w-0 items-center gap-2">
             {card.source ? (
-              <span className="min-w-0 flex-1 truncate text-[11px] text-content/45">
-                {card.source}
-              </span>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-content/45">{card.source}</span>
             ) : (
               <span className="min-w-0 flex-1" />
             )}
@@ -86,27 +71,23 @@ export function InboxMiniCard({ card, onDismiss }: Props) {
         ) : null}
       </div>
     </div>
-  );
+  )
 }
 
 function InboxMiniLabel({ label }: { label: GithubLabel }) {
-  const color = labelColor(label.color);
+  const color = labelColor(label.color)
   return (
     <span className="inline-flex min-w-0 max-w-20 items-center gap-1 rounded bg-content/8 px-1.5 py-px text-[10px] text-content/50">
       {color ? (
-        <span
-          aria-hidden
-          className="size-1.5 shrink-0 rounded-full"
-          style={{ backgroundColor: color }}
-        />
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
       ) : null}
       <span className="min-w-0 truncate">{label.name}</span>
     </span>
-  );
+  )
 }
 
 function labelColor(value: string): string | null {
-  const hex = value.trim().replace(/^#/, "");
-  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
-  return `#${hex}`;
+  const hex = value.trim().replace(/^#/, "")
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null
+  return `#${hex}`
 }

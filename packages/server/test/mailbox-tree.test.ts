@@ -15,7 +15,7 @@ it.live("lists messages in a session tree with display names", () =>
       fs: { filewatcher: false },
       models: { fetch: false },
     })
-    const call = <T,>(method: string, path: string, body?: unknown) =>
+    const call = <T>(method: string, path: string, body?: unknown) =>
       Effect.promise(async () => {
         const res = await handler(
           new Request(`http://supercode.local${path}`, {

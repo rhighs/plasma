@@ -15,4 +15,4 @@ export const LAYER = {
   dialogPopover: 91,
   /** Toasts, which outrank whatever they interrupt. */
   toast: 100,
-} as const;
+} as const

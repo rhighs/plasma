@@ -101,9 +101,12 @@ function lastLines(frame: string, n: number) {
 async function promptKeywordColours(setup: Awaited<ReturnType<typeof setupApp>>) {
   const keyword = "ultracode"
   await setup.renderOnce()
-  const line = setup
-    .captureSpans()
-    .lines.find((item) => item.spans.map((span) => span.text).join("").includes("ultracode build this"))
+  const line = setup.captureSpans().lines.find((item) =>
+    item.spans
+      .map((span) => span.text)
+      .join("")
+      .includes("ultracode build this"),
+  )
   if (!line) throw new Error("the prompt row with the ultracode keyword is not on screen")
   const text = line.spans.map((span) => span.text).join("")
   const offset = text.indexOf(keyword)
@@ -215,9 +218,12 @@ test("prompt puts the ultracode keyword on the status line", async () => {
   expect(lines[prompt + 2]).toContain("ultracode · alt+u to ignore")
 
   const keyword = "ultracode"
-  const line = setup
-    .captureSpans()
-    .lines.find((item) => item.spans.map((span) => span.text).join("").includes("ultracode build this"))!
+  const line = setup.captureSpans().lines.find((item) =>
+    item.spans
+      .map((span) => span.text)
+      .join("")
+      .includes("ultracode build this"),
+  )!
   const text = line.spans.map((span) => span.text).join("")
   const offset = text.indexOf(keyword)
   const colorAt = (position: number) => {
@@ -233,9 +239,12 @@ test("prompt puts the ultracode keyword on the status line", async () => {
   expect(colors.filter((color) => color !== undefined)).toHaveLength(keyword.length)
   expect(new Set(colors.map((color) => color!.join(","))).size).toBeGreaterThanOrEqual(4)
 
-  const status = setup
-    .captureSpans()
-    .lines.find((item) => item.spans.map((span) => span.text).join("").includes("ultracode · alt+u to ignore"))!
+  const status = setup.captureSpans().lines.find((item) =>
+    item.spans
+      .map((span) => span.text)
+      .join("")
+      .includes("ultracode · alt+u to ignore"),
+  )!
   const label = status.spans.find((span) => span.text === "ultracode")!
   const hint = status.spans.find((span) => span.text === " · alt+u to ignore")!
   expect(label.fg.toInts()).not.toEqual(hint.fg.toInts())

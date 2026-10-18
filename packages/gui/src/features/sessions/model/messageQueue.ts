@@ -1,37 +1,27 @@
-import { isPreparingHandoff } from "./handoff";
-import { moveItem } from "../../../shared/lib/reorder";
-import type { QueuedMessage, Session } from "./session";
+import { isPreparingHandoff } from "./handoff"
+import { moveItem } from "../../../shared/lib/reorder"
+import type { QueuedMessage, Session } from "./session"
 
 export function queuedHead(session: Session): QueuedMessage | undefined {
-  return session.queuedMessages?.[0];
+  return session.queuedMessages?.[0]
 }
 
 /** Hold auto-dispatch only while the item about to send is being edited. */
 export function isEditingQueuedHead(session: Session): boolean {
-  const head = queuedHead(session);
-  return Boolean(head && session.editingQueuedMessageId === head.id);
+  const head = queuedHead(session)
+  return Boolean(head && session.editingQueuedMessageId === head.id)
 }
 
-export function dequeueQueuedMessage(
-  session: Session,
-  messageId: string,
-): Session {
-  const message = session.queuedMessages?.find(
-    (entry) => entry.id === messageId,
-  );
-  if (!message || session.sendingQueuedMessageId === messageId) return session;
-  const queuedMessages = (session.queuedMessages ?? []).filter(
-    (message) => message.id !== messageId,
-  );
+export function dequeueQueuedMessage(session: Session, messageId: string): Session {
+  const message = session.queuedMessages?.find((entry) => entry.id === messageId)
+  if (!message || session.sendingQueuedMessageId === messageId) return session
+  const queuedMessages = (session.queuedMessages ?? []).filter((message) => message.id !== messageId)
   return {
     ...session,
     queuedMessages: queuedMessages.length > 0 ? queuedMessages : undefined,
     queueStatus: queuedMessages.length > 0 ? session.queueStatus : undefined,
-    editingQueuedMessageId:
-      session.editingQueuedMessageId === messageId
-        ? undefined
-        : session.editingQueuedMessageId,
-  };
+    editingQueuedMessageId: session.editingQueuedMessageId === messageId ? undefined : session.editingQueuedMessageId,
+  }
 }
 
 export function updateQueuedMessage(
@@ -39,26 +29,22 @@ export function updateQueuedMessage(
   messageId: string,
   update: Pick<QueuedMessage, "text" | "attachments">,
 ): Session {
-  const message = session.queuedMessages?.find(
-    (entry) => entry.id === messageId,
-  );
+  const message = session.queuedMessages?.find((entry) => entry.id === messageId)
   if (
     !message ||
     message.assistantSessionCompletion ||
     session.sendingQueuedMessageId === messageId ||
     (!update.text.trim() && update.attachments.length === 0)
   ) {
-    return session;
+    return session
   }
   return {
     ...session,
     queuedMessages: session.queuedMessages?.map((entry) =>
-      entry.id === messageId
-        ? { ...entry, ...update, error: undefined }
-        : entry,
+      entry.id === messageId ? { ...entry, ...update, error: undefined } : entry,
     ),
     editingQueuedMessageId: undefined,
-  };
+  }
 }
 
 export function canMoveQueuedMessage(
@@ -67,9 +53,9 @@ export function canMoveQueuedMessage(
   direction: -1 | 1,
   sendingId?: string,
 ): boolean {
-  const from = messages.findIndex((entry) => entry.id === messageId);
-  const message = messages[from];
-  const destination = messages[from + direction];
+  const from = messages.findIndex((entry) => entry.id === messageId)
+  const message = messages[from]
+  const destination = messages[from + direction]
   return Boolean(
     message &&
       destination &&
@@ -77,31 +63,19 @@ export function canMoveQueuedMessage(
       destination.id !== sendingId &&
       !message.assistantSessionCompletion &&
       !destination.assistantSessionCompletion,
-  );
+  )
 }
 
-export function moveQueuedMessage(
-  session: Session,
-  messageId: string,
-  direction: -1 | 1,
-): Session {
-  const queuedMessages = session.queuedMessages;
-  if (
-    !queuedMessages ||
-    !canMoveQueuedMessage(
-      queuedMessages,
-      messageId,
-      direction,
-      session.sendingQueuedMessageId,
-    )
-  ) {
-    return session;
+export function moveQueuedMessage(session: Session, messageId: string, direction: -1 | 1): Session {
+  const queuedMessages = session.queuedMessages
+  if (!queuedMessages || !canMoveQueuedMessage(queuedMessages, messageId, direction, session.sendingQueuedMessageId)) {
+    return session
   }
-  const from = queuedMessages.findIndex((entry) => entry.id === messageId);
+  const from = queuedMessages.findIndex((entry) => entry.id === messageId)
   return {
     ...session,
     queuedMessages: moveItem(queuedMessages, from, from + direction),
-  };
+  }
 }
 
 /**
@@ -110,22 +84,22 @@ export function moveQueuedMessage(
  * editing-the-head all wait.
  */
 export function canDispatchQueuedHead(session: Session): boolean {
-  if (session.busy) return false;
-  if (session.worktreePreparing || session.worktreeRemoved) return false;
-  if (session.usageLimit) return false;
+  if (session.busy) return false
+  if (session.worktreePreparing || session.worktreeRemoved) return false
+  if (session.usageLimit) return false
   if (session.queueStatus === "paused" || session.queueStatus === "resuming") {
-    return false;
+    return false
   }
-  const head = queuedHead(session);
-  if (!head) return false;
-  if (isEditingQueuedHead(session)) return false;
-  if (isPreparingHandoff(session)) return false;
-  return true;
+  const head = queuedHead(session)
+  if (!head) return false
+  if (isEditingQueuedHead(session)) return false
+  if (isPreparingHandoff(session)) return false
+  return true
 }
 
 /** Assistants deliver one waiting follow-up at a time after the provider is ready. */
 export function canSteerQueuedHead(session: Session): boolean {
-  const head = queuedHead(session);
+  const head = queuedHead(session)
   return (
     !!head &&
     !head.assistantSessionCompletion &&
@@ -135,16 +109,14 @@ export function canSteerQueuedHead(session: Session): boolean {
     !session.worktreeRemoved &&
     !session.pendingSwitch &&
     !session.usageLimit &&
-    !(
-      session.pendingQuestion && session.pendingQuestion.autoResolveAt == null
-    ) &&
+    !(session.pendingQuestion && session.pendingQuestion.autoResolveAt == null) &&
     session.queueStatus !== "paused" &&
     session.queueStatus !== "resuming" &&
     !isEditingQueuedHead(session) &&
     !isPreparingHandoff(session) &&
     head.intent !== "plan" &&
     head.intent !== "orchestrate"
-  );
+  )
 }
 
 /** Resolve a queued row for auto-dispatch (head, idle) or an explicit Steer. */
@@ -153,12 +125,10 @@ export function queuedMessageForSubmit(
   messageId: string,
   mode: "dispatch" | "steer",
 ): QueuedMessage | undefined {
-  const message = session.queuedMessages?.find(
-    (entry) => entry.id === messageId,
-  );
-  if (!message) return undefined;
-  if (mode === "steer") return message.assistantSessionCompletion ? undefined : message;
-  if (queuedHead(session)?.id !== messageId) return undefined;
-  if (!canDispatchQueuedHead(session)) return undefined;
-  return message;
+  const message = session.queuedMessages?.find((entry) => entry.id === messageId)
+  if (!message) return undefined
+  if (mode === "steer") return message.assistantSessionCompletion ? undefined : message
+  if (queuedHead(session)?.id !== messageId) return undefined
+  if (!canDispatchQueuedHead(session)) return undefined
+  return message
 }

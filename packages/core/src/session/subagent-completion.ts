@@ -34,12 +34,15 @@ export const deliver = Effect.fnUntraced(function* (
 ) {
   if (input.status === "running") return
   const recovery = input.recovery
-  const task = recovery.taskID === null ? undefined : yield* tasks.settle(recovery.childSessionID, {
-    ...(recovery.taskID ? { taskID: Task.ID.make(recovery.taskID) } : {}),
-    status: input.status,
-    ...(input.output !== undefined ? { output: input.output } : {}),
-    ...(input.error !== undefined ? { error: input.error } : {}),
-  })
+  const task =
+    recovery.taskID === null
+      ? undefined
+      : yield* tasks.settle(recovery.childSessionID, {
+          ...(recovery.taskID ? { taskID: Task.ID.make(recovery.taskID) } : {}),
+          status: input.status,
+          ...(input.output !== undefined ? { output: input.output } : {}),
+          ...(input.error !== undefined ? { error: input.error } : {}),
+        })
   const taskID = recovery.taskID ?? task?.id
   const status = input.status === "completed" && task?.status === "failed" ? "error" : input.status
   const text =
@@ -78,7 +81,8 @@ export const deliver = Effect.fnUntraced(function* (
       input.resume !== undefined &&
       input.resume !== false &&
       (yield* SessionBackgroundNotice.wakes(sessions, recovery.parentSessionID))
-    ) yield* input.resume
+    )
+      yield* input.resume
   }
   if (input.notificationID) yield* jobs.completeBackground(input.notificationID)
 })

@@ -42,11 +42,11 @@ type Definition = {
 
 export const LeaderDefault = "ctrl+x"
 
-const keybind = (
-  value: Definition["default"],
-  description: string,
-  options?: { reserved?: boolean },
-): Definition => ({ default: value, description, ...options })
+const keybind = (value: Definition["default"], description: string, options?: { reserved?: boolean }): Definition => ({
+  default: value,
+  description,
+  ...options,
+})
 
 export const Definitions = {
   leader: keybind(LeaderDefault, "Leader key for keybind combinations"),

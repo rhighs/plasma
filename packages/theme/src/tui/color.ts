@@ -67,7 +67,7 @@ function fitOklch(color: OklchColor): OklchColor {
   return fitted ?? { ...base, c: 0 }
 }
 
-export function oklchToHex(color: OklchColor) {
+export function oklchToHex(color: OklchColor): string {
   const rgb = oklchToRgb(fitOklch(color))
   const toHex = (value: number) =>
     Math.round(clamp(value, 0, 1) * 255)

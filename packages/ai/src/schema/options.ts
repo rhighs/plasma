@@ -205,7 +205,7 @@ export class LanguageModel<
   Options extends ProviderOptions = ProviderOptions,
   Compact extends CompactionOperations | undefined = CompactionOperations | undefined,
 > {
-  declare protected readonly _ProviderOptions: Options
+  protected declare readonly _ProviderOptions: Options
   readonly id: ModelID
   readonly provider: ProviderID
   readonly route: AnyRoute<Compact>

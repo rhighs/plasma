@@ -9,7 +9,7 @@ import {
   StickyNote,
   Terminal,
   X,
-} from "../../shared/ui/icons";
+} from "../../shared/ui/icons"
 import {
   memo,
   useCallback,
@@ -20,168 +20,162 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
-} from "react";
-import { basename } from "../../platform/tauri/fs";
-import { looksLikeProject } from "../../features/projects/model/recents";
-import type { HarnessId } from "../../features/sessions/model/session";
-import { CwdPicker } from "../../features/projects/ui/CwdPicker";
-import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll";
-import {
-  useAnimatedReorder,
-  type ReorderExternalDrop,
-} from "../../shared/hooks/useAnimatedReorder";
-import { useTabCloseMotion } from "../../features/workspace/hooks/useTabCloseMotion";
-import { TabWidthMotion } from "./ClosingTab";
-import { FileTypeIcon } from "../../features/files/ui/FileTypeIcon";
-import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner";
-import { TabLabel } from "../../shared/ui/TabLabel";
-import { WindowControls } from "./WindowControls";
-import { PixelMascot } from "../../features/projects/ui/PixelMascot";
+} from "react"
+import { basename } from "../../platform/tauri/fs"
+import { looksLikeProject } from "../../features/projects/model/recents"
+import type { HarnessId } from "../../features/sessions/model/session"
+import { CwdPicker } from "../../features/projects/ui/CwdPicker"
+import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll"
+import { useAnimatedReorder, type ReorderExternalDrop } from "../../shared/hooks/useAnimatedReorder"
+import { useTabCloseMotion } from "../../features/workspace/hooks/useTabCloseMotion"
+import { TabWidthMotion } from "./ClosingTab"
+import { FileTypeIcon } from "../../features/files/ui/FileTypeIcon"
+import { HarnessIcon } from "../../features/sessions/ui/HarnessIcon"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { TerminalSpinner } from "../../features/sessions/ui/TerminalSpinner"
+import { TabLabel } from "../../shared/ui/TabLabel"
+import { WindowControls } from "./WindowControls"
+import { PixelMascot } from "../../features/projects/ui/PixelMascot"
 import {
   ASSISTANT_STATUS_LABEL,
   type AssistantLook,
   type AssistantState,
-} from "../../features/assistants/model/assistant";
-import { IS_MAC, IS_WIN, MOD, SHIFT } from "../../platform/tauri/platform";
-import type { RecentProject } from "../../features/projects/model/recents";
-import {
-  ExplorerMenu,
-  type ExplorerMenuItem,
-} from "../../features/files/ui/ExplorerMenu";
+} from "../../features/assistants/model/assistant"
+import { IS_MAC, IS_WIN, MOD, SHIFT } from "../../platform/tauri/platform"
+import type { RecentProject } from "../../features/projects/model/recents"
+import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu"
 import {
   paneDropFromPoint,
   setExternalPaneDrop,
   useExternalTitleTabDrop,
-} from "../../features/workspace/model/paneDrop";
-import type { PaneEdge } from "../../features/workspace/model/layout";
+} from "../../features/workspace/model/paneDrop"
+import type { PaneEdge } from "../../features/workspace/model/layout"
 
 export type Tab = {
-  id: string;
+  id: string
   /** Project folder name, e.g. `agent-terminal`. */
-  project: string;
+  project: string
   /** Focused conversation title; empty for a fresh session. */
-  title: string;
+  title: string
   /** Other conversation titles in this tab, focused session omitted. */
-  more: string[];
-  sessionCount: number;
-  harnesses: HarnessId[];
+  more: string[]
+  sessionCount: number
+  harnesses: HarnessId[]
   /** Harnesses with an in-flight turn in this tab. */
-  busyHarnesses: HarnessId[];
+  busyHarnesses: HarnessId[]
   /** Harnesses with a finished response that has not been focused yet. */
-  doneHarnesses?: HarnessId[];
+  doneHarnesses?: HarnessId[]
   /** Open file basenames, active files first. */
-  files: string[];
+  files: string[]
   /** Split layout with more than one pane in this tab. */
-  multiPane?: boolean;
+  multiPane?: boolean
   /** Focus is on a file/terminal pane rather than a conversation pane. */
-  fileFocused?: boolean;
+  fileFocused?: boolean
   /** The sole pane is a fresh conversation with no user turn or open file. */
-  blank?: boolean;
+  blank?: boolean
   /** Explicit tab group; absent means ungrouped. */
-  groupId?: string;
-  dirty?: boolean;
-  terminal?: boolean;
+  groupId?: string
+  dirty?: boolean
+  terminal?: boolean
   /** File id when the whole tab is one preview file; double-click pins it. */
-  previewFileId?: string;
-};
+  previewFileId?: string
+}
 
 /** How far below the tab bar a dragged tab must go before it targets a pane. */
-const PANE_DROP_PULL = 32;
+const PANE_DROP_PULL = 32
 
 type Props = {
-  tabs: Tab[];
-  activeId: string;
-  cwd: string;
+  tabs: Tab[]
+  activeId: string
+  cwd: string
   /**
    * The Assistant filling the main area. It takes the tabs' place, and nothing
    * project-scoped belongs beside it.
    */
-  assistant?: { look: AssistantLook; state: AssistantState };
+  assistant?: { look: AssistantLook; state: AssistantState }
   /** Shows or hides the Assistant's overview panel beside its chat. */
-  onToggleAssistantOverview?: () => void;
-  assistantOverviewOpen?: boolean;
-  onOpenAssistantSettings?: () => void;
+  onToggleAssistantOverview?: () => void
+  assistantOverviewOpen?: boolean
+  onOpenAssistantSettings?: () => void
   /** The full-height Assistant panel owns these while it is open. */
-  hideWindowControls?: boolean;
-  projectRailOpen?: boolean;
-  sessionSidebarOpen?: boolean;
-  compactRail?: boolean;
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
-  onToggleSidebar: () => void;
-  onToggleSessionSidebar?: () => void;
-  onSelect: (id: string) => void;
-  onNewTerminal?: () => void;
-  onOpenSettings?: () => void;
-  onOpenInbox?: () => void;
-  onOpenNotes?: () => void;
-  onClose: (id: string) => void;
-  onCloseMany: (ids: string[], fallbackId: string) => void;
+  hideWindowControls?: boolean
+  projectRailOpen?: boolean
+  sessionSidebarOpen?: boolean
+  compactRail?: boolean
+  canGoBack?: boolean
+  canGoForward?: boolean
+  onGoBack?: () => void
+  onGoForward?: () => void
+  onToggleSidebar: () => void
+  onToggleSessionSidebar?: () => void
+  onSelect: (id: string) => void
+  onNewTerminal?: () => void
+  onOpenSettings?: () => void
+  onOpenInbox?: () => void
+  onOpenNotes?: () => void
+  onClose: (id: string) => void
+  onCloseMany: (ids: string[], fallbackId: string) => void
   /** Closes the given tabs, keeping the active one as a blank session. */
-  onCloseAll?: (ids: string[]) => void;
-  onArchiveTab?: (id: string) => void;
-  onDeleteTab?: (id: string) => void;
-  onReorder: (ids: string[], movedId?: string) => void;
-  onPlaceOnPane?: (tabId: string, targetId: string, edge: PaneEdge) => void;
-  onPinFile?: (fileId: string) => void;
-  recents?: RecentProject[];
-  onSelectProject?: (path: string) => void;
-};
+  onCloseAll?: (ids: string[]) => void
+  onArchiveTab?: (id: string) => void
+  onDeleteTab?: (id: string) => void
+  onReorder: (ids: string[], movedId?: string) => void
+  onPlaceOnPane?: (tabId: string, targetId: string, edge: PaneEdge) => void
+  onPinFile?: (fileId: string) => void
+  recents?: RecentProject[]
+  onSelectProject?: (path: string) => void
+}
 
 function sessionMeta(tab: Tab): string {
-  if (tab.more.length === 1) return tab.more[0];
-  if (tab.sessionCount > 1) return `${tab.sessionCount} sessions`;
-  return "";
+  if (tab.more.length === 1) return tab.more[0]
+  if (tab.sessionCount > 1) return `${tab.sessionCount} sessions`
+  return ""
 }
 
 export function tabCopy(tab: Tab): {
-  headline: string;
-  meta: string;
-  tooltip: string;
+  headline: string
+  meta: string
+  tooltip: string
 } {
-  const project = tab.project.trim() || "~";
-  const conversation = tab.title.trim();
-  const file = tab.files[0] ?? "";
-  const sessions = sessionMeta(tab);
-  const untitled = "New session";
+  const project = tab.project.trim() || "~"
+  const conversation = tab.title.trim()
+  const file = tab.files[0] ?? ""
+  const sessions = sessionMeta(tab)
+  const untitled = "New session"
 
-  let headline: string;
-  const metaParts: string[] = [];
+  let headline: string
+  const metaParts: string[] = []
 
   if (tab.multiPane) {
     if (tab.fileFocused && file) {
-      headline = file;
-      if (conversation) metaParts.push(conversation);
-      else if (sessions) metaParts.push(sessions);
+      headline = file
+      if (conversation) metaParts.push(conversation)
+      else if (sessions) metaParts.push(sessions)
     } else if (conversation) {
-      headline = conversation;
-      if (file) metaParts.push(file);
-      else if (sessions) metaParts.push(sessions);
+      headline = conversation
+      if (file) metaParts.push(file)
+      else if (sessions) metaParts.push(sessions)
     } else if (file) {
-      headline = file;
-      if (sessions) metaParts.push(sessions);
+      headline = file
+      if (sessions) metaParts.push(sessions)
     } else {
-      headline = untitled;
-      if (sessions) metaParts.push(sessions);
+      headline = untitled
+      if (sessions) metaParts.push(sessions)
     }
   } else {
-    headline = conversation || file || untitled;
-    if (sessions) metaParts.push(sessions);
+    headline = conversation || file || untitled
+    if (sessions) metaParts.push(sessions)
   }
 
-  const meta = metaParts.join(" · ");
+  const meta = metaParts.join(" · ")
 
-  const tooltipParts = [project];
-  if (conversation) tooltipParts.push(conversation);
-  tooltipParts.push(...tab.more);
-  if (tab.files.length > 0) tooltipParts.push(tab.files.join(", "));
-  if (tab.dirty) tooltipParts.push("Unsaved changes");
+  const tooltipParts = [project]
+  if (conversation) tooltipParts.push(conversation)
+  tooltipParts.push(...tab.more)
+  if (tab.files.length > 0) tooltipParts.push(tab.files.join(", "))
+  if (tab.dirty) tooltipParts.push("Unsaved changes")
 
-  return { headline, meta, tooltip: tooltipParts.join(" · ") };
+  return { headline, meta, tooltip: tooltipParts.join(" · ") }
 }
 
 /** Which tab-strip edges still have overflow to scroll toward. */
@@ -190,24 +184,24 @@ export function tabStripOverflow(
   clientWidth: number,
   scrollWidth: number,
 ): { left: boolean; right: boolean } {
-  const maxScroll = scrollWidth - clientWidth;
-  if (maxScroll <= 1) return { left: false, right: false };
+  const maxScroll = scrollWidth - clientWidth
+  if (maxScroll <= 1) return { left: false, right: false }
   return {
     left: scrollLeft > 1,
     right: scrollLeft < maxScroll - 1,
-  };
+  }
 }
 
 export function titleTabClosable(tab: Tab, tabCount: number): boolean {
-  return tabCount > 1 || !tab.blank;
+  return tabCount > 1 || !tab.blank
 }
 
 /** Close All has work unless the only tab left is already blank. */
 export function titleTabsCanCloseAll(tabs: readonly Tab[]): boolean {
-  return tabs.some((tab) => titleTabClosable(tab, tabs.length));
+  return tabs.some((tab) => titleTabClosable(tab, tabs.length))
 }
 
-export type TitleTabContextAction = "others" | "right" | "left";
+export type TitleTabContextAction = "others" | "right" | "left"
 
 /** Tab ids affected by a context-menu action relative to its clicked tab. */
 export function titleTabContextCloseIds(
@@ -215,15 +209,15 @@ export function titleTabContextCloseIds(
   targetId: string,
   action: TitleTabContextAction,
 ): string[] {
-  const targetIndex = tabs.findIndex((tab) => tab.id === targetId);
-  if (targetIndex < 0) return [];
+  const targetIndex = tabs.findIndex((tab) => tab.id === targetId)
+  if (targetIndex < 0) return []
   if (action === "left") {
-    return tabs.slice(0, targetIndex).map((tab) => tab.id);
+    return tabs.slice(0, targetIndex).map((tab) => tab.id)
   }
   if (action === "right") {
-    return tabs.slice(targetIndex + 1).map((tab) => tab.id);
+    return tabs.slice(targetIndex + 1).map((tab) => tab.id)
   }
-  return tabs.filter((tab) => tab.id !== targetId).map((tab) => tab.id);
+  return tabs.filter((tab) => tab.id !== targetId).map((tab) => tab.id)
 }
 
 function TabHarnesses({
@@ -232,25 +226,21 @@ function TabHarnesses({
   doneHarnesses,
   dimmed,
 }: {
-  harnesses: HarnessId[];
-  busyHarnesses: HarnessId[];
-  doneHarnesses: HarnessId[];
-  dimmed: boolean;
+  harnesses: HarnessId[]
+  busyHarnesses: HarnessId[]
+  doneHarnesses: HarnessId[]
+  dimmed: boolean
 }) {
-  const shown = harnesses.slice(0, 3);
-  const extra = harnesses.length - shown.length;
-  const opacity = dimmed ? "opacity-55" : "opacity-100";
-  const busy = new Set(busyHarnesses);
-  const done = new Set(doneHarnesses);
+  const shown = harnesses.slice(0, 3)
+  const extra = harnesses.length - shown.length
+  const opacity = dimmed ? "opacity-55" : "opacity-100"
+  const busy = new Set(busyHarnesses)
+  const done = new Set(doneHarnesses)
 
   return (
     <span className="flex shrink-0 items-center">
       {shown.map((harness, i) => {
-        const status = busy.has(harness)
-          ? "busy"
-          : done.has(harness)
-            ? "done"
-            : "idle";
+        const status = busy.has(harness) ? "busy" : done.has(harness) ? "done" : "idle"
         return (
           <span
             key={harness}
@@ -262,28 +252,23 @@ function TabHarnesses({
             {status === "busy" ? (
               <TerminalSpinner className="inline-block w-3.5 select-none text-center text-[11px] leading-none text-accent" />
             ) : status === "done" ? (
-              <CheckCircle
-                className="size-3.5 shrink-0 text-teal-400"
-                strokeWidth={2}
-              />
+              <CheckCircle className="size-3.5 shrink-0 text-teal-400" strokeWidth={2} />
             ) : (
               <HarnessIcon harness={harness} className="size-3.5 shrink-0" />
             )}
           </span>
-        );
+        )
       })}
       {extra > 0 ? (
-        <span
-          className={`pl-0.5 text-[10px] leading-none ${dimmed ? "text-content/50" : "text-content"}`}
-        >
+        <span className={`pl-0.5 text-[10px] leading-none ${dimmed ? "text-content/50" : "text-content"}`}>
           +{extra}
         </span>
       ) : null}
     </span>
-  );
+  )
 }
 
-type SortableApi = ReturnType<typeof useAnimatedReorder>;
+type SortableApi = ReturnType<typeof useAnimatedReorder>
 
 function TitleTabItem({
   tab,
@@ -297,52 +282,49 @@ function TitleTabItem({
   onContextMenu,
   itemRef,
 }: {
-  tab: Tab;
-  active: boolean;
-  closable: boolean;
-  canDrag: boolean;
-  sortable: SortableApi;
-  onSelect: (id: string) => void;
-  onClose: (id: string) => void;
-  onPinFile?: (fileId: string) => void;
-  onContextMenu: (id: string, event: ReactMouseEvent<HTMLDivElement>) => void;
-  itemRef?: (el: HTMLDivElement | null) => void;
+  tab: Tab
+  active: boolean
+  closable: boolean
+  canDrag: boolean
+  sortable: SortableApi
+  onSelect: (id: string) => void
+  onClose: (id: string) => void
+  onPinFile?: (fileId: string) => void
+  onContextMenu: (id: string, event: ReactMouseEvent<HTMLDivElement>) => void
+  itemRef?: (el: HTMLDivElement | null) => void
 }) {
-  const { headline, meta, tooltip } = tabCopy(tab);
-  const fileIcon = tab.files[0];
-  const accessibleTooltip =
-    (tab.doneHarnesses?.length ?? 0) > 0
-      ? `${tooltip} · Response complete`
-      : tooltip;
+  const { headline, meta, tooltip } = tabCopy(tab)
+  const fileIcon = tab.files[0]
+  const accessibleTooltip = (tab.doneHarnesses?.length ?? 0) > 0 ? `${tooltip} · Response complete` : tooltip
 
   return (
     <div
       ref={(el) => {
-        sortable.setItemRef(tab.id, el);
-        itemRef?.(el);
+        sortable.setItemRef(tab.id, el)
+        itemRef?.(el)
       }}
       className="reorder-item tab-motion group @container relative flex h-full cursor-default touch-none items-center self-stretch min-w-0 w-full"
       data-tauri-drag-region="false"
       onContextMenu={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onContextMenu(tab.id, event);
+        event.preventDefault()
+        event.stopPropagation()
+        onContextMenu(tab.id, event)
       }}
       onMouseDownCapture={(event) => {
-        if (event.button === 1) event.preventDefault();
+        if (event.button === 1) event.preventDefault()
       }}
       onAuxClick={(event) => {
-        if (event.button !== 1 || !closable) return;
-        event.preventDefault();
-        event.stopPropagation();
-        onClose(tab.id);
+        if (event.button !== 1 || !closable) return
+        event.preventDefault()
+        event.stopPropagation()
+        onClose(tab.id)
       }}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0) return
         if ((event.target as HTMLElement | null)?.closest("[data-no-drag]")) {
-          return;
+          return
         }
-        if (canDrag) sortable.onItemPointerDown(tab.id, event);
+        if (canDrag) sortable.onItemPointerDown(tab.id, event)
       }}
     >
       <button
@@ -351,19 +333,15 @@ function TitleTabItem({
         aria-label={accessibleTooltip}
         data-tauri-drag-region="false"
         onClick={() => {
-          if (sortable.consumeClick()) return;
-          onSelect(tab.id);
+          if (sortable.consumeClick()) return
+          onSelect(tab.id)
         }}
         onDoubleClick={() => {
-          if (tab.previewFileId) onPinFile?.(tab.previewFileId);
+          if (tab.previewFileId) onPinFile?.(tab.previewFileId)
         }}
         className={`relative flex h-7.5 min-w-0 flex-1 cursor-default items-center gap-1.5 self-center rounded-md px-2 text-left ${
           closable ? "pr-7" : "pr-2.5"
-        } ${
-          active
-            ? "bg-selection text-content"
-            : "text-content/50 hover:bg-content/5 hover:text-content"
-        }`}
+        } ${active ? "bg-selection text-content" : "text-content/50 hover:bg-content/5 hover:text-content"}`}
       >
         {tab.harnesses.length > 0 ? (
           <TabHarnesses
@@ -373,12 +351,7 @@ function TitleTabItem({
             dimmed={!active}
           />
         ) : tab.terminal || !fileIcon ? (
-          <Terminal
-            className={`size-3.5 shrink-0 ${
-              active ? "text-content" : "text-content/55"
-            }`}
-            strokeWidth={1.75}
-          />
+          <Terminal className={`size-3.5 shrink-0 ${active ? "text-content" : "text-content/55"}`} strokeWidth={1.75} />
         ) : (
           <span className={!active ? "opacity-55" : undefined}>
             <FileTypeIcon name={fileIcon} isDir={false} size={14} />
@@ -389,9 +362,7 @@ function TitleTabItem({
           <span className="flex min-w-0 items-center gap-1">
             <TabLabel
               className={`leading-tight ${tab.previewFileId ? "italic" : ""} ${
-                meta
-                  ? "text-[13px] @min-[11rem]:text-[10px] @min-[11rem]:font-medium"
-                  : "text-[13px]"
+                meta ? "text-[13px] @min-[11rem]:text-[10px] @min-[11rem]:font-medium" : "text-[13px]"
               }`}
             >
               {headline}
@@ -405,9 +376,7 @@ function TitleTabItem({
             ) : null}
           </span>
           {meta ? (
-            <TabLabel className="hidden text-[10px] leading-tight text-content/45 @min-[11rem]:block">
-              {meta}
-            </TabLabel>
+            <TabLabel className="hidden text-[10px] leading-tight text-content/45 @min-[11rem]:block">{meta}</TabLabel>
           ) : null}
         </span>
       </button>
@@ -420,8 +389,8 @@ function TitleTabItem({
           data-tauri-drag-region="false"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(e) => {
-            e.stopPropagation();
-            onClose(tab.id);
+            e.stopPropagation()
+            onClose(tab.id)
           }}
           className="absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded text-content/50 opacity-0 hover:bg-content/10 hover:text-content group-hover:opacity-100"
         >
@@ -429,18 +398,12 @@ function TitleTabItem({
         </button>
       ) : null}
     </div>
-  );
+  )
 }
 
-function TabStripChevron({
-  side,
-  onClick,
-}: {
-  side: "left" | "right";
-  onClick: () => void;
-}) {
-  const label = side === "left" ? "Scroll tabs left" : "Scroll tabs right";
-  const Icon = side === "left" ? ChevronLeft : ChevronRight;
+function TabStripChevron({ side, onClick }: { side: "left" | "right"; onClick: () => void }) {
+  const label = side === "left" ? "Scroll tabs left" : "Scroll tabs right"
+  const Icon = side === "left" ? ChevronLeft : ChevronRight
   return (
     <button
       type="button"
@@ -455,7 +418,7 @@ function TabStripChevron({
     >
       <Icon className="size-3.5" strokeWidth={1.75} />
     </button>
-  );
+  )
 }
 
 export function IconButton({
@@ -467,13 +430,13 @@ export function IconButton({
   onOpenContextMenu,
   children,
 }: {
-  label: string;
-  active?: boolean;
-  accent?: boolean;
-  disabled?: boolean;
-  onClick?: () => void;
-  onOpenContextMenu?: (x: number, y: number) => void;
-  children: ReactNode;
+  label: string
+  active?: boolean
+  accent?: boolean
+  disabled?: boolean
+  onClick?: () => void
+  onOpenContextMenu?: (x: number, y: number) => void
+  children: ReactNode
 }) {
   return (
     <button
@@ -484,34 +447,30 @@ export function IconButton({
       aria-disabled={disabled}
       data-tauri-drag-region="false"
       onClick={() => {
-        if (disabled) return;
-        onClick?.();
+        if (disabled) return
+        onClick?.()
       }}
       onContextMenu={
         onOpenContextMenu
           ? (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (disabled) return;
-              event.currentTarget.focus();
-              onOpenContextMenu(event.clientX, event.clientY);
+              event.preventDefault()
+              event.stopPropagation()
+              if (disabled) return
+              event.currentTarget.focus()
+              onOpenContextMenu(event.clientX, event.clientY)
             }
           : undefined
       }
       onKeyDown={
         onOpenContextMenu
           ? (event) => {
-              if (
-                event.key !== "ContextMenu" &&
-                !(event.shiftKey && event.key === "F10")
-              )
-                return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (disabled) return;
-              event.currentTarget.focus();
-              const rect = event.currentTarget.getBoundingClientRect();
-              onOpenContextMenu(rect.left, rect.bottom);
+              if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return
+              event.preventDefault()
+              event.stopPropagation()
+              if (disabled) return
+              event.currentTarget.focus()
+              const rect = event.currentTarget.getBoundingClientRect()
+              onOpenContextMenu(rect.left, rect.bottom)
             }
           : undefined
       }
@@ -527,11 +486,11 @@ export function IconButton({
     >
       {children}
     </button>
-  );
+  )
 }
 
 export function DevModeLabel() {
-  if (!import.meta.env.DEV) return null;
+  if (!import.meta.env.DEV) return null
   return (
     <span
       title="Development build"
@@ -539,7 +498,7 @@ export function DevModeLabel() {
     >
       Development
     </span>
-  );
+  )
 }
 
 /** Flex spacer that keeps the Development badge next to the visit arrows. */
@@ -548,7 +507,7 @@ export function DevModeSlot() {
     <div className="flex min-w-0 flex-1 items-center justify-end">
       <DevModeLabel />
     </div>
-  );
+  )
 }
 
 export function TabVisitNav({
@@ -560,52 +519,34 @@ export function TabVisitNav({
   panelActive = false,
   panelLabel = "Toggle Projects",
 }: {
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
-  onTogglePanel?: () => void;
-  panelActive?: boolean;
-  panelLabel?: string;
+  canGoBack?: boolean
+  canGoForward?: boolean
+  onGoBack?: () => void
+  onGoForward?: () => void
+  onTogglePanel?: () => void
+  panelActive?: boolean
+  panelLabel?: string
 }) {
   return (
     <div className="flex shrink-0 items-center">
-      <IconButton
-        label={`Back (${MOD}[)`}
-        disabled={!canGoBack}
-        onClick={onGoBack}
-      >
+      <IconButton label={`Back (${MOD}[)`} disabled={!canGoBack} onClick={onGoBack}>
         <ChevronLeft className="size-3.5" strokeWidth={1.75} />
       </IconButton>
-      <IconButton
-        label={`Forward (${MOD}])`}
-        disabled={!canGoForward}
-        onClick={onGoForward}
-      >
+      <IconButton label={`Forward (${MOD}])`} disabled={!canGoForward} onClick={onGoForward}>
         <ChevronRight className="size-3.5" strokeWidth={1.75} />
       </IconButton>
       {onTogglePanel ? (
-        <IconButton
-          label={panelLabel}
-          active={panelActive}
-          onClick={onTogglePanel}
-        >
+        <IconButton label={panelLabel} active={panelActive} onClick={onTogglePanel}>
           <PanelLeft className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       ) : null}
     </div>
-  );
+  )
 }
 
 /** Back + rail toggle for overlay surfaces when the project rail is closed. */
-export function OverlayNav({
-  onBack,
-  onToggleSidebar,
-}: {
-  onBack?: () => void;
-  onToggleSidebar?: () => void;
-}) {
-  if (!onBack && !onToggleSidebar) return null;
+export function OverlayNav({ onBack, onToggleSidebar }: { onBack?: () => void; onToggleSidebar?: () => void }) {
+  if (!onBack && !onToggleSidebar) return null
   return (
     <div className="flex shrink-0 items-center px-1.5">
       {onBack ? (
@@ -614,15 +555,12 @@ export function OverlayNav({
         </IconButton>
       ) : null}
       {onToggleSidebar ? (
-        <IconButton
-          label={`Toggle Sidebar (${MOD}B)`}
-          onClick={onToggleSidebar}
-        >
+        <IconButton label={`Toggle Sidebar (${MOD}B)`} onClick={onToggleSidebar}>
           <PanelLeft className="size-3.5" strokeWidth={1.75} />
         </IconButton>
       ) : null}
     </div>
-  );
+  )
 }
 
 function TitleBarComponent({
@@ -659,149 +597,132 @@ function TitleBarComponent({
   recents = [],
   onSelectProject,
 }: Props) {
-  const tabIds = tabs.map((tab) => tab.id);
-  const { displayed, setTabNode, finishMotion } = useTabCloseMotion(tabs);
-  const tabStripRef = useRef<HTMLDivElement | null>(null);
-  const paneDropArmed = useRef(false);
-  const externalTabDrop = useMemo<ReorderExternalDrop<string> | undefined>(
-    () => {
-      // A sideways drag sags, so only a deliberate pull below the tab bar
-      // targets a pane. Once armed it stays armed until the pointer is back
-      // over the tabs.
-      const pulledBelowTabs = (event: PointerEvent) => {
-        const bottom = tabStripRef.current?.getBoundingClientRect().bottom ?? 0;
-        if (event.clientY <= bottom) paneDropArmed.current = false;
-        else if (event.clientY >= bottom + PANE_DROP_PULL)
-          paneDropArmed.current = true;
-        return paneDropArmed.current;
-      };
-      return onPlaceOnPane
-        ? {
-            onMove: (tabId, event) => {
-              if (tabId === activeId || !pulledBelowTabs(event)) {
-                setExternalPaneDrop(null);
-                return false;
-              }
-              const over = paneDropFromPoint(event.clientX, event.clientY);
-              setExternalPaneDrop({
-                fromId: tabId,
-                overId: over?.id ?? null,
-                edge: over?.edge ?? "left",
-              });
-              return over != null;
-            },
-            onDrop: (tabId, event) => {
-              if (tabId === activeId || !pulledBelowTabs(event)) return false;
-              const over = paneDropFromPoint(event.clientX, event.clientY);
-              if (!over) return false;
-              onPlaceOnPane(tabId, over.id, over.edge);
-              return true;
-            },
-            onEnd: () => {
-              paneDropArmed.current = false;
-              setExternalPaneDrop(null);
-            },
-          }
-        : undefined;
-    },
-    [activeId, onPlaceOnPane],
-  );
-  const sortable = useAnimatedReorder(tabIds, onReorder, "x", externalTabDrop);
-  const paneToTabDrop = useExternalTitleTabDrop();
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
+  const tabIds = tabs.map((tab) => tab.id)
+  const { displayed, setTabNode, finishMotion } = useTabCloseMotion(tabs)
+  const tabStripRef = useRef<HTMLDivElement | null>(null)
+  const paneDropArmed = useRef(false)
+  const externalTabDrop = useMemo<ReorderExternalDrop<string> | undefined>(() => {
+    // A sideways drag sags, so only a deliberate pull below the tab bar
+    // targets a pane. Once armed it stays armed until the pointer is back
+    // over the tabs.
+    const pulledBelowTabs = (event: PointerEvent) => {
+      const bottom = tabStripRef.current?.getBoundingClientRect().bottom ?? 0
+      if (event.clientY <= bottom) paneDropArmed.current = false
+      else if (event.clientY >= bottom + PANE_DROP_PULL) paneDropArmed.current = true
+      return paneDropArmed.current
+    }
+    return onPlaceOnPane
+      ? {
+          onMove: (tabId, event) => {
+            if (tabId === activeId || !pulledBelowTabs(event)) {
+              setExternalPaneDrop(null)
+              return false
+            }
+            const over = paneDropFromPoint(event.clientX, event.clientY)
+            setExternalPaneDrop({
+              fromId: tabId,
+              overId: over?.id ?? null,
+              edge: over?.edge ?? "left",
+            })
+            return over != null
+          },
+          onDrop: (tabId, event) => {
+            if (tabId === activeId || !pulledBelowTabs(event)) return false
+            const over = paneDropFromPoint(event.clientX, event.clientY)
+            if (!over) return false
+            onPlaceOnPane(tabId, over.id, over.edge)
+            return true
+          },
+          onEnd: () => {
+            paneDropArmed.current = false
+            setExternalPaneDrop(null)
+          },
+        }
+      : undefined
+  }, [activeId, onPlaceOnPane])
+  const sortable = useAnimatedReorder(tabIds, onReorder, "x", externalTabDrop)
+  const paneToTabDrop = useExternalTitleTabDrop()
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   const setTabStripRef = useCallback(
     (el: HTMLDivElement | null) => {
-      tabStripRef.current = el;
-      lockOverscroll(el);
+      tabStripRef.current = el
+      lockOverscroll(el)
     },
     [lockOverscroll],
-  );
-  const [tabOverflow, setTabOverflow] = useState({ left: false, right: false });
+  )
+  const [tabOverflow, setTabOverflow] = useState({ left: false, right: false })
   const [tabMenu, setTabMenu] = useState<{
-    tabId: string;
-    x: number;
-    y: number;
-  } | null>(null);
+    tabId: string
+    x: number
+    y: number
+  } | null>(null)
   const syncTabOverflow = useCallback(() => {
-    const el = tabStripRef.current;
-    const next = el
-      ? tabStripOverflow(el.scrollLeft, el.clientWidth, el.scrollWidth)
-      : { left: false, right: false };
-    setTabOverflow((prev) =>
-      prev.left === next.left && prev.right === next.right ? prev : next,
-    );
-  }, []);
+    const el = tabStripRef.current
+    const next = el ? tabStripOverflow(el.scrollLeft, el.clientWidth, el.scrollWidth) : { left: false, right: false }
+    setTabOverflow((prev) => (prev.left === next.left && prev.right === next.right ? prev : next))
+  }, [])
   const scrollTabsBy = useCallback((direction: -1 | 1) => {
-    const el = tabStripRef.current;
-    if (!el) return;
-    const amount = Math.max(el.clientWidth * 0.6, 112);
-    el.scrollBy({ left: direction * amount, behavior: "smooth" });
-  }, []);
-  const activeTabRef = useRef<HTMLDivElement | null>(null);
-  const canDrag = tabs.length > 1;
+    const el = tabStripRef.current
+    if (!el) return
+    const amount = Math.max(el.clientWidth * 0.6, 112)
+    el.scrollBy({ left: direction * amount, behavior: "smooth" })
+  }, [])
+  const activeTabRef = useRef<HTMLDivElement | null>(null)
+  const canDrag = tabs.length > 1
 
   useEffect(() => {
-    if (sortable.draggingId) return;
+    if (sortable.draggingId) return
     activeTabRef.current?.scrollIntoView({
       inline: "nearest",
       block: "nearest",
-    });
-  }, [activeId, sortable.draggingId]);
+    })
+  }, [activeId, sortable.draggingId])
 
   useLayoutEffect(() => {
-    const el = tabStripRef.current;
-    if (!el) return;
-    syncTabOverflow();
-    el.addEventListener("scroll", syncTabOverflow, { passive: true });
-    const ro = new ResizeObserver(syncTabOverflow);
-    ro.observe(el);
+    const el = tabStripRef.current
+    if (!el) return
+    syncTabOverflow()
+    el.addEventListener("scroll", syncTabOverflow, { passive: true })
+    const ro = new ResizeObserver(syncTabOverflow)
+    ro.observe(el)
     return () => {
-      el.removeEventListener("scroll", syncTabOverflow);
-      ro.disconnect();
-    };
-  }, [syncTabOverflow]);
+      el.removeEventListener("scroll", syncTabOverflow)
+      ro.disconnect()
+    }
+  }, [syncTabOverflow])
 
   useLayoutEffect(() => {
-    syncTabOverflow();
-  }, [activeId, syncTabOverflow, tabs]);
+    syncTabOverflow()
+  }, [activeId, syncTabOverflow, tabs])
 
-  const activeTab = useMemo(
-    () => tabs.find((t) => t.id === activeId),
-    [activeId, tabs],
-  );
+  const activeTab = useMemo(() => tabs.find((t) => t.id === activeId), [activeId, tabs])
   const systemTitle = useMemo(() => {
-    const activeName = activeTab
-      ? activeTab.files[0]
-        ? basename(activeTab.files[0])
-        : activeTab.project
-      : "";
-    const project = cwd ? basename(cwd) : "";
+    const activeName = activeTab ? (activeTab.files[0] ? basename(activeTab.files[0]) : activeTab.project) : ""
+    const project = cwd ? basename(cwd) : ""
     if (activeName && project && activeName !== project) {
-      return `${activeName} — ${project} — Supercode`;
+      return `${activeName} — ${project} — Supercode`
     }
     if (project) {
-      return `${project} — Supercode`;
+      return `${project} — Supercode`
     }
-    return "Supercode";
-  }, [activeTab, cwd]);
+    return "Supercode"
+  }, [activeTab, cwd])
 
   useEffect(() => {
-    document.title = systemTitle;
+    document.title = systemTitle
     try {
-      void getCurrentWindow().setTitle(systemTitle);
+      void getCurrentWindow().setTitle(systemTitle)
     } catch {}
-  }, [systemTitle]);
+  }, [systemTitle])
 
-  const contextTab = tabMenu
-    ? tabs.find((tab) => tab.id === tabMenu.tabId)
-    : undefined;
+  const contextTab = tabMenu ? tabs.find((tab) => tab.id === tabMenu.tabId) : undefined
   const contextCloseIds = contextTab
     ? {
         others: titleTabContextCloseIds(tabs, contextTab.id, "others"),
         right: titleTabContextCloseIds(tabs, contextTab.id, "right"),
         left: titleTabContextCloseIds(tabs, contextTab.id, "left"),
       }
-    : null;
+    : null
   const contextMenuItems: ExplorerMenuItem[] = contextTab
     ? [
         {
@@ -874,46 +795,42 @@ function TitleBarComponent({
             ]
           : []),
       ]
-    : [];
+    : []
 
   const onPickTabMenu = (id: string) => {
-    if (!contextTab || !contextCloseIds) return;
-    setTabMenu(null);
+    if (!contextTab || !contextCloseIds) return
+    setTabMenu(null)
     if (id === "close") {
-      onClose(contextTab.id);
-      return;
+      onClose(contextTab.id)
+      return
     }
     if (id === "archive") {
-      onArchiveTab?.(contextTab.id);
-      return;
+      onArchiveTab?.(contextTab.id)
+      return
     }
     if (id === "delete") {
-      onDeleteTab?.(contextTab.id);
-      return;
+      onDeleteTab?.(contextTab.id)
+      return
     }
     if (id === "all") {
-      onCloseAll?.(tabIds);
-      return;
+      onCloseAll?.(tabIds)
+      return
     }
     if (id === "others" || id === "right" || id === "left") {
-      onCloseMany(contextCloseIds[id], contextTab.id);
+      onCloseMany(contextCloseIds[id], contextTab.id)
     }
-  };
+  }
 
-  const railClosed = !projectRailOpen;
-  const showCurrentProject = looksLikeProject(cwd);
+  const railClosed = !projectRailOpen
+  const showCurrentProject = looksLikeProject(cwd)
   // Until a project is picked, the rail and the sidebar hide, so nothing
   // project-scoped is actionable and the window controls need room.
-  const projectless = !showCurrentProject;
+  const projectless = !showCurrentProject
   // An open project is labeled in the sidebar, above Sessions / Explorer /
   // Changes. Without a project that sidebar is gone, so the picker stays here.
-  const showProjectButton =
-    railClosed && Boolean(onSelectProject) && !showCurrentProject;
+  const showProjectButton = railClosed && Boolean(onSelectProject) && !showCurrentProject
   const showTrailingActions =
-    !assistant &&
-    projectless &&
-    railClosed &&
-    Boolean(onOpenInbox || onOpenNotes || onOpenSettings);
+    !assistant && projectless && railClosed && Boolean(onOpenInbox || onOpenNotes || onOpenSettings)
   const trailingControls =
     showTrailingActions ||
     (assistant && (onToggleAssistantOverview || onOpenAssistantSettings)) ||
@@ -939,10 +856,7 @@ function TitleBarComponent({
               </button>
             ) : null}
             {onOpenAssistantSettings ? (
-              <IconButton
-                label={`${assistant.look.name} settings`}
-                onClick={onOpenAssistantSettings}
-              >
+              <IconButton label={`${assistant.look.name} settings`} onClick={onOpenAssistantSettings}>
                 <Settings className="size-3.5" strokeWidth={1.75} />
               </IconButton>
             ) : null}
@@ -969,7 +883,7 @@ function TitleBarComponent({
         ) : null}
         {!IS_MAC && !hideWindowControls ? <WindowControls /> : null}
       </div>
-    ) : null;
+    ) : null
 
   // "deep" drags from anywhere in the subtree. The bare attribute only drags
   // on a direct hit, which left every label and spacer dead. Tauri still
@@ -1001,10 +915,7 @@ function TitleBarComponent({
         <>
           <div className="w-[78px] shrink-0" />
           <div className="flex shrink-0 items-center px-1.5">
-            <IconButton
-              label={`Toggle Sidebar (${MOD}B)`}
-              onClick={onToggleSidebar}
-            >
+            <IconButton label={`Toggle Sidebar (${MOD}B)`} onClick={onToggleSidebar}>
               <PanelLeft className="size-3.5" strokeWidth={1.75} />
             </IconButton>
           </div>
@@ -1012,13 +923,8 @@ function TitleBarComponent({
       ) : null}
       {!sessionSidebarOpen && !projectless && onToggleSessionSidebar ? (
         <div className="flex shrink-0 items-center px-1.5">
-          {IS_MAC && railClosed && !compactRail ? (
-            <div className="w-[70px] shrink-0" />
-          ) : null}
-          <IconButton
-            label={`Toggle Session Sidebar (${MOD}${SHIFT}B)`}
-            onClick={onToggleSessionSidebar}
-          >
+          {IS_MAC && railClosed && !compactRail ? <div className="w-[70px] shrink-0" /> : null}
+          <IconButton label={`Toggle Session Sidebar (${MOD}${SHIFT}B)`} onClick={onToggleSessionSidebar}>
             <DashboardSquare className="size-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
@@ -1036,41 +942,33 @@ function TitleBarComponent({
         </CwdPicker>
       ) : null}
 
-      <div
-        className={`flex min-w-0 flex-1 items-stretch${
-          showProjectButton ? " border-l border-stroke" : ""
-        }`}
-      >
+      <div className={`flex min-w-0 flex-1 items-stretch${showProjectButton ? " border-l border-stroke" : ""}`}>
         {assistant ? (
           <AssistantTitle look={assistant.look} state={assistant.state} />
         ) : (
           <div
             className="relative h-full min-w-0 flex-1 overflow-hidden"
             onWheel={(event) => {
-              const el = tabStripRef.current;
-              if (!el || el.scrollWidth <= el.clientWidth) return;
+              const el = tabStripRef.current
+              if (!el || el.scrollWidth <= el.clientWidth) return
               if (event.deltaX === 0 && event.deltaY !== 0) {
-                el.scrollLeft += event.deltaY;
+                el.scrollLeft += event.deltaY
               }
             }}
           >
-            {tabOverflow.left ? (
-              <TabStripChevron side="left" onClick={() => scrollTabsBy(-1)} />
-            ) : null}
-            {tabOverflow.right ? (
-              <TabStripChevron side="right" onClick={() => scrollTabsBy(1)} />
-            ) : null}
+            {tabOverflow.left ? <TabStripChevron side="left" onClick={() => scrollTabsBy(-1)} /> : null}
+            {tabOverflow.right ? <TabStripChevron side="right" onClick={() => scrollTabsBy(1)} /> : null}
             <div
               ref={setTabStripRef}
               data-title-tab-strip
               className="scrollbar-none flex h-full min-w-0 cursor-default items-center gap-0.5 overflow-x-auto overflow-y-hidden overscroll-none pl-1.5 pr-2.5"
             >
               {displayed.map((entry) => {
-                const tab = entry.item;
+                const tab = entry.item
                 const shell = (
                   <div
                     ref={(el) => {
-                      if (!entry.closing) setTabNode(tab.id, el);
+                      if (!entry.closing) setTabNode(tab.id, el)
                     }}
                     className={
                       entry.closing || entry.opening
@@ -1085,18 +983,14 @@ function TitleBarComponent({
                       <span
                         data-pane-tab-drop-hint
                         className={`pointer-events-none absolute inset-y-1 z-50 w-0.5 rounded-full bg-accent shadow-[0_0_8px_var(--color-accent)] ${
-                          paneToTabDrop.position === "before"
-                            ? "left-0"
-                            : "right-0"
+                          paneToTabDrop.position === "before" ? "left-0" : "right-0"
                         }`}
                       />
                     ) : null}
                     <TitleTabItem
                       tab={tab}
                       active={!entry.closing && tab.id === activeId}
-                      closable={
-                        !entry.closing && titleTabClosable(tab, tabs.length)
-                      }
+                      closable={!entry.closing && titleTabClosable(tab, tabs.length)}
                       canDrag={!entry.closing && canDrag}
                       sortable={sortable}
                       onSelect={onSelect}
@@ -1112,13 +1006,13 @@ function TitleBarComponent({
                       itemRef={
                         !entry.closing && tab.id === activeId
                           ? (el) => {
-                              activeTabRef.current = el;
+                              activeTabRef.current = el
                             }
                           : undefined
                       }
                     />
                   </div>
-                );
+                )
                 if (entry.closing || entry.opening) {
                   return (
                     <TabWidthMotion
@@ -1129,13 +1023,13 @@ function TitleBarComponent({
                     >
                       {shell}
                     </TabWidthMotion>
-                  );
+                  )
                 }
                 return (
                   <div key={tab.id} className="contents">
                     {shell}
                   </div>
-                );
+                )
               })}
             </div>
           </div>
@@ -1162,18 +1056,15 @@ function TitleBarComponent({
         />
       ) : null}
     </header>
-  );
+  )
 }
 
-export const TitleBar = memo(TitleBarComponent);
+export const TitleBar = memo(TitleBarComponent)
 
 /** In an Assistant's view the title bar names it and shows its status. */
 function AssistantTitle({ look, state }: { look: AssistantLook; state: AssistantState }) {
   return (
-    <div
-      data-assistant-title
-      className="flex min-w-0 flex-1 items-center gap-2 px-4"
-    >
+    <div data-assistant-title className="flex min-w-0 flex-1 items-center gap-2 px-4">
       <PixelMascot
         name={look.mascot}
         color={look.color}
@@ -1181,17 +1072,13 @@ function AssistantTitle({ look, state }: { look: AssistantLook; state: Assistant
         still={state.status === "idle"}
         className="size-4 shrink-0"
       />
-      <span className="min-w-0 truncate text-[13px] font-medium text-content">
-        {look.name}
-      </span>
+      <span className="min-w-0 truncate text-[13px] font-medium text-content">{look.name}</span>
       <span
         data-assistant-status={state.status}
-        className={`shrink-0 text-[12px] ${
-          state.status === "needs-you" ? "text-accent" : "text-content/45"
-        }`}
+        className={`shrink-0 text-[12px] ${state.status === "needs-you" ? "text-accent" : "text-content/45"}`}
       >
         {ASSISTANT_STATUS_LABEL[state.status]}
       </span>
     </div>
-  );
+  )
 }

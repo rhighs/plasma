@@ -35,7 +35,7 @@ export function jitCompatCheck(isEnabled: boolean | undefined) {
   }
 }
 
-export function orderSelectedFields<TColumn extends Column>(
+export function orderSelectedFields<_TColumn extends Column>(
   fields: Record<string, unknown>,
   pathPrefix?: string[],
 ): SelectedFieldsOrdered {

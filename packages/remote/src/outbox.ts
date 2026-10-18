@@ -152,7 +152,8 @@ export function make(path: string): Effect.Effect<Interface> {
     trimAndRecord()
 
     const owed = () =>
-      (db.query("SELECT EXISTS (SELECT 1 FROM outbox_resync WHERE id = 1) AS owed").get() as { owed: number }).owed === 1
+      (db.query("SELECT EXISTS (SELECT 1 FROM outbox_resync WHERE id = 1) AS owed").get() as { owed: number }).owed ===
+      1
 
     const entry = (value: Row): Entry => ({
       seq: Number(value.seq),

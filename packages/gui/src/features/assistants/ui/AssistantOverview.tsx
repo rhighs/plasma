@@ -1,104 +1,90 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconButton } from "../../../app/shell/TitleBar";
-import {
-  Clock,
-  File,
-  FileDiff,
-  ListBullet,
-  ListFilter,
-  MessageMultiple,
-  Plus,
-  Search,
-} from "../../../shared/ui/icons";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { artifactLabel, type ArtifactCard } from "../../artifacts/artifacts";
-import type { SessionSummary } from "../../sessions/data/sessionStore";
-import type { AssistantSpawnedSession, Session } from "../../sessions/model/session";
-import type { AssistantLook, AssistantState } from "../model/assistant";
-import { HABITS_MAX } from "../model/assistantHabits";
-import { HabitPage } from "./HabitPage";
-import { NewHabitPage } from "./NewHabitPage";
-import { habitActions, HabitsList, useHabits } from "./AssistantHabits";
-import { ArtifactReader } from "../../artifacts/ui/ArtifactPanel";
-import { ArtifactIcon } from "../../artifacts/ui/ArtifactCard";
-import {
-  LaunchedSessionPage,
-  AssistantSessionList,
-  type ShownAssistantSession,
-} from "./AssistantSessionList";
-import { EmptyState } from "./assistantPanelParts";
-import { PanelStack, type StackPage } from "./PanelStack";
-import { SessionFiltersMenu } from "../../sessions/ui/SessionFiltersMenu";
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { IconButton } from "../../../app/shell/TitleBar"
+import { Clock, File, FileDiff, ListBullet, ListFilter, MessageMultiple, Plus, Search } from "../../../shared/ui/icons"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { artifactLabel, type ArtifactCard } from "../../artifacts/artifacts"
+import type { SessionSummary } from "../../sessions/data/sessionStore"
+import type { AssistantSpawnedSession, Session } from "../../sessions/model/session"
+import type { AssistantLook, AssistantState } from "../model/assistant"
+import { HABITS_MAX } from "../model/assistantHabits"
+import { HabitPage } from "./HabitPage"
+import { NewHabitPage } from "./NewHabitPage"
+import { habitActions, HabitsList, useHabits } from "./AssistantHabits"
+import { ArtifactReader } from "../../artifacts/ui/ArtifactPanel"
+import { ArtifactIcon } from "../../artifacts/ui/ArtifactCard"
+import { LaunchedSessionPage, AssistantSessionList, type ShownAssistantSession } from "./AssistantSessionList"
+import { EmptyState } from "./assistantPanelParts"
+import { PanelStack, type StackPage } from "./PanelStack"
+import { SessionFiltersMenu } from "../../sessions/ui/SessionFiltersMenu"
 import {
   DEFAULT_SESSION_SIDEBAR_FILTERS,
   hasActiveSessionFilters,
   type SessionSidebarFilters,
-} from "../../sessions/model/sessionFilters";
-import { HARNESSES, type HarnessId } from "../../sessions/model/session";
-import { AssistantSidebar, AssistantSidebarHeader } from "./AssistantSidebar";
-import type { SessionChangeTotals } from "../../sessions/ui/SessionReview";
-import { AssistantChangesView, type AssistantChangesRequest } from "./AssistantChangesView";
+} from "../../sessions/model/sessionFilters"
+import { HARNESSES, type HarnessId } from "../../sessions/model/session"
+import { AssistantSidebar, AssistantSidebarHeader } from "./AssistantSidebar"
+import type { SessionChangeTotals } from "../../sessions/ui/SessionReview"
+import { AssistantChangesView, type AssistantChangesRequest } from "./AssistantChangesView"
 
-export type AssistantOverviewTab =
-  "activity" | "sessions" | "habits" | "documents" | "changes";
+export type AssistantOverviewTab = "activity" | "sessions" | "habits" | "documents" | "changes"
 
 // Activity sits apart, beside the panel toggle, since it follows the chat.
 const TABS: {
-  id: Exclude<AssistantOverviewTab, "activity">;
-  label: string;
-  icon: typeof Clock;
+  id: Exclude<AssistantOverviewTab, "activity">
+  label: string
+  icon: typeof Clock
 }[] = [
   { id: "sessions", label: "Sessions", icon: MessageMultiple },
   { id: "documents", label: "Documents", icon: File },
   { id: "habits", label: "Habits", icon: Clock },
   { id: "changes", label: "Changes", icon: FileDiff },
-];
+]
 
 /** The conversation's recorded changes, reviewed and committed on their tab. */
 export type AssistantOverviewChanges = {
-  sessionId: string;
-  cwd: string;
+  sessionId: string
+  cwd: string
   /** Null while the conversation has no changes. */
-  totals: SessionChangeTotals | null;
-  request: AssistantChangesRequest;
-  textHarness?: HarnessId;
+  totals: SessionChangeTotals | null
+  request: AssistantChangesRequest
+  textHarness?: HarnessId
   /** The projects the Assistant works on. */
-  projects: readonly string[];
-};
+  projects: readonly string[]
+}
 
-type Route = { kind: "new-habit" } | { kind: "habit"; id: string };
+type Route = { kind: "new-habit" } | { kind: "habit"; id: string }
 
 type Props = {
-  open: boolean;
-  assistantId: string;
+  open: boolean
+  assistantId: string
   /** Its conversation's folder, which habits run in. */
-  cwd: string;
-  agent: AssistantLook;
-  state: AssistantState;
+  cwd: string
+  agent: AssistantLook
+  state: AssistantState
   /** Every session it has started, oldest first. */
-  launches: readonly AssistantSpawnedSession[];
-  sessions: readonly Session[];
-  history?: readonly SessionSummary[];
+  launches: readonly AssistantSpawnedSession[]
+  sessions: readonly Session[]
+  history?: readonly SessionSummary[]
   /** Documents it has written, oldest first. */
-  documents: readonly ArtifactCard[];
-  changes?: AssistantOverviewChanges;
+  documents: readonly ArtifactCard[]
+  changes?: AssistantOverviewChanges
   /** The steps of the turn picked from the chat, if one is. */
-  activity?: ReactNode;
-  tab: AssistantOverviewTab;
-  onTabChange: (tab: AssistantOverviewTab) => void;
-  onOpenSession: (sessionId: string) => void | Promise<void>;
+  activity?: ReactNode
+  tab: AssistantOverviewTab
+  onTabChange: (tab: AssistantOverviewTab) => void
+  onOpenSession: (sessionId: string) => void | Promise<void>
   /** A session it started, open over the list until Back. */
-  shownSession?: ShownAssistantSession;
-  onBackFromSession?: () => void;
-  onOpenSessionInWorkspace?: (sessionId: string) => void | Promise<void>;
+  shownSession?: ShownAssistantSession
+  onBackFromSession?: () => void
+  onOpenSessionInWorkspace?: (sessionId: string) => void | Promise<void>
   /** A document it wrote, open over the list until Back. */
-  shownDocumentId?: string;
-  onBackFromDocument?: () => void;
-  onOpenFile?: (path: string) => void;
-  onOpenDocument: (id: string) => void;
-  onClose: () => void;
-  windowControls?: ReactNode;
-};
+  shownDocumentId?: string
+  onBackFromDocument?: () => void
+  onOpenFile?: (path: string) => void
+  onOpenDocument: (id: string) => void
+  onClose: () => void
+  windowControls?: ReactNode
+}
 
 /**
  * The Assistant's work at a glance: the sessions it started, its habits and the
@@ -129,31 +115,27 @@ export function AssistantOverview({
   onClose,
   windowControls,
 }: Props) {
-  const lock = useLockOverscroll<HTMLDivElement>();
-  const habits = useHabits(assistantId, state.status);
-  const actions = habitActions(assistantId);
-  const [routes, setRoutes] = useState<Route[]>([]);
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<SessionSidebarFilters>(
-    DEFAULT_SESSION_SIDEBAR_FILTERS,
-  );
+  const lock = useLockOverscroll<HTMLDivElement>()
+  const habits = useHabits(assistantId, state.status)
+  const actions = habitActions(assistantId)
+  const [routes, setRoutes] = useState<Route[]>([])
+  const [query, setQuery] = useState("")
+  const [filters, setFilters] = useState<SessionSidebarFilters>(DEFAULT_SESSION_SIDEBAR_FILTERS)
   // Once opened, the changes stay mounted so a commit draft survives a look
   // at another tab.
-  const [changesVisited, setChangesVisited] = useState(tab === "changes");
-  if (tab === "changes" && !changesVisited) setChangesVisited(true);
+  const [changesVisited, setChangesVisited] = useState(tab === "changes")
+  if (tab === "changes" && !changesVisited) setChangesVisited(true)
   // The activity button toggles back to the tab it was opened from.
-  const lastTab = useRef<AssistantOverviewTab>(
-    tab === "activity" ? "sessions" : tab,
-  );
-  if (tab !== "activity") lastTab.current = tab;
+  const lastTab = useRef<AssistantOverviewTab>(tab === "activity" ? "sessions" : tab)
+  if (tab !== "activity") lastTab.current = tab
   // Another Assistant starts at its own front page, with all its sessions.
   useEffect(() => {
-    setRoutes([]);
-    setQuery("");
-    setFilters(DEFAULT_SESSION_SIDEBAR_FILTERS);
-  }, [assistantId]);
-  const push = (route: Route) => setRoutes((current) => [...current, route]);
-  const back = () => setRoutes((current) => current.slice(0, -1));
+    setRoutes([])
+    setQuery("")
+    setFilters(DEFAULT_SESSION_SIDEBAR_FILTERS)
+  }, [assistantId])
+  const push = (route: Route) => setRoutes((current) => [...current, route])
+  const back = () => setRoutes((current) => current.slice(0, -1))
 
   const pages: StackPage[] = routes.flatMap((route, depth): StackPage[] => {
     if (route.kind === "new-habit")
@@ -162,10 +144,10 @@ export function AssistantOverview({
           key: "new-habit",
           node: <NewHabitPage assistantId={assistantId} onBack={back} onCreated={back} />,
         },
-      ];
+      ]
     // A habit removed while open closes its page.
-    const habit = habits?.find((entry) => entry.id === route.id);
-    if (!habit) return [];
+    const habit = habits?.find((entry) => entry.id === route.id)
+    if (!habit) return []
     return [
       {
         key: `habit:${route.id}:${depth}`,
@@ -178,14 +160,14 @@ export function AssistantOverview({
             onRunNow={() => actions.runNow(habit.id)}
             onToggle={() => actions.toggle(habit.id)}
             onRemove={() => {
-              actions.remove(habit.id);
-              back();
+              actions.remove(habit.id)
+              back()
             }}
           />
         ),
       },
-    ];
-  });
+    ]
+  })
 
   // What the overview opened goes on top of everything, the way it would
   // from the list beneath.
@@ -196,15 +178,13 @@ export function AssistantOverview({
         <LaunchedSessionPage
           title={shownSession.title}
           onBack={onBackFromSession}
-          onOpenInWorkspace={() =>
-            onOpenSessionInWorkspace(shownSession.sessionId)
-          }
+          onOpenInWorkspace={() => onOpenSessionInWorkspace(shownSession.sessionId)}
           onClose={onClose}
         >
           {shownSession.pane}
         </LaunchedSessionPage>
       ),
-    });
+    })
   if (shownDocumentId)
     pages.push({
       key: `document:${shownDocumentId}`,
@@ -219,15 +199,15 @@ export function AssistantOverview({
           />
         </div>
       ),
-    });
+    })
 
-  const habitsFull = !habits || habits.length >= HABITS_MAX;
+  const habitsFull = !habits || habits.length >= HABITS_MAX
   const counts: Record<(typeof TABS)[number]["id"], number | undefined> = {
     sessions: launches.length,
     habits: habits?.length,
     documents: documents.length,
     changes: changes?.totals?.files,
-  };
+  }
 
   return (
     <AssistantSidebar
@@ -241,19 +221,13 @@ export function AssistantOverview({
         {/* Pages replace this header too, keeping their back button at the top. */}
         <AssistantSidebarHeader
           title="Overview"
-          heading={
-            <OverviewTabs tab={tab} counts={counts} onChange={onTabChange} />
-          }
+          heading={<OverviewTabs tab={tab} counts={counts} onChange={onTabChange} />}
           onClose={onClose}
           actions={
             <>
               {tab === "habits" ? (
                 <IconButton
-                  label={
-                    habits && habits.length >= HABITS_MAX
-                      ? `At most ${HABITS_MAX} habits`
-                      : "New habit"
-                  }
+                  label={habits && habits.length >= HABITS_MAX ? `At most ${HABITS_MAX} habits` : "New habit"}
                   disabled={habitsFull}
                   onClick={() => push({ kind: "new-habit" })}
                 >
@@ -264,13 +238,9 @@ export function AssistantOverview({
                 label="Activity"
                 icon={ListBullet}
                 selected={tab === "activity"}
-                aria-label={
-                  tab === "activity" ? "Hide activity" : "Show activity"
-                }
+                aria-label={tab === "activity" ? "Hide activity" : "Show activity"}
                 aria-pressed={tab === "activity"}
-                onClick={() =>
-                  onTabChange(tab === "activity" ? lastTab.current : "activity")
-                }
+                onClick={() => onTabChange(tab === "activity" ? lastTab.current : "activity")}
               />
             </>
           }
@@ -281,9 +251,7 @@ export function AssistantOverview({
             onQueryChange={setQuery}
             filters={filters}
             onFiltersChange={setFilters}
-            harnesses={HARNESSES.filter((harness) =>
-              launches.some((launch) => launch.harness === harness),
-            )}
+            harnesses={HARNESSES.filter((harness) => launches.some((launch) => launch.harness === harness))}
           />
         ) : null}
         {changes && changesVisited ? (
@@ -307,11 +275,7 @@ export function AssistantOverview({
         <div
           ref={lock}
           role="tabpanel"
-          aria-label={
-            tab === "activity"
-              ? "Activity"
-              : TABS.find((entry) => entry.id === tab)?.label
-          }
+          aria-label={tab === "activity" ? "Activity" : TABS.find((entry) => entry.id === tab)?.label}
           hidden={tab === "changes"}
           className="min-h-0 flex-1 overflow-y-auto overscroll-none px-2 py-2"
           data-assistant-overview={tab === "changes" ? undefined : tab}
@@ -319,8 +283,7 @@ export function AssistantOverview({
           {tab === "activity" ? (
             (activity ?? (
               <EmptyState icon={ListBullet}>
-                Select the activity on one of {agent.name}&apos;s messages to
-                see each step it took.
+                Select the activity on one of {agent.name}&apos;s messages to see each step it took.
               </EmptyState>
             ))
           ) : tab === "sessions" ? (
@@ -340,8 +303,8 @@ export function AssistantOverview({
               </div>
             ) : (
               <EmptyState icon={MessageMultiple}>
-                Ask {agent.name} to start a session on one of your projects,
-                like a bug fix or a review, and it shows up here.
+                Ask {agent.name} to start a session on one of your projects, like a bug fix or a review, and it shows up
+                here.
               </EmptyState>
             )
           ) : tab === "habits" ? (
@@ -351,8 +314,7 @@ export function AssistantOverview({
               onOpen={(id) => push({ kind: "habit", id })}
               empty={
                 <EmptyState icon={Clock}>
-                  Ask {agent.name} to put recurring work on a schedule, like a
-                  morning digest or a weekly report.
+                  Ask {agent.name} to put recurring work on a schedule, like a morning digest or a weekly report.
                 </EmptyState>
               }
             />
@@ -366,14 +328,13 @@ export function AssistantOverview({
             </ul>
           ) : (
             <EmptyState icon={File}>
-              Ask {agent.name} to write something up, like a plan or a summary,
-              and it shows up here.
+              Ask {agent.name} to write something up, like a plan or a summary, and it shows up here.
             </EmptyState>
           )}
         </div>
       </PanelStack>
     </AssistantSidebar>
-  );
+  )
 }
 
 /** The sidebar's session search and filters, over the Assistant's sessions. */
@@ -384,15 +345,15 @@ function SessionSearchBar({
   onFiltersChange,
   harnesses,
 }: {
-  query: string;
-  onQueryChange: (query: string) => void;
-  filters: SessionSidebarFilters;
-  onFiltersChange: (filters: SessionSidebarFilters) => void;
-  harnesses: HarnessId[];
+  query: string
+  onQueryChange: (query: string) => void
+  filters: SessionSidebarFilters
+  onFiltersChange: (filters: SessionSidebarFilters) => void
+  harnesses: HarnessId[]
 }) {
-  const filterButton = useRef<HTMLButtonElement>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const active = hasActiveSessionFilters(filters);
+  const filterButton = useRef<HTMLButtonElement>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const active = hasActiveSessionFilters(filters)
   return (
     <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stroke px-2">
       <div className="relative flex h-7 min-w-0 flex-1 items-center">
@@ -408,10 +369,10 @@ function SessionSearchBar({
           autoCapitalize="off"
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || !query) return;
-            event.preventDefault();
-            event.stopPropagation();
-            onQueryChange("");
+            if (event.key !== "Escape" || !query) return
+            event.preventDefault()
+            event.stopPropagation()
+            onQueryChange("")
           }}
           className="h-full w-full min-w-0 rounded-md bg-transparent py-0 pl-7 pr-2 text-[12px] text-content outline-none placeholder:text-content/35"
         />
@@ -424,9 +385,9 @@ function SessionSearchBar({
         aria-expanded={!!menu}
         aria-haspopup="menu"
         onClick={() => {
-          if (menu) return setMenu(null);
-          const rect = filterButton.current?.getBoundingClientRect();
-          if (rect) setMenu({ x: rect.right - 228, y: rect.bottom + 2 });
+          if (menu) return setMenu(null)
+          const rect = filterButton.current?.getBoundingClientRect()
+          if (rect) setMenu({ x: rect.right - 228, y: rect.bottom + 2 })
         }}
         className={`grid size-6 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content ${
           menu || active ? "bg-selection text-content" : ""
@@ -446,7 +407,7 @@ function SessionSearchBar({
         />
       ) : null}
     </div>
-  );
+  )
 }
 
 /**
@@ -458,18 +419,14 @@ function OverviewTabs({
   counts,
   onChange,
 }: {
-  tab: AssistantOverviewTab;
-  counts: Record<(typeof TABS)[number]["id"], number | undefined>;
-  onChange: (tab: AssistantOverviewTab) => void;
+  tab: AssistantOverviewTab
+  counts: Record<(typeof TABS)[number]["id"], number | undefined>
+  onChange: (tab: AssistantOverviewTab) => void
 }) {
   return (
-    <div
-      role="tablist"
-      aria-label="Overview"
-      className="-ml-2 flex items-center gap-0.5"
-    >
+    <div role="tablist" aria-label="Overview" className="-ml-2 flex items-center gap-0.5">
       {TABS.map(({ id, label, icon }) => {
-        const selected = id === tab;
+        const selected = id === tab
         return (
           <TabButton
             key={id}
@@ -485,10 +442,10 @@ function OverviewTabs({
             aria-label={label}
             onClick={() => onChange(id)}
           />
-        );
+        )
       })}
     </div>
-  );
+  )
 }
 
 /**
@@ -504,16 +461,16 @@ function TabButton({
   onClick,
   ...aria
 }: {
-  label: string;
-  icon: typeof Clock;
-  selected: boolean;
-  count?: number;
-  dot?: boolean;
-  onClick: () => void;
-  role?: "tab";
-  "aria-selected"?: boolean;
-  "aria-pressed"?: boolean;
-  "aria-label": string;
+  label: string
+  icon: typeof Clock
+  selected: boolean
+  count?: number
+  dot?: boolean
+  onClick: () => void
+  role?: "tab"
+  "aria-selected"?: boolean
+  "aria-pressed"?: boolean
+  "aria-label": string
 }) {
   return (
     <button
@@ -523,21 +480,13 @@ function TabButton({
       data-tauri-drag-region="false"
       onClick={onClick}
       className={`flex h-6 items-center rounded-md px-2 text-[12px] transition-colors duration-200 ${
-        selected
-          ? "bg-content/8 text-content"
-          : "text-content/45 hover:bg-content/5 hover:text-content/80"
+        selected ? "bg-content/8 text-content" : "text-content/45 hover:bg-content/5 hover:text-content/80"
       }`}
     >
       {dot ? (
         <span className="relative grid shrink-0" data-changes-dot>
-          <Icon
-            className="overview-tab-icon-with-dot size-3.5"
-            strokeWidth={1.75}
-          />
-          <span
-            aria-hidden
-            className="absolute -top-0.5 left-2.5 size-1.5 rounded-full bg-accent"
-          />
+          <Icon className="overview-tab-icon-with-dot size-3.5" strokeWidth={1.75} />
+          <span aria-hidden className="absolute -top-0.5 left-2.5 size-1.5 rounded-full bg-accent" />
         </span>
       ) : (
         <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
@@ -559,18 +508,12 @@ function TabButton({
         </span>
       </span>
     </button>
-  );
+  )
 }
 
 /** A document it wrote, laid out like a habit; opens in the reader. */
-function DocumentRow({
-  card,
-  onOpen,
-}: {
-  card: ArtifactCard;
-  onOpen: (id: string) => void;
-}) {
-  const label = artifactLabel(card.kind);
+function DocumentRow({ card, onOpen }: { card: ArtifactCard; onOpen: (id: string) => void }) {
+  const label = artifactLabel(card.kind)
   return (
     <button
       type="button"
@@ -579,20 +522,13 @@ function DocumentRow({
       onClick={() => onOpen(card.id)}
       className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-content/5"
     >
-      <span
-        aria-hidden
-        className="grid size-7 shrink-0 place-items-center rounded-md bg-content/6 text-content/60"
-      >
+      <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-md bg-content/6 text-content/60">
         <ArtifactIcon kind={card.kind} className="size-3.5" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[12px] leading-5 text-content/85">
-          {card.title}
-        </span>
-        <span className="truncate text-[11px] leading-4 text-content/40">
-          {card.summary || label}
-        </span>
+        <span className="truncate text-[12px] leading-5 text-content/85">{card.title}</span>
+        <span className="truncate text-[11px] leading-4 text-content/40">{card.summary || label}</span>
       </span>
     </button>
-  );
+  )
 }

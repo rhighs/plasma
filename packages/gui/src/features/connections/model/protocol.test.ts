@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { applySessionSync, type HostSession } from "./protocol";
+import { expect, it } from "vitest"
+import { applySessionSync, type HostSession } from "./protocol"
 
 const known: HostSession = {
   projectId: "project",
@@ -20,7 +20,7 @@ const known: HostSession = {
       { id: "reply", role: "assistant", text: "Work", streaming: true },
     ],
   },
-};
+}
 
 it("applies changed blocks and keeps unchanged ones", () => {
   const next = applySessionSync(known, {
@@ -32,27 +32,19 @@ it("applies changed blocks and keeps unchanged ones", () => {
       { id: "reply", role: "assistant", text: "Work done" },
       { id: "done", role: "system", text: "Finished" },
     ],
-  });
-  expect(next.revision).toBe(6);
-  expect(next.session.busy).toBe(false);
-  expect(next.session.blocks.map((block) => block.text)).toEqual([
-    "Do it",
-    "Work done",
-    "Finished",
-  ]);
-  expect(next.session.blocks[0]).toBe(known.session.blocks[0]);
-});
+  })
+  expect(next.revision).toBe(6)
+  expect(next.session.busy).toBe(false)
+  expect(next.session.blocks.map((block) => block.text)).toEqual(["Do it", "Work done", "Finished"])
+  expect(next.session.blocks[0]).toBe(known.session.blocks[0])
+})
 
 it("returns the known value when nothing changed", () => {
-  expect(applySessionSync(known, { kind: "unchanged", revision: 4 })).toBe(
-    known,
-  );
-});
+  expect(applySessionSync(known, { kind: "unchanged", revision: 4 })).toBe(known)
+})
 
 it("rejects deltas that do not apply, so the caller loads a snapshot", () => {
-  expect(() =>
-    applySessionSync(known, { kind: "unchanged", revision: 3 }),
-  ).toThrow();
+  expect(() => applySessionSync(known, { kind: "unchanged", revision: 3 })).toThrow()
   expect(() =>
     applySessionSync(known, {
       kind: "delta",
@@ -61,8 +53,6 @@ it("rejects deltas that do not apply, so the caller loads a snapshot", () => {
       blockIds: ["user", "unknown"],
       blocks: [],
     }),
-  ).toThrow();
-  expect(() =>
-    applySessionSync(undefined, { kind: "unchanged", revision: 4 }),
-  ).toThrow();
-});
+  ).toThrow()
+  expect(() => applySessionSync(undefined, { kind: "unchanged", revision: 4 })).toThrow()
+})

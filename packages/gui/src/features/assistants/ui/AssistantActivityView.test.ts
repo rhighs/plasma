@@ -1,33 +1,33 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Block } from "../../sessions/model/session";
-import { AssistantActivityView } from "./AssistantActivityView";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import type { Block } from "../../sessions/model/session"
+import { AssistantActivityView } from "./AssistantActivityView"
 
-let container: HTMLDivElement;
-let root: Root;
-const onApproval = vi.fn();
+let container: HTMLDivElement
+let root: Root
+const onApproval = vi.fn()
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.clearAllMocks()
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   vi.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
       disconnect() {}
     },
-  );
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  )
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
 
 function render(blocks: Block[], live = false) {
   act(() =>
@@ -39,7 +39,7 @@ function render(blocks: Block[], live = false) {
         onApproval,
       }),
     ),
-  );
+  )
 }
 
 it("shows the complete chronological trail", () => {
@@ -69,13 +69,13 @@ it("shows the complete chronological trail", () => {
       tool: { kind: "shell", status: "completed", detail: "Saved soul" },
     },
     { id: "reply", role: "assistant", text: "Your instructions are updated." },
-  ]);
+  ])
   expect(
-    Array.from(container.querySelectorAll("[data-assistant-activity-block]")).map(
-      (el) => el.getAttribute("data-assistant-activity-block"),
+    Array.from(container.querySelectorAll("[data-assistant-activity-block]")).map((el) =>
+      el.getAttribute("data-assistant-activity-block"),
     ),
-  ).toEqual(["thinking", "intro", "read", "progress", "write", "reply"]);
-});
+  ).toEqual(["thinking", "intro", "read", "progress", "write", "reply"])
+})
 
 it("updates a live trail and keeps approval controls actionable", () => {
   const blocks: Block[] = [
@@ -86,9 +86,9 @@ it("updates a live trail and keeps approval controls actionable", () => {
       text: "ls",
       tool: { kind: "shell", status: "in_progress", detail: "Partial output" },
     },
-  ];
-  render(blocks, true);
-  const call = container.querySelector('[data-assistant-activity-block="call"]');
+  ]
+  render(blocks, true)
+  const call = container.querySelector('[data-assistant-activity-block="call"]')
   render(
     [
       blocks[0],
@@ -105,13 +105,11 @@ it("updates a live trail and keeps approval controls actionable", () => {
       },
     ],
     true,
-  );
-  expect(container.querySelector('[data-assistant-activity-block="call"]')).toBe(call);
-  expect(container.querySelectorAll("[data-assistant-activity-block]")).toHaveLength(2);
-  expect(container.textContent).toContain("Working");
-  const allow = Array.from(container.querySelectorAll("button")).find(
-    (button) => button.textContent === "Allow",
-  )!;
-  act(() => allow.click());
-  expect(onApproval).toHaveBeenCalledWith(42, "allow");
-});
+  )
+  expect(container.querySelector('[data-assistant-activity-block="call"]')).toBe(call)
+  expect(container.querySelectorAll("[data-assistant-activity-block]")).toHaveLength(2)
+  expect(container.textContent).toContain("Working")
+  const allow = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Allow")!
+  act(() => allow.click())
+  expect(onApproval).toHaveBeenCalledWith(42, "allow")
+})

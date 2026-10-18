@@ -1,6 +1,7 @@
 export * as Relay from "./relay.js"
 
 import { RemoteFrame } from "@supercode/schema/remote-frame"
+import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { Context, Deferred, Effect, Layer, Schema } from "effect"
 import { Machines } from "./machines.js"
 import { ContentPolicy } from "./security/content.js"
@@ -110,9 +111,7 @@ export function make(options: {
 
         return yield* Deferred.await(deferred).pipe(
           Effect.timeout(`${timeoutMs} millis`),
-          Effect.mapError(() =>
-            new RelayError({ code: "timeout", message: "The machine did not answer in time" }),
-          ),
+          Effect.mapError(() => new RelayError({ code: "timeout", message: "The machine did not answer in time" })),
           Effect.onInterrupt(() => Effect.sync(() => void pending.delete(key(input.machineID, requestID)))),
           Effect.ensuring(Effect.sync(() => void pending.delete(key(input.machineID, requestID)))),
         )
@@ -161,7 +160,7 @@ export const layer = Layer.effect(
     const machines = yield* Machines.Service
     return yield* make({
       sockets,
-      metadataOnly: (machineID) => machines.metadataOnly(machineID as never),
+      metadataOnly: (machineID) => machines.metadataOnly(RemoteMachine.ID.make(machineID)),
     })
   }),
 )

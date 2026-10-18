@@ -18,9 +18,7 @@
     ]
   },
   "bundle": {
-    "targets": [
-      "nsis"
-    ],
+    "targets": ["nsis"],
     "createUpdaterArtifacts": false,
     "category": "DeveloperTool",
     "windows": {

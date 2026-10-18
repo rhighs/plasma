@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
   AppWindow,
   Archive,
@@ -10,22 +10,22 @@ import {
   PinOff,
   Settings,
   Trash2,
-} from "../../shared/ui/icons";
+} from "../../shared/ui/icons"
 import {
   basename,
   listExternalEditors,
   openInExternalEditor,
   revealPath,
   type ExternalEditor,
-} from "../../platform/tauri/fs";
-import { IS_MAC, IS_WIN } from "../../platform/tauri/platform";
-import { projectKey, projectName } from "../../shared/lib/paths";
+} from "../../platform/tauri/fs"
+import { IS_MAC, IS_WIN } from "../../platform/tauri/platform"
+import { projectKey, projectName } from "../../shared/lib/paths"
 import {
   loadPinnedProjects,
   sameProjectPath,
   subscribeProjectPathsChanged,
   toggleProjectPin,
-} from "../../features/projects/model/recents";
+} from "../../features/projects/model/recents"
 import {
   loadTabGroupColors,
   loadTabGroupCustomColors,
@@ -41,7 +41,7 @@ import {
   saveTabGroupCustomColor,
   saveTabGroupLabel,
   saveTabGroupMascot,
-} from "../../features/workspace/model/tabGroups";
+} from "../../features/workspace/model/tabGroups"
 import {
   createProjectGroup,
   deleteProjectGroup,
@@ -53,35 +53,28 @@ import {
   setProjectGroupAssignment,
   updateProjectGroup,
   type ProjectGroup,
-} from "../../features/projects/model/projectGroups";
-import { useTabGroupLogos } from "../../features/projects/hooks/useTabGroupLogos";
-import { ProjectBackgroundDialog } from "../../features/projects/ui/ProjectBackgroundDialog";
-import { RemoveProjectDialog } from "../../features/projects/ui/RemoveProjectDialog";
-import {
-  TabGroupMenu,
-  type TabGroupMenuExtraItem,
-} from "../../features/workspace/ui/TabGroupMenu";
+} from "../../features/projects/model/projectGroups"
+import { useTabGroupLogos } from "../../features/projects/hooks/useTabGroupLogos"
+import { ProjectBackgroundDialog } from "../../features/projects/ui/ProjectBackgroundDialog"
+import { RemoveProjectDialog } from "../../features/projects/ui/RemoveProjectDialog"
+import { TabGroupMenu, type TabGroupMenuExtraItem } from "../../features/workspace/ui/TabGroupMenu"
 import {
   knownNotificationProject,
   type NotificationProject,
-} from "../../features/notifications/model/notificationProjects";
-import { NotificationMuteDatePicker } from "../../features/notifications/ui/NotificationMuteDatePicker";
-import { Popover } from "../../shared/ui/Popover";
+} from "../../features/notifications/model/notificationProjects"
+import { NotificationMuteDatePicker } from "../../features/notifications/ui/NotificationMuteDatePicker"
+import { Popover } from "../../shared/ui/Popover"
 import {
   notificationMuteActions,
   notificationMuteDeadline,
   notificationMuteStatus,
-} from "../../features/notifications/ui/notificationMuteActions";
-import { useProjectNotificationPreferences } from "../../features/notifications/hooks/useProjectNotificationPreferences";
-import { useNotificationProjects } from "../../features/notifications/hooks/useNotificationProjects";
-import { updateNotificationPreferences } from "../../features/notifications/model/notificationPreferences";
-import type { ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu";
+} from "../../features/notifications/ui/notificationMuteActions"
+import { useProjectNotificationPreferences } from "../../features/notifications/hooks/useProjectNotificationPreferences"
+import { useNotificationProjects } from "../../features/notifications/hooks/useNotificationProjects"
+import { updateNotificationPreferences } from "../../features/notifications/model/notificationPreferences"
+import type { ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu"
 
-const REVEAL_LABEL = IS_MAC
-  ? "Reveal in Finder"
-  : IS_WIN
-    ? "Reveal in File Explorer"
-    : "Open Containing Folder";
+const REVEAL_LABEL = IS_MAC ? "Reveal in Finder" : IS_WIN ? "Reveal in File Explorer" : "Open Containing Folder"
 
 function projectMenuExtraItems(
   pinned: boolean,
@@ -108,7 +101,7 @@ function projectMenuExtraItems(
       label: "Ungrouped",
       checked: currentProjectGroupId == null,
     },
-  ];
+  ]
   const items: TabGroupMenuExtraItem[] = [
     {
       id: "background",
@@ -121,9 +114,7 @@ function projectMenuExtraItems(
       icon: FolderTree,
       submenu: groupSubmenu,
     },
-    pinned
-      ? { id: "unpin", label: "Unpin project", icon: PinOff }
-      : { id: "pin", label: "Pin project", icon: Pin },
+    pinned ? { id: "unpin", label: "Unpin project", icon: PinOff } : { id: "pin", label: "Pin project", icon: Pin },
     { id: "reveal", label: REVEAL_LABEL, icon: FolderOpen },
     {
       id: "external-editor",
@@ -163,31 +154,31 @@ function projectMenuExtraItems(
       disabled: !notificationReady,
       submenu: notificationMuteActions(),
     },
-  ];
+  ]
   if (canConfigureNotifications) {
     items.push({
       id: "notifications-settings",
       label: "Notification settings…",
       icon: Settings,
-    });
+    })
   }
   if (canRemove) {
     items.push(
       { id: "archive", label: "Archive", icon: Archive, sepBefore: true },
       { id: "delete", label: "Delete", icon: Trash2, danger: true },
-    );
+    )
   }
-  return items;
+  return items
 }
 
-type Point = { x: number; y: number };
+type Point = { x: number; y: number }
 
 type Options = {
-  onRemoveProject?: (path: string, options: { purgeData: boolean }) => void;
-  onOpenNotificationSettings?: (projectPath?: string) => void;
+  onRemoveProject?: (path: string, options: { purgeData: boolean }) => void
+  onOpenNotificationSettings?: (projectPath?: string) => void
   /** Called when a project or group menu opens, so hosts can close sibling menus. */
-  onOpen?: () => void;
-};
+  onOpen?: () => void
+}
 
 /**
  * Right-click menu for a project: appearance, groups, pinning, editors,
@@ -195,222 +186,176 @@ type Options = {
  * pickers shown while the rail is hidden. Every change lands in storage,
  * which announces it through `subscribeProjectPathsChanged`.
  */
-export function useProjectMenu({
-  onRemoveProject,
-  onOpenNotificationSettings,
-  onOpen,
-}: Options) {
-  const [projectMenu, setProjectMenu] = useState<
-    (Point & { path: string; projectKey: string }) | null
-  >(null);
-  const [groupMenu, setGroupMenu] = useState<(Point & { id: string }) | null>(
-    null,
-  );
+export function useProjectMenu({ onRemoveProject, onOpenNotificationSettings, onOpen }: Options) {
+  const [projectMenu, setProjectMenu] = useState<(Point & { path: string; projectKey: string }) | null>(null)
+  const [groupMenu, setGroupMenu] = useState<(Point & { id: string }) | null>(null)
   const [notificationMenu, setNotificationMenu] = useState<
     (Point & { path: string; project: NotificationProject }) | null
-  >(null);
+  >(null)
   const [removing, setRemoving] = useState<{
-    path: string;
-    name: string;
-  } | null>(null);
+    path: string
+    name: string
+  } | null>(null)
   const [backgroundProject, setBackgroundProject] = useState<{
-    project: string;
-    name: string;
-  } | null>(null);
-  const [menuError, setMenuError] = useState<string | null>(null);
-  const [externalEditors, setExternalEditors] = useState<
-    ExternalEditor[] | null
-  >(null);
-  const trigger = useRef<HTMLElement | null>(null);
+    project: string
+    name: string
+  } | null>(null)
+  const [menuError, setMenuError] = useState<string | null>(null)
+  const [externalEditors, setExternalEditors] = useState<ExternalEditor[] | null>(null)
+  const trigger = useRef<HTMLElement | null>(null)
   // The menus render straight from storage; re-render when it changes.
-  const [, setStorageRevision] = useState(0);
-  useEffect(
-    () =>
-      subscribeProjectPathsChanged(() =>
-        setStorageRevision((revision) => revision + 1),
-      ),
-    [],
-  );
-  const groupLogos = useTabGroupLogos();
-  const notificationPreferences = useProjectNotificationPreferences();
-  const menuPath = projectMenu?.path;
-  useNotificationProjects(menuPath ? [menuPath] : []);
-  const readyNotificationProject = menuPath
-    ? knownNotificationProject(menuPath)
-    : undefined;
+  const [, setStorageRevision] = useState(0)
+  useEffect(() => subscribeProjectPathsChanged(() => setStorageRevision((revision) => revision + 1)), [])
+  const groupLogos = useTabGroupLogos()
+  const notificationPreferences = useProjectNotificationPreferences()
+  const menuPath = projectMenu?.path
+  useNotificationProjects(menuPath ? [menuPath] : [])
+  const readyNotificationProject = menuPath ? knownNotificationProject(menuPath) : undefined
   const menuMuteStatus = readyNotificationProject
-    ? notificationMuteStatus(
-        notificationPreferences[readyNotificationProject.id],
-      )
-    : null;
+    ? notificationMuteStatus(notificationPreferences[readyNotificationProject.id])
+    : null
 
   useEffect(() => {
-    setMenuError(null);
-  }, [menuPath]);
+    setMenuError(null)
+  }, [menuPath])
 
   useEffect(() => {
-    let active = true;
+    let active = true
     void listExternalEditors()
       .then((installed) => {
-        if (active)
-          setExternalEditors(Array.isArray(installed) ? installed : []);
+        if (active) setExternalEditors(Array.isArray(installed) ? installed : [])
       })
       .catch(() => {
-        if (active) setExternalEditors([]);
-      });
+        if (active) setExternalEditors([])
+      })
     return () => {
-      active = false;
-    };
-  }, []);
+      active = false
+    }
+  }, [])
 
   const captureTrigger = (element?: HTMLElement | null) => {
-    trigger.current =
-      element ??
-      (document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null);
-  };
+    trigger.current = element ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  }
 
-  const restoreFocus = () => trigger.current?.focus();
+  const restoreFocus = () => trigger.current?.focus()
 
   const closeNotificationMenu = () => {
-    setNotificationMenu(null);
-    restoreFocus();
-  };
+    setNotificationMenu(null)
+    restoreFocus()
+  }
 
-  const open = (
-    path: string,
-    x: number,
-    y: number,
-    triggerElement?: HTMLElement | null,
-  ) => {
-    captureTrigger(triggerElement);
-    onOpen?.();
-    setGroupMenu(null);
-    setNotificationMenu(null);
-    setProjectMenu({ x, y, path, projectKey: projectKey(path) });
-  };
+  const open = (path: string, x: number, y: number, triggerElement?: HTMLElement | null) => {
+    captureTrigger(triggerElement)
+    onOpen?.()
+    setGroupMenu(null)
+    setNotificationMenu(null)
+    setProjectMenu({ x, y, path, projectKey: projectKey(path) })
+  }
 
   const openGroupMenu = (id: string, x: number, y: number) => {
-    captureTrigger();
-    onOpen?.();
-    setProjectMenu(null);
-    setNotificationMenu(null);
-    setGroupMenu({ x, y, id });
-  };
+    captureTrigger()
+    onOpen?.()
+    setProjectMenu(null)
+    setNotificationMenu(null)
+    setGroupMenu({ x, y, id })
+  }
 
   const createGroup = (x: number, y: number, projectPath?: string) => {
-    const current = loadProjectGroups();
-    const group = createProjectGroup(current);
-    if (!saveProjectGroups([...current, group])) return;
-    if (projectPath) setProjectGroupAssignment(projectPath, group.id);
-    else captureTrigger();
-    setGroupMenu({ x, y, id: group.id });
-  };
+    const current = loadProjectGroups()
+    const group = createProjectGroup(current)
+    if (!saveProjectGroups([...current, group])) return
+    if (projectPath) setProjectGroupAssignment(projectPath, group.id)
+    else captureTrigger()
+    setGroupMenu({ x, y, id: group.id })
+  }
 
   const close = () => {
-    setProjectMenu(null);
-    setGroupMenu(null);
-    setNotificationMenu(null);
-  };
+    setProjectMenu(null)
+    setGroupMenu(null)
+    setNotificationMenu(null)
+  }
 
   const dismiss = () => {
-    close();
-    setRemoving(null);
-    setBackgroundProject(null);
-  };
+    close()
+    setRemoving(null)
+    setBackgroundProject(null)
+  }
 
-  const groupLabels = projectMenu ? loadTabGroupLabels() : {};
+  const groupLabels = projectMenu ? loadTabGroupLabels() : {}
 
   const onPick = (action: string) => {
-    if (!projectMenu) return;
-    const { path, projectKey: key } = projectMenu;
+    if (!projectMenu) return
+    const { path, projectKey: key } = projectMenu
     if (action === "project-group:new") {
-      createGroup(projectMenu.x, projectMenu.y, path);
+      createGroup(projectMenu.x, projectMenu.y, path)
     } else if (action === "project-group:none") {
-      setProjectGroupAssignment(path, null);
+      setProjectGroupAssignment(path, null)
     } else if (action.startsWith("project-group:")) {
-      setProjectGroupAssignment(path, action.slice("project-group:".length));
+      setProjectGroupAssignment(path, action.slice("project-group:".length))
     } else if (action === "mute:custom") {
-      if (!readyNotificationProject) return false;
+      if (!readyNotificationProject) return false
       setNotificationMenu({
         ...projectMenu,
         project: readyNotificationProject,
-      });
-    } else if (
-      action.startsWith("mute:") ||
-      action === "notifications-resume"
-    ) {
-      if (!readyNotificationProject) return false;
-      const mutedUntil = notificationMuteDeadline(action);
-      if (action !== "notifications-resume" && mutedUntil === undefined)
-        return false;
+      })
+    } else if (action.startsWith("mute:") || action === "notifications-resume") {
+      if (!readyNotificationProject) return false
+      const mutedUntil = notificationMuteDeadline(action)
+      if (action !== "notifications-resume" && mutedUntil === undefined) return false
       try {
         updateNotificationPreferences([readyNotificationProject.id], {
           mutedUntil,
-        });
+        })
       } catch {
-        setMenuError(
-          "Could not save notification preferences. Please try again.",
-        );
-        return false;
+        setMenuError("Could not save notification preferences. Please try again.")
+        return false
       }
     } else if (action.startsWith("external-editor:")) {
-      const editorId = action.slice("external-editor:".length);
-      if (!externalEditors?.some((editor) => editor.id === editorId))
-        return false;
+      const editorId = action.slice("external-editor:".length)
+      if (!externalEditors?.some((editor) => editor.id === editorId)) return false
       void openInExternalEditor(editorId, path)
         .then(() => {
-          setProjectMenu(null);
-          restoreFocus();
+          setProjectMenu(null)
+          restoreFocus()
         })
         .catch((error: unknown) => {
-          setMenuError(error instanceof Error ? error.message : String(error));
-        });
-      return false;
+          setMenuError(error instanceof Error ? error.message : String(error))
+        })
+      return false
     } else if (action === "notifications-settings") {
-      onOpenNotificationSettings?.(path);
+      onOpenNotificationSettings?.(path)
     } else if (action === "pin" || action === "unpin") {
-      toggleProjectPin(path);
+      toggleProjectPin(path)
     } else if (action === "background") {
       setBackgroundProject({
         project: key,
         name: resolveTabGroupLabel(key, groupLabels, basename(path)),
-      });
-    } else if (action === "reveal") void revealPath(path);
+      })
+    } else if (action === "reveal") void revealPath(path)
     else if (action === "archive") {
-      onRemoveProject?.(path, { purgeData: false });
+      onRemoveProject?.(path, { purgeData: false })
     } else if (action === "delete") {
       setRemoving({
         path,
         name: resolveTabGroupLabel(key, groupLabels, basename(path)),
-      });
+      })
     }
-  };
+  }
 
   const renderProjectMenu = () => {
-    if (!projectMenu) return null;
-    const key = projectMenu.projectKey;
-    const colors = loadTabGroupColors();
-    const customColors = loadTabGroupCustomColors();
+    if (!projectMenu) return null
+    const key = projectMenu.projectKey
+    const colors = loadTabGroupColors()
+    const customColors = loadTabGroupCustomColors()
     return (
       <TabGroupMenu
         x={projectMenu.x}
         y={projectMenu.y}
         groupId={key}
-        label={resolveTabGroupLabel(
-          key,
-          groupLabels,
-          basename(projectMenu.path),
-        )}
+        label={resolveTabGroupLabel(key, groupLabels, basename(projectMenu.path))}
         colorIndex={resolveTabGroupColorIndex(key, colors, customColors)}
         customColor={resolveTabGroupCustomColor(key, customColors)}
-        currentColor={resolveTabGroupColor(
-          key,
-          colors,
-          customColors,
-          projectName(projectMenu.path),
-        )}
+        currentColor={resolveTabGroupColor(key, colors, customColors, projectName(projectMenu.path))}
         logoPath={resolveTabGroupLogo(key, groupLogos)}
         logoProject={projectMenu.path}
         mascotName={resolveTabGroupMascot(key, loadTabGroupMascots())}
@@ -422,8 +367,8 @@ export function useProjectMenu({
         onLogoChange={() => {}}
         onPick={() => {}}
         onClose={() => {
-          setProjectMenu(null);
-          restoreFocus();
+          setProjectMenu(null)
+          restoreFocus()
         }}
         showActions={false}
         leadingAction={
@@ -437,18 +382,13 @@ export function useProjectMenu({
             : undefined
         }
         extraItems={projectMenuExtraItems(
-          loadPinnedProjects().some((pinned) =>
-            sameProjectPath(pinned, projectMenu.path),
-          ),
+          loadPinnedProjects().some((pinned) => sameProjectPath(pinned, projectMenu.path)),
           Boolean(onRemoveProject),
           Boolean(onOpenNotificationSettings),
           Boolean(readyNotificationProject),
           externalEditors,
           loadProjectGroups(),
-          projectGroupIdForPath(
-            projectMenu.path,
-            loadProjectGroupAssignments(),
-          ),
+          projectGroupIdForPath(projectMenu.path, loadProjectGroupAssignments()),
         )}
         footer={
           menuError ? (
@@ -459,13 +399,13 @@ export function useProjectMenu({
         }
         onExtraPick={onPick}
       />
-    );
-  };
+    )
+  }
 
   const renderGroupMenu = () => {
-    if (!groupMenu) return null;
-    const group = loadProjectGroups().find((item) => item.id === groupMenu.id);
-    if (!group) return null;
+    if (!groupMenu) return null
+    const group = loadProjectGroups().find((item) => item.id === groupMenu.id)
+    if (!group) return null
     return (
       <TabGroupMenu
         x={groupMenu.x}
@@ -507,8 +447,8 @@ export function useProjectMenu({
         onLogoChange={() => {}}
         onPick={() => {}}
         onClose={() => {
-          setGroupMenu(null);
-          restoreFocus();
+          setGroupMenu(null)
+          restoreFocus()
         }}
         showActions={false}
         ariaLabel="Project group actions"
@@ -521,14 +461,10 @@ export function useProjectMenu({
             danger: true,
           },
         ]}
-        onExtraPick={(action) =>
-          action === "delete-project-group"
-            ? deleteProjectGroup(group.id)
-            : undefined
-        }
+        onExtraPick={(action) => (action === "delete-project-group" ? deleteProjectGroup(group.id) : undefined)}
       />
-    );
-  };
+    )
+  }
 
   const element: ReactNode = (
     <>
@@ -545,10 +481,7 @@ export function useProjectMenu({
           onDismiss={closeNotificationMenu}
           className="space-y-1 overflow-y-auto p-3"
         >
-          <p
-            className="truncate px-1 text-xs font-medium text-content/85"
-            title={notificationMenu.project.name}
-          >
+          <p className="truncate px-1 text-xs font-medium text-content/85" title={notificationMenu.project.name}>
             {notificationMenu.project.name}
           </p>
           <NotificationMuteDatePicker
@@ -563,14 +496,14 @@ export function useProjectMenu({
           name={removing.name}
           path={removing.path}
           onConfirm={() => {
-            setProjectGroupAssignment(removing.path, null);
-            onRemoveProject?.(removing.path, { purgeData: true });
-            setRemoving(null);
-            restoreFocus();
+            setProjectGroupAssignment(removing.path, null)
+            onRemoveProject?.(removing.path, { purgeData: true })
+            setRemoving(null)
+            restoreFocus()
           }}
           onCancel={() => {
-            setRemoving(null);
-            restoreFocus();
+            setRemoving(null)
+            restoreFocus()
           }}
         />
       ) : null}
@@ -579,13 +512,13 @@ export function useProjectMenu({
           project={backgroundProject.project}
           name={backgroundProject.name}
           onClose={() => {
-            setBackgroundProject(null);
-            restoreFocus();
+            setBackgroundProject(null)
+            restoreFocus()
           }}
         />
       ) : null}
     </>
-  );
+  )
 
   return {
     open,
@@ -602,5 +535,5 @@ export function useProjectMenu({
       removing != null ||
       backgroundProject != null,
     element,
-  };
+  }
 }

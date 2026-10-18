@@ -1,9 +1,4 @@
-import {
-  migrateV1,
-  parseThemeDocument,
-  resolveThemeDocument,
-  type ThemeDocument,
-} from "@supercode/theme/tui"
+import { migrateV1, parseThemeDocument, resolveThemeDocument, type ThemeDocument } from "@supercode/theme/tui"
 import { resolveThemeColors } from "./resolve"
 import type { Theme, ThemeV1Json } from "./v1"
 import darkened from "./assets/darkened.json" with { type: "json" }

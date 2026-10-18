@@ -1,12 +1,6 @@
 {
   "base": {
-    "categorical": [
-      "blue",
-      "magenta",
-      "green",
-      "orange",
-      "pink"
-    ],
+    "categorical": ["blue", "magenta", "green", "orange", "pink"],
     "text": {
       "base": "$hue.neutral.200",
       "muted": "$hue.neutral.400",

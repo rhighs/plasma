@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TitleBar, type Tab } from "./TitleBar";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { TitleBar, type Tab } from "./TitleBar"
 
-vi.mock("./WindowControls", () => ({ WindowControls: () => null }));
+vi.mock("./WindowControls", () => ({ WindowControls: () => null }))
 
-let container: HTMLDivElement;
-let root: Root;
+let container: HTMLDivElement
+let root: Root
 
 function tab(id: string, overrides: Partial<Tab> = {}): Tab {
   return {
@@ -21,7 +21,7 @@ function tab(id: string, overrides: Partial<Tab> = {}): Tab {
     doneHarnesses: [],
     files: [],
     ...overrides,
-  };
+  }
 }
 
 function render(tabs: Tab[]) {
@@ -38,45 +38,35 @@ function render(tabs: Tab[]) {
         onReorder: vi.fn(),
       }),
     ),
-  );
+  )
 }
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe("title tab response status", () => {
   it("shows a teal completion check until the response is seen", () => {
-    render([tab("done", { doneHarnesses: ["codex"] }), tab("active")]);
+    render([tab("done", { doneHarnesses: ["codex"] }), tab("active")])
 
-    const doneTab = container.querySelector('[data-title-tab-id="done"]')!;
-    expect(
-      doneTab.querySelector('[data-harness-status="done"]'),
-    ).not.toBeNull();
-    expect(
-      doneTab.querySelector("svg")?.classList.contains("text-teal-400"),
-    ).toBe(true);
-    expect(
-      doneTab.querySelector("button")?.getAttribute("aria-label"),
-    ).toContain("Response complete");
+    const doneTab = container.querySelector('[data-title-tab-id="done"]')!
+    expect(doneTab.querySelector('[data-harness-status="done"]')).not.toBeNull()
+    expect(doneTab.querySelector("svg")?.classList.contains("text-teal-400")).toBe(true)
+    expect(doneTab.querySelector("button")?.getAttribute("aria-label")).toContain("Response complete")
 
-    render([tab("done"), tab("active")]);
-    expect(
-      container.querySelector(
-        '[data-title-tab-id="done"] [data-harness-status="idle"]',
-      ),
-    ).not.toBeNull();
-  });
+    render([tab("done"), tab("active")])
+    expect(container.querySelector('[data-title-tab-id="done"] [data-harness-status="idle"]')).not.toBeNull()
+  })
 
   it("keeps the loading indicator ahead of completion for the same provider", () => {
     render([
@@ -85,45 +75,36 @@ describe("title tab response status", () => {
         doneHarnesses: ["codex"],
       }),
       tab("active"),
-    ]);
+    ])
 
-    expect(
-      container.querySelector(
-        '[data-title-tab-id="working"] [data-harness-status="busy"]',
-      ),
-    ).not.toBeNull();
-  });
-});
+    expect(container.querySelector('[data-title-tab-id="working"] [data-harness-status="busy"]')).not.toBeNull()
+  })
+})
 
-it.each([true, false])(
-  "offers a separate session sidebar toggle when the project rail is %s",
-  (projectRailOpen) => {
-    const onToggleSidebar = vi.fn();
-    const onToggleSessionSidebar = vi.fn();
-    act(() =>
-      root.render(
-        createElement(TitleBar, {
-          tabs: [tab("active")],
-          activeId: "active",
-          cwd: "/project",
-          projectRailOpen,
-          sessionSidebarOpen: false,
-          onToggleSidebar,
-          onToggleSessionSidebar,
-          onSelect: vi.fn(),
-          onClose: vi.fn(),
-          onCloseMany: vi.fn(),
-          onReorder: vi.fn(),
-        }),
-      ),
-    );
+it.each([true, false])("offers a separate session sidebar toggle when the project rail is %s", (projectRailOpen) => {
+  const onToggleSidebar = vi.fn()
+  const onToggleSessionSidebar = vi.fn()
+  act(() =>
+    root.render(
+      createElement(TitleBar, {
+        tabs: [tab("active")],
+        activeId: "active",
+        cwd: "/project",
+        projectRailOpen,
+        sessionSidebarOpen: false,
+        onToggleSidebar,
+        onToggleSessionSidebar,
+        onSelect: vi.fn(),
+        onClose: vi.fn(),
+        onCloseMany: vi.fn(),
+        onReorder: vi.fn(),
+      }),
+    ),
+  )
 
-    const toggle = container.querySelector<HTMLButtonElement>(
-      'button[aria-label^="Toggle Session Sidebar"]',
-    );
-    expect(toggle).not.toBeNull();
-    act(() => toggle?.click());
-    expect(onToggleSessionSidebar).toHaveBeenCalledOnce();
-    expect(onToggleSidebar).not.toHaveBeenCalled();
-  },
-);
+  const toggle = container.querySelector<HTMLButtonElement>('button[aria-label^="Toggle Session Sidebar"]')
+  expect(toggle).not.toBeNull()
+  act(() => toggle?.click())
+  expect(onToggleSessionSidebar).toHaveBeenCalledOnce()
+  expect(onToggleSidebar).not.toHaveBeenCalled()
+})

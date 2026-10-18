@@ -22,7 +22,9 @@ export function useBack(fallback: string): () => void {
 }
 
 /** The session a pathname addresses, when it addresses one. */
-export function sessionFromPath(pathname: string): { readonly machineID: string; readonly sessionID: string } | undefined {
+export function sessionFromPath(
+  pathname: string,
+): { readonly machineID: string; readonly sessionID: string } | undefined {
   const match = /^\/machine\/([^/]+)\/session\/([^/]+)/.exec(pathname)
   if (match === null) return undefined
   return { machineID: decodeURIComponent(match[1] ?? ""), sessionID: decodeURIComponent(match[2] ?? "") }

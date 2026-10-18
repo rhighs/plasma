@@ -161,7 +161,13 @@ test("keeps a slow registered service alive until it has been unresponsive for t
       Service.ensure(
         withEnsureTiming(
           { file: registration, version: "test", command: fixture.command("delayed", "10") },
-          { pollInterval: 20, requestTimeout: 100, spawnDelay: 5_000, promiseTimeout: 800, unresponsiveTimeout: 10_000 },
+          {
+            pollInterval: 20,
+            requestTimeout: 100,
+            spawnDelay: 5_000,
+            promiseTimeout: 800,
+            unresponsiveTimeout: 10_000,
+          },
         ),
       ),
     ),

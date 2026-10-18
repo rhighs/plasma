@@ -10,7 +10,7 @@ import {
   Square,
   StickyNote,
   X,
-} from "../../../shared/ui/icons";
+} from "../../../shared/ui/icons"
 import {
   useCallback,
   useEffect,
@@ -22,28 +22,28 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
-} from "react";
+} from "react"
 import {
   attachmentsFromFiles,
   filesFromClipboard,
   mergeAttachments,
   pickAttachments,
   revokeAttachment,
-} from "../model/attachments";
-import { resizeComposer } from "../model/composerResize";
+} from "../model/attachments"
+import { resizeComposer } from "../model/composerResize"
 import {
   isFileReferenceText,
   messageFilesFromClipboard,
   nativeClipboardAttachments,
-} from "../../../platform/tauri/clipboard";
-import { useFileDrop } from "../hooks/useFileDrop";
-import type { ContextUsage } from "../model/contextUsage";
+} from "../../../platform/tauri/clipboard"
+import { useFileDrop } from "../hooks/useFileDrop"
+import type { ContextUsage } from "../model/contextUsage"
 import {
   loadProjectFiles,
   peekProjectFiles,
   recentOpenedFiles,
   subscribeProjectFiles,
-} from "../../files/model/fileIndex";
+} from "../../files/model/fileIndex"
 import {
   buildMentionIndex,
   fileMentionParts,
@@ -53,17 +53,11 @@ import {
   replaceMentionToken,
   type MentionIndex,
   type MentionToken,
-} from "../../files/model/fileMentions";
-import type { ProjectFile } from "../../../platform/tauri/fs";
-import {
-  composeInboxMessage,
-  type InboxComposerCard,
-} from "../../inbox/model/githubTasks";
-import type { HandoffComposerCard } from "../model/handoff";
-import {
-  looksLikeProject,
-  type RecentProject,
-} from "../../projects/model/recents";
+} from "../../files/model/fileMentions"
+import type { ProjectFile } from "../../../platform/tauri/fs"
+import { composeInboxMessage, type InboxComposerCard } from "../../inbox/model/githubTasks"
+import type { HandoffComposerCard } from "../model/handoff"
+import { looksLikeProject, type RecentProject } from "../../projects/model/recents"
 import type {
   Attachment,
   HarnessId,
@@ -73,18 +67,11 @@ import type {
   RuntimeMode,
   WorkspaceMode,
   ComposerTurnOptions,
-} from "../model/session";
-import { HARNESS_TITLE } from "../model/session";
-import type {
-  UserQuestionPrompt,
-  UserQuestionReply,
-} from "../model/userQuestion";
-import { isImeComposition } from "../../../shared/lib/keyboard";
-import {
-  captureDraft,
-  dropPastedText,
-  insertRestoredText,
-} from "../../../shared/lib/draftRestore";
+} from "../model/session"
+import { HARNESS_TITLE } from "../model/session"
+import type { UserQuestionPrompt, UserQuestionReply } from "../model/userQuestion"
+import { isImeComposition } from "../../../shared/lib/keyboard"
+import { captureDraft, dropPastedText, insertRestoredText } from "../../../shared/lib/draftRestore"
 import {
   createBlankSkill,
   rankSkills,
@@ -95,34 +82,30 @@ import {
   slashTokenAt,
   type Skill,
   type SlashToken,
-} from "../../skills/model/skills";
-import { AccessPicker } from "./AccessPicker";
-import { ComposerRunner } from "./ComposerRunner";
-import { ContextMeter } from "./ContextMeter";
-import { AttachmentChip } from "./AttachmentChip";
-import { BranchPicker } from "../../source-control/ui/BranchPicker";
-import { WorktreePicker } from "../../source-control/ui/WorktreePicker";
-import {
-  isWorkspaceModeShortcut,
-  WorkspaceIdentity,
-  WorkspacePicker,
-} from "../../workspace/ui/WorkspacePicker";
-import type { Worktree } from "../../source-control/model/worktrees";
-import { CwdPicker } from "../../projects/ui/CwdPicker";
-import { FileMentionPicker } from "./FileMentionPicker";
-import { McpServerPicker } from "./McpServerPicker";
-import { FileTypeIcon } from "../../files/ui/FileTypeIcon";
-import { InboxMiniCard } from "../../inbox/ui/InboxMiniCard";
-import { NoteMiniCard } from "../../notes/ui/NoteMiniCard";
-import { HandoffMiniCard } from "./HandoffMiniCard";
-import { ModelControlPills, ModelPicker } from "./ModelPicker";
-import { QuestionForm } from "./QuestionForm";
-import { MessageQueue } from "./MessageQueue";
-import { SkillPicker } from "../../skills/ui/SkillPicker";
-import { pathKey, projectKey } from "../../../shared/lib/paths";
-import { consumeQuoteRequest, type QuoteRequest } from "../model/quoteDraft";
-import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
-import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches";
+} from "../../skills/model/skills"
+import { AccessPicker } from "./AccessPicker"
+import { ComposerRunner } from "./ComposerRunner"
+import { ContextMeter } from "./ContextMeter"
+import { AttachmentChip } from "./AttachmentChip"
+import { BranchPicker } from "../../source-control/ui/BranchPicker"
+import { WorktreePicker } from "../../source-control/ui/WorktreePicker"
+import { isWorkspaceModeShortcut, WorkspaceIdentity, WorkspacePicker } from "../../workspace/ui/WorkspacePicker"
+import type { Worktree } from "../../source-control/model/worktrees"
+import { CwdPicker } from "../../projects/ui/CwdPicker"
+import { FileMentionPicker } from "./FileMentionPicker"
+import { McpServerPicker } from "./McpServerPicker"
+import { FileTypeIcon } from "../../files/ui/FileTypeIcon"
+import { InboxMiniCard } from "../../inbox/ui/InboxMiniCard"
+import { NoteMiniCard } from "../../notes/ui/NoteMiniCard"
+import { HandoffMiniCard } from "./HandoffMiniCard"
+import { ModelControlPills, ModelPicker } from "./ModelPicker"
+import { QuestionForm } from "./QuestionForm"
+import { MessageQueue } from "./MessageQueue"
+import { SkillPicker } from "../../skills/ui/SkillPicker"
+import { pathKey, projectKey } from "../../../shared/lib/paths"
+import { consumeQuoteRequest, type QuoteRequest } from "../model/quoteDraft"
+import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos"
+import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches"
 import {
   COMPOSER_RUNNER_CHANGE_EVENT,
   loadComposerRunner,
@@ -130,7 +113,7 @@ import {
   loadNotesEnabled,
   subscribeModelControls,
   subscribeNotesEnabled,
-} from "../../settings/model/settings";
+} from "../../settings/model/settings"
 import {
   isNoteMentionPath,
   loadNotes,
@@ -139,160 +122,132 @@ import {
   notesAsProjectFiles,
   type Note,
   type NoteComposerCard,
-} from "../../notes";
-import { resolveTabGroupLogo } from "../../workspace/model/tabGroups";
-import { useComposerSkills } from "./useComposerSkills";
-import { Popover } from "../../../shared/ui/Popover";
-import { UsageLimitNotice } from "./UsageLimitNotice";
-import { consumePlanCommand, PLAN_COMMAND } from "../model/plan";
-import {
-  consumeOperatorCommand,
-  OPERATOR_COMMAND,
-} from "../model/operatorCommand";
-import {
-  consumeOrchestratorCommand,
-  ORCHESTRATOR_COMMAND,
-} from "../model/orchestratorCommand";
-import { consumeDraftCommand, DRAFT_COMMAND } from "../model/draftCommand";
+} from "../../notes"
+import { resolveTabGroupLogo } from "../../workspace/model/tabGroups"
+import { useComposerSkills } from "./useComposerSkills"
+import { Popover } from "../../../shared/ui/Popover"
+import { UsageLimitNotice } from "./UsageLimitNotice"
+import { consumePlanCommand, PLAN_COMMAND } from "../model/plan"
+import { consumeOperatorCommand, OPERATOR_COMMAND } from "../model/operatorCommand"
+import { consumeOrchestratorCommand, ORCHESTRATOR_COMMAND } from "../model/orchestratorCommand"
+import { consumeDraftCommand, DRAFT_COMMAND } from "../model/draftCommand"
 import {
   leadingModeCommand,
   MODE_COMMAND_INDENT,
   ModeCommandPill,
   ModeCommandText,
   type ModeCommandToken,
-} from "./modeCommands";
-import {
-  BTW_COMMAND,
-  consumeBtwCommand,
-  consumeBtwPrefix,
-  supportsBtwHarness,
-} from "../model/btw";
-import { COMPACT_COMMAND, isCompactCommand } from "../model/compact";
+} from "./modeCommands"
+import { BTW_COMMAND, consumeBtwCommand, consumeBtwPrefix, supportsBtwHarness } from "../model/btw"
+import { COMPACT_COMMAND, isCompactCommand } from "../model/compact"
 import {
   consumeSessionFolderCommand,
   isSessionFolderCommand,
   runsSessionFolderCommandOnSpace,
   SESSION_FOLDER_COMMAND,
-} from "../model/sessionFolderCommand";
-import {
-  loadSessionFolders,
-  type SessionFolderTarget,
-  type SessionFolder,
-} from "../model/sessionFolders";
-import { SessionFolderPicker } from "./SessionFolderPicker";
-import { MCP_COMMAND, isMcpCommand } from "../model/mcpCommand";
-import {
-  mcpContextText,
-  mcpTagParts,
-  newMcpTag,
-  taggedMcpServers,
-  type McpTag,
-} from "../model/mcpPicker";
-import { getComposerMcpTags, setComposerMcpTags } from "../model/draftCache";
-import { type McpConnection } from "../../settings/model/mcp";
+} from "../model/sessionFolderCommand"
+import { loadSessionFolders, type SessionFolderTarget, type SessionFolder } from "../model/sessionFolders"
+import { SessionFolderPicker } from "./SessionFolderPicker"
+import { MCP_COMMAND, isMcpCommand } from "../model/mcpCommand"
+import { mcpContextText, mcpTagParts, newMcpTag, taggedMcpServers, type McpTag } from "../model/mcpPicker"
+import { getComposerMcpTags, setComposerMcpTags } from "../model/draftCache"
+import { type McpConnection } from "../../settings/model/mcp"
 import {
   getCachedMcpSettings,
   loadMcpSettings,
   subscribeMcpSettings,
   type McpSettingsSnapshot,
-} from "../../settings/model/mcpSettingsCache";
-import type { LastTurnRecall } from "../model/editLastTurn";
-import { useComposerAutocorrect } from "../../settings/model/displayPrefs";
+} from "../../settings/model/mcpSettingsCache"
+import type { LastTurnRecall } from "../model/editLastTurn"
+import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
 
 type Props = {
-  enabled?: boolean;
-  focused: boolean;
+  enabled?: boolean
+  focused: boolean
   /** Bump to force a refocus even when `focused` was already true (e.g. window regains OS focus). */
-  focusToken?: number;
-  shell?: boolean;
-  compact?: boolean;
-  placeholder?: string;
-  inputAriaLabel?: string;
-  disabled?: boolean;
-  allowedModelHarnesses?: readonly HarnessId[];
-  harness: HarnessId;
-  model: string;
-  modelSettings?: Record<string, string>;
-  runtimeMode: RuntimeMode;
-  cwd?: string;
-  executionCwd: string;
-  sessionId?: string;
-  branch?: string;
-  recents?: RecentProject[];
-  hideProjectPicker?: boolean;
-  hideBranchPicker?: boolean;
-  hideTopBar?: boolean;
+  focusToken?: number
+  shell?: boolean
+  compact?: boolean
+  placeholder?: string
+  inputAriaLabel?: string
+  disabled?: boolean
+  allowedModelHarnesses?: readonly HarnessId[]
+  harness: HarnessId
+  model: string
+  modelSettings?: Record<string, string>
+  runtimeMode: RuntimeMode
+  cwd?: string
+  executionCwd: string
+  sessionId?: string
+  branch?: string
+  recents?: RecentProject[]
+  hideProjectPicker?: boolean
+  hideBranchPicker?: boolean
+  hideTopBar?: boolean
   /** Keeps local file mentions, skills, and app modes off for host sessions. */
-  remoteSession?: boolean;
-  remoteFeatures?: { attachments: boolean; plan: boolean; draft: boolean };
-  context?: ContextUsage;
-  compactSupported?: boolean;
-  quoteRequest?: QuoteRequest;
-  initialDraft?: string;
-  draftResetToken?: number;
-  inboxCard?: InboxComposerCard;
-  noteCard?: NoteComposerCard;
-  handoffCard?: HandoffComposerCard;
-  question?: UserQuestionPrompt;
-  busy?: boolean;
+  remoteSession?: boolean
+  remoteFeatures?: { attachments: boolean; plan: boolean; draft: boolean }
+  context?: ContextUsage
+  compactSupported?: boolean
+  quoteRequest?: QuoteRequest
+  initialDraft?: string
+  draftResetToken?: number
+  inboxCard?: InboxComposerCard
+  noteCard?: NoteComposerCard
+  handoffCard?: HandoffComposerCard
+  question?: UserQuestionPrompt
+  busy?: boolean
   /** Allow typed text to replace Stop with Send while a turn is running. */
-  allowBusySubmit?: boolean;
-  editLastTurnSupported?: boolean;
-  lastTurnRecall?: LastTurnRecall | null;
-  queuedMessages?: QueuedMessage[];
-  queueStatus?: MessageQueueStatus;
-  usageLimit?: UsageLimit;
-  hotkeys?: boolean;
-  onFocus: () => void;
-  onCwdChange: (cwd: string) => void;
-  onBranchChange?: () => void;
-  onWorktreeChange?: (tree: Worktree) => Promise<void>;
-  draftWorkspace?: boolean;
-  workspaceMode?: WorkspaceMode;
-  worktreeBase?: string;
-  onWorkspaceModeChange?: (mode: WorkspaceMode, base?: string) => void;
-  onWorktreeBaseChange?: (base: string) => void;
-  worktreeRemoved?: boolean;
-  onManageWorktrees?: () => void;
-  onNewTerminal?: () => void;
-  onModelChange: (harness: HarnessId, model: string) => void;
-  onModelSettingsChange?: (settings: Record<string, string>) => void;
-  onRuntimeModeChange: (mode: RuntimeMode) => void;
-  onQuoteRequestConsumed?: (id: number) => void;
-  onInboxCardDismiss?: () => void;
-  onNoteCardDismiss?: () => void;
-  onHandoffCardDismiss?: () => void;
-  onQuestionReply?: (requestId: number, reply: UserQuestionReply) => void;
-  onQuestionInteraction?: (requestId: number) => void;
-  onSubmit: (
-    text: string,
-    attachments: Attachment[],
-    options?: ComposerTurnOptions,
-  ) => boolean | void;
+  allowBusySubmit?: boolean
+  editLastTurnSupported?: boolean
+  lastTurnRecall?: LastTurnRecall | null
+  queuedMessages?: QueuedMessage[]
+  queueStatus?: MessageQueueStatus
+  usageLimit?: UsageLimit
+  hotkeys?: boolean
+  onFocus: () => void
+  onCwdChange: (cwd: string) => void
+  onBranchChange?: () => void
+  onWorktreeChange?: (tree: Worktree) => Promise<void>
+  draftWorkspace?: boolean
+  workspaceMode?: WorkspaceMode
+  worktreeBase?: string
+  onWorkspaceModeChange?: (mode: WorkspaceMode, base?: string) => void
+  onWorktreeBaseChange?: (base: string) => void
+  worktreeRemoved?: boolean
+  onManageWorktrees?: () => void
+  onNewTerminal?: () => void
+  onModelChange: (harness: HarnessId, model: string) => void
+  onModelSettingsChange?: (settings: Record<string, string>) => void
+  onRuntimeModeChange: (mode: RuntimeMode) => void
+  onQuoteRequestConsumed?: (id: number) => void
+  onInboxCardDismiss?: () => void
+  onNoteCardDismiss?: () => void
+  onHandoffCardDismiss?: () => void
+  onQuestionReply?: (requestId: number, reply: UserQuestionReply) => void
+  onQuestionInteraction?: (requestId: number) => void
+  onSubmit: (text: string, attachments: Attachment[], options?: ComposerTurnOptions) => boolean | void
   /** `draft` opens the side question with the text unsent, for a typed `/btw `. */
-  onBtwCommand?: (
-    text: string,
-    options?: { draft?: boolean },
-  ) => boolean | void;
-  canSaveDraft?: boolean;
-  onSaveDraft?: (text: string, attachments: Attachment[]) => boolean | void;
-  onStop?: () => void;
-  onCompactContext?: () => boolean;
-  onPlaceInFolder?: (target: SessionFolderTarget) => void;
-  onDeleteQueuedMessage?: (messageId: string) => void;
-  onEditQueuedMessage?: (messageId: string, text: string) => void;
-  onQueuedMessageEditingChange?: (messageId?: string) => void;
-  onSteerQueuedMessage?: (messageId: string) => void;
-  onResumeQueue?: () => void;
-  onUsageLimitResume?: () => void;
-  onUsageLimitResumeAtReset?: (enabled: boolean) => void;
-  onUsageLimitDismiss?: () => void;
-  onOpenFile?: (path: string) => void;
-  onDraftChange?: (text: string) => void;
-  onRecallLastTurnReady?: (recall: () => void) => void;
-  onEditingLastTurnChange?: (editing: boolean) => void;
-  children?: ReactNode;
-};
+  onBtwCommand?: (text: string, options?: { draft?: boolean }) => boolean | void
+  canSaveDraft?: boolean
+  onSaveDraft?: (text: string, attachments: Attachment[]) => boolean | void
+  onStop?: () => void
+  onCompactContext?: () => boolean
+  onPlaceInFolder?: (target: SessionFolderTarget) => void
+  onDeleteQueuedMessage?: (messageId: string) => void
+  onEditQueuedMessage?: (messageId: string, text: string) => void
+  onQueuedMessageEditingChange?: (messageId?: string) => void
+  onSteerQueuedMessage?: (messageId: string) => void
+  onResumeQueue?: () => void
+  onUsageLimitResume?: () => void
+  onUsageLimitResumeAtReset?: (enabled: boolean) => void
+  onUsageLimitDismiss?: () => void
+  onOpenFile?: (path: string) => void
+  onDraftChange?: (text: string) => void
+  onRecallLastTurnReady?: (recall: () => void) => void
+  onEditingLastTurnChange?: (editing: boolean) => void
+  children?: ReactNode
+}
 
 function ToolButton({
   active,
@@ -301,11 +256,11 @@ function ToolButton({
   onClick,
   children,
 }: {
-  active?: boolean;
-  disabled?: boolean;
-  label: string;
-  onClick?: () => void;
-  children: ReactNode;
+  active?: boolean
+  disabled?: boolean
+  label: string
+  onClick?: () => void
+  children: ReactNode
 }) {
   return (
     <button
@@ -322,7 +277,7 @@ function ToolButton({
     >
       {children}
     </button>
-  );
+  )
 }
 
 export function Composer({
@@ -408,136 +363,98 @@ export function Composer({
   onEditingLastTurnChange,
   children,
 }: Props) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const boxRef = useRef<HTMLDivElement>(null);
-  const plusRef = useRef<HTMLDivElement>(null);
-  const highlightRef = useRef<HTMLDivElement>(null);
-  const attachmentsRef = useRef<Attachment[]>([]);
-  const borrowedAttachmentIdsRef = useRef(new Set<string>());
-  const attachmentLifecycleRef = useRef(0);
-  const consumedQuoteId = useRef<number | null>(null);
-  const draftRevisionRef = useRef(0);
-  const draftResetTokenRef = useRef(draftResetToken);
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+  const plusRef = useRef<HTMLDivElement>(null)
+  const highlightRef = useRef<HTMLDivElement>(null)
+  const attachmentsRef = useRef<Attachment[]>([])
+  const borrowedAttachmentIdsRef = useRef(new Set<string>())
+  const attachmentLifecycleRef = useRef(0)
+  const consumedQuoteId = useRef<number | null>(null)
+  const draftRevisionRef = useRef(0)
+  const draftResetTokenRef = useRef(draftResetToken)
   /** Bumped when the draft is cleared, so a late file read cannot land on the next one. */
-  const pasteGenerationRef = useRef(0);
+  const pasteGenerationRef = useRef(0)
   /** Pasted and dropped files still reading when Send is pressed. */
-  const pasteFlightRef = useRef<Promise<void> | null>(null);
-  const submitLockRef = useRef(false);
-  const positionedInitialDraft = useRef(false);
-  const slashRef = useRef<SlashToken | null>(null);
-  const mentionRef = useRef<MentionToken | null>(null);
-  const [draft, setDraft] = useState(initialDraft ?? "");
+  const pasteFlightRef = useRef<Promise<void> | null>(null)
+  const submitLockRef = useRef(false)
+  const positionedInitialDraft = useRef(false)
+  const slashRef = useRef<SlashToken | null>(null)
+  const mentionRef = useRef<MentionToken | null>(null)
+  const [draft, setDraft] = useState(initialDraft ?? "")
   // React rewrites a textarea's text node whenever defaultValue changes, and
   // WebKit then resets the field, committing any IME composition. Parents
   // re-render with the latest draft (remote sessions on every poll), so keep
   // the mount-time value; the effect below applies later changes.
-  const [mountDraft] = useState(initialDraft);
-  const { branches: draftBranches } = useProjectBranchesState(
-    executionCwd,
-    draftWorkspace && enabled && !busy,
-  );
+  const [mountDraft] = useState(initialDraft)
+  const { branches: draftBranches } = useProjectBranchesState(executionCwd, draftWorkspace && enabled && !busy)
   const resolvedWorktreeBase =
     worktreeBase && worktreeBase !== "HEAD"
       ? worktreeBase
-      : branch || draftBranches?.current || worktreeBase || undefined;
+      : branch || draftBranches?.current || worktreeBase || undefined
   useEffect(() => {
-    if (
-      draftWorkspace &&
-      workspaceMode === "worktree" &&
-      worktreeBase === "HEAD" &&
-      draftBranches?.current
-    ) {
-      onWorktreeBaseChange?.(draftBranches.current);
+    if (draftWorkspace && workspaceMode === "worktree" && worktreeBase === "HEAD" && draftBranches?.current) {
+      onWorktreeBaseChange?.(draftBranches.current)
     }
-  }, [
-    draftBranches?.current,
-    draftWorkspace,
-    onWorktreeBaseChange,
-    workspaceMode,
-    worktreeBase,
-  ]);
+  }, [draftBranches?.current, draftWorkspace, onWorktreeBaseChange, workspaceMode, worktreeBase])
   const [hasValue, setHasValue] = useState(
-    () =>
-      (initialDraft ?? "").trim().length > 0 ||
-      !!inboxCard ||
-      !!noteCard ||
-      !!handoffCard,
-  );
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [pasteError, setPasteError] = useState<string | null>(null);
-  const [plusOpen, setPlusOpen] = useState(false);
-  const [planSelected, setPlanSelected] = useState(false);
-  const [operatorSelected, setOperatorSelected] = useState(false);
-  const [orchestrationSelected, setOrchestrationSelected] = useState(false);
-  const [draftSelected, setDraftSelected] = useState(false);
-  const [slash, setSlash] = useState<SlashToken | null>(null);
-  const [skillActive, setSkillActive] = useState(0);
-  const [creatingSkill, setCreatingSkill] = useState(false);
-  const [sessionFolderOpen, setSessionFolderOpen] = useState(false);
-  const [sessionFolders, setSessionFolders] = useState<SessionFolder[]>([]);
-  const [sessionFolderSelected, setSessionFolderSelected] = useState(false);
-  const [mcpPickerOpen, setMcpPickerOpen] = useState(false);
-  const [mcpConnections, setMcpConnections] = useState<McpConnection[]>([]);
-  const [mcpStatus, setMcpStatus] = useState<Map<string, string>>(new Map());
-  const [mcpLoading, setMcpLoading] = useState(false);
-  const [mcpError, setMcpError] = useState("");
-  const [selectedMcp, setSelectedMcp] = useState<McpTag[]>(() =>
-    sessionId ? getComposerMcpTags(sessionId) : [],
-  );
-  const mcpInsertAt = useRef<number | null>(null);
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [createBusy, setCreateBusy] = useState(false);
-  const remote = remoteSession;
+    () => (initialDraft ?? "").trim().length > 0 || !!inboxCard || !!noteCard || !!handoffCard,
+  )
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [pasteError, setPasteError] = useState<string | null>(null)
+  const [plusOpen, setPlusOpen] = useState(false)
+  const [planSelected, setPlanSelected] = useState(false)
+  const [operatorSelected, setOperatorSelected] = useState(false)
+  const [orchestrationSelected, setOrchestrationSelected] = useState(false)
+  const [draftSelected, setDraftSelected] = useState(false)
+  const [slash, setSlash] = useState<SlashToken | null>(null)
+  const [skillActive, setSkillActive] = useState(0)
+  const [creatingSkill, setCreatingSkill] = useState(false)
+  const [sessionFolderOpen, setSessionFolderOpen] = useState(false)
+  const [sessionFolders, setSessionFolders] = useState<SessionFolder[]>([])
+  const [sessionFolderSelected, setSessionFolderSelected] = useState(false)
+  const [mcpPickerOpen, setMcpPickerOpen] = useState(false)
+  const [mcpConnections, setMcpConnections] = useState<McpConnection[]>([])
+  const [mcpStatus, setMcpStatus] = useState<Map<string, string>>(new Map())
+  const [mcpLoading, setMcpLoading] = useState(false)
+  const [mcpError, setMcpError] = useState("")
+  const [selectedMcp, setSelectedMcp] = useState<McpTag[]>(() => (sessionId ? getComposerMcpTags(sessionId) : []))
+  const mcpInsertAt = useRef<number | null>(null)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const [createBusy, setCreateBusy] = useState(false)
+  const remote = remoteSession
   // Local indexes (files, skills) must never read a remote session's path.
-  const localCwd = remote ? "" : executionCwd;
-  const [files, setFiles] = useState<ProjectFile[]>(
-    () => peekProjectFiles(localCwd) ?? [],
-  );
-  const notesEnabled = useSyncExternalStore(
-    subscribeNotesEnabled,
-    loadNotesEnabled,
-    () => true,
-  );
-  const modelControls = useSyncExternalStore(
-    subscribeModelControls,
-    loadModelControls,
-    () => "menu" as const,
-  );
-  const controlsBeside = modelControls === "beside";
-  const [notes, setNotes] = useState<Note[]>(() => peekNotes() ?? []);
-  const [mention, setMention] = useState<MentionToken | null>(null);
-  const [mentionActive, setMentionActive] = useState(0);
-  const [resendEdited, setResendEdited] = useState(false);
-  const [runnerEnabled, setRunnerEnabled] = useState(loadComposerRunner);
-  const autocorrect = useComposerAutocorrect();
-  const [runnerLive, setRunnerLive] = useState(
-    () => busy && loadComposerRunner(),
-  );
-  const groupLogos = useTabGroupLogos();
-  const projectLogoPath = resolveTabGroupLogo(projectKey(cwd), groupLogos);
+  const localCwd = remote ? "" : executionCwd
+  const [files, setFiles] = useState<ProjectFile[]>(() => peekProjectFiles(localCwd) ?? [])
+  const notesEnabled = useSyncExternalStore(subscribeNotesEnabled, loadNotesEnabled, () => true)
+  const modelControls = useSyncExternalStore(subscribeModelControls, loadModelControls, () => "menu" as const)
+  const controlsBeside = modelControls === "beside"
+  const [notes, setNotes] = useState<Note[]>(() => peekNotes() ?? [])
+  const [mention, setMention] = useState<MentionToken | null>(null)
+  const [mentionActive, setMentionActive] = useState(0)
+  const [resendEdited, setResendEdited] = useState(false)
+  const [runnerEnabled, setRunnerEnabled] = useState(loadComposerRunner)
+  const autocorrect = useComposerAutocorrect()
+  const [runnerLive, setRunnerLive] = useState(() => busy && loadComposerRunner())
+  const groupLogos = useTabGroupLogos()
+  const projectLogoPath = resolveTabGroupLogo(projectKey(cwd), groupLogos)
 
-  slashRef.current = slash;
-  mentionRef.current = mention;
+  slashRef.current = slash
+  mentionRef.current = mention
 
-  attachmentsRef.current = attachments;
+  attachmentsRef.current = attachments
 
-  const mentionOpen =
-    !remote && mention !== null && (looksLikeProject(cwd) || notesEnabled);
-  const navigationEmpty =
-    draft.length === 0 &&
-    attachments.length === 0 &&
-    !inboxCard &&
-    !noteCard &&
-    !handoffCard;
-  const skillPickerOpen = creatingSkill || slash !== null;
-  const pickerOpen = skillPickerOpen || sessionFolderOpen || mcpPickerOpen;
+  const mentionOpen = !remote && mention !== null && (looksLikeProject(cwd) || notesEnabled)
+  const navigationEmpty = draft.length === 0 && attachments.length === 0 && !inboxCard && !noteCard && !handoffCard
+  const skillPickerOpen = creatingSkill || slash !== null
+  const pickerOpen = skillPickerOpen || sessionFolderOpen || mcpPickerOpen
   const skillCatalog = useComposerSkills({
     harness,
     executionCwd: localCwd,
     sessionId,
     pickerOpen: pickerOpen && !remote,
-  });
-  const skills = skillCatalog.skills;
+  })
+  const skills = skillCatalog.skills
   const slashItems = useMemo(
     () =>
       remote
@@ -553,9 +470,7 @@ export function Composer({
             ...(supportsBtwHarness(harness) ? [BTW_COMMAND] : []),
             ...skills.filter(
               (skill) =>
-                ![OPERATOR_COMMAND.name, "assistant", "supercode"].includes(
-                  skill.name,
-                ) &&
+                ![OPERATOR_COMMAND.name, "assistant", "supercode"].includes(skill.name) &&
                 (skill.kind === "native" ||
                   (skill.name !== PLAN_COMMAND.name &&
                     skill.name !== COMPACT_COMMAND.name &&
@@ -566,571 +481,497 @@ export function Composer({
                     skill.name !== BTW_COMMAND.name)),
             ),
           ],
-    [
-      harness,
-      skills,
-      remote,
-      remoteFeatures?.plan,
-      hideTopBar,
-      canSaveDraft,
-      onSaveDraft,
-    ],
-  );
-  const skillLimit = hasNativeCommands(harness)
-    ? Number.POSITIVE_INFINITY
-    : undefined;
-  const rankedSkills = rankSkills(slashItems, slash?.query ?? "", skillLimit);
-  const attachmentsSupported = !remote || !!remoteFeatures?.attachments;
-  const skillNames = useMemo(
-    () => new Set(slashItems.map((skill) => skill.invocation)),
-    [slashItems],
-  );
-  const leadingMode = leadingModeCommand(draft, skillNames);
-  const modeIndent = leadingMode ? MODE_COMMAND_INDENT : undefined;
+    [harness, skills, remote, remoteFeatures?.plan, hideTopBar, canSaveDraft, onSaveDraft],
+  )
+  const skillLimit = hasNativeCommands(harness) ? Number.POSITIVE_INFINITY : undefined
+  const rankedSkills = rankSkills(slashItems, slash?.query ?? "", skillLimit)
+  const attachmentsSupported = !remote || !!remoteFeatures?.attachments
+  const skillNames = useMemo(() => new Set(slashItems.map((skill) => skill.invocation)), [slashItems])
+  const leadingMode = leadingModeCommand(draft, skillNames)
+  const modeIndent = leadingMode ? MODE_COMMAND_INDENT : undefined
   useLayoutEffect(() => {
     // The indent can rewrap the first line after the input already resized.
-    if (ref.current) resizeComposer(ref.current);
-  }, [modeIndent]);
+    if (ref.current) resizeComposer(ref.current)
+  }, [modeIndent])
   const mentionFiles = useMemo(
     () => (notesEnabled ? [...files, ...notesAsProjectFiles(notes)] : files),
     [files, notes, notesEnabled],
-  );
-  const mentionIndex = useMemo(
-    () => buildMentionIndex(mentionFiles),
-    [mentionFiles],
-  );
-  const mentionIndexRef = useRef<MentionIndex>(mentionIndex);
-  mentionIndexRef.current = mentionIndex;
+  )
+  const mentionIndex = useMemo(() => buildMentionIndex(mentionFiles), [mentionFiles])
+  const mentionIndexRef = useRef<MentionIndex>(mentionIndex)
+  mentionIndexRef.current = mentionIndex
   const rankedFiles = useMemo(() => {
-    if (!mentionOpen) return [];
+    if (!mentionOpen) return []
     const fileHits = looksLikeProject(executionCwd)
-      ? rankMentionFiles(
-          files,
-          mention?.query ?? "",
-          recentOpenedFiles(executionCwd),
-        )
-      : [];
-    const noteHits = notesEnabled
-      ? rankNoteFiles(notes, mention?.query ?? "")
-      : [];
-    const seen = new Set(noteHits.map((file) => file.path));
-    return [...noteHits, ...fileHits.filter((file) => !seen.has(file.path))];
-  }, [executionCwd, files, mention?.query, mentionOpen, notes, notesEnabled]);
+      ? rankMentionFiles(files, mention?.query ?? "", recentOpenedFiles(executionCwd))
+      : []
+    const noteHits = notesEnabled ? rankNoteFiles(notes, mention?.query ?? "") : []
+    const seen = new Set(noteHits.map((file) => file.path))
+    return [...noteHits, ...fileHits.filter((file) => !seen.has(file.path))]
+  }, [executionCwd, files, mention?.query, mentionOpen, notes, notesEnabled])
 
   const syncHasValue = useCallback(
     (text: string, files: Attachment[]) => {
-      setHasValue(
-        text.trim().length > 0 ||
-          files.length > 0 ||
-          !!inboxCard ||
-          !!noteCard ||
-          !!handoffCard,
-      );
+      setHasValue(text.trim().length > 0 || files.length > 0 || !!inboxCard || !!noteCard || !!handoffCard)
     },
     [inboxCard, noteCard, handoffCard],
-  );
+  )
 
   // A leading mode command in the text shows the same pill as picking the mode.
-  const operatorActive =
-    operatorSelected || leadingMode?.name === OPERATOR_COMMAND.name;
-  const orchestrationActive =
-    orchestrationSelected || leadingMode?.name === ORCHESTRATOR_COMMAND.name;
-  const draftActive = draftSelected || leadingMode?.name === DRAFT_COMMAND.name;
-  const planActive = planSelected || leadingMode?.name === PLAN_COMMAND.name;
+  const operatorActive = operatorSelected || leadingMode?.name === OPERATOR_COMMAND.name
+  const orchestrationActive = orchestrationSelected || leadingMode?.name === ORCHESTRATOR_COMMAND.name
+  const draftActive = draftSelected || leadingMode?.name === DRAFT_COMMAND.name
+  const planActive = planSelected || leadingMode?.name === PLAN_COMMAND.name
 
   /** Turning a mode off also drops its leading command from the text. */
   const clearLeadingMode = (name: string) => {
-    const el = ref.current;
-    if (!el || leadingModeCommand(el.value, skillNames)?.name !== name) return;
-    const next = el.value.replace(/^\/[a-z]+\s?/, "");
-    el.value = next;
-    resizeComposer(el);
-    el.setSelectionRange(0, 0);
-    setDraft(next);
-    onDraftChange?.(next);
-    syncHasValue(next, attachmentsRef.current);
-  };
+    const el = ref.current
+    if (!el || leadingModeCommand(el.value, skillNames)?.name !== name) return
+    const next = el.value.replace(/^\/[a-z]+\s?/, "")
+    el.value = next
+    resizeComposer(el)
+    el.setSelectionRange(0, 0)
+    setDraft(next)
+    onDraftChange?.(next)
+    syncHasValue(next, attachmentsRef.current)
+  }
 
   const openMcpPicker = useCallback(() => {
-    setMcpConnections([]);
-    setMcpStatus(new Map());
-    setMcpError("");
-    setMcpLoading(true);
-    setMcpPickerOpen(true);
-  }, []);
+    setMcpConnections([])
+    setMcpStatus(new Map())
+    setMcpError("")
+    setMcpLoading(true)
+    setMcpPickerOpen(true)
+  }, [])
 
   useEffect(() => {
-    if (!mcpPickerOpen) return;
+    if (!mcpPickerOpen) return
     const apply = (snapshot: McpSettingsSnapshot) => {
-      setMcpConnections(snapshot.servers);
+      setMcpConnections(snapshot.servers)
       setMcpStatus(
         new Map(
           snapshot.servers
             .filter((server) => server.provider === "claude")
             .map((server) => [server.name, server.status]),
         ),
-      );
-      setMcpError(snapshot.error);
-      setMcpLoading(false);
-    };
-    const stop = subscribeMcpSettings(executionCwd, apply);
-    const cached = getCachedMcpSettings(executionCwd);
-    if (cached) apply(cached);
+      )
+      setMcpError(snapshot.error)
+      setMcpLoading(false)
+    }
+    const stop = subscribeMcpSettings(executionCwd, apply)
+    const cached = getCachedMcpSettings(executionCwd)
+    if (cached) apply(cached)
     void loadMcpSettings(executionCwd, false, {
       claudeHealth: harness === "claude",
-    });
-    return stop;
-  }, [executionCwd, harness, mcpPickerOpen]);
+    })
+    return stop
+  }, [executionCwd, harness, mcpPickerOpen])
 
   useEffect(() => {
-    setMcpPickerOpen(false);
-  }, [executionCwd, harness, sessionId]);
+    setMcpPickerOpen(false)
+  }, [executionCwd, harness, sessionId])
 
   useEffect(() => {
-    if (sessionId) setComposerMcpTags(sessionId, selectedMcp);
-  }, [sessionId, selectedMcp]);
+    if (sessionId) setComposerMcpTags(sessionId, selectedMcp)
+  }, [sessionId, selectedMcp])
 
   useEffect(() => {
-    syncHasValue(ref.current?.value ?? "", attachmentsRef.current);
-  }, [inboxCard, noteCard, handoffCard, syncHasValue]);
+    syncHasValue(ref.current?.value ?? "", attachmentsRef.current)
+  }, [inboxCard, noteCard, handoffCard, syncHasValue])
 
   const addAttachments = useCallback(
     (incoming: Attachment[]) => {
-      if (incoming.length === 0) return;
-      const next = mergeAttachments(attachmentsRef.current, incoming);
-      attachmentsRef.current = next;
-      setAttachments(next);
-      setPasteError(null);
-      draftRevisionRef.current += 1;
-      syncHasValue(ref.current?.value ?? "", next);
-      ref.current?.focus();
+      if (incoming.length === 0) return
+      const next = mergeAttachments(attachmentsRef.current, incoming)
+      attachmentsRef.current = next
+      setAttachments(next)
+      setPasteError(null)
+      draftRevisionRef.current += 1
+      syncHasValue(ref.current?.value ?? "", next)
+      ref.current?.focus()
     },
     [harness, syncHasValue],
-  );
+  )
   // Native listener registration crosses several IPC hops. Keep changing
   // composer callbacks and capabilities out of its subscription dependencies.
   const fileDropStateRef = useRef({
     attachmentsSupported,
     remote,
     addAttachments,
-  });
-  fileDropStateRef.current = { attachmentsSupported, remote, addAttachments };
+  })
+  fileDropStateRef.current = { attachmentsSupported, remote, addAttachments }
 
   const rememberAttachmentRead = useCallback((work: Promise<void>) => {
     const flight = work.then(
       () => undefined,
       () => undefined,
-    );
-    const previous = pasteFlightRef.current;
-    const joined = previous ? previous.then(() => flight) : flight;
-    pasteFlightRef.current = joined;
+    )
+    const previous = pasteFlightRef.current
+    const joined = previous ? previous.then(() => flight) : flight
+    pasteFlightRef.current = joined
     void joined.finally(() => {
-      if (pasteFlightRef.current === joined) pasteFlightRef.current = null;
-    });
-  }, []);
+      if (pasteFlightRef.current === joined) pasteFlightRef.current = null
+    })
+  }, [])
 
   const readDroppedAttachments = useCallback(
     (read: () => Promise<Attachment[]>) => {
-      const generation = pasteGenerationRef.current;
-      setPasteError(null);
+      const generation = pasteGenerationRef.current
+      setPasteError(null)
       rememberAttachmentRead(
         read()
           .then((incoming) => {
-            if (
-              pasteGenerationRef.current !== generation ||
-              !fileDropStateRef.current.attachmentsSupported
-            ) {
-              incoming.forEach(revokeAttachment);
-              return;
+            if (pasteGenerationRef.current !== generation || !fileDropStateRef.current.attachmentsSupported) {
+              incoming.forEach(revokeAttachment)
+              return
             }
             if (incoming.length === 0) {
-              setPasteError(
-                "Nothing to attach from that drop — the file may have been moved, renamed, or deleted.",
-              );
-              return;
+              setPasteError("Nothing to attach from that drop — the file may have been moved, renamed, or deleted.")
+              return
             }
-            fileDropStateRef.current.addAttachments(incoming);
+            fileDropStateRef.current.addAttachments(incoming)
           })
           .catch((reason: unknown) => {
-            if (pasteGenerationRef.current !== generation) return;
-            setPasteError(
-              reason instanceof Error ? reason.message : String(reason),
-            );
+            if (pasteGenerationRef.current !== generation) return
+            setPasteError(reason instanceof Error ? reason.message : String(reason))
           }),
-      );
+      )
     },
     [rememberAttachmentRead],
-  );
+  )
 
   const removeAttachment = useCallback(
     (id: string) => {
-      const previous = attachmentsRef.current;
-      const removed = previous.find((file) => file.id === id);
+      const previous = attachmentsRef.current
+      const removed = previous.find((file) => file.id === id)
       if (removed && !borrowedAttachmentIdsRef.current.delete(removed.id)) {
-        revokeAttachment(removed);
+        revokeAttachment(removed)
       }
-      const next = previous.filter((file) => file.id !== id);
-      attachmentsRef.current = next;
-      draftRevisionRef.current += 1;
-      setAttachments(next);
-      setPasteError(null);
-      syncHasValue(ref.current?.value ?? "", next);
-      ref.current?.focus();
+      const next = previous.filter((file) => file.id !== id)
+      attachmentsRef.current = next
+      draftRevisionRef.current += 1
+      setAttachments(next)
+      setPasteError(null)
+      syncHasValue(ref.current?.value ?? "", next)
+      ref.current?.focus()
     },
     [syncHasValue],
-  );
+  )
   useEffect(() => {
-    const lifecycle = ++attachmentLifecycleRef.current;
+    const lifecycle = ++attachmentLifecycleRef.current
     return () => {
       queueMicrotask(() => {
-        if (attachmentLifecycleRef.current !== lifecycle) return;
-        pasteGenerationRef.current += 1;
+        if (attachmentLifecycleRef.current !== lifecycle) return
+        pasteGenerationRef.current += 1
         for (const file of attachmentsRef.current) {
           if (!borrowedAttachmentIdsRef.current.delete(file.id)) {
-            revokeAttachment(file);
+            revokeAttachment(file)
           }
         }
-        attachmentsRef.current = [];
-        borrowedAttachmentIdsRef.current.clear();
-      });
-    };
-  }, []);
+        attachmentsRef.current = []
+        borrowedAttachmentIdsRef.current.clear()
+      })
+    }
+  }, [])
 
   useEffect(() => {
-    const refresh = () => setRunnerEnabled(loadComposerRunner());
-    window.addEventListener(COMPOSER_RUNNER_CHANGE_EVENT, refresh);
-    return () =>
-      window.removeEventListener(COMPOSER_RUNNER_CHANGE_EVENT, refresh);
-  }, []);
+    const refresh = () => setRunnerEnabled(loadComposerRunner())
+    window.addEventListener(COMPOSER_RUNNER_CHANGE_EVENT, refresh)
+    return () => window.removeEventListener(COMPOSER_RUNNER_CHANGE_EVENT, refresh)
+  }, [])
 
   useEffect(() => {
     if (!runnerEnabled) {
-      setRunnerLive(false);
-      return;
+      setRunnerLive(false)
+      return
     }
-    if (busy) setRunnerLive(true);
-  }, [busy, runnerEnabled]);
+    if (busy) setRunnerLive(true)
+  }, [busy, runnerEnabled])
 
   useEffect(() => {
-    setSkillActive(0);
-  }, [slash?.query, cwd]);
+    setSkillActive(0)
+  }, [slash?.query, cwd])
 
   useEffect(() => {
-    setSessionFolderOpen(false);
-    setSessionFolderSelected(false);
-  }, [cwd]);
+    setSessionFolderOpen(false)
+    setSessionFolderSelected(false)
+  }, [cwd])
 
   useEffect(() => {
-    setSkillActive((index) =>
-      rankedSkills.length === 0 ? 0 : Math.min(index, rankedSkills.length - 1),
-    );
-  }, [rankedSkills.length]);
+    setSkillActive((index) => (rankedSkills.length === 0 ? 0 : Math.min(index, rankedSkills.length - 1)))
+  }, [rankedSkills.length])
 
   useEffect(() => {
-    let cancelled = false;
+    let cancelled = false
     const apply = (next: ProjectFile[]) => {
-      if (!cancelled) setFiles(next);
-    };
-    const cached = peekProjectFiles(localCwd);
-    apply(cached ?? []);
-    if (!localCwd) return;
+      if (!cancelled) setFiles(next)
+    }
+    const cached = peekProjectFiles(localCwd)
+    apply(cached ?? [])
+    if (!localCwd) return
     void loadProjectFiles(localCwd, mentionOpen)
       .then(apply)
-      .catch(() => undefined);
+      .catch(() => undefined)
     const unsub = subscribeProjectFiles(() => {
-      const next = peekProjectFiles(localCwd);
-      if (next) apply(next);
-    });
+      const next = peekProjectFiles(localCwd)
+      if (next) apply(next)
+    })
     return () => {
-      cancelled = true;
-      unsub();
-    };
-  }, [localCwd, mentionOpen]);
-
-  useEffect(() => {
-    if (!mentionOpen || !notesEnabled) return;
-    let cancelled = false;
-    void loadNotes().then((next) => {
-      if (!cancelled) setNotes(next);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [mentionOpen, notesEnabled]);
-
-  useEffect(() => {
-    setMentionActive(0);
-  }, [mention?.query, cwd]);
-
-  useEffect(() => {
-    setMentionActive((index) =>
-      rankedFiles.length === 0 ? 0 : Math.min(index, rankedFiles.length - 1),
-    );
-  }, [rankedFiles.length]);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !initialDraft) return;
-    if (el.value !== initialDraft) el.value = initialDraft;
-    if (!positionedInitialDraft.current) {
-      const end = el.value.length;
-      el.setSelectionRange(end, end);
-      positionedInitialDraft.current = true;
+      cancelled = true
+      unsub()
     }
-    resizeComposer(el);
-  }, [initialDraft]);
+  }, [localCwd, mentionOpen])
+
+  useEffect(() => {
+    if (!mentionOpen || !notesEnabled) return
+    let cancelled = false
+    void loadNotes().then((next) => {
+      if (!cancelled) setNotes(next)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [mentionOpen, notesEnabled])
+
+  useEffect(() => {
+    setMentionActive(0)
+  }, [mention?.query, cwd])
+
+  useEffect(() => {
+    setMentionActive((index) => (rankedFiles.length === 0 ? 0 : Math.min(index, rankedFiles.length - 1)))
+  }, [rankedFiles.length])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !initialDraft) return
+    if (el.value !== initialDraft) el.value = initialDraft
+    if (!positionedInitialDraft.current) {
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+      positionedInitialDraft.current = true
+    }
+    resizeComposer(el)
+  }, [initialDraft])
 
   // Drafts changed while hidden could not be measured. Inbox panes are portaled
   // into place by a parent effect that runs after this one, so the first pass
   // can still find no layout box; retry once the move has landed.
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || !enabled) return;
-    resizeComposer(el);
-    if (el.scrollHeight !== 0) return;
+    const el = ref.current
+    if (!el || !enabled) return
+    resizeComposer(el)
+    if (el.scrollHeight !== 0) return
     const frame = requestAnimationFrame(() => {
-      if (ref.current === el) resizeComposer(el);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [enabled]);
+      if (ref.current === el) resizeComposer(el)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [enabled])
 
   useEffect(() => {
-    onDraftChange?.(draft);
-  }, [draft, onDraftChange]);
+    onDraftChange?.(draft)
+  }, [draft, onDraftChange])
   useEffect(() => {
-    if (
-      draftResetToken == null ||
-      draftResetTokenRef.current === draftResetToken
-    ) {
-      return;
+    if (draftResetToken == null || draftResetTokenRef.current === draftResetToken) {
+      return
     }
-    draftResetTokenRef.current = draftResetToken;
-    pasteGenerationRef.current += 1;
-    draftRevisionRef.current += 1;
+    draftResetTokenRef.current = draftResetToken
+    pasteGenerationRef.current += 1
+    draftRevisionRef.current += 1
     if (ref.current) {
-      ref.current.value = "";
-      ref.current.style.height = "auto";
+      ref.current.value = ""
+      ref.current.style.height = "auto"
     }
-    setDraft("");
-    onDraftChange?.("");
-    setDraftSelected(false);
-    setPlanSelected(false);
-    setOrchestrationSelected(false);
-    setSessionFolderSelected(false);
-    setSessionFolderOpen(false);
-    setMcpPickerOpen(false);
-    setSelectedMcp([]);
-    setPlusOpen(false);
-    setSlash(null);
-    setMention(null);
-    setCreatingSkill(false);
-    setCreateError(null);
-    syncHasValue("", attachmentsRef.current);
-  }, [draftResetToken, onDraftChange, syncHasValue]);
+    setDraft("")
+    onDraftChange?.("")
+    setDraftSelected(false)
+    setPlanSelected(false)
+    setOrchestrationSelected(false)
+    setSessionFolderSelected(false)
+    setSessionFolderOpen(false)
+    setMcpPickerOpen(false)
+    setSelectedMcp([])
+    setPlusOpen(false)
+    setSlash(null)
+    setMention(null)
+    setCreatingSkill(false)
+    setCreateError(null)
+    syncHasValue("", attachmentsRef.current)
+  }, [draftResetToken, onDraftChange, syncHasValue])
 
   const syncHighlightScroll = useCallback((el: HTMLTextAreaElement) => {
-    const highlight = highlightRef.current;
-    if (!highlight) return;
-    highlight.scrollTop = el.scrollTop;
-    highlight.scrollLeft = el.scrollLeft;
-  }, []);
+    const highlight = highlightRef.current
+    if (!highlight) return
+    highlight.scrollTop = el.scrollTop
+    highlight.scrollLeft = el.scrollLeft
+  }, [])
 
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
+    const el = ref.current
+    if (!el) return
 
     // The textarea can scroll itself to keep the caret visible before React
     // commits the updated highlight text. Sync again after that commit, when
     // the overlay has enough scrollable content to accept the same offset.
-    syncHighlightScroll(el);
+    syncHighlightScroll(el)
     const frame = requestAnimationFrame(() => {
-      if (ref.current === el) syncHighlightScroll(el);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [draft, syncHighlightScroll]);
+      if (ref.current === el) syncHighlightScroll(el)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [draft, syncHighlightScroll])
 
   const syncTokensFromTextarea = (el: HTMLTextAreaElement) => {
-    if (creatingSkill) return;
-    const cursor = el.selectionStart ?? 0;
-    const token = slashTokenAt(el.value, cursor, hasNativeCommands(harness));
-    setSlash(token);
-    setMention(token ? null : mentionTokenAt(el.value, cursor));
-  };
+    if (creatingSkill) return
+    const cursor = el.selectionStart ?? 0
+    const token = slashTokenAt(el.value, cursor, hasNativeCommands(harness))
+    setSlash(token)
+    setMention(token ? null : mentionTokenAt(el.value, cursor))
+  }
 
   const openSessionFolderPicker = useCallback(() => {
-    setSessionFolders(loadSessionFolders(cwd));
-    setSessionFolderOpen(true);
-  }, [cwd]);
+    setSessionFolders(loadSessionFolders(cwd))
+    setSessionFolderOpen(true)
+  }, [cwd])
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el || !quoteRequest) return;
+    const el = ref.current
+    if (!el || !quoteRequest) return
 
-    const result = consumeQuoteRequest(
-      el.value,
-      consumedQuoteId.current,
-      quoteRequest,
-    );
-    consumedQuoteId.current = result.consumedId;
+    const result = consumeQuoteRequest(el.value, consumedQuoteId.current, quoteRequest)
+    consumedQuoteId.current = result.consumedId
     if (result.changed) {
-      el.value = result.draft;
-      resizeComposer(el);
-      setDraft(result.draft);
-      syncHasValue(result.draft, attachmentsRef.current);
-      setSlash(null);
-      setMention(null);
-      setCreatingSkill(false);
-      setCreateError(null);
-      el.setSelectionRange(result.draft.length, result.draft.length);
-      el.focus();
+      el.value = result.draft
+      resizeComposer(el)
+      setDraft(result.draft)
+      syncHasValue(result.draft, attachmentsRef.current)
+      setSlash(null)
+      setMention(null)
+      setCreatingSkill(false)
+      setCreateError(null)
+      el.setSelectionRange(result.draft.length, result.draft.length)
+      el.focus()
     }
-    onQuoteRequestConsumed?.(quoteRequest.id);
-  }, [onQuoteRequestConsumed, quoteRequest, syncHasValue]);
+    onQuoteRequestConsumed?.(quoteRequest.id)
+  }, [onQuoteRequestConsumed, quoteRequest, syncHasValue])
 
   // `/btw ` opens the side conversation as soon as it is typed, carrying any
   // text after it over as the unsent side question.
   const enterBtwFromPrefix = useCallback(
     (el: HTMLTextAreaElement) => {
-      if (!onBtwCommand || inboxCard || noteCard || handoffCard) return false;
-      if (attachmentsRef.current.length > 0) return false;
-      const rest = consumeBtwPrefix(el.value);
+      if (!onBtwCommand || inboxCard || noteCard || handoffCard) return false
+      if (attachmentsRef.current.length > 0) return false
+      const rest = consumeBtwPrefix(el.value)
       if (rest == null || onBtwCommand(rest, { draft: true }) === false) {
-        return false;
+        return false
       }
-      el.value = "";
-      resizeComposer(el);
-      draftRevisionRef.current += 1;
-      setDraft("");
-      onDraftChange?.("");
-      syncHasValue("", attachmentsRef.current);
-      setSlash(null);
-      setMention(null);
-      return true;
+      el.value = ""
+      resizeComposer(el)
+      draftRevisionRef.current += 1
+      setDraft("")
+      onDraftChange?.("")
+      syncHasValue("", attachmentsRef.current)
+      setSlash(null)
+      setMention(null)
+      return true
     },
-    [
-      handoffCard,
-      inboxCard,
-      noteCard,
-      onBtwCommand,
-      onDraftChange,
-      syncHasValue,
-    ],
-  );
+    [handoffCard, inboxCard, noteCard, onBtwCommand, onDraftChange, syncHasValue],
+  )
 
   const pickSkill = useCallback(
     (skill: Skill) => {
-      const el = ref.current;
-      const token = slashRef.current;
+      const el = ref.current
+      const token = slashRef.current
       if (!el || !token) {
-        setSlash(null);
-        setCreatingSkill(false);
-        return;
+        setSlash(null)
+        setCreatingSkill(false)
+        return
       }
       if (skill.kind === "builtin" && skill.name === MCP_COMMAND.name) {
-        const next = `${el.value.slice(0, token.start)}${el.value.slice(token.end).replace(/^\s/, "")}`;
-        el.value = next;
-        resizeComposer(el);
-        mcpInsertAt.current = token.start;
-        el.setSelectionRange(token.start, token.start);
-        setDraft(next);
-        onDraftChange?.(next);
-        syncHasValue(next, attachmentsRef.current);
-        setSlash(null);
-        openMcpPicker();
-        return;
+        const next = `${el.value.slice(0, token.start)}${el.value.slice(token.end).replace(/^\s/, "")}`
+        el.value = next
+        resizeComposer(el)
+        mcpInsertAt.current = token.start
+        el.setSelectionRange(token.start, token.start)
+        setDraft(next)
+        onDraftChange?.(next)
+        syncHasValue(next, attachmentsRef.current)
+        setSlash(null)
+        openMcpPicker()
+        return
       }
       const sessionFolderCommand =
-        skill.kind === "builtin" &&
-        skill.name === SESSION_FOLDER_COMMAND.name &&
-        !!onPlaceInFolder;
+        skill.kind === "builtin" && skill.name === SESSION_FOLDER_COMMAND.name && !!onPlaceInFolder
       if (sessionFolderCommand) {
-        const next = replaceSlashToken(
-          el.value,
-          token,
-          SESSION_FOLDER_COMMAND.invocation,
-        );
-        el.value = next;
-        resizeComposer(el);
-        let cursor = token.start + SESSION_FOLDER_COMMAND.invocation.length + 1;
-        if (next[cursor] === " ") cursor += 1;
-        el.setSelectionRange(cursor, cursor);
-        setDraft(next);
-        syncHasValue(next, attachmentsRef.current);
-        setSlash(null);
-        setCreatingSkill(false);
-        openSessionFolderPicker();
-        return;
+        const next = replaceSlashToken(el.value, token, SESSION_FOLDER_COMMAND.invocation)
+        el.value = next
+        resizeComposer(el)
+        let cursor = token.start + SESSION_FOLDER_COMMAND.invocation.length + 1
+        if (next[cursor] === " ") cursor += 1
+        el.setSelectionRange(cursor, cursor)
+        setDraft(next)
+        syncHasValue(next, attachmentsRef.current)
+        setSlash(null)
+        setCreatingSkill(false)
+        openSessionFolderPicker()
+        return
       }
-      const next = replaceSlashToken(el.value, token, skill.invocation);
-      el.value = next;
-      resizeComposer(el);
-      let cursor = token.start + skill.invocation.length + 1;
-      if (next[cursor] === " ") cursor += 1;
-      el.setSelectionRange(cursor, cursor);
-      setDraft(next);
-      syncHasValue(next, attachmentsRef.current);
-      setSlash(null);
-      setCreatingSkill(false);
+      const next = replaceSlashToken(el.value, token, skill.invocation)
+      el.value = next
+      resizeComposer(el)
+      let cursor = token.start + skill.invocation.length + 1
+      if (next[cursor] === " ") cursor += 1
+      el.setSelectionRange(cursor, cursor)
+      setDraft(next)
+      syncHasValue(next, attachmentsRef.current)
+      setSlash(null)
+      setCreatingSkill(false)
       if (skill.kind === "builtin" && skill.name === BTW_COMMAND.name) {
-        enterBtwFromPrefix(el);
+        enterBtwFromPrefix(el)
       }
-      el.focus();
+      el.focus()
     },
-    [
-      enterBtwFromPrefix,
-      onDraftChange,
-      onPlaceInFolder,
-      openMcpPicker,
-      openSessionFolderPicker,
-      syncHasValue,
-    ],
-  );
+    [enterBtwFromPrefix, onDraftChange, onPlaceInFolder, openMcpPicker, openSessionFolderPicker, syncHasValue],
+  )
 
   const pickMention = useCallback(
     (file: ProjectFile) => {
-      const el = ref.current;
-      const token = mentionRef.current;
+      const el = ref.current
+      const token = mentionRef.current
       if (!el || !token) {
-        setMention(null);
-        return;
+        setMention(null)
+        return
       }
-      const label = isNoteMentionPath(file.path)
-        ? file.relative
-        : mentionLabel(file, mentionIndexRef.current);
-      const next = replaceMentionToken(el.value, token, label);
-      el.value = next;
-      resizeComposer(el);
-      let cursor = token.start + label.length + 1;
-      if (next[cursor] === " ") cursor += 1;
-      el.setSelectionRange(cursor, cursor);
-      setDraft(next);
-      syncHasValue(next, attachmentsRef.current);
-      setMention(null);
-      el.focus();
+      const label = isNoteMentionPath(file.path) ? file.relative : mentionLabel(file, mentionIndexRef.current)
+      const next = replaceMentionToken(el.value, token, label)
+      el.value = next
+      resizeComposer(el)
+      let cursor = token.start + label.length + 1
+      if (next[cursor] === " ") cursor += 1
+      el.setSelectionRange(cursor, cursor)
+      setDraft(next)
+      syncHasValue(next, attachmentsRef.current)
+      setMention(null)
+      el.focus()
     },
     [syncHasValue],
-  );
+  )
 
   useEffect(() => {
-    if (!focused || disabled) return;
+    if (!focused || disabled) return
 
-    const composer = ref.current?.closest("[data-composer]");
-    const activeComposer = document.activeElement?.closest("[data-composer]");
-    const activeComposerHidden = activeComposer?.closest(
-      '[aria-hidden="true"], [inert]',
-    );
+    const composer = ref.current?.closest("[data-composer]")
+    const activeComposer = document.activeElement?.closest("[data-composer]")
+    const activeComposerHidden = activeComposer?.closest('[aria-hidden="true"], [inert]')
     // Inactive workspace tabs stay mounted, so focus can still be sitting in
     // their composer when a new session becomes active. Only preserve focus
     // for another composer that is still visible (for example, a split pane).
-    if (activeComposer && activeComposer !== composer && !activeComposerHidden)
-      return;
+    if (activeComposer && activeComposer !== composer && !activeComposerHidden) return
 
     if (
       composer?.querySelector(
         "[data-skill-picker], [data-session-folder-picker], [data-mention-picker], [data-mcp-picker], [data-composer-plus], [data-question-form]",
       )
     )
-      return;
+      return
     // Model/access/branch/settings/file pickers render through a portal into
     // document.body (see Popover.tsx), so they never appear under this
     // composer's own DOM subtree — check the whole document for those.
@@ -1139,9 +980,9 @@ export function Composer({
         "[data-model-picker], [data-access-picker], [data-model-settings], [data-file-picker], [data-branch-picker]",
       )
     )
-      return;
-    ref.current?.focus();
-  }, [disabled, focused, question, busy, focusToken]);
+      return
+    ref.current?.focus()
+  }, [disabled, focused, question, busy, focusToken])
 
   const fileDrag = useFileDrop({
     anchor: boxRef,
@@ -1149,171 +990,154 @@ export function Composer({
     state: fileDropStateRef,
     read: readDroppedAttachments,
     onError: setPasteError,
-  });
+  })
   const restoreDraft = useCallback(
     (
       text: string,
       nextAttachments: Attachment[],
       borrowedIds: ReadonlySet<string> = borrowedAttachmentIdsRef.current,
     ) => {
-      setDraft(text);
-      onDraftChange?.(text);
+      setDraft(text)
+      onDraftChange?.(text)
       if (ref.current) {
-        ref.current.value = text;
-        resizeComposer(ref.current);
+        ref.current.value = text
+        resizeComposer(ref.current)
       }
 
-      const nextIds = new Set(nextAttachments.map((file) => file.id));
+      const nextIds = new Set(nextAttachments.map((file) => file.id))
       for (const file of attachmentsRef.current) {
-        if (
-          nextIds.has(file.id) ||
-          borrowedAttachmentIdsRef.current.delete(file.id)
-        ) {
-          continue;
+        if (nextIds.has(file.id) || borrowedAttachmentIdsRef.current.delete(file.id)) {
+          continue
         }
-        revokeAttachment(file);
+        revokeAttachment(file)
       }
       borrowedAttachmentIdsRef.current = new Set(
-        nextAttachments
-          .filter((file) => borrowedIds.has(file.id))
-          .map((file) => file.id),
-      );
-      attachmentsRef.current = nextAttachments;
-      setAttachments(nextAttachments);
-      syncHasValue(text, nextAttachments);
-      ref.current?.focus();
+        nextAttachments.filter((file) => borrowedIds.has(file.id)).map((file) => file.id),
+      )
+      attachmentsRef.current = nextAttachments
+      setAttachments(nextAttachments)
+      syncHasValue(text, nextAttachments)
+      ref.current?.focus()
     },
     [onDraftChange, syncHasValue],
-  );
+  )
 
   const exitEditMode = useCallback(() => {
-    draftRevisionRef.current += 1;
-    pasteGenerationRef.current += 1;
+    draftRevisionRef.current += 1
+    pasteGenerationRef.current += 1
     if (ref.current) {
-      ref.current.value = "";
-      ref.current.style.height = "auto";
+      ref.current.value = ""
+      ref.current.style.height = "auto"
     }
-    setDraft("");
-    onDraftChange?.("");
-    const previous = attachmentsRef.current;
+    setDraft("")
+    onDraftChange?.("")
+    const previous = attachmentsRef.current
     for (const file of previous) {
       if (!borrowedAttachmentIdsRef.current.delete(file.id)) {
-        revokeAttachment(file);
+        revokeAttachment(file)
       }
     }
-    attachmentsRef.current = [];
-    setAttachments([]);
-    setResendEdited(false);
-    onEditingLastTurnChange?.(false);
-    setPlusOpen(false);
-    setSlash(null);
-    setMention(null);
-    setMcpPickerOpen(false);
-    setSelectedMcp([]);
-    syncHasValue("", []);
-    ref.current?.focus();
-  }, [onDraftChange, onEditingLastTurnChange, syncHasValue]);
+    attachmentsRef.current = []
+    setAttachments([])
+    setResendEdited(false)
+    onEditingLastTurnChange?.(false)
+    setPlusOpen(false)
+    setSlash(null)
+    setMention(null)
+    setMcpPickerOpen(false)
+    setSelectedMcp([])
+    syncHasValue("", [])
+    ref.current?.focus()
+  }, [onDraftChange, onEditingLastTurnChange, syncHasValue])
 
   const recallLastTurn = useCallback(() => {
-    if (!editLastTurnSupported || !lastTurnRecall) return;
+    if (!editLastTurnSupported || !lastTurnRecall) return
     if (resendEdited) {
-      exitEditMode();
-      return;
+      exitEditMode()
+      return
     }
     restoreDraft(
       lastTurnRecall.text,
       lastTurnRecall.attachments,
       new Set(lastTurnRecall.attachments.map((file) => file.id)),
-    );
-    setResendEdited(true);
-    onEditingLastTurnChange?.(true);
-  }, [
-    editLastTurnSupported,
-    exitEditMode,
-    lastTurnRecall,
-    onEditingLastTurnChange,
-    resendEdited,
-    restoreDraft,
-  ]);
+    )
+    setResendEdited(true)
+    onEditingLastTurnChange?.(true)
+  }, [editLastTurnSupported, exitEditMode, lastTurnRecall, onEditingLastTurnChange, resendEdited, restoreDraft])
 
   useEffect(() => {
-    draftRevisionRef.current += 1;
-    setResendEdited(false);
-    onEditingLastTurnChange?.(false);
-  }, [sessionId, onEditingLastTurnChange]);
+    draftRevisionRef.current += 1
+    setResendEdited(false)
+    onEditingLastTurnChange?.(false)
+  }, [sessionId, onEditingLastTurnChange])
 
   useEffect(() => {
-    if (editLastTurnSupported) return;
-    setResendEdited(false);
-    onEditingLastTurnChange?.(false);
-  }, [editLastTurnSupported, onEditingLastTurnChange]);
+    if (editLastTurnSupported) return
+    setResendEdited(false)
+    onEditingLastTurnChange?.(false)
+  }, [editLastTurnSupported, onEditingLastTurnChange])
 
   useEffect(() => {
-    if (!editLastTurnSupported || !onRecallLastTurnReady) return;
-    onRecallLastTurnReady(recallLastTurn);
-  }, [editLastTurnSupported, onRecallLastTurnReady, recallLastTurn]);
+    if (!editLastTurnSupported || !onRecallLastTurnReady) return
+    onRecallLastTurnReady(recallLastTurn)
+  }, [editLastTurnSupported, onRecallLastTurnReady, recallLastTurn])
 
   const submit = (value: string) => {
-    if (disabled || worktreeRemoved || submitLockRef.current) return;
-    submitLockRef.current = true;
+    if (disabled || worktreeRemoved || submitLockRef.current) return
+    submitLockRef.current = true
     void completeSubmit(value).finally(() => {
-      submitLockRef.current = false;
-    });
-  };
+      submitLockRef.current = false
+    })
+  }
   const completeSubmit = async (submittedValue: string) => {
-    let pending = pasteFlightRef.current;
-    const generation = pasteGenerationRef.current;
+    let pending = pasteFlightRef.current
+    const generation = pasteGenerationRef.current
     while (pending) {
-      await pending;
+      await pending
       // A reset or an earlier send retired this draft while the read was out.
-      if (pasteGenerationRef.current !== generation) return;
-      pending = pasteFlightRef.current;
+      if (pasteGenerationRef.current !== generation) return
+      pending = pasteFlightRef.current
     }
-    const value = ref.current?.value ?? submittedValue;
-    if (disabled || worktreeRemoved) return;
+    const value = ref.current?.value ?? submittedValue
+    if (disabled || worktreeRemoved) return
     if (isMcpCommand(value)) {
-      mcpInsertAt.current = 0;
+      mcpInsertAt.current = 0
       if (ref.current) {
-        ref.current.value = "";
-        ref.current.style.height = "auto";
+        ref.current.value = ""
+        ref.current.style.height = "auto"
       }
-      setDraft("");
-      onDraftChange?.("");
-      setSlash(null);
-      syncHasValue("", attachments);
-      openMcpPicker();
-      return;
+      setDraft("")
+      onDraftChange?.("")
+      setSlash(null)
+      syncHasValue("", attachments)
+      openMcpPicker()
+      return
     }
-    const draftCommand = canSaveDraft
-      ? consumeDraftCommand(value)
-      : { text: value, matched: false };
+    const draftCommand = canSaveDraft ? consumeDraftCommand(value) : { text: value, matched: false }
     if ((draftSelected || draftCommand.matched) && onSaveDraft) {
-      const files = attachmentsRef.current;
-      const text = draftCommand.text;
-      if (!text.trim() && files.length === 0) return;
-      const accepted = onSaveDraft(
-        mcpContextText(taggedMcpServers(text, selectedMcp), text),
-        files,
-      );
-      if (accepted === false || !ref.current) return;
-      pasteGenerationRef.current += 1;
-      ref.current.value = "";
-      ref.current.style.height = "auto";
-      setDraft("");
-      onDraftChange?.("");
-      setAttachments([]);
-      setDraftSelected(false);
-      setSelectedMcp([]);
-      setPlusOpen(false);
-      setSlash(null);
-      setMention(null);
-      setCreatingSkill(false);
-      setCreateError(null);
-      syncHasValue("", []);
-      return;
+      const files = attachmentsRef.current
+      const text = draftCommand.text
+      if (!text.trim() && files.length === 0) return
+      const accepted = onSaveDraft(mcpContextText(taggedMcpServers(text, selectedMcp), text), files)
+      if (accepted === false || !ref.current) return
+      pasteGenerationRef.current += 1
+      ref.current.value = ""
+      ref.current.style.height = "auto"
+      setDraft("")
+      onDraftChange?.("")
+      setAttachments([])
+      setDraftSelected(false)
+      setSelectedMcp([])
+      setPlusOpen(false)
+      setSlash(null)
+      setMention(null)
+      setCreatingSkill(false)
+      setCreateError(null)
+      syncHasValue("", [])
+      return
     }
-    const folderCommand = consumeSessionFolderCommand(value);
-    const btwCommand = consumeBtwCommand(value);
+    const folderCommand = consumeSessionFolderCommand(value)
+    const btwCommand = consumeBtwCommand(value)
     if (
       btwCommand.matched &&
       onBtwCommand &&
@@ -1322,145 +1146,125 @@ export function Composer({
       !noteCard &&
       !handoffCard
     ) {
-      const accepted = onBtwCommand(btwCommand.text);
-      if (accepted === false) return;
-      pasteGenerationRef.current += 1;
+      const accepted = onBtwCommand(btwCommand.text)
+      if (accepted === false) return
+      pasteGenerationRef.current += 1
       if (ref.current) {
-        ref.current.value = "";
-        ref.current.style.height = "auto";
+        ref.current.value = ""
+        ref.current.style.height = "auto"
       }
-      setDraft("");
-      onDraftChange?.("");
-      setPlusOpen(false);
-      setSlash(null);
-      setMention(null);
-      setCreatingSkill(false);
-      setCreateError(null);
-      syncHasValue("", []);
-      return;
+      setDraft("")
+      onDraftChange?.("")
+      setPlusOpen(false)
+      setSlash(null)
+      setMention(null)
+      setCreatingSkill(false)
+      setCreateError(null)
+      syncHasValue("", [])
+      return
     }
     if (folderCommand.matched && onPlaceInFolder && !sessionFolderSelected) {
-      openSessionFolderPicker();
-      return;
+      openSessionFolderPicker()
+      return
     }
 
     if (isCompactCommand(value)) {
-      if (!onCompactContext?.()) return;
-      if (!ref.current) return;
-      pasteGenerationRef.current += 1;
-      ref.current.value = "";
-      ref.current.style.height = "auto";
-      setDraft("");
-      onDraftChange?.("");
-      setPlusOpen(false);
-      setSlash(null);
-      setMention(null);
-      setCreatingSkill(false);
-      setCreateError(null);
-      syncHasValue("", attachmentsRef.current);
-      return;
+      if (!onCompactContext?.()) return
+      if (!ref.current) return
+      pasteGenerationRef.current += 1
+      ref.current.value = ""
+      ref.current.style.height = "auto"
+      setDraft("")
+      onDraftChange?.("")
+      setPlusOpen(false)
+      setSlash(null)
+      setMention(null)
+      setCreatingSkill(false)
+      setCreateError(null)
+      syncHasValue("", attachmentsRef.current)
+      return
     }
 
-    const command = consumePlanCommand(
-      folderCommand.matched && sessionFolderSelected
-        ? folderCommand.text
-        : value,
-    );
+    const command = consumePlanCommand(folderCommand.matched && sessionFolderSelected ? folderCommand.text : value)
     const orchestratorCommand =
       !remote && !hideTopBar && !command.planning
         ? consumeOrchestratorCommand(command.text)
-        : { text: command.text, matched: false };
+        : { text: command.text, matched: false }
     const text = isNativeCommandPrompt(orchestratorCommand.text, harness)
       ? orchestratorCommand.text
-      : composeInboxMessage(inboxCard, orchestratorCommand.text);
-    const submittedText =
-      operatorSelected && !consumeOperatorCommand(text).matched
-        ? `/operator ${text}`
-        : text;
-    const files = attachmentsRef.current;
-    if (!text && files.length === 0 && !noteCard && !handoffCard) return;
+      : composeInboxMessage(inboxCard, orchestratorCommand.text)
+    const submittedText = operatorSelected && !consumeOperatorCommand(text).matched ? `/operator ${text}` : text
+    const files = attachmentsRef.current
+    if (!text && files.length === 0 && !noteCard && !handoffCard) return
     // Clear the parent draft before onSubmit. The app can synchronously remount
     // the composer when the first message leaves an empty session (EmptySession →
     // docked layout). If draftRef still holds the sent text, the new instance
     // resurrects it as initialDraft.
-    const resendDraftRevision = draftRevisionRef.current;
-    const resendBorrowedAttachmentIds = new Set(
-      borrowedAttachmentIdsRef.current,
-    );
-    const resendSelectedMcp = selectedMcp;
-    onDraftChange?.("");
-    const accepted = onSubmit(
-      mcpContextText(
-        taggedMcpServers(submittedText, selectedMcp),
-        submittedText,
-      ),
-      files,
-      {
-        intent:
-          planSelected || command.planning
-            ? "plan"
-            : orchestrationSelected || orchestratorCommand.matched
-              ? "orchestrate"
-              : "default",
-        ...(resendEdited
-          ? {
-              resendEdited: true,
-              onResendRejected: ({ providerRewound }) => {
-                if (draftRevisionRef.current !== resendDraftRevision) return;
-                restoreDraft(text, files, resendBorrowedAttachmentIds);
-                setSelectedMcp(resendSelectedMcp);
-                setResendEdited(!providerRewound);
-                onEditingLastTurnChange?.(!providerRewound);
-              },
-            }
-          : {}),
-      },
-    );
+    const resendDraftRevision = draftRevisionRef.current
+    const resendBorrowedAttachmentIds = new Set(borrowedAttachmentIdsRef.current)
+    const resendSelectedMcp = selectedMcp
+    onDraftChange?.("")
+    const accepted = onSubmit(mcpContextText(taggedMcpServers(submittedText, selectedMcp), submittedText), files, {
+      intent:
+        planSelected || command.planning
+          ? "plan"
+          : orchestrationSelected || orchestratorCommand.matched
+            ? "orchestrate"
+            : "default",
+      ...(resendEdited
+        ? {
+            resendEdited: true,
+            onResendRejected: ({ providerRewound }) => {
+              if (draftRevisionRef.current !== resendDraftRevision) return
+              restoreDraft(text, files, resendBorrowedAttachmentIds)
+              setSelectedMcp(resendSelectedMcp)
+              setResendEdited(!providerRewound)
+              onEditingLastTurnChange?.(!providerRewound)
+            },
+          }
+        : {}),
+    })
     // The app can reject a turn before it is recorded (for example while an
     // orchestration is paused). Keep the user's text, files and selected mode
     // intact so resolving the blocker never destroys their work.
     if (accepted === false) {
-      restoreDraft(text, files);
-      return;
+      restoreDraft(text, files)
+      return
     }
-    pasteGenerationRef.current += 1;
+    pasteGenerationRef.current += 1
     if (ref.current) {
-      ref.current.value = "";
-      ref.current.style.height = "auto";
+      ref.current.value = ""
+      ref.current.style.height = "auto"
     }
-    setDraft("");
-    onDraftChange?.("");
-    borrowedAttachmentIdsRef.current.clear();
-    attachmentsRef.current = [];
-    setAttachments([]);
-    setSelectedMcp([]);
-    setResendEdited(false);
-    onEditingLastTurnChange?.(false);
-    setPlanSelected(false);
-    setOperatorSelected(false);
-    setOrchestrationSelected(false);
-    setSessionFolderSelected(false);
-    setSessionFolderOpen(false);
-    setPlusOpen(false);
-    setSlash(null);
-    setMention(null);
-    setCreatingSkill(false);
-    setCreateError(null);
-    setPasteError(null);
-    syncHasValue("", []);
-  };
+    setDraft("")
+    onDraftChange?.("")
+    borrowedAttachmentIdsRef.current.clear()
+    attachmentsRef.current = []
+    setAttachments([])
+    setSelectedMcp([])
+    setResendEdited(false)
+    onEditingLastTurnChange?.(false)
+    setPlanSelected(false)
+    setOperatorSelected(false)
+    setOrchestrationSelected(false)
+    setSessionFolderSelected(false)
+    setSessionFolderOpen(false)
+    setPlusOpen(false)
+    setSlash(null)
+    setMention(null)
+    setCreatingSkill(false)
+    setCreateError(null)
+    setPasteError(null)
+    syncHasValue("", [])
+  }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (disabled) return;
-    if (isImeComposition(e.nativeEvent)) return;
-    if (creatingSkill) return;
-    if (
-      e.key === "Enter" &&
-      !e.shiftKey &&
-      consumeBtwCommand(e.currentTarget.value).matched
-    ) {
-      e.preventDefault();
-      submit(e.currentTarget.value);
-      return;
+    if (disabled) return
+    if (isImeComposition(e.nativeEvent)) return
+    if (creatingSkill) return
+    if (e.key === "Enter" && !e.shiftKey && consumeBtwCommand(e.currentTarget.value).matched) {
+      e.preventDefault()
+      submit(e.currentTarget.value)
+      return
     }
 
     if (
@@ -1474,45 +1278,43 @@ export function Composer({
         metaKey: e.metaKey,
       })
     ) {
-      e.preventDefault();
-      openSessionFolderPicker();
-      return;
+      e.preventDefault()
+      openSessionFolderPicker()
+      return
     }
 
     if (mentionOpen) {
       if (e.key === "ArrowDown") {
-        e.preventDefault();
-        if (rankedFiles.length === 0) return;
-        setMentionActive((index) => (index + 1) % rankedFiles.length);
-        return;
+        e.preventDefault()
+        if (rankedFiles.length === 0) return
+        setMentionActive((index) => (index + 1) % rankedFiles.length)
+        return
       }
       if (e.key === "ArrowUp") {
-        e.preventDefault();
-        if (rankedFiles.length === 0) return;
-        setMentionActive(
-          (index) => (index - 1 + rankedFiles.length) % rankedFiles.length,
-        );
-        return;
+        e.preventDefault()
+        if (rankedFiles.length === 0) return
+        setMentionActive((index) => (index - 1 + rankedFiles.length) % rankedFiles.length)
+        return
       }
       if (e.key === "Escape") {
-        e.preventDefault();
-        setMention(null);
-        return;
+        e.preventDefault()
+        setMention(null)
+        return
       }
       if (e.key === "Tab") {
-        e.preventDefault();
-        const file = rankedFiles[mentionActive];
-        if (file) pickMention(file);
-        return;
+        e.preventDefault()
+        const file = rankedFiles[mentionActive]
+        if (file) pickMention(file)
+        return
       }
       if (e.key === "Enter" && !e.shiftKey) {
-        const file = rankedFiles[mentionActive];
+        const file = rankedFiles[mentionActive]
         if (file) {
-          e.preventDefault();
-          pickMention(file);
-          return;
+          e.preventDefault()
+          pickMention(file)
+          return
         }
-        setMention(null);
+        setMention(null)
       }
     }
 
@@ -1523,49 +1325,47 @@ export function Composer({
         isMcpCommand(e.currentTarget.value) ||
         isSessionFolderCommand(e.currentTarget.value))
     ) {
-      e.preventDefault();
-      submit(e.currentTarget.value);
-      return;
+      e.preventDefault()
+      submit(e.currentTarget.value)
+      return
     }
 
     if (slash) {
       if (e.key === "ArrowDown") {
-        e.preventDefault();
-        if (rankedSkills.length === 0) return;
-        setSkillActive((index) => (index + 1) % rankedSkills.length);
-        return;
+        e.preventDefault()
+        if (rankedSkills.length === 0) return
+        setSkillActive((index) => (index + 1) % rankedSkills.length)
+        return
       }
       if (e.key === "ArrowUp") {
-        e.preventDefault();
-        if (rankedSkills.length === 0) return;
-        setSkillActive(
-          (index) => (index - 1 + rankedSkills.length) % rankedSkills.length,
-        );
-        return;
+        e.preventDefault()
+        if (rankedSkills.length === 0) return
+        setSkillActive((index) => (index - 1 + rankedSkills.length) % rankedSkills.length)
+        return
       }
       if (e.key === "Escape") {
-        e.preventDefault();
-        setSlash(null);
-        return;
+        e.preventDefault()
+        setSlash(null)
+        return
       }
       if (e.key === "Tab") {
-        e.preventDefault();
-        const skill = rankedSkills[skillActive];
-        if (skill) pickSkill(skill);
-        return;
+        e.preventDefault()
+        const skill = rankedSkills[skillActive]
+        if (skill) pickSkill(skill)
+        return
       }
       if (e.key === "Enter" && !e.shiftKey) {
-        const skill = rankedSkills[skillActive];
+        const skill = rankedSkills[skillActive]
         if (skill) {
-          e.preventDefault();
-          pickSkill(skill);
-          return;
+          e.preventDefault()
+          pickSkill(skill)
+          return
         }
         if (!slash.query) {
-          e.preventDefault();
-          return;
+          e.preventDefault()
+          return
         }
-        setSlash(null);
+        setSlash(null)
       }
     }
 
@@ -1576,19 +1376,19 @@ export function Composer({
       e.currentTarget.selectionStart === 0 &&
       e.currentTarget.selectionEnd === 0
     ) {
-      e.preventDefault();
-      recallLastTurn();
-      return;
+      e.preventDefault()
+      recallLastTurn()
+      return
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      submit(e.currentTarget.value);
+      e.preventDefault()
+      submit(e.currentTarget.value)
     }
-  };
+  }
 
   const onComposerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (disabled) return
     if (
       !draftWorkspace ||
       !onWorkspaceModeChange ||
@@ -1597,104 +1397,96 @@ export function Composer({
       isImeComposition(e.nativeEvent) ||
       !isWorkspaceModeShortcut(e)
     ) {
-      return;
+      return
     }
-    e.preventDefault();
-    e.stopPropagation();
-    const next =
-      (workspaceMode ?? "current") === "current" ? "worktree" : "current";
-    if (next === "worktree" && !resolvedWorktreeBase) return;
-    onWorkspaceModeChange(
-      next,
-      next === "worktree" ? resolvedWorktreeBase : undefined,
-    );
-    ref.current?.focus();
-  };
+    e.preventDefault()
+    e.stopPropagation()
+    const next = (workspaceMode ?? "current") === "current" ? "worktree" : "current"
+    if (next === "worktree" && !resolvedWorktreeBase) return
+    onWorkspaceModeChange(next, next === "worktree" ? resolvedWorktreeBase : undefined)
+    ref.current?.focus()
+  }
 
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    setPasteError(null);
-    const messageFiles = messageFilesFromClipboard(e.clipboardData);
+    setPasteError(null)
+    const messageFiles = messageFilesFromClipboard(e.clipboardData)
     if (messageFiles) {
-      e.preventDefault();
-      const generation = pasteGenerationRef.current;
-      const captured = captureDraft(e.currentTarget);
-      const text = e.clipboardData.getData("text/plain");
-      if (captured) insertRestoredText(captured, text);
-      if (!attachmentsSupported) return;
+      e.preventDefault()
+      const generation = pasteGenerationRef.current
+      const captured = captureDraft(e.currentTarget)
+      const text = e.clipboardData.getData("text/plain")
+      if (captured) insertRestoredText(captured, text)
+      if (!attachmentsSupported) return
       rememberAttachmentRead(
         attachmentsFromFiles(messageFiles).then((pasted) => {
           if (pasteGenerationRef.current !== generation) {
-            pasted.forEach(revokeAttachment);
-            return;
+            pasted.forEach(revokeAttachment)
+            return
           }
-          addAttachments(pasted);
+          addAttachments(pasted)
         }),
-      );
-      return;
+      )
+      return
     }
-    const files = filesFromClipboard(e.clipboardData);
+    const files = filesFromClipboard(e.clipboardData)
     if (files.length === 0) {
       // A webview reports a paste as text only, so a screenshot or a file
       // copied in a file manager arrives with nothing to attach; both live on
       // the native clipboard.
-      if (!attachmentsSupported) return;
-      const text = e.clipboardData.getData("text/plain");
+      if (!attachmentsSupported) return
+      const text = e.clipboardData.getData("text/plain")
       // Prose and whitespace alike are the webview's to insert.
-      if (text && !isFileReferenceText(text)) return;
+      if (text && !isFileReferenceText(text)) return
       // A file URI becomes a chip, so it is kept out of the draft; with no text
       // at all the paste carried an image the webview cannot see.
-      e.preventDefault();
+      e.preventDefault()
       // Captured before the read crosses an IPC hop. Send and draft reset bump
       // the generation, so a finished read cannot attach onto a draft that is gone.
-      const generation = pasteGenerationRef.current;
-      const captured = isFileReferenceText(text)
-        ? captureDraft(e.currentTarget)
-        : null;
+      const generation = pasteGenerationRef.current
+      const captured = isFileReferenceText(text) ? captureDraft(e.currentTarget) : null
       rememberAttachmentRead(
         nativeClipboardAttachments(text)
           .then(({ files: pasted, warning }) => {
             if (pasteGenerationRef.current !== generation) {
-              pasted.forEach(revokeAttachment);
-              return;
+              pasted.forEach(revokeAttachment)
+              return
             }
             if (pasted.length) {
               // WebKit can insert the URI after preventDefault. The chip
               // replaces it, so the draft must not keep that text.
-              if (captured) dropPastedText(captured, text);
-              addAttachments(pasted);
-            } else if (captured) insertRestoredText(captured, text);
-            if (warning) setPasteError(warning);
+              if (captured) dropPastedText(captured, text)
+              addAttachments(pasted)
+            } else if (captured) insertRestoredText(captured, text)
+            if (warning) setPasteError(warning)
           })
           .catch((reason: unknown) => {
-            if (pasteGenerationRef.current !== generation) return;
-            setPasteError(
-              reason instanceof Error ? reason.message : String(reason),
-            );
+            if (pasteGenerationRef.current !== generation) return
+            setPasteError(reason instanceof Error ? reason.message : String(reason))
           }),
-      );
-      return;
+      )
+      return
     }
-    e.preventDefault();
-    if (!attachmentsSupported) return;
-    const generation = pasteGenerationRef.current;
+    e.preventDefault()
+    if (!attachmentsSupported) return
+    const generation = pasteGenerationRef.current
     rememberAttachmentRead(
       attachmentsFromFiles(files).then((pasted) => {
         if (pasteGenerationRef.current !== generation) {
-          pasted.forEach(revokeAttachment);
-          return;
+          pasted.forEach(revokeAttachment)
+          return
         }
-        addAttachments(pasted);
+        addAttachments(pasted)
       }),
-    );
-  };
+    )
+  }
 
   const attachFromPicker = () => {
-    if (!attachmentsSupported) return;
+    if (!attachmentsSupported) return
     void pickAttachments().then((files) => {
-      addAttachments(files);
-      ref.current?.focus();
-    });
-  };
+      addAttachments(files)
+      ref.current?.focus()
+    })
+  }
 
   return (
     <div
@@ -1704,11 +1496,7 @@ export function Composer({
       onKeyDownCapture={disabled ? undefined : onComposerKeyDown}
     >
       {question && onQuestionReply ? (
-        <QuestionForm
-          prompt={question}
-          onReply={onQuestionReply}
-          onInteraction={onQuestionInteraction}
-        />
+        <QuestionForm prompt={question} onReply={onQuestionReply} onInteraction={onQuestionInteraction} />
       ) : null}
       {children}
       {usageLimit ? (
@@ -1738,52 +1526,46 @@ export function Composer({
               loading={mcpLoading}
               error={mcpError}
               onPick={(server) => {
-                const el = ref.current;
-                if (!el) return;
+                const el = ref.current
+                if (!el) return
                 const previous = selectedMcp.find(
                   (item) =>
                     item.server.provider === server.provider &&
                     item.server.name === server.name &&
                     item.server.scope === server.scope &&
                     item.server.configPath === server.configPath,
-                );
-                const tag = previous ?? newMcpTag(server, selectedMcp);
-                if (!previous) setSelectedMcp((current) => [...current, tag]);
+                )
+                const tag = previous ?? newMcpTag(server, selectedMcp)
+                if (!previous) setSelectedMcp((current) => [...current, tag])
                 if (!previous || !taggedMcpServers(el.value, [tag]).length) {
-                  const at = Math.min(
-                    mcpInsertAt.current ?? el.selectionStart,
-                    el.value.length,
-                  );
-                  const before = el.value.slice(0, at);
-                  const after = el.value.slice(at);
-                  const leading = before && !/\s$/.test(before) ? " " : "";
-                  const trailing = after && /^\s/.test(after) ? "" : " ";
-                  const insertion = `${leading}${tag.token}${trailing}`;
-                  const next = before + insertion + after;
-                  el.value = next;
-                  resizeComposer(el);
-                  el.setSelectionRange(
-                    at + insertion.length,
-                    at + insertion.length,
-                  );
-                  draftRevisionRef.current += 1;
-                  setDraft(next);
-                  syncHasValue(next, attachmentsRef.current);
-                  setMention(null);
+                  const at = Math.min(mcpInsertAt.current ?? el.selectionStart, el.value.length)
+                  const before = el.value.slice(0, at)
+                  const after = el.value.slice(at)
+                  const leading = before && !/\s$/.test(before) ? " " : ""
+                  const trailing = after && /^\s/.test(after) ? "" : " "
+                  const insertion = `${leading}${tag.token}${trailing}`
+                  const next = before + insertion + after
+                  el.value = next
+                  resizeComposer(el)
+                  el.setSelectionRange(at + insertion.length, at + insertion.length)
+                  draftRevisionRef.current += 1
+                  setDraft(next)
+                  syncHasValue(next, attachmentsRef.current)
+                  setMention(null)
                 }
-                mcpInsertAt.current = null;
-                setMcpPickerOpen(false);
-                el.focus();
+                mcpInsertAt.current = null
+                setMcpPickerOpen(false)
+                el.focus()
               }}
               onManage={() => {
-                mcpInsertAt.current = null;
-                setMcpPickerOpen(false);
-                window.dispatchEvent(new Event("supercode:open-mcp-settings"));
+                mcpInsertAt.current = null
+                setMcpPickerOpen(false)
+                window.dispatchEvent(new Event("supercode:open-mcp-settings"))
               }}
               onDismiss={(reason) => {
-                mcpInsertAt.current = null;
-                setMcpPickerOpen(false);
-                if (reason === "escape") ref.current?.focus();
+                mcpInsertAt.current = null
+                setMcpPickerOpen(false)
+                if (reason === "escape") ref.current?.focus()
               }}
             />
           </div>
@@ -1792,26 +1574,26 @@ export function Composer({
             <SessionFolderPicker
               folders={sessionFolders}
               onPick={(target) => {
-                setSessionFolderOpen(false);
-                setSessionFolderSelected(true);
-                onPlaceInFolder?.(target);
-                const el = ref.current;
-                if (!el) return;
-                const cursor = el.selectionStart ?? el.value.length;
+                setSessionFolderOpen(false)
+                setSessionFolderSelected(true)
+                onPlaceInFolder?.(target)
+                const el = ref.current
+                if (!el) return
+                const cursor = el.selectionStart ?? el.value.length
                 if (/^\s*\/add-to-folder$/i.test(el.value)) {
-                  el.value = `${el.value} `;
-                  resizeComposer(el);
-                  setDraft(el.value);
-                  syncHasValue(el.value, attachmentsRef.current);
-                  el.setSelectionRange(el.value.length, el.value.length);
+                  el.value = `${el.value} `
+                  resizeComposer(el)
+                  setDraft(el.value)
+                  syncHasValue(el.value, attachmentsRef.current)
+                  el.setSelectionRange(el.value.length, el.value.length)
                 } else {
-                  el.setSelectionRange(cursor, cursor);
+                  el.setSelectionRange(cursor, cursor)
                 }
-                requestAnimationFrame(() => el.focus());
+                requestAnimationFrame(() => el.focus())
               }}
               onDismiss={() => {
-                setSessionFolderOpen(false);
-                ref.current?.focus();
+                setSessionFolderOpen(false)
+                ref.current?.focus()
               }}
             />
           </div>
@@ -1828,47 +1610,43 @@ export function Composer({
               onActive={setSkillActive}
               onPick={pickSkill}
               onStartCreate={() => {
-                setCreatingSkill(true);
-                setCreateError(null);
+                setCreatingSkill(true)
+                setCreateError(null)
               }}
               onCancelCreate={() => {
-                setCreatingSkill(false);
-                setCreateError(null);
-                const el = ref.current;
-                if (el) syncTokensFromTextarea(el);
-                el?.focus();
+                setCreatingSkill(false)
+                setCreateError(null)
+                const el = ref.current
+                if (el) syncTokensFromTextarea(el)
+                el?.focus()
               }}
               onCreate={(name, scope) => {
-                setCreateBusy(true);
-                setCreateError(null);
+                setCreateBusy(true)
+                setCreateError(null)
                 void createBlankSkill({ cwd: executionCwd, name, scope })
                   .then((path) => {
-                    const el = ref.current;
-                    const token = slashRef.current;
+                    const el = ref.current
+                    const token = slashRef.current
                     if (el && token) {
-                      const rest = el.value.slice(token.end).replace(/^\s/, "");
-                      const next = `${el.value.slice(0, token.start)}${rest}`;
-                      el.value = next;
-                      resizeComposer(el);
-                      el.setSelectionRange(token.start, token.start);
-                      setDraft(next);
-                      syncHasValue(next, attachments);
+                      const rest = el.value.slice(token.end).replace(/^\s/, "")
+                      const next = `${el.value.slice(0, token.start)}${rest}`
+                      el.value = next
+                      resizeComposer(el)
+                      el.setSelectionRange(token.start, token.start)
+                      setDraft(next)
+                      syncHasValue(next, attachments)
                     }
-                    setCreatingSkill(false);
-                    setSlash(null);
-                    setCreateError(null);
-                    void skillCatalog
-                      .refresh({ refresh: true })
-                      .catch(() => undefined);
-                    onOpenFile?.(path);
-                    el?.focus();
+                    setCreatingSkill(false)
+                    setSlash(null)
+                    setCreateError(null)
+                    void skillCatalog.refresh({ refresh: true }).catch(() => undefined)
+                    onOpenFile?.(path)
+                    el?.focus()
                   })
                   .catch((err: unknown) => {
-                    setCreateError(
-                      err instanceof Error ? err.message : String(err),
-                    );
+                    setCreateError(err instanceof Error ? err.message : String(err))
                   })
-                  .finally(() => setCreateBusy(false));
+                  .finally(() => setCreateBusy(false))
               }}
             />
           </div>
@@ -1879,10 +1657,7 @@ export function Composer({
               files={rankedFiles}
               query={mention?.query ?? ""}
               active={mentionActive}
-              loading={
-                looksLikeProject(executionCwd) &&
-                peekProjectFiles(executionCwd) == null
-              }
+              loading={looksLikeProject(executionCwd) && peekProjectFiles(executionCwd) == null}
               includeNotes={notesEnabled}
               onActive={setMentionActive}
               onPick={pickMention}
@@ -1897,13 +1672,7 @@ export function Composer({
             resendEdited
               ? "edit-last-turn-composer rounded-lg"
               : "rounded-lg border-content/10 has-focus:border-content/20"
-          } ${
-            fileDrag
-              ? "border-accent/60"
-              : resendEdited
-                ? ""
-                : "border-content/10 has-focus:border-content/20"
-          }`}
+          } ${fileDrag ? "border-accent/60" : resendEdited ? "" : "border-content/10 has-focus:border-content/20"}`}
         >
           {fileDrag ? (
             <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-lg bg-accent/8 text-[12px] text-content/70">
@@ -1923,9 +1692,7 @@ export function Composer({
                   onClose={() => ref.current?.focus()}
                 />
               ) : null}
-              {hideBranchPicker ? null : draftWorkspace &&
-                onWorkspaceModeChange &&
-                onWorktreeBaseChange ? (
+              {hideBranchPicker ? null : draftWorkspace && onWorkspaceModeChange && onWorktreeBaseChange ? (
                 <>
                   <WorkspacePicker
                     cwd={executionCwd}
@@ -1961,11 +1728,7 @@ export function Composer({
                 />
               ) : (
                 <>
-                  {onWorktreeChange ? (
-                    <WorkspaceIdentity
-                      worktree={pathKey(cwd) !== pathKey(executionCwd)}
-                    />
-                  ) : null}
+                  {onWorktreeChange ? <WorkspaceIdentity worktree={pathKey(cwd) !== pathKey(executionCwd)} /> : null}
                   <BranchPicker
                     cwd={executionCwd}
                     branch={branch}
@@ -1978,11 +1741,7 @@ export function Composer({
               <div className="ml-auto flex shrink-0 items-center">
                 <ContextMeter
                   usage={context}
-                  onCompact={
-                    compactSupported && !worktreeRemoved
-                      ? onCompactContext
-                      : undefined
-                  }
+                  onCompact={compactSupported && !worktreeRemoved ? onCompactContext : undefined}
                   compactDisabled={busy}
                 />
               </div>
@@ -1992,11 +1751,7 @@ export function Composer({
           {attachments.length > 0 ? (
             <div className="flex flex-wrap gap-1.5 px-3 pt-2">
               {attachments.map((file) => (
-                <AttachmentChip
-                  key={file.id}
-                  attachment={file}
-                  onRemove={() => removeAttachment(file.id)}
-                />
+                <AttachmentChip key={file.id} attachment={file} onRemove={() => removeAttachment(file.id)} />
               ))}
             </div>
           ) : null}
@@ -2007,20 +1762,11 @@ export function Composer({
             </p>
           ) : null}
 
-          {inboxCard ? (
-            <InboxMiniCard card={inboxCard} onDismiss={onInboxCardDismiss} />
-          ) : null}
+          {inboxCard ? <InboxMiniCard card={inboxCard} onDismiss={onInboxCardDismiss} /> : null}
 
-          {noteCard ? (
-            <NoteMiniCard card={noteCard} onDismiss={onNoteCardDismiss} />
-          ) : null}
+          {noteCard ? <NoteMiniCard card={noteCard} onDismiss={onNoteCardDismiss} /> : null}
 
-          {handoffCard ? (
-            <HandoffMiniCard
-              card={handoffCard}
-              onDismiss={onHandoffCardDismiss}
-            />
-          ) : null}
+          {handoffCard ? <HandoffMiniCard card={handoffCard} onDismiss={onHandoffCardDismiss} /> : null}
 
           <div className="relative">
             <div
@@ -2074,37 +1820,27 @@ export function Composer({
               onKeyUp={(e) => syncTokensFromTextarea(e.currentTarget)}
               onSelect={(e) => syncTokensFromTextarea(e.currentTarget)}
               onInput={(e) => {
-                const el = e.currentTarget;
-                if (enterBtwFromPrefix(el)) return;
-                resizeComposer(el);
-                draftRevisionRef.current += 1;
-                setDraft(el.value);
+                const el = e.currentTarget
+                if (enterBtwFromPrefix(el)) return
+                resizeComposer(el)
+                draftRevisionRef.current += 1
+                setDraft(el.value)
                 setSelectedMcp((current) => {
-                  const retained = current.filter(
-                    (tag) => taggedMcpServers(el.value, [tag]).length > 0,
-                  );
-                  return retained.length === current.length
-                    ? current
-                    : retained;
-                });
-                setPasteError(null);
-                if (
-                  sessionFolderSelected &&
-                  !consumeSessionFolderCommand(el.value).matched
-                ) {
-                  setSessionFolderSelected(false);
+                  const retained = current.filter((tag) => taggedMcpServers(el.value, [tag]).length > 0)
+                  return retained.length === current.length ? current : retained
+                })
+                setPasteError(null)
+                if (sessionFolderSelected && !consumeSessionFolderCommand(el.value).matched) {
+                  setSessionFolderSelected(false)
                 }
-                syncHasValue(el.value, attachments);
-                syncTokensFromTextarea(el);
+                syncHasValue(el.value, attachments)
+                syncTokensFromTextarea(el)
               }}
             />
           </div>
 
           <div className="flex items-center gap-1 px-2 pb-2">
-            <div
-              ref={plusRef}
-              className={compact ? "hidden" : "relative shrink-0"}
-            >
+            <div ref={plusRef} className={compact ? "hidden" : "relative shrink-0"}>
               <ToolButton
                 label="Add files or choose a mode"
                 active={plusOpen}
@@ -2130,8 +1866,8 @@ export function Composer({
                     disabled={!attachmentsSupported}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
-                      setPlusOpen(false);
-                      attachFromPicker();
+                      setPlusOpen(false)
+                      attachFromPicker()
                     }}
                     className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10 disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -2153,13 +1889,13 @@ export function Composer({
                       aria-pressed={planActive}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
-                        setPlanSelected(!planActive);
-                        if (planActive) clearLeadingMode(PLAN_COMMAND.name);
-                        setOperatorSelected(false);
-                        setOrchestrationSelected(false);
-                        setDraftSelected(false);
-                        setPlusOpen(false);
-                        ref.current?.focus();
+                        setPlanSelected(!planActive)
+                        if (planActive) clearLeadingMode(PLAN_COMMAND.name)
+                        setOperatorSelected(false)
+                        setOrchestrationSelected(false)
+                        setDraftSelected(false)
+                        setPlusOpen(false)
+                        ref.current?.focus()
                       }}
                       className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
                     >
@@ -2170,9 +1906,7 @@ export function Composer({
                           Review a plan before building
                         </span>
                       </span>
-                      {planActive ? (
-                        <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
-                      ) : null}
+                      {planActive ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
                     </button>
                   ) : null}
                   {!remote ? (
@@ -2181,15 +1915,15 @@ export function Composer({
                       aria-pressed={operatorActive}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
-                        setOperatorSelected(!operatorActive);
+                        setOperatorSelected(!operatorActive)
                         if (operatorActive) {
-                          clearLeadingMode(OPERATOR_COMMAND.name);
+                          clearLeadingMode(OPERATOR_COMMAND.name)
                         }
-                        setPlanSelected(false);
-                        setOrchestrationSelected(false);
-                        setDraftSelected(false);
-                        setPlusOpen(false);
-                        ref.current?.focus();
+                        setPlanSelected(false)
+                        setOrchestrationSelected(false)
+                        setDraftSelected(false)
+                        setPlusOpen(false)
+                        ref.current?.focus()
                       }}
                       className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
                     >
@@ -2200,9 +1934,7 @@ export function Composer({
                           Give this thread access to Supercode
                         </span>
                       </span>
-                      {operatorActive ? (
-                        <Check className="mt-0.5 size-3.5 shrink-0 text-sky-300/80" />
-                      ) : null}
+                      {operatorActive ? <Check className="mt-0.5 size-3.5 shrink-0 text-sky-300/80" /> : null}
                     </button>
                   ) : null}
                   {!remote && !hideTopBar && (
@@ -2211,15 +1943,15 @@ export function Composer({
                       aria-pressed={orchestrationActive}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
-                        setOrchestrationSelected(!orchestrationActive);
+                        setOrchestrationSelected(!orchestrationActive)
                         if (orchestrationActive) {
-                          clearLeadingMode(ORCHESTRATOR_COMMAND.name);
+                          clearLeadingMode(ORCHESTRATOR_COMMAND.name)
                         }
-                        setPlanSelected(false);
-                        setOperatorSelected(false);
-                        setDraftSelected(false);
-                        setPlusOpen(false);
-                        ref.current?.focus();
+                        setPlanSelected(false)
+                        setOperatorSelected(false)
+                        setDraftSelected(false)
+                        setPlusOpen(false)
+                        ref.current?.focus()
                       }}
                       className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
                     >
@@ -2235,9 +1967,7 @@ export function Composer({
                           Plan and coordinate agent work
                         </span>
                       </span>
-                      {orchestrationActive && (
-                        <Check className="mt-0.5 size-3.5 shrink-0 text-fuchsia-300/80" />
-                      )}
+                      {orchestrationActive && <Check className="mt-0.5 size-3.5 shrink-0 text-fuchsia-300/80" />}
                     </button>
                   )}
                   {canSaveDraft && onSaveDraft ? (
@@ -2246,13 +1976,13 @@ export function Composer({
                       aria-pressed={draftActive}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
-                        setDraftSelected(!draftActive);
-                        if (draftActive) clearLeadingMode(DRAFT_COMMAND.name);
-                        setPlanSelected(false);
-                        setOperatorSelected(false);
-                        setOrchestrationSelected(false);
-                        setPlusOpen(false);
-                        ref.current?.focus();
+                        setDraftSelected(!draftActive)
+                        if (draftActive) clearLeadingMode(DRAFT_COMMAND.name)
+                        setPlanSelected(false)
+                        setOperatorSelected(false)
+                        setOrchestrationSelected(false)
+                        setPlusOpen(false)
+                        ref.current?.focus()
                       }}
                       className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
                     >
@@ -2263,9 +1993,7 @@ export function Composer({
                           Save this message without starting the agent
                         </span>
                       </span>
-                      {draftActive ? (
-                        <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
-                      ) : null}
+                      {draftActive ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
                     </button>
                   ) : null}
                 </Popover>
@@ -2275,9 +2003,9 @@ export function Composer({
               <ModeCommandPill
                 name={OPERATOR_COMMAND.name}
                 onClear={() => {
-                  setOperatorSelected(false);
-                  clearLeadingMode(OPERATOR_COMMAND.name);
-                  ref.current?.focus();
+                  setOperatorSelected(false)
+                  clearLeadingMode(OPERATOR_COMMAND.name)
+                  ref.current?.focus()
                 }}
               />
             ) : null}
@@ -2285,9 +2013,9 @@ export function Composer({
               <ModeCommandPill
                 name={ORCHESTRATOR_COMMAND.name}
                 onClear={() => {
-                  setOrchestrationSelected(false);
-                  clearLeadingMode(ORCHESTRATOR_COMMAND.name);
-                  ref.current?.focus();
+                  setOrchestrationSelected(false)
+                  clearLeadingMode(ORCHESTRATOR_COMMAND.name)
+                  ref.current?.focus()
                 }}
               />
             ) : null}
@@ -2295,9 +2023,9 @@ export function Composer({
               <ModeCommandPill
                 name={PLAN_COMMAND.name}
                 onClear={() => {
-                  setPlanSelected(false);
-                  clearLeadingMode(PLAN_COMMAND.name);
-                  ref.current?.focus();
+                  setPlanSelected(false)
+                  clearLeadingMode(PLAN_COMMAND.name)
+                  ref.current?.focus()
                 }}
               />
             ) : null}
@@ -2305,9 +2033,9 @@ export function Composer({
               <ModeCommandPill
                 name={DRAFT_COMMAND.name}
                 onClear={() => {
-                  setDraftSelected(false);
-                  clearLeadingMode(DRAFT_COMMAND.name);
-                  ref.current?.focus();
+                  setDraftSelected(false)
+                  clearLeadingMode(DRAFT_COMMAND.name)
+                  ref.current?.focus()
                 }}
               />
             ) : null}
@@ -2320,11 +2048,11 @@ export function Composer({
                     "[data-model-picker], [data-model-control], [data-access-picker], [data-model-settings]",
                   )
                 ) {
-                  return;
+                  return
                 }
-                const el = e.currentTarget;
-                if (el.scrollWidth <= el.clientWidth) return;
-                if (e.deltaX === 0 && e.deltaY !== 0) el.scrollLeft += e.deltaY;
+                const el = e.currentTarget
+                if (el.scrollWidth <= el.clientWidth) return
+                if (e.deltaX === 0 && e.deltaY !== 0) el.scrollLeft += e.deltaY
               }}
             >
               <div className="flex shrink-0 items-center gap-1">
@@ -2337,9 +2065,7 @@ export function Composer({
                   hideSettings={controlsBeside}
                   hotkeys={hotkeys && enabled}
                   onChange={onModelChange}
-                  onSettingsChange={(settings) =>
-                    onModelSettingsChange?.(settings)
-                  }
+                  onSettingsChange={(settings) => onModelSettingsChange?.(settings)}
                   onClose={() => ref.current?.focus()}
                 />
                 {controlsBeside ? (
@@ -2347,9 +2073,7 @@ export function Composer({
                     harness={harness}
                     model={model}
                     values={modelSettings}
-                    onSettingsChange={(settings) =>
-                      onModelSettingsChange?.(settings)
-                    }
+                    onSettingsChange={(settings) => onModelSettingsChange?.(settings)}
                     onClose={() => ref.current?.focus()}
                   />
                 ) : null}
@@ -2401,7 +2125,7 @@ export function Composer({
         ) : null}
       </div>
     </div>
-  );
+  )
 }
 
 function ComposerHighlight({
@@ -2411,14 +2135,14 @@ function ComposerHighlight({
   mentions,
   mcpTags,
 }: {
-  text: string;
-  mode: ModeCommandToken | null;
-  names: ReadonlySet<string>;
-  mentions: ReadonlyMap<string, ProjectFile>;
-  mcpTags: McpTag[];
+  text: string
+  mode: ModeCommandToken | null
+  names: ReadonlySet<string>
+  mentions: ReadonlyMap<string, ProjectFile>
+  mcpTags: McpTag[]
 }) {
-  const rest = mode ? text.slice(mode.end) : text;
-  const parts = skillTextParts(rest, names);
+  const rest = mode ? text.slice(mode.end) : text
+  const parts = skillTextParts(rest, names)
   return (
     <>
       {mode ? <ModeCommandText text={text} mode={mode} /> : null}
@@ -2430,17 +2154,12 @@ function ComposerHighlight({
         ) : (
           // Skill tokens always end on whitespace, so each remaining run still
           // starts on a boundary `@mention` matching can rely on.
-          <MentionRuns
-            key={index}
-            text={part.text}
-            mentions={mentions}
-            mcpTags={mcpTags}
-          />
+          <MentionRuns key={index} text={part.text} mentions={mentions} mcpTags={mcpTags} />
         ),
       )}
       {text.endsWith("\n") ? "\n" : null}
     </>
-  );
+  )
 }
 
 function MentionRuns({
@@ -2448,19 +2167,15 @@ function MentionRuns({
   mentions,
   mcpTags,
 }: {
-  text: string;
-  mentions: ReadonlyMap<string, ProjectFile>;
-  mcpTags: McpTag[];
+  text: string
+  mentions: ReadonlyMap<string, ProjectFile>
+  mcpTags: McpTag[]
 }) {
   return (
     <>
       {mcpTagParts(text, mcpTags).map((part, index) =>
         part.tag ? (
-          <span
-            key={index}
-            className="text-mention"
-            data-mcp-tag={part.tag.token}
-          >
+          <span key={index} className="text-mention" data-mcp-tag={part.tag.token}>
             {part.text}
           </span>
         ) : (
@@ -2468,17 +2183,11 @@ function MentionRuns({
         ),
       )}
     </>
-  );
+  )
 }
 
-function FileMentionRuns({
-  text,
-  mentions,
-}: {
-  text: string;
-  mentions: ReadonlyMap<string, ProjectFile>;
-}) {
-  const parts = fileMentionParts(text, mentions);
+function FileMentionRuns({ text, mentions }: { text: string; mentions: ReadonlyMap<string, ProjectFile> }) {
+  const parts = fileMentionParts(text, mentions)
   return (
     <>
       {parts.map((part, index) =>
@@ -2494,11 +2203,7 @@ function FileMentionRuns({
                 {part.file && isNoteMentionPath(part.file.path) ? (
                   <StickyNote className="size-3.5" strokeWidth={1.75} />
                 ) : (
-                  <FileTypeIcon
-                    name={part.file.name}
-                    isDir={Boolean(part.file.isDir)}
-                    size={13}
-                  />
+                  <FileTypeIcon name={part.file.name} isDir={Boolean(part.file.isDir)} size={13} />
                 )}
               </span>
             </span>
@@ -2509,7 +2214,7 @@ function FileMentionRuns({
         ),
       )}
     </>
-  );
+  )
 }
 
 export function ComposerAction({
@@ -2521,13 +2226,13 @@ export function ComposerAction({
   onSend,
   onStop,
 }: {
-  busy: boolean;
-  disabled?: boolean;
-  hasValue: boolean;
-  allowBusySubmit?: boolean;
-  label?: string;
-  onSend: () => void;
-  onStop: () => void;
+  busy: boolean
+  disabled?: boolean
+  hasValue: boolean
+  allowBusySubmit?: boolean
+  label?: string
+  onSend: () => void
+  onStop: () => void
 }) {
   if (disabled) {
     return (
@@ -2540,7 +2245,7 @@ export function ComposerAction({
       >
         <ArrowUp className="size-3.5" strokeWidth={2.25} />
       </button>
-    );
+    )
   }
   if (busy) {
     return hasValue && allowBusySubmit ? (
@@ -2563,7 +2268,7 @@ export function ComposerAction({
       >
         <Square className="size-2.5 fill-current" strokeWidth={0} />
       </button>
-    );
+    )
   }
 
   return (
@@ -2577,5 +2282,5 @@ export function ComposerAction({
     >
       <ArrowUp className="size-3.5" strokeWidth={2.25} />
     </button>
-  );
+  )
 }

@@ -21,7 +21,6 @@ import { fileDiff } from "./file-diff.js"
 
 export const name = "write"
 
-// TODO: Revisit whether model-facing mutation schemas should prefer absolute `filePath` naming for trained-in compatibility after evaluating model behavior.
 export const Input = Schema.Struct({
   path: Schema.String.annotate({
     description: "Path to the file to write to",
@@ -39,10 +38,6 @@ export type Output = typeof Output.Type
 
 export const toModelContent = (output: Output) =>
   `${output.existed ? "Wrote" : "Created"} file successfully: ${output.resource}`
-
-/** Deferred write UX integrations remain visible at the model-facing seam. */
-// TODO: Add snapshots / undo after design exists.
-// TODO: Add LSP notification and diagnostics after LSP runtime exists.
 
 export const Plugin = {
   id: "supercode.tool.write",

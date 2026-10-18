@@ -37,7 +37,13 @@ const post = (seq: number, from: string, text: string, replyTo?: string): Channe
   time: { created: seq * 60_000 },
 })
 
-const message = (id: string, from: string, to: string, text: string, kind: MailboxInfo["kind"] = "message"): MailboxInfo => ({
+const message = (
+  id: string,
+  from: string,
+  to: string,
+  text: string,
+  kind: MailboxInfo["kind"] = "message",
+): MailboxInfo => ({
   id,
   from,
   to,
@@ -72,7 +78,10 @@ function setup() {
     keymap: { layer: (fn: () => Layer) => layers.push(fn) },
     client: {
       channel: {
-        list: async () => [summary("chn_tree", "tree", 2, 1, "move auth tables to v2"), summary("chn_plan", "plan", 0, 0)],
+        list: async () => [
+          summary("chn_tree", "tree", 2, 1, "move auth tables to v2"),
+          summary("chn_plan", "plan", 0, 0),
+        ],
         read: async (input: { channelID: string; last?: number }) =>
           input.channelID === "chn_tree" && input.last ? posts : [],
         members: async () => [],

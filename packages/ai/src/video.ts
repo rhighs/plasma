@@ -15,7 +15,7 @@ export type VideoOptions = MediaModel.Options
 export type VideoRoute = MediaRoute.AnyRoute<VideoRequestFor, VideoEvent, VideoResponse>
 
 export class VideoModel<Options extends VideoOptions = VideoOptions> extends MediaModel<VideoRoute, Options> {
-  declare protected readonly _VideoModel: void
+  protected declare readonly _VideoModel: void
 
   /** The number of type arguments selects the kind: `<Options>`, `<Options, Frame, State>`, or `<Options, Token>`. */
   static fromRoute<Options extends VideoOptions>(
@@ -82,7 +82,7 @@ export class VideoRequest extends Schema.Class<VideoRequest>("Video.Request")({
   providerOptions: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   http: Schema.optional(HttpOptions),
 }) {
-  declare protected readonly _VideoRequest: void
+  protected declare readonly _VideoRequest: void
 }
 
 export type VideoRequestFor<Options extends VideoOptions = VideoOptions> = Omit<

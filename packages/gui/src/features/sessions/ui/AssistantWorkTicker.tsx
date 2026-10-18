@@ -1,82 +1,58 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  Bot,
-  CircleDashed,
-  Minus,
-  PenLine,
-  Search,
-  Terminal,
-  Wrench,
-} from "../../../shared/ui/icons";
-import { Shimmer } from "../../../shared/ui/Shimmer";
-import type { AssistantWorkStatus } from "../model/assistantWorkStatus";
+import { useEffect, useRef, useState } from "react"
+import { Bot, CircleDashed, Minus, PenLine, Search, Terminal, Wrench } from "../../../shared/ui/icons"
+import { Shimmer } from "../../../shared/ui/Shimmer"
+import type { AssistantWorkStatus } from "../model/assistantWorkStatus"
 
-const TICK_MS = 340;
-const HOLD_MS = 850;
+const TICK_MS = 340
+const HOLD_MS = 850
 
 /** One fixed-height line: the new status pushes the previous one upward. */
-export function AssistantWorkTicker({
-  status,
-  showIcon = true,
-}: {
-  status: AssistantWorkStatus;
-  showIcon?: boolean;
-}) {
+export function AssistantWorkTicker({ status, showIcon = true }: { status: AssistantWorkStatus; showIcon?: boolean }) {
   const [frame, setFrame] = useState(() => ({
     current: status,
     previous: null as AssistantWorkStatus | null,
     sequence: 0,
-  }));
-  const lastTick = useRef(performance.now());
+  }))
+  const lastTick = useRef(performance.now())
   useEffect(() => {
-    const current = frame.current;
+    const current = frame.current
     if (
       current.key === status.key &&
       current.label === status.label &&
       current.kind === status.kind &&
       current.active === status.active
     )
-      return;
-    const reduced = window.matchMedia?.(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    const elapsed = performance.now() - lastTick.current;
+      return
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    const elapsed = performance.now() - lastTick.current
     // Bursts coalesce into the latest activity, without interrupting a tick.
     const delay = reduced
       ? 0
-      : Math.max(
-          0,
-          Math.max(frame.previous ? TICK_MS : 0, status.active ? HOLD_MS : 0) -
-            elapsed,
-        );
+      : Math.max(0, Math.max(frame.previous ? TICK_MS : 0, status.active ? HOLD_MS : 0) - elapsed)
     const tick = () => {
-      lastTick.current = performance.now();
+      lastTick.current = performance.now()
       setFrame((previous) => ({
         current: status,
         previous: reduced ? null : previous.current,
         sequence: previous.sequence + 1,
-      }));
-    };
-    if (!delay) {
-      tick();
-      return;
+      }))
     }
-    const timer = window.setTimeout(tick, delay);
-    return () => window.clearTimeout(timer);
-  }, [status.key, status.label, status.kind, status.active, frame]);
+    if (!delay) {
+      tick()
+      return
+    }
+    const timer = window.setTimeout(tick, delay)
+    return () => window.clearTimeout(timer)
+  }, [status.key, status.label, status.kind, status.active, frame])
 
   useEffect(() => {
-    if (!frame.previous) return;
-    const sequence = frame.sequence;
+    if (!frame.previous) return
+    const sequence = frame.sequence
     const timer = window.setTimeout(() => {
-      setFrame((current) =>
-        current.sequence === sequence
-          ? { ...current, previous: null }
-          : current,
-      );
-    }, TICK_MS);
-    return () => window.clearTimeout(timer);
-  }, [frame.sequence, frame.previous]);
+      setFrame((current) => (current.sequence === sequence ? { ...current, previous: null } : current))
+    }, TICK_MS)
+    return () => window.clearTimeout(timer)
+  }, [frame.sequence, frame.previous])
 
   return (
     <div className="assistant-work-ticker" role="status">
@@ -87,22 +63,14 @@ export function AssistantWorkTicker({
         data-moving={!!frame.previous}
         aria-hidden="true"
       >
-        {frame.previous ? (
-          <StatusRow status={frame.previous} showIcon={showIcon} />
-        ) : null}
+        {frame.previous ? <StatusRow status={frame.previous} showIcon={showIcon} /> : null}
         <StatusRow status={frame.current} showIcon={showIcon} />
       </div>
     </div>
-  );
+  )
 }
 
-function StatusRow({
-  status,
-  showIcon,
-}: {
-  status: AssistantWorkStatus;
-  showIcon: boolean;
-}) {
+function StatusRow({ status, showIcon }: { status: AssistantWorkStatus; showIcon: boolean }) {
   const Icon = {
     run: Terminal,
     edit: PenLine,
@@ -111,7 +79,7 @@ function StatusRow({
     other: Wrench,
     think: CircleDashed,
     note: Minus,
-  }[status.kind];
+  }[status.kind]
   return (
     <div className="assistant-work-ticker-row flex min-w-0 items-center gap-1.5">
       {showIcon ? (
@@ -130,5 +98,5 @@ function StatusRow({
         </span>
       )}
     </div>
-  );
+  )
 }

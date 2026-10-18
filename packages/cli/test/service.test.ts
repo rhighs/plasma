@@ -265,7 +265,9 @@ test("concurrent service processes elect one server", async () => {
       pid: info.pid,
       urls: [info.url],
       // The server reports the canonical tmp directory; Windows os.tmpdir() can be an 8.3 short name.
-      paths: { tmp: await fs.realpath(path.join(os.tmpdir(), process.getuid ? `supercode-${process.getuid()}` : "supercode")) },
+      paths: {
+        tmp: await fs.realpath(path.join(os.tmpdir(), process.getuid ? `supercode-${process.getuid()}` : "supercode")),
+      },
     })
     const contender = Bun.spawn(command, { env, stderr: "pipe", stdout: "ignore" })
     try {
@@ -401,7 +403,10 @@ test("unresponsive managed port occupancy reports a bounded conflict", async () 
   const registration = path.join(root, "state", "supercode", "service-local.json")
   await fs.mkdir(path.join(root, "config", "supercode"), { recursive: true })
   await fs.mkdir(path.dirname(registration), { recursive: true })
-  await fs.writeFile(path.join(root, "config", "supercode", "service-local.json"), JSON.stringify({ port: listener.port }))
+  await fs.writeFile(
+    path.join(root, "config", "supercode", "service-local.json"),
+    JSON.stringify({ port: listener.port }),
+  )
   const stale = {
     id: "stale",
     version: SUPERCODE_VERSION,

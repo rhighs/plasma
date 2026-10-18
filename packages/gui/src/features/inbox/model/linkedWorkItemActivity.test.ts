@@ -1,13 +1,13 @@
-import { describe, expect, it } from "vitest";
-import type { GithubWorkItemThread } from "./githubTasks";
+import { describe, expect, it } from "vitest"
+import type { GithubWorkItemThread } from "./githubTasks"
 import {
   completeLinkedWorkItemUpdateCard,
   linkedWorkItemActivityPrompt,
   linkedWorkItemTerminalState,
   linkedWorkItemUpdateSummary,
   pendingLinkedWorkItemUpdateCard,
-} from "./linkedWorkItemActivity";
-import type { LinkedSessionUpdate } from "./linkedSessionUpdates";
+} from "./linkedWorkItemActivity"
+import type { LinkedSessionUpdate } from "./linkedSessionUpdates"
 
 const update: LinkedSessionUpdate = {
   sessionId: "session-1",
@@ -25,7 +25,7 @@ const update: LinkedSessionUpdate = {
     assignees: [],
     draft: false,
   },
-};
+}
 
 const thread: GithubWorkItemThread = {
   comments: [
@@ -71,52 +71,31 @@ const thread: GithubWorkItemThread = {
   reviewDecision: "CHANGES_REQUESTED",
   baseRefName: "main",
   headRefName: "activity",
-};
+}
 
 describe("linked work item activity card", () => {
   it("only includes activity newer than the prior read baseline", () => {
-    const card = completeLinkedWorkItemUpdateCard(
-      pendingLinkedWorkItemUpdateCard(update),
-      thread,
-    );
+    const card = completeLinkedWorkItemUpdateCard(pendingLinkedWorkItemUpdateCard(update), thread)
 
-    expect(card.counts).toEqual({ comments: 0, reviews: 1, commits: 1 });
-    expect(card.entries.map((entry) => entry.id)).toEqual([
-      "review",
-      "abcdef123456",
-    ]);
-    expect(linkedWorkItemUpdateSummary(card)).toBe(
-      "1 new commit · 1 new review",
-    );
-  });
+    expect(card.counts).toEqual({ comments: 0, reviews: 1, commits: 1 })
+    expect(card.entries.map((entry) => entry.id)).toEqual(["review", "abcdef123456"])
+    expect(linkedWorkItemUpdateSummary(card)).toBe("1 new commit · 1 new review")
+  })
 
   it("builds an explicit agent action from the update details", () => {
-    const card = completeLinkedWorkItemUpdateCard(
-      pendingLinkedWorkItemUpdateCard(update),
-      thread,
-    );
-    const message = linkedWorkItemActivityPrompt(card);
+    const card = completeLinkedWorkItemUpdateCard(pendingLinkedWorkItemUpdateCard(update), thread)
+    const message = linkedWorkItemActivityPrompt(card)
 
-    expect(message).toContain("Address the new feedback");
-    expect(message).toContain(
-      "The linked GitHub pull request has new activity",
-    );
-    expect(message).toContain("review by @maya: Requested changes");
-    expect(message).toContain("commit by @nik: Handle linked activity");
-  });
+    expect(message).toContain("Address the new feedback")
+    expect(message).toContain("The linked GitHub pull request has new activity")
+    expect(message).toContain("review by @maya: Requested changes")
+    expect(message).toContain("commit by @nik: Handle linked activity")
+  })
 
   it("recognizes terminal issue and pull request states", () => {
-    expect(
-      linkedWorkItemTerminalState({ kind: "issue", state: "CLOSED" }),
-    ).toBe("issue_closed");
-    expect(linkedWorkItemTerminalState({ kind: "pr", state: "merged" })).toBe(
-      "pr_merged",
-    );
-    expect(linkedWorkItemTerminalState({ kind: "pr", state: "closed" })).toBe(
-      "pr_closed",
-    );
-    expect(linkedWorkItemTerminalState({ kind: "issue", state: "open" })).toBe(
-      undefined,
-    );
-  });
-});
+    expect(linkedWorkItemTerminalState({ kind: "issue", state: "CLOSED" })).toBe("issue_closed")
+    expect(linkedWorkItemTerminalState({ kind: "pr", state: "merged" })).toBe("pr_merged")
+    expect(linkedWorkItemTerminalState({ kind: "pr", state: "closed" })).toBe("pr_closed")
+    expect(linkedWorkItemTerminalState({ kind: "issue", state: "open" })).toBe(undefined)
+  })
+})

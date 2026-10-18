@@ -80,7 +80,11 @@ function fixture() {
         created: 2,
         type: "session.inbox.enqueued",
         durable,
-        data: { sessionID, inboxID: "msg_queued", item: { type: "user", delivery: "queue", payload: { text: "next" } } },
+        data: {
+          sessionID,
+          inboxID: "msg_queued",
+          item: { type: "user", delivery: "queue", payload: { text: "next" } },
+        },
       })
       emit({
         id: "evt_step",

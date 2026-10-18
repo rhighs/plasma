@@ -1,64 +1,37 @@
-import { AiIdea, ChevronDown, Gauge, Maximize2, Zap } from "../../../shared/ui/icons";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
-import { Popover } from "../../../shared/ui/Popover";
-import {
-  getModelSnapshot,
-  resolveModel,
-  subscribeModels,
-  type ModelSetting,
-} from "../model/models";
-import type { HarnessId } from "../model/session";
+import { AiIdea, ChevronDown, Gauge, Maximize2, Zap } from "../../../shared/ui/icons"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { Popover } from "../../../shared/ui/Popover"
+import { getModelSnapshot, resolveModel, subscribeModels, type ModelSetting } from "../model/models"
+import type { HarnessId } from "../model/session"
 
 type Props = {
-  harness: HarnessId;
-  model: string;
-  values: Record<string, string>;
-  onChange: (settings: Record<string, string>) => void;
-  onClose?: () => void;
-};
+  harness: HarnessId
+  model: string
+  values: Record<string, string>
+  onChange: (settings: Record<string, string>) => void
+  onClose?: () => void
+}
 
-const MENU_WIDTH = 220;
+const MENU_WIDTH = 220
 
-export function ModelSettings({
-  harness,
-  model,
-  values,
-  onChange,
-  onClose,
-}: Props) {
-  const catalog = useSyncCatalog();
+export function ModelSettings({ harness, model, values, onChange, onClose }: Props) {
+  const catalog = useSyncCatalog()
   const settings = useMemo(() => {
-    void catalog;
-    const list = resolveModel(harness, model).settings ?? [];
-    const order = [
-      "variant",
-      "agent",
-      "lead",
-      "effort",
-      "sidekick",
-      "reasoning",
-      "thinking",
-      "fast",
-      "context",
-    ];
+    void catalog
+    const list = resolveModel(harness, model).settings ?? []
+    const order = ["variant", "agent", "lead", "effort", "sidekick", "reasoning", "thinking", "fast", "context"]
     return [...list].sort((a, b) => {
-      const ai = order.indexOf(a.id);
-      const bi = order.indexOf(b.id);
-      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-    });
-  }, [catalog, harness, model]);
+      const ai = order.indexOf(a.id)
+      const bi = order.indexOf(b.id)
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi)
+    })
+  }, [catalog, harness, model])
 
-  if (settings.length === 0) return null;
+  if (settings.length === 0) return null
 
   const setValue = (id: string, value: string) => {
-    onChange({ ...values, [id]: value });
-  };
+    onChange({ ...values, [id]: value })
+  }
 
   return (
     <>
@@ -81,13 +54,13 @@ export function ModelSettings({
         ),
       )}
     </>
-  );
+  )
 }
 
 function useSyncCatalog(): number {
-  const [version, setVersion] = useState(getModelSnapshot);
-  useEffect(() => subscribeModels(() => setVersion(getModelSnapshot())), []);
-  return version;
+  const [version, setVersion] = useState(getModelSnapshot)
+  useEffect(() => subscribeModels(() => setVersion(getModelSnapshot())), [])
+  return version
 }
 
 function ToggleSetting({
@@ -95,13 +68,12 @@ function ToggleSetting({
   value,
   onChange,
 }: {
-  setting: ModelSetting;
-  value: string;
-  onChange: (value: string) => void;
+  setting: ModelSetting
+  value: string
+  onChange: (value: string) => void
 }) {
-  const on = value === "true";
-  const Icon =
-    setting.id === "fast" ? Zap : setting.id === "thinking" ? AiIdea : Gauge;
+  const on = value === "true"
+  const Icon = setting.id === "fast" ? Zap : setting.id === "thinking" ? AiIdea : Gauge
   return (
     <button
       type="button"
@@ -119,7 +91,7 @@ function ToggleSetting({
       <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
       <span className="text-[11px]">{setting.label}</span>
     </button>
-  );
+  )
 }
 
 function SelectSetting({
@@ -128,63 +100,61 @@ function SelectSetting({
   onChange,
   onClose,
 }: {
-  setting: ModelSetting;
-  value: string;
-  onChange: (value: string) => void;
-  onClose?: () => void;
+  setting: ModelSetting
+  value: string
+  onChange: (value: string) => void
+  onClose?: () => void
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false)
   const [active, setActive] = useState(() =>
     Math.max(
       0,
       setting.options.findIndex((option) => option.value === value),
     ),
-  );
-  const root = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const current =
-    setting.options.find((option) => option.value === value) ??
-    setting.options[0];
-  const Icon = setting.id === "context" ? Maximize2 : Gauge;
+  )
+  const root = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const current = setting.options.find((option) => option.value === value) ?? setting.options[0]
+  const Icon = setting.id === "context" ? Maximize2 : Gauge
 
   const dismiss = (restore: boolean) => {
-    setOpen(false);
-    if (restore) onCloseRef.current?.();
-  };
+    setOpen(false)
+    if (restore) onCloseRef.current?.()
+  }
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return
     setActive(
       Math.max(
         0,
         setting.options.findIndex((option) => option.value === value),
       ),
-    );
-  }, [open, setting.options, value]);
+    )
+  }, [open, setting.options, value])
 
   const pick = (next: string) => {
-    onChange(next);
-    dismiss(true);
-  };
+    onChange(next)
+    dismiss(true)
+  }
 
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setActive((i) => Math.min(setting.options.length - 1, i + 1));
-      return;
+      e.preventDefault()
+      setActive((i) => Math.min(setting.options.length - 1, i + 1))
+      return
     }
     if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => Math.max(0, i - 1));
-      return;
+      e.preventDefault()
+      setActive((i) => Math.max(0, i - 1))
+      return
     }
     if (e.key === "Enter") {
-      e.preventDefault();
-      const option = setting.options[active];
-      if (option) pick(option.value);
+      e.preventDefault()
+      const option = setting.options[active]
+      if (option) pick(option.value)
     }
-  };
+  }
 
   return (
     <div ref={root} className="relative">
@@ -197,25 +167,18 @@ function SelectSetting({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           if (open) {
-            dismiss(true);
-            return;
+            dismiss(true)
+            return
           }
-          setOpen(true);
+          setOpen(true)
         }}
         className={`flex h-6.5 max-w-36 items-center gap-1 rounded-md px-1.5 ${
-          open
-            ? "bg-selection text-content"
-            : "bg-selection text-content hover:bg-selection-hover"
+          open ? "bg-selection text-content" : "bg-selection text-content hover:bg-selection-hover"
         }`}
       >
         <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
-        <span className="min-w-0 truncate text-[11px]">
-          {current?.label ?? setting.label}
-        </span>
-        <ChevronDown
-          className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`}
-          strokeWidth={1.75}
-        />
+        <span className="min-w-0 truncate text-[11px]">{current?.label ?? setting.label}</span>
+        <ChevronDown className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`} strokeWidth={1.75} />
       </button>
       {open ? (
         <Popover
@@ -232,8 +195,8 @@ function SelectSetting({
           className="p-1"
         >
           {setting.options.map((option, index) => {
-            const selected = option.value === value;
-            const highlighted = index === active;
+            const selected = option.value === value
+            const highlighted = index === active
             return (
               <button
                 key={option.value}
@@ -244,17 +207,15 @@ function SelectSetting({
                 onMouseEnter={() => setActive(index)}
                 onClick={() => pick(option.value)}
                 className={`flex w-full items-center rounded-lg px-2 py-1.5 text-left text-[13px] ${
-                  highlighted || selected
-                    ? "bg-selection text-content"
-                    : "text-content hover:bg-content/5"
+                  highlighted || selected ? "bg-selection text-content" : "text-content hover:bg-content/5"
                 }`}
               >
                 {option.label}
               </button>
-            );
+            )
           })}
         </Popover>
       ) : null}
     </div>
-  );
+  )
 }

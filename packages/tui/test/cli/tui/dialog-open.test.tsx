@@ -558,12 +558,19 @@ test.each([false, true])("keeps a filtered selection visible after refresh with 
   const selectedTitle = () =>
     fixture.app
       .captureSpans()
-      .lines.find((line) => line.spans.some((span) => span.bg.toInts().join(",") === selectedBackground && span.text.includes("shared")))
+      .lines.find((line) =>
+        line.spans.some((span) => span.bg.toInts().join(",") === selectedBackground && span.text.includes("shared")),
+      )
       ?.spans.map((span) => span.text)
       .join("") ?? ""
   try {
     await fixture.app.waitForFrame((frame) => frame.includes("Second shared project") && frame.includes("Refreshing"))
-    selectedBackground = fixture.app.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("First shared project"))!.bg.toInts().join(",")
+    selectedBackground = fixture.app
+      .captureSpans()
+      .lines.flatMap((line) => line.spans)
+      .find((span) => span.text.includes("First shared project"))!
+      .bg.toInts()
+      .join(",")
     await fixture.app.mockInput.typeText("shared")
     await fixture.app.waitForFrame(() => selectedTitle().includes("First shared project"))
     fixture.app.mockInput.pressArrow("down")
@@ -902,8 +909,8 @@ async function renderOpen(
                           <SessionTabsProvider>
                             <ThemeProvider source={emptyThemeSource}>
                               <DialogProvider>
-                                 <Probe />
-                                 <DialogSheet />
+                                <Probe />
+                                <DialogSheet />
                               </DialogProvider>
                             </ThemeProvider>
                           </SessionTabsProvider>

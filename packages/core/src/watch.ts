@@ -79,9 +79,7 @@ type Active = {
 }
 
 export interface Interface {
-  readonly start: (
-    input: StartInput,
-  ) => Effect.Effect<Info, Session.NotFoundError | InvalidPatternError>
+  readonly start: (input: StartInput) => Effect.Effect<Info, Session.NotFoundError | InvalidPatternError>
   readonly list: (sessionID?: SessionSchema.ID) => Effect.Effect<Info[]>
   readonly get: (id: WatchSchema.ID) => Effect.Effect<Info | undefined>
   readonly stop: (id: WatchSchema.ID, reason?: string) => Effect.Effect<Info | undefined>
@@ -241,13 +239,15 @@ export const make = Effect.fn("Watch.make")(function* () {
       if (page.output.length > 0 || (terminal && active.carry.length > 0)) {
         const lines = (active.carry + page.output).split("\n")
         active.carry = lines.pop() ?? ""
-        const complete = terminal && active.cursor >= page.size && active.carry.length > 0 ? [...lines, active.carry] : lines
+        const complete =
+          terminal && active.cursor >= page.size && active.carry.length > 0 ? [...lines, active.carry] : lines
         if (terminal && active.cursor >= page.size) active.carry = ""
         for (const line of complete.slice(-POLL_LINES)) {
           if (active.regex !== undefined && !active.regex.test(line)) continue
           active.matched = active.matched + 1
           active.lastLine = WatchBatch.limit(line)
-          if (active.state === "running" || (terminal && active.autoPaused)) active.batch = WatchBatch.push(active.batch, line)
+          if (active.state === "running" || (terminal && active.autoPaused))
+            active.batch = WatchBatch.push(active.batch, line)
         }
       }
       if (!terminal || active.cursor >= page.size) break
@@ -267,12 +267,12 @@ export const make = Effect.fn("Watch.make")(function* () {
           .get(shellID)
           .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
         if (info !== undefined && info.status !== "running")
-          return yield* shell.wait(shellID).pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
+          return yield* shell
+            .wait(shellID)
+            .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
       }
     })
-    const waited = shell
-      .wait(shellID)
-      .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
+    const waited = shell.wait(shellID).pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
     return yield* Effect.raceFirst(watching, waited)
   })
 
@@ -283,7 +283,11 @@ export const make = Effect.fn("Watch.make")(function* () {
         if (Exit.isFailure(opened))
           return yield* end(
             active,
-            `could not start command: ${Cause.prettyErrors(opened.cause).map((error) => error.message).join("; ") || "unknown error"}`,
+            `could not start command: ${
+              Cause.prettyErrors(opened.cause)
+                .map((error) => error.message)
+                .join("; ") || "unknown error"
+            }`,
           )
         const terminal = yield* monitor(active, opened.value)
         if (stopped(active)) return
@@ -364,8 +368,7 @@ export const make = Effect.fn("Watch.make")(function* () {
         ? undefined
         : yield* Effect.try({
             try: () => new RegExp(pattern),
-            catch: () =>
-              new InvalidPatternError({ pattern, message: `Invalid regular expression: ${pattern}` }),
+            catch: () => new InvalidPatternError({ pattern, message: `Invalid regular expression: ${pattern}` }),
           })
     const startedAt = yield* Clock.currentTimeMillis
     const active: Active = {
@@ -434,9 +437,7 @@ export const make = Effect.fn("Watch.make")(function* () {
     list: (sessionID) =>
       SynchronizedRef.get(watchers).pipe(
         Effect.map((map) =>
-          [...map.values()]
-            .filter((active) => sessionID === undefined || active.sessionID === sessionID)
-            .map(snapshot),
+          [...map.values()].filter((active) => sessionID === undefined || active.sessionID === sessionID).map(snapshot),
         ),
       ),
     get: (id) =>
@@ -449,9 +450,7 @@ export const make = Effect.fn("Watch.make")(function* () {
     stop,
     pause,
     resume,
-    stopSession: Effect.fn("Watch.stopSession")((sessionID, reason) =>
-      stopSession(sessionID, reason ?? "stopped"),
-    ),
+    stopSession: Effect.fn("Watch.stopSession")((sessionID, reason) => stopSession(sessionID, reason ?? "stopped")),
   })
 })
 

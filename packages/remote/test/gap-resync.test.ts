@@ -1,6 +1,6 @@
 import { Link } from "@supercode/remote/link"
 import { Outbox } from "@supercode/remote/outbox"
-import { RelayExecutor } from "@supercode/remote/relay"
+import { RelayExecutor, type LocalCalls } from "@supercode/remote/relay"
 import type { RemoteFrame } from "@supercode/schema/remote-frame"
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
@@ -36,12 +36,17 @@ const calls = (options: { forward?: unknown; head?: unknown } = {}) => {
       active: () => Promise.resolve({}),
       interrupt: () => Promise.resolve({}),
       prompt: () => Promise.resolve({}),
+      diff: () => Promise.resolve({}),
       messages: (input: Read) => {
         seen.push(input)
         if (input.cursor !== undefined)
           return options.forward instanceof Error ? Promise.reject(options.forward) : Promise.resolve(options.forward)
         return Promise.resolve(options.head)
       },
+    },
+    permission: {
+      list: () => Promise.resolve([]),
+      reply: () => Promise.resolve(undefined),
     },
     project: { list: () => Promise.resolve([]) },
   }
@@ -57,8 +62,8 @@ const request = (over: Partial<Record<string, unknown>> = {}): RemoteFrame.Reque
     ...over,
   }) as RemoteFrame.Request
 
-const answer = (client: ReturnType<typeof calls>["client"], frame: RemoteFrame.Request) =>
-  Effect.runPromise(RelayExecutor.execute(client as never, frame))
+const answer = (client: LocalCalls, frame: RemoteFrame.Request) =>
+  Effect.runPromise(RelayExecutor.execute(client, frame))
 
 const gone = () => Object.assign(new Error("Session not found: sc_1"), { name: "SessionNotFoundError" })
 

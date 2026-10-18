@@ -1,6 +1,6 @@
 import { Effect, Exit, HashSet, Ref, Scope, SynchronizedRef } from "effect"
 import type { Interaction } from "../cassette/model.js"
-import type { CassetteNotFoundError, Interface, InvalidCassetteError } from "../cassette/store.js"
+import type { CassetteNotFoundError, CassetteStore, InvalidCassetteError } from "../cassette/store.js"
 
 const isCI = () => {
   const value = process.env.CI
@@ -8,7 +8,7 @@ const isCI = () => {
 }
 
 export const resolveAutoMode = (
-  cassette: Interface,
+  cassette: CassetteStore,
   name: string,
 ): Effect.Effect<"record" | "replay" | "passthrough"> =>
   Effect.gen(function* () {
@@ -34,7 +34,7 @@ export interface ReplayPoolState<T> {
 }
 
 export const makeReplayPoolState = <T>(
-  cassette: Interface,
+  cassette: CassetteStore,
   name: string,
   project: (interactions: ReadonlyArray<Interaction>) => ReadonlyArray<T>,
 ): Effect.Effect<ReplayPoolState<T>, never, Scope.Scope> =>
@@ -81,7 +81,7 @@ export const makeReplayPoolState = <T>(
   })
 
 export const makeReplayState = <T>(
-  cassette: Interface,
+  cassette: CassetteStore,
   name: string,
   project: (interactions: ReadonlyArray<Interaction>) => ReadonlyArray<T>,
 ): Effect.Effect<ReplayState<T>, never, Scope.Scope> =>

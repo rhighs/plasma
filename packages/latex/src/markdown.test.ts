@@ -10,8 +10,8 @@ import {
   createMarkdownCodeBlockRenderer,
 } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
-import { renderLatex } from "./render"
-import { createLatexCodeBlockRenderer } from "./markdown"
+import { renderLatex } from "./render.js"
+import { createLatexCodeBlockRenderer } from "./markdown.js"
 
 const renderers: Awaited<ReturnType<typeof createTestRenderer>>["renderer"][] = []
 const syntaxStyle = SyntaxStyle.fromStyles({ default: { fg: "#ffffff" } })

@@ -47,10 +47,12 @@ export const Plugin = define({
         for (const name of sourceDirectories) {
           const target = path.join(root.path, name)
           if (!(yield* fs.isDir(target))) continue
-          yield* watcher.subscribe({ path: target, type: "directory" }).pipe(
-            Effect.flatMap(Stream.runForEach(() => notify())),
-            FiberMap.run(watches, target, { onlyIfMissing: true, startImmediately: true }),
-          )
+          yield* watcher
+            .subscribe({ path: target, type: "directory" })
+            .pipe(
+              Effect.flatMap(Stream.runForEach(() => notify())),
+              FiberMap.run(watches, target, { onlyIfMissing: true, startImmediately: true }),
+            )
         }
       }
       return (yield* Effect.forEach(roots, (root) => loadRoot(root.path, root.claude))).flat()
@@ -148,7 +150,7 @@ export const Plugin = define({
                       prompt: text,
                       agent: selected.id,
                       anyAgent: true,
-                      ...(model ?? selected.info?.model ?? parent.model
+                      ...((model ?? selected.info?.model ?? parent.model)
                         ? { model: model ?? selected.info?.model ?? parent.model }
                         : {}),
                       background: true,

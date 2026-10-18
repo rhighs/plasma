@@ -334,14 +334,7 @@ export const diffAlternates: Record<Exclude<DiffPaletteName, "default">, Record<
  * accent (`accent.color`) sits ahead of these in the reference's picker, so a
  * settings surface shows the default plus this row.
  */
-export const accentPresets: readonly string[] = [
-  "#4da3f5",
-  "#8b5cf6",
-  "#ec4899",
-  "#ef4444",
-  "#f59e0b",
-  "#10b981",
-]
+export const accentPresets: readonly string[] = ["#4da3f5", "#8b5cf6", "#ec4899", "#ef4444", "#f59e0b", "#10b981"]
 
 /**
  * The reference's identity colours for a project, one of which its tab-group

@@ -3,7 +3,6 @@ import { type FetchFunction, withoutTrailingSlash, withUserAgentSuffix } from "@
 import { OpenAICompatibleChatLanguageModel } from "./chat/openai-compatible-chat-language-model.js"
 import { OpenAIResponsesLanguageModel } from "./responses/openai-responses-language-model.js"
 
-// Import the version or define it
 const VERSION = "0.1.0"
 
 export type OpenaiCompatibleModelId = string
@@ -40,10 +39,6 @@ export interface OpenaiCompatibleProvider {
   chat(modelId: OpenaiCompatibleModelId): LanguageModelV3
   responses(modelId: OpenaiCompatibleModelId): LanguageModelV3
   languageModel(modelId: OpenaiCompatibleModelId): LanguageModelV3
-
-  // embeddingModel(modelId: any): EmbeddingModelV2
-
-  // imageModel(modelId: any): ImageModelV2
 }
 
 /**
@@ -56,9 +51,7 @@ export function createOpenaiCompatible(options: OpenaiCompatibleProviderSettings
     throw new Error("baseURL is required")
   }
 
-  // Merge headers: defaults first, then user overrides
   const headers = {
-    // Default OpenAI Compatible headers (can be overridden by user)
     ...(options.apiKey && { Authorization: `Bearer ${options.apiKey}` }),
     ...options.headers,
   }
@@ -96,5 +89,4 @@ export function createOpenaiCompatible(options: OpenaiCompatibleProviderSettings
   return provider as OpenaiCompatibleProvider
 }
 
-// Default OpenAI Compatible provider instance
 export const openaiCompatible = createOpenaiCompatible()

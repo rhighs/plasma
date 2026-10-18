@@ -3,7 +3,8 @@ export * as OrchestrationTools from "./orchestration.js"
 import { ToolFailure } from "@supercode/ai"
 import type { Context } from "@supercode/plugin/effect/plugin"
 import { NonNegativeInt, PositiveInt } from "@supercode/schema/schema"
-import { COMPLETE, criteria, fromMetadata, key, met, type Info as GoalInfo } from "@supercode/schema/session-goal"
+import { COMPLETE, criteria, fromMetadata, key, met } from "@supercode/schema/session-goal"
+import type { Info } from "@supercode/schema/session-goal"
 import { Effect, Schema } from "effect"
 import { Channel } from "../../channel.js"
 import { Mailbox } from "../../mailbox.js"
@@ -90,12 +91,12 @@ const GoalInput = Schema.Struct({
   }),
 })
 
-const goalMetadata = (metadata: SessionSchema.Metadata | undefined, goal: GoalInfo | undefined) => {
+const goalMetadata = (metadata: SessionSchema.Metadata | undefined, goal: Info | undefined) => {
   const rest = Object.fromEntries(Object.entries(metadata ?? {}).filter(([k]) => k !== key))
   return goal ? { ...rest, [key]: goal } : rest
 }
 
-const describeGoal = (goal: GoalInfo) =>
+const describeGoal = (goal: Info) =>
   [
     `Goal [${goal.status}]: ${goal.text}`,
     ...criteria(goal).map(
@@ -438,9 +439,9 @@ export const Plugin = {
             Effect.gen(function* () {
               const top = yield* root(context.sessionID)
               const cur = fromMetadata(top.metadata)
-              const save = (goal: GoalInfo | undefined) =>
+              const save = (goal: Info | undefined) =>
                 sessions.setMetadata({ sessionID: top.id, metadata: goalMetadata(top.metadata, goal) })
-              const done = (goal: GoalInfo | undefined, msg: string) =>
+              const done = (goal: Info | undefined, msg: string) =>
                 save(goal).pipe(Effect.as({ output: { status: goal?.status ?? "none" }, content: msg }))
               if (input.action === "get")
                 return {

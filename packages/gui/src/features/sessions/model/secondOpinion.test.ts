@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import type { Block, HarnessId } from "./session";
+import { describe, expect, it } from "vitest"
+import type { Block, HarnessId } from "./session"
 import {
   buildSecondOpinionCard,
   buildSecondOpinionPrompt,
@@ -8,14 +8,14 @@ import {
   turnEditedFiles,
   turnReport,
   turnUserRequest,
-} from "./secondOpinion";
+} from "./secondOpinion"
 
 function user(id: string, text: string): Block {
-  return { id, role: "user", text };
+  return { id, role: "user", text }
 }
 
 function assistant(id: string, text: string): Block {
-  return { id, role: "assistant", text };
+  return { id, role: "assistant", text }
 }
 
 function edit(id: string, path: string): Block {
@@ -29,7 +29,7 @@ function edit(id: string, path: string): Block {
       status: "completed",
       preview: { kind: "write", path, fileName: path.split("/").pop() },
     },
-  };
+  }
 }
 
 describe("harnessForTurn", () => {
@@ -44,17 +44,17 @@ describe("harnessForTurn", () => {
         },
       },
       assistant("a", "done"),
-    ];
-    expect(harnessForTurn(turn, turn, "codex")).toBe("claude");
-  });
+    ]
+    expect(harnessForTurn(turn, turn, "codex")).toBe("claude")
+  })
 
   it("uses the session harness when there was no handoff", () => {
-    const turn = [user("u", "go"), assistant("a", "done")];
-    expect(harnessForTurn(turn, turn, "claude")).toBe("claude");
-  });
+    const turn = [user("u", "go"), assistant("a", "done")]
+    expect(harnessForTurn(turn, turn, "claude")).toBe("claude")
+  })
 
   it("attributes a turn before a handoff to the outgoing provider", () => {
-    const first = [user("u1", "go"), assistant("a1", "working")];
+    const first = [user("u1", "go"), assistant("a1", "working")]
     const blocks: Block[] = [
       ...first,
       {
@@ -64,12 +64,12 @@ describe("harnessForTurn", () => {
         handoff: { from: "claude", to: "codex", status: "ready" },
       },
       user("u2", "keep going"),
-    ];
-    expect(harnessForTurn(blocks, first, "codex")).toBe("claude");
-  });
+    ]
+    expect(harnessForTurn(blocks, first, "codex")).toBe("claude")
+  })
 
   it("attributes a turn after a handoff to the incoming provider", () => {
-    const second = [user("u2", "keep going"), assistant("a2", "ok")];
+    const second = [user("u2", "keep going"), assistant("a2", "ok")]
     const blocks: Block[] = [
       user("u1", "go"),
       {
@@ -79,10 +79,10 @@ describe("harnessForTurn", () => {
         handoff: { from: "claude", to: "codex", status: "ready" },
       },
       ...second,
-    ];
-    expect(harnessForTurn(blocks, second, "codex")).toBe("codex");
-  });
-});
+    ]
+    expect(harnessForTurn(blocks, second, "codex")).toBe("codex")
+  })
+})
 
 describe("turn extracts", () => {
   it("reads the user request, report, and edited files", () => {
@@ -92,30 +92,21 @@ describe("turn extracts", () => {
       edit("e", "/repo/src/chrome/UsageFooter.tsx"),
       { id: "p", role: "plan" as const, text: "## Plan\n\n- edit the chip" },
       assistant("a2", "Done."),
-    ];
-    expect(turnUserRequest(turn)).toBe("fix the footer");
-    expect(turnReport(turn)).toBe(
-      "I'll patch UsageFooter.\n\n## Plan\n\n- edit the chip\n\nDone.",
-    );
-    expect(turnEditedFiles(turn, "/repo")).toEqual([
-      "src/chrome/UsageFooter.tsx",
-    ]);
-  });
+    ]
+    expect(turnUserRequest(turn)).toBe("fix the footer")
+    expect(turnReport(turn)).toBe("I'll patch UsageFooter.\n\n## Plan\n\n- edit the chip\n\nDone.")
+    expect(turnEditedFiles(turn, "/repo")).toEqual(["src/chrome/UsageFooter.tsx"])
+  })
 
   it("dedupes edited paths", () => {
-    expect(
-      turnEditedFiles(
-        [edit("a", "src/App.tsx"), edit("b", "src/App.tsx")],
-        "/repo",
-      ),
-    ).toEqual(["src/App.tsx"]);
-  });
-});
+    expect(turnEditedFiles([edit("a", "src/App.tsx"), edit("b", "src/App.tsx")], "/repo")).toEqual(["src/App.tsx"])
+  })
+})
 
 describe("secondOpinionTargets", () => {
-  const all: HarnessId[] = ["supercode", "claude", "codex"];
-  const installed = (id: HarnessId) => id === "claude" || id === "codex";
-  const visible = (id: HarnessId) => all.includes(id);
+  const all: HarnessId[] = ["supercode", "claude", "codex"]
+  const installed = (id: HarnessId) => id === "claude" || id === "codex"
+  const visible = (id: HarnessId) => all.includes(id)
 
   it("drops the provider that did the work", () => {
     expect(
@@ -124,8 +115,8 @@ describe("secondOpinionTargets", () => {
         visible,
         probed: true,
       }),
-    ).toEqual(["codex"]);
-  });
+    ).toEqual(["codex"])
+  })
 
   it("hides providers the user turned off in the picker", () => {
     expect(
@@ -134,8 +125,8 @@ describe("secondOpinionTargets", () => {
         visible: (id) => id === "codex",
         probed: true,
       }),
-    ).toEqual(["codex"]);
-  });
+    ).toEqual(["codex"])
+  })
 
   it("keeps unprobed visible providers so the menu can open", () => {
     expect(
@@ -144,8 +135,8 @@ describe("secondOpinionTargets", () => {
         visible: (id) => id === "codex" || id === "supercode",
         probed: false,
       }),
-    ).toEqual(["supercode", "codex"]);
-  });
+    ).toEqual(["supercode", "codex"])
+  })
 
   it("can include the current provider for choosing another model", () => {
     expect(
@@ -155,9 +146,9 @@ describe("secondOpinionTargets", () => {
         probed: true,
         includeCurrent: true,
       }),
-    ).toEqual(["codex", "claude"]);
-  });
-});
+    ).toEqual(["codex", "claude"])
+  })
+})
 
 describe("buildSecondOpinionPrompt", () => {
   it("asks the next agent to review and names the files", () => {
@@ -166,13 +157,13 @@ describe("buildSecondOpinionPrompt", () => {
       userRequest: "fix the footer",
       report: "Updated the usage chip.",
       files: ["src/chrome/UsageFooter.tsx"],
-    });
-    expect(prompt).toContain("Claude Code");
-    expect(prompt).toContain("fix the footer");
-    expect(prompt).toContain("Updated the usage chip.");
-    expect(prompt).toContain("- src/chrome/UsageFooter.tsx");
-    expect(prompt).toContain("Do not redo the task from scratch");
-  });
+    })
+    expect(prompt).toContain("Claude Code")
+    expect(prompt).toContain("fix the footer")
+    expect(prompt).toContain("Updated the usage chip.")
+    expect(prompt).toContain("- src/chrome/UsageFooter.tsx")
+    expect(prompt).toContain("Do not redo the task from scratch")
+  })
 
   it("still builds a prompt when the turn left no summary or edits", () => {
     const prompt = buildSecondOpinionPrompt({
@@ -180,13 +171,13 @@ describe("buildSecondOpinionPrompt", () => {
       userRequest: "",
       report: "",
       files: [],
-    });
-    expect(prompt).toContain("Codex");
-    expect(prompt).toContain("(no user message on this turn)");
-    expect(prompt).toContain("(no written summary");
-    expect(prompt).toContain("(none recorded on this turn)");
-  });
-});
+    })
+    expect(prompt).toContain("Codex")
+    expect(prompt).toContain("(no user message on this turn)")
+    expect(prompt).toContain("(no written summary")
+    expect(prompt).toContain("(none recorded on this turn)")
+  })
+})
 
 describe("buildSecondOpinionCard", () => {
   it("keeps a short request and the file count", () => {
@@ -202,8 +193,8 @@ describe("buildSecondOpinionCard", () => {
       to: "codex",
       request: "fix the footer please",
       files: 2,
-    });
-  });
+    })
+  })
 
   it("omits empty request and file fields", () => {
     expect(
@@ -213,8 +204,8 @@ describe("buildSecondOpinionCard", () => {
         userRequest: "   ",
         files: [],
       }),
-    ).toEqual({ from: "claude", to: "codex" });
-  });
+    ).toEqual({ from: "claude", to: "codex" })
+  })
 
   it("marks a split-pane continue as a handoff", () => {
     expect(
@@ -231,6 +222,6 @@ describe("buildSecondOpinionCard", () => {
       request: "fix the footer",
       files: 1,
       kind: "handoff",
-    });
-  });
-});
+    })
+  })
+})

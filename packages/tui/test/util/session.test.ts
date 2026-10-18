@@ -67,9 +67,24 @@ describe("util.session", () => {
     const split = { ...model("model"), limit: { context: 400_000, input: 272_000, output: 128_000 } }
     const unified = { ...model("model"), limit: { context: 400_000, output: 128_000 } }
 
-    expect(contextUsage(messages, [split])).toEqual({ tokens: 272_000, window: 272_000, percent: 100, series: [272_000] })
-    expect(contextUsage(messages, [unified])).toEqual({ tokens: 272_000, window: 400_000, percent: 68, series: [272_000] })
-    expect(contextUsage(messages, [])).toEqual({ tokens: 272_000, window: undefined, percent: undefined, series: [272_000] })
+    expect(contextUsage(messages, [split])).toEqual({
+      tokens: 272_000,
+      window: 272_000,
+      percent: 100,
+      series: [272_000],
+    })
+    expect(contextUsage(messages, [unified])).toEqual({
+      tokens: 272_000,
+      window: 400_000,
+      percent: 68,
+      series: [272_000],
+    })
+    expect(contextUsage(messages, [])).toEqual({
+      tokens: 272_000,
+      window: undefined,
+      percent: undefined,
+      series: [272_000],
+    })
   })
 
   test("tracks one series point per step and skips zero measurements", () => {

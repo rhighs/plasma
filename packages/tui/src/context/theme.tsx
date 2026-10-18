@@ -9,16 +9,12 @@ import {
 } from "@supercode/theme/tui"
 import {
   DEFAULT_THEME,
-  addTheme,
   allThemes,
   hasTheme,
   parseTheme,
-  selectedForeground,
   setCustomThemes,
   subscribeThemes,
   themeName,
-  upsertTheme,
-  type Theme,
   type ThemeDocumentSource,
 } from "../theme"
 import { discoverThemes } from "../theme/discovery"
@@ -79,15 +75,7 @@ export const createThemeSource = (config: string): ThemeSource => ({
 
 export { discoverThemes } from "../theme/discovery"
 
-export {
-  addTheme,
-  allThemes,
-  generateSyntax,
-  hasTheme,
-  selectedForeground,
-  upsertTheme,
-  type Theme,
-} from "../theme"
+export { addTheme, allThemes, generateSyntax, hasTheme, selectedForeground, upsertTheme, type Theme } from "../theme"
 
 type State = {
   active: string

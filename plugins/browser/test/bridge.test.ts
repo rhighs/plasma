@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { type Bridge, createBridge } from "../src/bridge"
+import { type Bridge, createBridge } from "../src/bridge.ts"
 
 const ORIGIN = "chrome-extension://testextensionid"
 
 type Message = Record<string, unknown>
+
+const isMessage = (value: unknown): value is Message => value !== null && typeof value === "object"
 
 type Fake = {
   readonly socket: WebSocket
@@ -20,7 +22,7 @@ afterEach(async () => {
     try {
       socket.close()
     } catch {
-      // already closed
+      // Socket cleanup can race with the close event.
     }
   }
   for (const bridge of bridges.splice(0)) await bridge.stop()
@@ -41,13 +43,16 @@ async function connect(port: number, origin = ORIGIN): Promise<Fake> {
   socket.addEventListener("message", (event) => {
     let parsed: Message
     try {
-      parsed = JSON.parse(String(event.data)) as Message
+      const value: unknown = JSON.parse(String(event.data))
+      if (!isMessage(value)) return
+      parsed = value
     } catch {
       return
     }
     received.push(parsed)
     for (let index = waiters.length - 1; index >= 0; index -= 1) {
       const waiter = waiters[index]
+      if (!waiter) continue
       if (waiter.predicate(parsed)) {
         waiters.splice(index, 1)
         waiter.resolve(parsed)
@@ -99,7 +104,10 @@ async function connect(port: number, origin = ORIGIN): Promise<Fake> {
 const closed = (socket: WebSocket) =>
   new Promise<void>((resolve) => socket.addEventListener("close", () => resolve(), { once: true }))
 
-const waitForExtension = async (bridge: Bridge, predicate: (extension: NonNullable<Bridge["extension"]>) => boolean) => {
+const waitForExtension = async (
+  bridge: Bridge,
+  predicate: (extension: NonNullable<Bridge["extension"]>) => boolean,
+) => {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     if (bridge.extension && predicate(bridge.extension)) return
     await Bun.sleep(10)
@@ -153,9 +161,9 @@ describe("bridge", () => {
     fake.send({ t: "pair", code })
     const ok = await fake.waitFor((message) => message.t === "pair-ok")
 
-    expect(typeof ok.token).toBe("string")
-    expect((ok.token as string).length).toBe(64)
-    expect(issued).toEqual([ok.token as string])
+    if (typeof ok.token !== "string") throw new Error("pairing response did not include a token")
+    expect(ok.token.length).toBe(64)
+    expect(issued).toEqual([ok.token])
     expect(bridge.paired).toBe(true)
     expect(bridge.connected).toBe(true)
   })
@@ -194,7 +202,9 @@ describe("bridge", () => {
     fake.send({ t: "hello", capabilities: [] })
     await waitForExtension(bridge, (extension) => Array.isArray(extension.capabilities))
 
-    await expect(bridge.request("page.pointer", { selector: "button" })).rejects.toThrow("missing page.pointer.selector")
+    await expect(bridge.request("page.pointer", { selector: "button" })).rejects.toThrow(
+      "missing page.pointer.selector",
+    )
 
     const coordinateRequest = fake.waitFor((message) => message.t === "req" && message.id === "r1")
     const coordinatePending = bridge.request("page.pointer", { x: 1, y: 2, selector: "button" })
@@ -284,10 +294,9 @@ describe("bridge", () => {
     const bridge = await start({ controlToken: control })
     const response = await rpc(bridge.port, control, { op: "status" })
     expect(response.status).toBe(200)
-    const body = (await response.json()) as {
-      ok: boolean
-      result: { port: number; connected: boolean; paired: boolean }
-    }
+    const body: unknown = await response.json()
+    if (!isMessage(body)) throw new Error("status response was not an object")
+    if (!isMessage(body.result)) throw new Error("status result was not an object")
     expect(body.ok).toBe(true)
     expect(body.result.port).toBe(bridge.port)
     expect(body.result.connected).toBe(false)
@@ -296,10 +305,9 @@ describe("bridge", () => {
 
   test("issues pairing codes over the control rpc", async () => {
     const bridge = await start({ controlToken: control })
-    const body = (await (await rpc(bridge.port, control, { op: "pair" })).json()) as {
-      ok: boolean
-      result: { code: string; expiresAt: number }
-    }
+    const body: unknown = await (await rpc(bridge.port, control, { op: "pair" })).json()
+    if (!isMessage(body)) throw new Error("pair response was not an object")
+    if (!isMessage(body.result)) throw new Error("pair result was not an object")
     expect(body.ok).toBe(true)
     expect(body.result.code).toMatch(/^\d{6}$/)
     expect(body.result.expiresAt).toBeGreaterThan(Date.now())
@@ -317,7 +325,8 @@ describe("bridge", () => {
     expect(request.method).toBe("tabs.list")
     fake.send({ t: "res", id: request.id, ok: true, result: [{ id: 7, title: "docs" }] })
 
-    const body = (await (await response).json()) as { ok: boolean; result: unknown }
+    const body: unknown = await (await response).json()
+    if (!isMessage(body)) throw new Error("request response was not an object")
     expect(body.ok).toBe(true)
     expect(body.result).toEqual([{ id: 7, title: "docs" }])
   })
@@ -338,7 +347,8 @@ describe("bridge", () => {
     const request = await fake.waitFor((message) => message.t === "req")
     fake.send({ t: "res", id: request.id, ok: false, error: "tabs unavailable" })
 
-    const body = (await (await response).json()) as { ok: boolean; error: string }
+    const body: unknown = await (await response).json()
+    if (!isMessage(body)) throw new Error("error response was not an object")
     expect(body.ok).toBe(false)
     expect(body.error).toBe("tabs unavailable")
   })

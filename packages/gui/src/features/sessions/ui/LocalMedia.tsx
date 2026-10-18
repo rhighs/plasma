@@ -1,18 +1,14 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { readBinaryFile, REMOTE_PATH_PREFIX } from "../../../platform/tauri/fs";
-import {
-  isImagePath,
-  sniffImageMime,
-  videoMimeForPath,
-} from "../../files/model/filePreview";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { readBinaryFile, REMOTE_PATH_PREFIX } from "../../../platform/tauri/fs"
+import { isImagePath, sniffImageMime, videoMimeForPath } from "../../files/model/filePreview"
 
 /** Whether a path names a file `LocalMedia` can show. */
 export function isLocalMediaPath(path: string): boolean {
-  return isImagePath(path) || videoMimeForPath(path) !== null;
+  return isImagePath(path) || videoMimeForPath(path) !== null
 }
 
-type Media = { url: string; kind: "image" | "video" };
+type Media = { url: string; kind: "image" | "video" }
 
 /**
  * A local image or video, shown in place of the reply's link to it. Files load
@@ -30,69 +26,68 @@ export function LocalMedia({
   onOpen,
   fallback,
 }: {
-  path: string;
-  label: string;
-  onOpen?: () => void;
-  fallback: ReactNode;
+  path: string
+  label: string
+  onOpen?: () => void
+  fallback: ReactNode
 }) {
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const [near, setNear] = useState(false);
-  const [media, setMedia] = useState<Media | null>(null);
-  const [failed, setFailed] = useState(false);
+  const boxRef = useRef<HTMLSpanElement>(null)
+  const [near, setNear] = useState(false)
+  const [media, setMedia] = useState<Media | null>(null)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    const box = boxRef.current;
-    if (!box || near) return;
+    const box = boxRef.current
+    if (!box || near) return
     if (typeof IntersectionObserver === "undefined") {
-      setNear(true);
-      return;
+      setNear(true)
+      return
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
+        if (entries.some((entry) => entry.isIntersecting)) setNear(true)
       },
       { rootMargin: "400px" },
-    );
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [near]);
+    )
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [near])
 
   useEffect(() => {
-    if (!near) return;
-    let cancelled = false;
-    let created: string | null = null;
-    setMedia(null);
-    setFailed(false);
+    if (!near) return
+    let cancelled = false
+    let created: string | null = null
+    setMedia(null)
+    setFailed(false)
     const fail = () => {
-      if (!cancelled) setFailed(true);
-    };
+      if (!cancelled) setFailed(true)
+    }
     if (videoMimeForPath(path) && !path.startsWith(REMOTE_PATH_PREFIX)) {
       invoke<string>("allow_video_stream", { path }).then((allowed) => {
-        if (!cancelled)
-          setMedia({ url: convertFileSrc(allowed), kind: "video" });
-      }, fail);
+        if (!cancelled) setMedia({ url: convertFileSrc(allowed), kind: "video" })
+      }, fail)
       return () => {
-        cancelled = true;
-      };
+        cancelled = true
+      }
     }
     readBinaryFile(path).then((bytes) => {
-      if (cancelled) return;
-      const video = videoMimeForPath(path);
-      const mime = video ?? sniffImageMime(bytes);
+      if (cancelled) return
+      const video = videoMimeForPath(path)
+      const mime = video ?? sniffImageMime(bytes)
       if (!mime) {
-        setFailed(true);
-        return;
+        setFailed(true)
+        return
       }
-      created = URL.createObjectURL(new Blob([bytes], { type: mime }));
-      setMedia({ url: created, kind: video ? "video" : "image" });
-    }, fail);
+      created = URL.createObjectURL(new Blob([bytes], { type: mime }))
+      setMedia({ url: created, kind: video ? "video" : "image" })
+    }, fail)
     return () => {
-      cancelled = true;
-      if (created) URL.revokeObjectURL(created);
-    };
-  }, [near, path]);
+      cancelled = true
+      if (created) URL.revokeObjectURL(created)
+    }
+  }, [near, path])
 
-  if (failed) return <>{fallback}</>;
+  if (failed) return <>{fallback}</>
   // One fixed 16:9 box from placeholder to playback, so loading never moves
   // the chat; media fits inside it, letterboxed.
   return (
@@ -123,5 +118,5 @@ export function LocalMedia({
         />
       )}
     </span>
-  );
+  )
 }

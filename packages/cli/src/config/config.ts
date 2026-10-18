@@ -83,9 +83,7 @@ export const layer = Layer.effect(
           const next = produce(current, update)
           const edits = changes(current, next)
           if (!edits.length) return current
-          const text = yield* fs
-            .readFileString(file)
-            .pipe(Effect.orElseSucceed(() => "{}"))
+          const text = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => "{}"))
           const updated = edits.reduce(
             (text, edit) =>
               applyEdits(
@@ -109,7 +107,7 @@ export const layer = Layer.effect(
   }),
 )
 
-type Edit = { readonly path: (string | number)[]; readonly value: any }
+type Edit = { readonly path: (string | number)[]; readonly value: unknown }
 
 function merge(...values: readonly (Info | undefined)[]) {
   return Option.getOrElse(
@@ -144,16 +142,9 @@ function parseRecord(text: string) {
   return Option.getOrUndefined(decodeRecord(value))
 }
 
-function changes(before: any, after: any, path: (string | number)[] = []): Edit[] {
+function changes(before: unknown, after: unknown, path: (string | number)[] = []): Edit[] {
   if (Object.is(before, after)) return []
-  if (
-    before !== null &&
-    after !== null &&
-    typeof before === "object" &&
-    typeof after === "object" &&
-    !Array.isArray(before) &&
-    !Array.isArray(after)
-  ) {
+  if (isRecord(before) && isRecord(after)) {
     return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((key) => {
       if (!(key in after)) return [{ path: [...path, key], value: undefined }]
       if (!(key in before)) return [{ path: [...path, key], value: after[key] }]

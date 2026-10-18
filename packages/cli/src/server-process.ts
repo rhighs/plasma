@@ -127,7 +127,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             gitbash: process.env.SUPERCODE_GIT_BASH_PATH,
           },
           fs: {
-            filewatcher: !truthy(process.env.SUPERCODE_FILEWATCHER_DISABLE ?? process.env.SUPERCODE_DISABLE_FILEWATCHER),
+            filewatcher: !truthy(
+              process.env.SUPERCODE_FILEWATCHER_DISABLE ?? process.env.SUPERCODE_DISABLE_FILEWATCHER,
+            ),
             fff:
               process.env.SUPERCODE_DISABLE_FFF === undefined
                 ? process.platform !== "win32"

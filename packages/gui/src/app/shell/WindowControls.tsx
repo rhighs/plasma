@@ -1,61 +1,64 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Minus, Square, X } from "../../shared/ui/icons";
-import { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { Copy, Minus, Square, X } from "../../shared/ui/icons"
+import { useEffect, useState } from "react"
 
 export function WindowControls() {
-  const [isMaximized, setIsMaximized] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false)
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let mounted = true;
+    let unlisten: (() => void) | undefined
+    let mounted = true
 
-    const win = getCurrentWindow();
-    void win.isMaximized().then((max) => {
-      if (mounted) setIsMaximized(max);
-    }).catch(() => {});
+    const win = getCurrentWindow()
+    void win
+      .isMaximized()
+      .then((max) => {
+        if (mounted) setIsMaximized(max)
+      })
+      .catch(() => {})
 
-    void win.onResized(async () => {
-      try {
-        const max = await win.isMaximized();
-        if (mounted) setIsMaximized(max);
-      } catch {}
-    }).then((unlistenFn) => {
-      if (mounted) {
-        unlisten = unlistenFn;
-      } else {
-        unlistenFn();
-      }
-    }).catch(() => {});
+    void win
+      .onResized(async () => {
+        try {
+          const max = await win.isMaximized()
+          if (mounted) setIsMaximized(max)
+        } catch {}
+      })
+      .then((unlistenFn) => {
+        if (mounted) {
+          unlisten = unlistenFn
+        } else {
+          unlistenFn()
+        }
+      })
+      .catch(() => {})
 
     return () => {
-      mounted = false;
-      unlisten?.();
-    };
-  }, []);
+      mounted = false
+      unlisten?.()
+    }
+  }, [])
 
   const handleMinimize = () => {
     try {
-      void getCurrentWindow().minimize();
+      void getCurrentWindow().minimize()
     } catch {}
-  };
+  }
 
   const handleToggleMaximize = () => {
     try {
-      void getCurrentWindow().toggleMaximize();
+      void getCurrentWindow().toggleMaximize()
     } catch {}
-  };
+  }
 
   const handleClose = () => {
     try {
-      void getCurrentWindow().close();
+      void getCurrentWindow().close()
     } catch {}
-  };
+  }
 
   return (
-    <div
-      className="flex h-full shrink-0 items-stretch border-l border-stroke"
-      data-tauri-drag-region="false"
-    >
+    <div className="flex h-full shrink-0 items-stretch border-l border-stroke" data-tauri-drag-region="false">
       <button
         type="button"
         title="Minimize"
@@ -91,5 +94,5 @@ export function WindowControls() {
         <X className="size-3.5" strokeWidth={1.75} />
       </button>
     </div>
-  );
+  )
 }

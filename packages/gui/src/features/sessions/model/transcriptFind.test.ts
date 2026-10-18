@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import type { Block } from "./session";
-import { findTranscriptBlocks } from "./transcriptFind";
+import { describe, expect, it } from "vitest"
+import type { Block } from "./session"
+import { findTranscriptBlocks } from "./transcriptFind"
 
 describe("findTranscriptBlocks", () => {
   const blocks: Block[] = [
@@ -17,18 +17,14 @@ describe("findTranscriptBlocks", () => {
     },
     { id: "assistant", role: "assistant", text: "The sidebar chip is fixed." },
     { id: "reasoning", role: "reasoning", text: "sidebar chip" },
-  ];
+  ]
 
   it("finds matching transcript blocks in reading order, including tool previews", () => {
-    expect(findTranscriptBlocks(blocks, "SIDEBAR chip")).toEqual([
-      "user",
-      "tool",
-      "assistant",
-    ]);
-  });
+    expect(findTranscriptBlocks(blocks, "SIDEBAR chip")).toEqual(["user", "tool", "assistant"])
+  })
 
   it("ignores empty queries and hidden reasoning", () => {
-    expect(findTranscriptBlocks(blocks, "  ")).toEqual([]);
-    expect(findTranscriptBlocks(blocks, "reasoning only")).toEqual([]);
-  });
-});
+    expect(findTranscriptBlocks(blocks, "  ")).toEqual([])
+    expect(findTranscriptBlocks(blocks, "reasoning only")).toEqual([])
+  })
+})

@@ -18,10 +18,7 @@ test("the suggestion model row writes and clears the title agent's model", async
   expect(row.format?.(undefined)).toBe("unset")
   await row.write!(empty, "acme/small")
   await row.write!(empty, null)
-  expect(patches).toEqual([
-    { agents: { title: { model: "acme/small" } } },
-    { agents: { title: { model: null } } },
-  ])
+  expect(patches).toEqual([{ agents: { title: { model: "acme/small" } } }, { agents: { title: { model: null } } }])
 })
 
 test("the suggestion model row reads the configured model", () => {

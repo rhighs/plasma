@@ -1,78 +1,38 @@
-import type { ReactNode } from "react";
-import { projectName } from "../../../shared/lib/paths";
-import {
-  Chatting,
-  CheckCircle,
-  CircleAlert,
-  CircleDashed,
-  CircleX,
-  Clock,
-  Loader,
-} from "../../../shared/ui/icons";
-import {
-  sessionDisplayTitle,
-  type AssistantSpawnedSession,
-} from "../../sessions/model/session";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import type {
-  LaunchedSessionState,
-  LaunchedSessionView,
-} from "../model/assistantSpawnedSessions";
+import type { ReactNode } from "react"
+import { projectName } from "../../../shared/lib/paths"
+import { Chatting, CheckCircle, CircleAlert, CircleDashed, CircleX, Clock, Loader } from "../../../shared/ui/icons"
+import { sessionDisplayTitle, type AssistantSpawnedSession } from "../../sessions/model/session"
+import { HarnessIcon } from "../../sessions/ui/HarnessIcon"
+import type { LaunchedSessionState, LaunchedSessionView } from "../model/assistantSpawnedSessions"
 
-const STATUS: Record<LaunchedSessionState, { label: string; icon: ReactNode }> =
-  {
-    working: {
-      label: "Working",
-      icon: (
-        <Loader
-          className="size-4 shrink-0 animate-spin text-content/55 motion-reduce:animate-none"
-          strokeWidth={1.75}
-        />
-      ),
-    },
-    input: {
-      label: "Needs input",
-      icon: (
-        <Clock className="size-4 shrink-0 text-amber-400" strokeWidth={1.75} />
-      ),
-    },
-    draft: {
-      label: "Draft",
-      icon: (
-        <CircleDashed
-          className="size-4 shrink-0 text-content/45"
-          strokeWidth={1.75}
-        />
-      ),
-    },
-    failed: {
-      label: "Failed",
-      icon: (
-        <CircleAlert
-          className="size-4 shrink-0 text-red-400"
-          strokeWidth={1.75}
-        />
-      ),
-    },
-    stopped: {
-      label: "Stopped",
-      icon: (
-        <CircleX
-          className="size-4 shrink-0 text-content/45"
-          strokeWidth={1.75}
-        />
-      ),
-    },
-    done: {
-      label: "Done",
-      icon: (
-        <CheckCircle
-          className="size-4 shrink-0 text-emerald-400/90"
-          strokeWidth={1.75}
-        />
-      ),
-    },
-  };
+const STATUS: Record<LaunchedSessionState, { label: string; icon: ReactNode }> = {
+  working: {
+    label: "Working",
+    icon: (
+      <Loader className="size-4 shrink-0 animate-spin text-content/55 motion-reduce:animate-none" strokeWidth={1.75} />
+    ),
+  },
+  input: {
+    label: "Needs input",
+    icon: <Clock className="size-4 shrink-0 text-amber-400" strokeWidth={1.75} />,
+  },
+  draft: {
+    label: "Draft",
+    icon: <CircleDashed className="size-4 shrink-0 text-content/45" strokeWidth={1.75} />,
+  },
+  failed: {
+    label: "Failed",
+    icon: <CircleAlert className="size-4 shrink-0 text-red-400" strokeWidth={1.75} />,
+  },
+  stopped: {
+    label: "Stopped",
+    icon: <CircleX className="size-4 shrink-0 text-content/45" strokeWidth={1.75} />,
+  },
+  done: {
+    label: "Done",
+    icon: <CheckCircle className="size-4 shrink-0 text-emerald-400/90" strokeWidth={1.75} />,
+  },
+}
 
 /**
  * A session the Assistant started, as a line under its reply like an artifact:
@@ -86,17 +46,14 @@ export function LaunchedSessionCard({
   open = false,
   onOpen,
 }: {
-  launch: AssistantSpawnedSession;
-  view?: LaunchedSessionView;
+  launch: AssistantSpawnedSession
+  view?: LaunchedSessionView
   /** Shown in the sidebar right now. */
-  open?: boolean;
-  onOpen?: () => void;
+  open?: boolean
+  onOpen?: () => void
 }) {
-  const title = sessionDisplayTitle(
-    view?.title ?? launch.title,
-    launch.harness,
-  );
-  const status = view ? STATUS[view.state] : undefined;
+  const title = sessionDisplayTitle(view?.title ?? launch.title, launch.harness)
+  const status = view ? STATUS[view.state] : undefined
   return (
     <button
       type="button"
@@ -109,12 +66,7 @@ export function LaunchedSessionCard({
       disabled={!onOpen}
       className={`flex w-fit max-w-[min(24rem,100%)] min-w-0 items-center gap-2.5 rounded-xl border py-1.5 pr-1.5 pl-3 text-left font-sans transition-colors hover:border-content/20 hover:bg-content/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60 ${open ? "border-content/20 bg-content/5" : "border-content/10"}`}
     >
-      {status?.icon ?? (
-        <Chatting
-          className="size-4 shrink-0 text-content/45"
-          strokeWidth={1.75}
-        />
-      )}
+      {status?.icon ?? <Chatting className="size-4 shrink-0 text-content/45" strokeWidth={1.75} />}
       <span className="min-w-0 truncate text-[13px] text-content">{title}</span>
       {/* Squeezed, the title gives way first and the project after it. */}
       <span
@@ -125,5 +77,5 @@ export function LaunchedSessionCard({
         <span className="min-w-0 truncate">{projectName(launch.cwd)}</span>
       </span>
     </button>
-  );
+  )
 }

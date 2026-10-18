@@ -1,26 +1,19 @@
-import {
-  AiIdea,
-  CircleDashed,
-  CursorMagicSelection,
-  MessageSquare,
-  Share,
-  X,
-} from "../../../shared/ui/icons";
-import { BTW_COMMAND } from "../model/btw";
-import { DRAFT_COMMAND } from "../model/draftCommand";
-import { OPERATOR_COMMAND } from "../model/operatorCommand";
-import { ORCHESTRATOR_COMMAND } from "../model/orchestratorCommand";
-import { PLAN_COMMAND } from "../model/plan";
+import { AiIdea, CircleDashed, CursorMagicSelection, MessageSquare, Share, X } from "../../../shared/ui/icons"
+import { BTW_COMMAND } from "../model/btw"
+import { DRAFT_COMMAND } from "../model/draftCommand"
+import { OPERATOR_COMMAND } from "../model/operatorCommand"
+import { ORCHESTRATOR_COMMAND } from "../model/orchestratorCommand"
+import { PLAN_COMMAND } from "../model/plan"
 
 type ModeCommandStyle = {
-  Icon: typeof AiIdea;
+  Icon: typeof AiIdea
   /** Text color of the command inside the prompt. */
-  className: string;
+  className: string
   /** Mode pill shown under the prompt while the mode is on. */
-  pill?: { label: string; title: string; className: string };
+  pill?: { label: string; title: string; className: string }
   /** Rows that list the mode, such as a + menu or command list. */
-  menu?: { label: string; description: string; iconClassName: string };
-};
+  menu?: { label: string; description: string; iconClassName: string }
+}
 
 export const MODE_COMMAND_STYLES: Record<string, ModeCommandStyle> = {
   [PLAN_COMMAND.name]: {
@@ -29,8 +22,7 @@ export const MODE_COMMAND_STYLES: Record<string, ModeCommandStyle> = {
     pill: {
       label: "Plan",
       title: "Plan mode",
-      className:
-        "bg-yellow-300/12 text-yellow-700 hover:bg-yellow-300/18 dark:text-yellow-200/90",
+      className: "bg-yellow-300/12 text-yellow-700 hover:bg-yellow-300/18 dark:text-yellow-200/90",
     },
     menu: {
       label: "Plan mode",
@@ -87,28 +79,25 @@ export const MODE_COMMAND_STYLES: Record<string, ModeCommandStyle> = {
     Icon: MessageSquare,
     className: "text-emerald-700 dark:text-emerald-200/90",
   },
-};
+}
 
 /** First-line indent that, with the `/`, makes room for a mode icon. */
-export const MODE_COMMAND_INDENT = "13px";
+export const MODE_COMMAND_INDENT = "13px"
 
 export type ModeCommandToken = {
-  name: string;
-  end: number;
-  style: ModeCommandStyle;
-};
+  name: string
+  end: number
+  style: ModeCommandStyle
+}
 
 /** Mode commands only take effect at the start of a prompt. */
-export function leadingModeCommand(
-  text: string,
-  names: ReadonlySet<string>,
-): ModeCommandToken | null {
-  const match = text.match(/^\/([a-z]+)(?=\s|$)/);
-  const name = match?.[1];
-  if (!match || !name || !names.has(name)) return null;
-  const style = MODE_COMMAND_STYLES[name];
-  if (!style) return null;
-  return { name, end: match[0].length, style };
+export function leadingModeCommand(text: string, names: ReadonlySet<string>): ModeCommandToken | null {
+  const match = text.match(/^\/([a-z]+)(?=\s|$)/)
+  const name = match?.[1]
+  if (!match || !name || !names.has(name)) return null
+  const style = MODE_COMMAND_STYLES[name]
+  if (!style) return null
+  return { name, end: match[0].length, style }
 }
 
 /**
@@ -122,10 +111,10 @@ export function ModeCommandText({
   indent = MODE_COMMAND_INDENT,
   iconClassName = "size-3.5",
 }: {
-  text: string;
-  mode: ModeCommandToken;
-  indent?: string;
-  iconClassName?: string;
+  text: string
+  mode: ModeCommandToken
+  indent?: string
+  iconClassName?: string
 }) {
   return (
     <span className={mode.style.className}>
@@ -140,19 +129,13 @@ export function ModeCommandText({
         {text.slice(1, mode.end)}
       </span>
     </span>
-  );
+  )
 }
 
-export function ModeCommandPill({
-  name,
-  onClear,
-}: {
-  name: string;
-  onClear: () => void;
-}) {
-  const style = MODE_COMMAND_STYLES[name];
-  if (!style?.pill) return null;
-  const { Icon, pill } = style;
+export function ModeCommandPill({ name, onClear }: { name: string; onClear: () => void }) {
+  const style = MODE_COMMAND_STYLES[name]
+  if (!style?.pill) return null
+  const { Icon, pill } = style
   return (
     <button
       type="button"
@@ -166,5 +149,5 @@ export function ModeCommandPill({
       <span className="composer-mode-shimmer">{pill.label}</span>
       <X className="size-3" />
     </button>
-  );
+  )
 }

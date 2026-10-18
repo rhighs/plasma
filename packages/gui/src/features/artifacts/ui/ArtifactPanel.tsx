@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { Copy, PanelRightToggle, Trash2 } from "../../../shared/ui/icons";
-import { copyMessage } from "../../../platform/tauri/clipboard";
-import { IconButton } from "../../../app/shell/TitleBar";
-import { AssistantSidebarHeader } from "../../assistants/ui/AssistantSidebar";
-import { PageHeader } from "../../assistants/ui/assistantPanelParts";
-import { artifactLabel, deleteArtifact } from "../artifacts";
-import { ArtifactContent, useArtifact } from "./ArtifactContent";
+import { useEffect, useRef, useState } from "react"
+import { Copy, PanelRightToggle, Trash2 } from "../../../shared/ui/icons"
+import { copyMessage } from "../../../platform/tauri/clipboard"
+import { IconButton } from "../../../app/shell/TitleBar"
+import { AssistantSidebarHeader } from "../../assistants/ui/AssistantSidebar"
+import { PageHeader } from "../../assistants/ui/assistantPanelParts"
+import { artifactLabel, deleteArtifact } from "../artifacts"
+import { ArtifactContent, useArtifact } from "./ArtifactContent"
 
 /**
  * A document's title, body and actions. With `onBack` it is a page over a
@@ -17,57 +17,52 @@ export function ArtifactReader({
   onClose,
   onOpenFile,
 }: {
-  id: string;
-  onBack?: () => void;
-  onClose: () => void;
-  onOpenFile?: (path: string) => void;
+  id: string
+  onBack?: () => void
+  onClose: () => void
+  onOpenFile?: (path: string) => void
 }) {
-  const leave = onBack ?? onClose;
-  const { artifact, loaded, error, setError } = useArtifact(id);
-  const [copied, setCopied] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const mounted = useRef(true);
+  const leave = onBack ?? onClose
+  const { artifact, loaded, error, setError } = useArtifact(id)
+  const [copied, setCopied] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const mounted = useRef(true)
   useEffect(() => {
-    mounted.current = true;
+    mounted.current = true
     return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => setCopied(false), [id]);
+      mounted.current = false
+    }
+  }, [])
+  useEffect(() => setCopied(false), [id])
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        leave();
+        event.preventDefault()
+        leave()
       }
-    };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [leave]);
-
-  const label = artifact ? artifactLabel(artifact.kind) : "Document";
-  const noun = label.toLowerCase();
-  const onDelete = async () => {
-    if (!artifact || deleting || !window.confirm(`Delete “${artifact.title}”?`))
-      return;
-    setDeleting(true);
-    setError(null);
-    try {
-      await deleteArtifact(artifact.id);
-      if (mounted.current) leave();
-    } catch {
-      setError(`Could not delete this ${noun}.`);
-    } finally {
-      setDeleting(false);
     }
-  };
+    window.addEventListener("keydown", escape)
+    return () => window.removeEventListener("keydown", escape)
+  }, [leave])
+
+  const label = artifact ? artifactLabel(artifact.kind) : "Document"
+  const noun = label.toLowerCase()
+  const onDelete = async () => {
+    if (!artifact || deleting || !window.confirm(`Delete “${artifact.title}”?`)) return
+    setDeleting(true)
+    setError(null)
+    try {
+      await deleteArtifact(artifact.id)
+      if (mounted.current) leave()
+    } catch {
+      setError(`Could not delete this ${noun}.`)
+    } finally {
+      setDeleting(false)
+    }
+  }
   const actions = artifact ? (
     <>
-      <IconButton
-        label={`Delete ${noun}`}
-        disabled={deleting}
-        onClick={() => void onDelete()}
-      >
+      <IconButton label={`Delete ${noun}`} disabled={deleting} onClick={() => void onDelete()}>
         <Trash2 className="size-3.5" />
       </IconButton>
       <IconButton
@@ -82,7 +77,7 @@ export function ArtifactReader({
         <Copy className="size-3.5" />
       </IconButton>
     </>
-  ) : null;
+  ) : null
   return (
     <>
       {onBack ? (
@@ -123,5 +118,5 @@ export function ArtifactReader({
         )}
       </div>
     </>
-  );
+  )
 }

@@ -1,87 +1,74 @@
 /// <reference lib="webworker" />
 
-import type { NewThreadBackgroundEffect } from "./appearance";
+import type { NewThreadBackgroundEffect } from "./appearance"
 
 type Source = {
-  width: number;
-  height: number;
-  pixels: Uint8ClampedArray;
-  luma: Uint8Array;
-};
+  width: number
+  height: number
+  pixels: Uint8ClampedArray
+  luma: Uint8Array
+}
 
 type LoadRequest = {
-  kind: "load";
-  id: number;
-  sourceKey: string;
-  bytes: ArrayBuffer;
-};
+  kind: "load"
+  id: number
+  sourceKey: string
+  bytes: ArrayBuffer
+}
 
 type RenderRequest = {
-  kind: "render";
-  id: number;
-  sourceKey: string;
-  effect: NewThreadBackgroundEffect;
-  light: boolean;
-};
+  kind: "render"
+  id: number
+  sourceKey: string
+  effect: NewThreadBackgroundEffect
+  light: boolean
+}
 
-type WorkerRequest = LoadRequest | RenderRequest;
+type WorkerRequest = LoadRequest | RenderRequest
 
-const sources = new Map<string, Source>();
-const rendered = new Map<string, Blob>();
-const MAX_CACHED_REVISIONS = 3;
+const sources = new Map<string, Source>()
+const rendered = new Map<string, Blob>()
+const MAX_CACHED_REVISIONS = 3
 
 function revisionOf(key: string) {
-  const match = /[?&]v=(\d+)/.exec(key);
-  return match ? Number(match[1]) : 0;
+  const match = /[?&]v=(\d+)/.exec(key)
+  return match ? Number(match[1]) : 0
 }
 
 /** A late stale job may discard itself, but must never evict a newer source. */
 function pruneByRevision(map: Map<string, unknown>) {
-  const revisions = new Set<number>();
-  for (const key of map.keys()) revisions.add(revisionOf(key));
-  if (revisions.size <= MAX_CACHED_REVISIONS) return;
-  const keep = new Set(
-    [...revisions].sort((a, b) => b - a).slice(0, MAX_CACHED_REVISIONS),
-  );
+  const revisions = new Set<number>()
+  for (const key of map.keys()) revisions.add(revisionOf(key))
+  if (revisions.size <= MAX_CACHED_REVISIONS) return
+  const keep = new Set([...revisions].sort((a, b) => b - a).slice(0, MAX_CACHED_REVISIONS))
   for (const key of map.keys()) {
-    if (!keep.has(revisionOf(key))) map.delete(key);
+    if (!keep.has(revisionOf(key))) map.delete(key)
   }
 }
 
 function post(id: number, result?: Blob, error?: string) {
-  self.postMessage({ id, result, error });
+  self.postMessage({ id, result, error })
 }
 
 function coverIndex(source: Source, x: number, y: number) {
-  const sourceX = Math.max(0, Math.min(source.width - 1, Math.floor(x)));
-  const sourceY = Math.max(0, Math.min(source.height - 1, Math.floor(y)));
-  return sourceY * source.width + sourceX;
+  const sourceX = Math.max(0, Math.min(source.width - 1, Math.floor(x)))
+  const sourceY = Math.max(0, Math.min(source.height - 1, Math.floor(y)))
+  return sourceY * source.width + sourceX
 }
 
 function sampleCover(source: Source, x: number, y: number) {
-  return source.luma[coverIndex(source, x, y)];
+  return source.luma[coverIndex(source, x, y)]
 }
 
-function ditherColor(
-  r: number,
-  g: number,
-  b: number,
-  a: number,
-  threshold: number,
-) {
-  const peak = Math.max(r, g, b);
-  const bright = peak / 255 > (threshold + 0.5) / 16;
-  const gain = bright ? 255 / Math.max(peak, 1) : 0.08;
-  return [
-    Math.round(r * gain),
-    Math.round(g * gain),
-    Math.round(b * gain),
-    a,
-  ] as const;
+function ditherColor(r: number, g: number, b: number, a: number, threshold: number) {
+  const peak = Math.max(r, g, b)
+  const bright = peak / 255 > (threshold + 0.5) / 16
+  const gain = bright ? 255 / Math.max(peak, 1) : 0.08
+  return [Math.round(r * gain), Math.round(g * gain), Math.round(b * gain), a] as const
 }
 
 function nonePixels(source: Source) {
-  return new Uint8ClampedArray(source.pixels);
+  return new Uint8ClampedArray(source.pixels)
 }
 
 function ditherPixels(source: Source) {
@@ -90,28 +77,28 @@ function ditherPixels(source: Source) {
     [12, 4, 14, 6],
     [3, 11, 1, 9],
     [15, 7, 13, 5],
-  ];
-  const output = new Uint8ClampedArray(source.pixels.length);
+  ]
+  const output = new Uint8ClampedArray(source.pixels.length)
   for (let y = 0; y < source.height; y += 2) {
     for (let x = 0; x < source.width; x += 2) {
-      const sx = Math.min(x + 1, source.width - 1);
-      const sy = Math.min(y + 1, source.height - 1);
-      const base = coverIndex(source, sx, sy) * 4;
+      const sx = Math.min(x + 1, source.width - 1)
+      const sy = Math.min(y + 1, source.height - 1)
+      const base = coverIndex(source, sx, sy) * 4
       const color = ditherColor(
         source.pixels[base],
         source.pixels[base + 1],
         source.pixels[base + 2],
         source.pixels[base + 3],
         bayer[Math.floor(y / 2) % 4][Math.floor(x / 2) % 4],
-      );
+      )
       for (let dy = 0; dy < Math.min(2, source.height - y); dy += 1) {
         for (let dx = 0; dx < Math.min(2, source.width - x); dx += 1) {
-          output.set(color, ((y + dy) * source.width + x + dx) * 4);
+          output.set(color, ((y + dy) * source.width + x + dx) * 4)
         }
       }
     }
   }
-  return output;
+  return output
 }
 
 function asciiPixels(source: Source, light: boolean) {
@@ -126,120 +113,102 @@ function asciiPixels(source: Source, light: boolean) {
     [10, 10, 31, 10, 31, 10, 10],
     [17, 2, 4, 4, 8, 16, 17],
     [14, 17, 23, 21, 23, 16, 14],
-  ];
-  const output = new Uint8ClampedArray(source.pixels.length);
-  const paper = light ? 255 : 0;
+  ]
+  const output = new Uint8ClampedArray(source.pixels.length)
+  const paper = light ? 255 : 0
   for (let y = 0; y < source.height; y += 1) {
     for (let x = 0; x < source.width; x += 1) {
-      const sx = Math.min(Math.floor(x / 6) * 6 + 3, source.width - 1);
-      const sy = Math.min(Math.floor(y / 8) * 8 + 4, source.height - 1);
-      const sample = coverIndex(source, sx, sy);
-      const inkDensity = light
-        ? 255 - source.luma[sample]
-        : source.luma[sample];
-      const glyph = glyphs[Math.floor(Math.sqrt(inkDensity / 255) * 9)];
-      const ink =
-        x % 6 < 5 && y % 8 < 7 && (glyph[y % 8] & (1 << (4 - (x % 6)))) !== 0;
-      const pixel = (y * source.width + x) * 4;
-      const sampled = sample * 4;
+      const sx = Math.min(Math.floor(x / 6) * 6 + 3, source.width - 1)
+      const sy = Math.min(Math.floor(y / 8) * 8 + 4, source.height - 1)
+      const sample = coverIndex(source, sx, sy)
+      const inkDensity = light ? 255 - source.luma[sample] : source.luma[sample]
+      const glyph = glyphs[Math.floor(Math.sqrt(inkDensity / 255) * 9)]
+      const ink = x % 6 < 5 && y % 8 < 7 && (glyph[y % 8] & (1 << (4 - (x % 6)))) !== 0
+      const pixel = (y * source.width + x) * 4
+      const sampled = sample * 4
       for (let color = 0; color < 3; color += 1) {
-        const texture = ink ? source.pixels[sampled + color] : paper;
-        output[pixel + color] =
-          source.pixels[pixel + color] * 0.6 + texture * 0.4;
+        const texture = ink ? source.pixels[sampled + color] : paper
+        output[pixel + color] = source.pixels[pixel + color] * 0.6 + texture * 0.4
       }
-      output[pixel + 3] = source.pixels[pixel + 3];
+      output[pixel + 3] = source.pixels[pixel + 3]
     }
   }
-  return output;
+  return output
 }
 
 function halftonePixels(source: Source, light: boolean) {
-  const output = new Uint8ClampedArray(source.pixels.length);
-  const paper = light ? 255 : 0;
-  output.fill(paper);
-  for (let alpha = 3; alpha < output.length; alpha += 4) output[alpha] = 255;
+  const output = new Uint8ClampedArray(source.pixels.length)
+  const paper = light ? 255 : 0
+  output.fill(paper)
+  for (let alpha = 3; alpha < output.length; alpha += 4) output[alpha] = 255
   for (let y = 0; y < source.height; y += 4) {
     for (let x = 0; x < source.width; x += 4) {
-      const sampledLuma = sampleCover(source, x, y);
-      const luma = light ? 255 - sampledLuma : sampledLuma;
-      const radius = 2 * (0.3 + 0.7 * Math.sqrt(luma / 255));
-      const sx = Math.min(x + 2, source.width - 1);
-      const sy = Math.min(y + 2, source.height - 1);
-      const dot = coverIndex(source, sx, sy) * 4;
+      const sampledLuma = sampleCover(source, x, y)
+      const luma = light ? 255 - sampledLuma : sampledLuma
+      const radius = 2 * (0.3 + 0.7 * Math.sqrt(luma / 255))
+      const sx = Math.min(x + 2, source.width - 1)
+      const sy = Math.min(y + 2, source.height - 1)
+      const dot = coverIndex(source, sx, sy) * 4
       for (let dy = 0; dy < Math.min(4, source.height - y); dy += 1) {
         for (let dx = 0; dx < Math.min(4, source.width - x); dx += 1) {
-          const distance = Math.hypot(dx - 1.5, dy - 1.5);
-          const sourcePixel = ((y + dy) * source.width + x + dx) * 4;
-          const coverage =
-            Math.max(0, Math.min(1, radius + 0.5 - distance)) *
-            (source.pixels[dot + 3] / 255);
+          const distance = Math.hypot(dx - 1.5, dy - 1.5)
+          const sourcePixel = ((y + dy) * source.width + x + dx) * 4
+          const coverage = Math.max(0, Math.min(1, radius + 0.5 - distance)) * (source.pixels[dot + 3] / 255)
           for (let color = 0; color < 3; color += 1) {
-            const texture =
-              source.pixels[dot + color] * coverage + paper * (1 - coverage);
-            output[sourcePixel + color] =
-              source.pixels[sourcePixel + color] * 0.6 + texture * 0.4;
+            const texture = source.pixels[dot + color] * coverage + paper * (1 - coverage)
+            output[sourcePixel + color] = source.pixels[sourcePixel + color] * 0.6 + texture * 0.4
           }
-          output[sourcePixel + 3] = source.pixels[sourcePixel + 3];
+          output[sourcePixel + 3] = source.pixels[sourcePixel + 3]
         }
       }
     }
   }
-  return output;
+  return output
 }
 
 function scanlinePixels(source: Source, light: boolean) {
-  const output = new Uint8ClampedArray(source.pixels.length);
+  const output = new Uint8ClampedArray(source.pixels.length)
   for (let y = 0; y < source.height; y += 1) {
-    const gain = y % 3 === 0 ? 0.52 : 1;
+    const gain = y % 3 === 0 ? 0.52 : 1
     for (let x = 0; x < source.width; x += 1) {
-      const pixel = (y * source.width + x) * 4;
+      const pixel = (y * source.width + x) * 4
       for (let color = 0; color < 3; color += 1) {
-        const value = source.pixels[pixel + color];
-        output[pixel + color] = light
-          ? value + (255 - value) * (1 - gain)
-          : value * gain;
+        const value = source.pixels[pixel + color]
+        output[pixel + color] = light ? value + (255 - value) * (1 - gain) : value * gain
       }
-      output[pixel + 3] = source.pixels[pixel + 3];
+      output[pixel + 3] = source.pixels[pixel + 3]
     }
   }
-  return output;
+  return output
 }
 
 async function loadSource(sourceKey: string, bytes: ArrayBuffer) {
-  const decoded = await createImageBitmap(new Blob([bytes]));
-  const scale = Math.min(1, 2048 / decoded.width, 2048 / decoded.height);
-  const width = Math.max(1, Math.round(decoded.width * scale));
-  const height = Math.max(1, Math.round(decoded.height * scale));
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Unable to prepare the background image.");
-  context.drawImage(decoded, 0, 0, width, height);
-  decoded.close();
-  const pixels = context.getImageData(0, 0, width, height).data;
-  const luma = new Uint8Array(width * height);
+  const decoded = await createImageBitmap(new Blob([bytes]))
+  const scale = Math.min(1, 2048 / decoded.width, 2048 / decoded.height)
+  const width = Math.max(1, Math.round(decoded.width * scale))
+  const height = Math.max(1, Math.round(decoded.height * scale))
+  const canvas = new OffscreenCanvas(width, height)
+  const context = canvas.getContext("2d", { willReadFrequently: true })
+  if (!context) throw new Error("Unable to prepare the background image.")
+  context.drawImage(decoded, 0, 0, width, height)
+  decoded.close()
+  const pixels = context.getImageData(0, 0, width, height).data
+  const luma = new Uint8Array(width * height)
   for (let pixel = 0; pixel < luma.length; pixel += 1) {
-    const offset = pixel * 4;
-    luma[pixel] = Math.round(
-      pixels[offset] * 0.2126 +
-        pixels[offset + 1] * 0.7152 +
-        pixels[offset + 2] * 0.0722,
-    );
+    const offset = pixel * 4
+    luma[pixel] = Math.round(pixels[offset] * 0.2126 + pixels[offset + 1] * 0.7152 + pixels[offset + 2] * 0.0722)
   }
-  sources.set(sourceKey, { width, height, pixels, luma });
-  pruneByRevision(sources);
+  sources.set(sourceKey, { width, height, pixels, luma })
+  pruneByRevision(sources)
 }
 
-async function render(
-  sourceKey: string,
-  effect: NewThreadBackgroundEffect,
-  light: boolean,
-) {
-  const source = sources.get(sourceKey);
-  if (!source) throw new Error("Background source is not loaded.");
-  const themeKey = effect === "none" || effect === "dither" ? false : light;
-  const cacheKey = `${sourceKey}:${effect}:${themeKey}`;
-  const cached = rendered.get(cacheKey);
-  if (cached) return cached;
+async function render(sourceKey: string, effect: NewThreadBackgroundEffect, light: boolean) {
+  const source = sources.get(sourceKey)
+  if (!source) throw new Error("Background source is not loaded.")
+  const themeKey = effect === "none" || effect === "dither" ? false : light
+  const cacheKey = `${sourceKey}:${effect}:${themeKey}`
+  const cached = rendered.get(cacheKey)
+  if (cached) return cached
   const pixels =
     effect === "none"
       ? nonePixels(source)
@@ -249,39 +218,28 @@ async function render(
           ? asciiPixels(source, light)
           : effect === "halftone"
             ? halftonePixels(source, light)
-            : scanlinePixels(source, light);
-  const canvas = new OffscreenCanvas(source.width, source.height);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Unable to render the background effect.");
-  context.putImageData(
-    new ImageData(pixels, source.width, source.height),
-    0,
-    0,
-  );
-  const blob = await canvas.convertToBlob({ type: "image/png" });
-  rendered.set(cacheKey, blob);
-  pruneByRevision(rendered);
-  return blob;
+            : scanlinePixels(source, light)
+  const canvas = new OffscreenCanvas(source.width, source.height)
+  const context = canvas.getContext("2d")
+  if (!context) throw new Error("Unable to render the background effect.")
+  context.putImageData(new ImageData(pixels, source.width, source.height), 0, 0)
+  const blob = await canvas.convertToBlob({ type: "image/png" })
+  rendered.set(cacheKey, blob)
+  pruneByRevision(rendered)
+  return blob
 }
 
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     if (event.data.kind === "load") {
-      await loadSource(event.data.sourceKey, event.data.bytes);
-      post(event.data.id);
+      await loadSource(event.data.sourceKey, event.data.bytes)
+      post(event.data.id)
     } else {
-      post(
-        event.data.id,
-        await render(event.data.sourceKey, event.data.effect, event.data.light),
-      );
+      post(event.data.id, await render(event.data.sourceKey, event.data.effect, event.data.light))
     }
   } catch (error) {
-    post(
-      event.data.id,
-      undefined,
-      error instanceof Error ? error.message : String(error),
-    );
+    post(event.data.id, undefined, error instanceof Error ? error.message : String(error))
   }
-};
+}
 
-export {};
+export {}

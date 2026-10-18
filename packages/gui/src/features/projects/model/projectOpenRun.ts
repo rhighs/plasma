@@ -1,23 +1,20 @@
-import {
-  newSessionForProject,
-  type Session,
-} from "../../sessions/model/session";
-import { newTab, type WorkspaceTab } from "../../workspace/model/layout";
-import { looksLikeProject, normalizeProjectPath } from "./recents";
-import { planProjectReturn, type ProjectReturnMemory } from "./projectReturn";
+import { newSessionForProject, type Session } from "../../sessions/model/session"
+import { newTab, type WorkspaceTab } from "../../workspace/model/layout"
+import { looksLikeProject, normalizeProjectPath } from "./recents"
+import { planProjectReturn, type ProjectReturnMemory } from "./projectReturn"
 
 export type ProjectOpenStep =
   | { action: "keep"; path: string }
   | { action: "activate"; path: string; tabId: string; paneId?: string }
   | { action: "reuse-blank"; path: string; sessionId: string }
   | {
-      action: "create";
-      path: string;
-      session: Session;
-      tab: WorkspaceTab;
+      action: "create"
+      path: string
+      session: Session
+      tab: WorkspaceTab
       /** Tab the new one sits beside: the one created before it in this run. */
-      besideTabId?: string;
-    };
+      besideTabId?: string
+    }
 
 /**
  * What opening a set of folders should do, decided in one pass.
@@ -36,26 +33,24 @@ export function planProjectOpenRun({
   activeTabId,
   paths,
 }: {
-  memory: ProjectReturnMemory;
-  tabs: WorkspaceTab[];
-  sessions: Session[];
-  activeTabId: string;
-  paths: readonly string[];
+  memory: ProjectReturnMemory
+  tabs: WorkspaceTab[]
+  sessions: Session[]
+  activeTabId: string
+  paths: readonly string[]
 }): ProjectOpenStep[] {
-  const activeTab = tabs.find((tab) => tab.id === activeTabId);
-  const seed =
-    sessions.find((session) => session.id === activeTab?.focusedId) ??
-    sessions[0];
+  const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const seed = sessions.find((session) => session.id === activeTab?.focusedId) ?? sessions[0]
 
-  const steps: ProjectOpenStep[] = [];
-  let openTabs = tabs;
-  let openSessions = sessions;
-  let besideTabId: string | undefined = activeTabId;
-  let blankReused = false;
+  const steps: ProjectOpenStep[] = []
+  let openTabs = tabs
+  let openSessions = sessions
+  let besideTabId: string | undefined = activeTabId
+  let blankReused = false
 
   for (const path of paths) {
-    const normalized = normalizeProjectPath(path);
-    if (!looksLikeProject(normalized)) continue;
+    const normalized = normalizeProjectPath(path)
+    if (!looksLikeProject(normalized)) continue
 
     const decision = planProjectReturn({
       memory,
@@ -63,10 +58,10 @@ export function planProjectOpenRun({
       sessions: openSessions,
       activeTabId,
       projectPath: normalized,
-    });
+    })
     if (decision.action === "keep") {
-      steps.push({ action: "keep", path: normalized });
-      continue;
+      steps.push({ action: "keep", path: normalized })
+      continue
     }
     if (decision.action === "activate") {
       steps.push({
@@ -74,39 +69,37 @@ export function planProjectOpenRun({
         path: normalized,
         tabId: decision.tabId,
         paneId: decision.paneId,
-      });
-      continue;
+      })
+      continue
     }
     // Only the first folder can take the blank session; the rest would
     // otherwise overwrite it in turn.
     if (decision.action === "reuse-blank" && !blankReused) {
-      blankReused = true;
+      blankReused = true
       steps.push({
         action: "reuse-blank",
         path: normalized,
         sessionId: decision.sessionId,
-      });
+      })
       openSessions = openSessions.map((session) =>
-        session.id === decision.sessionId
-          ? { ...session, cwd: normalized }
-          : session,
-      );
-      continue;
+        session.id === decision.sessionId ? { ...session, cwd: normalized } : session,
+      )
+      continue
     }
 
-    const session = newSessionForProject(seed, normalized);
-    const tab = newTab(session.id);
+    const session = newSessionForProject(seed, normalized)
+    const tab = newTab(session.id)
     steps.push({
       action: "create",
       path: normalized,
       session,
       tab,
       besideTabId,
-    });
-    openSessions = [...openSessions, session];
-    openTabs = [...openTabs, tab];
-    besideTabId = tab.id;
+    })
+    openSessions = [...openSessions, session]
+    openTabs = [...openTabs, tab]
+    besideTabId = tab.id
   }
 
-  return steps;
+  return steps
 }

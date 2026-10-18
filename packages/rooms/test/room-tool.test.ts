@@ -27,10 +27,7 @@ const form = Layer.mock(Form.Service, {
     }).pipe(Effect.as(formAnswer)),
 })
 
-const generate = Layer.succeed(
-  Generate.Service,
-  Generate.Service.of({ text: () => Effect.succeed(PROPOSAL) }),
-)
+const generate = Layer.succeed(Generate.Service, Generate.Service.of({ text: () => Effect.succeed(PROPOSAL) }))
 
 const it = testEffect(pluginTestLayer([Form.node.replace(form), Generate.node.replace(generate)]))
 
@@ -85,16 +82,14 @@ describe("room tool", () => {
       formInput = undefined
       formAnswer = { status: "answered", answer: { agents: ["planner"] } }
       const seen: Channel.Info[] = []
-      yield* (yield* Bus.Service)
-        .subscribe(Channel.Event.Created)
-        .pipe(
-          Stream.runForEach((event) =>
-            Effect.sync(() => {
-              seen.push(event.data.channel)
-            }),
-          ),
-          Effect.forkScoped({ startImmediately: true }),
-        )
+      yield* (yield* Bus.Service).subscribe(Channel.Event.Created).pipe(
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            seen.push(event.data.channel)
+          }),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      )
       yield* Effect.yieldNow
 
       const result = yield* run(session.id, "room", {
@@ -127,20 +122,20 @@ describe("room tool", () => {
 
       const channels = yield* Channel.Service
       const room = yield* roomOf(session.id, "parser-rewrite")
-      expect(room).toBeDefined()
-      expect(room!.rule).toBe("static")
-      expect(room!.ruleRef).toBe(ROOMS_REF)
+      if (room === undefined) throw new Error("the room was not created")
+      expect(room.rule).toBe("static")
+      expect(room.ruleRef).toBe(ROOMS_REF)
       expect(
-        (yield* channels.read({ sessionID: session.id, channelID: room!.id, last: 10 })).map((post) => post.text),
+        (yield* channels.read({ sessionID: session.id, channelID: room.id, last: 10 })).map((post) => post.text),
       ).toEqual(["The parser is slow."])
       // The organizer session is not a voice in the room; the cast is.
-      expect(yield* channels.members(room!.id)).not.toContain(session.id)
+      expect(yield* channels.members(room.id)).not.toContain(session.id)
 
       expect(result.output.members).toHaveLength(1)
       const member = result.output.members[0] as { sessionID: Session.ID; name: string; agent: string }
       expect(member).toMatchObject({ name: "planner", agent: "general" })
       expect((yield* sessions.get(member.sessionID)).title).toBe("planner")
-      expect(yield* channels.members(room!.id)).toContain(member.sessionID)
+      expect(yield* channels.members(room.id)).toContain(member.sessionID)
     }),
   )
 

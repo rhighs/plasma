@@ -12,7 +12,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true })
 // Replay can be megabytes; send it in bounded frames.
 export const REPLAY_CHUNK = 64 * 1024
 
-export function metaFrame(cursor: number) {
+export function metaFrame(cursor: number): Uint8Array {
   const bytes = encoder.encode(JSON.stringify({ cursor }))
   const out = new Uint8Array(bytes.length + 1)
   out[0] = 0
@@ -20,14 +20,14 @@ export function metaFrame(cursor: number) {
   return out
 }
 
-export function chunks(data: string) {
+export function chunks(data: string): string[] {
   const out: string[] = []
   for (let i = 0; i < data.length; i += REPLAY_CHUNK) out.push(data.slice(i, i + REPLAY_CHUNK))
   return out
 }
 
 // Inbound client frames are UTF-8 text or binary; invalid UTF-8 input is dropped.
-export function decodeInput(message: string | Uint8Array | ArrayBuffer) {
+export function decodeInput(message: string | Uint8Array | ArrayBuffer): string | undefined {
   if (typeof message === "string") return message
   try {
     return decoder.decode(message instanceof ArrayBuffer ? new Uint8Array(message) : message)

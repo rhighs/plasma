@@ -18,7 +18,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "range",
   "reset",
   "submit",
-]);
+])
 
 /**
  * Targets whose native menu has more than page commands. CodeMirror and xterm
@@ -34,28 +34,22 @@ const NATIVE_MENU_TARGETS = [
   "a[href]",
   "img",
   "video",
-].join(", ");
+].join(", ")
 
-export type ContextMenuEventLike = Pick<
-  MouseEvent,
-  "target" | "defaultPrevented" | "clientX" | "clientY" | "shiftKey"
->;
+export type ContextMenuEventLike = Pick<MouseEvent, "target" | "defaultPrevented" | "clientX" | "clientY" | "shiftKey">
 
-export type ContextMenuSelection = Pick<
-  Selection,
-  "isCollapsed" | "rangeCount" | "getRangeAt"
->;
+export type ContextMenuSelection = Pick<Selection, "isCollapsed" | "rangeCount" | "getRangeAt">
 
 function targetElement(target: EventTarget | null): Element | null {
-  const node = target as Node | null;
-  if (!node || typeof node.nodeType !== "number") return null;
-  return node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const node = target as Node | null
+  if (!node || typeof node.nodeType !== "number") return null
+  return node.nodeType === 1 ? (node as Element) : node.parentElement
 }
 
 function hasNativeMenu(element: Element): boolean {
-  if (element.closest(NATIVE_MENU_TARGETS)) return true;
-  const input = element.closest("input");
-  return Boolean(input && !NON_TEXT_INPUT_TYPES.has(input.type));
+  if (element.closest(NATIVE_MENU_TARGETS)) return true
+  const input = element.closest("input")
+  return Boolean(input && !NON_TEXT_INPUT_TYPES.has(input.type))
 }
 
 /**
@@ -63,27 +57,18 @@ function hasNativeMenu(element: Element): boolean {
  * (on macOS it first selects the word under the pointer), so this follows the
  * same hit test instead of asking whether anything is selected at all.
  */
-function isOnSelection(
-  selection: ContextMenuSelection | null,
-  x: number,
-  y: number,
-): boolean {
-  if (!selection || selection.isCollapsed) return false;
+function isOnSelection(selection: ContextMenuSelection | null, x: number, y: number): boolean {
+  if (!selection || selection.isCollapsed) return false
   for (let i = 0; i < selection.rangeCount; i++) {
-    const rects = selection.getRangeAt(i).getClientRects();
+    const rects = selection.getRangeAt(i).getClientRects()
     for (let j = 0; j < rects.length; j++) {
-      const rect = rects[j];
-      if (
-        x >= rect.left &&
-        x <= rect.right &&
-        y >= rect.top &&
-        y <= rect.bottom
-      ) {
-        return true;
+      const rect = rects[j]
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        return true
       }
     }
   }
-  return false;
+  return false
 }
 
 /**
@@ -97,11 +82,11 @@ export function shouldHideNativeContextMenu(
   { allowInspect = false }: { allowInspect?: boolean } = {},
 ): boolean {
   // A custom menu already claimed the click.
-  if (event.defaultPrevented) return false;
-  if (allowInspect && event.shiftKey) return false;
-  const element = targetElement(event.target);
-  if (element && hasNativeMenu(element)) return false;
-  return !isOnSelection(selection, event.clientX, event.clientY);
+  if (event.defaultPrevented) return false
+  if (allowInspect && event.shiftKey) return false
+  const element = targetElement(event.target)
+  if (element && hasNativeMenu(element)) return false
+  return !isOnSelection(selection, event.clientX, event.clientY)
 }
 
 /**
@@ -119,9 +104,9 @@ export function installNativeContextMenuGuard(
         allowInspect,
       })
     ) {
-      event.preventDefault();
+      event.preventDefault()
     }
-  };
-  target.addEventListener("contextmenu", onContextMenu);
-  return () => target.removeEventListener("contextmenu", onContextMenu);
+  }
+  target.addEventListener("contextmenu", onContextMenu)
+  return () => target.removeEventListener("contextmenu", onContextMenu)
 }

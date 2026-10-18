@@ -17,7 +17,12 @@ const project = (id: string, canonical: string, extra: Partial<{ name: string; v
 const session = (
   id: string,
   directory: string,
-  extra: Partial<{ parentID: string; title: string; outcome: "succeeded" | "failed" | "interrupted"; idle: number }> = {},
+  extra: Partial<{
+    parentID: string
+    title: string
+    outcome: "succeeded" | "failed" | "interrupted"
+    idle: number
+  }> = {},
 ) => ({
   id,
   ...extra,
@@ -47,12 +52,7 @@ describe("workspace mapping", () => {
   test("worktrees join their project, and the project root is not repeated as one", () => {
     const mapped = LocalServer.workspacesFrom(
       [project("prj_1", "/src/supercode", { vcs: "git" })],
-      new Map([
-        [
-          "prj_1",
-          [{ directory: "/src/supercode" }, { directory: "/src/supercode-worktrees/agent-1" }],
-        ],
-      ]),
+      new Map([["prj_1", [{ directory: "/src/supercode" }, { directory: "/src/supercode-worktrees/agent-1" }]]]),
     )
 
     const kinds = mapped.map((entry) => entry.kind)

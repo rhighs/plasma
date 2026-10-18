@@ -1,9 +1,9 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react"
 import {
   loadNotificationPreferences,
   notificationPreferencesSnapshot,
   subscribeNotificationPreferences,
-} from "../model/notificationPreferences";
+} from "../model/notificationPreferences"
 
 /** Share persisted preferences and mute expiry updates across menus and Settings. */
 export function useProjectNotificationPreferences() {
@@ -11,6 +11,6 @@ export function useProjectNotificationPreferences() {
     subscribeNotificationPreferences,
     notificationPreferencesSnapshot,
     notificationPreferencesSnapshot,
-  );
-  return loadNotificationPreferences();
+  )
+  return loadNotificationPreferences()
 }

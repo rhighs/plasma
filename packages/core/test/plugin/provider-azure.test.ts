@@ -473,7 +473,14 @@ describe("AzurePlugin", () => {
         yield* addPlugin()
 
         expect((yield* catalog.get(Provider.ID.azure))?.settings?.transport).toBe("websocket")
-        for (const modelID of [models.responses, models.chat, models.preview, models.deploymentURL, models.gateway, models.nonAzure]) {
+        for (const modelID of [
+          models.responses,
+          models.chat,
+          models.preview,
+          models.deploymentURL,
+          models.gateway,
+          models.nonAzure,
+        ]) {
           const model = required(yield* service.get(Provider.ID.azure, modelID))
           expect(model.settings?.transport).toBeUndefined()
         }

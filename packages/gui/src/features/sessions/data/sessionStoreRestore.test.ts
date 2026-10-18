@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionRecord } from "./sessionStore";
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { SessionRecord } from "./sessionStore"
 
-const invoke = vi.fn();
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+const invoke = vi.fn()
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }))
 
-const { getSession } = await import("./sessionStore");
+const { getSession } = await import("./sessionStore")
 
 /** A saved Codex session holding the one row this PR repairs. */
 function codexRecord(): SessionRecord {
@@ -32,67 +32,59 @@ function codexRecord(): SessionRecord {
         },
       },
     ],
-  } as unknown as SessionRecord;
+  } as unknown as SessionRecord
 }
 
 describe("restoring a session whose repair cannot be persisted", () => {
-  beforeEach(() => invoke.mockReset());
+  beforeEach(() => invoke.mockReset())
 
   it("restores sidebar visibility when a hidden session is opened by id", async () => {
-    const record = codexRecord();
-    record.sidebarHidden = true;
-    invoke.mockImplementation((cmd: string) =>
-      Promise.resolve(cmd === "session_get" ? record : null),
-    );
-    const session = await getSession(record.id);
-    expect(session?.sidebarHidden).toBe(true);
-    expect(session?.blocks[0].text).toBe("list the agents");
-    const repaired = invoke.mock.calls.find(([cmd]) => cmd === "session_upsert");
-    expect(repaired?.[1].session.sidebarHidden).toBe(true);
-  });
+    const record = codexRecord()
+    record.sidebarHidden = true
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === "session_get" ? record : null))
+    const session = await getSession(record.id)
+    expect(session?.sidebarHidden).toBe(true)
+    expect(session?.blocks[0].text).toBe("list the agents")
+    const repaired = invoke.mock.calls.find(([cmd]) => cmd === "session_upsert")
+    expect(repaired?.[1].session.sidebarHidden).toBe(true)
+  })
 
   it("restores the turn's launched session links", async () => {
-    const record = codexRecord();
+    const record = codexRecord()
     const launch = {
       sessionId: "app-review",
       cwd: "/repo",
       title: "Review",
       harness: "codex" as const,
       model: "gpt-6",
-    };
-    record.blocks[0].assistantSpawnedSessions = [launch];
-    invoke.mockImplementation((cmd: string) =>
-      Promise.resolve(cmd === "session_get" ? record : null),
-    );
-    expect((await getSession("s1"))?.blocks[0].assistantSpawnedSessions).toEqual([
-      launch,
-    ]);
-  });
+    }
+    record.blocks[0].assistantSpawnedSessions = [launch]
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === "session_get" ? record : null))
+    expect((await getSession("s1"))?.blocks[0].assistantSpawnedSessions).toEqual([launch])
+  })
 
   it("still returns the repaired session when the write fails", async () => {
     invoke.mockImplementation((cmd: string) => {
-      if (cmd === "session_get") return Promise.resolve(codexRecord());
-      if (cmd === "session_upsert") return Promise.reject(new Error("db locked"));
-      return Promise.resolve(null);
-    });
+      if (cmd === "session_get") return Promise.resolve(codexRecord())
+      if (cmd === "session_upsert") return Promise.reject(new Error("db locked"))
+      return Promise.resolve(null)
+    })
 
     // A failed persistence must not cost the reader the session: the repair
     // stays in memory and the next load retries the write.
-    const session = await getSession("s1");
-    expect(session).not.toBeNull();
-    expect(session?.blocks[1].text).toBe("Find files");
-  });
+    const session = await getSession("s1")
+    expect(session).not.toBeNull()
+    expect(session?.blocks[1].text).toBe("Find files")
+  })
 
   it("persists the repair when the write succeeds", async () => {
     invoke.mockImplementation((cmd: string) => {
-      if (cmd === "session_get") return Promise.resolve(codexRecord());
-      return Promise.resolve(null);
-    });
+      if (cmd === "session_get") return Promise.resolve(codexRecord())
+      return Promise.resolve(null)
+    })
 
-    const session = await getSession("s1");
-    expect(session?.blocks[1].text).toBe("Find files");
-    expect(
-      invoke.mock.calls.some(([cmd]) => cmd === "session_upsert"),
-    ).toBe(true);
-  });
-});
+    const session = await getSession("s1")
+    expect(session?.blocks[1].text).toBe("Find files")
+    expect(invoke.mock.calls.some(([cmd]) => cmd === "session_upsert")).toBe(true)
+  })
+})

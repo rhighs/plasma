@@ -503,7 +503,12 @@ export function fromPromise(plugin: Plugin) {
                       return tool ? { ...tool, execute: promiseExecutor(tool.execute) } : undefined
                     },
                     namespace: editor.namespace,
-                    add: (tool: Info) =>
+                    add: <
+                      Input extends Tool.ValueSchema<unknown>,
+                      Output extends Tool.ValueSchema<unknown> | undefined,
+                    >(
+                      tool: Info<Input, Output>,
+                    ) =>
                       editor.add({
                         ...tool,
                         execute: (input, context) => executePromiseTool(tool, input, context),
@@ -640,7 +645,14 @@ function attempt<A>(evaluate: (signal: AbortSignal) => PromiseLike<A>) {
 
 type RuntimeSchema = Schema.Codec<unknown, unknown>
 
-const executePromiseTool = (tool: Info, input: any, context: Tool.Context) =>
+const executePromiseTool = <
+  Input extends Tool.ValueSchema<unknown>,
+  Output extends Tool.ValueSchema<unknown> | undefined,
+>(
+  tool: Info<Input, Output>,
+  input: Parameters<Info<Input, Output>["execute"]>[0],
+  context: Tool.Context,
+) =>
   Effect.promise((signal) =>
     tool.execute(input, {
       ...context,

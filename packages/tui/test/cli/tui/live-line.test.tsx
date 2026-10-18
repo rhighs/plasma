@@ -147,10 +147,10 @@ test("the live line starts at the transcript gutter, not inside it", async () =>
 })
 
 test("live status drops metadata when the available width narrows", async () => {
-  const app = await testRender(
-    () => <LiveLine theme={theme} pulse="›" cost={1.234} elapsed={62_000} />,
-    { width: 80, height: 1 },
-  )
+  const app = await testRender(() => <LiveLine theme={theme} pulse="›" cost={1.234} elapsed={62_000} />, {
+    width: 80,
+    height: 1,
+  })
   try {
     await app.renderOnce()
     await app.renderOnce()
@@ -183,9 +183,7 @@ test("retry backoff renders in the activity slot with the attempt", async () => 
   try {
     await app.renderOnce()
     await app.renderOnce()
-    expect(app.captureCharFrame()).toContain(
-      "› Retrying in 5s · attempt 2 · $1.23 · 1m02 · ctrl+c interrupt",
-    )
+    expect(app.captureCharFrame()).toContain("› Retrying in 5s · attempt 2 · $1.23 · 1m02 · ctrl+c interrupt")
   } finally {
     app.renderer.destroy()
   }

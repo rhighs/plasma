@@ -1,22 +1,22 @@
-import { limitSection, parseJsonObject, stringField } from "../../../shared/lib/jsonText";
+import { limitSection, parseJsonObject, stringField } from "../../../shared/lib/jsonText"
 
 export type CommitMessage = {
-  subject: string;
-  body: string;
-};
+  subject: string
+  body: string
+}
 
 export type PrContent = {
-  title: string;
-  body: string;
-};
+  title: string
+  body: string
+}
 
 export function buildCommitMessagePrompt(input: {
-  branch: string | null;
-  stagedSummary: string;
-  stagedPatch: string;
-  includeBranch?: boolean;
+  branch: string | null
+  stagedSummary: string
+  stagedPatch: string
+  includeBranch?: boolean
 }): string {
-  const wantsBranch = input.includeBranch === true;
+  const wantsBranch = input.includeBranch === true
   return [
     "You write concise git commit messages.",
     wantsBranch
@@ -26,9 +26,7 @@ export function buildCommitMessagePrompt(input: {
     "Rules:",
     "- subject must be imperative, <= 72 chars, and no trailing period",
     "- body can be empty string or short bullet points",
-    ...(wantsBranch
-      ? ["- branch must be a short semantic git branch fragment for this change"]
-      : []),
+    ...(wantsBranch ? ["- branch must be a short semantic git branch fragment for this change"] : []),
     "- capture the primary user-visible or developer-visible change",
     "",
     `Branch: ${input.branch ?? "(detached)"}`,
@@ -38,15 +36,15 @@ export function buildCommitMessagePrompt(input: {
     "",
     "Staged patch:",
     limitSection(input.stagedPatch, 40_000),
-  ].join("\n");
+  ].join("\n")
 }
 
 export function buildPrContentPrompt(input: {
-  baseBranch: string;
-  headBranch: string;
-  commitSummary: string;
-  diffSummary: string;
-  diffPatch: string;
+  baseBranch: string
+  headBranch: string
+  commitSummary: string
+  diffSummary: string
+  diffPatch: string
 }): string {
   return [
     "You write source control change request content.",
@@ -69,7 +67,7 @@ export function buildPrContentPrompt(input: {
     "",
     "Diff patch:",
     limitSection(input.diffPatch, 40_000),
-  ].join("\n");
+  ].join("\n")
 }
 
 export function buildBranchNamePrompt(message: string): string {
@@ -84,64 +82,60 @@ export function buildBranchNamePrompt(message: string): string {
     "",
     "User message:",
     limitSection(message, 8_000),
-  ].join("\n");
+  ].join("\n")
 }
 
 export function parseCommitMessage(raw: string): CommitMessage | null {
-  const rec = parseJsonObject(raw);
-  if (!rec) return null;
+  const rec = parseJsonObject(raw)
+  if (!rec) return null
   const subject = sanitizeCommitSubject(
-    stringField(rec, "subject") ||
-      stringField(rec, "title") ||
-      stringField(rec, "message"),
-  );
-  if (!subject) return null;
-  return { subject, body: commitBody(rec) };
+    stringField(rec, "subject") || stringField(rec, "title") || stringField(rec, "message"),
+  )
+  if (!subject) return null
+  return { subject, body: commitBody(rec) }
 }
 
 function commitBody(rec: Record<string, unknown>): string {
-  const value = rec.body;
-  if (typeof value === "string") return value.trim();
+  const value = rec.body
+  if (typeof value === "string") return value.trim()
   if (Array.isArray(value)) {
     return value
       .flatMap((item) => (typeof item === "string" ? [item] : []))
       .join("\n")
-      .trim();
+      .trim()
   }
-  return "";
+  return ""
 }
 
 export function formatCommitMessage(message: CommitMessage): string {
-  return message.body ? `${message.subject}\n\n${message.body}` : message.subject;
+  return message.body ? `${message.subject}\n\n${message.body}` : message.subject
 }
 
 export function parsePrContent(raw: string): PrContent | null {
-  const rec = parseJsonObject(raw);
-  if (!rec) return null;
-  const title = sanitizePrTitle(stringField(rec, "title"));
-  const body = stringField(rec, "body").trim();
-  if (!title) return null;
-  return { title, body };
+  const rec = parseJsonObject(raw)
+  if (!rec) return null
+  const title = sanitizePrTitle(stringField(rec, "title"))
+  const body = stringField(rec, "body").trim()
+  if (!title) return null
+  return { title, body }
 }
 
 export function parseBranchName(raw: string): string | null {
-  const rec = parseJsonObject(raw);
-  const branch = sanitizeBranchFragment(
-    rec ? stringField(rec, "branch") : raw,
-  );
-  return branch || null;
+  const rec = parseJsonObject(raw)
+  const branch = sanitizeBranchFragment(rec ? stringField(rec, "branch") : raw)
+  return branch || null
 }
 
 export function sanitizeCommitSubject(raw: string): string {
-  const singleLine = raw.trim().split(/\r?\n/g)[0]?.trim() ?? "";
-  const withoutTrailingPeriod = singleLine.replace(/[.]+$/g, "").trim();
-  if (!withoutTrailingPeriod) return "";
-  if (withoutTrailingPeriod.length <= 72) return withoutTrailingPeriod;
-  return withoutTrailingPeriod.slice(0, 72).trimEnd();
+  const singleLine = raw.trim().split(/\r?\n/g)[0]?.trim() ?? ""
+  const withoutTrailingPeriod = singleLine.replace(/[.]+$/g, "").trim()
+  if (!withoutTrailingPeriod) return ""
+  if (withoutTrailingPeriod.length <= 72) return withoutTrailingPeriod
+  return withoutTrailingPeriod.slice(0, 72).trimEnd()
 }
 
 export function sanitizePrTitle(raw: string): string {
-  return raw.trim().split(/\r?\n/g)[0]?.trim() ?? "";
+  return raw.trim().split(/\r?\n/g)[0]?.trim() ?? ""
 }
 
 export function sanitizeBranchFragment(raw: string): string {
@@ -149,13 +143,13 @@ export function sanitizeBranchFragment(raw: string): string {
     .trim()
     .toLowerCase()
     .replace(/['"`]/g, "")
-    .replace(/^[./\s_-]+|[./\s_-]+$/g, "");
+    .replace(/^[./\s_-]+|[./\s_-]+$/g, "")
   const fragment = normalized
     .replace(/[^a-z0-9/_-]+/g, "-")
     .replace(/\/+/g, "/")
     .replace(/-+/g, "-")
     .replace(/^[./_-]+|[./_-]+$/g, "")
     .slice(0, 64)
-    .replace(/[./_-]+$/g, "");
-  return fragment;
+    .replace(/[./_-]+$/g, "")
+  return fragment
 }

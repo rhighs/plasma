@@ -109,8 +109,7 @@ test("a watched batch reads as a watch row in the transcript", async () => {
     fetch: (url) => {
       if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
       if (url.pathname === `/api/session/${sessionID}`) return json({ data: session })
-      if (url.pathname === `/api/session/${sessionID}/message`)
-        return json({ data: messages.toReversed(), cursor: {} })
+      if (url.pathname === `/api/session/${sessionID}/message`) return json({ data: messages.toReversed(), cursor: {} })
       if (url.pathname === `/api/session/${sessionID}/inbox` || url.pathname === `/api/session/${sessionID}/permission`)
         return json({ data: [] })
       return undefined

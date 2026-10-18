@@ -1,91 +1,63 @@
-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { findModel } from "../../sessions/model/models";
-import { orchestrator } from "../model/orchestration";
-import {
-  orchestrationTaskLabel,
-  type OrchestrationSummary,
-} from "../model/orchestrationSummary";
-import { HARNESS_TITLE } from "../../sessions/model/session";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import {
-  OrchestrationActions,
-  OrchestrationWorkers,
-} from "./OrchestrationActions";
-import { Check, ChevronDown, ChevronRight, CircleAlert } from "../../../shared/ui/icons";
-import { TerminalSpinner } from "../../sessions/ui/TerminalSpinner";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react"
+import { findModel } from "../../sessions/model/models"
+import { orchestrator } from "../model/orchestration"
+import { orchestrationTaskLabel, type OrchestrationSummary } from "../model/orchestrationSummary"
+import { HARNESS_TITLE } from "../../sessions/model/session"
+import { HarnessIcon } from "../../sessions/ui/HarnessIcon"
+import { OrchestrationActions, OrchestrationWorkers } from "./OrchestrationActions"
+import { Check, ChevronDown, ChevronRight, CircleAlert } from "../../../shared/ui/icons"
+import { TerminalSpinner } from "../../sessions/ui/TerminalSpinner"
 
-export function OrchestrationSidebarAgents({
-  leadId,
-  summary,
-}: {
-  leadId: string;
-  summary: OrchestrationSummary;
-}) {
-  const actions = useContext(OrchestrationActions);
-  const workers = useContext(OrchestrationWorkers);
-  const runs = useSyncExternalStore(
-    orchestrator.subscribe,
-    orchestrator.snapshot,
-    orchestrator.snapshot,
-  );
-  const [error, setError] = useState<string>();
-  const [pending, setPending] = useState(false);
+export function OrchestrationSidebarAgents({ leadId, summary }: { leadId: string; summary: OrchestrationSummary }) {
+  const actions = useContext(OrchestrationActions)
+  const workers = useContext(OrchestrationWorkers)
+  const runs = useSyncExternalStore(orchestrator.subscribe, orchestrator.snapshot, orchestrator.snapshot)
+  const [error, setError] = useState<string>()
+  const [pending, setPending] = useState(false)
   // Rows expand independently, so several agents can be watched side by side.
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   // Revealing a worker from its toast opens that row without closing others.
-  const revealed = workers.selectedId;
+  const revealed = workers.selectedId
   useEffect(() => {
-    if (revealed)
-      setExpanded((current) =>
-        current.has(revealed) ? current : new Set(current).add(revealed),
-      );
-  }, [revealed]);
+    if (revealed) setExpanded((current) => (current.has(revealed) ? current : new Set(current).add(revealed)))
+  }, [revealed])
   const toggle = (sessionId: string, isOpen: boolean) => {
     setExpanded((current) => {
-      const next = new Set(current);
-      if (isOpen) next.delete(sessionId);
-      else next.add(sessionId);
-      return next;
-    });
-    if (isOpen && revealed === sessionId) workers.inspect(null);
-  };
+      const next = new Set(current)
+      if (isOpen) next.delete(sessionId)
+      else next.add(sessionId)
+      return next
+    })
+    if (isOpen && revealed === sessionId) workers.inspect(null)
+  }
   // A saved run has no live entry, so the card stays read-only after a reload.
-  const run = runs.find((entry) => entry.leadId === leadId);
-  const stopping = !!run?.tasks.some(
-    (task) => task.status === "running" || task.status === "cancelling",
-  );
-  const resumeBlocker =
-    run?.status === "paused" ? orchestrator.resumeBlocker(leadId) : undefined;
-  const leadBusy =
-    run?.status === "paused" && orchestrator.resumeLeadBusy(leadId);
+  const run = runs.find((entry) => entry.leadId === leadId)
+  const stopping = !!run?.tasks.some((task) => task.status === "running" || task.status === "cancelling")
+  const resumeBlocker = run?.status === "paused" ? orchestrator.resumeBlocker(leadId) : undefined
+  const leadBusy = run?.status === "paused" && orchestrator.resumeLeadBusy(leadId)
   const perform = async (operation: () => Promise<void>) => {
-    setPending(true);
-    setError(undefined);
+    setPending(true)
+    setError(undefined)
     try {
-      await operation();
+      await operation()
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
-      setPending(false);
+      setPending(false)
     }
-  };
-  const done = summary.tasks.filter(
-    (task) => task.status === "completed",
-  ).length;
+  }
+  const done = summary.tasks.filter((task) => task.status === "completed").length
   const action =
-    "rounded px-1.5 py-0.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content disabled:opacity-35";
+    "rounded px-1.5 py-0.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content disabled:opacity-35"
   // Sits inside an already-lit row, so it needs its own surface to read as a
   // button rather than as another line of text.
   const solidAction =
-    "rounded bg-content/15 px-1.5 py-0.5 text-[11px] text-content/75 hover:bg-content/25 hover:text-content disabled:opacity-35";
+    "rounded bg-content/15 px-1.5 py-0.5 text-[11px] text-content/75 hover:bg-content/25 hover:text-content disabled:opacity-35"
   return (
     <div className="relative mt-1.5">
       <div className="mb-0.5 px-0.5 flex items-center justify-between text-[11px] text-content/45">
         <span>
-          {summary.tasks.length}{" "}
-          {summary.tasks.length === 1 ? "agent" : "agents"}
+          {summary.tasks.length} {summary.tasks.length === 1 ? "agent" : "agents"}
         </span>
         <span className="tabular-nums">
           {done}/{summary.tasks.length} done
@@ -107,16 +79,13 @@ export function OrchestrationSidebarAgents({
       >
         {summary.tasks.map((task) => {
           // Something waiting on an answer opens itself; it cannot be missed.
-          const open = expanded.has(task.sessionId) || !!task.needsInput;
-          const live = run?.tasks.find(
-            (entry) => entry.sessionId === task.sessionId,
-          );
-          const label = orchestrationTaskLabel(task, summary);
-          const working =
-            summary.live && task.status === "running" && !task.needsInput;
+          const open = expanded.has(task.sessionId) || !!task.needsInput
+          const live = run?.tasks.find((entry) => entry.sessionId === task.sessionId)
+          const label = orchestrationTaskLabel(task, summary)
+          const working = summary.live && task.status === "running" && !task.needsInput
           // A saved provider model may not be in this window's catalog yet.
           // Keep its identity instead of substituting the harness default.
-          const model = findModel(task.model)?.name ?? task.model;
+          const model = findModel(task.model)?.name ?? task.model
           return (
             <div
               key={task.sessionId}
@@ -153,9 +122,7 @@ export function OrchestrationSidebarAgents({
                     </>
                   )}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-[12px] leading-snug text-content/80">
-                  {task.title}
-                </span>
+                <span className="min-w-0 flex-1 truncate text-[12px] leading-snug text-content/80">{task.title}</span>
                 <span
                   className={`flex shrink-0 items-center gap-1 text-[11px] ${
                     task.needsInput ||
@@ -190,15 +157,10 @@ export function OrchestrationSidebarAgents({
                     className="flex min-w-0 items-center gap-1.5 text-[11px] text-content/45"
                     title={`${model} · ${HARNESS_TITLE[task.harness]}`}
                   >
-                    <HarnessIcon
-                      harness={task.harness}
-                      className="size-3.5 shrink-0"
-                    />
+                    <HarnessIcon harness={task.harness} className="size-3.5 shrink-0" />
                     <span className="min-w-0 truncate">{model}</span>
                   </p>
-                  {live?.error && (
-                    <p className="text-[11px] text-red-400">{live.error}</p>
-                  )}
+                  {live?.error && <p className="text-[11px] text-red-400">{live.error}</p>}
                   <div className="flex flex-wrap items-center gap-1">
                     {workers.openDetails && (
                       <button
@@ -222,11 +184,7 @@ export function OrchestrationSidebarAgents({
                         type="button"
                         className={solidAction}
                         disabled={pending}
-                        onClick={() =>
-                          void perform(() =>
-                            orchestrator.cancelTask(leadId, live.id),
-                          )
-                        }
+                        onClick={() => void perform(() => orchestrator.cancelTask(leadId, live.id))}
                       >
                         Cancel task
                       </button>
@@ -235,7 +193,7 @@ export function OrchestrationSidebarAgents({
                 </div>
               )}
             </div>
-          );
+          )
         })}
       </div>
       {(error || run?.error) && (
@@ -256,8 +214,7 @@ export function OrchestrationSidebarAgents({
           </p>
           {resumeBlocker && (
             <p className="px-0.5 text-[11px] leading-relaxed text-amber-400">
-              {resumeBlocker.title || "Another conversation"} is still running
-              in this project.
+              {resumeBlocker.title || "Another conversation"} is still running in this project.
             </p>
           )}
           <div className="-mr-1.5 flex items-center justify-end gap-1">
@@ -284,15 +241,7 @@ export function OrchestrationSidebarAgents({
                       ? `Stop ${resumeBlocker.title || "the other conversation"} before resuming`
                       : "Continue interrupted and queued work"
               }
-              onClick={() =>
-                void perform(() =>
-                  orchestrator.start(
-                    leadId,
-                    run.allowedHarnesses,
-                    run.maxWorkers,
-                  ),
-                )
-              }
+              onClick={() => void perform(() => orchestrator.start(leadId, run.allowedHarnesses, run.maxWorkers))}
             >
               Resume
             </button>
@@ -300,5 +249,5 @@ export function OrchestrationSidebarAgents({
         </div>
       )}
     </div>
-  );
+  )
 }

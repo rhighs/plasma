@@ -15,7 +15,7 @@ export type ImageOptions = MediaModel.Options
 export type ImageRoute = MediaRoute.AnyRoute<ImageRequestFor, ImageEvent, ImageResponse>
 
 export class ImageModel<Options extends ImageOptions = ImageOptions> extends MediaModel<ImageRoute, Options> {
-  declare protected readonly _ImageModel: void
+  protected declare readonly _ImageModel: void
 
   /** The number of type arguments selects the kind: `<Options>`, `<Options, Frame, State>`, or `<Options, Token>`. */
   static fromRoute<Options extends ImageOptions>(
@@ -77,7 +77,7 @@ export class ImageRequest extends Schema.Class<ImageRequest>("Image.Request")({
   providerOptions: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   http: Schema.optional(HttpOptions),
 }) {
-  declare protected readonly _ImageRequest: void
+  protected declare readonly _ImageRequest: void
 }
 
 export type ImageRequestFor<Options extends ImageOptions = ImageOptions> = Omit<

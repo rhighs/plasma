@@ -25,7 +25,10 @@ async function stalledClient() {
     dataPath: dir.path,
     workerPath: new URL("./fixture/stalled-highlight-worker.ts", import.meta.url).href,
   })
-  cleanup.push(() => client.destroy(), () => dir[Symbol.asyncDispose]())
+  cleanup.push(
+    () => client.destroy(),
+    () => dir[Symbol.asyncDispose](),
+  )
   return client
 }
 

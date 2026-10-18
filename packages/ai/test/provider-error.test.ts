@@ -36,7 +36,7 @@ describe("provider error classification", () => {
     ]
 
     expect(failures).toEqual(
-      failures.map((failure) =>
+      failures.map((_failure) =>
         expect.objectContaining({ _tag: "InvalidRequest", classification: "payload-too-large" }),
       ),
     )

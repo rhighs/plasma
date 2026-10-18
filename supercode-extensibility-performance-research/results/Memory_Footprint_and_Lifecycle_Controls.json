@@ -20,17 +20,13 @@
   },
   "_claims": {
     "basic_information.item_name": {
-      "sources": [
-        "file:///Users/rhighs/repos/supercode/docs/benchmarks.md"
-      ],
+      "sources": ["file:///Users/rhighs/repos/supercode/docs/benchmarks.md"],
       "confidence": "low",
       "reason": "docs/benchmarks.md reports TUI and history benchmarks but never names the research item “Memory footprint and lifecycle controls.”",
       "verdict": "unsupported"
     },
     "basic_information.category": {
-      "sources": [
-        "file:///Users/rhighs/repos/supercode/docs/issues.md"
-      ],
+      "sources": ["file:///Users/rhighs/repos/supercode/docs/issues.md"],
       "confidence": "low",
       "reason": "docs/issues.md covers session-memory issues but does not assert the classification “Local memory.”",
       "verdict": "unsupported"

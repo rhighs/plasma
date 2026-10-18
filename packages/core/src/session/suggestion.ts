@@ -128,7 +128,10 @@ function parse(value: string) {
     .map((item) => item.trim())
     .find((item) => item.length > 0)
   if (!line) return
-  const suggestion = line.replace(/^["'`]+/, "").replace(/["'`]+$/, "").trim()
+  const suggestion = line
+    .replace(/^["'`]+/, "")
+    .replace(/["'`]+$/, "")
+    .trim()
   if (!suggestion) return
   return suggestion.length <= MAX_SUGGESTION_LENGTH
     ? suggestion

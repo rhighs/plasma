@@ -103,10 +103,6 @@ const findLineOccurrences = (content: string, search: string) => {
   }, [])
 }
 
-/** Deferred edit behavior and UX integrations remain visible at the model-facing seam. */
-// TODO: Add snapshots / undo after design exists.
-// TODO: Add LSP notification and diagnostics after LSP runtime exists.
-
 export const Plugin = {
   id: "supercode.tool.edit",
   effect: Effect.fn("EditTool.Plugin")(function* (ctx: Context) {

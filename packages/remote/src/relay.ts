@@ -64,13 +64,16 @@ const result = (
     ? // `data` is normalised to null rather than omitted: the frame schema
       // requires the field, and a void method's answer would otherwise fail to
       // decode at the control plane and be dropped as if it had never arrived.
-      ({ t: "res", id: frame.id, ok: true, data: payload.data ?? null } as RemoteFrame.Response)
+      ({ t: "res", id: frame.id, ok: true, data: payload.data ?? null } satisfies RemoteFrame.Response)
     : ({
         t: "res",
         id: frame.id,
         ok: false,
-        error: { code: payload.code ?? "local_error", ...(payload.message === undefined ? {} : { message: payload.message }) },
-      } as RemoteFrame.Response)
+        error: {
+          code: payload.code ?? "local_error",
+          ...(payload.message === undefined ? {} : { message: payload.message }),
+        },
+      } satisfies RemoteFrame.Response)
 
 const requireString = (frame: RemoteFrame.Request, key: string) => {
   const value = frame.params[key]
@@ -115,12 +118,14 @@ export const execute = (
         return yield* call(() => client.project.list())
       case "session.get": {
         const sessionID = requireString(frame, "sessionID")
-        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        if (sessionID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         return yield* call(() => client.session.get({ sessionID }))
       }
       case "session.messages": {
         const sessionID = requireString(frame, "sessionID")
-        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        if (sessionID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         const anchor = requireString(frame, "anchor")
         // Without an anchor this is the plain paginated read, relayed as given.
         if (anchor === undefined) return yield* call(() => client.session.messages({ sessionID, ...readParams(frame) }))
@@ -128,7 +133,8 @@ export const execute = (
       }
       case "session.diff": {
         const sessionID = requireString(frame, "sessionID")
-        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        if (sessionID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         const range = diffRange(frame)
         if (range === undefined)
           return result(frame, false, {
@@ -139,12 +145,14 @@ export const execute = (
       }
       case "session.permission.list": {
         const sessionID = requireString(frame, "sessionID")
-        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        if (sessionID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         return yield* call(() => client.permission.list({ sessionID }))
       }
       case "session.permission.reply": {
         const sessionID = requireString(frame, "sessionID")
-        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        if (sessionID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         const requestID = requireString(frame, "requestID")
         if (requestID === undefined)
           return result(frame, false, { code: "invalid_request", message: "requestID is required" })
@@ -173,12 +181,14 @@ export const execute = (
       }
       case "session.interrupt": {
         const sessionID = requireString(frame, "sessionID")
-        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        if (sessionID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         return yield* call(() => client.session.interrupt({ sessionID }))
       }
       case "session.prompt": {
         const sessionID = requireString(frame, "sessionID")
-        if (sessionID === undefined) return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
+        if (sessionID === undefined)
+          return result(frame, false, { code: "invalid_request", message: "sessionID is required" })
         const id = requireString(frame, "id") ?? frame.idem
         const send = () =>
           client.session.prompt({
@@ -215,7 +225,9 @@ export const cursorAfter = (messageID: string): string =>
   Buffer.from(JSON.stringify({ id: messageID, order: "asc", direction: "next" })).toString("base64url")
 
 /** The plain read parameters a relayed `session.messages` passes through. */
-const readParams = (frame: RemoteFrame.Request): {
+const readParams = (
+  frame: RemoteFrame.Request,
+): {
   readonly limit?: number
   readonly order?: "asc" | "desc"
   readonly cursor?: string
@@ -250,7 +262,8 @@ const diffRange = (
   const context = frame.params["context"]
   if (from !== undefined && typeof from !== "string") return undefined
   if (to !== undefined && typeof to !== "string") return undefined
-  if (context !== undefined && (typeof context !== "number" || !Number.isInteger(context) || context < 0)) return undefined
+  if (context !== undefined && (typeof context !== "number" || !Number.isInteger(context) || context < 0))
+    return undefined
   return {
     ...(from === undefined ? {} : { from }),
     ...(to === undefined ? {} : { to }),
@@ -283,7 +296,7 @@ const logged = (
           message: `the idempotency key ${input.idem} was used for ${claim.entry.method}`,
         })
       return result(frame, true, {
-        data: claim.entry.result === undefined ? null : (JSON.parse(claim.entry.result) as unknown),
+        data: claim.entry.result === undefined ? null : JSON.parse(claim.entry.result),
       })
     }
 
@@ -324,7 +337,10 @@ const forwardWindow = (
 
     const messages = messagesOf(page.success)
     if (messages === undefined)
-      return result(frame, false, { code: "local_error", message: "the local server returned an unreadable message page" })
+      return result(frame, false, {
+        code: "local_error",
+        message: "the local server returned an unreadable message page",
+      })
     if (messages.length > 0) {
       const id = idOf(messages[messages.length - 1])
       return result(frame, true, { data: { messages, ...(id === undefined ? {} : { anchor: id }) } })
@@ -340,13 +356,12 @@ const forwardWindow = (
     const newest = messagesOf(head.success)?.[0]
     // Empty because the anchor is the head is a window with nothing in it;
     // empty because the anchor is gone is a window the client cannot trust.
-    if (newest !== undefined && idOf(newest) === anchor)
-      return result(frame, true, { data: { messages: [], anchor } })
+    if (newest !== undefined && idOf(newest) === anchor) return result(frame, true, { data: { messages: [], anchor } })
     return result(frame, false, { code: "anchor_unavailable", message: "the anchor is no longer in this session" })
   })
 
 const failure = (frame: RemoteFrame.Request, cause: unknown): RemoteFrame.Response => {
-  const name = typeof cause === "object" && cause !== null ? (cause as { name?: unknown }).name : undefined
+  const name = typeof cause === "object" && cause !== null && "name" in cause ? cause.name : undefined
   if (name === "SessionNotFoundError")
     return result(frame, false, { code: "session_not_found", message: "the session is gone from this machine" })
   return result(frame, false, {
@@ -357,13 +372,13 @@ const failure = (frame: RemoteFrame.Request, cause: unknown): RemoteFrame.Respon
 
 const messagesOf = (page: unknown): ReadonlyArray<unknown> | undefined => {
   if (typeof page !== "object" || page === null) return undefined
-  const data = (page as { data?: unknown }).data
+  const data = "data" in page ? page.data : undefined
   return Array.isArray(data) ? data : undefined
 }
 
 const idOf = (message: unknown): string | undefined => {
   if (typeof message !== "object" || message === null) return undefined
-  const id = (message as { id?: unknown }).id
+  const id = "id" in message ? message.id : undefined
   return typeof id === "string" ? id : undefined
 }
 

@@ -1,60 +1,45 @@
-import { ChevronDown, ChevronRight } from "../../../shared/ui/icons";
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from "react";
-import { basename } from "../../../platform/tauri/fs";
-import { prettyCwd, prettyParent } from "../../../shared/lib/paths";
-import {
-  looksLikeProject,
-  projectRailItems,
-  sameProjectPath,
-  type RecentProject,
-} from "../model/recents";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { LAYER } from "../../../shared/lib/layers";
-import { Popover } from "../../../shared/ui/Popover";
-import { ProjectLogoIcon } from "./ProjectLogoIcon";
-import { MOD } from "../../../platform/tauri/platform";
+import { ChevronDown, ChevronRight } from "../../../shared/ui/icons"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
+import { basename } from "../../../platform/tauri/fs"
+import { prettyCwd, prettyParent } from "../../../shared/lib/paths"
+import { looksLikeProject, projectRailItems, sameProjectPath, type RecentProject } from "../model/recents"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { LAYER } from "../../../shared/lib/layers"
+import { Popover } from "../../../shared/ui/Popover"
+import { ProjectLogoIcon } from "./ProjectLogoIcon"
+import { MOD } from "../../../platform/tauri/platform"
 
 type Props = {
-  cwd: string;
-  recents: RecentProject[];
+  cwd: string
+  recents: RecentProject[]
   /** Moving an item offers the full project rail in a single list. */
-  mode?: "switch" | "move";
+  mode?: "switch" | "move"
   /** Active app project, which can differ from the item's current project. */
-  activeCwd?: string;
-  renderProjectLabel?: (path: string) => ReactNode;
-  projectLogoPath?: string | null;
-  enabled?: boolean;
-  placement?: "above" | "below";
-  className?: string;
-  buttonClassName?: string;
+  activeCwd?: string
+  renderProjectLabel?: (path: string) => ReactNode
+  projectLogoPath?: string | null
+  enabled?: boolean
+  placement?: "above" | "below"
+  className?: string
+  buttonClassName?: string
   /** Chevron on the trailing edge; flips when the menu is open. */
-  chevron?: boolean;
-  children?: ReactNode;
-  onCwdChange: (path: string) => void;
-  onNewTerminal?: () => void;
-  onClose?: () => void;
-};
+  chevron?: boolean
+  children?: ReactNode
+  onCwdChange: (path: string) => void
+  onNewTerminal?: () => void
+  onClose?: () => void
+}
 
-const MENU_WIDTH = 288;
-const MENU_MAX_HEIGHT = 360;
-const SUBMENU_MAX_HEIGHT = 320;
-const PREVIEW = 5;
-const SUBMENU_GAP = 4;
-const HOVER_CLOSE_MS = 100;
+const MENU_WIDTH = 288
+const MENU_MAX_HEIGHT = 360
+const SUBMENU_MAX_HEIGHT = 320
+const PREVIEW = 5
+const SUBMENU_GAP = 4
+const HOVER_CLOSE_MS = 100
 /* Both menus sit outside the trigger, so neither counts as a click-away. */
-const SELF = "[data-cwd-picker],[data-cwd-submenu]";
+const SELF = "[data-cwd-picker],[data-cwd-submenu]"
 
-type Row =
-  | { kind: "recent"; path: string }
-  | { kind: "more" }
-  | { kind: "new-terminal" };
+type Row = { kind: "recent"; path: string } | { kind: "more" } | { kind: "new-terminal" }
 
 export function CwdPicker({
   cwd,
@@ -73,135 +58,125 @@ export function CwdPicker({
   onNewTerminal,
   onClose,
 }: Props) {
-  const [open, setOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const root = useRef<HTMLDivElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
-  const activeRef = useRef<HTMLButtonElement>(null);
-  const closeMoreTimer = useRef<number | null>(null);
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const [open, setOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const moreRef = useRef<HTMLButtonElement>(null)
+  const activeRef = useRef<HTMLButtonElement>(null)
+  const closeMoreTimer = useRef<number | null>(null)
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
-  const inProject = looksLikeProject(cwd);
-  const label = prettyCwd(cwd);
+  const inProject = looksLikeProject(cwd)
+  const label = prettyCwd(cwd)
   // Read the saved rail order on opening, including changes made while Notes is open.
-  const projects =
-    mode === "move" ? projectRailItems(recents, activeCwd ?? "") : recents;
-  const otherRecents = projects.filter(
-    (item) => !inProject || !sameProjectPath(item.path, cwd),
-  );
-  const previewRecents =
-    mode === "move" ? otherRecents : otherRecents.slice(0, PREVIEW);
-  const overflowRecents = mode === "move" ? [] : otherRecents.slice(PREVIEW);
-  const hasMore = overflowRecents.length > 0;
+  const projects = mode === "move" ? projectRailItems(recents, activeCwd ?? "") : recents
+  const otherRecents = projects.filter((item) => !inProject || !sameProjectPath(item.path, cwd))
+  const previewRecents = mode === "move" ? otherRecents : otherRecents.slice(0, PREVIEW)
+  const overflowRecents = mode === "move" ? [] : otherRecents.slice(PREVIEW)
+  const hasMore = overflowRecents.length > 0
 
   useEffect(() => {
-    if (mode === "move") activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active, open, mode]);
+    if (mode === "move") activeRef.current?.scrollIntoView({ block: "nearest" })
+  }, [active, open, mode])
 
   const rows = useMemo((): Row[] => {
     const out: Row[] = previewRecents.map((item) => ({
       kind: "recent",
       path: item.path,
-    }));
-    if (hasMore) out.push({ kind: "more" });
-    if (onNewTerminal) out.push({ kind: "new-terminal" });
-    return out;
-  }, [hasMore, onNewTerminal, previewRecents]);
+    }))
+    if (hasMore) out.push({ kind: "more" })
+    if (onNewTerminal) out.push({ kind: "new-terminal" })
+    return out
+  }, [hasMore, onNewTerminal, previewRecents])
 
   const dismiss = (restore = false) => {
-    setOpen(false);
-    setMoreOpen(false);
-    setActive(0);
+    setOpen(false)
+    setMoreOpen(false)
+    setActive(0)
     if (closeMoreTimer.current != null) {
-      window.clearTimeout(closeMoreTimer.current);
-      closeMoreTimer.current = null;
+      window.clearTimeout(closeMoreTimer.current)
+      closeMoreTimer.current = null
     }
-    if (restore) onCloseRef.current?.();
-  };
+    if (restore) onCloseRef.current?.()
+  }
 
   const openMore = () => {
     if (closeMoreTimer.current != null) {
-      window.clearTimeout(closeMoreTimer.current);
-      closeMoreTimer.current = null;
+      window.clearTimeout(closeMoreTimer.current)
+      closeMoreTimer.current = null
     }
-    setMoreOpen(true);
-  };
+    setMoreOpen(true)
+  }
 
   const scheduleCloseMore = () => {
-    if (closeMoreTimer.current != null)
-      window.clearTimeout(closeMoreTimer.current);
+    if (closeMoreTimer.current != null) window.clearTimeout(closeMoreTimer.current)
     closeMoreTimer.current = window.setTimeout(() => {
-      closeMoreTimer.current = null;
-      setMoreOpen(false);
-    }, HOVER_CLOSE_MS);
-  };
+      closeMoreTimer.current = null
+      setMoreOpen(false)
+    }, HOVER_CLOSE_MS)
+  }
 
   const pick = (row: Row) => {
-    if (row.kind === "more") return;
-    dismiss(true);
+    if (row.kind === "more") return
+    dismiss(true)
     if (row.kind === "new-terminal") {
-      onNewTerminal?.();
-      return;
+      onNewTerminal?.()
+      return
     }
-    onCwdChange(row.path);
-  };
+    onCwdChange(row.path)
+  }
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (!enabled) return;
+    if (!enabled) return
     if (!open) {
       if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        setOpen(true);
+        e.preventDefault()
+        setOpen(true)
       }
-      return;
+      return
     }
     if (e.key === "ArrowDown") {
-      e.preventDefault();
-      const row = rows[active + 1];
-      if (row?.kind === "more") openMore();
-      setActive((i) => Math.min(rows.length - 1, i + 1));
+      e.preventDefault()
+      const row = rows[active + 1]
+      if (row?.kind === "more") openMore()
+      setActive((i) => Math.min(rows.length - 1, i + 1))
     }
     if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => Math.max(0, i - 1));
+      e.preventDefault()
+      setActive((i) => Math.max(0, i - 1))
     }
     if (e.key === "ArrowRight") {
-      const row = rows[active];
+      const row = rows[active]
       if (row?.kind === "more") {
-        e.preventDefault();
-        openMore();
+        e.preventDefault()
+        openMore()
       }
     }
     if (e.key === "ArrowLeft") {
       if (moreOpen) {
-        e.preventDefault();
-        setMoreOpen(false);
+        e.preventDefault()
+        setMoreOpen(false)
       }
     }
     if (e.key === "Enter") {
-      e.preventDefault();
-      const row = rows[active];
+      e.preventDefault()
+      const row = rows[active]
       if (row?.kind === "more") {
-        openMore();
-        return;
+        openMore()
+        return
       }
-      if (row) pick(row);
+      if (row) pick(row)
     }
-  };
+  }
 
-  const newTerminalIndex = onNewTerminal
-    ? previewRecents.length + (hasMore ? 1 : 0)
-    : -1;
-  const moreIndex = hasMore ? previewRecents.length : -1;
+  const newTerminalIndex = onNewTerminal ? previewRecents.length + (hasMore ? 1 : 0) : -1
+  const moreIndex = hasMore ? previewRecents.length : -1
 
   return (
-    <div
-      ref={root}
-      className={`relative flex h-full min-w-0${className ? ` ${className}` : ""}`}
-    >
+    <div ref={root} className={`relative flex h-full min-w-0${className ? ` ${className}` : ""}`}>
       <button
         type="button"
         title={cwd}
@@ -212,19 +187,17 @@ export function CwdPicker({
         data-tauri-drag-region="false"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
-          if (!enabled) return;
+          if (!enabled) return
           if (open) {
-            dismiss(true);
-            return;
+            dismiss(true)
+            return
           }
-          setOpen(true);
+          setOpen(true)
         }}
         onKeyDown={onKeyDown}
         className={
           buttonClassName
-            ? `${buttonClassName} ${
-                open ? "bg-selection text-content" : "hover:bg-content/5"
-              } disabled:opacity-40`
+            ? `${buttonClassName} ${open ? "bg-selection text-content" : "hover:bg-content/5"} disabled:opacity-40`
             : `flex min-w-0 items-center gap-1.5 ${
                 open ? "text-content" : "text-content/50 hover:text-content"
               } disabled:opacity-40`
@@ -237,12 +210,7 @@ export function CwdPicker({
           </>
         )}
         {chevron ? (
-          <ChevronDown
-            className={`size-3 shrink-0 text-content/50 ${
-              open ? "rotate-180" : ""
-            }`}
-            strokeWidth={1.75}
-          />
+          <ChevronDown className={`size-3 shrink-0 text-content/50 ${open ? "rotate-180" : ""}`} strokeWidth={1.75} />
         ) : null}
       </button>
       {open ? (
@@ -258,22 +226,15 @@ export function CwdPicker({
           data-cwd-picker
           className="flex flex-col overflow-hidden"
         >
-          <div
-            ref={lockOverscroll}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-none py-1"
-          >
+          <div ref={lockOverscroll} className="min-h-0 flex-1 overflow-y-auto overscroll-none py-1">
             {inProject ? (
               <>
                 <p className="px-2.5 pb-1 pt-2 text-[10px] uppercase tracking-widest text-content/50">
                   Current project
                 </p>
                 <div className="px-2.5 py-1.5 text-content/50">
-                  <p className="truncate text-[13px] text-content">
-                    {renderProjectLabel?.(cwd) ?? basename(cwd)}
-                  </p>
-                  <p className="truncate font-mono text-[11px]">
-                    {prettyParent(cwd)}
-                  </p>
+                  <p className="truncate text-[13px] text-content">{renderProjectLabel?.(cwd) ?? basename(cwd)}</p>
+                  <p className="truncate font-mono text-[11px]">{prettyParent(cwd)}</p>
                 </div>
               </>
             ) : null}
@@ -283,9 +244,7 @@ export function CwdPicker({
                   {mode === "move" ? "Move to project" : "Recent projects"}
                 </p>
                 {mode === "move" && previewRecents.length === 0 ? (
-                  <p className="px-2.5 py-2 text-[13px] text-content/50">
-                    No other projects
-                  </p>
+                  <p className="px-2.5 py-2 text-[13px] text-content/50">No other projects</p>
                 ) : null}
                 {previewRecents.map((item, index) => (
                   <button
@@ -296,14 +255,12 @@ export function CwdPicker({
                     title={item.path}
                     onMouseDown={(e) => e.stopPropagation()}
                     onMouseEnter={() => {
-                      setMoreOpen(false);
-                      setActive(index);
+                      setMoreOpen(false)
+                      setActive(index)
                     }}
                     onClick={() => pick({ kind: "recent", path: item.path })}
                     className={`flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left ${
-                      active === index
-                        ? "bg-selection text-content"
-                        : "text-content/80 hover:bg-content/5"
+                      active === index ? "bg-selection text-content" : "text-content/80 hover:bg-content/5"
                     }`}
                   >
                     <span className="min-w-0 truncate text-[13px]">
@@ -325,25 +282,20 @@ export function CwdPicker({
                 aria-expanded={moreOpen}
                 onMouseDown={(e) => e.stopPropagation()}
                 onMouseEnter={() => {
-                  setActive(moreIndex);
-                  openMore();
+                  setActive(moreIndex)
+                  openMore()
                 }}
                 onMouseLeave={scheduleCloseMore}
                 onFocus={() => {
-                  setActive(moreIndex);
-                  openMore();
+                  setActive(moreIndex)
+                  openMore()
                 }}
                 className={`flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left ${
-                  active === moreIndex || moreOpen
-                    ? "bg-selection text-content"
-                    : "text-content/80 hover:bg-content/5"
+                  active === moreIndex || moreOpen ? "bg-selection text-content" : "text-content/80 hover:bg-content/5"
                 }`}
               >
                 <span className="text-[13px]">More Projects</span>
-                <ChevronRight
-                  className="size-3.5 shrink-0"
-                  strokeWidth={1.75}
-                />
+                <ChevronRight className="size-3.5 shrink-0" strokeWidth={1.75} />
               </button>
             ) : null}
           </div>
@@ -354,20 +306,16 @@ export function CwdPicker({
                 role="menuitem"
                 onMouseDown={(e) => e.stopPropagation()}
                 onMouseEnter={() => {
-                  setMoreOpen(false);
-                  setActive(newTerminalIndex);
+                  setMoreOpen(false)
+                  setActive(newTerminalIndex)
                 }}
                 onClick={() => pick({ kind: "new-terminal" })}
                 className={`flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left ${
-                  active === newTerminalIndex
-                    ? "bg-selection text-content"
-                    : "text-content/80 hover:bg-content/5"
+                  active === newTerminalIndex ? "bg-selection text-content" : "text-content/80 hover:bg-content/5"
                 }`}
               >
                 <span className="text-[13px]">New terminal</span>
-                <span className="shrink-0 font-mono text-[11px] text-content/45">
-                  {MOD}`
-                </span>
+                <span className="shrink-0 font-mono text-[11px] text-content/45">{MOD}`</span>
               </button>
             </div>
           ) : null}
@@ -409,5 +357,5 @@ export function CwdPicker({
         </Popover>
       ) : null}
     </div>
-  );
+  )
 }

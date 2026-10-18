@@ -26,7 +26,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/server/EventFeed") {}
 
-export function frame(event: SupercodeEvent) {
+export function frame(event: SupercodeEvent): string {
   return `data: ${JSON.stringify(event)}\n\n`
 }
 

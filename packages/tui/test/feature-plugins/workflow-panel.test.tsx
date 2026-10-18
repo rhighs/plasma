@@ -132,7 +132,22 @@ function context(options: { connection?: () => ConnectionStatus; route?: () => R
     const found = command(id)
     if (found) await found.run()
   }
-  return { ctx, press, command, runCommand, nav, toasts, dispatched, opened, closed, stores, setPanel, claims, saves, shown }
+  return {
+    ctx,
+    press,
+    command,
+    runCommand,
+    nav,
+    toasts,
+    dispatched,
+    opened,
+    closed,
+    stores,
+    setPanel,
+    claims,
+    saves,
+    shown,
+  }
 }
 
 function panelInput(options: { presentation?: PanelInput["presentation"]; focused?: boolean; width?: number } = {}) {
@@ -623,9 +638,7 @@ test("a run that recorded no steps says so without inventing any", async () => {
   const { app } = await renderPanel(ctx)
   try {
     expect(app.captureCharFrame()).toContain("No steps recorded yet")
-    setRuns("ses_v", [
-      { ...run, status: "completed", time: { created: NOW - 5_000, updated: NOW, completed: NOW } },
-    ])
+    setRuns("ses_v", [{ ...run, status: "completed", time: { created: NOW - 5_000, updated: NOW, completed: NOW } }])
     await app.renderOnce()
     expect(app.captureCharFrame()).toContain("This run recorded no steps")
   } finally {

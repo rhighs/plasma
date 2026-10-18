@@ -2,25 +2,9 @@ import { useState, type ReactNode } from "react"
 import { Switch, Text, View } from "react-native"
 import type { RemoteAccount } from "@supercode/schema/remote-account"
 import type { RemoteMachine } from "@supercode/schema/remote-machine"
-import {
-  Button,
-  Chip,
-  Divider,
-  ErrorState,
-  LoadingState,
-  Note,
-  PresenceDot,
-  Row,
-  Screen,
-} from "../components/index.js"
+import { Button, Chip, Divider, ErrorState, LoadingState, Note, PresenceDot, Row, Screen } from "../components/index.js"
 import { machineStatusLine, presenceColor } from "../components/machines.js"
-import {
-  epochMillis,
-  message,
-  relativeTime,
-  useLoginSessions,
-  useMachines,
-} from "../data/index.js"
+import { epochMillis, message, relativeTime, useLoginSessions, useMachines } from "../data/index.js"
 import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
 
@@ -134,7 +118,10 @@ export function SettingsScreen(props: SettingsScreenProps) {
           {machines.status === "loading" && machines.data === undefined ? (
             <LoadingState label="Reading your machines…" />
           ) : machines.status === "error" && machines.data === undefined ? (
-            <ErrorState message={machines.error ?? "The control plane could not be reached"} onRetry={machines.reload} />
+            <ErrorState
+              message={machines.error ?? "The control plane could not be reached"}
+              onRetry={machines.reload}
+            />
           ) : (machines.data ?? []).length === 0 ? (
             <SettingsRow
               label="No machine is paired"
@@ -176,13 +163,19 @@ export function SettingsScreen(props: SettingsScreenProps) {
           />
         </SettingsGroup>
 
-        <SettingsGroup title="Signed-in devices" description="Every device with a login session on this account, this one included.">
+        <SettingsGroup
+          title="Signed-in devices"
+          description="Every device with a login session on this account, this one included."
+        >
           {devices.status === "loading" && devices.data === undefined ? (
             <LoadingState label="Reading your devices…" />
           ) : devices.status === "error" && devices.data === undefined ? (
             <ErrorState message={devices.error ?? "The control plane could not be reached"} onRetry={devices.reload} />
           ) : (devices.data ?? []).length === 0 ? (
-            <SettingsRow label="No other device" description="This login session is the only one the control plane reports." />
+            <SettingsRow
+              label="No other device"
+              description="This login session is the only one the control plane reports."
+            />
           ) : (
             (devices.data ?? []).map((device, index) => (
               <View key={device.id}>
@@ -208,7 +201,10 @@ export function SettingsScreen(props: SettingsScreenProps) {
             label="Notifications"
             description="A payload carries a machine, a session and a kind — never a prompt, a path or a title. An approval's tap opens the inbox filtered to that session; finished or failed work opens the session itself."
           />
-          <SettingsRow label="Session" description="Signing out revokes this device's login session only; the machines stay paired to the account.">
+          <SettingsRow
+            label="Session"
+            description="Signing out revokes this device's login session only; the machines stay paired to the account."
+          >
             <Button label="Sign out" tone="secondary" onPress={() => void remote.signOut()} />
           </SettingsRow>
         </SettingsGroup>
@@ -239,7 +235,15 @@ function MachineDetail(props: {
     <View style={{ gap: theme.space.sm, padding: theme.space.md }}>
       <View style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm }}>
         <PresenceDot status={props.status} />
-        <Text numberOfLines={1} style={{ color: theme.text.primary, flex: 1, fontSize: theme.type.size.lg, fontWeight: theme.type.weight.medium }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            color: theme.text.primary,
+            flex: 1,
+            fontSize: theme.type.size.lg,
+            fontWeight: theme.type.weight.medium,
+          }}
+        >
           {machine.name}
         </Text>
         <Text style={{ color: presenceColor(theme, props.status), fontSize: theme.type.size.sm }}>{statusLine}</Text>
@@ -369,7 +373,9 @@ function SettingsGroup(props: {
   return (
     <View style={{ gap: theme.space.sm }}>
       <View style={{ gap: theme.space.xxs }}>
-        <Text style={{ color: theme.text.primary, fontSize: theme.type.size.lg, fontWeight: theme.type.weight.semibold }}>
+        <Text
+          style={{ color: theme.text.primary, fontSize: theme.type.size.lg, fontWeight: theme.type.weight.semibold }}
+        >
           {props.title}
         </Text>
         {props.description === undefined ? null : (
@@ -401,11 +407,7 @@ function SettingsGroup(props: {
 }
 
 /** A labelled row with a description under the label and its control at the end. */
-function SettingsRow(props: {
-  readonly label: string
-  readonly description?: string
-  readonly children?: ReactNode
-}) {
+function SettingsRow(props: { readonly label: string; readonly description?: string; readonly children?: ReactNode }) {
   const theme = useTheme()
   return (
     <View style={{ gap: theme.space.xs, padding: theme.space.md }}>

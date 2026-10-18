@@ -11,7 +11,7 @@ import { Info } from "./schema"
 
 const decodeV1 = Schema.decodeUnknownOption(TuiConfigV1.Info)
 const decodeInfo = Schema.decodeUnknownOption(Info)
-const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Any))
+const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 const LegacyKeybindTargets = new Set<string>(Object.values(TuiKeybind.CommandMap))
 
 export const run = Effect.fn("cli.config.migrate")(function* (input: {
@@ -32,7 +32,7 @@ export const run = Effect.fn("cli.config.migrate")(function* (input: {
   if (yield* fs.exists(input.file).pipe(Effect.orElseSucceed(() => false))) {
     const text = yield* fs.readFileString(input.file)
     const errors: ParseError[] = []
-    const value: any = parse(text, errors, { allowTrailingComma: true })
+    const value: unknown = parse(text, errors, { allowTrailingComma: true })
     if (errors.length) return
     const config = Option.getOrUndefined(decodeRecord(value))
     if (config === undefined) return
@@ -152,18 +152,31 @@ function findComma(text: string, start: number, end: number) {
   }
 }
 
-export function migrateV1(legacy: TuiConfigV1.Info | undefined, kv: Record<string, any>): Info {
+export function migrateV1(legacy: TuiConfigV1.Info | undefined, kv: Record<string, unknown>): Info {
   const plugins = [
     ...(legacy?.plugin?.map((plugin) =>
       typeof plugin === "string" ? plugin : { package: plugin[0], options: plugin[1] },
     ) ?? []),
     ...Object.entries(legacy?.plugin_enabled ?? {}).map(([id, enabled]) => (enabled ? id : `-${id}`)),
   ]
-  const themeName = legacy?.theme ?? kv.theme
-  const attentionSoundPack = kv.attention_sound_pack
-  const diffView = kv.diff_viewer_view ?? (legacy?.diff_style === "stacked" ? "unified" : undefined)
+  const themeName = legacy?.theme ?? stringValue(kv.theme)
+  const attentionSoundPack = stringValue(kv.attention_sound_pack)
+  const diffView =
+    oneOf(kv.diff_viewer_view, ["auto", "split", "unified"] as const) ??
+    (legacy?.diff_style === "stacked" ? "unified" : undefined)
+  const diffWrap = oneOf(kv.diff_wrap_mode, ["word", "none"] as const)
+  const diffTree = booleanValue(kv.diff_viewer_show_file_tree)
+  const diffSingle = booleanValue(kv.diff_viewer_single_patch)
+  const thinkingVisibility = booleanValue(kv.thinking_visibility)
   const thinking =
-    kv.thinking_mode ?? (kv.thinking_visibility === undefined ? undefined : kv.thinking_visibility ? "show" : "hide")
+    oneOf(kv.thinking_mode, ["show", "hide"] as const) ??
+    (thinkingVisibility === undefined ? undefined : thinkingVisibility ? "show" : "hide")
+  const terminalTitle = booleanValue(kv.terminal_title_enabled)
+  const fileContext = booleanValue(kv.file_context_enabled)
+  const pasteSummary = booleanValue(kv.paste_summary_enabled)
+  const scrollbar = booleanValue(kv.scrollbar_visible)
+  const grouping = booleanValue(kv.exploration_grouping)
+  const animations = booleanValue(kv.animations_enabled)
   const keybinds =
     legacy?.keybinds === undefined
       ? undefined
@@ -199,42 +212,38 @@ export function migrateV1(legacy: TuiConfigV1.Info | undefined, kv: Record<strin
           },
         }),
     ...(legacy?.diff_style === undefined &&
-    kv.diff_wrap_mode === undefined &&
-    kv.diff_viewer_show_file_tree === undefined &&
-    kv.diff_viewer_single_patch === undefined &&
+    diffWrap === undefined &&
+    diffTree === undefined &&
+    diffSingle === undefined &&
     diffView === undefined
       ? {}
       : {
           diffs: {
-            ...(kv.diff_wrap_mode === undefined ? {} : { wrap: kv.diff_wrap_mode }),
-            ...(kv.diff_viewer_show_file_tree === undefined ? {} : { tree: kv.diff_viewer_show_file_tree }),
-            ...(kv.diff_viewer_single_patch === undefined ? {} : { single: kv.diff_viewer_single_patch }),
+            ...(diffWrap === undefined ? {} : { wrap: diffWrap }),
+            ...(diffTree === undefined ? {} : { tree: diffTree }),
+            ...(diffSingle === undefined ? {} : { single: diffSingle }),
             ...(diffView === undefined ? {} : { view: diffView }),
           },
         }),
-    ...(kv.terminal_title_enabled === undefined ? {} : { terminal: { title: kv.terminal_title_enabled } }),
-    ...(kv.file_context_enabled === undefined && kv.paste_summary_enabled === undefined
+    ...(terminalTitle === undefined ? {} : { terminal: { title: terminalTitle } }),
+    ...(fileContext === undefined && pasteSummary === undefined
       ? {}
       : {
           prompt: {
-            ...(kv.file_context_enabled === undefined ? {} : { editor: kv.file_context_enabled }),
-            ...(kv.paste_summary_enabled === undefined
-              ? {}
-              : { paste: kv.paste_summary_enabled ? ("compact" as const) : ("full" as const) }),
+            ...(fileContext === undefined ? {} : { editor: fileContext }),
+            ...(pasteSummary === undefined ? {} : { paste: pasteSummary ? ("compact" as const) : ("full" as const) }),
           },
         }),
-    ...(kv.scrollbar_visible === undefined && thinking === undefined && kv.exploration_grouping === undefined
+    ...(scrollbar === undefined && thinking === undefined && grouping === undefined
       ? {}
       : {
           session: {
-            ...(kv.scrollbar_visible === undefined ? {} : { scrollbar: kv.scrollbar_visible }),
+            ...(scrollbar === undefined ? {} : { scrollbar }),
             ...(thinking === undefined ? {} : { thinking }),
-            ...(kv.exploration_grouping === undefined
-              ? {}
-              : { grouping: kv.exploration_grouping ? ("auto" as const) : ("none" as const) }),
+            ...(grouping === undefined ? {} : { grouping: grouping ? ("auto" as const) : ("none" as const) }),
           },
         }),
-    ...(kv.animations_enabled === undefined ? {} : { animations: kv.animations_enabled }),
+    ...(animations === undefined ? {} : { animations }),
     ...(legacy?.mouse === undefined ? {} : { mouse: legacy.mouse }),
     ...(legacy?.cursor === undefined ? {} : { cursor: legacy.cursor }),
   }
@@ -245,7 +254,19 @@ const readJson = Effect.fnUntraced(function* (target: string) {
   const text = yield* fs.readFileString(target).pipe(Effect.orElseSucceed(() => undefined))
   if (text === undefined) return undefined
   const errors: ParseError[] = []
-  const value: any = parse(text, errors, { allowTrailingComma: true })
+  const value: unknown = parse(text, errors, { allowTrailingComma: true })
   if (errors.length) return undefined
   return Option.getOrUndefined(decodeRecord(value))
 })
+
+function stringValue(value: unknown) {
+  return typeof value === "string" ? value : undefined
+}
+
+function booleanValue(value: unknown) {
+  return typeof value === "boolean" ? value : undefined
+}
+
+function oneOf<const Value extends string>(value: unknown, values: readonly Value[]) {
+  return typeof value === "string" ? values.find((candidate) => candidate === value) : undefined
+}

@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import type { Ref } from "react"
 
 /**
  * Keep glass beside the interactive content, inside a positioned, isolated
@@ -9,8 +9,8 @@ export function GlassBackdrop({
   className = "popover-backdrop",
   ref,
 }: {
-  className?: string;
-  ref?: Ref<HTMLDivElement>;
+  className?: string
+  ref?: Ref<HTMLDivElement>
 }) {
   return (
     <div
@@ -18,5 +18,5 @@ export function GlassBackdrop({
       aria-hidden="true"
       className={`pointer-events-none absolute inset-0 z-0 rounded-[inherit] backdrop-blur-xl ${className}`}
     />
-  );
+  )
 }

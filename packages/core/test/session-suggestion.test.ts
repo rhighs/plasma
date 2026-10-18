@@ -116,9 +116,7 @@ const fixture = (config: ReturnType<typeof Config.testLayer>) =>
   )
 const it = testEffect(fixture(Config.testLayer()))
 const itDisabled = testEffect(
-  fixture(
-    Config.testLayer([new Document({ type: "document", info: new Info({ prompt_suggestion: false }) })]),
-  ),
+  fixture(Config.testLayer([new Document({ type: "document", info: new Info({ prompt_suggestion: false }) })])),
 )
 
 const insertSession = (id: Session.ID, parentID?: Session.ID) =>

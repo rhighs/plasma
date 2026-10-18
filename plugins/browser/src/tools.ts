@@ -1,7 +1,7 @@
 import type { Plugin } from "@supercode/plugin"
 import type { Result } from "@supercode/plugin/promise/tool"
 import { Schema } from "effect"
-import type { BrowserChannel } from "./channel"
+import type { BrowserChannel } from "./channel.ts"
 
 export type PluginState = {
   readonly channel: BrowserChannel
@@ -262,7 +262,7 @@ const DESCRIPTION = [
   "Calls are governed by the `browser` permission action: allow, deny, or ask per the user's rules.",
 ].join("\n")
 
-export async function registerBrowserTool(ctx: Plugin.Context, state: PluginState) {
+export async function registerBrowserTool(ctx: Plugin.Context, state: PluginState): Promise<() => Promise<void>> {
   const registration = await ctx.tool.transform((editor) => {
     editor.add({
       name: "browser",

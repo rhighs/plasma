@@ -1,21 +1,17 @@
-import { useRef, useState } from "react";
-import {
-  contextRatio,
-  contextTooltip,
-  type ContextUsage,
-} from "../model/contextUsage";
-import { Popover } from "../../../shared/ui/Popover";
+import { useRef, useState } from "react"
+import { contextRatio, contextTooltip, type ContextUsage } from "../model/contextUsage"
+import { Popover } from "../../../shared/ui/Popover"
 
-const SIZE = 14;
-const STROKE = 2;
-const RADIUS = (SIZE - STROKE) / 2;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+const SIZE = 14
+const STROKE = 2
+const RADIUS = (SIZE - STROKE) / 2
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 
 /** Ring turns amber then red as the window fills. */
 function ringClass(ratio: number): string {
-  if (ratio >= 0.9) return "text-red-400";
-  if (ratio >= 0.75) return "text-amber-400";
-  return "text-content/45";
+  if (ratio >= 0.9) return "text-red-400"
+  if (ratio >= 0.75) return "text-amber-400"
+  return "text-content/45"
 }
 
 /**
@@ -32,26 +28,26 @@ export function ContextMeter({
   compactDisabled = false,
   empty = false,
 }: {
-  usage?: ContextUsage;
-  onCompact?: () => void;
-  compactDisabled?: boolean;
+  usage?: ContextUsage
+  onCompact?: () => void
+  compactDisabled?: boolean
   /** The conversation has no messages yet. */
-  empty?: boolean;
+  empty?: boolean
 }) {
-  const [hovered, setHovered] = useState(false);
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const ratio = contextRatio(usage);
+  const [hovered, setHovered] = useState(false)
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const ratio = contextRatio(usage)
   if (!usage || ratio === null) {
     return empty ? (
       <span title="No context used yet" className="grid shrink-0">
         <MeterRing ratio={0} label="No context used yet" />
       </span>
-    ) : null;
+    ) : null
   }
 
-  const { headline, detail } = contextTooltip(usage);
-  const actionsOpen = open && onCompact != null;
+  const { headline, detail } = contextTooltip(usage)
+  const actionsOpen = open && onCompact != null
 
   return (
     <div
@@ -89,13 +85,11 @@ export function ContextMeter({
               type="button"
               disabled={compactDisabled}
               title={
-                compactDisabled
-                  ? "Wait for the current operation to finish"
-                  : "Compact this conversation's context"
+                compactDisabled ? "Wait for the current operation to finish" : "Compact this conversation's context"
               }
               onClick={() => {
-                setOpen(false);
-                onCompact?.();
+                setOpen(false)
+                onCompact?.()
               }}
               className="mt-1.5 w-full rounded-md bg-content/10 px-2 py-1 text-[11px] text-content hover:bg-content/15 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -105,7 +99,7 @@ export function ContextMeter({
         </Popover>
       ) : null}
     </div>
-  );
+  )
 }
 
 function MeterRing({ ratio, label }: { ratio: number; label?: string }) {
@@ -144,5 +138,5 @@ function MeterRing({ ratio, label }: { ratio: number; label?: string }) {
         />
       ) : null}
     </svg>
-  );
+  )
 }

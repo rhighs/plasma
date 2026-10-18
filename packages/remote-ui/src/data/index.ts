@@ -1,7 +1,7 @@
 import { useEffect } from "react"
 import type { RemoteAccount } from "@supercode/schema/remote-account"
 import type { RemoteFrame } from "@supercode/schema/remote-frame"
-import type { RemoteMachine } from "@supercode/schema/remote-machine"
+import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { useRemote } from "../remote/index.js"
 import { useAsync, type Async } from "./use-async.js"
 import type { MachineSessions } from "./sessions.js"
@@ -25,8 +25,9 @@ export { message, useAsync, type Async } from "./use-async.js"
  * leaving it showing a snapshot the user has no reason to distrust.
  *
  * Machine and session identifiers arrive from URLs, so they are strings; the
- * cast at each call is the URL-to-brand boundary, and the control plane rejects
- * a value that is not one of its ids rather than the app guessing.
+ * brand constructor at each call marks the URL-to-brand boundary, and the
+ * control plane rejects a value that is not one of its ids rather than the app
+ * guessing.
  */
 
 export function useMachines(): Async<ReadonlyArray<RemoteMachine.Info>> {
@@ -42,9 +43,10 @@ export function useMachineSessions(): Async<ReadonlyArray<MachineSessions>> {
       machines.map(async (machine) => {
         // One unreachable machine must not blank the list for the others; a
         // machine with nothing to show is reported by its own status instead.
-        const list = await remote.http.machines
-          .sessions({ params: { id: machine.id }, query: {} })
-          .then((value) => value, () => undefined)
+        const list = await remote.http.machines.sessions({ params: { id: machine.id }, query: {} }).then(
+          (value) => value,
+          () => undefined,
+        )
         if (list === undefined) return undefined
         return { machine, revision: list.revision, sessions: list.data } satisfies MachineSessions
       }),
@@ -60,7 +62,7 @@ export function useWorkspaces(machineID: string | undefined): Async<ReadonlyArra
       machineID === undefined
         ? Promise.resolve([])
         : remote.http.machines
-            .workspaces({ params: { id: machineID as RemoteMachine.ID } })
+            .workspaces({ params: { id: RemoteMachine.ID.make(machineID) } })
             .then((result) => result.data),
     [remote, machineID, remote.reloadToken],
   )
@@ -68,10 +70,10 @@ export function useWorkspaces(machineID: string | undefined): Async<ReadonlyArra
 
 export function useLoginSessions(): Async<ReadonlyArray<RemoteAccount.LoginSessionInfo>> {
   const remote = useRemote()
-  return useAsync(() => remote.http.account.sessions.list({}).then((result) => result.data), [
-    remote,
-    remote.reloadToken,
-  ])
+  return useAsync(
+    () => remote.http.account.sessions.list({}).then((result) => result.data),
+    [remote, remote.reloadToken],
+  )
 }
 
 /**

@@ -381,7 +381,11 @@ describe("Session interrupt", () => {
   it.live("promotes queued prompts in order, one per turn, when an interrupt continues", () =>
     Effect.gen(function* () {
       const h = yield* harness()
-      yield* h.test.push(partialStream("first"), TestLLM.text("answer one", "queued-one"), TestLLM.text("answer two", "queued-two"))
+      yield* h.test.push(
+        partialStream("first"),
+        TestLLM.text("answer one", "queued-one"),
+        TestLLM.text("answer two", "queued-two"),
+      )
       const streamed = yield* h.observe(h.bus.subscribe(SessionEvent.Text.Delta), forSession(h.session.id))
       yield* h.prompt("Start")
       yield* Fiber.join(streamed)

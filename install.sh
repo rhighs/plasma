@@ -2,7 +2,8 @@
 set -e
 cd "$(dirname "$0")"
 command -v bun >/dev/null || { echo "bun is required: https://bun.sh" >&2; exit 1; }
-bun install
+bun install --frozen-lockfile
+bun run fix:dependencies
 bun run build
 bun run link
 echo

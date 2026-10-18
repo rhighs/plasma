@@ -268,18 +268,27 @@ const messages: SessionMessageInfo[] = [
   user("u1", "first pass", 0),
   // One run: three steps of shell work, each closing its own step, with a thought hidden in the middle.
   assistant("a1", [shell("s1", "ls"), shell("s2", "pwd")], "stop", "explore"),
-  assistant("a2", [thought("Plan the next command"), shell("s3", "git status"), shell("s4", "git log")], "stop", "explore"),
+  assistant(
+    "a2",
+    [thought("Plan the next command"), shell("s3", "git status"), shell("s4", "git log")],
+    "stop",
+    "explore",
+  ),
   assistant("a3", [shell("s5", "bun test"), shell("s6", "bun run lint")], "stop", "plan"),
   user("u2", "second pass", 3),
   // Two runs: a text part separates them.
   assistant("b1", [shell("t1", "bun typecheck"), shell("t2", "bun test"), shell("t3", "bun run lint")], "stop"),
-  assistant("b2", [
-    { type: "text", text: "Checks pass." },
-    shell("t4", "git diff"),
-    shell("t5", "git status"),
-    shell("t6", "git log"),
-    shell("t7", "git show"),
-  ], "stop"),
+  assistant(
+    "b2",
+    [
+      { type: "text", text: "Checks pass." },
+      shell("t4", "git diff"),
+      shell("t5", "git status"),
+      shell("t6", "git log"),
+      shell("t7", "git show"),
+    ],
+    "stop",
+  ),
 ]
 
 const subagent = (id: string, agent: string, description: string): SessionMessageAssistantTool => ({
@@ -333,7 +342,10 @@ async function render(
         return json({ data: Object.fromEntries([session, ...children].map((item) => [item.id, {}])) })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${session.id}/message`) return json({ data: history.toReversed(), cursor: {} })
-      if (url.pathname === `/api/session/${session.id}/inbox` || url.pathname === `/api/session/${session.id}/permission`)
+      if (
+        url.pathname === `/api/session/${session.id}/inbox` ||
+        url.pathname === `/api/session/${session.id}/permission`
+      )
         return json({ data: [] })
       if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname))
         return json({ data: [], cursor: {} })
@@ -488,9 +500,7 @@ test("the frame's four stacked summaries merge into one counted row", async () =
   )
 
   const lines = frame.split("\n").map((line) => contentRow(line).trim())
-  expect(lines.filter((line) => /^\d+ tools · /.test(line))).toEqual([
-    "8 tools · 4 commands, 2 edits, 1 read, 1 write",
-  ])
+  expect(lines.filter((line) => /^\d+ tools · /.test(line))).toEqual(["8 tools · 4 commands, 2 edits, 1 read, 1 write"])
   // None of the four stacked rows survives: not a single-kind count, not a per-step mixed count.
   expect(lines.filter((line) => /^\d+ (commands?|edits?|writes?|reads?)$/.test(line))).toEqual([])
   expect(frame).not.toContain("2 tools · 1 command, 1 write")
@@ -705,7 +715,14 @@ test("a live shell completion notice is a top-level row between run rows", async
   }
 
   step("l1", [["l1", "shell", { command: "cd apps/ui && pnpm build", background: true }]], "tool-calls")
-  step("l2", [["l2", "read", { path: "engine.ts" }], ["l3", "shell", { command: "grep -n draw engine.ts" }]], "tool-calls")
+  step(
+    "l2",
+    [
+      ["l2", "read", { path: "engine.ts" }],
+      ["l3", "shell", { command: "grep -n draw engine.ts" }],
+    ],
+    "tool-calls",
+  )
   await app.waitForFrame((frame) => frame.includes("3 tools · 2 commands, 1 read"), { maxPasses: 200 })
   // The notice belongs to the background shell l1 above, but it is an event of its own: the row
   // is top-level, so it starts at the gutter and visibly splits the run it lands in.
@@ -853,16 +870,37 @@ test("live tool steps with nothing between them stay one run row", async () => {
       .map((line) => contentRow(line).trim())
       .filter((line) => /^\d+ (tools · |[a-z]+s?$)/.test(line))
 
-  step("live1", [["l1", "shell", { command: "ls" }], ["l2", "shell", { command: "pwd" }]], "tool-calls")
+  step(
+    "live1",
+    [
+      ["l1", "shell", { command: "ls" }],
+      ["l2", "shell", { command: "pwd" }],
+    ],
+    "tool-calls",
+  )
   await app.waitForFrame((frame) => frame.includes("2 commands"), { maxPasses: 200 })
 
-  step("live2", [["l3", "edit", { path: "a.ts" }], ["l4", "edit", { path: "b.ts" }]], "tool-calls")
+  step(
+    "live2",
+    [
+      ["l3", "edit", { path: "a.ts" }],
+      ["l4", "edit", { path: "b.ts" }],
+    ],
+    "tool-calls",
+  )
   // The label follows the run's contents: the same row is recalculated, and the stale
   // single-kind "2 commands" row does not survive next to the mixed tools.
   const merged = await app.waitForFrame((frame) => frame.includes("4 tools ·"), { maxPasses: 200 })
   expect(summaries(merged)).toEqual(["4 tools · 2 edits, 2 commands"])
 
-  step("live3", [["l5", "shell", { command: "sed -n 1,2p engine.ts" }], ["l6", "write", { path: "notes.md" }]], "tool-calls")
+  step(
+    "live3",
+    [
+      ["l5", "shell", { command: "sed -n 1,2p engine.ts" }],
+      ["l6", "write", { path: "notes.md" }],
+    ],
+    "tool-calls",
+  )
   step(
     "live4",
     [
@@ -873,10 +911,9 @@ test("live tool steps with nothing between them stay one run row", async () => {
     "stop",
   )
 
-  const frame = await app.waitForFrame(
-    (frame) => frame.includes("ctrl+c interrupt") && frame.includes("9 tools ·"),
-    { maxPasses: 200 },
-  )
+  const frame = await app.waitForFrame((frame) => frame.includes("ctrl+c interrupt") && frame.includes("9 tools ·"), {
+    maxPasses: 200,
+  })
   expect(summaries(frame)).toEqual(["9 tools · 4 commands, 2 edits, 2 reads, 1 write"])
   // The second read of the same file joined the run instead of rendering a row of its own.
   expect(frame).not.toContain("Read engine.ts")

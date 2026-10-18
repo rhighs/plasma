@@ -1,8 +1,8 @@
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { diagnosticCount, linter, type Diagnostic } from "@codemirror/lint";
-import type { EditorState, Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
-import { basename } from "../../../platform/tauri/fs";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
+import { diagnosticCount, linter, type Diagnostic } from "@codemirror/lint"
+import type { EditorState, Extension } from "@codemirror/state"
+import { EditorView } from "@codemirror/view"
+import { basename } from "../../../platform/tauri/fs"
 
 /**
  * Syntax diagnostics straight off the Lezer parse tree.
@@ -21,21 +21,21 @@ import { basename } from "../../../platform/tauri/fs";
  */
 
 /** Mirrors `MAX_FORMAT_CHARS` in lib/format: past this, a file is a viewer. */
-const MAX_LINT_CHARS = 512 * 1024;
+const MAX_LINT_CHARS = 512 * 1024
 
 /**
  * Lezer recovers by resyncing, so one bad character can strand the rest of the
  * file behind a wall of follow-on errors. The first handful are the real ones.
  */
-const MAX_DIAGNOSTICS = 50;
+const MAX_DIAGNOSTICS = 50
 
 /** Long enough to outlast a keystroke burst, short enough to feel live. */
-const LINT_DELAY_MS = 700;
+const LINT_DELAY_MS = 700
 
-const MAX_TOKEN_CHARS = 24;
+const MAX_TOKEN_CHARS = 24
 
 /** Timebox a full parse so lint doesn't wait on a huge file's last chunk. */
-const PARSE_BUDGET_MS = 150;
+const PARSE_BUDGET_MS = 150
 
 /**
  * Extensions whose grammar actually reports errors. Keep in sync with
@@ -54,13 +54,10 @@ const LINTABLE_EXTENSIONS = new Set([
   ".html",
   ".htm",
   ".py",
-]);
+])
 
-export function editorLint(
-  path: string,
-  onErrorCount?: (count: number) => void,
-): Extension {
-  if (!isLintable(path)) return [];
+export function editorLint(path: string, onErrorCount?: (count: number) => void): Extension {
+  if (!isLintable(path)) return []
   return [
     linter((view) => syntaxDiagnostics(view.state), {
       delay: LINT_DELAY_MS,
@@ -69,12 +66,11 @@ export function editorLint(
        * files parse in chunks. Neither is a document change, so without this a
        * file opened with an error in it stays clean until the first keystroke.
        */
-      needsRefresh: (update) =>
-        syntaxTree(update.state) !== syntaxTree(update.startState),
+      needsRefresh: (update) => syntaxTree(update.state) !== syntaxTree(update.startState),
     }),
     onErrorCount ? errorCountReporter(onErrorCount) : [],
     lintTheme,
-  ];
+  ]
 }
 
 /**
@@ -83,134 +79,121 @@ export function editorLint(
  * watch for the field changing underneath it.
  */
 function errorCountReporter(onErrorCount: (count: number) => void): Extension {
-  let reported = 0;
+  let reported = 0
   return EditorView.updateListener.of((update) => {
-    const count = diagnosticCount(update.state);
-    if (count === reported) return;
-    reported = count;
-    onErrorCount(count);
-  });
+    const count = diagnosticCount(update.state)
+    if (count === reported) return
+    reported = count
+    onErrorCount(count)
+  })
 }
 
 export function isLintable(path: string): boolean {
-  const name = basename(path).toLowerCase();
-  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
-  return LINTABLE_EXTENSIONS.has(extension);
+  const name = basename(path).toLowerCase()
+  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".")) : ""
+  return LINTABLE_EXTENSIONS.has(extension)
 }
 
 export function syntaxDiagnostics(state: EditorState): Diagnostic[] {
-  if (state.doc.length > MAX_LINT_CHARS) return [];
+  if (state.doc.length > MAX_LINT_CHARS) return []
 
   // Viewport parsing leaves a dummy error at the frontier (~3kb in). Lint
   // has to finish the tree or it will underline the next `import` forever.
-  const tree =
-    ensureSyntaxTree(state, state.doc.length, PARSE_BUDGET_MS) ??
-    syntaxTree(state);
-  if (tree.length === 0) return [];
+  const tree = ensureSyntaxTree(state, state.doc.length, PARSE_BUDGET_MS) ?? syntaxTree(state)
+  if (tree.length === 0) return []
 
-  const incomplete = tree.length < state.doc.length;
-  const diagnostics: Diagnostic[] = [];
+  const incomplete = tree.length < state.doc.length
+  const diagnostics: Diagnostic[] = []
   tree.iterate({
     enter: (node) => {
-      if (!node.type.isError) return true;
-      if (incomplete && node.from >= tree.length) return false;
-      if (isGrammarGap(state, node.node.parent, node.from)) return false;
+      if (!node.type.isError) return true
+      if (incomplete && node.from >= tree.length) return false
+      if (isGrammarGap(state, node.node.parent, node.from)) return false
       if (diagnostics.length < MAX_DIAGNOSTICS) {
-        diagnostics.push(errorDiagnostic(state, node.from, node.to));
+        diagnostics.push(errorDiagnostic(state, node.from, node.to))
       }
       // Error nodes nest, and stacking the children on top of the parent just
       // paints the same typo several times over.
-      return false;
+      return false
     },
-  });
-  return diagnostics;
+  })
+  return diagnostics
 }
 
 /** Arrow `(x): x is T =>`, including tuple predicates like `x is [K, V]`. */
-const TYPE_PREDICATE = /:\s*(?:asserts\s+)?(?:this|[\w$]+)\s+is\b/;
+const TYPE_PREDICATE = /:\s*(?:asserts\s+)?(?:this|[\w$]+)\s+is\b/
 
 /** `catch (error: unknown)` — Lezer's catch clause has no type annotation. */
-const TYPED_CATCH = /^catch\s*\(\s*[\w$]+\s*:/;
+const TYPED_CATCH = /^catch\s*\(\s*[\w$]+\s*:/
 
 // Multiline JSX comments: `{` then block-comment then `}`.
-const JSX_BLOCK_COMMENT = /^\{\s*\/\*/;
+const JSX_BLOCK_COMMENT = /^\{\s*\/\*/
 
 /** Tailwind v4 at-rules the CSS grammar doesn't know. */
-const TAILWIND_AT =
-  /^@(?:source|plugin|theme|utility|custom-variant|reference|config)\b/;
+const TAILWIND_AT = /^@(?:source|plugin|theme|utility|custom-variant|reference|config)\b/
 
 /** `fn<typeof import("mod")>()` — `import(` is parsed as a dynamic import. */
-const TYPEOF_IMPORT = /<typeof\s+import\s*\(/;
+const TYPEOF_IMPORT = /<typeof\s+import\s*\(/
 
 function isGrammarGap(
   state: EditorState,
   parent: { name: string; from: number; to: number; parent: unknown } | null,
   from: number,
 ): boolean {
-  const line = state.doc.lineAt(from).text;
+  const line = state.doc.lineAt(from).text
   // Tuple predicates (`x is [K, V]`) blow the statement apart, so the `is`
   // token is no longer inside TypeAnnotation. The whole line is the predicate.
-  if (TYPE_PREDICATE.test(line) || TYPEOF_IMPORT.test(line)) return true;
+  if (TYPE_PREDICATE.test(line) || TYPEOF_IMPORT.test(line)) return true
 
   for (; parent; parent = parent.parent as typeof parent) {
-    const text = state.doc.sliceString(parent.from, parent.to);
-    if (parent.name === "CatchClause" && TYPED_CATCH.test(text)) return true;
-    if (parent.name === "JSXEscape" && JSX_BLOCK_COMMENT.test(text)) return true;
-    if (parent.name === "AtRule" && TAILWIND_AT.test(text)) return true;
+    const text = state.doc.sliceString(parent.from, parent.to)
+    if (parent.name === "CatchClause" && TYPED_CATCH.test(text)) return true
+    if (parent.name === "JSXEscape" && JSX_BLOCK_COMMENT.test(text)) return true
+    if (parent.name === "AtRule" && TAILWIND_AT.test(text)) return true
   }
-  return false;
+  return false
 }
 
-function errorDiagnostic(
-  state: EditorState,
-  from: number,
-  to: number,
-): Diagnostic {
-  const message = errorMessage(state, from, to);
-  let [start, end] = [from, to];
+function errorDiagnostic(state: EditorState, from: number, to: number): Diagnostic {
+  const message = errorMessage(state, from, to)
+  let [start, end] = [from, to]
 
   // Most error nodes are zero-width insertion points, which render as a small
   // marker. Widening to a character gets the underline that reads as "wrong",
   // but never across a line break — that would underline the whole line.
   if (start === end) {
-    const line = state.doc.lineAt(start);
-    if (end < line.to) end += 1;
-    else if (start > line.from) start -= 1;
+    const line = state.doc.lineAt(start)
+    if (end < line.to) end += 1
+    else if (start > line.from) start -= 1
   }
 
-  return { from: start, to: end, severity: "error", message };
+  return { from: start, to: end, severity: "error", message }
 }
 
 function errorMessage(state: EditorState, from: number, to: number): string {
-  const skipped = to > from ? state.doc.sliceString(from, to).trim() : "";
-  if (skipped) return `Unexpected ${quote(skipped)}`;
+  const skipped = to > from ? state.doc.sliceString(from, to).trim() : ""
+  if (skipped) return `Unexpected ${quote(skipped)}`
 
-  const token = tokenAt(state, from);
-  if (token) return `Unexpected ${quote(token)}`;
+  const token = tokenAt(state, from)
+  if (token) return `Unexpected ${quote(token)}`
 
-  return from >= state.doc.length
-    ? "Unexpected end of file"
-    : "Unexpected end of line";
+  return from >= state.doc.length ? "Unexpected end of file" : "Unexpected end of line"
 }
 
 /** The token the parser choked on: the parse stops just before it. */
 function tokenAt(state: EditorState, pos: number): string | null {
-  if (pos >= state.doc.length) return null;
-  const line = state.doc.lineAt(pos);
-  if (pos >= line.to) return null;
+  if (pos >= state.doc.length) return null
+  const line = state.doc.lineAt(pos)
+  if (pos >= line.to) return null
 
-  const rest = state.doc.sliceString(
-    pos,
-    Math.min(line.to, pos + MAX_TOKEN_CHARS + 1),
-  );
-  return rest.trimStart().match(/^(\w+|[^\s\w])/)?.[1] ?? null;
+  const rest = state.doc.sliceString(pos, Math.min(line.to, pos + MAX_TOKEN_CHARS + 1))
+  return rest.trimStart().match(/^(\w+|[^\s\w])/)?.[1] ?? null
 }
 
 function quote(text: string): string {
-  const flat = text.replace(/\s+/g, " ");
-  const clipped =
-    flat.length > MAX_TOKEN_CHARS ? `${flat.slice(0, MAX_TOKEN_CHARS)}…` : flat;
-  return `"${clipped}"`;
+  const flat = text.replace(/\s+/g, " ")
+  const clipped = flat.length > MAX_TOKEN_CHARS ? `${flat.slice(0, MAX_TOKEN_CHARS)}…` : flat
+  return `"${clipped}"`
 }
 
 const lintTheme = EditorView.theme({
@@ -235,4 +218,4 @@ const lintTheme = EditorView.theme({
   ".cm-tooltip-lint .cm-diagnostic-error": {
     borderLeft: "2px solid #f87171",
   },
-});
+})

@@ -1,4 +1,4 @@
-import type { SymbolRole } from "./types"
+import type { SymbolRole } from "./types.js"
 
 export interface SymbolDefinition {
   value: string

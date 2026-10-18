@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-bun
-      - run: bun install
+      - run: bun install --frozen-lockfile
       - name: Export the web app
         run: cd packages/remote-app && bun x expo export --platform web
       - uses: actions/upload-artifact@v4
@@ -40,6 +40,8 @@ jobs:
   android:
     name: android apk (release, debug-signed)
     runs-on: ubuntu-24.04
+    env:
+      EXPO_PUBLIC_CONTROL_URL: ${{ vars.CONTROL_PUBLIC_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-bun
@@ -53,16 +55,11 @@ jobs:
       - uses: android-actions/setup-android@v3
       - name: Install the SDK pieces the Expo Android build needs
         run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-      - run: bun install
+      - run: bun install --frozen-lockfile
       - name: Generate the native project
         run: cd packages/remote-app && bun x expo prebuild --platform android --no-install
       - name: Assemble the APK
         run: cd packages/remote-app/android && ./gradlew assembleRelease --no-daemon
-        env:
-          # Inlined into the JS bundle by Metro at export:embed time. Without
-          # it the app compiles in the local default, which a device cannot
-          # reach and Android blocks as cleartext.
-          EXPO_PUBLIC_CONTROL_URL: ${{ vars.CONTROL_PUBLIC_URL }}
       - uses: actions/upload-artifact@v4
         with:
           name: remote-app-android

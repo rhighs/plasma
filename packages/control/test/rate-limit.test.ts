@@ -74,9 +74,7 @@ for (const entry of cases) {
       // first refusal, and it names the bucket so the caller can say what was
       // throttled.
       await Effect.runPromise(RateLimit.take(db, entry.bucket, subject, entry.budget))
-      const tripped = await Effect.runPromise(
-        RateLimit.take(db, entry.bucket, subject, entry.budget).pipe(Effect.flip),
-      )
+      const tripped = await Effect.runPromise(RateLimit.take(db, entry.bucket, subject, entry.budget).pipe(Effect.flip))
       expect(tripped._tag).toBe("RateLimitedError")
       expect(tripped.bucket).toBe(entry.bucket)
       expect(tripped.retry_after_seconds).toBeGreaterThan(0)

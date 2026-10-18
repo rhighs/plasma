@@ -146,7 +146,9 @@ describe("LocationActivity eviction", () => {
           }),
         )
         yield* Effect.addFinalizer(() => unsubscribe)
-        yield* Effect.forEach(sessionIDs, (sessionID) => execution.resume(sessionID).pipe(Effect.exit, Effect.forkScoped))
+        yield* Effect.forEach(sessionIDs, (sessionID) =>
+          execution.resume(sessionID).pipe(Effect.exit, Effect.forkScoped),
+        )
         yield* Effect.addFinalizer(() =>
           Effect.forEach(sessionIDs, (sessionID) => execution.interrupt(sessionID)).pipe(
             Effect.andThen(TestClock.adjust("5 minutes")),

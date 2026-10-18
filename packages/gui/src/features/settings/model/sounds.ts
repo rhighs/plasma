@@ -1,20 +1,17 @@
-import { play, setEnabled, setVolume, type SoundName } from "cuelume";
-import type { LinkedWorkItemUpdateCard } from "../../inbox/model/linkedWorkItemActivity";
-import {
-  allowsProjectNotification,
-  type NotificationSubject,
-} from "../../notifications/model/notificationPreferences";
-import { inboxNotificationProject } from "../../notifications/model/notificationProjects";
+import { play, setEnabled, setVolume, type SoundName } from "cuelume"
+import type { LinkedWorkItemUpdateCard } from "../../inbox/model/linkedWorkItemActivity"
+import { allowsProjectNotification, type NotificationSubject } from "../../notifications/model/notificationPreferences"
+import { inboxNotificationProject } from "../../notifications/model/notificationProjects"
 
-const KEY = "supercode.sounds";
-const ENABLED_AT_KEY = "supercode.soundsEnabledAt";
+const KEY = "supercode.sounds"
+const ENABLED_AT_KEY = "supercode.soundsEnabledAt"
 
-export const SOUNDS_DEFAULT = true;
+export const SOUNDS_DEFAULT = true
 
 /** Soft enough to sit in the background while a turn runs in another app. */
-export const SOUNDS_VOLUME = 0.55;
+export const SOUNDS_VOLUME = 0.55
 
-export const SOUNDS_CHANGE_EVENT = "supercode:sounds-change";
+export const SOUNDS_CHANGE_EVENT = "supercode:sounds-change"
 
 export type SoundCue =
   | "turnFinished"
@@ -23,7 +20,7 @@ export type SoundCue =
   | "linkedActivity"
   | "updateAvailable"
   | "switch"
-  | "copy";
+  | "copy"
 
 const CUES: Record<SoundCue, SoundName> = {
   turnFinished: "success",
@@ -33,109 +30,90 @@ const CUES: Record<SoundCue, SoundName> = {
   updateAvailable: "arrival",
   switch: "toggle",
   copy: "scan",
-};
+}
 
 export function loadSoundsEnabled(): boolean {
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw == null) return SOUNDS_DEFAULT;
-    return raw === "1" || raw === "true";
+    const raw = localStorage.getItem(KEY)
+    if (raw == null) return SOUNDS_DEFAULT
+    return raw === "1" || raw === "true"
   } catch {
-    return SOUNDS_DEFAULT;
+    return SOUNDS_DEFAULT
   }
 }
 
 export function saveSoundsEnabled(value: boolean) {
-  const resuming = value && !loadSoundsEnabled();
+  const resuming = value && !loadSoundsEnabled()
   try {
-    localStorage.setItem(KEY, value ? "1" : "0");
-    if (resuming) localStorage.setItem(ENABLED_AT_KEY, String(Date.now()));
+    localStorage.setItem(KEY, value ? "1" : "0")
+    if (resuming) localStorage.setItem(ENABLED_AT_KEY, String(Date.now()))
   } catch {
     // private mode / quota
   }
-  applySoundEngine();
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<boolean>(SOUNDS_CHANGE_EVENT, { detail: value }),
-  );
+  applySoundEngine()
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent<boolean>(SOUNDS_CHANGE_EVENT, { detail: value }))
 }
 
 function applySoundEngine() {
-  setEnabled(loadSoundsEnabled());
-  setVolume(SOUNDS_VOLUME);
+  setEnabled(loadSoundsEnabled())
+  setVolume(SOUNDS_VOLUME)
 }
 
 /** Apply the stored mute/volume before the first cue. */
 export function initSounds() {
-  applySoundEngine();
+  applySoundEngine()
 }
 
-type ProjectSoundCue =
-  | "turnFinished"
-  | "inputRequested"
-  | "inboxUnseen"
-  | "linkedActivity";
+type ProjectSoundCue = "turnFinished" | "inputRequested" | "inboxUnseen" | "linkedActivity"
 
 /** Project cues require their subject so new sources cannot bypass project policy. */
-export function playCue(cue: Exclude<SoundCue, ProjectSoundCue>): boolean;
-export function playCue(
-  cue: ProjectSoundCue,
-  subject: NotificationSubject,
-): boolean;
+export function playCue(cue: Exclude<SoundCue, ProjectSoundCue>): boolean
+export function playCue(cue: ProjectSoundCue, subject: NotificationSubject): boolean
 export function playCue(cue: SoundCue, subject?: NotificationSubject): boolean {
-  if (!loadSoundsEnabled()) return false;
-  if (subject && !allowsProjectNotification(subject)) return false;
+  if (!loadSoundsEnabled()) return false
+  if (subject && !allowsProjectNotification(subject)) return false
   if (subject?.occurredAt !== undefined) {
     try {
-      if (subject.occurredAt < Number(localStorage.getItem(ENABLED_AT_KEY)))
-        return false;
+      if (subject.occurredAt < Number(localStorage.getItem(ENABLED_AT_KEY))) return false
     } catch {
       /* Audio can still play when storage is unavailable. */
     }
   }
-  applySoundEngine();
-  play(CUES[cue]);
-  return true;
+  applySoundEngine()
+  play(CUES[cue])
+  return true
 }
 
-let announcedUpdate: string | undefined;
-const announcedLinkedActivities = new Set<string>();
+let announcedUpdate: string | undefined
+const announcedLinkedActivities = new Set<string>()
 
 /** Remember each session's activity across notice unmounts when switching tabs. */
-export function announceLinkedActivity(
-  sessionId: string,
-  card: LinkedWorkItemUpdateCard | undefined,
-) {
-  if (!card || card.status !== "ready") return;
-  const key = JSON.stringify([
-    sessionId,
-    card.kind,
-    card.repo.toLowerCase(),
-    card.number,
-    card.updatedAt,
-  ]);
-  if (announcedLinkedActivities.has(key)) return;
-  announcedLinkedActivities.add(key);
+export function announceLinkedActivity(sessionId: string, card: LinkedWorkItemUpdateCard | undefined) {
+  if (!card || card.status !== "ready") return
+  const key = JSON.stringify([sessionId, card.kind, card.repo.toLowerCase(), card.number, card.updatedAt])
+  if (announcedLinkedActivities.has(key)) return
+  announcedLinkedActivities.add(key)
   playCue("linkedActivity", {
     projectId: inboxNotificationProject({ ...card, provider: "github" }).id,
     category: card.kind === "pr" ? "pullRequests" : "issues",
     occurredAt: card.updatedAt,
-  });
+  })
 }
 
 /** One cue per available version, including a later probe of the same build. */
 export function announceUpdateAvailable(version: string | null) {
   if (!version) {
-    announcedUpdate = undefined;
-    return;
+    announcedUpdate = undefined
+    return
   }
-  if (announcedUpdate === version) return;
-  announcedUpdate = version;
-  playCue("updateAvailable");
+  if (announcedUpdate === version) return
+  announcedUpdate = version
+  playCue("updateAvailable")
 }
 
 /** Test helper: forget which notification cues already fired. */
 export function resetSoundCues() {
-  announcedUpdate = undefined;
-  announcedLinkedActivities.clear();
+  announcedUpdate = undefined
+  announcedLinkedActivities.clear()
 }

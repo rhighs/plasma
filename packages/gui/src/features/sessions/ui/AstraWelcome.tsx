@@ -1,7 +1,7 @@
-import { useEffect, type CSSProperties } from "react";
-import "./AstraWelcome.css";
+import { useEffect, type CSSProperties } from "react"
+import "./AstraWelcome.css"
 
-const DURATION_MS = 7600;
+const DURATION_MS = 7600
 const STARS = Array.from(
   { length: 38 },
   (_, index) =>
@@ -14,7 +14,7 @@ const STARS = Array.from(
       "--star-width": index % 9 === 0 ? "2px" : "1px",
       "--star-brightness": index % 3 === 0 ? 0.95 : 0.5,
     }) as CSSProperties,
-);
+)
 const SPARKLES = Array.from(
   { length: 36 },
   (_, index) =>
@@ -25,26 +25,26 @@ const SPARKLES = Array.from(
       "--spark-delay": `${0.2 + ((index * 7) % 24) * 0.12}s`,
       "--spark-duration": `${2.2 + (index % 4) * 0.45}s`,
     }) as CSSProperties,
-);
+)
 
 /** A decorative layer confined to the session, with no input interception. */
 export function AstraWelcome({ onDone }: { onDone: () => void }) {
   useEffect(() => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
     if (reducedMotion.matches) {
-      onDone();
-      return;
+      onDone()
+      return
     }
     const onMotionChange = () => {
-      if (reducedMotion.matches) onDone();
-    };
-    const timer = window.setTimeout(onDone, DURATION_MS);
-    reducedMotion.addEventListener("change", onMotionChange);
+      if (reducedMotion.matches) onDone()
+    }
+    const timer = window.setTimeout(onDone, DURATION_MS)
+    reducedMotion.addEventListener("change", onMotionChange)
     return () => {
-      window.clearTimeout(timer);
-      reducedMotion.removeEventListener("change", onMotionChange);
-    };
-  }, [onDone]);
+      window.clearTimeout(timer)
+      reducedMotion.removeEventListener("change", onMotionChange)
+    }
+  }, [onDone])
 
   return (
     <div
@@ -66,11 +66,7 @@ export function AstraWelcome({ onDone }: { onDone: () => void }) {
         <div className="astra-solar-core" />
       </div>
       {SPARKLES.map((style, index) => (
-        <span
-          className={`astra-sparkle${index % 6 === 0 ? " astra-sparkle-cross" : ""}`}
-          style={style}
-          key={index}
-        />
+        <span className={`astra-sparkle${index % 6 === 0 ? " astra-sparkle-cross" : ""}`} style={style} key={index} />
       ))}
       {STARS.map((style, index) => (
         <div className="astra-star-flight" style={style} key={index}>
@@ -78,5 +74,5 @@ export function AstraWelcome({ onDone }: { onDone: () => void }) {
         </div>
       ))}
     </div>
-  );
+  )
 }

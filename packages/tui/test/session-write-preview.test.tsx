@@ -48,7 +48,10 @@ async function open(width: number, content: string) {
       if (url.pathname === "/api/session/active") return json({ data: { [session.id]: {} } })
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${session.id}/message`) return json({ data: history.toReversed(), cursor: {} })
-      if (url.pathname === `/api/session/${session.id}/inbox` || url.pathname === `/api/session/${session.id}/permission`)
+      if (
+        url.pathname === `/api/session/${session.id}/inbox` ||
+        url.pathname === `/api/session/${session.id}/permission`
+      )
         return json({ data: [] })
       return undefined
     },
@@ -63,15 +66,19 @@ const at = (frame: string, text: string) => frame.split("\n").findIndex((line) =
 const row = (frame: string, text: string) => frame.split("\n")[at(frame, text)]!
 const loaded = (frame: string) => frame.includes("ctrl+c interrupt") && frame.includes("# Wrote notes.md")
 
-test.each([80, 120])("a completed write block starts at the transcript gutter at %i columns", async (width) => {
-  await using app = await open(width, ["export const alpha = 1", "export const gamma = 3"].join("\n"))
-  const frame = await app.waitForFrame(loaded)
+test.each([80, 120])(
+  "a completed write block starts at the transcript gutter at %i columns",
+  async (width) => {
+    await using app = await open(width, ["export const alpha = 1", "export const gamma = 3"].join("\n"))
+    const frame = await app.waitForFrame(loaded)
 
-  // The block header and its first code line hold the same column as a plain transcript row beside them.
-  const asked = row(frame, "Ship the notes")
-  expect(column(row(frame, "# Wrote notes.md"))).toBe(column(asked))
-  expect(column(row(frame, "export const alpha = 1"))).toBe(column(asked))
-}, 60_000)
+    // The block header and its first code line hold the same column as a plain transcript row beside them.
+    const asked = row(frame, "Ship the notes")
+    expect(column(row(frame, "# Wrote notes.md"))).toBe(column(asked))
+    expect(column(row(frame, "export const alpha = 1"))).toBe(column(asked))
+  },
+  60_000,
+)
 
 // A wrapped preview reads as extra source lines and would break any gutter aligned beside it; one
 // source line must stay one frame row, cut at the block's right edge.

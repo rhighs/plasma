@@ -77,64 +77,60 @@ test("two commands cannot share one active stroke", () => {
   expect(collisions[0]?.commands).toHaveLength(2)
 })
 
-test(
-  "an app with queued prompts has no shadowed or unresolved active bindings",
-  async () => {
-    await using state = await tmpdir()
-    await using setup = await createAppFixture({
-      width: 100,
-      height: 24,
-      state: state.path,
-      config: { animations: false, tabs: { enabled: false } },
-      args: { sessionID: session.id },
-      fetch: async (url) => {
-        if (url.pathname === "/api/location")
-          return json({ directory, project: { id: "project", directory, canonical: directory } })
-        if (url.pathname === "/api/agent") return json({ location: { directory }, data: [] })
-        if (url.pathname === "/api/provider")
-          return json({ location: { directory }, data: [{ id: "demo", name: "Demo" }] })
-        if (url.pathname === "/api/model") return json({ location: { directory }, data: [] })
-        if (url.pathname === "/api/command") return json({ location: { directory }, data: [] })
-        if (url.pathname === "/api/skill") return json({ location: { directory }, data: [] })
-        if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-        if (url.pathname === `/api/session/${session.id}/inbox`) return json({ data: [queued] })
-        if (url.pathname === `/api/session/${session.id}/message`) return json({ data: [], cursor: {} })
-        if (/^\/api\/session\/[^/]+\/(permission|agent|model)$/.test(url.pathname))
-          return new Response(null, { status: 204 })
-      },
-    })
+test("an app with queued prompts has no shadowed or unresolved active bindings", async () => {
+  await using state = await tmpdir()
+  await using setup = await createAppFixture({
+    width: 100,
+    height: 24,
+    state: state.path,
+    config: { animations: false, tabs: { enabled: false } },
+    args: { sessionID: session.id },
+    fetch: async (url) => {
+      if (url.pathname === "/api/location")
+        return json({ directory, project: { id: "project", directory, canonical: directory } })
+      if (url.pathname === "/api/agent") return json({ location: { directory }, data: [] })
+      if (url.pathname === "/api/provider")
+        return json({ location: { directory }, data: [{ id: "demo", name: "Demo" }] })
+      if (url.pathname === "/api/model") return json({ location: { directory }, data: [] })
+      if (url.pathname === "/api/command") return json({ location: { directory }, data: [] })
+      if (url.pathname === "/api/skill") return json({ location: { directory }, data: [] })
+      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+      if (url.pathname === `/api/session/${session.id}/inbox`) return json({ data: [queued] })
+      if (url.pathname === `/api/session/${session.id}/message`) return json({ data: [], cursor: {} })
+      if (/^\/api\/session\/[^/]+\/(permission|agent|model)$/.test(url.pathname))
+        return new Response(null, { status: 204 })
+    },
+  })
 
-    await setup.ready
-    // The Review command lives in a builtin plugin, so its layer exists only after plugin activation.
-    await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
+  await setup.ready
+  // The Review command lives in a builtin plugin, so its layer exists only after plugin activation.
+  await setup.waitForFrame((frame) => /^(?:\s*│)?\s*› /m.test(frame))
 
-    const graph = Keymap.graph({ includeTargets: false })
-    const active = graph.bindings.filter((binding) => binding.active)
-    expect(active.length).toBeGreaterThan(0)
+  const graph = Keymap.graph({ includeTargets: false })
+  const active = graph.bindings.filter((binding) => binding.active)
+  expect(active.length).toBeGreaterThan(0)
 
-    // A binding that references an id no command registered is a ghost key; the keybind table
-    // keeps deprecated ids out of the graph, so nothing here may be unresolved.
-    const unresolved = graph.bindings
-      .filter((binding) => binding.inactiveReasons.includes("command-unresolved"))
-      .map((binding) => ({
-        sequence: binding.sequence.map((part) => part.tokenName ?? part.display).join(" "),
-        command: binding.command,
-      }))
-    expect(unresolved).toEqual([])
+  // A binding that references an id no command registered is a ghost key; the keybind table
+  // keeps deprecated ids out of the graph, so nothing here may be unresolved.
+  const unresolved = graph.bindings
+    .filter((binding) => binding.inactiveReasons.includes("command-unresolved"))
+    .map((binding) => ({
+      sequence: binding.sequence.map((part) => part.tokenName ?? part.display).join(" "),
+      command: binding.command,
+    }))
+  expect(unresolved).toEqual([])
 
-    // Two application commands must not claim one active stroke: the engine shadows the lower
-    // binding without an error. The managed textarea is the exception: its input.* bindings
-    // yield to the host layer that embeds it, so only application commands are checked.
-    const application = active.filter((binding) => !String(binding.command ?? "").startsWith("input."))
-    expect(application.length).toBeGreaterThan(0)
-    expect(strokeConflicts(application)).toEqual([])
+  // Two application commands must not claim one active stroke: the engine shadows the lower
+  // binding without an error. The managed textarea is the exception: its input.* bindings
+  // yield to the host layer that embeds it, so only application commands are checked.
+  const application = active.filter((binding) => !String(binding.command ?? "").startsWith("input."))
+  expect(application.length).toBeGreaterThan(0)
+  expect(strokeConflicts(application)).toEqual([])
 
-    const queuedBindings = active.filter((binding) => binding.command === "session.queued_prompts")
-    expect(queuedBindings).toHaveLength(1)
-    const [leader, stroke] = queuedBindings[0]!.sequence
-    expect(leader?.tokenName).toBe("leader")
-    expect(stroke?.display).toBe("shift+p")
-    expect(graph.commands.find((command) => command.name === "session.queued_prompts")?.enabled).toBe(true)
-  },
-  20_000,
-)
+  const queuedBindings = active.filter((binding) => binding.command === "session.queued_prompts")
+  expect(queuedBindings).toHaveLength(1)
+  const [leader, stroke] = queuedBindings[0]!.sequence
+  expect(leader?.tokenName).toBe("leader")
+  expect(stroke?.display).toBe("shift+p")
+  expect(graph.commands.find((command) => command.name === "session.queued_prompts")?.enabled).toBe(true)
+}, 20_000)

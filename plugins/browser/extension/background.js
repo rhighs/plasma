@@ -1,6 +1,3 @@
-// Supercode Browser Bridge — MV3 service worker.
-// M1: connect/pair/status. M2a: tab groups + visible pointer with real CDP input.
-
 const DEFAULT_PORT = 47389
 const RECONNECT_ALARM = "supercode-browser-reconnect"
 const GROUP_TITLE = "Supercode"
@@ -40,8 +37,6 @@ function send(payload) {
 function hello() {
   send({ t: "hello", version: chrome.runtime.getManifest().version, browser: navigator.userAgent })
 }
-
-// --- bridge connection -----------------------------------------------------
 
 async function connect() {
   if (connecting) return
@@ -149,8 +144,6 @@ async function pair(code) {
   await connect()
 }
 
-// --- tabs and groups -------------------------------------------------------
-
 async function resolveTab(tabId) {
   if (typeof tabId === "number") {
     const tab = await chrome.tabs.get(tabId).catch(() => null)
@@ -178,8 +171,6 @@ async function ensureGroup(windowId, tabId) {
   await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "yellow", collapsed: false })
   return groupId
 }
-
-// --- CDP helpers -----------------------------------------------------------
 
 async function ensureAttached(tabId) {
   if (attached.has(tabId)) return
@@ -241,8 +232,6 @@ async function injectedScript(name) {
 async function runInPage(tabId, name) {
   return evaluate(tabId, await injectedScript(name))
 }
-
-// --- page operations -------------------------------------------------------
 
 async function pointer(params) {
   const tab = await resolveTab(params?.tabId)
@@ -332,8 +321,6 @@ async function snapshot(params) {
   return runInPage(tabId, "snapshot")
 }
 
-// --- request routing -------------------------------------------------------
-
 async function handleRequest(method, params) {
   switch (method) {
     case "status":
@@ -365,6 +352,7 @@ async function handleRequest(method, params) {
       try {
         groupId = await ensureGroup(tab.windowId, tab.id)
       } catch {
+        // Grouping is optional; a tab must still open when Chrome rejects the operation.
         groupId = null
       }
       return { id: tab.id, windowId: tab.windowId, url: tab.url ?? url, active: tab.active, groupId }
@@ -402,8 +390,6 @@ async function handleRequest(method, params) {
   }
 }
 
-// --- lifecycle -------------------------------------------------------------
-
 chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 })
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === RECONNECT_ALARM) void connect()
@@ -427,7 +413,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       try {
         socket?.close()
       } catch {
-        // already closed
+        // WebSocket teardown can race with close; no recovery is needed.
       }
       socket = null
       void connect()

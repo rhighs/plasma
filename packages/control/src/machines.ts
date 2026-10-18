@@ -34,14 +34,6 @@ interface KeyRow {
   readonly last_used_at: unknown
 }
 
-interface NonceRow {
-  readonly id: string
-  readonly machine_id: string
-  readonly nonce: string
-  readonly expires_at: unknown
-  readonly consumed_at: unknown
-}
-
 export interface VerifiedMachine {
   readonly machineID: RemoteMachine.ID
   readonly accountID: string
@@ -50,7 +42,10 @@ export interface VerifiedMachine {
 
 export interface Interface {
   readonly list: (accountID: string) => Effect.Effect<ReadonlyArray<RemoteMachine.Info>>
-  readonly get: (accountID: string, machineID: RemoteMachine.ID) => Effect.Effect<RemoteMachine.Info, MachineNotFoundError>
+  readonly get: (
+    accountID: string,
+    machineID: RemoteMachine.ID,
+  ) => Effect.Effect<RemoteMachine.Info, MachineNotFoundError>
   readonly rename: (
     accountID: string,
     machineID: RemoteMachine.ID,
@@ -66,9 +61,7 @@ export interface Interface {
   readonly metadataOnly: (machineID: RemoteMachine.ID) => Effect.Effect<boolean>
   readonly keys: (machineID: RemoteMachine.ID) => Effect.Effect<ReadonlyArray<RemoteMachine.KeyInfo>>
   /** Issues a single-use nonce bound to a registered key. */
-  readonly challenge: (
-    publicKey: string,
-  ) => Effect.Effect<RemoteMachine.Challenge, MachineNotFoundError>
+  readonly challenge: (publicKey: string) => Effect.Effect<RemoteMachine.Challenge, MachineNotFoundError>
   /**
    * Consumes a nonce and verifies the signature over it. Returns the machine
    * only when the nonce is unused, unexpired, and the signature is valid for
@@ -170,7 +163,8 @@ export function make(
         // Revoking the machine revokes every key it could authenticate with, so
         // a rotation cannot leave a usable credential behind.
         yield* Effect.promise(
-          () => db.sql`UPDATE machine_key SET revoked_at = ${timestamp} WHERE machine_id = ${machineID} AND revoked_at IS NULL`,
+          () =>
+            db.sql`UPDATE machine_key SET revoked_at = ${timestamp} WHERE machine_id = ${machineID} AND revoked_at IS NULL`,
         ).pipe(Effect.orDie)
         yield* audit.record({
           accountID,
@@ -185,9 +179,10 @@ export function make(
     const metadataOnly: Interface["metadataOnly"] = (machineID) =>
       Effect.gen(function* () {
         const rows = (yield* Effect.promise(
-          () => db.sql`SELECT metadata_only FROM machine WHERE id = ${machineID} LIMIT 1` as Promise<
-            ReadonlyArray<{ metadata_only: boolean }>
-          >,
+          () =>
+            db.sql`SELECT metadata_only FROM machine WHERE id = ${machineID} LIMIT 1` as Promise<
+              ReadonlyArray<{ metadata_only: boolean }>
+            >,
         ).pipe(Effect.orDie)) as ReadonlyArray<{ metadata_only: boolean }>
         return rows[0]?.metadata_only === true
       })
@@ -195,9 +190,10 @@ export function make(
     const keys: Interface["keys"] = (machineID) =>
       Effect.gen(function* () {
         const rows = (yield* Effect.promise(
-          () => db.sql`SELECT * FROM machine_key WHERE machine_id = ${machineID} ORDER BY created_at ASC` as Promise<
-            ReadonlyArray<KeyRow>
-          >,
+          () =>
+            db.sql`SELECT * FROM machine_key WHERE machine_id = ${machineID} ORDER BY created_at ASC` as Promise<
+              ReadonlyArray<KeyRow>
+            >,
         ).pipe(Effect.orDie)) as ReadonlyArray<KeyRow>
         return rows.map((row) => ({
           id: RemoteMachine.KeyID.make(row.id),
@@ -288,8 +284,7 @@ export function make(
             `,
         ).pipe(Effect.orDie)
         yield* Effect.promise(
-          () =>
-            db.sql`UPDATE machine SET status = 'online', last_seen_at = ${timestamp} WHERE id = ${machine.id}`,
+          () => db.sql`UPDATE machine SET status = 'online', last_seen_at = ${timestamp} WHERE id = ${machine.id}`,
         ).pipe(Effect.orDie)
 
         return {

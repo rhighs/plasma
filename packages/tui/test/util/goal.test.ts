@@ -37,7 +37,9 @@ test("goal metadata keeps the session's other metadata", () => {
 
 test("goal metadata keeps recorded acceptance criteria and evidence", () => {
   const evidence = { "tests pass": { status: "met" as const, evidence: "bun test: 12 pass", time: 1 } }
-  expect(goalMetadata({}, { text: "Ship the parser", status: "active", acceptance: ["tests pass"], evidence })).toEqual({
-    goal: { text: "Ship the parser", status: "active", acceptance: ["tests pass"], evidence },
-  })
+  expect(goalMetadata({}, { text: "Ship the parser", status: "active", acceptance: ["tests pass"], evidence })).toEqual(
+    {
+      goal: { text: "Ship the parser", status: "active", acceptance: ["tests pass"], evidence },
+    },
+  )
 })

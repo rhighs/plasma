@@ -1,12 +1,5 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type MouseEvent,
-} from "react";
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from "react"
 import {
   CircleDot,
   CircleX,
@@ -17,8 +10,8 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   type IconComponent,
-} from "../../../shared/ui/icons";
-import { Popover } from "../../../shared/ui/Popover";
+} from "../../../shared/ui/icons"
+import { Popover } from "../../../shared/ui/Popover"
 import {
   formatRelativeTime,
   githubWorkItem,
@@ -27,25 +20,17 @@ import {
   peekGithubWorkItemDetails,
   type GithubWorkItem,
   type GithubWorkItemDetails,
-} from "../../inbox/model/githubTasks";
+} from "../../inbox/model/githubTasks"
 import {
   fetchLinkPreviewMetadata,
   type GithubWorkItemLink,
   type LinkPreviewMetadata,
   type UserLink,
-} from "../model/linkPreview";
+} from "../model/linkPreview"
 
-export function UserLinkPreview({
-  link,
-  cwd,
-  compact = false,
-}: {
-  link: UserLink;
-  cwd?: string;
-  compact?: boolean;
-}) {
+export function UserLinkPreview({ link, cwd, compact = false }: { link: UserLink; cwd?: string; compact?: boolean }) {
   if (link.githubWorkItem) {
-    const workItem = link.githubWorkItem;
+    const workItem = link.githubWorkItem
     return (
       <GithubWorkItemPreview
         key={`${workItem.repo}:${workItem.kind}:${workItem.number}`}
@@ -54,31 +39,31 @@ export function UserLinkPreview({
         cwd={cwd}
         compact={compact}
       />
-    );
+    )
   }
-  return <GenericLinkPreview link={link} />;
+  return <GenericLinkPreview link={link} />
 }
 
 function GenericLinkPreview({ link }: { link: UserLink }) {
-  const [metadata, setMetadata] = useState<LinkPreviewMetadata | null>(null);
-  const [faviconFailed, setFaviconFailed] = useState(false);
+  const [metadata, setMetadata] = useState<LinkPreviewMetadata | null>(null)
+  const [faviconFailed, setFaviconFailed] = useState(false)
 
   useEffect(() => {
-    let cancelled = false;
-    setMetadata(null);
-    setFaviconFailed(false);
+    let cancelled = false
+    setMetadata(null)
+    setFaviconFailed(false)
     void fetchLinkPreviewMetadata(link.url)
       .then((value) => {
-        if (!cancelled) setMetadata(value);
+        if (!cancelled) setMetadata(value)
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
     return () => {
-      cancelled = true;
-    };
-  }, [link.url]);
+      cancelled = true
+    }
+  }, [link.url])
 
-  const title = metadata?.title?.trim() || link.host;
-  const favicon = faviconFailed ? null : metadata?.faviconDataUrl;
+  const title = metadata?.title?.trim() || link.host
+  const favicon = faviconFailed ? null : metadata?.faviconDataUrl
 
   return (
     <a
@@ -102,15 +87,13 @@ function GenericLinkPreview({ link }: { link: UserLink }) {
           link.host.charAt(0)
         )}
       </span>
-      <span className="user-link-preview-title font-medium group-hover:underline">
-        {title}
-      </span>
+      <span className="user-link-preview-title font-medium group-hover:underline">{title}</span>
     </a>
-  );
+  )
 }
 
-const HOVER_OPEN_DELAY_MS = 220;
-const HOVER_CLOSE_DELAY_MS = 100;
+const HOVER_OPEN_DELAY_MS = 220
+const HOVER_CLOSE_DELAY_MS = 100
 
 function GithubWorkItemPreview({
   link,
@@ -118,121 +101,103 @@ function GithubWorkItemPreview({
   cwd,
   compact,
 }: {
-  link: UserLink;
-  workItem: GithubWorkItemLink;
-  cwd?: string;
-  compact: boolean;
+  link: UserLink
+  workItem: GithubWorkItemLink
+  cwd?: string
+  compact: boolean
 }) {
-  const anchor = useRef<HTMLAnchorElement>(null);
-  const openTimer = useRef<number | null>(null);
-  const closeTimer = useRef<number | null>(null);
-  const mounted = useRef(true);
-  const requestStarted = useRef(false);
-  const tooltipId = useId();
-  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLAnchorElement>(null)
+  const openTimer = useRef<number | null>(null)
+  const closeTimer = useRef<number | null>(null)
+  const mounted = useRef(true)
+  const requestStarted = useRef(false)
+  const tooltipId = useId()
+  const [open, setOpen] = useState(false)
   const [item, setItem] = useState<GithubWorkItem | null>(() =>
     peekGithubWorkItem(workItem.repo, workItem.kind, workItem.number),
-  );
+  )
   const [details, setDetails] = useState<GithubWorkItemDetails | null>(() =>
     peekGithubWorkItemDetails(workItem.repo, workItem.kind, workItem.number),
-  );
-  const [loadState, setLoadState] = useState<
-    "idle" | "loading" | "ready" | "unavailable"
-  >(item || details ? "ready" : "idle");
+  )
+  const [loadState, setLoadState] = useState<"idle" | "loading" | "ready" | "unavailable">(
+    item || details ? "ready" : "idle",
+  )
 
   useEffect(() => {
-    mounted.current = true;
+    mounted.current = true
     return () => {
-      mounted.current = false;
-      if (openTimer.current != null) window.clearTimeout(openTimer.current);
-      if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
-    };
-  }, []);
+      mounted.current = false
+      if (openTimer.current != null) window.clearTimeout(openTimer.current)
+      if (closeTimer.current != null) window.clearTimeout(closeTimer.current)
+    }
+  }, [])
 
   const load = useCallback(() => {
-    if (requestStarted.current) return;
-    requestStarted.current = true;
-    const cachedItem =
-      item ?? peekGithubWorkItem(workItem.repo, workItem.kind, workItem.number);
-    const cachedDetails =
-      details ??
-      peekGithubWorkItemDetails(workItem.repo, workItem.kind, workItem.number);
-    if (!cachedItem || !cachedDetails) setLoadState("loading");
+    if (requestStarted.current) return
+    requestStarted.current = true
+    const cachedItem = item ?? peekGithubWorkItem(workItem.repo, workItem.kind, workItem.number)
+    const cachedDetails = details ?? peekGithubWorkItemDetails(workItem.repo, workItem.kind, workItem.number)
+    if (!cachedItem || !cachedDetails) setLoadState("loading")
 
     void Promise.allSettled([
       cachedItem
         ? Promise.resolve(cachedItem)
-        : githubWorkItem(
-            cwd || ".",
-            workItem.repo,
-            workItem.kind,
-            workItem.number,
-          ),
+        : githubWorkItem(cwd || ".", workItem.repo, workItem.kind, workItem.number),
       cachedDetails
         ? Promise.resolve(cachedDetails)
-        : githubWorkItemDetails(
-            cwd || ".",
-            workItem.repo,
-            workItem.kind,
-            workItem.number,
-          ),
+        : githubWorkItemDetails(cwd || ".", workItem.repo, workItem.kind, workItem.number),
     ]).then(([itemResult, detailsResult]) => {
-      if (!mounted.current) return;
-      if (itemResult.status === "fulfilled") setItem(itemResult.value);
+      if (!mounted.current) return
+      if (itemResult.status === "fulfilled") setItem(itemResult.value)
       if (detailsResult.status === "fulfilled") {
-        setDetails(detailsResult.value);
+        setDetails(detailsResult.value)
       }
-      setLoadState(
-        itemResult.status === "fulfilled" ||
-          detailsResult.status === "fulfilled"
-          ? "ready"
-          : "unavailable",
-      );
-    });
-  }, [cwd, details, item, workItem]);
+      setLoadState(itemResult.status === "fulfilled" || detailsResult.status === "fulfilled" ? "ready" : "unavailable")
+    })
+  }, [cwd, details, item, workItem])
 
   const clearOpenTimer = () => {
-    if (openTimer.current == null) return;
-    window.clearTimeout(openTimer.current);
-    openTimer.current = null;
-  };
+    if (openTimer.current == null) return
+    window.clearTimeout(openTimer.current)
+    openTimer.current = null
+  }
   const clearCloseTimer = () => {
-    if (closeTimer.current == null) return;
-    window.clearTimeout(closeTimer.current);
-    closeTimer.current = null;
-  };
+    if (closeTimer.current == null) return
+    window.clearTimeout(closeTimer.current)
+    closeTimer.current = null
+  }
   const showNow = () => {
-    clearOpenTimer();
-    clearCloseTimer();
-    setOpen(true);
-    load();
-  };
+    clearOpenTimer()
+    clearCloseTimer()
+    setOpen(true)
+    load()
+  }
   const showAfterDelay = () => {
-    clearCloseTimer();
-    if (open || openTimer.current != null) return;
+    clearCloseTimer()
+    if (open || openTimer.current != null) return
     openTimer.current = window.setTimeout(() => {
-      openTimer.current = null;
-      setOpen(true);
-      load();
-    }, HOVER_OPEN_DELAY_MS);
-  };
+      openTimer.current = null
+      setOpen(true)
+      load()
+    }, HOVER_OPEN_DELAY_MS)
+  }
   const hideAfterDelay = () => {
-    clearOpenTimer();
-    clearCloseTimer();
+    clearOpenTimer()
+    clearCloseTimer()
     closeTimer.current = window.setTimeout(() => {
-      closeTimer.current = null;
-      setOpen(false);
-    }, HOVER_CLOSE_DELAY_MS);
-  };
+      closeTimer.current = null
+      setOpen(false)
+    }, HOVER_CLOSE_DELAY_MS)
+  }
   const hideNow = () => {
-    clearOpenTimer();
-    clearCloseTimer();
-    setOpen(false);
-  };
+    clearOpenTimer()
+    clearCloseTimer()
+    setOpen(false)
+  }
 
-  const kindLabel = workItem.kind === "pr" ? "Pull request" : "Issue";
-  const compactKind = workItem.kind === "pr" ? "PR" : "Issue";
-  const itemTitle = item?.title.trim();
+  const kindLabel = workItem.kind === "pr" ? "Pull request" : "Issue"
+  const compactKind = workItem.kind === "pr" ? "PR" : "Issue"
+  const itemTitle = item?.title.trim()
 
   return (
     <>
@@ -245,40 +210,28 @@ function GithubWorkItemPreview({
         aria-label={`Open ${kindLabel.toLowerCase()} #${workItem.number} in ${workItem.repo}${itemTitle ? `: ${itemTitle}` : ""}`}
         aria-describedby={open ? tooltipId : undefined}
         className={`group mx-px inline-flex max-w-full items-center gap-1 rounded-md border-0 bg-transparent p-0 text-content/70 no-underline shadow-none outline-none transition-[color,transform] duration-[140ms] ease-[var(--motion-ease-out)] hover:text-content focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.98] motion-reduce:transition-none pb-px ${
-          compact
-            ? "align-middle text-xs leading-4"
-            : "align-[-0.25em] text-[11px] leading-4"
+          compact ? "align-middle text-xs leading-4" : "align-[-0.25em] text-[11px] leading-4"
         }`}
         onMouseEnter={showAfterDelay}
         onMouseLeave={hideAfterDelay}
         onFocus={showNow}
         onBlur={hideNow}
         onClick={(event) => {
-          hideNow();
-          openExternalLink(event, link.url);
+          hideNow()
+          openExternalLink(event, link.url)
         }}
       >
         <span
           className={` inline-flex shrink-0 items-center font-medium ${
-            compact
-              ? "h-[18px] gap-0.5 rounded-[6px] px-1.5"
-              : "h-5 gap-1 rounded-[5px] px-1.5"
+            compact ? "h-[18px] gap-0.5 rounded-[6px] px-1.5" : "h-5 gap-1 rounded-[5px] px-1.5"
           } ${
-            workItem.kind === "pr"
-              ? "bg-violet-400/10 text-violet-400/90"
-              : "bg-emerald-400/10 text-emerald-400/90"
+            workItem.kind === "pr" ? "bg-violet-400/10 text-violet-400/90" : "bg-emerald-400/10 text-emerald-400/90"
           }`}
         >
           {workItem.kind === "pr" ? (
-            <GitPullRequest
-              className={compact ? "size-3" : "size-3.5"}
-              aria-hidden="true"
-            />
+            <GitPullRequest className={compact ? "size-3" : "size-3.5"} aria-hidden="true" />
           ) : (
-            <CircleDot
-              className={compact ? "size-3" : "size-3.5"}
-              aria-hidden="true"
-            />
+            <CircleDot className={compact ? "size-3" : "size-3.5"} aria-hidden="true" />
           )}
           {compactKind} #{workItem.number}
         </span>
@@ -299,16 +252,11 @@ function GithubWorkItemPreview({
           onMouseEnter={clearCloseTimer}
           onMouseLeave={hideAfterDelay}
         >
-          <GithubWorkItemCard
-            parsed={workItem}
-            item={item}
-            details={details}
-            loadState={loadState}
-          />
+          <GithubWorkItemCard parsed={workItem} item={item} details={details} loadState={loadState} />
         </Popover>
       ) : null}
     </>
-  );
+  )
 }
 
 function GithubWorkItemCard({
@@ -317,50 +265,34 @@ function GithubWorkItemCard({
   details,
   loadState,
 }: {
-  parsed: GithubWorkItemLink;
-  item: GithubWorkItem | null;
-  details: GithubWorkItemDetails | null;
-  loadState: "idle" | "loading" | "ready" | "unavailable";
+  parsed: GithubWorkItemLink
+  item: GithubWorkItem | null
+  details: GithubWorkItemDetails | null
+  loadState: "idle" | "loading" | "ready" | "unavailable"
 }) {
-  const status = workItemStatus(parsed.kind, item);
-  const summary = plainTextSummary(details?.body ?? "");
-  const updated = item?.updatedAt ? formatRelativeTime(item.updatedAt) : "";
-  const assignees = item?.assignees ?? [];
-  const labels = item?.labels ?? [];
-  const hasBranches =
-    parsed.kind === "pr" && details?.baseRefName && details?.headRefName;
+  const status = workItemStatus(parsed.kind, item)
+  const summary = plainTextSummary(details?.body ?? "")
+  const updated = item?.updatedAt ? formatRelativeTime(item.updatedAt) : ""
+  const assignees = item?.assignees ?? []
+  const labels = item?.labels ?? []
+  const hasBranches = parsed.kind === "pr" && details?.baseRefName && details?.headRefName
 
   return (
     <div className="min-w-0 text-left">
       <div className="flex min-w-0 items-center gap-2 text-[11px]">
-        <status.Icon
-          className={`size-4 shrink-0 ${status.className}`}
-          aria-hidden="true"
-        />
-        <span className="min-w-0 truncate font-medium text-content/65">
-          {parsed.repo}
-        </span>
+        <status.Icon className={`size-4 shrink-0 ${status.className}`} aria-hidden="true" />
+        <span className="min-w-0 truncate font-medium text-content/65">{parsed.repo}</span>
         <span className="shrink-0 text-content/35">·</span>
-        <span className="shrink-0 font-mono tabular-nums text-content/50">
-          #{parsed.number}
-        </span>
-        <span
-          className={`ml-auto shrink-0 rounded-full bg-content/[0.07] px-2 py-0.5 font-medium ${status.className}`}
-        >
+        <span className="shrink-0 font-mono tabular-nums text-content/50">#{parsed.number}</span>
+        <span className={`ml-auto shrink-0 rounded-full bg-content/[0.07] px-2 py-0.5 font-medium ${status.className}`}>
           {status.label}
         </span>
       </div>
 
       {item ? (
         <>
-          <h3 className="mt-2 line-clamp-2 text-[13px] font-semibold leading-[1.35] text-content">
-            {item.title}
-          </h3>
-          {summary ? (
-            <p className="mt-1.5 line-clamp-3 text-[11px] leading-[1.45] text-content/55">
-              {summary}
-            </p>
-          ) : null}
+          <h3 className="mt-2 line-clamp-2 text-[13px] font-semibold leading-[1.35] text-content">{item.title}</h3>
+          {summary ? <p className="mt-1.5 line-clamp-3 text-[11px] leading-[1.45] text-content/55">{summary}</p> : null}
         </>
       ) : loadState === "idle" || loadState === "loading" ? (
         <GithubWorkItemCardSkeleton />
@@ -370,13 +302,10 @@ function GithubWorkItemCard({
             {parsed.kind === "pr" ? "Pull request" : "Issue"} #{parsed.number}
           </h3>
           {summary ? (
-            <p className="mt-1.5 line-clamp-3 text-[11px] leading-[1.45] text-content/55">
-              {summary}
-            </p>
+            <p className="mt-1.5 line-clamp-3 text-[11px] leading-[1.45] text-content/55">{summary}</p>
           ) : (
             <p className="mt-1 text-[11px] leading-relaxed text-content/50">
-              Details aren&apos;t available here, but the link can still be
-              opened on GitHub.
+              Details aren&apos;t available here, but the link can still be opened on GitHub.
             </p>
           )}
         </div>
@@ -384,12 +313,7 @@ function GithubWorkItemCard({
 
       {details?.author || updated ? (
         <div className="mt-2.5 flex min-w-0 items-center gap-1.5 text-[10px] text-content/45">
-          {details?.author ? (
-            <GithubPerson
-              name={details.author}
-              avatarUrl={details.authorAvatarUrl}
-            />
-          ) : null}
+          {details?.author ? <GithubPerson name={details.author} avatarUrl={details.authorAvatarUrl} /> : null}
           {details?.author && updated ? <span aria-hidden>·</span> : null}
           {updated ? <span className="shrink-0">Updated {updated}</span> : null}
         </div>
@@ -420,11 +344,7 @@ function GithubWorkItemCard({
                 <span className="truncate">{label.name}</span>
               </span>
             ))}
-            {labels.length > 3 ? (
-              <span className="px-1 text-[9px] text-content/35">
-                +{labels.length - 3}
-              </span>
-            ) : null}
+            {labels.length > 3 ? <span className="px-1 text-[9px] text-content/35">+{labels.length - 3}</span> : null}
           </div>
           {assignees.length > 0 ? (
             <div
@@ -432,12 +352,7 @@ function GithubWorkItemCard({
               aria-label={`Assigned to ${assignees.map((person) => person.login).join(", ")}`}
             >
               {assignees.slice(0, 3).map((person) => (
-                <GithubAvatar
-                  key={person.login}
-                  name={person.login}
-                  avatarUrl={person.avatarUrl}
-                  size={18}
-                />
+                <GithubAvatar key={person.login} name={person.login} avatarUrl={person.avatarUrl} size={18} />
               ))}
             </div>
           ) : null}
@@ -449,7 +364,7 @@ function GithubWorkItemCard({
         Click the chip to open on GitHub
       </div>
     </div>
-  );
+  )
 }
 
 function GithubWorkItemCardSkeleton() {
@@ -459,36 +374,20 @@ function GithubWorkItemCardSkeleton() {
       <div className="h-2 w-full rounded bg-content/[0.07] motion-safe:animate-pulse" />
       <div className="h-2 w-2/3 rounded bg-content/[0.07] motion-safe:animate-pulse" />
     </div>
-  );
+  )
 }
 
-function GithubPerson({
-  name,
-  avatarUrl,
-}: {
-  name: string;
-  avatarUrl?: string;
-}) {
+function GithubPerson({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <GithubAvatar name={name} avatarUrl={avatarUrl} size={16} />
-      <span className="min-w-0 truncate font-medium text-content/55">
-        {name}
-      </span>
+      <span className="min-w-0 truncate font-medium text-content/55">{name}</span>
     </span>
-  );
+  )
 }
 
-function GithubAvatar({
-  name,
-  avatarUrl,
-  size,
-}: {
-  name: string;
-  avatarUrl?: string;
-  size: number;
-}) {
-  const [failed, setFailed] = useState(!avatarUrl);
+function GithubAvatar({ name, avatarUrl, size }: { name: string; avatarUrl?: string; size: number }) {
+  const [failed, setFailed] = useState(!avatarUrl)
   if (!avatarUrl || failed) {
     return (
       <span
@@ -502,7 +401,7 @@ function GithubAvatar({
       >
         {name.trim().charAt(0).toUpperCase() || "?"}
       </span>
-    );
+    )
   }
   return (
     <img
@@ -516,7 +415,7 @@ function GithubAvatar({
       className="shrink-0 rounded-full border border-background-base bg-content/10 object-cover"
       style={{ width: size, height: size }}
     />
-  );
+  )
 }
 
 function workItemStatus(
@@ -528,34 +427,34 @@ function workItemStatus(
       Icon: kind === "pr" ? GitPullRequest : CircleDot,
       label: kind === "pr" ? "Pull request" : "Issue",
       className: "text-content/50",
-    };
+    }
   }
   if (item?.draft) {
     return {
       Icon: GitPullRequestDraft,
       label: "Draft",
       className: "text-content/50",
-    };
+    }
   }
   if (item?.state === "merged") {
     return {
       Icon: GitMerge,
       label: "Merged",
       className: "text-violet-400/90",
-    };
+    }
   }
   if (item?.state === "closed") {
     return {
       Icon: kind === "pr" ? GitPullRequestClosed : CircleX,
       label: "Closed",
       className: "text-rose-400/90",
-    };
+    }
   }
   return {
     Icon: kind === "pr" ? GitPullRequest : CircleDot,
     label: "Open",
     className: "text-emerald-400/90",
-  };
+  }
 }
 
 function plainTextSummary(value: string): string {
@@ -565,19 +464,17 @@ function plainTextSummary(value: string): string {
     .replace(/<[^>]+>/g, " ")
     .replace(/[`*_>#~|-]+/g, " ")
     .replace(/\s+/g, " ")
-    .trim();
+    .trim()
 }
 
 function labelColor(value: string): string {
-  return /^[\da-f]{6}$/i.test(value.trim())
-    ? `#${value.trim()}`
-    : "currentColor";
+  return /^[\da-f]{6}$/i.test(value.trim()) ? `#${value.trim()}` : "currentColor"
 }
 
 function openExternalLink(event: MouseEvent<HTMLAnchorElement>, url: string) {
-  event.preventDefault();
-  event.stopPropagation();
+  event.preventDefault()
+  event.stopPropagation()
   void openUrl(url).catch((error) => {
-    console.error("Failed to open web link:", error);
-  });
+    console.error("Failed to open web link:", error)
+  })
 }

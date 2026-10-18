@@ -1,4 +1,4 @@
-import type { Element, ElementContent, Root } from "hast";
+import type { Element, ElementContent, Root } from "hast"
 
 /*
  * Markdown reads a single newline inside a block as a soft break, which HTML
@@ -9,20 +9,7 @@ import type { Element, ElementContent, Root } from "hast";
  */
 
 /** Blocks whose text is prose, where a newline is a line break. */
-const BREAKABLE_TAGS = new Set([
-  "p",
-  "li",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "td",
-  "th",
-  "dt",
-  "dd",
-]);
+const BREAKABLE_TAGS = new Set(["p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th", "dt", "dd"])
 
 /** Block elements: a newline next to one is layout whitespace, not a break. */
 const BLOCK_TAGS = new Set([
@@ -53,22 +40,15 @@ const BLOCK_TAGS = new Set([
   "h6",
   "section",
   "figure",
-]);
+])
 
 /** Text inside these is literal, so a newline there is not a line break. */
-const LITERAL_TAGS = new Set([
-  "pre",
-  "code",
-  "kbd",
-  "samp",
-  "textarea",
-  "script",
-]);
+const LITERAL_TAGS = new Set(["pre", "code", "kbd", "samp", "textarea", "script"])
 
 export function rehypeHardBreaks() {
   return (tree: Root) => {
-    walk(tree, false, false);
-  };
+    walk(tree, false, false)
+  }
 }
 
 /**
@@ -77,43 +57,29 @@ export function rehypeHardBreaks() {
  * `afterBreak` keeps the newline mdast-to-hast writes after a `<br>` a
  * Markdown hard break already put there from adding a second one.
  */
-function walk(
-  parent: Root | Element,
-  breakable: boolean,
-  afterBreak: boolean,
-): void {
-  const tag = parent.type === "element" ? parent.tagName : "";
-  const inside = breakable || BREAKABLE_TAGS.has(tag);
-  const children: Array<Root["children"][number]> = [];
-  let followsBreak = afterBreak;
+function walk(parent: Root | Element, breakable: boolean, afterBreak: boolean): void {
+  const tag = parent.type === "element" ? parent.tagName : ""
+  const inside = breakable || BREAKABLE_TAGS.has(tag)
+  const children: Array<Root["children"][number]> = []
+  let followsBreak = afterBreak
 
   for (const [index, child] of parent.children.entries()) {
     if (
       child.type === "text" &&
       inside &&
-      isWrappedLine(
-        child.value,
-        parent.children[index - 1],
-        parent.children[index + 1],
-      )
+      isWrappedLine(child.value, parent.children[index - 1], parent.children[index + 1])
     ) {
-      children.push(
-        ...splitLines(
-          child.value,
-          followsBreak,
-          isInline(parent.children[index + 1]),
-        ),
-      );
+      children.push(...splitLines(child.value, followsBreak, isInline(parent.children[index + 1])))
     } else {
       if (child.type === "element" && !LITERAL_TAGS.has(child.tagName)) {
-        walk(child, inside, false);
+        walk(child, inside, false)
       }
-      children.push(child);
+      children.push(child)
     }
-    followsBreak = child.type === "element" && child.tagName === "br";
+    followsBreak = child.type === "element" && child.tagName === "br"
   }
 
-  parent.children = children;
+  parent.children = children
 }
 
 /**
@@ -128,15 +94,15 @@ function isWrappedLine(
   prev: Root["children"][number] | undefined,
   next: Root["children"][number] | undefined,
 ): boolean {
-  if (!value.includes("\n")) return false;
-  if (/\S/.test(value)) return true;
-  return isInline(prev) && isInline(next);
+  if (!value.includes("\n")) return false
+  if (/\S/.test(value)) return true
+  return isInline(prev) && isInline(next)
 }
 
 function isInline(node: Root["children"][number] | undefined): boolean {
-  if (!node) return false;
-  if (node.type === "text") return true;
-  return node.type === "element" && !BLOCK_TAGS.has(node.tagName);
+  if (!node) return false
+  if (node.type === "text") return true
+  return node.type === "element" && !BLOCK_TAGS.has(node.tagName)
 }
 
 /**
@@ -150,40 +116,31 @@ function isInline(node: Root["children"][number] | undefined): boolean {
  * because a text node can span lines and be followed by an inline element, or
  * follow a `<br>` that came from raw HTML rather than from Markdown.
  */
-function splitLines(
-  value: string,
-  afterBreak: boolean,
-  followedByInline: boolean,
-): ElementContent[] {
+function splitLines(value: string, afterBreak: boolean, followedByInline: boolean): ElementContent[] {
   if (!/\S/.test(value)) {
     // Only a newline between two inline nodes: it is the whole break.
-    return afterBreak ? [] : [lineBreak()];
+    return afterBreak ? [] : [lineBreak()]
   }
-  const lines = value.split("\n");
-  if (afterBreak && lines[0].trim() === "") lines.shift();
+  const lines = value.split("\n")
+  if (afterBreak && lines[0].trim() === "") lines.shift()
   // A trailing newline ends the block's last line, so it separates nothing.
-  while (
-    !followedByInline &&
-    lines.length > 0 &&
-    lines[lines.length - 1].trim() === ""
-  ) {
-    lines.pop();
+  while (!followedByInline && lines.length > 0 && lines[lines.length - 1].trim() === "") {
+    lines.pop()
   }
 
-  const nodes: ElementContent[] = [];
+  const nodes: ElementContent[] = []
   lines.forEach((line, index) => {
     if (index > 0) {
-      nodes.push(lineBreak());
+      nodes.push(lineBreak())
     }
-    const text = index === 0 ? line : line.replace(/^[ \t]+/, "");
-    const trimmed =
-      index === lines.length - 1 ? text : text.replace(/[ \t]+$/, "");
-    if (trimmed) nodes.push({ type: "text", value: trimmed });
-  });
+    const text = index === 0 ? line : line.replace(/^[ \t]+/, "")
+    const trimmed = index === lines.length - 1 ? text : text.replace(/[ \t]+$/, "")
+    if (trimmed) nodes.push({ type: "text", value: trimmed })
+  })
 
-  return nodes;
+  return nodes
 }
 
 function lineBreak(): ElementContent {
-  return { type: "element", tagName: "br", properties: {}, children: [] };
+  return { type: "element", tagName: "br", properties: {}, children: [] }
 }

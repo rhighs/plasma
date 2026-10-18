@@ -63,7 +63,10 @@ export function isCommandQuery(query: string): boolean {
 }
 
 function words(text: string): ReadonlyArray<string> {
-  return text.toLowerCase().split(/[^a-z0-9]+/).filter((part) => part !== "")
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((part) => part !== "")
 }
 
 /**
@@ -75,7 +78,10 @@ function words(text: string): ReadonlyArray<string> {
 export function matchRank(query: string, fields: ReadonlyArray<string | undefined>): number {
   const needle = query.trim().toLowerCase()
   if (needle === "") return 1
-  const haystack = fields.filter((field) => field !== undefined).join(" ").toLowerCase()
+  const haystack = fields
+    .filter((field) => field !== undefined)
+    .join(" ")
+    .toLowerCase()
   if (haystack === "") return 0
   if (haystack.startsWith(needle)) return 4
   if (words(haystack).some((word) => word.startsWith(needle))) return 3
@@ -111,12 +117,7 @@ export function searchSessionEntries(
   return entries
     .map((entry) => ({
       entry,
-      rank: matchRank(needle, [
-        entry.session.title,
-        entry.session.session_id,
-        entry.machineName,
-        workspace?.(entry),
-      ]),
+      rank: matchRank(needle, [entry.session.title, entry.session.session_id, entry.machineName, workspace?.(entry)]),
     }))
     .filter((hit) => hit.rank > 0)
     .sort((a, b) => b.rank - a.rank || b.entry.session.last_activity_at - a.entry.session.last_activity_at)
@@ -139,7 +140,12 @@ export function SearchScreen(props: SearchScreenProps) {
   // has a rail beside it. A phone is the narrow case; a wide window gets a
   // wider column rather than a second pane, because a second pane is what this
   // product deliberately does not have.
-  const column = { alignSelf: "center" as const, maxWidth: width >= 900 ? 640 : 560, padding: theme.space.lg, width: "100%" as const }
+  const column = {
+    alignSelf: "center" as const,
+    maxWidth: width >= 900 ? 640 : 560,
+    padding: theme.space.lg,
+    width: "100%" as const,
+  }
 
   if (lists.status === "loading" && lists.data === undefined) {
     return (
@@ -186,8 +192,8 @@ export function SearchScreen(props: SearchScreenProps) {
                 reach: a hint that leads to an empty section is worse than no
                 hint. Transcripts are never searched, because the control plane
                 keeps no session content. */}
-            {commandsAvailable ? `${commandPrefix} lists only commands. ` : ""}A query matches titles, ids, machines
-            and workspace names; transcripts are not searchable from here.
+            {commandsAvailable ? `${commandPrefix} lists only commands. ` : ""}A query matches titles, ids, machines and
+            workspace names; transcripts are not searchable from here.
           </Text>
           {machineScope === undefined ? null : (
             <Row>

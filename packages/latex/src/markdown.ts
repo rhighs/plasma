@@ -11,8 +11,8 @@ import {
   type RenderContext,
 } from "@opentui/core"
 import stringWidth from "string-width"
-import { renderLatex } from "./render"
-import { LatexParseError, type MathLayout } from "./types"
+import { renderLatex } from "./render.js"
+import { LatexParseError, type MathLayout } from "./types.js"
 
 export type LatexOptions = {
   text: ColorInput

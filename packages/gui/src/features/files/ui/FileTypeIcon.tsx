@@ -1,14 +1,14 @@
-import { memo, useMemo, useSyncExternalStore } from "react";
+import { memo, useMemo, useSyncExternalStore } from "react"
 
 type Props = {
-  name: string;
-  isDir: boolean;
-  isOpen?: boolean;
-  isRoot?: boolean;
-  size?: number;
-};
+  name: string
+  isDir: boolean
+  isOpen?: boolean
+  isRoot?: boolean
+  size?: number
+}
 
-type IconPack = typeof import("react-material-icon-theme");
+type IconPack = typeof import("react-material-icon-theme")
 
 /**
  * The Material icon pack inlines every glyph as a component — ~1.1 MB, the
@@ -16,28 +16,28 @@ type IconPack = typeof import("react-material-icon-theme");
  * first paint and hold a same-sized blank until it lands, so the app starts
  * without it and nothing reflows when it arrives.
  */
-let pack: IconPack | null = null;
-let loading: Promise<void> | null = null;
-const listeners = new Set<() => void>();
+let pack: IconPack | null = null
+let loading: Promise<void> | null = null
+const listeners = new Set<() => void>()
 
 function loadPack() {
-  if (pack || loading) return;
+  if (pack || loading) return
   loading = import("react-material-icon-theme").then((mod) => {
-    pack = mod;
-    for (const listener of listeners) listener();
-  });
+    pack = mod
+    for (const listener of listeners) listener()
+  })
 }
 
 function subscribe(onStoreChange: () => void) {
-  listeners.add(onStoreChange);
-  loadPack();
+  listeners.add(onStoreChange)
+  loadPack()
   return () => {
-    listeners.delete(onStoreChange);
-  };
+    listeners.delete(onStoreChange)
+  }
 }
 
 function getSnapshot() {
-  return pack;
+  return pack
 }
 
 /** Filename maps to the matching Material Icon Theme icon. */
@@ -48,26 +48,20 @@ export const FileTypeIcon = memo(function FileTypeIcon({
   isRoot = false,
   size = 16,
 }: Props) {
-  const icons = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const icons = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
   const iconName = icons
     ? isDir
       ? icons.getFolderIcon({ folderName: name, isOpen, isRoot })
       : resolveFileIcon(icons, name)
-    : "";
-  const svg = icons?.getIconSvg(iconName) ?? "";
+    : ""
+  const svg = icons?.getIconSvg(iconName) ?? ""
   // React compares this prop by identity. A fresh object replaces the SVG
   // subtree even when the glyph is unchanged (for example, on resize).
-  const markup = useMemo(() => ({ __html: svg }), [svg]);
+  const markup = useMemo(() => ({ __html: svg }), [svg])
 
   if (!icons) {
-    return (
-      <span
-        aria-hidden
-        className="inline-block shrink-0"
-        style={{ width: size, height: size }}
-      />
-    );
+    return <span aria-hidden className="inline-block shrink-0" style={{ width: size, height: size }} />
   }
 
   return (
@@ -77,8 +71,8 @@ export const FileTypeIcon = memo(function FileTypeIcon({
       style={{ width: size, height: size }}
       dangerouslySetInnerHTML={markup}
     />
-  );
-});
+  )
+})
 
 /**
  * The package only checks `fileExtension` when that prop is set — it does not
@@ -86,32 +80,32 @@ export const FileTypeIcon = memo(function FileTypeIcon({
  * (`d.ts`, then `ts`) so `.rs` / `.toml` / `.json` resolve by compound suffix.
  */
 function resolveFileIcon(icons: IconPack, fileName: string): string {
-  const key = fileName.toLowerCase();
+  const key = fileName.toLowerCase()
   const fromName = icons.getFileIcon({
     fileName: key,
     fallback: "",
     iconPack: "",
-  });
-  if (fromName) return fromName;
+  })
+  if (fromName) return fromName
 
   for (const ext of compoundExtensions(key)) {
     const fromExt = icons.getFileIcon({
       fileExtension: ext,
       fallback: "",
       iconPack: "",
-    });
-    if (fromExt) return fromExt;
+    })
+    if (fromExt) return fromExt
   }
 
-  return "file";
+  return "file"
 }
 
 function compoundExtensions(fileName: string): string[] {
-  const parts = fileName.split(".");
-  const start = parts[0] === "" ? 1 : 0;
-  const exts: string[] = [];
+  const parts = fileName.split(".")
+  const start = parts[0] === "" ? 1 : 0
+  const exts: string[] = []
   for (let i = start + 1; i < parts.length; i++) {
-    exts.push(parts.slice(i).join("."));
+    exts.push(parts.slice(i).join("."))
   }
-  return exts;
+  return exts
 }

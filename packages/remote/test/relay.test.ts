@@ -1,5 +1,6 @@
 import { CommandLog } from "@supercode/remote/command-log"
 import { RelayExecutor } from "@supercode/remote/relay"
+import type { RemoteFrame } from "@supercode/schema/remote-frame"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { mkdtempSync } from "node:fs"
@@ -45,7 +46,9 @@ function calls(overrides: Partial<Record<string, () => Promise<unknown>>> = {}) 
       },
       diff: (input: unknown) => {
         seen.push(`diff:${JSON.stringify(input)}`)
-        return overrides.diff?.() ?? Promise.resolve([{ file: "src/a.ts", additions: 1, deletions: 0, status: "modified" }])
+        return (
+          overrides.diff?.() ?? Promise.resolve([{ file: "src/a.ts", additions: 1, deletions: 0, status: "modified" }])
+        )
       },
     },
     permission: {
@@ -68,14 +71,15 @@ function calls(overrides: Partial<Record<string, () => Promise<unknown>>> = {}) 
   return { client, seen }
 }
 
-const frame = (over: Partial<Record<string, unknown>> = {}) =>
-  ({
-    t: "req",
-    id: "rq_1",
-    method: "session.list",
-    params: {},
-    ...over,
-  }) as never
+const frame = (over: Partial<RemoteFrame.Request> = {}): RemoteFrame.Request => ({
+  t: "req",
+  id: "rq_1",
+  method: "session.list",
+  params: {},
+  ...over,
+})
+
+const failureCode = (answer: RemoteFrame.Response): string | undefined => (answer.ok ? undefined : answer.error.code)
 
 describe("relay executor", () => {
   test("an unimplemented method is refused rather than guessed at", async () => {
@@ -94,7 +98,7 @@ describe("relay executor", () => {
   test("a method that needs a session id says so instead of calling the server", async () => {
     const { client, seen } = calls()
     const answer = await Effect.runPromise(RelayExecutor.execute(client, frame({ method: "session.interrupt" })))
-    expect((answer as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+    expect(failureCode(answer)).toBe("invalid_request")
     expect(seen).toEqual([])
   })
 
@@ -148,7 +152,7 @@ describe("relay executor", () => {
       ),
     )
 
-    expect((answer as { error?: { code?: string } }).error?.code).toBe("local_error")
+    expect(failureCode(answer)).toBe("local_error")
     // The call failed to arrive, so nothing ran and the log must not claim it did.
     expect((await Effect.runPromise(log.get("msg_1")))?.status).toBe("unknown")
     await Effect.runPromise(log.close)
@@ -181,7 +185,7 @@ describe("relay executor: the transcript, diff and approval reads", () => {
       RelayExecutor.execute(client, frame({ method: "session.diff", params: { sessionID: "sc_1", from: 42 } })),
     )
 
-    expect((answer as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+    expect(failureCode(answer)).toBe("invalid_request")
     expect(seen).toEqual([])
   })
 
@@ -237,7 +241,9 @@ describe("relay executor: the transcript, diff and approval reads", () => {
       ),
     )
 
-    expect(seen).toEqual(['permission.reply:{"sessionID":"sc_1","requestID":"per_1","decision":"reject","message":"not this file"}'])
+    expect(seen).toEqual([
+      'permission.reply:{"sessionID":"sc_1","requestID":"per_1","decision":"reject","message":"not this file"}',
+    ])
   })
 
   test("a reply that is not a decision is refused before anything runs", async () => {
@@ -249,7 +255,7 @@ describe("relay executor: the transcript, diff and approval reads", () => {
           frame({ method: "session.permission.reply", params: { sessionID: "sc_1", requestID: "per_1", decision } }),
         ),
       )
-      expect((answer as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+      expect(failureCode(answer)).toBe("invalid_request")
     }
     // Free text of the wrong kind is refused too: dropping it would silently
     // drop the user's words from the decision.
@@ -307,7 +313,7 @@ describe("relay executor: the transcript, diff and approval reads", () => {
     })
     const answer = await Effect.runPromise(RelayExecutor.execute(client, reply, { log }))
 
-    expect((answer as { error?: { code?: string } }).error?.code).toBe("invalid_request")
+    expect(failureCode(answer)).toBe("invalid_request")
     expect(seen.filter((entry) => entry.startsWith("permission.reply:"))).toHaveLength(0)
     await Effect.runPromise(log.close)
   })

@@ -235,7 +235,7 @@ function merge<T extends object>(base: T, override: Partial<T> | undefined): T {
   if (override === undefined) return base
   const set = Object.entries(override).filter(([, value]) => value !== undefined)
   if (set.length === 0) return base
-  return Object.assign({}, base, Object.fromEntries(set)) as T
+  return Object.assign({}, base, Object.fromEntries(set))
 }
 
 /** Splits `#rrggbb` into its three channels, or `null` when the value is not one. */

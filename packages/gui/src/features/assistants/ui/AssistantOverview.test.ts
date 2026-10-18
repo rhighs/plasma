@@ -1,17 +1,17 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AssistantOverview, type AssistantOverviewTab } from "./AssistantOverview";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { AssistantOverview, type AssistantOverviewTab } from "./AssistantOverview"
 
 vi.mock("../model/assistantHabits", async (original) => ({
   ...(await original<object>()),
   loadHabits: async () => [],
-}));
+}))
 
 vi.mock("./AssistantChangesView", () => ({
   AssistantChangesView: () => createElement("p", { "data-changes-view": "" }),
-}));
+}))
 
 vi.mock("../../sessions/data/sessionStore", async (original) => ({
   ...(await original<object>()),
@@ -28,36 +28,32 @@ vi.mock("../../sessions/data/sessionStore", async (original) => ({
       updatedAt: 1,
     })),
   getSession: async () => null,
-}));
+}))
 
-let container: HTMLDivElement;
-let root: Root;
+let container: HTMLDivElement
+let root: Root
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   vi.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
       disconnect() {}
     },
-  );
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  )
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
 
-async function render(
-  tab: AssistantOverviewTab,
-  onTabChange = vi.fn(),
-  extra: Record<string, unknown> = {},
-) {
+async function render(tab: AssistantOverviewTab, onTabChange = vi.fn(), extra: Record<string, unknown> = {}) {
   await act(async () =>
     root.render(
       createElement(AssistantOverview, {
@@ -92,67 +88,52 @@ async function render(
         ...extra,
       }),
     ),
-  );
-  return onTabChange;
+  )
+  return onTabChange
 }
 
 function tabs() {
-  return [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  return [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
 }
 
 it("names only the open tab, with its count, and switches tabs", async () => {
-  const onTabChange = await render("sessions");
-  const labels = tabs().map((tab) =>
-    tab.querySelector("[data-tab-label]")!.getAttribute("data-tab-label"),
-  );
-  expect(labels).toEqual(["open", "closed", "closed", "closed"]);
-  expect(tabs().map((tab) => tab.getAttribute("aria-label"))).toEqual([
-    "Sessions",
-    "Documents",
-    "Habits",
-    "Changes",
-  ]);
-  expect(tabs()[0].textContent).toBe("Sessions2");
-  expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
-  act(() => tabs()[1].click());
-  expect(onTabChange).toHaveBeenCalledWith("documents");
-});
+  const onTabChange = await render("sessions")
+  const labels = tabs().map((tab) => tab.querySelector("[data-tab-label]")!.getAttribute("data-tab-label"))
+  expect(labels).toEqual(["open", "closed", "closed", "closed"])
+  expect(tabs().map((tab) => tab.getAttribute("aria-label"))).toEqual(["Sessions", "Documents", "Habits", "Changes"])
+  expect(tabs()[0].textContent).toBe("Sessions2")
+  expect(tabs()[0].getAttribute("aria-selected")).toBe("true")
+  act(() => tabs()[1].click())
+  expect(onTabChange).toHaveBeenCalledWith("documents")
+})
 
 it("toggles activity from beside the panel toggle", async () => {
-  const onTabChange = await render("documents");
+  const onTabChange = await render("documents")
   const button = () =>
-    container.querySelector<HTMLButtonElement>(
-      '[aria-label="Show activity"], [aria-label="Hide activity"]',
-    )!;
-  expect(button().getAttribute("aria-pressed")).toBe("false");
-  expect(
-    button().querySelector("[data-tab-label]")!.getAttribute("data-tab-label"),
-  ).toBe("closed");
-  act(() => button().click());
-  expect(onTabChange).toHaveBeenLastCalledWith("activity");
-  await render("activity", onTabChange);
-  expect(button().getAttribute("aria-label")).toBe("Hide activity");
-  expect(button().getAttribute("aria-pressed")).toBe("true");
-  expect(
-    button().querySelector("[data-tab-label]")!.getAttribute("data-tab-label"),
-  ).toBe("open");
-  expect(button().textContent).toBe("Activity");
-  act(() => button().click());
-  expect(onTabChange).toHaveBeenLastCalledWith("documents");
-});
+    container.querySelector<HTMLButtonElement>('[aria-label="Show activity"], [aria-label="Hide activity"]')!
+  expect(button().getAttribute("aria-pressed")).toBe("false")
+  expect(button().querySelector("[data-tab-label]")!.getAttribute("data-tab-label")).toBe("closed")
+  act(() => button().click())
+  expect(onTabChange).toHaveBeenLastCalledWith("activity")
+  await render("activity", onTabChange)
+  expect(button().getAttribute("aria-label")).toBe("Hide activity")
+  expect(button().getAttribute("aria-pressed")).toBe("true")
+  expect(button().querySelector("[data-tab-label]")!.getAttribute("data-tab-label")).toBe("open")
+  expect(button().textContent).toBe("Activity")
+  act(() => button().click())
+  expect(onTabChange).toHaveBeenLastCalledWith("documents")
+})
 
 it("shows the picked turn's activity, or how to pick one", async () => {
-  await render("activity");
-  const panel = container.querySelector('[data-assistant-overview="activity"]')!;
-  expect(panel.textContent).toContain(
-    "Select the activity on one of Broski's messages",
-  );
+  await render("activity")
+  const panel = container.querySelector('[data-assistant-overview="activity"]')!
+  expect(panel.textContent).toContain("Select the activity on one of Broski's messages")
   await render("activity", vi.fn(), {
     activity: createElement("p", { "data-trail": "" }, "Steps"),
-  });
-  expect(panel.querySelector("[data-trail]")?.textContent).toBe("Steps");
-  expect(panel.textContent).not.toContain("Select the activity");
-});
+  })
+  expect(panel.querySelector("[data-trail]")?.textContent).toBe("Steps")
+  expect(panel.textContent).not.toContain("Select the activity")
+})
 
 const changes = (totals: unknown) => ({
   changes: {
@@ -162,67 +143,50 @@ const changes = (totals: unknown) => ({
     request: {},
     projects: [],
   },
-});
+})
 
 it("always offers a Changes tab and keeps its view mounted once opened", async () => {
-  await render("sessions", vi.fn(), changes(null));
-  expect(tabs()[3].getAttribute("aria-label")).toBe("Changes");
-  expect(container.querySelector("[data-changes-view]")).toBeNull();
-  const onTabChange = vi.fn();
-  await render(
-    "changes",
-    onTabChange,
-    changes({ files: 3, additions: 12, deletions: 4 }),
-  );
-  expect(tabs()[3].textContent).toBe("Changes3");
-  expect(container.querySelector("[data-changes-view]")).not.toBeNull();
+  await render("sessions", vi.fn(), changes(null))
+  expect(tabs()[3].getAttribute("aria-label")).toBe("Changes")
+  expect(container.querySelector("[data-changes-view]")).toBeNull()
+  const onTabChange = vi.fn()
+  await render("changes", onTabChange, changes({ files: 3, additions: 12, deletions: 4 }))
+  expect(tabs()[3].textContent).toBe("Changes3")
+  expect(container.querySelector("[data-changes-view]")).not.toBeNull()
   // Another tab keeps the view mounted, hidden, so a commit draft survives.
-  await render("sessions", onTabChange, changes(null));
-  expect(tabs()[3].getAttribute("aria-label")).toBe("Changes");
-  expect(
-    container.querySelector("[data-changes-view]")!.closest("[hidden]"),
-  ).not.toBeNull();
-});
+  await render("sessions", onTabChange, changes(null))
+  expect(tabs()[3].getAttribute("aria-label")).toBe("Changes")
+  expect(container.querySelector("[data-changes-view]")!.closest("[hidden]")).not.toBeNull()
+})
 
 it("dots the folded Changes icon while there are changes", async () => {
-  await render("sessions", vi.fn(), changes(null));
-  expect(tabs()[3].querySelector("[data-changes-dot]")).toBeNull();
-  await render(
-    "sessions",
-    vi.fn(),
-    changes({ files: 2, additions: 3, deletions: 1 }),
-  );
-  expect(tabs()[3].querySelector("[data-changes-dot]")).not.toBeNull();
+  await render("sessions", vi.fn(), changes(null))
+  expect(tabs()[3].querySelector("[data-changes-dot]")).toBeNull()
+  await render("sessions", vi.fn(), changes({ files: 2, additions: 3, deletions: 1 }))
+  expect(tabs()[3].querySelector("[data-changes-dot]")).not.toBeNull()
   // Open, the tab names its count instead.
-  await render(
-    "changes",
-    vi.fn(),
-    changes({ files: 2, additions: 3, deletions: 1 }),
-  );
-  expect(tabs()[3].querySelector("[data-changes-dot]")).toBeNull();
-});
+  await render("changes", vi.fn(), changes({ files: 2, additions: 3, deletions: 1 }))
+  expect(tabs()[3].querySelector("[data-changes-dot]")).toBeNull()
+})
 
 it("lists every session it started, newest first", async () => {
-  await render("sessions");
-  const rows = [...container.querySelectorAll("[data-assistant-session]")];
-  expect(rows.map((row) => row.getAttribute("data-assistant-session"))).toEqual([
-    "b",
-    "a",
-  ]);
-});
+  await render("sessions")
+  const rows = [...container.querySelectorAll("[data-assistant-session]")]
+  expect(rows.map((row) => row.getAttribute("data-assistant-session"))).toEqual(["b", "a"])
+})
 
 it("shows documents in their own tab, and a new-habit button only on Habits", async () => {
-  await render("documents");
-  expect(container.querySelector('[data-assistant-document="d1"]')).not.toBeNull();
-  expect(container.querySelector('[aria-label="New habit"]')).toBeNull();
-  await render("habits");
-  expect(container.querySelector('[aria-label="New habit"]')).not.toBeNull();
-});
+  await render("documents")
+  expect(container.querySelector('[data-assistant-document="d1"]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="New habit"]')).toBeNull()
+  await render("habits")
+  expect(container.querySelector('[aria-label="New habit"]')).not.toBeNull()
+})
 
 it("opens a session over the list, at the same width, with back, workspace and hide", async () => {
-  const onBackFromSession = vi.fn();
-  const onOpenSessionInWorkspace = vi.fn();
-  const onClose = vi.fn();
+  const onBackFromSession = vi.fn()
+  const onOpenSessionInWorkspace = vi.fn()
+  const onClose = vi.fn()
   await render("sessions", vi.fn(), {
     shownSession: {
       sessionId: "a",
@@ -232,37 +196,31 @@ it("opens a session over the list, at the same width, with back, workspace and h
     onBackFromSession,
     onOpenSessionInWorkspace,
     onClose,
-  });
+  })
   // The same panel, not another sidebar beside or instead of it.
-  expect(container.querySelectorAll("aside")).toHaveLength(1);
-  const page = container.querySelector("[data-assistant-launched-session]")!;
-  expect(page.querySelector("[data-pane]")).not.toBeNull();
+  expect(container.querySelectorAll("aside")).toHaveLength(1)
+  const page = container.querySelector("[data-assistant-launched-session]")!
+  expect(page.querySelector("[data-pane]")).not.toBeNull()
   // The list stays beneath, out of reach while the session covers it.
-  expect(
-    container.querySelector("[data-assistant-session]")!.closest("[inert]"),
-  ).not.toBeNull();
+  expect(container.querySelector("[data-assistant-session]")!.closest("[inert]")).not.toBeNull()
   const button = (label: string) =>
-    page.parentElement!.querySelector<HTMLButtonElement>(
-      `button[aria-label="${label}"]`,
-    )!;
-  act(() => button("Back").click());
-  expect(onBackFromSession).toHaveBeenCalledOnce();
-  await act(async () => button("Open in workspace").click());
-  expect(onOpenSessionInWorkspace).toHaveBeenCalledWith("a");
-  act(() => button("Hide overview").click());
-  expect(onClose).toHaveBeenCalledOnce();
-});
+    page.parentElement!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  act(() => button("Back").click())
+  expect(onBackFromSession).toHaveBeenCalledOnce()
+  await act(async () => button("Open in workspace").click())
+  expect(onOpenSessionInWorkspace).toHaveBeenCalledWith("a")
+  act(() => button("Hide overview").click())
+  expect(onClose).toHaveBeenCalledOnce()
+})
 
 it("opens a document over its tab with a way back", async () => {
-  const onBackFromDocument = vi.fn();
+  const onBackFromDocument = vi.fn()
   await render("documents", vi.fn(), {
     shownDocumentId: "d1",
     onBackFromDocument,
-  });
-  const page = container.querySelector("[data-assistant-document-page]")!;
-  expect(page).not.toBeNull();
-  act(() =>
-    page.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click(),
-  );
-  expect(onBackFromDocument).toHaveBeenCalledOnce();
-});
+  })
+  const page = container.querySelector("[data-assistant-document-page]")!
+  expect(page).not.toBeNull()
+  act(() => page.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click())
+  expect(onBackFromDocument).toHaveBeenCalledOnce()
+})

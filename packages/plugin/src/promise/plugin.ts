@@ -64,6 +64,6 @@ export interface Plugin {
   readonly setup: (context: Context) => Promise<Cleanup | void> | Cleanup | void
 }
 
-export function define(plugin: Plugin) {
+export function define(plugin: Plugin): Plugin {
   return plugin
 }

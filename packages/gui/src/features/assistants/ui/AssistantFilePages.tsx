@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { isImeComposition } from "../../../shared/lib/keyboard";
-import { IconButton } from "../../../app/shell/TitleBar";
-import { Pencil, Plus, StickyNote, Trash2 } from "../../../shared/ui/icons";
-import type { AssistantLook, AssistantState } from "../model/assistant";
+import { useEffect, useRef, useState } from "react"
+import { isImeComposition } from "../../../shared/lib/keyboard"
+import { IconButton } from "../../../app/shell/TitleBar"
+import { Pencil, Plus, StickyNote, Trash2 } from "../../../shared/ui/icons"
+import type { AssistantLook, AssistantState } from "../model/assistant"
 import {
   AssistantFileConflict,
   editAssistantFile,
   loadAssistantFiles,
   subscribeAssistantFiles,
   type AssistantFiles,
-} from "../model/assistantFiles";
+} from "../model/assistantFiles"
 import {
   addMemoryEntry,
   memoryDate,
@@ -18,38 +18,27 @@ import {
   withLineEdited,
   withoutLine,
   type MemoryLine,
-} from "../model/assistantMemory";
-import { HabitButton } from "./AssistantHabits";
-import {
-  AutoTextarea,
-  Empty,
-  FileField,
-  MemoryGauge,
-  PageHeader,
-} from "./assistantPanelParts";
+} from "../model/assistantMemory"
+import { HabitButton } from "./AssistantHabits"
+import { AutoTextarea, Empty, FileField, MemoryGauge, PageHeader } from "./assistantPanelParts"
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
-});
+})
 
 function shortDate(date: string): string {
-  const [year, month, day] = date.split("-").map(Number);
-  return dateFormat.format(new Date(year, month - 1, day));
+  const [year, month, day] = date.split("-").map(Number)
+  return dateFormat.format(new Date(year, month - 1, day))
 }
 
-type MemoryFact = MemoryLine & { line: string };
+type MemoryFact = MemoryLine & { line: string }
 
 /** Locate the original fact after other writers have inserted or moved rows. */
 function factIndex(memory: string, original: string): number {
-  const indices = memory
-    .split("\n")
-    .flatMap((line, index) => (line === original ? [index] : []));
-  if (indices.length !== 1)
-    throw new Error(
-      "This memory changed or is ambiguous. Check it before trying again.",
-    );
-  return indices[0];
+  const indices = memory.split("\n").flatMap((line, index) => (line === original ? [index] : []))
+  if (indices.length !== 1) throw new Error("This memory changed or is ambiguous. Check it before trying again.")
+  return indices[0]
 }
 
 /** The soul as its markdown source, editable in place; saved when you leave it. */
@@ -59,10 +48,10 @@ export function SoulPage({
   files,
   onBack,
 }: {
-  assistantId: string;
-  agent: AssistantLook;
-  files: AssistantFiles | undefined;
-  onBack?: () => void;
+  assistantId: string
+  agent: AssistantLook
+  files: AssistantFiles | undefined
+  onBack?: () => void
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-assistant-soul>
@@ -84,7 +73,7 @@ export function SoulPage({
         )}
       </div>
     </div>
-  );
+  )
 }
 
 /** What the Assistant remembers, one fact per row; click a fact to reword it. */
@@ -93,31 +82,29 @@ export function MemoryPage({
   files,
   onBack,
 }: {
-  assistantId: string;
-  files: AssistantFiles | undefined;
-  onBack?: () => void;
+  assistantId: string
+  files: AssistantFiles | undefined
+  onBack?: () => void
 }) {
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<MemoryFact>();
-  const [saveError, setSaveError] = useState<string>();
-  const lines = files?.memory.split("\n") ?? [];
+  const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<MemoryFact>()
+  const [saveError, setSaveError] = useState<string>()
+  const lines = files?.memory.split("\n") ?? []
   const facts: MemoryFact[] = files
     ? memoryLines(files.memory).map((fact) => ({
         ...fact,
         line: lines[fact.index],
       }))
-    : [];
+    : []
   // Keep the editor and its draft even if a reload removes the original row.
   if (editing && !facts.some((fact) => fact.line === editing.line))
-    facts.splice(Math.min(editing.index, facts.length), 0, editing);
-  const editingIndex = editing
-    ? facts.findIndex((fact) => fact.line === editing.line)
-    : -1;
+    facts.splice(Math.min(editing.index, facts.length), 0, editing)
+  const editingIndex = editing ? facts.findIndex((fact) => fact.line === editing.line) : -1
   const save = async (edit: (memory: string) => string): Promise<boolean> => {
     try {
-      await editAssistantFile(assistantId, "memory", edit);
-      setSaveError(undefined);
-      return true;
+      await editAssistantFile(assistantId, "memory", edit)
+      setSaveError(undefined)
+      return true
     } catch (error) {
       setSaveError(
         error instanceof AssistantFileConflict
@@ -125,12 +112,11 @@ export function MemoryPage({
           : error instanceof Error
             ? error.message
             : String(error),
-      );
-      return false;
+      )
+      return false
     }
-  };
-  const forget = (line: string) =>
-    save((memory) => withoutLine(memory, factIndex(memory, line)));
+  }
+  const forget = (line: string) => save((memory) => withoutLine(memory, factIndex(memory, line)))
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-assistant-memory>
       <PageHeader title="Memory" onBack={onBack}>
@@ -139,8 +125,8 @@ export function MemoryPage({
             label="Add memory"
             disabled={adding}
             onClick={() => {
-              setEditing(undefined);
-              setAdding(true);
+              setEditing(undefined)
+              setAdding(true)
             }}
           >
             <Plus className="size-3.5" strokeWidth={1.75} />
@@ -167,19 +153,13 @@ export function MemoryPage({
                   placeholder="Something it should remember"
                   // Enter saves and leaves the field open for the next one.
                   keepOpen
-                  onSave={(fact) =>
-                    save(
-                      (memory) =>
-                        addMemoryEntry(memory, memoryEntry(fact, memoryDate()))
-                          .text,
-                    )
-                  }
+                  onSave={(fact) => save((memory) => addMemoryEntry(memory, memoryEntry(fact, memoryDate())).text)}
                   onClose={() => setAdding(false)}
                 />
               </li>
             ) : null}
             {facts.map((fact, index) => {
-              const edit = editingIndex === index ? editing : undefined;
+              const edit = editingIndex === index ? editing : undefined
               return edit ? (
                 <li key={`editing:${edit.line}`} data-memory-line={fact.index}>
                   <FactEditor
@@ -188,20 +168,9 @@ export function MemoryPage({
                     onSave={(text) =>
                       text === edit.text
                         ? Promise.resolve(true)
-                        : save((memory) =>
-                            withLineEdited(
-                              memory,
-                              factIndex(memory, edit.line),
-                              text,
-                              memoryDate(),
-                            ),
-                          )
+                        : save((memory) => withLineEdited(memory, factIndex(memory, edit.line), text, memoryDate()))
                     }
-                    onClose={() =>
-                      setEditing((current) =>
-                        current === edit ? undefined : current,
-                      )
-                    }
+                    onClose={() => setEditing((current) => (current === edit ? undefined : current))}
                   />
                 </li>
               ) : (
@@ -212,14 +181,14 @@ export function MemoryPage({
                   date={fact.date}
                   struck={fact.struck}
                   onEdit={() => {
-                    setAdding(false);
-                    setEditing(fact);
+                    setAdding(false)
+                    setEditing(fact)
                   }}
                   onForget={() => {
-                    void forget(fact.line);
+                    void forget(fact.line)
                   }}
                 />
-              );
+              )
             })}
           </ul>
         )}
@@ -230,7 +199,7 @@ export function MemoryPage({
         </div>
       ) : null}
     </div>
-  );
+  )
 }
 
 function FactIcon({ dim = false }: { dim?: boolean }) {
@@ -243,7 +212,7 @@ function FactIcon({ dim = false }: { dim?: boolean }) {
     >
       <StickyNote className="size-3.5" strokeWidth={1.75} />
     </span>
-  );
+  )
 }
 
 /** One fact, laid out like a habit: its text, when it was noted, and actions on hover. */
@@ -255,41 +224,30 @@ function FactRow({
   onEdit,
   onForget,
 }: {
-  index: number;
-  text: string;
-  date?: string;
-  struck?: boolean;
-  onEdit: () => void;
-  onForget: () => void;
+  index: number
+  text: string
+  date?: string
+  struck?: boolean
+  onEdit: () => void
+  onForget: () => void
 }) {
   const body = (
     <>
       <FactIcon dim={struck} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span
-          className={`truncate text-[12px] leading-5 ${
-            struck ? "text-content/35 line-through" : "text-content/85"
-          }`}
+          className={`truncate text-[12px] leading-5 ${struck ? "text-content/35 line-through" : "text-content/85"}`}
         >
           {text}
         </span>
-        {date ? (
-          <span className="text-[11px] leading-4 text-content/40">
-            {shortDate(date)}
-          </span>
-        ) : null}
+        {date ? <span className="text-[11px] leading-4 text-content/40">{shortDate(date)}</span> : null}
       </span>
     </>
-  );
+  )
   return (
-    <li
-      data-memory-line={index}
-      className="group/fact flex items-center rounded-md hover:bg-content/5"
-    >
+    <li data-memory-line={index} className="group/fact flex items-center rounded-md hover:bg-content/5">
       {struck ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-2">
-          {body}
-        </div>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-2">{body}</div>
       ) : (
         <button
           type="button"
@@ -310,7 +268,7 @@ function FactRow({
         </HabitButton>
       </span>
     </li>
-  );
+  )
 }
 
 /**
@@ -325,42 +283,42 @@ function FactEditor({
   onSave,
   onClose,
 }: {
-  label: string;
-  initial: string;
-  placeholder?: string;
+  label: string
+  initial: string
+  placeholder?: string
   /** Clear the field after a save instead of closing it, for adding several. */
-  keepOpen?: boolean;
-  onSave: (fact: string) => Promise<boolean>;
-  onClose: () => void;
+  keepOpen?: boolean
+  onSave: (fact: string) => Promise<boolean>
+  onClose: () => void
 }) {
-  const [draft, setDraft] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const closed = useRef(false);
-  const pending = useRef(false);
-  const closeAfterSave = useRef(false);
+  const [draft, setDraft] = useState(initial)
+  const [saving, setSaving] = useState(false)
+  const closed = useRef(false)
+  const pending = useRef(false)
+  const closeAfterSave = useRef(false)
   const commit = async (close: boolean) => {
-    if (closed.current) return;
+    if (closed.current) return
     if (pending.current) {
-      if (close) closeAfterSave.current = true;
-      return;
+      if (close) closeAfterSave.current = true
+      return
     }
-    closeAfterSave.current = close;
-    const fact = draft.replace(/\s+/g, " ").trim();
+    closeAfterSave.current = close
+    const fact = draft.replace(/\s+/g, " ").trim()
     if (fact) {
-      pending.current = true;
-      setSaving(true);
-      const saved = await onSave(fact);
-      pending.current = false;
-      setSaving(false);
-      if (!saved || closed.current) return;
+      pending.current = true
+      setSaving(true)
+      const saved = await onSave(fact)
+      pending.current = false
+      setSaving(false)
+      if (!saved || closed.current) return
     }
     if (keepOpen && fact && !closeAfterSave.current) {
-      setDraft("");
-      return;
+      setDraft("")
+      return
     }
-    closed.current = true;
-    onClose();
-  };
+    closed.current = true
+    onClose()
+  }
   return (
     <div className="flex items-start gap-2.5 rounded-md bg-content/5 px-2 py-2">
       <FactIcon />
@@ -377,50 +335,45 @@ function FactEditor({
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !isImeComposition(event.nativeEvent)) {
-            event.preventDefault();
-            void commit(false);
+            event.preventDefault()
+            void commit(false)
           }
           if (event.key === "Escape") {
-            closed.current = true;
-            onClose();
+            closed.current = true
+            onClose()
           }
         }}
         onBlur={() => {
-          void commit(true);
+          void commit(true)
         }}
         className="block min-h-7 min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[12px] leading-[18px] text-content/90 outline-none placeholder:text-content/35"
       />
     </div>
-  );
+  )
 }
 
 /** The agent's files, reloaded when it finishes a turn or the app regains focus. */
-export function useAssistantFiles(
-  assistantId: string,
-  status: AssistantState["status"],
-): AssistantFiles | undefined {
-  const [files, setFiles] = useState<AssistantFiles>();
-  const working = status === "working";
+export function useAssistantFiles(assistantId: string, status: AssistantState["status"]): AssistantFiles | undefined {
+  const [files, setFiles] = useState<AssistantFiles>()
+  const working = status === "working"
   useEffect(() => {
-    let live = true;
+    let live = true
     const refresh = () => {
       void loadAssistantFiles(assistantId)
         .then((next) => {
-          if (live) setFiles(next);
+          if (live) setFiles(next)
         })
-        .catch((error) =>
-          console.warn("Could not load the Assistant's files", error),
-        );
-    };
-    refresh();
-    const stop = subscribeAssistantFiles(refresh);
-    window.addEventListener("focus", refresh);
+        .catch((error) => console.warn("Could not load the Assistant's files", error))
+    }
+    refresh()
+    const stop = subscribeAssistantFiles(refresh)
+    window.addEventListener("focus", refresh)
     return () => {
-      live = false;
-      stop();
-      window.removeEventListener("focus", refresh);
-    };
+      live = false
+      stop()
+      window.removeEventListener("focus", refresh)
+    }
     // A turn ending is when the agent may have written to its memory.
-  }, [assistantId, working]);
-  return files;
+  }, [assistantId, working])
+  return files
 }

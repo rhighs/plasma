@@ -1,5 +1,5 @@
-import { pathKey } from "../../../shared/lib/paths";
-import { isHarnessId, type HarnessId } from "./harnessIds";
+import { pathKey } from "../../../shared/lib/paths"
+import { isHarnessId, type HarnessId } from "./harnessIds"
 
 /**
  * Per-project overrides for the Providers settings: which provider new
@@ -8,127 +8,108 @@ import { isHarnessId, type HarnessId } from "./harnessIds";
  * project only stores what it actually overrides.
  */
 
-const KEY = "supercode.projectProviderSettings.v1";
+const KEY = "supercode.projectProviderSettings.v1"
 
 /** Fired on `window` when any project's provider settings change. */
-export const PROJECT_PROVIDERS_CHANGE_EVENT = "supercode:project-providers-change";
+export const PROJECT_PROVIDERS_CHANGE_EVENT = "supercode:project-providers-change"
 
 export type ProjectProviderSettings = {
-  defaultHarness?: HarnessId;
-  defaultModel?: string;
-  models?: Partial<Record<HarnessId, string>>;
+  defaultHarness?: HarnessId
+  defaultModel?: string
+  models?: Partial<Record<HarnessId, string>>
   /** Providers this project keeps out of the picker and out of new sessions. */
-  hidden?: HarnessId[];
-};
+  hidden?: HarnessId[]
+}
 
-type Stored = Record<string, ProjectProviderSettings>;
+type Stored = Record<string, ProjectProviderSettings>
 
-let revision = 0;
-let cache: Stored | null = null;
-let cacheRaw: string | null = null;
+let revision = 0
+let cache: Stored | null = null
+let cacheRaw: string | null = null
 
 /** Bumps on every write so `useSyncExternalStore` consumers can re-render. */
 export function projectProvidersRevision(): number {
-  return revision;
+  return revision
 }
 
-export function loadProjectProviderSettings(
-  project: string | undefined,
-): ProjectProviderSettings {
-  if (!project) return {};
-  return readAll()[pathKey(project)] ?? {};
+export function loadProjectProviderSettings(project: string | undefined): ProjectProviderSettings {
+  if (!project) return {}
+  return readAll()[pathKey(project)] ?? {}
 }
 
-export function isProviderHidden(
-  project: string | undefined,
-  harness: HarnessId,
-): boolean {
-  return (loadProjectProviderSettings(project).hidden ?? []).includes(harness);
+export function isProviderHidden(project: string | undefined, harness: HarnessId): boolean {
+  return (loadProjectProviderSettings(project).hidden ?? []).includes(harness)
 }
 
-export function setProjectDefaultProvider(
-  project: string,
-  harness: HarnessId,
-  model: string,
-): void {
+export function setProjectDefaultProvider(project: string, harness: HarnessId, model: string): void {
   update(project, (current) => ({
     ...current,
     defaultHarness: harness,
     defaultModel: model,
-  }));
+  }))
 }
 
-export function setProjectDefaultModel(
-  project: string,
-  harness: HarnessId,
-  model: string,
-): void {
+export function setProjectDefaultModel(project: string, harness: HarnessId, model: string): void {
   update(project, (current) => ({
     ...current,
     models: { ...current.models, [harness]: model },
-  }));
+  }))
 }
 
-export function setProjectProviderHidden(  project: string,
-  harness: HarnessId,
-  hidden: boolean,
-): void {
+export function setProjectProviderHidden(project: string, harness: HarnessId, hidden: boolean): void {
   update(project, (current) => {
-    const next = new Set(current.hidden ?? []);
-    if (hidden) next.add(harness);
-    else next.delete(harness);
-    const list = [...next];
-    return { ...current, hidden: list.length > 0 ? list : undefined };
-  });
+    const next = new Set(current.hidden ?? [])
+    if (hidden) next.add(harness)
+    else next.delete(harness)
+    const list = [...next]
+    return { ...current, hidden: list.length > 0 ? list : undefined }
+  })
 }
 
 export function clearProjectProviders(project: string): void {
-  const key = pathKey(project);
-  const all = { ...readAll() };
-  if (!(key in all)) return;
-  delete all[key];
-  writeAll(all);
+  const key = pathKey(project)
+  const all = { ...readAll() }
+  if (!(key in all)) return
+  delete all[key]
+  writeAll(all)
 }
 
 /** Follow a project rename so its overrides are not orphaned. */
 export function rebaseProjectProviders(from: string, to: string): void {
-  const fromKey = pathKey(from);
-  const toKey = pathKey(to);
-  if (fromKey === toKey) return;
-  const all = { ...readAll() };
-  if (!(fromKey in all)) return;
-  all[toKey] = all[fromKey];
-  delete all[fromKey];
-  writeAll(all);
+  const fromKey = pathKey(from)
+  const toKey = pathKey(to)
+  if (fromKey === toKey) return
+  const all = { ...readAll() }
+  if (!(fromKey in all)) return
+  all[toKey] = all[fromKey]
+  delete all[fromKey]
+  writeAll(all)
 }
 
 export function subscribeProjectProviders(listener: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
+  if (typeof window === "undefined") return () => {}
   const storage = (event: StorageEvent) => {
-    if (event.key !== KEY) return;
-    cache = null;
-    cacheRaw = null;
-    revision += 1;
-    listener();
-  };
-  window.addEventListener(PROJECT_PROVIDERS_CHANGE_EVENT, listener);
-  window.addEventListener("storage", storage);
+    if (event.key !== KEY) return
+    cache = null
+    cacheRaw = null
+    revision += 1
+    listener()
+  }
+  window.addEventListener(PROJECT_PROVIDERS_CHANGE_EVENT, listener)
+  window.addEventListener("storage", storage)
   return () => {
-    window.removeEventListener(PROJECT_PROVIDERS_CHANGE_EVENT, listener);
-    window.removeEventListener("storage", storage);
-  };
+    window.removeEventListener(PROJECT_PROVIDERS_CHANGE_EVENT, listener)
+    window.removeEventListener("storage", storage)
+  }
 }
 
-function update(
-  project: string,
-  change: (current: ProjectProviderSettings) => ProjectProviderSettings,
-): void {
-  const key = pathKey(project);
-  const all = { ...readAll() };
-  const next = normalize(change(all[key] ?? {}));
-  if (empty(next)) delete all[key];
-  else all[key] = next;
-  writeAll(all);
+function update(project: string, change: (current: ProjectProviderSettings) => ProjectProviderSettings): void {
+  const key = pathKey(project)
+  const all = { ...readAll() }
+  const next = normalize(change(all[key] ?? {}))
+  if (empty(next)) delete all[key]
+  else all[key] = next
+  writeAll(all)
 }
 
 function empty(value: ProjectProviderSettings): boolean {
@@ -137,75 +118,73 @@ function empty(value: ProjectProviderSettings): boolean {
     value.defaultModel == null &&
     Object.keys(value.models ?? {}).length === 0 &&
     (value.hidden ?? []).length === 0
-  );
+  )
 }
 
 function readAll(): Stored {
-  let raw: string | null = null;
+  let raw: string | null = null
   try {
-    raw = localStorage.getItem(KEY);
+    raw = localStorage.getItem(KEY)
   } catch {
-    raw = null;
+    raw = null
   }
-  if (cache && cacheRaw === raw) return cache;
-  cacheRaw = raw;
-  cache = parse(raw);
-  return cache;
+  if (cache && cacheRaw === raw) return cache
+  cacheRaw = raw
+  cache = parse(raw)
+  return cache
 }
 
 function parse(raw: string | null): Stored {
-  if (!raw) return {};
+  if (!raw) return {}
   try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    const out: Stored = {};
-    for (const [key, entry] of Object.entries(
-      value as Record<string, unknown>,
-    )) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-      const clean = normalize(entry as ProjectProviderSettings);
-      if (!empty(clean)) out[key] = clean;
+    const value: unknown = JSON.parse(raw)
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+    const out: Stored = {}
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
+      const clean = normalize(entry as ProjectProviderSettings)
+      if (!empty(clean)) out[key] = clean
     }
-    return out;
+    return out
   } catch {
-    return {};
+    return {}
   }
 }
 
 function normalize(value: ProjectProviderSettings): ProjectProviderSettings {
-  const next: ProjectProviderSettings = {};
+  const next: ProjectProviderSettings = {}
   if (isHarnessId(value.defaultHarness)) {
-    next.defaultHarness = value.defaultHarness;
+    next.defaultHarness = value.defaultHarness
   }
   if (typeof value.defaultModel === "string" && value.defaultModel) {
-    next.defaultModel = value.defaultModel;
+    next.defaultModel = value.defaultModel
   }
   if (value.models && typeof value.models === "object") {
-    const models: Partial<Record<HarnessId, string>> = {};
+    const models: Partial<Record<HarnessId, string>> = {}
     for (const [harness, model] of Object.entries(value.models)) {
       if (isHarnessId(harness) && typeof model === "string" && model) {
-        models[harness] = model;
+        models[harness] = model
       }
     }
-    if (Object.keys(models).length > 0) next.models = models;
+    if (Object.keys(models).length > 0) next.models = models
   }
   if (Array.isArray(value.hidden)) {
-    const hidden = [...new Set((value.hidden as unknown[]).filter(isHarnessId))];
-    if (hidden.length > 0) next.hidden = hidden;
+    const hidden = [...new Set((value.hidden as unknown[]).filter(isHarnessId))]
+    if (hidden.length > 0) next.hidden = hidden
   }
-  return next;
+  return next
 }
 
 function writeAll(next: Stored): void {
-  revision += 1;
-  cache = next;
-  const serialized = JSON.stringify(next);
-  cacheRaw = serialized;
+  revision += 1
+  cache = next
+  const serialized = JSON.stringify(next)
+  cacheRaw = serialized
   try {
-    localStorage.setItem(KEY, serialized);
+    localStorage.setItem(KEY, serialized)
   } catch {
     // private mode / quota
   }
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(PROJECT_PROVIDERS_CHANGE_EVENT));
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent(PROJECT_PROVIDERS_CHANGE_EVENT))
 }

@@ -16,7 +16,6 @@ import {
   BusyError,
   CompactionConflictError,
   InboxConflictError,
-  MessageNotFoundError,
   NotFoundError,
   PromptConflictError,
   SyntheticConflictError,
@@ -36,13 +35,13 @@ type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
   resume?: boolean
   /** Explicit continuation may reserve an idle Session only while this terminal outcome still holds. */
-   onlyIfIdle?: {
-     readonly outcome: "interrupted" | "failed"
-     readonly idle?: number
-     readonly taskID: Task.ID
-     readonly agent: SessionSchema.Info["agent"]
-     readonly model: SessionSchema.Info["model"]
-   }
+  onlyIfIdle?: {
+    readonly outcome: "interrupted" | "failed"
+    readonly idle?: number
+    readonly taskID: Task.ID
+    readonly agent: SessionSchema.Info["agent"]
+    readonly model: SessionSchema.Info["model"]
+  }
 }
 
 /**
@@ -203,12 +202,14 @@ export const make = Effect.fn("Session.make")(function* () {
                 id: messageID,
                 sessionID: session.id,
                 item,
-                ...(input.onlyIfIdle ? {
-                  resume: {
-                    intent: { taskID: input.onlyIfIdle.taskID, requesterID: session.parentID ?? sessionID },
-                    claim: store.claim(sessionID),
-                  },
-                } : {}),
+                ...(input.onlyIfIdle
+                  ? {
+                      resume: {
+                        intent: { taskID: input.onlyIfIdle.taskID, requesterID: session.parentID ?? sessionID },
+                        claim: store.claim(sessionID),
+                      },
+                    }
+                  : {}),
               })
               yield* wake
               return admitted

@@ -1,11 +1,8 @@
-import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ExplorerMenu,
-  type ExplorerMenuItem,
-} from "../../features/files/ui/ExplorerMenu";
-import { ALT, MOD, SHIFT } from "../../platform/tauri/platform";
-import { runUpdateFlow } from "../model/updater";
+import { invoke } from "@tauri-apps/api/core"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu"
+import { ALT, MOD, SHIFT } from "../../platform/tauri/platform"
+import { runUpdateFlow } from "../model/updater"
 import {
   keybindingShortcutLabel,
   loadAutosave,
@@ -13,30 +10,30 @@ import {
   saveAutosave,
   subscribeAutosave,
   subscribeKeybindings,
-} from "../../features/settings/model/settings";
+} from "../../features/settings/model/settings"
 
-type MenuKey = "file" | "view" | "terminal";
+type MenuKey = "file" | "view" | "terminal"
 
 type Props = {
-  onNew: () => void;
-  onNewTerminal?: () => void;
-  onToggleTerminal?: () => void;
-  onGoToFile?: () => void;
-  onToggleSidebar: () => void;
-  onToggleSessionSidebar: () => void;
-  onShowSourceControl?: () => void;
-  onCloseCurrentTab?: () => void;
-  onCloseOtherTabs?: () => void;
-  onCloseAllTabs?: () => void;
-  onPickProject?: () => void;
-  onFindInProject?: () => void;
-  onSearch?: () => void;
-  onOpenInbox?: () => void;
-  onOpenNotes?: () => void;
-  onZoomIn?: () => void;
-  onZoomOut?: () => void;
-  onZoomReset?: () => void;
-};
+  onNew: () => void
+  onNewTerminal?: () => void
+  onToggleTerminal?: () => void
+  onGoToFile?: () => void
+  onToggleSidebar: () => void
+  onToggleSessionSidebar: () => void
+  onShowSourceControl?: () => void
+  onCloseCurrentTab?: () => void
+  onCloseOtherTabs?: () => void
+  onCloseAllTabs?: () => void
+  onPickProject?: () => void
+  onFindInProject?: () => void
+  onSearch?: () => void
+  onOpenInbox?: () => void
+  onOpenNotes?: () => void
+  onZoomIn?: () => void
+  onZoomOut?: () => void
+  onZoomReset?: () => void
+}
 
 export function MenuBar({
   onNew,
@@ -58,154 +55,144 @@ export function MenuBar({
   onZoomOut,
   onZoomReset,
 }: Props) {
-  const [open, setOpen] = useState(false);
-  const [activeMenu, setActiveMenu] = useState<MenuKey | null>(null);
-  const [menuAnchor, setMenuAnchor] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  const [, refreshShortcuts] = useState(loadKeybindingOverrides);
-  const [autosave, setAutosave] = useState(loadAutosave);
-  const barRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false)
+  const [activeMenu, setActiveMenu] = useState<MenuKey | null>(null)
+  const [menuAnchor, setMenuAnchor] = useState<{ x: number; y: number } | null>(null)
+  const [, refreshShortcuts] = useState(loadKeybindingOverrides)
+  const [autosave, setAutosave] = useState(loadAutosave)
+  const barRef = useRef<HTMLDivElement>(null)
 
-  useEffect(
-    () =>
-      subscribeKeybindings(() => refreshShortcuts(loadKeybindingOverrides())),
-    [],
-  );
+  useEffect(() => subscribeKeybindings(() => refreshShortcuts(loadKeybindingOverrides())), [])
 
-  useEffect(
-    () => subscribeAutosave(() => setAutosave(loadAutosave())),
-    [],
-  );
+  useEffect(() => subscribeAutosave(() => setAutosave(loadAutosave())), [])
 
-  const shortcut = (command: string, keys: string) =>
-    keybindingShortcutLabel(command, keys) ?? undefined;
+  const shortcut = (command: string, keys: string) => keybindingShortcutLabel(command, keys) ?? undefined
 
   // Toggle with standalone Alt key tap
   useEffect(() => {
-    let altPressedAlone = false;
+    let altPressedAlone = false
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Alt") {
-        altPressedAlone = true;
+        altPressedAlone = true
       } else if (altPressedAlone) {
-        altPressedAlone = false;
+        altPressedAlone = false
       }
-    };
+    }
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === "Alt" && altPressedAlone) {
         setOpen((prev) => {
           if (prev) {
-            setActiveMenu(null);
-            setMenuAnchor(null);
-            return false;
+            setActiveMenu(null)
+            setMenuAnchor(null)
+            return false
           }
-          return true;
-        });
-        altPressedAlone = false;
+          return true
+        })
+        altPressedAlone = false
       }
-    };
+    }
 
     const onBlur = () => {
-      altPressedAlone = false;
-    };
+      altPressedAlone = false
+    }
 
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", onBlur);
+    window.addEventListener("keydown", onKeyDown)
+    window.addEventListener("keyup", onKeyUp)
+    window.addEventListener("blur", onBlur)
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, []);
+      window.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("keyup", onKeyUp)
+      window.removeEventListener("blur", onBlur)
+    }
+  }, [])
 
   const openDropdown = useCallback((key: MenuKey, target: HTMLElement) => {
-    const rect = target.getBoundingClientRect();
-    setActiveMenu(key);
-    setMenuAnchor({ x: rect.left, y: rect.bottom + 2 });
-  }, []);
+    const rect = target.getBoundingClientRect()
+    setActiveMenu(key)
+    setMenuAnchor({ x: rect.left, y: rect.bottom + 2 })
+  }, [])
 
   const closeMenu = useCallback(() => {
-    setActiveMenu(null);
-    setMenuAnchor(null);
-  }, []);
+    setActiveMenu(null)
+    setMenuAnchor(null)
+  }, [])
 
   const handlePick = useCallback(
     (id: string) => {
-      closeMenu();
-      setOpen(false);
+      closeMenu()
+      setOpen(false)
 
       switch (id) {
         case "new_tab":
-          onNew();
-          break;
+          onNew()
+          break
         case "new_terminal":
-          onNewTerminal?.();
-          break;
+          onNewTerminal?.()
+          break
         case "toggle_terminal":
-          onToggleTerminal?.();
-          break;
+          onToggleTerminal?.()
+          break
         case "new_window":
-          void invoke("open_new_window").catch(() => {});
-          break;
+          void invoke("open_new_window").catch(() => {})
+          break
         case "open_project":
-          onPickProject?.();
-          break;
+          onPickProject?.()
+          break
         case "open_search":
-          onSearch?.();
-          break;
+          onSearch?.()
+          break
         case "open_inbox":
-          onOpenInbox?.();
-          break;
+          onOpenInbox?.()
+          break
         case "open_notes":
-          onOpenNotes?.();
-          break;
+          onOpenNotes?.()
+          break
         case "go_to_file":
-          onGoToFile?.();
-          break;
+          onGoToFile?.()
+          break
         case "find_in_project":
-          onFindInProject?.();
-          break;
+          onFindInProject?.()
+          break
         case "close_tab":
-          onCloseCurrentTab?.();
-          break;
+          onCloseCurrentTab?.()
+          break
         case "close_other_tabs":
-          onCloseOtherTabs?.();
-          break;
+          onCloseOtherTabs?.()
+          break
         case "close_all_tabs":
-          onCloseAllTabs?.();
-          break;
+          onCloseAllTabs?.()
+          break
         case "toggle_autosave": {
-          const next = saveAutosave(!loadAutosave());
-          setAutosave(next);
-          break;
+          const next = saveAutosave(!loadAutosave())
+          setAutosave(next)
+          break
         }
         case "toggle_sidebar":
-          onToggleSidebar();
-          break;
+          onToggleSidebar()
+          break
         case "toggle_session_sidebar":
-          onToggleSessionSidebar();
-          break;
+          onToggleSessionSidebar()
+          break
         case "open_model_picker":
-          window.dispatchEvent(new Event("open_model_picker"));
-          break;
+          window.dispatchEvent(new Event("open_model_picker"))
+          break
         case "toggle_diff":
-          onShowSourceControl?.();
-          break;
+          onShowSourceControl?.()
+          break
         case "check_for_updates":
-          void runUpdateFlow(true);
-          break;
+          void runUpdateFlow(true)
+          break
         case "zoom_in":
-          onZoomIn?.();
-          break;
+          onZoomIn?.()
+          break
         case "zoom_out":
-          onZoomOut?.();
-          break;
+          onZoomOut?.()
+          break
         case "zoom_reset":
-          onZoomReset?.();
-          break;
+          onZoomReset?.()
+          break
       }
     },
     [
@@ -230,7 +217,7 @@ export function MenuBar({
       onZoomOut,
       onZoomReset,
     ],
-  );
+  )
 
   const getMenuItems = (key: MenuKey): ExplorerMenuItem[] => {
     switch (key) {
@@ -311,7 +298,7 @@ export function MenuBar({
             id: "check_for_updates",
             label: "Check for Updates…",
           },
-        ];
+        ]
       case "view":
         return [
           {
@@ -324,15 +311,10 @@ export function MenuBar({
             kind: "item",
             id: "toggle_session_sidebar",
             label: "Toggle Session Sidebar",
-            shortcut: shortcut(
-              "App: Toggle Session Sidebar",
-              `${MOD}${SHIFT}B`,
-            ),
+            shortcut: shortcut("App: Toggle Session Sidebar", `${MOD}${SHIFT}B`),
           },
           { kind: "item", id: "open_inbox", label: "Inbox" },
-          ...(onOpenNotes
-            ? [{ kind: "item" as const, id: "open_notes", label: "Notes" }]
-            : []),
+          ...(onOpenNotes ? [{ kind: "item" as const, id: "open_notes", label: "Notes" }] : []),
           {
             kind: "item",
             id: "toggle_terminal",
@@ -365,7 +347,7 @@ export function MenuBar({
             label: "Reset Zoom",
             shortcut: shortcut("View: Reset Zoom", `${MOD}0`),
           },
-        ];
+        ]
       case "terminal":
         return [
           {
@@ -380,19 +362,19 @@ export function MenuBar({
             label: "Toggle Terminal",
             shortcut: shortcut("Terminal: Toggle Dock", `${MOD}J`),
           },
-        ];
+        ]
     }
-  };
+  }
 
   if (!open && !activeMenu) {
-    return null;
+    return null
   }
 
   const MENUS: { key: MenuKey; label: string }[] = [
     { key: "file", label: "File" },
     { key: "view", label: "View" },
     { key: "terminal", label: "Terminal" },
-  ];
+  ]
 
   return (
     <div
@@ -401,7 +383,7 @@ export function MenuBar({
       data-tauri-drag-region="false"
     >
       {MENUS.map(({ key, label }) => {
-        const isActive = activeMenu === key;
+        const isActive = activeMenu === key
         return (
           <button
             key={key}
@@ -409,25 +391,23 @@ export function MenuBar({
             data-tauri-drag-region="false"
             onClick={(e) => {
               if (isActive) {
-                closeMenu();
+                closeMenu()
               } else {
-                openDropdown(key, e.currentTarget);
+                openDropdown(key, e.currentTarget)
               }
             }}
             onMouseEnter={(e) => {
               if (activeMenu && activeMenu !== key) {
-                openDropdown(key, e.currentTarget);
+                openDropdown(key, e.currentTarget)
               }
             }}
             className={`rounded px-2 py-0.5 transition-colors ${
-              isActive
-                ? "bg-selection-hover text-content"
-                : "text-content/70 hover:bg-content/10 hover:text-content"
+              isActive ? "bg-selection-hover text-content" : "text-content/70 hover:bg-content/10 hover:text-content"
             }`}
           >
             {label}
           </button>
-        );
+        )
       })}
 
       {activeMenu && menuAnchor ? (
@@ -441,5 +421,5 @@ export function MenuBar({
         />
       ) : null}
     </div>
-  );
+  )
 }

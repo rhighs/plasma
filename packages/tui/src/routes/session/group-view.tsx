@@ -12,11 +12,10 @@ import {
   type SessionEntry,
   type SessionGroup,
   type SessionNode,
-  type ToolCategory,
 } from "./grouping/session"
 import { canonicalToolName } from "../../util/tool-display"
 import { summarizeActivity } from "./activity-summary"
-import { InlineToolRow, toolDisplay } from "./message-parts"
+import { InlineToolRow } from "./message-parts"
 import { use } from "./render-context"
 import { resolvePart } from "./rows"
 import { generateThinkingSyntax } from "./thinking-syntax"

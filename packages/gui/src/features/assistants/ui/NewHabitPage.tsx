@@ -1,31 +1,27 @@
-import { useEffect, useRef, useState } from "react";
-import { isImeComposition } from "../../../shared/lib/keyboard";
-import { SearchableSelect } from "../../../shared/ui/SearchableSelect";
-import { AUTOMATION_WEEKDAYS } from "../../automations/model/automations";
-import {
-  addHabit,
-  nextHabitRunAt,
-  type HabitSchedule,
-} from "../model/assistantHabits";
-import { when } from "./HabitPage";
-import { AutoTextarea, PageHeader, Property, Section } from "./assistantPanelParts";
+import { useEffect, useRef, useState } from "react"
+import { isImeComposition } from "../../../shared/lib/keyboard"
+import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
+import { AUTOMATION_WEEKDAYS } from "../../automations/model/automations"
+import { addHabit, nextHabitRunAt, type HabitSchedule } from "../model/assistantHabits"
+import { when } from "./HabitPage"
+import { AutoTextarea, PageHeader, Property, Section } from "./assistantPanelParts"
 
 const KINDS = [
   { value: "daily", label: "Daily" },
   { value: "weekdays", label: "Weekdays" },
   { value: "weekly", label: "Weekly" },
   { value: "hourly", label: "Hourly" },
-] as const;
+] as const
 
 const DAYS = AUTOMATION_WEEKDAYS.map((label, value) => ({
   value: String(value),
   label,
-}));
+}))
 
 const MINUTES = [0, 15, 30, 45].map((value) => ({
   value: String(value),
   label: `:${String(value).padStart(2, "0")}`,
-}));
+}))
 
 /**
  * A habit written by hand rather than set up in the chat, laid out like the
@@ -36,30 +32,30 @@ export function NewHabitPage({
   onBack,
   onCreated,
 }: {
-  assistantId: string;
-  onBack: () => void;
-  onCreated: () => void;
+  assistantId: string
+  onBack: () => void
+  onCreated: () => void
 }) {
-  const [name, setName] = useState("");
-  const [instructions, setInstructions] = useState("");
+  const [name, setName] = useState("")
+  const [instructions, setInstructions] = useState("")
   const [schedule, setSchedule] = useState<HabitSchedule>({
     scheduleKind: "daily",
     time: "09:00",
     minute: 0,
     dayOfWeek: 1,
-  });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
-  const nameRef = useRef<HTMLInputElement>(null);
+  })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string>()
+  const nameRef = useRef<HTMLInputElement>(null)
   // The page mounts offscreen to slide in; autoFocus would scroll the panel
   // over to it first, so the slide would jump.
-  useEffect(() => nameRef.current?.focus({ preventScroll: true }), []);
-  const ready = !!name.trim() && !!instructions.trim() && !saving;
+  useEffect(() => nameRef.current?.focus({ preventScroll: true }), [])
+  const ready = !!name.trim() && !!instructions.trim() && !saving
 
   const create = () => {
-    if (!ready) return;
-    setSaving(true);
-    setError(undefined);
+    if (!ready) return
+    setSaving(true)
+    setError(undefined)
     addHabit(assistantId, {
       name: name.trim().slice(0, 80),
       instructions: instructions.trim().slice(0, 4_000),
@@ -67,12 +63,10 @@ export function NewHabitPage({
     })
       .then(onCreated)
       .catch((reason: unknown) => {
-        setSaving(false);
-        setError(
-          reason instanceof Error ? reason.message : "Could not add the habit.",
-        );
-      });
-  };
+        setSaving(false)
+        setError(reason instanceof Error ? reason.message : "Could not add the habit.")
+      })
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-new-habit>
@@ -98,11 +92,8 @@ export function NewHabitPage({
             placeholder="Name"
             onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !isImeComposition(event.nativeEvent)
-              ) {
-                create();
+              if (event.key === "Enter" && !isImeComposition(event.nativeEvent)) {
+                create()
               }
             }}
             className="h-8 w-full rounded-md bg-transparent px-2 text-[13px] font-medium text-content outline-none placeholder:text-content/35 hover:bg-content/5 focus:bg-content/5"
@@ -113,34 +104,26 @@ export function NewHabitPage({
           <Property label="Runs">
             <ScheduleFields schedule={schedule} onChange={setSchedule} />
           </Property>
-          <Property label="Next">
-            {when(nextHabitRunAt(schedule, Date.now()))}
-          </Property>
+          <Property label="Next">{when(nextHabitRunAt(schedule, Date.now()))}</Property>
         </dl>
 
         <Section title="What it does">
-          <Instructions
-            value={instructions}
-            onChange={setInstructions}
-            onSubmit={create}
-          />
-          {error ? (
-            <p className="px-2 pt-2 text-[12px] text-red-500/80">{error}</p>
-          ) : null}
+          <Instructions value={instructions} onChange={setInstructions} onSubmit={create} />
+          {error ? <p className="px-2 pt-2 text-[12px] text-red-500/80">{error}</p> : null}
         </Section>
       </div>
     </div>
-  );
+  )
 }
 
 function ScheduleFields({
   schedule,
   onChange,
 }: {
-  schedule: HabitSchedule;
-  onChange: (schedule: HabitSchedule) => void;
+  schedule: HabitSchedule
+  onChange: (schedule: HabitSchedule) => void
 }) {
-  const kind = schedule.scheduleKind;
+  const kind = schedule.scheduleKind
   return (
     <span className="flex flex-wrap items-center gap-1.5 py-0.5">
       <SearchableSelect
@@ -165,9 +148,7 @@ function ScheduleFields({
             options={DAYS}
             variant="pill"
             searchable={false}
-            onChange={(value) =>
-              onChange({ ...schedule, dayOfWeek: Number(value) })
-            }
+            onChange={(value) => onChange({ ...schedule, dayOfWeek: Number(value) })}
           />
         </>
       ) : null}
@@ -188,14 +169,13 @@ function ScheduleFields({
           value={schedule.time}
           required
           onChange={(event) => {
-            if (event.target.value)
-              onChange({ ...schedule, time: event.target.value });
+            if (event.target.value) onChange({ ...schedule, time: event.target.value })
           }}
           className="h-7 rounded-md bg-content/10 px-2 text-[12px] text-content outline-none hover:bg-content/[0.14] focus-visible:bg-content/[0.14]"
         />
       )}
     </span>
-  );
+  )
 }
 
 /** The habit's instructions, growing with what is typed. ⌘↵ creates it. */
@@ -204,9 +184,9 @@ function Instructions({
   onChange,
   onSubmit,
 }: {
-  value: string;
-  onChange: (value: string) => void;
-  onSubmit: () => void;
+  value: string
+  onChange: (value: string) => void
+  onSubmit: () => void
 }) {
   return (
     <AutoTextarea
@@ -218,11 +198,11 @@ function Instructions({
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-          event.preventDefault();
-          onSubmit();
+          event.preventDefault()
+          onSubmit()
         }
       }}
       className="block w-full resize-none rounded-md bg-transparent px-2 py-1 text-[12px] leading-5 text-content/75 outline-none placeholder:text-content/35 hover:bg-content/5 focus:bg-content/5 focus:text-content/90"
     />
-  );
+  )
 }

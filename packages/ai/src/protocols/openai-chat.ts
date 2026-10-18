@@ -14,7 +14,6 @@ import {
   ProviderInternalError,
   UnknownProviderError,
   Usage,
-  type FinishReason,
   type FinishReasonDetails,
   type CacheHint,
   type LLMRequest,
@@ -46,7 +45,7 @@ const OpenAIChatCacheControl = Schema.Struct({
   ttl: Schema.optional(Schema.String),
 })
 
-const OpenAIChatFunction = Schema.Struct({
+const _OpenAIChatFunction = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
   parameters: JsonObject,
@@ -89,7 +88,11 @@ const OpenRouterDetailFields = {
 }
 const ReasoningDetail = Schema.Union([
   Schema.StructWithRest(
-    Schema.Struct({ type: Schema.Literal("reasoning.text"), text: Schema.optional(Schema.String), ...OpenRouterDetailFields }),
+    Schema.Struct({
+      type: Schema.Literal("reasoning.text"),
+      text: Schema.optional(Schema.String),
+      ...OpenRouterDetailFields,
+    }),
     [Schema.Record(Schema.String, Schema.Unknown)],
   ),
   Schema.StructWithRest(
@@ -243,7 +246,6 @@ const OpenAIChatToolCallDelta = Schema.Struct({
   id: optionalNull(Schema.String),
   function: optionalNull(OpenAIChatToolCallDeltaFunction),
 })
-type OpenAIChatToolCallDelta = Schema.Schema.Type<typeof OpenAIChatToolCallDelta>
 
 const OpenAIChatDelta = Schema.StructWithRest(
   Schema.Struct({

@@ -28,9 +28,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const toolAt = (tools: OpenAPI.Tools, name: string) =>
   name
     .split(".")
-    .reduce<
-      Tool.Tool<HttpClient.HttpClient> | OpenAPI.Tools | undefined
-    >((current, segment) => (current !== undefined && !Tool.isTool(current) ? current[segment] : undefined), tools)
+    .reduce<Tool.Tool<HttpClient.HttpClient> | OpenAPI.Tools | undefined>(
+      (current, segment) => (current !== undefined && !Tool.isTool(current) ? current[segment] : undefined),
+      tools,
+    )
 
 const recordingClient = (respond: (request: HttpClientRequest.HttpClientRequest) => Response) => {
   const requests: Array<Recorded> = []

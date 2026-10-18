@@ -1,4 +1,4 @@
-import type { ConnectionStatus, PanelInput } from "@supercode/plugin/tui/context"
+import type { PanelInput } from "@supercode/plugin/tui/context"
 import type { Plugin } from "@supercode/plugin/tui"
 import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"

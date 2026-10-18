@@ -1,8 +1,5 @@
-import { describe, expect, it } from "vitest";
-import {
-  nextUnseenFinishedSessions,
-  nextUnseenReplyCounts,
-} from "./sessionDone";
+import { describe, expect, it } from "vitest"
+import { nextUnseenFinishedSessions, nextUnseenReplyCounts } from "./sessionDone"
 
 describe("nextUnseenFinishedSessions", () => {
   it("marks a session done when it finishes while unfocused", () => {
@@ -13,8 +10,8 @@ describe("nextUnseenFinishedSessions", () => {
         previousUnseenIds: new Set(),
         focusedSessionId: "b",
       }),
-    ).toEqual(new Set(["a"]));
-  });
+    ).toEqual(new Set(["a"]))
+  })
 
   it("does not mark a session done when it finishes while focused", () => {
     expect(
@@ -24,8 +21,8 @@ describe("nextUnseenFinishedSessions", () => {
         previousUnseenIds: new Set(),
         focusedSessionId: "a",
       }),
-    ).toEqual(new Set());
-  });
+    ).toEqual(new Set())
+  })
 
   it("clears done when the session is focused", () => {
     expect(
@@ -35,8 +32,8 @@ describe("nextUnseenFinishedSessions", () => {
         previousUnseenIds: new Set(["a"]),
         focusedSessionId: "a",
       }),
-    ).toEqual(new Set());
-  });
+    ).toEqual(new Set())
+  })
 
   it("clears done when the session starts working again", () => {
     expect(
@@ -46,8 +43,8 @@ describe("nextUnseenFinishedSessions", () => {
         previousUnseenIds: new Set(["a"]),
         focusedSessionId: "b",
       }),
-    ).toEqual(new Set());
-  });
+    ).toEqual(new Set())
+  })
 
   it("keeps done on other sessions while one is focused", () => {
     expect(
@@ -57,8 +54,8 @@ describe("nextUnseenFinishedSessions", () => {
         previousUnseenIds: new Set(["a", "b"]),
         focusedSessionId: "a",
       }),
-    ).toEqual(new Set(["b"]));
-  });
+    ).toEqual(new Set(["b"]))
+  })
 
   it("never marks sessions the user cannot look at", () => {
     // An unseen session stays loaded until focused; a worker never is.
@@ -70,8 +67,8 @@ describe("nextUnseenFinishedSessions", () => {
         focusedSessionId: "other",
         untrackedIds: new Set(["worker"]),
       }),
-    ).toEqual(new Set(["lead"]));
-  });
+    ).toEqual(new Set(["lead"]))
+  })
 
   it("drops untracked sessions that were already marked", () => {
     expect(
@@ -82,12 +79,12 @@ describe("nextUnseenFinishedSessions", () => {
         focusedSessionId: "other",
         untrackedIds: new Set(["worker"]),
       }),
-    ).toEqual(new Set(["lead"]));
-  });
-});
+    ).toEqual(new Set(["lead"]))
+  })
+})
 
 describe("nextUnseenReplyCounts", () => {
-  const tracked = new Set(["a", "b"]);
+  const tracked = new Set(["a", "b"])
 
   it("counts each reply finished while unfocused", () => {
     const once = nextUnseenReplyCounts({
@@ -96,8 +93,8 @@ describe("nextUnseenReplyCounts", () => {
       previousCounts: new Map(),
       focusedSessionId: "b",
       trackedIds: tracked,
-    });
-    expect(once).toEqual(new Map([["a", 1]]));
+    })
+    expect(once).toEqual(new Map([["a", 1]]))
     // Working again keeps the count; finishing adds to it.
     const working = nextUnseenReplyCounts({
       previousBusyIds: new Set(),
@@ -105,8 +102,8 @@ describe("nextUnseenReplyCounts", () => {
       previousCounts: once,
       focusedSessionId: "b",
       trackedIds: tracked,
-    });
-    expect(working).toEqual(new Map([["a", 1]]));
+    })
+    expect(working).toEqual(new Map([["a", 1]]))
     expect(
       nextUnseenReplyCounts({
         previousBusyIds: new Set(["a"]),
@@ -115,8 +112,8 @@ describe("nextUnseenReplyCounts", () => {
         focusedSessionId: "b",
         trackedIds: tracked,
       }),
-    ).toEqual(new Map([["a", 2]]));
-  });
+    ).toEqual(new Map([["a", 2]]))
+  })
 
   it("does not count a reply finished while focused", () => {
     expect(
@@ -127,8 +124,8 @@ describe("nextUnseenReplyCounts", () => {
         focusedSessionId: "a",
         trackedIds: tracked,
       }),
-    ).toEqual(new Map());
-  });
+    ).toEqual(new Map())
+  })
 
   it("clears the count when the session is focused", () => {
     expect(
@@ -139,8 +136,8 @@ describe("nextUnseenReplyCounts", () => {
         focusedSessionId: "a",
         trackedIds: tracked,
       }),
-    ).toEqual(new Map());
-  });
+    ).toEqual(new Map())
+  })
 
   it("ignores sessions that are not tracked", () => {
     expect(
@@ -150,6 +147,6 @@ describe("nextUnseenReplyCounts", () => {
         previousCounts: new Map([["d", 2]]),
         trackedIds: tracked,
       }),
-    ).toEqual(new Map());
-  });
-});
+    ).toEqual(new Map())
+  })
+})

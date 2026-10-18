@@ -47,7 +47,7 @@ type Definition =
     }
 
 class GraphValue<in A, out E, out T extends Tag | undefined> {
-  declare private readonly graph: void
+  private declare readonly graph: void
   // Public symbol types survive declaration emit; the private brand prevents structural forgery.
   declare readonly [VarianceTypeId]: {
     readonly output: (_: A) => void
@@ -104,7 +104,7 @@ class ProviderNode<in out A, in out E, in out T extends Tag | undefined> extends
 }
 
 class ReplacementValue {
-  declare private readonly checked: void
+  private declare readonly checked: void
   readonly [ReplacementTypeId]: { readonly source: AnyNode; readonly target: AnyNode }
 
   constructor(source: AnyNode, target: AnyNode) {

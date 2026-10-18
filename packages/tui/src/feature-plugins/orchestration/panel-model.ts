@@ -159,7 +159,9 @@ export function panelRows(
   // so the step→task fallback is scoped to the displayed run; a prior run's task must never attach.
   const runID = steps[0]?.runID
   const byStepID = new Map(
-    tasks.flatMap((task) => (task.workflow && task.workflow.runID === runID ? ([[task.workflow.stepID, task]] as const) : [])),
+    tasks.flatMap((task) =>
+      task.workflow && task.workflow.runID === runID ? ([[task.workflow.stepID, task]] as const) : [],
+    ),
   )
   type Node = { step: WorkflowStep; task?: TaskInfo; children: Node[] }
   const nodes = new Map<string, Node>()

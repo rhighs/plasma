@@ -40,16 +40,25 @@ const keep: { file?: RegExp; re: RegExp }[] = [
   { re: /"github-copilot", "opencode", "xai"|"opencode", "opencode-go"|\["opencode", 1\]|\bopencode: 1\b/g },
   { re: /opencode: schema\.make\("opencode"\)|disabled_providers: \["opencode"|providerMetadataKey: "opencode"/g },
   { re: /\bp === "opencode"|\bisOpencode\b|\bprovider: "opencode"|opencode: \{ input_tokens|"provider:opencode"/g },
-  { re: /ref\("opencode",|provider === "opencode"\) return "OpenCode"|webSearchProviderLabel\("opencode"\)\)\.toBe\("Web Search via OpenCode"\)/g },
+  {
+    re: /ref\("opencode",|provider === "opencode"\) return "OpenCode"|webSearchProviderLabel\("opencode"\)\)\.toBe\("Web Search via OpenCode"\)/g,
+  },
   { re: /regardless of OpenCode provider|an OpenCode hosted|OpenCode's own gateways|OpenCode includes free models/g },
   { re: /(?:\(dir|"\.git"),\s*"opencode"\)/g },
-  { re: /\bOpenCode v[12]\b|Anomaly\/OpenCode|compatible with OpenCode|global OpenCode config|mirrors the OpenCode app|\bupstream OpenCode\b|OpenCode gateways/g },
-  { re: /installed upstream `opencode`|an installed opencode\b|~\/\.config\/opencode\b|`\.opencode\/glossary`|`\.opencode` maintenance agents/g },
+  {
+    re: /\bOpenCode v[12]\b|Anomaly\/OpenCode|compatible with OpenCode|global OpenCode config|mirrors the OpenCode app|\bupstream OpenCode\b|OpenCode gateways/g,
+  },
+  {
+    re: /installed upstream `opencode`|an installed opencode\b|~\/\.config\/opencode\b|`\.opencode\/glossary`|`\.opencode` maintenance agents/g,
+  },
   { re: /opencode-legacy/g },
   { file: /\.md$|^packages\/tui\/test\/cli\/tui\/inline-tool-wrap-snapshot\.test\.tsx$/, re: /packages\/opencode\b/g },
   { re: /marquee\.enter\("first", "opencode"/g },
   { file: /^packages\/merman\//, re: /OpenCode (?:async task|session|client)\b/g },
-  { file: /^packages\/ai\/test\//, re: /Hello from OpenCode[.!]?|\\"(?:OpenCode\.?|opencode)\\"|"from", "(?:OpenCode\.?|opencode)"|opencode-image-test/g },
+  {
+    file: /^packages\/ai\/test\//,
+    re: /Hello from OpenCode[.!]?|\\"(?:OpenCode\.?|opencode)\\"|"from", "(?:OpenCode\.?|opencode)"|opencode-image-test/g,
+  },
   { file: /^packages\/ai\/test\/provider\/evaluation\.recorded\.test\.ts$/, re: /"opencode"/g },
   { file: /^packages\/ai\/test\/provider\/transcription-recording\.ts$/, re: /"OpenCode" versus "Open Code"/g },
   { file: /^packages\/core\/test\/config\/provider\.test\.ts$/, re: /^\s+opencode: \{/gm },
@@ -80,7 +89,12 @@ export const rename = (file: string, text: string) => {
 }
 
 const restore = (text: string, held: string[]): string =>
-  text.includes("") ? restore(text.replace(/(\d+)/g, (_, i) => held[Number(i)]), held) : text
+  text.includes("")
+    ? restore(
+        text.replace(/(\d+)/g, (_, i) => held[Number(i)]),
+        held,
+      )
+    : text
 
 if (import.meta.main) {
   const files = (await $`git ls-files -z`.cwd(root).text()).split("\0").filter(Boolean)

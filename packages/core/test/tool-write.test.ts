@@ -146,7 +146,10 @@ describe("WriteTool", () => {
           expect(fixture.bus.events).toEqual([
             {
               type: "filesystem.edited",
-              data: { file: path.join(yield* Effect.promise(() => fs.realpath(tmp.path)), "src", "new.txt"), sessionID },
+              data: {
+                file: path.join(yield* Effect.promise(() => fs.realpath(tmp.path)), "src", "new.txt"),
+                sessionID,
+              },
             },
           ])
         }),

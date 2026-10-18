@@ -3,7 +3,7 @@ import { Effect, Exit } from "effect"
 import { existsSync, readdirSync, writeFileSync } from "node:fs"
 import type { Interaction } from "../src/cassette/model"
 import { HttpRecorder } from "../src"
-import { Service, hasCassetteSync, memory } from "../src/cassette/store"
+import { CassetteStoreService, hasCassetteSync, memory } from "../src/cassette/store"
 import { cassetteLayer } from "../src/http/recorder"
 import { failureText, post, readCassette, runFileCassette, seedCassetteDirectory, tempDirectory } from "./support"
 
@@ -36,7 +36,7 @@ describe("cassette", () => {
   test("failed memory appends leave cassette state unchanged", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
-        const cassette = yield* Service
+        const cassette = yield* CassetteStoreService
         const interaction: Interaction = {
           transport: "http",
           request: {
@@ -68,7 +68,7 @@ describe("cassette", () => {
     await runFileCassette(
       directory.path,
       Effect.gen(function* () {
-        const cassette = yield* Service
+        const cassette = yield* CassetteStoreService
         yield* Effect.forEach(
           Array.from({ length: 20 }, (_, index) => index),
           (index) =>
@@ -97,7 +97,7 @@ describe("cassette", () => {
     await runFileCassette(
       directory.path,
       Effect.gen(function* () {
-        const cassette = yield* Service
+        const cassette = yield* CassetteStoreService
         yield* cassette.append(
           "metadata",
           {
@@ -122,7 +122,7 @@ describe("cassette", () => {
     const error = await runFileCassette(
       directory.path,
       Effect.gen(function* () {
-        const cassette = yield* Service
+        const cassette = yield* CassetteStoreService
         return yield* cassette.read("invalid").pipe(Effect.flip)
       }),
     )
@@ -186,7 +186,7 @@ describe("cassette", () => {
     const names = await runFileCassette(
       directory.path,
       Effect.gen(function* () {
-        const cassette = yield* Service
+        const cassette = yield* CassetteStoreService
         return yield* cassette.list()
       }),
     )

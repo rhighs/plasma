@@ -106,7 +106,11 @@ describe("the relay request correlator", () => {
   test("matches each reply to its own request while two are in flight", async () => {
     const { connection, socket, frames } = await connected()
 
-    const first = connection.request({ machineID: "mach_1", method: "session.messages", params: { sessionID: "ses_1" } })
+    const first = connection.request({
+      machineID: "mach_1",
+      method: "session.messages",
+      params: { sessionID: "ses_1" },
+    })
     const second = connection.request({ machineID: "mach_1", method: "session.list" })
     const sent = requests(socket)
     expect(sent).toHaveLength(2)
@@ -137,8 +141,16 @@ describe("the relay request correlator", () => {
   test("fails everything in flight on a dropped socket, distinguishably from a refusal", async () => {
     const { connection, socket } = await connected()
 
-    const first = connection.request({ machineID: "mach_1", method: "session.messages", params: { sessionID: "ses_1" } })
-    const second = connection.request({ machineID: "mach_1", method: "session.interrupt", params: { sessionID: "ses_1" } })
+    const first = connection.request({
+      machineID: "mach_1",
+      method: "session.messages",
+      params: { sessionID: "ses_1" },
+    })
+    const second = connection.request({
+      machineID: "mach_1",
+      method: "session.interrupt",
+      params: { sessionID: "ses_1" },
+    })
     const refused = connection.request({ machineID: "other", method: "session.list" })
     const sent = requests(socket)
 
@@ -160,8 +172,18 @@ describe("the relay request correlator", () => {
   test("is uncertain, not failed, when the machine goes away or the relay times out", async () => {
     const { connection, socket } = await connected()
 
-    const gone = connection.request({ machineID: "mach_1", method: "session.prompt", params: { sessionID: "ses_1" }, idem: "msg_9" })
-    const slow = connection.request({ machineID: "mach_1", method: "session.prompt", params: { sessionID: "ses_1" }, idem: "msg_10" })
+    const gone = connection.request({
+      machineID: "mach_1",
+      method: "session.prompt",
+      params: { sessionID: "ses_1" },
+      idem: "msg_9",
+    })
+    const slow = connection.request({
+      machineID: "mach_1",
+      method: "session.prompt",
+      params: { sessionID: "ses_1" },
+      idem: "msg_10",
+    })
     const sent = requests(socket)
 
     reply(socket, {

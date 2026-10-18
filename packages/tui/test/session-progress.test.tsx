@@ -30,16 +30,28 @@ const messages: SessionMessageInfo[] = [
     content: [
       tool("r1", "read", { status: "completed", input: { path: "a.ts" }, content: text, metadata: {} }),
       tool("r2", "read", { status: "completed", input: { path: "b.ts" }, content: text, metadata: {} }),
-      tool("g1", "grep", { status: "completed", input: { pattern: "retry" }, content: text, metadata: { matches: 14 } }),
+      tool("g1", "grep", {
+        status: "completed",
+        input: { pattern: "retry" },
+        content: text,
+        metadata: { matches: 14 },
+      }),
       { type: "text", text: "Found it." },
       tool("e1", "edit", {
         status: "completed",
         input: { path: "src/x.ts" },
         content: text,
-        metadata: { files: [{ type: "update", file: "src/x.ts", patch: "@@ -1 +1 @@\n-a\n+b\n", additions: 6, deletions: 1 }] },
+        metadata: {
+          files: [{ type: "update", file: "src/x.ts", patch: "@@ -1 +1 @@\n-a\n+b\n", additions: 6, deletions: 1 }],
+        },
       }),
       tool("s1", "bash", { status: "completed", input: { command: "bun test" }, content: text, metadata: { exit: 0 } }),
-      tool("s2", "bash", { status: "completed", input: { command: "bun run lint" }, content: text, metadata: { exit: 1 } }),
+      tool("s2", "bash", {
+        status: "completed",
+        input: { command: "bun run lint" },
+        content: text,
+        metadata: { exit: 1 },
+      }),
     ],
   },
   { type: "user", id: "msg_u2", text: "review it", time: { created: 3 } },
@@ -97,7 +109,10 @@ async function render(
     run({
       app: { name: "test", version: "test", channel: "test" },
       server: { endpoint: { url: server.url.toString() } },
-      config: { get: async () => ({ animations: false, tabs: { enabled: false }, ...config }), update: async () => ({}) },
+      config: {
+        get: async () => ({ animations: false, tabs: { enabled: false }, ...config }),
+        update: async () => ({}),
+      },
       packages: { prepare: async () => ({ directory: "" }) },
       args: { sessionID: session.id },
       terminalHandoff: async () => ({ renderer: setup.renderer, mode: "dark", complete: () => {} }),

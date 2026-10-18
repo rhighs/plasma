@@ -108,7 +108,7 @@ export class GenerateObjectResponse<T> {
 }
 
 export interface GenerateObjectOptions<
-  S extends ToolSchema<any>,
+  S extends ToolSchema<unknown>,
   SelectedLanguageModel extends LanguageModel = LanguageModel,
 > extends GenerateObjectBase<SelectedLanguageModel> {
   readonly schema: S
@@ -165,13 +165,13 @@ const runGenerateObject = Effect.fn("LLM.generateObject")(function* (
  * 2. `jsonSchema: JsonSchema.JsonSchema` — `.object` is `unknown`. Use when
  *    the schema is only available at runtime (MCP, plugin manifests). Caller validates.
  */
-export function generateObject<const SelectedLanguageModel extends LanguageModel, S extends ToolSchema<any>>(
+export function generateObject<const SelectedLanguageModel extends LanguageModel, S extends ToolSchema<unknown>>(
   options: GenerateObjectOptions<S, SelectedLanguageModel>,
 ): Effect.Effect<GenerateObjectResponse<Schema.Schema.Type<S>>, AIError, Service>
 export function generateObject<const SelectedLanguageModel extends LanguageModel>(
   options: GenerateObjectDynamicOptions<SelectedLanguageModel>,
 ): Effect.Effect<GenerateObjectResponse<unknown>, AIError, Service>
-export function generateObject(options: GenerateObjectOptions<ToolSchema<any>> | GenerateObjectDynamicOptions) {
+export function generateObject(options: GenerateObjectOptions<ToolSchema<unknown>> | GenerateObjectDynamicOptions) {
   if ("schema" in options) {
     const { schema, ...rest } = options
     return runGenerateObject(

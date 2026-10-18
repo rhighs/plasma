@@ -80,10 +80,7 @@ export const startControlPlane = async (options: ControlPlaneOptions = {}): Prom
     yield* serve(configured, (url) => Effect.sync(() => void (base = url)))
   }) as Effect.Effect<void, DbError>
   const fiber = Effect.runFork(
-    program.pipe(
-      Effect.provide(makeAppLayer(configured, { googleVerify: options.google?.verify })),
-      Effect.scoped,
-    ),
+    program.pipe(Effect.provide(makeAppLayer(configured, { googleVerify: options.google?.verify })), Effect.scoped),
   )
   const deadline = Date.now() + 10_000
   while (base === "" && Date.now() < deadline) await Bun.sleep(25)
@@ -201,11 +198,19 @@ export const pairMachine = async (
   })
   if (approved.status !== 200) throw new Error(`pairing.approve failed (${approved.status})`)
   const polled = await request<
-    | { status: string; enrollment: { machine_id: string; name: string; server_public_key: string; generation: number } }
+    | {
+        status: string
+        enrollment: { machine_id: string; name: string; server_public_key: string; generation: number }
+      }
     | { status: string }
-  >(base, "/api/remote/pairing/poll", { method: "POST", body: JSON.stringify({ device_code: started.body.device_code }) })
+  >(base, "/api/remote/pairing/poll", {
+    method: "POST",
+    body: JSON.stringify({ device_code: started.body.device_code }),
+  })
   if (polled.status !== 200 || polled.body.status !== "approved") throw new Error("pairing did not complete")
-  const enrollment = (polled.body as { enrollment: { machine_id: string; name: string; server_public_key: string; generation: number } }).enrollment
+  const enrollment = (
+    polled.body as { enrollment: { machine_id: string; name: string; server_public_key: string; generation: number } }
+  ).enrollment
 
   const requests: RelayedRequest[] = []
   const state = { connected: false, closeCode: undefined as number | undefined }
@@ -309,8 +314,9 @@ export const openClient = async (base: string, access: string): Promise<ClientFi
       frames.push(frame)
       if (frame.t === "ping") socket.send(JSON.stringify({ t: "pong" }))
     })
-    socket.addEventListener("close", (event) =>
-      void (closed = { code: event.code, reason: event.reason === "" ? "" : String(event.reason) }),
+    socket.addEventListener(
+      "close",
+      (event) => void (closed = { code: event.code, reason: event.reason === "" ? "" : String(event.reason) }),
     )
     socket.addEventListener("error", () => reject(new Error("the client socket did not open")))
     socket.addEventListener("open", () =>

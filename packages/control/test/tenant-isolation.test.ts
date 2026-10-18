@@ -187,9 +187,9 @@ describe.skipIf(databaseUrl === undefined)("tenant isolation", () => {
       // The negative case is only meaningful if the positive one works: the
       // same request, from the owning account, reaches the machine.
       expect(answer.ok).toBe(true)
-      expect(
-        machine.requests.some((relayed) => relayed.method === method && relayed.params["probe"] === marker),
-      ).toBe(true)
+      expect(machine.requests.some((relayed) => relayed.method === method && relayed.params["probe"] === marker)).toBe(
+        true,
+      )
     })
   }
 

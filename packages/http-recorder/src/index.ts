@@ -6,7 +6,6 @@ import { hasCassetteSync, removeCassetteSync } from "./cassette/store.js"
 import { layer, layerFetch } from "./http/recorder.js"
 import { layerSocket, layerWebSocketConstructor } from "./websocket/recorder.js"
 
-/** HTTP and WebSocket cassette recording. */
 export const HttpRecorder: {
   readonly layer: (
     name: string,
@@ -26,18 +25,11 @@ export const HttpRecorder: {
 } = { hasCassetteSync, layer, layerFetch, layerSocket, layerWebSocketConstructor, removeCassetteSync }
 
 export namespace HttpRecorder {
-  /** Additional JSON metadata stored with a cassette. */
   export type JsonValue = Api.JsonValue
-  /** Additional JSON metadata stored with a cassette. */
   export type CassetteMetadata = Api.CassetteMetadata
-  /** Recorder configuration. */
   export type RecorderOptions = Api.RecorderOptions
-  /** Additive redaction and header-preservation policy. */
   export type RedactOptions = Api.RedactOptions
-  /** Returns whether an incoming HTTP request matches a recorded request. */
   export type RequestMatcher = Api.RequestMatcher
-  /** The normalized HTTP request representation used for matching. */
   export type RequestSnapshot = Api.RequestSnapshot
-  /** Recorder configuration for Effect socket and WebSocket layers. */
   export type SocketRecorderOptions = Api.SocketRecorderOptions
 }

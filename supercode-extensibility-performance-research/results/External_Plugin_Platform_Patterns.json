@@ -20,18 +20,13 @@
   },
   "_claims": {
     "basic_information.item_name": {
-      "sources": [
-        "https://code.visualstudio.com/api/advanced-topics/extension-host"
-      ],
+      "sources": ["https://code.visualstudio.com/api/advanced-topics/extension-host"],
       "confidence": "low",
       "reason": "The cited VS Code Extension Host documentation describes where extensions run, but does not identify or substantiate the research-item label \"External plugin-platform patterns.\"",
       "verdict": "unsupported"
     },
     "basic_information.category": {
-      "sources": [
-        "https://opentui.com/docs/plugins/slots",
-        "https://zellij.dev/documentation/plugins.html"
-      ],
+      "sources": ["https://opentui.com/docs/plugins/slots", "https://zellij.dev/documentation/plugins.html"],
       "confidence": "low",
       "reason": "The cited OpenTUI Slots and Zellij Plugins documentation describes technical plugin APIs, not the asserted classification \"External research.\"",
       "verdict": "unsupported"

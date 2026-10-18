@@ -1,11 +1,6 @@
-import { acceptCompletion, completionStatus } from "@codemirror/autocomplete";
-import { indentLess, indentMore } from "@codemirror/commands";
-import {
-  foldGutter,
-  foldKeymap,
-  getIndentUnit,
-  indentUnit,
-} from "@codemirror/language";
+import { acceptCompletion, completionStatus } from "@codemirror/autocomplete"
+import { indentLess, indentMore } from "@codemirror/commands"
+import { foldGutter, foldKeymap, getIndentUnit, indentUnit } from "@codemirror/language"
 import {
   Annotation,
   Compartment,
@@ -16,7 +11,7 @@ import {
   Transaction,
   type EditorState,
   type Text,
-} from "@codemirror/state";
+} from "@codemirror/state"
 import {
   Decoration,
   type DecorationSet,
@@ -25,26 +20,18 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
-} from "@codemirror/view";
-import {
-  AlertCircle,
-  ChevronDown,
-  ChevronUp,
-  RotateCcw,
-} from "../../../shared/ui/icons";
-import { formatInteger } from "../../../shared/lib/numbers";
-import { minimalSetup } from "codemirror";
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  MarkdownViewShell,
-  useMarkdownMode,
-} from "../../sessions/ui/MarkdownModeToggle";
-import { loadFileViewMode, saveFileViewMode } from "../model/fileViewMode";
-import { useColorScheme } from "../../../shared/hooks/useColorScheme";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { isLightScheme } from "../../settings/model/appearance";
-import { loadAutosave, loadFormatOnSave } from "../../settings/model/settings";
-import { formatText } from "../../../shared/lib/format";
+} from "@codemirror/view"
+import { AlertCircle, ChevronDown, ChevronUp, RotateCcw } from "../../../shared/ui/icons"
+import { formatInteger } from "../../../shared/lib/numbers"
+import { minimalSetup } from "codemirror"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { MarkdownViewShell, useMarkdownMode } from "../../sessions/ui/MarkdownModeToggle"
+import { loadFileViewMode, saveFileViewMode } from "../model/fileViewMode"
+import { useColorScheme } from "../../../shared/hooks/useColorScheme"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { isLightScheme } from "../../settings/model/appearance"
+import { loadAutosave, loadFormatOnSave } from "../../settings/model/settings"
+import { formatText } from "../../../shared/lib/format"
 import {
   basename,
   gitDiffFiles,
@@ -55,17 +42,14 @@ import {
   subscribeGitChanged,
   writeTextFile,
   type GitFileDiffKind,
-} from "../../../platform/tauri/fs";
-import { syncWatchedMtime, watchFile } from "../model/fileWatch";
-import { displayPath } from "../../../shared/lib/paths";
-import type { EditorNavigation } from "../../search/model/search";
-import { MarkdownDocumentPreview } from "../../sessions/ui/MarkdownDocumentPreview";
-import {
-  DiffCommentComposer,
-  type DiffCommentComposerTarget,
-} from "../../source-control/ui/DiffCommentComposer";
-import { editorAutocomplete } from "../editor/editorAutocomplete";
-import { languageForPath, schemeExtensions } from "../editor/editorChrome";
+} from "../../../platform/tauri/fs"
+import { syncWatchedMtime, watchFile } from "../model/fileWatch"
+import { displayPath } from "../../../shared/lib/paths"
+import type { EditorNavigation } from "../../search/model/search"
+import { MarkdownDocumentPreview } from "../../sessions/ui/MarkdownDocumentPreview"
+import { DiffCommentComposer, type DiffCommentComposerTarget } from "../../source-control/ui/DiffCommentComposer"
+import { editorAutocomplete } from "../editor/editorAutocomplete"
+import { languageForPath, schemeExtensions } from "../editor/editorChrome"
 import {
   detectLineEnding,
   type LineEnding,
@@ -73,16 +57,9 @@ import {
   preserveEditorViewport,
   replaceEditorDoc,
   restoreLineEnding,
-} from "../editor/editorDoc";
-import {
-  editorMatching,
-  editorTyping,
-  tryExpandEmmet,
-} from "../editor/editorEditing";
-import {
-  EditorSelectionMenu,
-  type EditorSelectionTarget,
-} from "./EditorSelectionMenu";
+} from "../editor/editorDoc"
+import { editorMatching, editorTyping, tryExpandEmmet } from "../editor/editorEditing"
+import { EditorSelectionMenu, type EditorSelectionTarget } from "./EditorSelectionMenu"
 import {
   diffActiveChunkIndex,
   diffLineStatsForView,
@@ -91,38 +68,33 @@ import {
   diffScrollToChunk,
   editorGit,
   setGitOriginal,
-} from "../editor/editorGit";
-import { editorLint } from "../editor/editorLint";
-import { editorSearch } from "../editor/editorSearch";
-import { editorScrollbar } from "../editor/editorScrollbar";
-import { FilePreviewSearch } from "./FilePreviewSearch";
+} from "../editor/editorGit"
+import { editorLint } from "../editor/editorLint"
+import { editorSearch } from "../editor/editorSearch"
+import { editorScrollbar } from "../editor/editorScrollbar"
+import { FilePreviewSearch } from "./FilePreviewSearch"
 
-type EditorNavigationRequest = EditorNavigation & { token: number };
+type EditorNavigationRequest = EditorNavigation & { token: number }
 
-export const FILE_EDITOR_AUTOSAVE_DELAY_MS = 1_000;
+export const FILE_EDITOR_AUTOSAVE_DELAY_MS = 1_000
 
-const editorScheme = new Compartment();
-const editorGitConfig = new Compartment();
+const editorScheme = new Compartment()
+const editorGitConfig = new Compartment()
 
 type Props = {
-  path: string;
-  cwd: string;
-  active: boolean;
-  showDiff?: boolean;
-  navigation?: EditorNavigationRequest | null;
-  onDirtyChange: (path: string, dirty: boolean) => void;
-  onErrorCountChange?: (path: string, count: number) => void;
-  onOpenFile?: (path: string) => void;
-};
+  path: string
+  cwd: string
+  active: boolean
+  showDiff?: boolean
+  navigation?: EditorNavigationRequest | null
+  onDirtyChange: (path: string, dirty: boolean) => void
+  onErrorCountChange?: (path: string, count: number) => void
+  onOpenFile?: (path: string) => void
+}
 
-type LoadState =
-  | { status: "loading" }
-  | { status: "ready"; content: string }
-  | { status: "error"; message: string };
+type LoadState = { status: "loading" } | { status: "ready"; content: string } | { status: "error"; message: string }
 
-type SaveState =
-  | { status: "idle" | "saving" | "saved" }
-  | { status: "error"; message: string };
+type SaveState = { status: "idle" | "saving" | "saved" } | { status: "error"; message: string }
 
 export function FileEditor({
   path,
@@ -134,142 +106,134 @@ export function FileEditor({
   onErrorCountChange,
   onOpenFile,
 }: Props) {
-  const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
-  const [saveState, setSaveState] = useState<SaveState>({ status: "idle" });
-  const [reloadKey, setReloadKey] = useState(0);
-  const [draft, setDraft] = useState("");
+  const [loadState, setLoadState] = useState<LoadState>({ status: "loading" })
+  const [saveState, setSaveState] = useState<SaveState>({ status: "idle" })
+  const [reloadKey, setReloadKey] = useState(0)
+  const [draft, setDraft] = useState("")
   const [gitBase, setGitBase] = useState<{
-    path: string;
-    original: string;
-    kind: GitFileDiffKind;
-    lineEnding: LineEnding;
-    eolOnly: boolean;
-  } | null>(null);
-  const markdown = isMarkdownPath(path);
-  const svg = isSvgPath(path);
+    path: string
+    original: string
+    kind: GitFileDiffKind
+    lineEnding: LineEnding
+    eolOnly: boolean
+  } | null>(null)
+  const markdown = isMarkdownPath(path)
+  const svg = isSvgPath(path)
   // Diff tabs open as source: the git gutter only renders in the editor.
-  const [mode, setMode] = useMarkdownMode(
-    showDiff ? `review:${path}` : path,
-    showDiff ? "source" : loadFileViewMode(),
-  );
-  const sourceNavigationToken = useRef<number | undefined>(undefined);
+  const [mode, setMode] = useMarkdownMode(showDiff ? `review:${path}` : path, showDiff ? "source" : loadFileViewMode())
+  const sourceNavigationToken = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (
-      !navigation ||
-      (!markdown && !svg) ||
-      sourceNavigationToken.current === navigation.token
-    )
-      return;
-    sourceNavigationToken.current = navigation.token;
-    setMode("source");
-  }, [markdown, svg, navigation, setMode]);
-  const saveQueue = useRef<Promise<void>>(Promise.resolve());
-  const saveGeneration = useRef(0);
-  const loadGeneration = useRef(0);
-  const dirtyRef = useRef(false);
-  const pendingDiskRef = useRef(false);
-  const eolRef = useRef<LineEnding>("\n");
-  const onDirtyChangeRef = useRef(onDirtyChange);
-  onDirtyChangeRef.current = onDirtyChange;
+    if (!navigation || (!markdown && !svg) || sourceNavigationToken.current === navigation.token) return
+    sourceNavigationToken.current = navigation.token
+    setMode("source")
+  }, [markdown, svg, navigation, setMode])
+  const saveQueue = useRef<Promise<void>>(Promise.resolve())
+  const saveGeneration = useRef(0)
+  const loadGeneration = useRef(0)
+  const dirtyRef = useRef(false)
+  const pendingDiskRef = useRef(false)
+  const eolRef = useRef<LineEnding>("\n")
+  const onDirtyChangeRef = useRef(onDirtyChange)
+  onDirtyChangeRef.current = onDirtyChange
 
   const applyDiskContent = useCallback((raw: string) => {
     // CodeMirror documents are LF-only; keep the editor in that convention
     // and restore the file's own line endings on save. Feeding CRLF text
     // into the LF document doubles every line (see editorDoc.ts).
-    eolRef.current = detectLineEnding(raw);
-    const content = normalizeLineBreaks(raw);
+    eolRef.current = detectLineEnding(raw)
+    const content = normalizeLineBreaks(raw)
     setLoadState((current) => {
       if (current.status === "ready" && current.content === content) {
-        return current;
+        return current
       }
-      return { status: "ready", content };
-    });
-    setDraft(content);
-  }, []);
+      return { status: "ready", content }
+    })
+    setDraft(content)
+  }, [])
 
   const reloadFromDisk = useCallback(
     async (force = false) => {
-      const generation = ++loadGeneration.current;
+      const generation = ++loadGeneration.current
       try {
-        const content = await readTextFile(path);
-        if (generation !== loadGeneration.current) return;
+        const content = await readTextFile(path)
+        if (generation !== loadGeneration.current) return
         if (dirtyRef.current && !force) {
-          pendingDiskRef.current = true;
-          return;
+          pendingDiskRef.current = true
+          return
         }
-        pendingDiskRef.current = false;
+        pendingDiskRef.current = false
         if (force && dirtyRef.current) {
-          dirtyRef.current = false;
-          onDirtyChangeRef.current(path, false);
+          dirtyRef.current = false
+          onDirtyChangeRef.current(path, false)
         }
-        applyDiskContent(content);
+        applyDiskContent(content)
       } catch (error: unknown) {
-        if (generation !== loadGeneration.current) return;
+        if (generation !== loadGeneration.current) return
         if (dirtyRef.current && !force) {
-          pendingDiskRef.current = true;
-          return;
+          pendingDiskRef.current = true
+          return
         }
         setLoadState({
           status: "error",
           message: error instanceof Error ? error.message : String(error),
-        });
+        })
       }
     },
     [applyDiskContent, path],
-  );
+  )
 
   useEffect(() => {
-    dirtyRef.current = false;
-    pendingDiskRef.current = false;
-    let cancelled = false;
-    setLoadState({ status: "loading" });
-    setSaveState({ status: "idle" });
-    const generation = ++loadGeneration.current;
+    dirtyRef.current = false
+    pendingDiskRef.current = false
+    let cancelled = false
+    setLoadState({ status: "loading" })
+    setSaveState({ status: "idle" })
+    const generation = ++loadGeneration.current
     void readTextFile(path)
       .then((content) => {
-        if (cancelled || generation !== loadGeneration.current) return;
-        applyDiskContent(content);
+        if (cancelled || generation !== loadGeneration.current) return
+        applyDiskContent(content)
       })
       .catch((error: unknown) => {
-        if (cancelled || generation !== loadGeneration.current) return;
+        if (cancelled || generation !== loadGeneration.current) return
         setLoadState({
           status: "error",
           message: error instanceof Error ? error.message : String(error),
-        });
-      });
+        })
+      })
     return () => {
-      cancelled = true;
-    };
-  }, [applyDiskContent, path, reloadKey]);
+      cancelled = true
+    }
+  }, [applyDiskContent, path, reloadKey])
 
   useEffect(() => {
     if (!showDiff) {
-      setGitBase(null);
-      return;
+      setGitBase(null)
+      return
     }
-    const relative = displayPath(path, cwd);
+    const relative = displayPath(path, cwd)
     if (!cwd || cwd === "~" || !relative || relative === path) {
-      setGitBase(null);
-      return;
+      setGitBase(null)
+      return
     }
-    let cancelled = false;
-    let generation = 0;
-    setGitBase(null);
+    let cancelled = false
+    let generation = 0
+    setGitBase(null)
 
     const load = () => {
-      const request = ++generation;
+      const request = ++generation
       void (async () => {
-        const { files } = await gitDiffFiles(cwd);
-        const file = files.find((entry) => entry.relative === relative);
+        const { files } = await gitDiffFiles(cwd)
+        const file = files.find((entry) => entry.relative === relative)
         // Normalized equality alone cannot distinguish autocrlf from a real change.
-        const kind = file?.staged && !file.unstaged ? "staged" : "unstaged";
-        const diff = await gitFileDiff(cwd, relative, kind);
-        if (cancelled || request !== generation) return;
+        const kind = file?.staged && !file.unstaged ? "staged" : "unstaged"
+        const diff = await gitFileDiff(cwd, relative, kind)
+        if (cancelled || request !== generation) return
         if (diff.binary || diff.tooLarge) {
-          setGitBase(null);
-          return;
+          setGitBase(null)
+          return
         }
-        const original = normalizeLineBreaks(diff.original);
+        const original = normalizeLineBreaks(diff.original)
         setGitBase({
           path,
           original,
@@ -279,149 +243,132 @@ export function FileEditor({
             !!(file?.staged || file?.unstaged) &&
             diff.original !== diff.current &&
             original === normalizeLineBreaks(diff.current),
-        });
+        })
       })().catch(() => {
-        if (!cancelled && request === generation) setGitBase(null);
-      });
-    };
+        if (!cancelled && request === generation) setGitBase(null)
+      })
+    }
 
-    load();
+    load()
     const onFocus = () => {
-      if (!document.hidden) load();
-    };
+      if (!document.hidden) load()
+    }
     const onGit = () => {
-      if (!document.hidden) load();
-    };
-    let timer = 0;
+      if (!document.hidden) load()
+    }
+    let timer = 0
     const onDisk = () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        load();
-        void reloadFromDisk();
-      }, 50);
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    const unsubGit = subscribeGitChanged(onGit);
-    const unsubWatch = watchFile(path, onDisk);
+        load()
+        void reloadFromDisk()
+      }, 50)
+    }
+    window.addEventListener("focus", onFocus)
+    document.addEventListener("visibilitychange", onFocus)
+    const unsubGit = subscribeGitChanged(onGit)
+    const unsubWatch = watchFile(path, onDisk)
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-      unsubGit();
-      unsubWatch();
-    };
-  }, [cwd, path, reloadFromDisk, showDiff]);
+      cancelled = true
+      window.clearTimeout(timer)
+      window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onFocus)
+      unsubGit()
+      unsubWatch()
+    }
+  }, [cwd, path, reloadFromDisk, showDiff])
 
-  const gitDiff = gitBase?.path === path ? gitBase : null;
-  const gitOriginal = gitDiff?.original ?? null;
+  const gitDiff = gitBase?.path === path ? gitBase : null
+  const gitOriginal = gitDiff?.original ?? null
 
   useEffect(() => {
-    if (loadState.status !== "ready") return;
-    let timer = 0;
+    if (loadState.status !== "ready") return
+    let timer = 0
     const stop = watchFile(path, () => {
       if (dirtyRef.current) {
-        pendingDiskRef.current = true;
-        return;
+        pendingDiskRef.current = true
+        return
       }
-      window.clearTimeout(timer);
+      window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        void reloadFromDisk();
-      }, 50);
-    });
+        void reloadFromDisk()
+      }, 50)
+    })
     return () => {
-      window.clearTimeout(timer);
-      stop();
-    };
-  }, [loadState.status, path, reloadFromDisk]);
+      window.clearTimeout(timer)
+      stop()
+    }
+  }, [loadState.status, path, reloadFromDisk])
 
   const save = useCallback(
     async (content: string) => {
-      const generation = ++saveGeneration.current;
-      setSaveState({ status: "saving" });
-      const serializedContent = restoreLineEnding(content, eolRef.current);
-      const operation = saveQueue.current.then(() =>
-        writeTextFile(path, serializedContent),
-      );
-      saveQueue.current = operation.catch(() => {});
+      const generation = ++saveGeneration.current
+      setSaveState({ status: "saving" })
+      const serializedContent = restoreLineEnding(content, eolRef.current)
+      const operation = saveQueue.current.then(() => writeTextFile(path, serializedContent))
+      saveQueue.current = operation.catch(() => {})
       try {
-        await operation;
-        await syncWatchedMtime(path);
-        notifyGitChanged();
+        await operation
+        await syncWatchedMtime(path)
+        notifyGitChanged()
         if (generation === saveGeneration.current) {
-          setSaveState({ status: "saved" });
+          setSaveState({ status: "saved" })
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error)
         if (generation === saveGeneration.current) {
-          setSaveState({ status: "error", message });
+          setSaveState({ status: "error", message })
         }
-        throw error;
+        throw error
       }
     },
     [path],
-  );
+  )
 
   const stageGit = useCallback(
     async (contents: string) => {
-      const relative = displayPath(path, cwd);
+      const relative = displayPath(path, cwd)
       if (!cwd || cwd === "~" || !relative || relative === path) {
-        throw new Error("Can't stage this file");
+        throw new Error("Can't stage this file")
       }
       if (!gitDiff || gitDiff.kind !== "unstaged") {
-        throw new Error("Only unstaged changes can be staged");
+        throw new Error("Only unstaged changes can be staged")
       }
       try {
         // Keep the index convention outside the selected text hunk.
-        await gitStageContents(
-          cwd,
-          relative,
-          restoreLineEnding(contents, gitDiff.lineEnding),
-        );
-        notifyGitChanged();
+        await gitStageContents(cwd, relative, restoreLineEnding(contents, gitDiff.lineEnding))
+        notifyGitChanged()
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        setSaveState({ status: "error", message });
-        throw error;
+        const message = error instanceof Error ? error.message : String(error)
+        setSaveState({ status: "error", message })
+        throw error
       }
     },
     [cwd, path, gitDiff],
-  );
+  )
 
   const dirtyChange = useCallback(
     (dirty: boolean) => {
-      dirtyRef.current = dirty;
-      onDirtyChange(path, dirty);
+      dirtyRef.current = dirty
+      onDirtyChange(path, dirty)
       if (dirty) {
-        setSaveState((current) =>
-          current.status === "saving" ? current : { status: "idle" },
-        );
-        return;
+        setSaveState((current) => (current.status === "saving" ? current : { status: "idle" }))
+        return
       }
       if (pendingDiskRef.current) {
-        pendingDiskRef.current = false;
-        void reloadFromDisk();
+        pendingDiskRef.current = false
+        void reloadFromDisk()
       }
     },
     [onDirtyChange, path, reloadFromDisk],
-  );
+  )
 
-  const errorCountChange = useCallback(
-    (count: number) => onErrorCountChange?.(path, count),
-    [onErrorCountChange, path],
-  );
+  const errorCountChange = useCallback((count: number) => onErrorCountChange?.(path, count), [onErrorCountChange, path])
 
-  const relativePath = path.startsWith(`${cwd}/`)
-    ? path.slice(cwd.length + 1)
-    : path;
+  const relativePath = path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path
 
   if (loadState.status === "loading") {
-    return (
-      <div className="grid h-full place-items-center text-[12px] text-content/45">
-        Opening {basename(path)}…
-      </div>
-    );
+    return <div className="grid h-full place-items-center text-[12px] text-content/45">Opening {basename(path)}…</div>
   }
 
   if (loadState.status === "error") {
@@ -429,12 +376,8 @@ export function FileEditor({
       <div className="grid h-full place-items-center p-6">
         <div className="max-w-md text-center">
           <AlertCircle className="mx-auto mb-3 size-5 text-red-400" />
-          <p className="text-[13px] text-content">
-            Couldn’t open {basename(path)}
-          </p>
-          <p className="mt-1 text-[12px] leading-5 text-content/50">
-            {loadState.message}
-          </p>
+          <p className="text-[13px] text-content">Couldn’t open {basename(path)}</p>
+          <p className="mt-1 text-[12px] leading-5 text-content/50">{loadState.message}</p>
           <button
             type="button"
             onClick={() => setReloadKey((value) => value + 1)}
@@ -445,39 +388,28 @@ export function FileEditor({
           </button>
         </div>
       </div>
-    );
+    )
   }
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       {showDiff && gitDiff?.eolOnly && (
-        <p
-          role="status"
-          className="shrink-0 border-b border-stroke px-3 py-1 text-[12px] text-content/60"
-        >
-          {gitDiff.kind === "staged" ? "Staged" : "Unstaged"} line-ending
-          changes. Line breaks are normalized in this view.
+        <p role="status" className="shrink-0 border-b border-stroke px-3 py-1 text-[12px] text-content/60">
+          {gitDiff.kind === "staged" ? "Staged" : "Unstaged"} line-ending changes. Line breaks are normalized in this
+          view.
         </p>
       )}
       {markdown || svg ? (
         <MarkdownViewShell
           mode={mode}
           onModeChange={(next) => {
-            setMode(next);
-            if (!showDiff) saveFileViewMode(next);
+            setMode(next)
+            if (!showDiff) saveFileViewMode(next)
           }}
           preview={
             markdown ? (
-              <FilePreviewSearch
-                active={active && mode === "preview"}
-                contentVersion={draft}
-              >
-                <MarkdownDocumentPreview
-                  text={draft}
-                  metadataLabel="Properties"
-                  cwd={cwd}
-                  onOpenFile={onOpenFile}
-                />
+              <FilePreviewSearch active={active && mode === "preview"} contentVersion={draft}>
+                <MarkdownDocumentPreview text={draft} metadataLabel="Properties" cwd={cwd} onOpenFile={onOpenFile} />
               </FilePreviewSearch>
             ) : (
               <SvgPreview source={draft} />
@@ -498,11 +430,7 @@ export function FileEditor({
                 onErrorCountChange={errorCountChange}
                 onSave={save}
                 canAutosave={() => !pendingDiskRef.current}
-                onStageGit={
-                  showDiff && gitDiff?.kind === "unstaged"
-                    ? stageGit
-                    : undefined
-                }
+                onStageGit={showDiff && gitDiff?.kind === "unstaged" ? stageGit : undefined}
                 onDocChange={setDraft}
               />
             </div>
@@ -522,9 +450,7 @@ export function FileEditor({
           onErrorCountChange={errorCountChange}
           onSave={save}
           canAutosave={() => !pendingDiskRef.current}
-          onStageGit={
-            showDiff && gitDiff?.kind === "unstaged" ? stageGit : undefined
-          }
+          onStageGit={showDiff && gitDiff?.kind === "unstaged" ? stageGit : undefined}
         />
       )}
       <footer className="flex h-6 shrink-0 items-center border-t border-stroke px-2.5 font-mono text-[10.5px] text-content/40">
@@ -536,16 +462,13 @@ export function FileEditor({
         ) : saveState.status === "saved" ? (
           <span>Saved</span>
         ) : saveState.status === "error" ? (
-          <span
-            className="max-w-64 truncate text-red-400"
-            title={saveState.message}
-          >
+          <span className="max-w-64 truncate text-red-400" title={saveState.message}>
             Save failed: {saveState.message}
           </span>
         ) : null}
       </footer>
     </div>
-  );
+  )
 }
 
 export function CodeMirrorEditor({
@@ -564,69 +487,65 @@ export function CodeMirrorEditor({
   onDocChange,
   formatOnSave = true,
 }: {
-  path: string;
-  commentPath: string;
-  value: string;
-  showDiff: boolean;
-  gitOriginal: string | null;
-  active: boolean;
-  navigation?: EditorNavigationRequest | null;
-  onDirtyChange: (dirty: boolean) => void;
-  onErrorCountChange: (count: number) => void;
-  onSave: (content: string) => Promise<void>;
-  canAutosave: () => boolean;
-  onStageGit?: (contents: string) => Promise<void>;
-  onDocChange?: (content: string) => void;
-  formatOnSave?: boolean;
+  path: string
+  commentPath: string
+  value: string
+  showDiff: boolean
+  gitOriginal: string | null
+  active: boolean
+  navigation?: EditorNavigationRequest | null
+  onDirtyChange: (dirty: boolean) => void
+  onErrorCountChange: (count: number) => void
+  onSave: (content: string) => Promise<void>
+  canAutosave: () => boolean
+  onStageGit?: (contents: string) => Promise<void>
+  onDocChange?: (content: string) => void
+  formatOnSave?: boolean
 }) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<EditorView | null>(null);
-  const savedDocumentRef = useRef<Text | null>(null);
-  const dirtyRef = useRef(false);
-  const activeRef = useRef(active);
-  const onDirtyChangeRef = useRef(onDirtyChange);
-  const onErrorCountChangeRef = useRef(onErrorCountChange);
-  const onSaveRef = useRef(onSave);
-  const canAutosaveRef = useRef(canAutosave);
-  const onStageGitRef = useRef(onStageGit);
-  const canStage = onStageGit !== undefined;
-  const onDocChangeRef = useRef(onDocChange);
-  const valueRef = useRef(value);
-  const navigationTokenRef = useRef<number | undefined>(undefined);
-  const pendingNavigationRef = useRef<EditorNavigationRequest | null>(null);
-  const gitOriginalRef = useRef(gitOriginal);
-  const chunkNavPinnedRef = useRef<number | null>(null);
-  const lockOverscroll = useLockOverscroll<HTMLDivElement>();
-  const colorScheme = useColorScheme();
+  const hostRef = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<EditorView | null>(null)
+  const savedDocumentRef = useRef<Text | null>(null)
+  const dirtyRef = useRef(false)
+  const activeRef = useRef(active)
+  const onDirtyChangeRef = useRef(onDirtyChange)
+  const onErrorCountChangeRef = useRef(onErrorCountChange)
+  const onSaveRef = useRef(onSave)
+  const canAutosaveRef = useRef(canAutosave)
+  const onStageGitRef = useRef(onStageGit)
+  const canStage = onStageGit !== undefined
+  const onDocChangeRef = useRef(onDocChange)
+  const valueRef = useRef(value)
+  const navigationTokenRef = useRef<number | undefined>(undefined)
+  const pendingNavigationRef = useRef<EditorNavigationRequest | null>(null)
+  const gitOriginalRef = useRef(gitOriginal)
+  const chunkNavPinnedRef = useRef<number | null>(null)
+  const lockOverscroll = useLockOverscroll<HTMLDivElement>()
+  const colorScheme = useColorScheme()
   const [chunkNav, setChunkNav] = useState<{
-    positions: number[];
-    index: number;
-    additions: number;
-    deletions: number;
-  } | null>(null);
-  const [commentTarget, setCommentTarget] =
-    useState<DiffCommentComposerTarget | null>(null);
-  const [selectionTarget, setSelectionTarget] =
-    useState<EditorSelectionTarget | null>(null);
+    positions: number[]
+    index: number
+    additions: number
+    deletions: number
+  } | null>(null)
+  const [commentTarget, setCommentTarget] = useState<DiffCommentComposerTarget | null>(null)
+  const [selectionTarget, setSelectionTarget] = useState<EditorSelectionTarget | null>(null)
   const gitOptions = {
-    onStage: canStage
-      ? (contents: string) => onStageGitRef.current?.(contents)
-      : undefined,
+    onStage: canStage ? (contents: string) => onStageGitRef.current?.(contents) : undefined,
     onComment: setCommentTarget,
-  };
-  activeRef.current = active;
-  onDirtyChangeRef.current = onDirtyChange;
-  onErrorCountChangeRef.current = onErrorCountChange;
-  onSaveRef.current = onSave;
-  canAutosaveRef.current = canAutosave;
-  onStageGitRef.current = onStageGit;
-  onDocChangeRef.current = onDocChange;
-  valueRef.current = value;
-  gitOriginalRef.current = gitOriginal;
+  }
+  activeRef.current = active
+  onDirtyChangeRef.current = onDirtyChange
+  onErrorCountChangeRef.current = onErrorCountChange
+  onSaveRef.current = onSave
+  canAutosaveRef.current = canAutosave
+  onStageGitRef.current = onStageGit
+  onDocChangeRef.current = onDocChange
+  valueRef.current = value
+  gitOriginalRef.current = gitOriginal
 
   const syncChunkNav = useCallback((view: EditorView, fromScroll = true) => {
-    const positions = diffNavigablePositions(view);
-    const { additions, deletions } = diffLineStatsForView(view);
+    const positions = diffNavigablePositions(view)
+    const { additions, deletions } = diffLineStatsForView(view)
     if (positions.length === 0) {
       setChunkNav((current) =>
         current && current.positions.length === 0
@@ -637,20 +556,15 @@ export function CodeMirrorEditor({
               additions: 0,
               deletions: 0,
             },
-      );
-      chunkNavPinnedRef.current = null;
-      return;
+      )
+      chunkNavPinnedRef.current = null
+      return
     }
-    let index = chunkNavPinnedRef.current;
-    if (
-      fromScroll ||
-      index === null ||
-      index < 0 ||
-      index >= positions.length
-    ) {
-      index = diffActiveChunkIndex(view, positions);
+    let index = chunkNavPinnedRef.current
+    if (fromScroll || index === null || index < 0 || index >= positions.length) {
+      index = diffActiveChunkIndex(view, positions)
     }
-    chunkNavPinnedRef.current = index;
+    chunkNavPinnedRef.current = index
     setChunkNav((current) => {
       if (
         current &&
@@ -660,119 +574,96 @@ export function CodeMirrorEditor({
         current.positions.length === positions.length &&
         current.positions.every((pos, i) => pos === positions[i])
       ) {
-        return current;
+        return current
       }
-      return { positions, index, additions, deletions };
-    });
-  }, []);
+      return { positions, index, additions, deletions }
+    })
+  }, [])
 
   const stepChunkNav = useCallback(
     (delta: number) => {
-      const view = viewRef.current;
-      if (!view || !chunkNav || chunkNav.positions.length === 0) return;
-      const next = Math.min(
-        chunkNav.positions.length - 1,
-        Math.max(0, chunkNav.index + delta),
-      );
-      if (next === chunkNav.index) return;
-      chunkNavPinnedRef.current = next;
-      diffScrollToChunk(view, chunkNav.positions[next]);
+      const view = viewRef.current
+      if (!view || !chunkNav || chunkNav.positions.length === 0) return
+      const next = Math.min(chunkNav.positions.length - 1, Math.max(0, chunkNav.index + delta))
+      if (next === chunkNav.index) return
+      chunkNavPinnedRef.current = next
+      diffScrollToChunk(view, chunkNav.positions[next])
       setChunkNav({
         positions: chunkNav.positions,
         index: next,
         additions: chunkNav.additions,
         deletions: chunkNav.deletions,
-      });
+      })
     },
     [chunkNav],
-  );
+  )
 
   const setDirty = (nextDirty: boolean) => {
-    if (dirtyRef.current === nextDirty) return;
-    dirtyRef.current = nextDirty;
-    onDirtyChangeRef.current(nextDirty);
-  };
+    if (dirtyRef.current === nextDirty) return
+    dirtyRef.current = nextDirty
+    onDirtyChangeRef.current(nextDirty)
+  }
 
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
+    const host = hostRef.current
+    if (!host) return
 
-    const language = new Compartment();
-    let disposed = false;
-    let saveGeneration = 0;
-    let autosaveTimer = 0;
-    let view: EditorView;
+    const language = new Compartment()
+    let disposed = false
+    let saveGeneration = 0
+    let autosaveTimer = 0
+    let view: EditorView
 
     const markDirty = () => {
-      const saved = savedDocumentRef.current;
-      setDirty(saved ? !view.state.doc.eq(saved) : false);
-    };
+      const saved = savedDocumentRef.current
+      setDirty(saved ? !view.state.doc.eq(saved) : false)
+    }
 
     const save = (automatic = false) => {
-      const retryPendingAutosave = autosaveTimer !== 0 && loadAutosave();
-      window.clearTimeout(autosaveTimer);
-      const generation = ++saveGeneration;
+      const retryPendingAutosave = autosaveTimer !== 0 && loadAutosave()
+      window.clearTimeout(autosaveTimer)
+      const generation = ++saveGeneration
       void (async () => {
-        const before = view.state.doc.toString();
+        const before = view.state.doc.toString()
         if (formatOnSave && loadFormatOnSave()) {
-          const result = await formatText(
-            path,
-            before,
-            view.state.selection.main.head,
-          );
-          if (disposed || generation !== saveGeneration) return;
+          const result = await formatText(path, before, view.state.selection.main.head)
+          if (disposed || generation !== saveGeneration) return
 
-          if (
-            result &&
-            result.formatted !== before &&
-            view.state.doc.toString() === before
-          ) {
+          if (result && result.formatted !== before && view.state.doc.toString() === before) {
             replaceEditorDoc(view, result.formatted, {
               selection: {
-                anchor: Math.min(
-                  Math.max(0, result.cursorOffset),
-                  result.formatted.length,
-                ),
+                anchor: Math.min(Math.max(0, result.cursorOffset), result.formatted.length),
               },
-            });
+            })
           }
         }
 
-        const document = view.state.doc;
-        if (automatic && !canAutosaveRef.current()) return;
+        const document = view.state.doc
+        if (automatic && !canAutosaveRef.current()) return
         try {
-          await onSaveRef.current(document.toString());
+          await onSaveRef.current(document.toString())
         } catch {
-          if (
-            retryPendingAutosave &&
-            !disposed &&
-            generation === saveGeneration &&
-            dirtyRef.current
-          ) {
-            scheduleAutosave();
+          if (retryPendingAutosave && !disposed && generation === saveGeneration && dirtyRef.current) {
+            scheduleAutosave()
           }
-          return;
+          return
         }
-        if (disposed || generation !== saveGeneration) return;
-        savedDocumentRef.current = document;
-        markDirty();
-      })();
-      return true;
-    };
+        if (disposed || generation !== saveGeneration) return
+        savedDocumentRef.current = document
+        markDirty()
+      })()
+      return true
+    }
 
     function scheduleAutosave() {
-      window.clearTimeout(autosaveTimer);
-      if (!loadAutosave()) return;
+      window.clearTimeout(autosaveTimer)
+      if (!loadAutosave()) return
       autosaveTimer = window.setTimeout(() => {
-        autosaveTimer = 0;
-        if (
-          dirtyRef.current &&
-          loadAutosave() &&
-          canAutosaveRef.current()
-        ) {
-          save(true);
+        autosaveTimer = 0
+        if (dirtyRef.current && loadAutosave() && canAutosaveRef.current()) {
+          save(true)
         }
-      }, FILE_EDITOR_AUTOSAVE_DELAY_MS);
+      }, FILE_EDITOR_AUTOSAVE_DELAY_MS)
     }
 
     view = new EditorView({
@@ -783,9 +674,7 @@ export function CodeMirrorEditor({
         showDiff ? editorGitConfig.of(editorGit(gitOptions)) : [],
         // Diff tabs put the fold arrows first so each line number sits right
         // beside its +/- glyph.
-        showDiff
-          ? [foldGutter(), lineNumbers()]
-          : [lineNumbers(), foldGutter()],
+        showDiff ? [foldGutter(), lineNumbers()] : [lineNumbers(), foldGutter()],
         highlightActiveLine(),
         highlightActiveLineGutter(),
         EditorView.lineWrapping,
@@ -805,13 +694,10 @@ export function CodeMirrorEditor({
             {
               key: "Tab",
               run: (view) => {
-                if (
-                  completionStatus(view.state) === "active" &&
-                  acceptCompletion(view)
-                ) {
-                  return true;
+                if (completionStatus(view.state) === "active" && acceptCompletion(view)) {
+                  return true
                 }
-                return tryExpandEmmet(view) || indentOrInsertTab(view);
+                return tryExpandEmmet(view) || indentOrInsertTab(view)
               },
               shift: indentLess,
               preventDefault: true,
@@ -821,183 +707,176 @@ export function CodeMirrorEditor({
         EditorView.updateListener.of((update) => {
           if (
             update.transactions.some(
-              (tr) =>
-                (tr.selection || tr.docChanged) &&
-                !tr.annotation(diskReload) &&
-                !tr.annotation(sourceNavigation),
+              (tr) => (tr.selection || tr.docChanged) && !tr.annotation(diskReload) && !tr.annotation(sourceNavigation),
             )
           ) {
-            pendingNavigationRef.current = null;
+            pendingNavigationRef.current = null
           }
           if (update.selectionSet) {
-            setSelectionTarget(editorSelectionTarget(update.view, commentPath));
+            setSelectionTarget(editorSelectionTarget(update.view, commentPath))
           } else if (update.docChanged) {
-            setSelectionTarget(null);
+            setSelectionTarget(null)
           }
-          if (!update.docChanged) return;
-          onDocChangeRef.current?.(update.state.doc.toString());
+          if (!update.docChanged) return
+          onDocChangeRef.current?.(update.state.doc.toString())
           if (update.transactions.some((tr) => tr.annotation(diskReload))) {
-            return;
+            return
           }
-          markDirty();
-          scheduleAutosave();
+          markDirty()
+          scheduleAutosave()
         }),
         EditorView.domEventHandlers({
           blur: () => {
-            pendingNavigationRef.current = null;
+            pendingNavigationRef.current = null
           },
         }),
         showDiff
           ? EditorView.updateListener.of((update) => {
-              if (!diffNavUpdateRelevant(update)) return;
-              chunkNavPinnedRef.current = null;
-              syncChunkNav(update.view);
+              if (!diffNavUpdateRelevant(update)) return
+              chunkNavPinnedRef.current = null
+              syncChunkNav(update.view)
             })
           : [],
       ],
-    });
-    savedDocumentRef.current = view.state.doc;
-    dirtyRef.current = false;
-    viewRef.current = view;
-    lockOverscroll(view.scrollDOM as HTMLDivElement);
+    })
+    savedDocumentRef.current = view.state.doc
+    dirtyRef.current = false
+    viewRef.current = view
+    lockOverscroll(view.scrollDOM as HTMLDivElement)
     if (showDiff) {
       if (gitOriginalRef.current) {
-        setGitOriginal(view, gitOriginalRef.current);
+        setGitOriginal(view, gitOriginalRef.current)
       }
-      syncChunkNav(view);
+      syncChunkNav(view)
     } else {
       setChunkNav({
         positions: [],
         index: 0,
         additions: 0,
         deletions: 0,
-      });
+      })
     }
-    if (activeRef.current) view.focus();
+    if (activeRef.current) view.focus()
 
     void languageForPath(path).then((extension) => {
       if (!disposed && extension) {
-        view.dispatch({ effects: language.reconfigure(extension) });
+        view.dispatch({ effects: language.reconfigure(extension) })
       }
-    });
+    })
 
     return () => {
-      disposed = true;
-      window.clearTimeout(autosaveTimer);
-      onErrorCountChangeRef.current(0);
-      lockOverscroll(null);
-      viewRef.current = null;
-      savedDocumentRef.current = null;
-      setChunkNav(null);
-      setSelectionTarget(null);
-      view.destroy();
-    };
-  }, [formatOnSave, lockOverscroll, path, showDiff, syncChunkNav]);
+      disposed = true
+      window.clearTimeout(autosaveTimer)
+      onErrorCountChangeRef.current(0)
+      lockOverscroll(null)
+      viewRef.current = null
+      savedDocumentRef.current = null
+      setChunkNav(null)
+      setSelectionTarget(null)
+      view.destroy()
+    }
+  }, [formatOnSave, lockOverscroll, path, showDiff, syncChunkNav])
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
+    const view = viewRef.current
+    if (!view) return
     view.dispatch({
       effects: editorScheme.reconfigure(schemeExtensions(colorScheme)),
-    });
-  }, [colorScheme]);
+    })
+  }, [colorScheme])
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || !showDiff) return;
+    const view = viewRef.current
+    if (!view || !showDiff) return
     view.dispatch({
       effects: editorGitConfig.reconfigure(editorGit(gitOptions)),
-    });
-  }, [canStage, showDiff]);
+    })
+  }, [canStage, showDiff])
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || !showDiff) return;
-    let changed = false;
+    const view = viewRef.current
+    if (!view || !showDiff) return
+    let changed = false
     preserveEditorViewport(view, () => {
-      changed = setGitOriginal(view, gitOriginal);
-    });
-    if (!changed) return;
-    chunkNavPinnedRef.current = null;
-    syncChunkNav(view);
-  }, [gitOriginal, showDiff, syncChunkNav]);
+      changed = setGitOriginal(view, gitOriginal)
+    })
+    if (!changed) return
+    chunkNavPinnedRef.current = null
+    syncChunkNav(view)
+  }, [gitOriginal, showDiff, syncChunkNav])
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || !showDiff) return;
+    const view = viewRef.current
+    if (!view || !showDiff) return
     const onScroll = () => {
-      chunkNavPinnedRef.current = null;
-      syncChunkNav(view);
-    };
-    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
-    return () => view.scrollDOM.removeEventListener("scroll", onScroll);
-  }, [showDiff, syncChunkNav, path]);
+      chunkNavPinnedRef.current = null
+      syncChunkNav(view)
+    }
+    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true })
+    return () => view.scrollDOM.removeEventListener("scroll", onScroll)
+  }, [showDiff, syncChunkNav, path])
 
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view || dirtyRef.current) return;
-    if (view.state.doc.toString() === value) return;
+    const view = viewRef.current
+    if (!view || dirtyRef.current) return
+    if (view.state.doc.toString() === value) return
     replaceEditorDoc(view, value, {
       annotations: [Transaction.addToHistory.of(false), diskReload.of(true)],
-    });
-    savedDocumentRef.current = view.state.doc;
-    setDirty(false);
+    })
+    savedDocumentRef.current = view.state.doc
+    setDirty(false)
     if (showDiff) {
-      chunkNavPinnedRef.current = null;
-      syncChunkNav(view);
+      chunkNavPinnedRef.current = null
+      syncChunkNav(view)
     }
-  }, [showDiff, syncChunkNav, value]);
+  }, [showDiff, syncChunkNav, value])
 
   useEffect(() => {
     if (!navigation) {
-      pendingNavigationRef.current = null;
-      return;
+      pendingNavigationRef.current = null
+      return
     }
     if (navigationTokenRef.current !== navigation.token) {
-      navigationTokenRef.current = navigation.token;
-      pendingNavigationRef.current = navigation;
+      navigationTokenRef.current = navigation.token
+      pendingNavigationRef.current = navigation
     }
-    const pending = pendingNavigationRef.current;
-    if (!pending) return;
-    const view = viewRef.current;
-    if (!view) return;
+    const pending = pendingNavigationRef.current
+    if (!pending) return
+    const view = viewRef.current
+    if (!view) return
 
-    let cancelled = false;
+    let cancelled = false
     const run = () => {
-      if (cancelled || pendingNavigationRef.current !== pending) return;
-      revealNavigation(view, pending);
+      if (cancelled || pendingNavigationRef.current !== pending) return
+      revealNavigation(view, pending)
       // Retry a clamped location only while its line has not arrived and
       // the user has not moved the caret, edited the file, or left the editor.
       if (pending.line <= view.state.doc.lines) {
-        pendingNavigationRef.current = null;
+        pendingNavigationRef.current = null
       }
-    };
-    requestAnimationFrame(() => requestAnimationFrame(run));
+    }
+    requestAnimationFrame(() => requestAnimationFrame(run))
 
     return () => {
-      cancelled = true;
-    };
-  }, [navigation, value]);
-
-  useEffect(() => {
-    if (!active) return;
-    const view = viewRef.current;
-    if (!view) return;
-    view.requestMeasure();
-    const activeEl = document.activeElement;
-    if (
-      activeEl &&
-      view.dom.contains(activeEl) &&
-      activeEl !== view.contentDOM
-    ) {
-      return;
+      cancelled = true
     }
-    view.focus();
-  }, [active, path]);
+  }, [navigation, value])
 
   useEffect(() => {
-    if (!active) setSelectionTarget(null);
-  }, [active]);
+    if (!active) return
+    const view = viewRef.current
+    if (!view) return
+    view.requestMeasure()
+    const activeEl = document.activeElement
+    if (activeEl && view.dom.contains(activeEl) && activeEl !== view.contentDOM) {
+      return
+    }
+    view.focus()
+  }, [active, path])
+
+  useEffect(() => {
+    if (!active) setSelectionTarget(null)
+  }, [active])
 
   return (
     <>
@@ -1015,47 +894,34 @@ export function CodeMirrorEditor({
         <div ref={hostRef} className="min-h-0 flex-1" />
       </div>
       {commentTarget ? (
-        <DiffCommentComposer
-          path={commentPath}
-          target={commentTarget}
-          onDismiss={() => setCommentTarget(null)}
-        />
+        <DiffCommentComposer path={commentPath} target={commentTarget} onDismiss={() => setCommentTarget(null)} />
       ) : null}
-      <EditorSelectionMenu
-        selection={selectionTarget}
-        onDismiss={() => setSelectionTarget(null)}
-      />
+      <EditorSelectionMenu selection={selectionTarget} onDismiss={() => setSelectionTarget(null)} />
     </>
-  );
+  )
 }
 
-function editorSelectionTarget(
-  view: EditorView,
-  path: string,
-): EditorSelectionTarget | null {
-  if (view.state.selection.ranges.length !== 1) return null;
-  const selection = view.state.selection.main;
-  if (selection.empty) return null;
+function editorSelectionTarget(view: EditorView, path: string): EditorSelectionTarget | null {
+  if (view.state.selection.ranges.length !== 1) return null
+  const selection = view.state.selection.main
+  if (selection.empty) return null
 
-  const text = view.state.sliceDoc(selection.from, selection.to);
-  if (!text.trim()) return null;
-  const coordinates = view.coordsAtPos(
-    selection.head,
-    selection.head === selection.from ? 1 : -1,
-  );
-  if (!coordinates) return null;
+  const text = view.state.sliceDoc(selection.from, selection.to)
+  if (!text.trim()) return null
+  const coordinates = view.coordsAtPos(selection.head, selection.head === selection.from ? 1 : -1)
+  if (!coordinates) return null
 
-  const viewport = view.scrollDOM.getBoundingClientRect();
+  const viewport = view.scrollDOM.getBoundingClientRect()
   if (
     coordinates.bottom < viewport.top ||
     coordinates.top > viewport.bottom ||
     coordinates.right < viewport.left ||
     coordinates.left > viewport.right
   ) {
-    return null;
+    return null
   }
 
-  const lastSelectedPosition = Math.max(selection.from, selection.to - 1);
+  const lastSelectedPosition = Math.max(selection.from, selection.to - 1)
   return {
     path,
     startLine: view.state.doc.lineAt(selection.from).number,
@@ -1066,7 +932,7 @@ function editorSelectionTarget(
       Math.max(1, coordinates.right - coordinates.left),
       Math.max(1, coordinates.bottom - coordinates.top),
     ),
-  };
+  }
 }
 
 function DiffChunkNav({
@@ -1077,12 +943,12 @@ function DiffChunkNav({
   onPrev,
   onNext,
 }: {
-  index: number;
-  total: number;
-  additions: number;
-  deletions: number;
-  onPrev: () => void;
-  onNext: () => void;
+  index: number
+  total: number
+  additions: number
+  deletions: number
+  onPrev: () => void
+  onNext: () => void
 }) {
   return (
     <header
@@ -1119,122 +985,105 @@ function DiffChunkNav({
         </button>
       </div>
     </header>
-  );
+  )
 }
 
-function DiffChunkStat({
-  additions,
-  deletions,
-}: {
-  additions: number;
-  deletions: number;
-}) {
+function DiffChunkStat({ additions, deletions }: { additions: number; deletions: number }) {
   if (additions <= 0 && deletions <= 0) {
-    return <span className="min-w-0 flex-1" />;
+    return <span className="min-w-0 flex-1" />
   }
   return (
     <span className="flex min-w-0 shrink-0 items-center gap-1.5 font-sans text-[11px] font-semibold tabular-nums">
-      {additions > 0 ? (
-        <span className="text-diff-add-fg">+{formatInteger(additions)}</span>
-      ) : null}
-      {deletions > 0 ? (
-        <span className="text-diff-del-fg">-{formatInteger(deletions)}</span>
-      ) : null}
+      {additions > 0 ? <span className="text-diff-add-fg">+{formatInteger(additions)}</span> : null}
+      {deletions > 0 ? <span className="text-diff-del-fg">-{formatInteger(deletions)}</span> : null}
     </span>
-  );
+  )
 }
 
 function revealNavigation(view: EditorView, target: EditorNavigation) {
-  const lineNumber = Math.min(Math.max(1, target.line), view.state.doc.lines);
-  const line = view.state.doc.line(lineNumber);
-  const column = Math.max(1, target.column ?? 1);
-  const anchor = Math.min(line.from + column - 1, line.to);
+  const lineNumber = Math.min(Math.max(1, target.line), view.state.doc.lines)
+  const line = view.state.doc.line(lineNumber)
+  const column = Math.max(1, target.column ?? 1)
+  const anchor = Math.min(line.from + column - 1, line.to)
   view.dispatch({
     selection: { anchor },
     effects: EditorView.scrollIntoView(anchor, { y: "center" }),
     annotations: sourceNavigation.of(true),
-  });
-  view.focus();
+  })
+  view.focus()
 }
 
-const diskReload = Annotation.define<boolean>();
-const sourceNavigation = Annotation.define<boolean>();
+const diskReload = Annotation.define<boolean>()
+const sourceNavigation = Annotation.define<boolean>()
 
 function indentOrInsertTab(view: EditorView): boolean {
-  const { state, dispatch } = view;
-  if (state.readOnly) return false;
+  const { state, dispatch } = view
+  if (state.readOnly) return false
   if (state.selection.ranges.some((range) => !range.empty)) {
-    return indentMore(view);
+    return indentMore(view)
   }
 
-  const unit = state.facet(indentUnit);
+  const unit = state.facet(indentUnit)
   if (unit === "\t") {
     dispatch(
       state.update(state.replaceSelection("\t"), {
         scrollIntoView: true,
         userEvent: "input",
       }),
-    );
-    return true;
+    )
+    return true
   }
 
-  const width = getIndentUnit(state);
+  const width = getIndentUnit(state)
   dispatch(
     state.update(
       state.changeByRange((range) => {
-        const line = state.doc.lineAt(range.head);
-        const column = countColumn(
-          line.text.slice(0, range.head - line.from),
-          state.tabSize,
-        );
-        const insert = " ".repeat(width - (column % width) || width);
+        const line = state.doc.lineAt(range.head)
+        const column = countColumn(line.text.slice(0, range.head - line.from), state.tabSize)
+        const insert = " ".repeat(width - (column % width) || width)
         return {
           changes: { from: range.head, insert },
           range: EditorSelection.cursor(range.head + insert.length),
-        };
+        }
       }),
       { scrollIntoView: true, userEvent: "input" },
     ),
-  );
-  return true;
+  )
+  return true
 }
 
-type LineRange = { from: number; to: number };
+type LineRange = { from: number; to: number }
 
 const wrappedLineIndent = StateField.define<DecorationSet>({
   create(state) {
-    return Decoration.set(
-      indentDecorations(state, [{ from: 0, to: state.doc.length }]),
-      true,
-    );
+    return Decoration.set(indentDecorations(state, [{ from: 0, to: state.doc.length }]), true)
   },
   update(decorations, transaction) {
-    if (!transaction.docChanged) return decorations;
-    const ranges: LineRange[] = [];
+    if (!transaction.docChanged) return decorations
+    const ranges: LineRange[] = []
     transaction.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-      const from = transaction.state.doc.lineAt(fromB).from;
-      const to = transaction.state.doc.lineAt(toB).to;
-      ranges.push({ from, to });
-    });
-    const changedLines = mergeLineRanges(ranges);
+      const from = transaction.state.doc.lineAt(fromB).from
+      const to = transaction.state.doc.lineAt(toB).to
+      ranges.push({ from, to })
+    })
+    const changedLines = mergeLineRanges(ranges)
     return decorations.map(transaction.changes).update({
-      filter: (from) =>
-        !changedLines.some((range) => from >= range.from && from <= range.to),
+      filter: (from) => !changedLines.some((range) => from >= range.from && from <= range.to),
       add: indentDecorations(transaction.state, changedLines),
       sort: true,
-    });
+    })
   },
   provide: (field) => EditorView.decorations.from(field),
-});
+})
 
 function indentDecorations(state: EditorState, ranges: LineRange[]) {
-  const decorations = [];
+  const decorations = []
   for (const range of ranges) {
-    let line = state.doc.lineAt(range.from);
+    let line = state.doc.lineAt(range.from)
     while (line.from <= range.to) {
-      const columns = leadingIndentColumns(line.text, state.tabSize);
+      const columns = leadingIndentColumns(line.text, state.tabSize)
       if (columns > 0) {
-        const indent = Math.min(columns, 40);
+        const indent = Math.min(columns, 40)
         decorations.push(
           Decoration.line({
             attributes: {
@@ -1242,41 +1091,41 @@ function indentDecorations(state: EditorState, ranges: LineRange[]) {
               style: `padding-left: calc(${indent}ch + 6px); text-indent: -${indent}ch`,
             },
           }).range(line.from),
-        );
+        )
       }
-      if (line.number >= state.doc.lines) break;
-      line = state.doc.line(line.number + 1);
+      if (line.number >= state.doc.lines) break
+      line = state.doc.line(line.number + 1)
     }
   }
-  return decorations;
+  return decorations
 }
 
 function leadingIndentColumns(text: string, tabSize: number): number {
-  let columns = 0;
+  let columns = 0
   for (const character of text) {
     if (character === " ") {
-      columns += 1;
+      columns += 1
     } else if (character === "\t") {
-      columns += tabSize - (columns % tabSize);
+      columns += tabSize - (columns % tabSize)
     } else {
-      break;
+      break
     }
   }
-  return columns;
+  return columns
 }
 
 function mergeLineRanges(ranges: LineRange[]): LineRange[] {
-  const sorted = [...ranges].sort((a, b) => a.from - b.from);
-  const merged: LineRange[] = [];
+  const sorted = [...ranges].sort((a, b) => a.from - b.from)
+  const merged: LineRange[] = []
   for (const range of sorted) {
-    const previous = merged[merged.length - 1];
+    const previous = merged[merged.length - 1]
     if (previous && range.from <= previous.to + 1) {
-      previous.to = Math.max(previous.to, range.to);
+      previous.to = Math.max(previous.to, range.to)
     } else {
-      merged.push({ ...range });
+      merged.push({ ...range })
     }
   }
-  return merged;
+  return merged
 }
 
 /**
@@ -1286,30 +1135,28 @@ function mergeLineRanges(ranges: LineRange[]): LineRange[] {
  * safe to preview a file the agent may have just written.
  */
 function SvgPreview({ source }: { source: string }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null)
 
   useEffect(() => {
-    const next = URL.createObjectURL(
-      new Blob([source], { type: "image/svg+xml" }),
-    );
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [source]);
+    const next = URL.createObjectURL(new Blob([source], { type: "image/svg+xml" }))
+    setUrl(next)
+    return () => URL.revokeObjectURL(next)
+  }, [source])
 
-  if (!url) return null;
+  if (!url) return null
   return (
     <div className="grid h-full place-items-center overflow-auto p-6">
       <img src={url} alt="" className="max-h-full max-w-full object-contain" />
     </div>
-  );
+  )
 }
 
 function isSvgPath(path: string): boolean {
-  return basename(path).toLowerCase().endsWith(".svg");
+  return basename(path).toLowerCase().endsWith(".svg")
 }
 
 function isMarkdownPath(path: string): boolean {
-  const name = basename(path).toLowerCase();
-  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".")) : "";
-  return [".md", ".mdx", ".markdown"].includes(extension);
+  const name = basename(path).toLowerCase()
+  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".")) : ""
+  return [".md", ".mdx", ".markdown"].includes(extension)
 }

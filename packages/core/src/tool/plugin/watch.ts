@@ -25,7 +25,8 @@ export const Input = Schema.Struct({
     description: "start: working directory. Defaults to the session's directory.",
   }),
   idleTimeoutMs: Schema.optionalKey(NonNegativeInt).annotate({
-    description: "start: pause the watcher after the session has been inactive this long. Defaults to 30 minutes; 0 disables.",
+    description:
+      "start: pause the watcher after the session has been inactive this long. Defaults to 30 minutes; 0 disables.",
   }),
   maxRuntimeMs: Schema.optionalKey(NonNegativeInt).annotate({
     description: "start: stop the watcher after this long. Defaults to 4 hours; 0 disables.",
@@ -61,7 +62,7 @@ const line = (info: Watch.Info) =>
 export const Plugin = {
   id: "supercode.tool.watch",
   effect: Effect.fn("WatchTool.Plugin")(function* (ctx: Context) {
-    const sessions = yield* Session.Service
+    const _sessions = yield* Session.Service
     const watch = yield* Watch.Service
     const permission = yield* Permission.Service
     const access = yield* FileAccess.Service
@@ -72,10 +73,12 @@ export const Plugin = {
         : new ToolFailure({ message: error instanceof Error ? error.message : String(error), error })
 
     const owned = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, id: string | undefined) {
-      if (!id || !Schema.is(WatchSchema.ID)(id)) return yield* new ToolFailure({ message: "A valid watcher id is required" })
+      if (!id || !Schema.is(WatchSchema.ID)(id))
+        return yield* new ToolFailure({ message: "A valid watcher id is required" })
       const info = yield* watch.get(id)
       if (info === undefined) return yield* new ToolFailure({ message: `Watcher not found: ${id}` })
-      if (info.sessionID !== sessionID) return yield* new ToolFailure({ message: `Watcher ${id} belongs to another session` })
+      if (info.sessionID !== sessionID)
+        return yield* new ToolFailure({ message: `Watcher ${id} belongs to another session` })
       return info
     })
 
@@ -139,9 +142,13 @@ export const Plugin = {
                 metadata: { watchID: info.id },
               }
             }).pipe(
-              Effect.catchTag("Watch.InvalidPatternError", (error) => new ToolFailure({ message: error.message, error })),
-              Effect.catchTag("Session.NotFoundError", (error) =>
-                new ToolFailure({ message: `Session not found: ${error.sessionID}`, error }),
+              Effect.catchTag(
+                "Watch.InvalidPatternError",
+                (error) => new ToolFailure({ message: error.message, error }),
+              ),
+              Effect.catchTag(
+                "Session.NotFoundError",
+                (error) => new ToolFailure({ message: `Session not found: ${error.sessionID}`, error }),
               ),
               Effect.mapError(failure),
             ),

@@ -1,11 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  EmojiPicker as Picker,
-  type EmojiPickerListComponents,
-  type SkinTone,
-} from "frimousse";
-import { Search } from "./icons";
-import { Popover, type PopoverAnchor } from "./Popover";
+import { useEffect, useRef, useState } from "react"
+import { EmojiPicker as Picker, type EmojiPickerListComponents, type SkinTone } from "frimousse"
+import { Search } from "./icons"
+import { Popover, type PopoverAnchor } from "./Popover"
 import {
   EMOJI_FONT,
   loadEmojiData,
@@ -13,23 +9,19 @@ import {
   loadRecentEmoji,
   rememberEmoji,
   saveEmojiSkinTone,
-} from "../lib/emojiData";
+} from "../lib/emojiData"
 
-const COLUMNS = 8;
+const COLUMNS = 8
 
 /** One face per Emojibase group, for the bar that jumps to it. */
-const CATEGORY_ICONS = ["😀", "👋", "🐻", "🍔", "🚗", "⚽", "💡", "🔣", "🏳️"];
+const CATEGORY_ICONS = ["😀", "👋", "🐻", "🍔", "🚗", "⚽", "💡", "🔣", "🏳️"]
 
-const CELL =
-  "grid size-8 place-items-center rounded-md text-[20px] leading-none outline-none";
+const CELL = "grid size-8 place-items-center rounded-md text-[20px] leading-none outline-none"
 
 // Module-level, so the list's memoized rows keep their components.
 const LIST_COMPONENTS: EmojiPickerListComponents = {
   CategoryHeader: ({ category, ...props }) => (
-    <div
-      {...props}
-      className="px-1 pt-2 pb-1 text-[11px] font-medium text-content/45"
-    >
+    <div {...props} className="px-1 pt-2 pb-1 text-[11px] font-medium text-content/45">
       {category.label}
     </div>
   ),
@@ -39,15 +31,11 @@ const LIST_COMPONENTS: EmojiPickerListComponents = {
     </div>
   ),
   Emoji: ({ emoji, ...props }) => (
-    <button
-      {...props}
-      title={emoji.label}
-      className={`${CELL} ${emoji.isActive ? "bg-content/10" : ""}`}
-    >
+    <button {...props} title={emoji.label} className={`${CELL} ${emoji.isActive ? "bg-content/10" : ""}`}>
       {emoji.emoji}
     </button>
   ),
-};
+}
 
 /**
  * An emoji picker that looks and works the same on every platform: search,
@@ -59,43 +47,36 @@ export function EmojiPickerPopover({
   onPick,
   onDismiss,
 }: {
-  anchor: PopoverAnchor;
-  onPick: (emoji: string) => void;
-  onDismiss: () => void;
+  anchor: PopoverAnchor
+  onPick: (emoji: string) => void
+  onDismiss: () => void
 }) {
-  const [search, setSearch] = useState("");
-  const [recent] = useState(loadRecentEmoji);
-  const [initialTone] = useState(loadEmojiSkinTone);
-  const viewport = useRef<HTMLDivElement>(null);
-  const searchField = useRef<HTMLInputElement>(null);
+  const [search, setSearch] = useState("")
+  const [recent] = useState(loadRecentEmoji)
+  const [initialTone] = useState(loadEmojiSkinTone)
+  const viewport = useRef<HTMLDivElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
   // The popover measures itself hidden first, which `autoFocus` cannot
   // reach, so focus search once it is placed.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => searchField.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, []);
+    const frame = requestAnimationFrame(() => searchField.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [])
   const pick = (emoji: string) => {
-    rememberEmoji(emoji);
-    onPick(emoji);
-  };
+    rememberEmoji(emoji)
+    onPick(emoji)
+  }
   const jumpTo = (index: number) => {
-    const el = viewport.current;
+    const el = viewport.current
     // The list keeps a hidden copy of a category to measure; skip it.
-    const category = [
-      ...(el?.querySelectorAll<HTMLElement>("[frimousse-category]") ?? []),
-    ].filter((entry) => !entry.closest("[aria-hidden]"))[index];
-    if (el && category) el.scrollTo({ top: category.offsetTop });
-  };
+    const category = [...(el?.querySelectorAll<HTMLElement>("[frimousse-category]") ?? [])].filter(
+      (entry) => !entry.closest("[aria-hidden]"),
+    )[index]
+    if (el && category) el.scrollTo({ top: category.offsetTop })
+  }
 
   return (
-    <Popover
-      anchor={anchor}
-      side="top"
-      align="start"
-      gap={6}
-      width={COLUMNS * 32 + 26}
-      onDismiss={onDismiss}
-    >
+    <Popover anchor={anchor} side="top" align="start" gap={6} width={COLUMNS * 32 + 26} onDismiss={onDismiss}>
       <Picker.Root
         data-emoji-picker=""
         resolveEmojiData={loadEmojiData}
@@ -120,9 +101,7 @@ export function EmojiPickerPopover({
         </div>
         {recent.length > 0 && !search ? (
           <div className="px-2">
-            <p className="px-1 pt-1 pb-1 text-[11px] font-medium text-content/45">
-              Recent
-            </p>
+            <p className="px-1 pt-1 pb-1 text-[11px] font-medium text-content/45">Recent</p>
             <div className="flex flex-wrap">
               {recent.slice(0, COLUMNS).map((emoji) => (
                 <button
@@ -139,20 +118,14 @@ export function EmojiPickerPopover({
             </div>
           </div>
         ) : null}
-        <Picker.Viewport
-          ref={viewport}
-          className="relative min-h-0 flex-1 px-2 outline-none"
-        >
+        <Picker.Viewport ref={viewport} className="relative min-h-0 flex-1 px-2 outline-none">
           <Picker.Loading className="absolute inset-0 grid place-items-center text-[12px] text-content/45">
             Loading…
           </Picker.Loading>
           <Picker.Empty className="absolute inset-0 grid place-items-center text-[12px] text-content/45">
             No emoji found
           </Picker.Empty>
-          <Picker.List
-            className="select-none pb-1"
-            components={LIST_COMPONENTS}
-          />
+          <Picker.List className="select-none pb-1" components={LIST_COMPONENTS} />
         </Picker.Viewport>
         <div className="flex h-10 shrink-0 items-center gap-1 border-t border-content/10 px-2">
           {search ? (
@@ -181,31 +154,27 @@ export function EmojiPickerPopover({
           )}
           <Picker.SkinTone>
             {({ skinTone, setSkinTone, skinToneVariations }) => {
-              const index = skinToneVariations.findIndex(
-                (variation) => variation.skinTone === skinTone,
-              );
-              const next: SkinTone =
-                skinToneVariations[(index + 1) % skinToneVariations.length]
-                  .skinTone;
+              const index = skinToneVariations.findIndex((variation) => variation.skinTone === skinTone)
+              const next: SkinTone = skinToneVariations[(index + 1) % skinToneVariations.length].skinTone
               return (
                 <button
                   type="button"
                   title="Skin tone"
                   aria-label="Change skin tone"
                   onClick={() => {
-                    setSkinTone(next);
-                    saveEmojiSkinTone(next);
+                    setSkinTone(next)
+                    saveEmojiSkinTone(next)
                   }}
                   style={{ fontFamily: EMOJI_FONT }}
                   className="grid size-7 shrink-0 place-items-center rounded-md text-[15px] leading-none hover:bg-content/10"
                 >
                   {skinToneVariations[Math.max(0, index)].emoji}
                 </button>
-              );
+              )
             }}
           </Picker.SkinTone>
         </div>
       </Picker.Root>
     </Popover>
-  );
+  )
 }

@@ -207,6 +207,31 @@ describe("the client socket", () => {
     expect(connection.send({ t: "pong" })).toBe(true)
     connection.dispose()
   })
+
+  test("stops reconnecting when ticket minting reports a revoked login", async () => {
+    const revoked = { _tag: "UnauthorizedError", message: "This device was revoked" }
+    let terminal: unknown
+    let tickets = 0
+    const { connection, sockets } = harness({
+      ticket: async () => {
+        tickets += 1
+        throw revoked
+      },
+      isTerminal: (error) =>
+        typeof error === "object" && error !== null && "_tag" in error && error._tag === "UnauthorizedError",
+      onTerminal: (error) => {
+        terminal = error
+      },
+    })
+
+    await until(() => terminal === revoked)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+
+    expect(tickets).toBe(1)
+    expect(sockets).toHaveLength(0)
+    expect(entries(connection).map((entry) => entry.status)).toEqual(["connecting", "disconnected"])
+    connection.dispose()
+  })
 })
 
 /** A lifecycle adapter whose transitions the test drives. */

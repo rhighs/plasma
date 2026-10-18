@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest"
 import {
   clearProjectChatBackgroundSetting,
   loadProjectChatBackground,
@@ -6,12 +6,12 @@ import {
   projectChatBackgroundImageRevision,
   saveProjectChatBackground,
   saveProjectChatBackgroundSettings,
-} from "./projectChatBackground";
+} from "./projectChatBackground"
 
-const KEY = "supercode:project-chat-backgrounds";
+const KEY = "supercode:project-chat-backgrounds"
 
 function mockBrowserStorage() {
-  const data = new Map<string, string>();
+  const data = new Map<string, string>()
   Object.defineProperty(globalThis, "localStorage", {
     value: {
       getItem: (key: string) => data.get(key) ?? null,
@@ -20,59 +20,59 @@ function mockBrowserStorage() {
       clear: () => data.clear(),
       key: (index: number) => [...data.keys()][index] ?? null,
       get length() {
-        return data.size;
+        return data.size
       },
     },
     configurable: true,
-  });
+  })
   Object.defineProperty(globalThis, "window", {
     value: { dispatchEvent: () => true },
     configurable: true,
-  });
+  })
 }
 
 describe("project chat background settings", () => {
-  beforeEach(mockBrowserStorage);
+  beforeEach(mockBrowserStorage)
 
   it("stores independent overrides for each project", () => {
     saveProjectChatBackground("/work/alpha", {
       path: "/backgrounds/alpha.webp",
       opacity: 0.22,
       scope: "empty",
-    });
+    })
     saveProjectChatBackground("/work/beta", {
       path: "/backgrounds/beta.png",
       opacity: 0.48,
       scope: "all",
-    });
+    })
 
     expect(loadProjectChatBackground("/work/alpha")).toEqual({
       path: "/backgrounds/alpha.webp",
       opacity: 0.22,
       scope: "empty",
-    });
+    })
     expect(loadProjectChatBackground("/work/beta")).toEqual({
       path: "/backgrounds/beta.png",
       opacity: 0.48,
       scope: "all",
-    });
-  });
+    })
+  })
 
   it("clamps visibility to the supported range", () => {
     saveProjectChatBackground("/work/alpha", {
       path: "/backgrounds/alpha.webp",
       opacity: 1,
       scope: "all",
-    });
+    })
     saveProjectChatBackground("/work/beta", {
       path: "/backgrounds/beta.webp",
       opacity: 0,
       scope: "all",
-    });
+    })
 
-    expect(loadProjectChatBackground("/work/alpha")?.opacity).toBe(0.65);
-    expect(loadProjectChatBackground("/work/beta")?.opacity).toBe(0.05);
-  });
+    expect(loadProjectChatBackground("/work/alpha")?.opacity).toBe(0.65)
+    expect(loadProjectChatBackground("/work/beta")?.opacity).toBe(0.05)
+  })
 
   it("falls back safely when stored project data is malformed", () => {
     localStorage.setItem(
@@ -84,56 +84,50 @@ describe("project chat background settings", () => {
           scope: "transcript",
         },
       }),
-    );
+    )
 
     expect(loadProjectChatBackground("/work/alpha")).toEqual({
       path: "/backgrounds/alpha.webp",
       opacity: 0.24,
       scope: "all",
-    });
-  });
+    })
+  })
 
   it("clears one project without changing the others", () => {
     saveProjectChatBackground("/work/alpha", {
       path: "/backgrounds/alpha.webp",
       opacity: 0.2,
       scope: "empty",
-    });
+    })
     saveProjectChatBackground("/work/beta", {
       path: "/backgrounds/beta.webp",
       opacity: 0.3,
       scope: "all",
-    });
+    })
 
-    clearProjectChatBackgroundSetting("/work/alpha");
+    clearProjectChatBackgroundSetting("/work/alpha")
 
-    expect(loadProjectChatBackground("/work/alpha")).toBeNull();
-    expect(loadProjectChatBackground("/work/beta")?.path).toBe(
-      "/backgrounds/beta.webp",
-    );
-  });
+    expect(loadProjectChatBackground("/work/alpha")).toBeNull()
+    expect(loadProjectChatBackground("/work/beta")?.path).toBe("/backgrounds/beta.webp")
+  })
 
   it("stores effects independently and preserves older project images", () => {
-    localStorage.setItem("supercode.newThreadBackgroundEffect", "ascii");
+    localStorage.setItem("supercode.newThreadBackgroundEffect", "ascii")
     saveProjectChatBackgroundSettings("/work/alpha", {
       path: "/backgrounds/alpha.webp",
       emptyOpacity: 0.2,
       sessionOpacity: 0.3,
       scope: "all",
       effect: "dither",
-    });
+    })
     saveProjectChatBackground("/work/beta", {
       path: "/backgrounds/beta.webp",
       opacity: 0.4,
       scope: "empty",
-    });
+    })
 
-    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe(
-      "dither",
-    );
-    expect(loadProjectChatBackgroundSettings("/work/beta")?.effect).toBe(
-      "none",
-    );
+    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe("dither")
+    expect(loadProjectChatBackgroundSettings("/work/beta")?.effect).toBe("none")
 
     localStorage.setItem(
       KEY,
@@ -143,29 +137,27 @@ describe("project chat background settings", () => {
           effect: "unknown",
         },
       }),
-    );
-    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe(
-      "none",
-    );
-  });
+    )
+    expect(loadProjectChatBackgroundSettings("/work/alpha")?.effect).toBe("none")
+  })
 
   it("does not reprocess the image for effect and visibility updates", () => {
-    const imageRevision = projectChatBackgroundImageRevision();
+    const imageRevision = projectChatBackgroundImageRevision()
     const settings = {
       path: "/backgrounds/alpha.webp",
       emptyOpacity: 0.2,
       sessionOpacity: 0.3,
       scope: "all" as const,
       effect: "none" as const,
-    };
-    saveProjectChatBackgroundSettings("/work/alpha", settings, true);
-    expect(projectChatBackgroundImageRevision()).toBe(imageRevision + 1);
+    }
+    saveProjectChatBackgroundSettings("/work/alpha", settings, true)
+    expect(projectChatBackgroundImageRevision()).toBe(imageRevision + 1)
 
     saveProjectChatBackgroundSettings("/work/alpha", {
       ...settings,
       emptyOpacity: 0.4,
       effect: "dither",
-    });
-    expect(projectChatBackgroundImageRevision()).toBe(imageRevision + 1);
-  });
-});
+    })
+    expect(projectChatBackgroundImageRevision()).toBe(imageRevision + 1)
+  })
+})

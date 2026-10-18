@@ -1,7 +1,7 @@
 import { NodeFileSystem } from "@effect/platform-node-shared"
 import { Deferred, Effect, Exit, FiberSet, Layer, Option, Ref, Scope, Semaphore } from "effect"
 import { Socket } from "effect/unstable/socket"
-import { fileSystem, type Interface, Service } from "../cassette/store.js"
+import { CassetteStoreService, fileSystem, type CassetteStore } from "../cassette/store.js"
 import type { SocketRecorderOptions } from "../options.js"
 import { make, type Redactor } from "../redaction/redactor.js"
 import { canonicalizeJson, decodeJson, safeText } from "../replay/comparison.js"
@@ -176,7 +176,7 @@ const runReplay = <A, E, R>(
 
 const makeRecordingSocket = (
   upstream: Socket.Socket,
-  cassette: Interface,
+  cassette: CassetteStore,
   name: string,
   options: WebSocketRecorderOptions,
   redactor: Redactor,
@@ -255,7 +255,7 @@ const makeRecordingSocket = (
   })
 
 const makeReplaySocket = (
-  cassette: Interface,
+  cassette: CassetteStore,
   name: string,
   options: WebSocketRecorderOptions,
   redactor: Redactor,
@@ -336,12 +336,12 @@ const recordingLayer = (
   name: string,
   options: WebSocketRecorderOptions,
   forcedMode?: "record" | "replay",
-): Layer.Layer<Socket.Socket, never, Socket.Socket | Service> =>
+): Layer.Layer<Socket.Socket, never, Socket.Socket | CassetteStoreService> =>
   Layer.effect(
     Socket.Socket,
     Effect.gen(function* () {
       const upstream = yield* Socket.Socket
-      const cassette = yield* Service
+      const cassette = yield* CassetteStoreService
       const redactor = make(options.redact)
       if ((forcedMode ?? (yield* resolveAutoMode(cassette, name))) === "record")
         return yield* makeRecordingSocket(upstream, cassette, name, options, redactor)
@@ -365,7 +365,7 @@ const provideCassette = <A, E, R>(layer: Layer.Layer<A, E, R>, options: WebSocke
 
 const makeRecordingWebSocketConstructor = (
   upstream: Socket.WebSocketConstructor["Service"],
-  cassette: Interface,
+  cassette: CassetteStore,
   name: string,
   metadata: SocketRecorderOptions["metadata"],
   redactor: Redactor,
@@ -463,15 +463,23 @@ const makeRecordingWebSocketConstructor = (
   }
 }
 
-const constructorWebSocketInteractions = (interactions: ReadonlyArray<Interaction>) =>
+const constructorWebSocketInteractions = (
+  interactions: ReadonlyArray<Interaction>,
+): ReadonlyArray<WebSocketInteraction> =>
   webSocketInteractions(interactions)
-    .filter((interaction) => interaction.connection !== undefined)
+    .filter(
+      (
+        interaction,
+      ): interaction is WebSocketInteraction & {
+        readonly connection: NonNullable<WebSocketInteraction["connection"]>
+      } => interaction.connection !== undefined,
+    )
     .map((interaction, index) => ({ interaction, index }))
-    .toSorted((a, b) => a.interaction.connection!.sequence - b.interaction.connection!.sequence)
+    .toSorted((a, b) => a.interaction.connection.sequence - b.interaction.connection.sequence)
     .map(({ interaction }) => interaction)
 
 const makeReplayWebSocketConstructor = (
-  cassette: Interface,
+  cassette: CassetteStore,
   name: string,
   redactor: Redactor,
 ): Effect.Effect<Socket.WebSocketConstructor["Service"], never, Scope.Scope> =>
@@ -583,7 +591,7 @@ export const layerWebSocketConstructor = (
       Socket.WebSocketConstructor,
       Effect.gen(function* () {
         const upstream = yield* Socket.WebSocketConstructor
-        const cassette = yield* Service
+        const cassette = yield* CassetteStoreService
         const redactor = make(options.redact)
         if ((yield* resolveAutoMode(cassette, name)) === "replay")
           return yield* makeReplayWebSocketConstructor(cassette, name, redactor)

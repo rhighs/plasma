@@ -38,81 +38,96 @@ export const Plugin = {
         Effect.provideService(Config.Service, config),
         Effect.provideService(AppProcess.Service, processes),
         Effect.catch((cause) =>
-          Effect.logWarning("lifecycle hook failed", { event: input.event, cause }).pipe(Effect.as(LifecycleHooks.none)),
+          Effect.logWarning("lifecycle hook failed", { event: input.event, cause }).pipe(
+            Effect.as(LifecycleHooks.none),
+          ),
         ),
       )
 
-    yield* ctx.tool.hook("execute.before", (event): Effect.Effect<void, Tool.Error> =>
-      Effect.gen(function* () {
-        const outcome = yield* run({
-          event: "BeforeTool",
-          match: event.tool,
-          sessionID: event.sessionID,
-          payload: { tool: event.tool, input: event.input, agent: event.agent },
-        })
-        if (outcome.blocked)
-          return yield* new Tool.Error({ message: `Blocked by a BeforeTool hook: ${outcome.reason ?? "no reason given"}` })
-      }),
+    yield* ctx.tool.hook(
+      "execute.before",
+      (event): Effect.Effect<void, Tool.Error> =>
+        Effect.gen(function* () {
+          const outcome = yield* run({
+            event: "BeforeTool",
+            match: event.tool,
+            sessionID: event.sessionID,
+            payload: { tool: event.tool, input: event.input, agent: event.agent },
+          })
+          if (outcome.blocked)
+            return yield* new Tool.Error({
+              message: `Blocked by a BeforeTool hook: ${outcome.reason ?? "no reason given"}`,
+            })
+        }),
     )
 
-    yield* ctx.tool.hook("execute.after", (event): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const failed = event.status === "error"
-        const outcome = yield* run({
-          event: failed ? "ToolFailed" : "AfterTool",
-          match: event.tool,
-          sessionID: event.sessionID,
-          payload: {
-            tool: event.tool,
-            input: event.input,
-            agent: event.agent,
-            ...(event.status === "error" ? { error: event.error.message } : { output: event.result.output }),
-          },
-        })
-        const text = feedback(failed ? "ToolFailed" : "AfterTool", [
-          ...outcome.context,
-          ...(outcome.blocked && outcome.reason ? [outcome.reason] : []),
-        ])
-        if (!text) return
-        if (event.status === "error") {
-          event.error = new Tool.Error({ message: `${event.error.message}\n\n${text}`, metadata: event.error.metadata })
-          return
-        }
-        const content = event.result.content
-        const base =
-          content === undefined
-            ? [{ type: "text" as const, text: JSON.stringify(event.result.output ?? null) }]
-            : typeof content === "string"
-              ? [{ type: "text" as const, text: content }]
-              : content
-        event.result = { ...event.result, content: [...base, { type: "text", text }] }
-      }),
+    yield* ctx.tool.hook(
+      "execute.after",
+      (event): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const failed = event.status === "error"
+          const outcome = yield* run({
+            event: failed ? "ToolFailed" : "AfterTool",
+            match: event.tool,
+            sessionID: event.sessionID,
+            payload: {
+              tool: event.tool,
+              input: event.input,
+              agent: event.agent,
+              ...(event.status === "error" ? { error: event.error.message } : { output: event.result.output }),
+            },
+          })
+          const text = feedback(failed ? "ToolFailed" : "AfterTool", [
+            ...outcome.context,
+            ...(outcome.blocked && outcome.reason ? [outcome.reason] : []),
+          ])
+          if (!text) return
+          if (event.status === "error") {
+            event.error = new Tool.Error({
+              message: `${event.error.message}\n\n${text}`,
+              metadata: event.error.metadata,
+            })
+            return
+          }
+          const content = event.result.content
+          const base =
+            content === undefined
+              ? [{ type: "text" as const, text: JSON.stringify(event.result.output ?? null) }]
+              : typeof content === "string"
+                ? [{ type: "text" as const, text: content }]
+                : content
+          event.result = { ...event.result, content: [...base, { type: "text", text }] }
+        }),
     )
 
-    yield* ctx.session.hook("context", (event): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const outcome = yield* run({
-          event: "BeforeModel",
-          match: event.agent,
-          sessionID: event.sessionID,
-          payload: { agent: event.agent, model: event.model },
-        })
-        const text = feedback("BeforeModel", outcome.context)
-        if (text) event.system.push({ type: "text", text })
-      }),
+    yield* ctx.session.hook(
+      "context",
+      (event): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const outcome = yield* run({
+            event: "BeforeModel",
+            match: event.agent,
+            sessionID: event.sessionID,
+            payload: { agent: event.agent, model: event.model },
+          })
+          const text = feedback("BeforeModel", outcome.context)
+          if (text) event.system.push({ type: "text", text })
+        }),
     )
 
-    yield* ctx.session.hook("compaction", (event): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const outcome = yield* run({
-          event: "BeforeCompact",
-          match: event.agent,
-          sessionID: event.sessionID,
-          payload: { agent: event.agent, messages: event.messages.length },
-        })
-        const text = feedback("BeforeCompact", outcome.context)
-        if (text) event.system.push({ type: "text", text })
-      }),
+    yield* ctx.session.hook(
+      "compaction",
+      (event): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const outcome = yield* run({
+            event: "BeforeCompact",
+            match: event.agent,
+            sessionID: event.sessionID,
+            payload: { agent: event.agent, messages: event.messages.length },
+          })
+          const text = feedback("BeforeCompact", outcome.context)
+          if (text) event.system.push({ type: "text", text })
+        }),
     )
 
     const observe = (
@@ -148,18 +163,14 @@ export const Plugin = {
         reentries.set(sessionID, count)
         yield* sessions.synthetic({
           sessionID,
-          text: [
-            "An AgentIdle hook sent you back to work:",
-            outcome.reason ?? "Continue.",
-            ...outcome.context,
-          ].join("\n"),
+          text: ["An AgentIdle hook sent you back to work:", outcome.reason ?? "Continue.", ...outcome.context].join(
+            "\n",
+          ),
           description: `AgentIdle hook (${count}/${MAX_IDLE_REENTRY})`,
           metadata: { hook: "AgentIdle" },
           delivery: "queue",
         })
-      }).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("lifecycle hook observer failed", { cause })),
-      )
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("lifecycle hook observer failed", { cause })))
 
     yield* bus
       .subscribe([

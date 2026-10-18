@@ -34,7 +34,7 @@ export class UnsafeCassetteError extends Schema.TaggedError<UnsafeCassetteError>
   }
 }
 
-export interface Interface {
+export interface CassetteStore {
   readonly read: (
     name: string,
   ) => Effect.Effect<ReadonlyArray<Interaction>, CassetteNotFoundError | InvalidCassetteError>
@@ -47,7 +47,9 @@ export interface Interface {
   readonly list: () => Effect.Effect<ReadonlyArray<string>>
 }
 
-export class Service extends Context.Service<Service, Interface>()("@supercode/http-recorder/Cassette") {}
+export class CassetteStoreService extends Context.Service<CassetteStoreService, CassetteStore>()(
+  "@supercode/http-recorder/Cassette",
+) {}
 
 const cassettePath = (directory: string, name: string) => {
   if (!name || path.isAbsolute(name) || path.win32.isAbsolute(name) || name.split(/[\\/]/).includes(".."))
@@ -60,10 +62,10 @@ const cassettePath = (directory: string, name: string) => {
   return target
 }
 
-export const hasCassetteSync = (name: string, options: { readonly directory?: string } = {}) =>
+export const hasCassetteSync = (name: string, options: { readonly directory?: string } = {}): boolean =>
   existsSync(cassettePath(options.directory ?? DEFAULT_RECORDINGS_DIR, name))
 
-export const removeCassetteSync = (name: string, options: { readonly directory?: string } = {}) =>
+export const removeCassetteSync = (name: string, options: { readonly directory?: string } = {}): void =>
   rmSync(cassettePath(options.directory ?? DEFAULT_RECORDINGS_DIR, name), { force: true })
 
 const buildCassette = (
@@ -87,9 +89,9 @@ const failIfUnsafe = (name: string, findings: ReadonlyArray<SecretFinding>) =>
 
 export const fileSystem = (
   options: { readonly directory?: string } = {},
-): Layer.Layer<Service, never, FileSystem.FileSystem> =>
+): Layer.Layer<CassetteStoreService, never, FileSystem.FileSystem> =>
   Layer.effect(
-    Service,
+    CassetteStoreService,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = options.directory ?? DEFAULT_RECORDINGS_DIR
@@ -109,7 +111,7 @@ export const fileSystem = (
           return nested.flat()
         })
 
-      return Service.of({
+      return CassetteStoreService.of({
         read: (name) =>
           fs.readFileString(pathFor(name)).pipe(
             Effect.mapError((error) =>
@@ -163,14 +165,14 @@ export const fileSystem = (
     }),
   )
 
-export const memory = (initial: Record<string, ReadonlyArray<Interaction>> = {}): Layer.Layer<Service> =>
-  Layer.sync(Service, () => {
+export const memory = (initial: Record<string, ReadonlyArray<Interaction>> = {}): Layer.Layer<CassetteStoreService> =>
+  Layer.sync(CassetteStoreService, () => {
     const stored = new Map<string, Interaction[]>(
       Object.entries(initial).map(([name, interactions]) => [name, [...interactions]]),
     )
     const accumulatedFindings = new Map<string, SecretFinding[]>()
     const appendLock = Semaphore.makeUnsafe(1)
-    return Service.of({
+    return CassetteStoreService.of({
       read: (name) =>
         stored.has(name)
           ? Effect.succeed(stored.get(name) ?? [])

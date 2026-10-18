@@ -147,12 +147,14 @@ export const make = (options: Options): Effect.Effect<Interface> =>
       // would leave a shutdown that lands between events hung forever. Abort
       // is the teardown contract (`Source.subscribe`), and a pull that lands
       // after an abort is a promise nobody waits on.
-      const iterator = options.source.subscribe({
-        signal: controller.signal,
-        // The client reports a dropped event on a synchronous callback, the
-        // way the link's own socket listeners hand their facts over.
-        onOversized: () => Effect.runSync(Ref.set(oversized, true)),
-      })[Symbol.asyncIterator]()
+      const iterator = options.source
+        .subscribe({
+          signal: controller.signal,
+          // The client reports a dropped event on a synchronous callback, the
+          // way the link's own socket listeners hand their facts over.
+          onOversized: () => Effect.runSync(Ref.set(oversized, true)),
+        })
+        [Symbol.asyncIterator]()
 
       yield* Effect.gen(function* () {
         while (true) {

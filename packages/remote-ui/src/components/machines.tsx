@@ -56,7 +56,12 @@ export function PresenceDot(props: { readonly status: RemoteMachine.Status }) {
     <View
       accessibilityElementsHidden
       importantForAccessibility="no"
-      style={{ backgroundColor: presenceColor(theme, props.status), borderRadius: theme.radius.pill, height: 8, width: 8 }}
+      style={{
+        backgroundColor: presenceColor(theme, props.status),
+        borderRadius: theme.radius.pill,
+        height: 8,
+        width: 8,
+      }}
     />
   )
 }
@@ -74,7 +79,19 @@ export function MachineChip(props: MachineChipProps) {
   const theme = useTheme()
   const statusLine = machineStatusLine(props.status, epochMillis(props.machine.last_seen))
   const body = (
-    <View style={{ alignItems: "center", backgroundColor: props.selected === true ? theme.background.raised : theme.background.surface, borderColor: props.selected === true ? theme.border.strong : theme.border.default, borderRadius: theme.radius.pill, borderWidth: 1, flexDirection: "row", gap: theme.space.sm, minHeight: 32, paddingHorizontal: theme.space.md }}>
+    <View
+      style={{
+        alignItems: "center",
+        backgroundColor: props.selected === true ? theme.background.raised : theme.background.surface,
+        borderColor: props.selected === true ? theme.border.strong : theme.border.default,
+        borderRadius: theme.radius.pill,
+        borderWidth: 1,
+        flexDirection: "row",
+        gap: theme.space.sm,
+        minHeight: 32,
+        paddingHorizontal: theme.space.md,
+      }}
+    >
       <PresenceDot status={props.status} />
       <Text style={{ color: theme.text.primary, fontSize: theme.type.size.sm }} numberOfLines={1}>
         {props.machine.name}
@@ -104,7 +121,9 @@ function MachineRow(props: {
   const theme = useTheme()
   const statusLine = machineStatusLine(props.status, epochMillis(props.machine.last_seen))
   const statusColor = presenceColor(theme, props.status)
-  const host = [props.machine.hostname, props.machine.os, props.machine.arch].filter((part) => part !== undefined).join(" · ")
+  const host = [props.machine.hostname, props.machine.os, props.machine.arch]
+    .filter((part) => part !== undefined)
+    .join(" · ")
   // The detail line falls back to the pairing age, so a row that has never
   // reported a host still says something it knows rather than nothing.
   const detail = host === "" ? `paired ${relativeTime(epochMillis(props.machine.created))}` : host
@@ -189,7 +208,9 @@ export function MachineStrip(props: MachineStripProps) {
   if (props.machines.length === 0) return null
   return (
     <View style={{ gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.md }}>
-      <View style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm, justifyContent: "space-between" }}>
+      <View
+        style={{ alignItems: "center", flexDirection: "row", gap: theme.space.sm, justifyContent: "space-between" }}
+      >
         <Text style={{ color: theme.text.muted, fontSize: theme.type.size.xs, fontWeight: theme.type.weight.medium }}>
           Machines
         </Text>

@@ -1,4 +1,4 @@
-import type { BuiltinSkill } from "../../skills/model/skills";
+import type { BuiltinSkill } from "../../skills/model/skills"
 
 export const COMPACT_COMMAND: BuiltinSkill = {
   kind: "builtin",
@@ -7,9 +7,9 @@ export const COMPACT_COMMAND: BuiltinSkill = {
   description: "Summarize older conversation context to free space.",
   scope: "builtin",
   source: "supercode",
-};
+}
 
 /** Match the standalone composer command without consuming ordinary prompt text. */
 export function isCompactCommand(text: string): boolean {
-  return /^\s*\/compact\s*$/i.test(text);
+  return /^\s*\/compact\s*$/i.test(text)
 }

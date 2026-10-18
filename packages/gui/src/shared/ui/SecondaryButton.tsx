@@ -1,15 +1,10 @@
-import type { ComponentPropsWithRef } from "react";
+import type { ComponentPropsWithRef } from "react"
 
 type Props = Omit<ComponentPropsWithRef<"button">, "className"> & {
-  danger?: boolean;
-};
+  danger?: boolean
+}
 
-export function SecondaryButton({
-  danger = false,
-  type = "button",
-  children,
-  ...props
-}: Props) {
+export function SecondaryButton({ danger = false, type = "button", children, ...props }: Props) {
   return (
     <button
       {...props}
@@ -22,5 +17,5 @@ export function SecondaryButton({
     >
       {children}
     </button>
-  );
+  )
 }

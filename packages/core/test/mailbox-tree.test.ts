@@ -16,10 +16,10 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, Session.node, LocationServiceMap.node, Mailbox.node]), [
-    Global.node.replace(tempGlobalLayer),
-    offlineModels,
-  ]),
+  AppNodeBuilder.build(
+    LayerNode.group([Database.node, Bus.node, Session.node, LocationServiceMap.node, Mailbox.node]),
+    [Global.node.replace(tempGlobalLayer), offlineModels],
+  ),
 )
 
 describe("Mailbox.tree", () => {

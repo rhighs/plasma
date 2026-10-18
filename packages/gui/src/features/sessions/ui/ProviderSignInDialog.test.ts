@@ -1,50 +1,48 @@
 // @vitest-environment happy-dom
 // Keep this as .ts because the project test glob intentionally excludes .test.tsx.
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const auth = vi.hoisted(() => ({
   loginHarness: vi.fn<(_harness: string) => Promise<void>>(),
-}));
+}))
 
 vi.mock("../../../integrations/harness/core/auth", () => ({
   loginHarness: auth.loginHarness,
-}));
+}))
 
-import { ProviderSignInDialog } from "./ProviderSignInDialog";
+import { ProviderSignInDialog } from "./ProviderSignInDialog"
 
-let container: HTMLDivElement;
-let root: Root;
+let container: HTMLDivElement
+let root: Root
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  auth.loginHarness.mockReset();
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  auth.loginHarness.mockReset()
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.unstubAllGlobals();
-});
+  act(() => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
 
 function button(label: string): HTMLButtonElement {
-  const result = [
-    ...document.querySelectorAll<HTMLButtonElement>("button"),
-  ].find(
+  const result = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (item) => (item.getAttribute("aria-label") ?? item.textContent) === label,
-  );
-  expect(result, label).toBeDefined();
-  return result!;
+  )
+  expect(result, label).toBeDefined()
+  return result!
 }
 
 describe("ProviderSignInDialog", () => {
   it("launches provider login and offers a clear continuation state", async () => {
-    const close = vi.fn();
-    auth.loginHarness.mockResolvedValue();
+    const close = vi.fn()
+    auth.loginHarness.mockResolvedValue()
     act(() =>
       root.render(
         createElement(ProviderSignInDialog, {
@@ -52,18 +50,18 @@ describe("ProviderSignInDialog", () => {
           onClose: close,
         }),
       ),
-    );
+    )
 
-    const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain("Authentication required");
-    expect(dialog?.textContent).toContain("Sign in to Claude Code");
-    expect(dialog?.querySelector(".size-9")).not.toBeNull();
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain("Authentication required")
+    expect(dialog?.textContent).toContain("Sign in to Claude Code")
+    expect(dialog?.querySelector(".size-9")).not.toBeNull()
 
-    await act(async () => button("Sign in to Claude Code").click());
-    expect(auth.loginHarness).toHaveBeenCalledWith("claude");
-    expect(dialog?.textContent).toContain("Signed in to Claude Code");
+    await act(async () => button("Sign in to Claude Code").click())
+    expect(auth.loginHarness).toHaveBeenCalledWith("claude")
+    expect(dialog?.textContent).toContain("Signed in to Claude Code")
 
-    act(() => button("Continue").click());
-    expect(close).toHaveBeenCalledOnce();
-  });
-});
+    act(() => button("Continue").click())
+    expect(close).toHaveBeenCalledOnce()
+  })
+})

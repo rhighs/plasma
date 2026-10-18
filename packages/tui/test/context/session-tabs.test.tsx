@@ -369,8 +369,17 @@ test("inspection tabs partition descendant activity and attention at the nearest
     expect(setup.tabs.status("parent").busy).toBe(false)
     expect(setup.tabs.status("child").busy).toBe(true)
     setup.emit({
-      id: "evt_grandchild_question", created: 1, type: "form.created",
-      data: { form: { id: "frm_resume", sessionID: "grandchild", title: "Choose", fields: [{ key: "choice", type: "string", title: "Choice" }] } },
+      id: "evt_grandchild_question",
+      created: 1,
+      type: "form.created",
+      data: {
+        form: {
+          id: "frm_resume",
+          sessionID: "grandchild",
+          title: "Choose",
+          fields: [{ key: "choice", type: "string", title: "Choice" }],
+        },
+      },
     })
     await wait(() => setup.tabs.status("child").attention === "question")
     expect(setup.tabs.status("parent").attention).toBe(false)
@@ -381,7 +390,9 @@ test("inspection tabs partition descendant activity and attention at the nearest
     expect(setup.tabs.status("grandchild").busy).toBe(true)
     expect(setup.tabs.status("grandchild").attention).toBe("question")
     setup.emit({
-      id: "evt_leaf_permission", created: 2, type: "permission.asked",
+      id: "evt_leaf_permission",
+      created: 2,
+      type: "permission.asked",
       data: { id: "per_resume", sessionID: "leaf", action: "shell", resources: ["test"] },
     })
     await wait(() => setup.tabs.status("grandchild").attention === "permission")

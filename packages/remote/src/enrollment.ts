@@ -39,7 +39,9 @@ export const read: Effect.Effect<Info, NotFound> = Effect.gen(function* () {
   if (contents._tag === "None")
     return yield* Effect.fail(new NotFound({ message: "This machine is not paired", file: enrollmentFile }))
   return yield* Schema.decodeUnknownEffect(InfoJson)(contents.value).pipe(
-    Effect.mapError(() => new NotFound({ message: `Unreadable enrollment at ${enrollmentFile}`, file: enrollmentFile })),
+    Effect.mapError(
+      () => new NotFound({ message: `Unreadable enrollment at ${enrollmentFile}`, file: enrollmentFile }),
+    ),
   )
 })
 

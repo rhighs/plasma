@@ -249,9 +249,11 @@ export namespace FSUtil {
     const resolved = path.resolve(windowsPath(p))
     try {
       return normalizePath(realpathSync(resolved))
-    } catch (e: any) {
-      if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return normalizePath(resolved)
-      throw e
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) {
+        return normalizePath(resolved)
+      }
+      throw error
     }
   }
 

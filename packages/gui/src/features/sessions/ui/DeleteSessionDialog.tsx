@@ -1,28 +1,24 @@
-import { useState } from "react";
-import { prettyCwd } from "../../../shared/lib/paths";
-import { Modal } from "../../../shared/ui/Modal";
+import { useState } from "react"
+import { prettyCwd } from "../../../shared/lib/paths"
+import { Modal } from "../../../shared/ui/Modal"
 
 export type SessionDeleteChoice = {
-  confirmed: boolean;
-  deleteWorktree: boolean;
-};
+  confirmed: boolean
+  deleteWorktree: boolean
+}
 
 export function DeleteSessionDialog({
   title,
   unusedWorktree,
   onClose,
 }: {
-  title: string;
-  unusedWorktree: string;
-  onClose: (choice: SessionDeleteChoice) => void;
+  title: string
+  unusedWorktree: string
+  onClose: (choice: SessionDeleteChoice) => void
 }) {
-  const [deleteWorktree, setDeleteWorktree] = useState(false);
+  const [deleteWorktree, setDeleteWorktree] = useState(false)
   return (
-    <Modal
-      title="Delete session?"
-      size="sm"
-      onClose={() => onClose({ confirmed: false, deleteWorktree: false })}
-    >
+    <Modal title="Delete session?" size="sm" onClose={() => onClose({ confirmed: false, deleteWorktree: false })}>
       <div className="flex flex-col gap-4 p-4 text-[12px]">
         <p>“{title}” will be permanently deleted.</p>
         <label className="flex items-start gap-2">
@@ -34,12 +30,9 @@ export function DeleteSessionDialog({
           />
           <span>
             Also delete the unused worktree
-            <span className="mt-1 block break-all text-[11px] text-content/45">
-              {prettyCwd(unusedWorktree)}
-            </span>
+            <span className="mt-1 block break-all text-[11px] text-content/45">{prettyCwd(unusedWorktree)}</span>
             <span className="mt-1 block text-[11px] text-content/45">
-              The branch is kept. If files have uncommitted changes, the
-              worktree stays.
+              The branch is kept. If files have uncommitted changes, the worktree stays.
             </span>
           </span>
         </label>
@@ -61,5 +54,5 @@ export function DeleteSessionDialog({
         </div>
       </div>
     </Modal>
-  );
+  )
 }

@@ -39,7 +39,10 @@ const mint = (
   const signature =
     options.algorithm === "none"
       ? ""
-      : createSign("RSA-SHA256").update(signingInput).sign(options.key ?? keys.privateKey).toString("base64url")
+      : createSign("RSA-SHA256")
+          .update(signingInput)
+          .sign(options.key ?? keys.privateKey)
+          .toString("base64url")
   return `${signingInput}.${signature}`
 }
 

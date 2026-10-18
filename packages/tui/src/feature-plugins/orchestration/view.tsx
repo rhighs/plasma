@@ -56,9 +56,7 @@ export function Progress(props: {
   const agents = createMemo(() => {
     const item = run()
     if (!item) return 0
-    const taskIDs = new Set(
-      (orchestration.steps[item.id] ?? []).flatMap((step) => (step.taskID ? [step.taskID] : [])),
-    )
+    const taskIDs = new Set((orchestration.steps[item.id] ?? []).flatMap((step) => (step.taskID ? [step.taskID] : [])))
     return tasks().filter((task) => taskIDs.has(task.id) || task.workflow?.runID === item.id).length
   })
   const children = createMemo(() =>
@@ -349,7 +347,9 @@ export function WorkflowPage(props: {
   const act = (name: "pause" | "resume" | "retry" | "cancel") => {
     const item = run()
     if (!item) return
-    void context.client.workflow[name]({ runID: item.id }).catch((error: unknown) => toast(errorMessage(error), "error"))
+    void context.client.workflow[name]({ runID: item.id }).catch((error: unknown) =>
+      toast(errorMessage(error), "error"),
+    )
   }
   const open = () => {
     const row = current()

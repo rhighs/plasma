@@ -60,10 +60,12 @@ export type ChannelDomain = Omit<ChannelApi, "create" | "read" | "post"> & {
     readonly channelID: Channel.ID
     readonly notify: Channel.Notify
   }) => Promise<void>
-  readonly setTopic: (input: ChannelScope & {
-    readonly channelID: Channel.ID
-    readonly topic: string
-  }) => Promise<Channel.Info>
+  readonly setTopic: (
+    input: ChannelScope & {
+      readonly channelID: Channel.ID
+      readonly topic: string
+    },
+  ) => Promise<Channel.Info>
   /** The channel's posts without touching any read cursor. */
   readonly history: (input: ChannelReadInput) => Promise<Channel.Post[]>
   /** Channels the Session follows that have unread posts. */

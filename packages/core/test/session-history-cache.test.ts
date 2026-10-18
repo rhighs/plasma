@@ -77,7 +77,11 @@ describe("SessionHistory cache", () => {
       const db = yield* seed
       expect(texts(yield* SessionHistory.load(db, sessionID, "latest"))).toEqual(["one", "two", "three"])
 
-      yield* db.insert(SessionMessageTable).values([user(4, "four")]).run().pipe(Effect.orDie)
+      yield* db
+        .insert(SessionMessageTable)
+        .values([user(4, "four")])
+        .run()
+        .pipe(Effect.orDie)
       yield* rewrite(db, 2, "two, but longer")
       expect(texts(yield* SessionHistory.load(db, sessionID, "latest"))).toEqual([
         "one",

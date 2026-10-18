@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
-import { Modal } from "../../../shared/ui/Modal";
-import type { LinkedWorkItem } from "../model/session";
-import { parseGithubWorkItemUrl } from "../model/sessionWorkItem";
+import { useState, type FormEvent } from "react"
+import { Modal } from "../../../shared/ui/Modal"
+import type { LinkedWorkItem } from "../model/session"
+import { parseGithubWorkItemUrl } from "../model/sessionWorkItem"
 
 export function LinkSessionWorkItemDialog({
   initial,
@@ -9,23 +9,23 @@ export function LinkSessionWorkItemDialog({
   onSave,
   onClose,
 }: {
-  initial?: LinkedWorkItem;
-  sessionTitle: string;
-  onSave: (item: LinkedWorkItem | undefined) => void;
-  onClose: () => void;
+  initial?: LinkedWorkItem
+  sessionTitle: string
+  onSave: (item: LinkedWorkItem | undefined) => void
+  onClose: () => void
 }) {
-  const [url, setUrl] = useState(initial?.url ?? "");
-  const [error, setError] = useState("");
+  const [url, setUrl] = useState(initial?.url ?? "")
+  const [error, setError] = useState("")
 
   const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const item = parseGithubWorkItemUrl(url.trim());
+    event.preventDefault()
+    const item = parseGithubWorkItemUrl(url.trim())
     if (!item) {
-      setError("Enter a valid GitHub issue or pull request URL.");
-      return;
+      setError("Enter a valid GitHub issue or pull request URL.")
+      return
     }
-    onSave(item);
-  };
+    onSave(item)
+  }
 
   return (
     <Modal
@@ -36,9 +36,7 @@ export function LinkSessionWorkItemDialog({
     >
       <form onSubmit={submit} className="flex flex-col gap-4 p-4 text-[12px]">
         <label className="flex flex-col gap-1.5">
-          <span className="font-medium text-content/80">
-            Issue or pull request URL
-          </span>
+          <span className="font-medium text-content/80">Issue or pull request URL</span>
           <input
             autoFocus
             type="url"
@@ -48,25 +46,20 @@ export function LinkSessionWorkItemDialog({
             aria-describedby={error ? "linked-work-item-error" : undefined}
             placeholder="https://github.com/owner/repo/pull/123"
             onChange={(event) => {
-              setUrl(event.target.value);
-              if (error) setError("");
+              setUrl(event.target.value)
+              if (error) setError("")
             }}
             className={`h-9 rounded-md border bg-content/5 px-2.5 text-[13px] text-content outline-none placeholder:text-content/30 focus:border-content/30 ${
               error ? "border-red-400/60" : "border-content/10"
             }`}
           />
           {error ? (
-            <span
-              id="linked-work-item-error"
-              role="alert"
-              className="text-[11px] text-red-400"
-            >
+            <span id="linked-work-item-error" role="alert" className="text-[11px] text-red-400">
               {error}
             </span>
           ) : (
             <span className="text-[11px] text-content/45">
-              Paste the full github.com URL. The linked item will appear on the
-              session card.
+              Paste the full github.com URL. The linked item will appear on the session card.
             </span>
           )}
         </label>
@@ -96,5 +89,5 @@ export function LinkSessionWorkItemDialog({
         </div>
       </form>
     </Modal>
-  );
+  )
 }

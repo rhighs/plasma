@@ -23,8 +23,7 @@ function makeContext(input: {
     location: { directory: "/workspace" },
     theme: { text: { base, muted, action: { secondary: { base: secondary } } } },
     keymap: {
-      shortcuts: (id: string) =>
-        id === "command.palette.show" ? ["ctrl+p"] : id === "agents.focus" ? ["ctrl+j"] : [],
+      shortcuts: (id: string) => (id === "command.palette.show" ? ["ctrl+p"] : id === "agents.focus" ? ["ctrl+j"] : []),
       dispatch: (id: string) => input.dispatched?.push(id),
     },
     data: {
@@ -125,12 +124,15 @@ test("prompt footer's goal clock counts running time from the transcript", async
     goal: { text: "Ship the parser", status: "active" },
   })
   const started = Date.now() - 120_000
-  const messages: SessionMessageInfo[] = [
-    { type: "user", id: "goal-start", text: "Go", time: { created: started } },
-  ]
+  const messages: SessionMessageInfo[] = [{ type: "user", id: "goal-start", text: "Go", time: { created: started } }]
   const app = await testRender(
     () => (
-      <PromptFooter context={makeContext({ metadata, messages })} sessionID="session" mode="normal" showDetails={true} />
+      <PromptFooter
+        context={makeContext({ metadata, messages })}
+        sessionID="session"
+        mode="normal"
+        showDetails={true}
+      />
     ),
     { width: 80, height: 1 },
   )

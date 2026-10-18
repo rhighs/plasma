@@ -185,7 +185,9 @@ test.each([
         return (
           !!viewport &&
           Math.abs(
-            frame.split("\n").findIndex((line) => line.includes("Second response")) - viewport.viewport.y - targetOffset,
+            frame.split("\n").findIndex((line) => line.includes("Second response")) -
+              viewport.viewport.y -
+              targetOffset,
           ) <= tolerance
         )
       })
@@ -208,10 +210,9 @@ test.each([
       setup.mockInput.typeText("First thought body")
       await setup.waitForFrame((frame) => frame.includes("1 match"), { maxPasses: 100 })
       setup.mockInput.pressEnter()
-      await setup.waitForFrame(
-        (frame) => !frame.includes("search session") && frame.includes("First thought body"),
-        { maxPasses: 100 },
-      )
+      await setup.waitForFrame((frame) => !frame.includes("search session") && frame.includes("First thought body"), {
+        maxPasses: 100,
+      })
       await setup.waitForVisualIdle({ quietFrames: 3 })
       const reading = find(setup.renderer.root)
       if (!reading) throw new Error("Missing reading viewport")

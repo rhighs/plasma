@@ -1,13 +1,10 @@
-import { language } from "@codemirror/language";
-import { EditorState, type Extension } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
-import { languageForPath } from "./editorLanguage";
+import { language } from "@codemirror/language"
+import { EditorState, type Extension } from "@codemirror/state"
+import { describe, expect, it } from "vitest"
+import { languageForPath } from "./editorLanguage"
 
 function languageName(extension: Extension): string | null {
-  return (
-    EditorState.create({ extensions: [extension] }).facet(language)?.name ??
-    null
-  );
+  return EditorState.create({ extensions: [extension] }).facet(language)?.name ?? null
 }
 
 describe("languageForPath", () => {
@@ -17,11 +14,11 @@ describe("languageForPath", () => {
     ["theme.sass", "sass"],
     ["theme.less", "less"],
   ])("maps component and stylesheet file %s to %s", async (path, name) => {
-    const extension = await languageForPath(path);
+    const extension = await languageForPath(path)
 
-    expect(extension).not.toBeNull();
-    expect(languageName(extension!)).toBe(name);
-  });
+    expect(extension).not.toBeNull()
+    expect(languageName(extension!)).toBe(name)
+  })
 
   it.each([
     "index.php",
@@ -34,18 +31,18 @@ describe("languageForPath", () => {
     "library.hpp",
     "Application.java",
   ])("loads highlighting for reported language file %s", async (path) => {
-    await expect(languageForPath(path)).resolves.not.toBeNull();
-  });
+    await expect(languageForPath(path)).resolves.not.toBeNull()
+  })
 
   it("maps C files to C while keeping headers mapped to C++", async () => {
-    const c = await languageForPath("library.c");
-    const header = await languageForPath("library.h");
+    const c = await languageForPath("library.c")
+    const header = await languageForPath("library.h")
 
-    expect(c).not.toBeNull();
-    expect(header).not.toBeNull();
-    expect(languageName(c!)).toBe("c");
-    expect(languageName(header!)).toBe("cpp");
-  });
+    expect(c).not.toBeNull()
+    expect(header).not.toBeNull()
+    expect(languageName(c!)).toBe("c")
+    expect(languageName(header!)).toBe("cpp")
+  })
 
   it.each([
     "app.rb",
@@ -65,23 +62,23 @@ describe("languageForPath", () => {
     "settings.jsonc",
     "Counter.svelte",
   ])("loads highlighting for additional mainstream file %s", async (path) => {
-    await expect(languageForPath(path)).resolves.not.toBeNull();
-  });
+    await expect(languageForPath(path)).resolves.not.toBeNull()
+  })
 
   it.each([".env", ".env.local", "/repo/.env.example"])(
     "highlights dotenv file %s as KEY=value properties",
     async (path) => {
-      const env = await languageForPath(path);
-      expect(env).not.toBeNull();
-      expect(languageName(env!)).toBe("properties");
+      const env = await languageForPath(path)
+      expect(env).not.toBeNull()
+      expect(languageName(env!)).toBe("properties")
     },
-  );
+  )
 
   it("does not treat .envrc as a dotenv file", async () => {
-    await expect(languageForPath(".envrc")).resolves.toBeNull();
-  });
+    await expect(languageForPath(".envrc")).resolves.toBeNull()
+  })
 
   it("leaves unknown file types as plain text", async () => {
-    await expect(languageForPath("notes.unknown")).resolves.toBeNull();
-  });
-});
+    await expect(languageForPath("notes.unknown")).resolves.toBeNull()
+  })
+})

@@ -1,9 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  resetHarnessModelOverlays,
-  setHarnessModels,
-} from "../../../features/sessions/model/models";
-import { HARNESSES } from "../../../features/sessions/model/session";
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { resetHarnessModelOverlays, setHarnessModels } from "../../../features/sessions/model/models"
+import { HARNESSES } from "../../../features/sessions/model/session"
 import {
   HARNESS_IDLE_PARK_MS,
   bindHarnessSession,
@@ -22,9 +19,9 @@ import {
   resetHarnessIdlePark,
   sendHarnessTurn,
   type HarnessAdapter,
-} from "./registry";
-import type { SendTurnInput, SteerTurnInput } from "./types";
-import { registerBuiltinHarnesses } from "./register";
+} from "./registry"
+import type { SendTurnInput, SteerTurnInput } from "./types"
+import { registerBuiltinHarnesses } from "./register"
 
 function stub(id: HarnessId, extra: Partial<HarnessAdapter> = {}): HarnessAdapter {
   return {
@@ -38,45 +35,45 @@ function stub(id: HarnessId, extra: Partial<HarnessAdapter> = {}): HarnessAdapte
     async forgetSession() {},
     bindSession() {},
     ...extra,
-  };
+  }
 }
 
 describe("harness registry", () => {
   afterEach(() => {
-    resetHarnessModelOverlays();
-    resetHarnessIdlePark();
-    vi.useRealTimers();
-  });
+    resetHarnessModelOverlays()
+    resetHarnessIdlePark()
+    vi.useRealTimers()
+  })
 
   it("tracks live adapters", () => {
-    registerHarness(stub("claude"));
-    registerHarness(stub("codex"));
-    registerHarness(stub("opencode"));
-    expect(isLiveHarness("claude")).toBe(true);
-    expect(isLiveHarness("codex")).toBe(true);
-    expect(isLiveHarness("opencode")).toBe(true);
+    registerHarness(stub("claude"))
+    registerHarness(stub("codex"))
+    registerHarness(stub("opencode"))
+    expect(isLiveHarness("claude")).toBe(true)
+    expect(isLiveHarness("codex")).toBe(true)
+    expect(isLiveHarness("opencode")).toBe(true)
     expect(
       listHarnesses()
         .map((a) => a.id)
         .sort(),
-    ).toEqual(["claude", "codex", "opencode"]);
-  });
+    ).toEqual(["claude", "codex", "opencode"])
+  })
 
   it("announces readiness when the provider accepts, while preserving the caller's acceptance callback", async () => {
-    let accepted!: () => void;
-    let finish!: () => void;
+    let accepted!: () => void
+    let finish!: () => void
     registerHarness(
       stub("codex", {
         async sendTurn(input) {
-          accepted = () => input.onAccepted?.();
+          accepted = () => input.onAccepted?.()
           await new Promise<void>((resolve) => {
-            finish = resolve;
-          });
+            finish = resolve
+          })
         },
       }),
-    );
-    const onEvent = vi.fn();
-    const onAccepted = vi.fn();
+    )
+    const onEvent = vi.fn()
+    const onAccepted = vi.fn()
     const sending = sendHarnessTurn({
       harness: "codex",
       sessionId: "readiness",
@@ -86,44 +83,40 @@ describe("harness registry", () => {
       text: "Hello",
       onEvent,
       onAccepted,
-    });
-    await vi.waitFor(() => expect(accepted).toBeDefined());
-    expect(onEvent).not.toHaveBeenCalled();
-    accepted();
-    expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: "turn.ready" });
-    expect(onAccepted).toHaveBeenCalledOnce();
-    finish();
-    await sending;
-  });
+    })
+    await vi.waitFor(() => expect(accepted).toBeDefined())
+    expect(onEvent).not.toHaveBeenCalled()
+    accepted()
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: "turn.ready" })
+    expect(onAccepted).toHaveBeenCalledOnce()
+    finish()
+    await sending
+  })
 
   it("advertises isolated text prompt support by harness", () => {
-    registerBuiltinHarnesses();
-    expect(
-      Object.fromEntries(HARNESSES.map((id) => [id, canRunHarnessTextPrompt(id)])),
-    ).toEqual({
+    registerBuiltinHarnesses()
+    expect(Object.fromEntries(HARNESSES.map((id) => [id, canRunHarnessTextPrompt(id)]))).toEqual({
       supercode: true,
       claude: true,
       codex: true,
-    });
-  });
+    })
+  })
 
   it("exposes the native compaction support matrix", () => {
-    registerBuiltinHarnesses();
-    expect(
-      Object.fromEntries(HARNESSES.map((id) => [id, canCompactHarnessContext(id)])),
-    ).toEqual({
+    registerBuiltinHarnesses()
+    expect(Object.fromEntries(HARNESSES.map((id) => [id, canCompactHarnessContext(id)]))).toEqual({
       supercode: true,
       claude: true,
       codex: true,
-    });
-  });
+    })
+  })
   it("advertises and dispatches compaction only when an adapter supports it", async () => {
-    const compactContext = vi.fn(async () => undefined);
-    registerHarness(stub("codex", { compactContext }));
-    registerHarness(stub("claude"));
+    const compactContext = vi.fn(async () => undefined)
+    registerHarness(stub("codex", { compactContext }))
+    registerHarness(stub("claude"))
 
-    expect(canCompactHarnessContext("codex")).toBe(true);
-    expect(canCompactHarnessContext("claude")).toBe(false);
+    expect(canCompactHarnessContext("codex")).toBe(true)
+    expect(canCompactHarnessContext("claude")).toBe(false)
 
     await compactHarnessContext({
       harness: "codex",
@@ -132,9 +125,9 @@ describe("harness registry", () => {
       model: "codex:gpt-5.4",
       runtimeMode: "supervised",
       onEvent: () => undefined,
-    });
+    })
 
-    expect(compactContext).toHaveBeenCalledOnce();
+    expect(compactContext).toHaveBeenCalledOnce()
     await expect(
       compactHarnessContext({
         harness: "claude",
@@ -144,63 +137,61 @@ describe("harness registry", () => {
         runtimeMode: "supervised",
         onEvent: () => undefined,
       }),
-    ).rejects.toThrow("does not support manual compaction");
-  });
+    ).rejects.toThrow("does not support manual compaction")
+  })
   it("cancels an isolated text prompt through the adapter lifecycle", async () => {
-    const runTextPrompt = vi.fn(() => new Promise<string>(() => undefined));
-    const stopTextPrompt = vi.fn(async () => undefined);
-    registerHarness(stub("claude", { runTextPrompt, stopTextPrompt }));
-    const controller = new AbortController();
+    const runTextPrompt = vi.fn(() => new Promise<string>(() => undefined))
+    const stopTextPrompt = vi.fn(async () => undefined)
+    registerHarness(stub("claude", { runTextPrompt, stopTextPrompt }))
+    const controller = new AbortController()
     const request = runHarnessTextPrompt({
       harness: "claude",
       cwd: "/tmp",
       prompt: "read-only question",
       signal: controller.signal,
-    });
+    })
 
-    controller.abort();
+    controller.abort()
 
-    await expect(request).rejects.toThrow("By-the-way request cancelled");
-    expect(runTextPrompt).toHaveBeenCalledOnce();
-    expect(stopTextPrompt).not.toHaveBeenCalled();
-  });
+    await expect(request).rejects.toThrow("By-the-way request cancelled")
+    expect(runTextPrompt).toHaveBeenCalledOnce()
+    expect(stopTextPrompt).not.toHaveBeenCalled()
+  })
 
   it("does not stop the shared text backend while another prompt is active", async () => {
-    const runTextPrompt = vi.fn(() => new Promise<string>(() => undefined));
-    const stopTextPrompt = vi.fn(async () => undefined);
-    registerHarness(stub("claude", { runTextPrompt, stopTextPrompt }));
-    const first = new AbortController();
-    const second = new AbortController();
+    const runTextPrompt = vi.fn(() => new Promise<string>(() => undefined))
+    const stopTextPrompt = vi.fn(async () => undefined)
+    registerHarness(stub("claude", { runTextPrompt, stopTextPrompt }))
+    const first = new AbortController()
+    const second = new AbortController()
     const firstRequest = runHarnessTextPrompt({
       harness: "claude",
       cwd: "/tmp",
       prompt: "first",
       signal: first.signal,
-    });
+    })
     const secondRequest = runHarnessTextPrompt({
       harness: "claude",
       cwd: "/tmp",
       prompt: "second",
       signal: second.signal,
-    });
-    first.abort();
-    await expect(firstRequest).rejects.toThrow("By-the-way request cancelled");
-    expect(stopTextPrompt).not.toHaveBeenCalled();
-    second.abort();
-    await expect(secondRequest).rejects.toThrow("By-the-way request cancelled");
-    expect(stopTextPrompt).not.toHaveBeenCalled();
-  });
+    })
+    first.abort()
+    await expect(firstRequest).rejects.toThrow("By-the-way request cancelled")
+    expect(stopTextPrompt).not.toHaveBeenCalled()
+    second.abort()
+    await expect(secondRequest).rejects.toThrow("By-the-way request cancelled")
+    expect(stopTextPrompt).not.toHaveBeenCalled()
+  })
 
   it("exposes the edit-last-turn support matrix", () => {
-    registerBuiltinHarnesses();
-    expect(
-      Object.fromEntries(HARNESSES.map((id) => [id, canRewindHarnessLastTurn(id)])),
-    ).toEqual({
+    registerBuiltinHarnesses()
+    expect(Object.fromEntries(HARNESSES.map((id) => [id, canRewindHarnessLastTurn(id)]))).toEqual({
       supercode: false,
       claude: false,
       codex: true,
-    });
-  });
+    })
+  })
 
   /**
    * The registry is the seam the trim deletes providers through: the union of
@@ -209,8 +200,8 @@ describe("harness registry", () => {
    * dangling reference behind.
    */
   it("registers exactly the expected provider set", () => {
-    registerBuiltinHarnesses();
-    expect([...HARNESSES].sort()).toEqual(["claude", "codex", "supercode"]);
+    registerBuiltinHarnesses()
+    expect([...HARNESSES].sort()).toEqual(["claude", "codex", "supercode"])
     // The adapter map is module-global and other tests register stubs in it;
     // the closed set is the harness list, and every built-in must be in it.
     expect(
@@ -218,27 +209,27 @@ describe("harness registry", () => {
         .map((adapter) => adapter.id)
         .filter((id) => HARNESSES.includes(id))
         .sort(),
-    ).toEqual(["claude", "codex", "supercode"]);
+    ).toEqual(["claude", "codex", "supercode"])
     for (const id of HARNESSES) {
-      expect(isLiveHarness(id)).toBe(true);
-      expect(getHarness(id)).toBeDefined();
+      expect(isLiveHarness(id)).toBe(true)
+      expect(getHarness(id)).toBeDefined()
     }
-    const supercode = getHarness("supercode")!;
-    expect(supercode.canSteer).toBeUndefined();
-    expect(supercode.bindSession).toBeTypeOf("function");
-  });
+    const supercode = getHarness("supercode")!
+    expect(supercode.canSteer).toBeUndefined()
+    expect(supercode.bindSession).toBeTypeOf("function")
+  })
 
   it("refreshes only the requested catalogs", async () => {
-    const opencode = vi.fn(async () => undefined);
-    const claude = vi.fn(async () => undefined);
-    registerHarness(stub("opencode", { refreshCatalog: opencode }));
-    registerHarness(stub("claude", { refreshCatalog: claude }));
+    const opencode = vi.fn(async () => undefined)
+    const claude = vi.fn(async () => undefined)
+    registerHarness(stub("opencode", { refreshCatalog: opencode }))
+    registerHarness(stub("claude", { refreshCatalog: claude }))
 
-    await refreshHarnessCatalogs(["claude"]);
+    await refreshHarnessCatalogs(["claude"])
 
-    expect(claude).toHaveBeenCalledOnce();
-    expect(opencode).not.toHaveBeenCalled();
-  });
+    expect(claude).toHaveBeenCalledOnce()
+    expect(opencode).not.toHaveBeenCalled()
+  })
 
   it("does not spawn a catalog probe twice after a live list lands", async () => {
     const opencode = vi.fn(async () => {
@@ -249,15 +240,15 @@ describe("harness registry", () => {
           name: "GLM 5",
           nativeId: "zai/glm-5",
         },
-      ]);
-    });
-    registerHarness(stub("opencode", { refreshCatalog: opencode }));
+      ])
+    })
+    registerHarness(stub("opencode", { refreshCatalog: opencode }))
 
-    await refreshHarnessCatalogs(["opencode"]);
-    await refreshHarnessCatalogs(["opencode"]);
+    await refreshHarnessCatalogs(["opencode"])
+    await refreshHarnessCatalogs(["opencode"])
 
-    expect(opencode).toHaveBeenCalledOnce();
-  });
+    expect(opencode).toHaveBeenCalledOnce()
+  })
 
   it("forces a catalog probe past the live-list skip on request", async () => {
     const opencode = vi.fn(async () => {
@@ -268,27 +259,27 @@ describe("harness registry", () => {
           name: "GLM 5",
           nativeId: "zai/glm-5",
         },
-      ]);
-    });
-    registerHarness(stub("opencode", { refreshCatalog: opencode }));
+      ])
+    })
+    registerHarness(stub("opencode", { refreshCatalog: opencode }))
 
-    await refreshHarnessCatalogs(["opencode"]);
-    await refreshHarnessCatalogs(["opencode"], { force: true });
+    await refreshHarnessCatalogs(["opencode"])
+    await refreshHarnessCatalogs(["opencode"], { force: true })
 
-    expect(opencode).toHaveBeenCalledTimes(2);
-  });
+    expect(opencode).toHaveBeenCalledTimes(2)
+  })
 
   it("skips catalog refresh when no harness is in use", async () => {
-    const opencode = vi.fn(async () => undefined);
-    registerHarness(stub("opencode", { refreshCatalog: opencode }));
-    await refreshHarnessCatalogs([]);
-    expect(opencode).not.toHaveBeenCalled();
-  });
+    const opencode = vi.fn(async () => undefined)
+    registerHarness(stub("opencode", { refreshCatalog: opencode }))
+    await refreshHarnessCatalogs([])
+    expect(opencode).not.toHaveBeenCalled()
+  })
 
   it("parks a live child a few minutes after the turn settles", async () => {
-    vi.useFakeTimers();
-    const stopSession = vi.fn(async () => undefined);
-    registerHarness(stub("claude", { stopSession }));
+    vi.useFakeTimers()
+    const stopSession = vi.fn(async () => undefined)
+    registerHarness(stub("claude", { stopSession }))
 
     await sendHarnessTurn({
       harness: "claude",
@@ -298,14 +289,14 @@ describe("harness registry", () => {
       text: "hi",
       runtimeMode: "supervised",
       onEvent: () => undefined,
-    });
+    })
 
-    expect(stopSession).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(HARNESS_IDLE_PARK_MS - 1);
-    expect(stopSession).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(stopSession).toHaveBeenCalledWith("s1");
-  });
+    expect(stopSession).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(HARNESS_IDLE_PARK_MS - 1)
+    expect(stopSession).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(stopSession).toHaveBeenCalledWith("s1")
+  })
   describe("idle limit", () => {
     const turn = (sessionId: string) =>
       sendHarnessTurn({
@@ -316,102 +307,102 @@ describe("harness registry", () => {
         text: "hi",
         runtimeMode: "supervised",
         onEvent: () => undefined,
-      });
+      })
 
     it("parks the longest-idle child once too many are warm", async () => {
-      vi.useFakeTimers();
-      const stopSession = vi.fn(async () => undefined);
-      registerHarness(stub("claude", { stopSession }));
-      configureHarnessIdlePark({ limit: () => 2, keep: () => false });
+      vi.useFakeTimers()
+      const stopSession = vi.fn(async () => undefined)
+      registerHarness(stub("claude", { stopSession }))
+      configureHarnessIdlePark({ limit: () => 2, keep: () => false })
 
-      for (const id of ["s1", "s2", "s3"]) await turn(id);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(stopSession.mock.calls).toEqual([["s1"]]);
+      for (const id of ["s1", "s2", "s3"]) await turn(id)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stopSession.mock.calls).toEqual([["s1"]])
 
       // The rest still park on the idle timer.
-      await vi.advanceTimersByTimeAsync(HARNESS_IDLE_PARK_MS);
-      expect(stopSession.mock.calls.flat().sort()).toEqual(["s1", "s2", "s3"]);
-    });
+      await vi.advanceTimersByTimeAsync(HARNESS_IDLE_PARK_MS)
+      expect(stopSession.mock.calls.flat().sort()).toEqual(["s1", "s2", "s3"])
+    })
 
     it("spares the conversation on screen and never counts a running turn", async () => {
-      vi.useFakeTimers();
-      const stopSession = vi.fn(async () => undefined);
-      let finishRunning!: () => void;
+      vi.useFakeTimers()
+      const stopSession = vi.fn(async () => undefined)
+      let finishRunning!: () => void
       registerHarness(
         stub("claude", {
           stopSession,
           async sendTurn(input) {
-            if (input.sessionId !== "running") return;
+            if (input.sessionId !== "running") return
             await new Promise<void>((resolve) => {
-              finishRunning = resolve;
-            });
+              finishRunning = resolve
+            })
           },
         }),
-      );
+      )
       configureHarnessIdlePark({
         limit: () => 1,
         keep: (id) => id === "viewed",
-      });
+      })
 
-      const running = turn("running");
-      await turn("viewed");
-      await turn("other");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(stopSession.mock.calls).toEqual([["other"]]);
+      const running = turn("running")
+      await turn("viewed")
+      await turn("other")
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stopSession.mock.calls).toEqual([["other"]])
 
-      finishRunning();
-      await running;
-      await vi.advanceTimersByTimeAsync(0);
-      expect(stopSession.mock.calls).toEqual([["other"], ["running"]]);
-    });
+      finishRunning()
+      await running
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stopSession.mock.calls).toEqual([["other"], ["running"]])
+    })
 
     it("parks every idle child at a limit of zero, including the one on screen", async () => {
-      vi.useFakeTimers();
-      const stopSession = vi.fn(async () => undefined);
-      registerHarness(stub("claude", { stopSession }));
-      configureHarnessIdlePark({ limit: () => 0, keep: () => true });
+      vi.useFakeTimers()
+      const stopSession = vi.fn(async () => undefined)
+      registerHarness(stub("claude", { stopSession }))
+      configureHarnessIdlePark({ limit: () => 0, keep: () => true })
 
-      await turn("viewed");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(stopSession).toHaveBeenCalledWith("viewed");
-    });
+      await turn("viewed")
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stopSession).toHaveBeenCalledWith("viewed")
+    })
 
     it("applies a lowered limit straight away", async () => {
-      vi.useFakeTimers();
-      const stopSession = vi.fn(async () => undefined);
-      registerHarness(stub("claude", { stopSession }));
-      let limit = 3;
-      configureHarnessIdlePark({ limit: () => limit, keep: () => false });
+      vi.useFakeTimers()
+      const stopSession = vi.fn(async () => undefined)
+      registerHarness(stub("claude", { stopSession }))
+      let limit = 3
+      configureHarnessIdlePark({ limit: () => limit, keep: () => false })
 
-      for (const id of ["s1", "s2", "s3"]) await turn(id);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(stopSession).not.toHaveBeenCalled();
+      for (const id of ["s1", "s2", "s3"]) await turn(id)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stopSession).not.toHaveBeenCalled()
 
-      limit = 1;
-      enforceHarnessIdleLimit();
-      expect(stopSession.mock.calls).toEqual([["s1"], ["s2"]]);
-    });
-  });
+      limit = 1
+      enforceHarnessIdleLimit()
+      expect(stopSession.mock.calls).toEqual([["s1"], ["s2"]])
+    })
+  })
 
   it("serializes provider-state operations per session", async () => {
-    const order: string[] = [];
-    let releaseFirst!: () => void;
-    let markFirstStarted!: () => void;
+    const order: string[] = []
+    let releaseFirst!: () => void
+    let markFirstStarted!: () => void
     const firstStarted = new Promise<void>((resolve) => {
-      markFirstStarted = resolve;
-    });
+      markFirstStarted = resolve
+    })
     const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
+      releaseFirst = resolve
+    })
     const compactContext = vi.fn(async (input: { sessionId: string }) => {
-      order.push(`start:${input.sessionId}`);
+      order.push(`start:${input.sessionId}`)
       if (input.sessionId === "s1") {
-        markFirstStarted();
-        await firstGate;
+        markFirstStarted()
+        await firstGate
       }
-      order.push(`end:${input.sessionId}`);
-    });
-    registerHarness(stub("codex", { compactContext }));
+      order.push(`end:${input.sessionId}`)
+    })
+    registerHarness(stub("codex", { compactContext }))
 
     const compact1 = compactHarnessContext({
       harness: "codex",
@@ -420,8 +411,8 @@ describe("harness registry", () => {
       model: "codex:gpt-5.4",
       runtimeMode: "supervised",
       onEvent: () => undefined,
-    });
-    await firstStarted;
+    })
+    await firstStarted
     const compact2 = compactHarnessContext({
       harness: "codex",
       sessionId: "s1",
@@ -429,7 +420,7 @@ describe("harness registry", () => {
       model: "codex:gpt-5.4",
       runtimeMode: "supervised",
       onEvent: () => undefined,
-    });
+    })
     const independent = compactHarnessContext({
       harness: "codex",
       sessionId: "s2",
@@ -437,45 +428,33 @@ describe("harness registry", () => {
       model: "codex:gpt-5.4",
       runtimeMode: "supervised",
       onEvent: () => undefined,
-    });
+    })
 
-    await independent;
-    expect(order).toEqual(["start:s1", "start:s2", "end:s2"]);
-    releaseFirst();
-    await Promise.all([compact1, compact2]);
-    expect(order).toEqual([
-      "start:s1",
-      "start:s2",
-      "end:s2",
-      "end:s1",
-      "start:s1",
-      "end:s1",
-    ]);
-  });
+    await independent
+    expect(order).toEqual(["start:s1", "start:s2", "end:s2"])
+    releaseFirst()
+    await Promise.all([compact1, compact2])
+    expect(order).toEqual(["start:s1", "start:s2", "end:s2", "end:s1", "start:s1", "end:s1"])
+  })
 
   it("binds a restored session and forwards its task panels", () => {
-    const bindSession = vi.fn();
-    const restoreTaskLists = vi.fn();
-    registerHarness(stub("claude", { bindSession, restoreTaskLists }));
+    const bindSession = vi.fn()
+    const restoreTaskLists = vi.fn()
+    registerHarness(stub("claude", { bindSession, restoreTaskLists }))
     const taskList = {
       key: "claude-tasks",
       items: [{ id: "1", text: "Write tests", status: "pending" as const }],
-    };
+    }
 
     bindHarnessSession("claude", "s1", "sess_1", "/repo", "work", [
       { id: "b1", role: "user", text: "go" },
       { id: "b2", role: "tasks", text: "Write tests", taskList },
-    ]);
-    bindHarnessSession("claude", "s2", "sess_2", "/repo");
+    ])
+    bindHarnessSession("claude", "s2", "sess_2", "/repo")
 
-    expect(bindSession).toHaveBeenCalledWith("s1", "sess_1", "/repo", "work");
-    expect(bindSession).toHaveBeenCalledWith(
-      "s2",
-      "sess_2",
-      "/repo",
-      undefined,
-    );
-    expect(restoreTaskLists).toHaveBeenCalledTimes(1);
-    expect(restoreTaskLists).toHaveBeenCalledWith("s1", [taskList]);
-  });
-});
+    expect(bindSession).toHaveBeenCalledWith("s1", "sess_1", "/repo", "work")
+    expect(bindSession).toHaveBeenCalledWith("s2", "sess_2", "/repo", undefined)
+    expect(restoreTaskLists).toHaveBeenCalledTimes(1)
+    expect(restoreTaskLists).toHaveBeenCalledWith("s1", [taskList])
+  })
+})

@@ -187,11 +187,13 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              const child = yield* sessions.get(input.sessionID).pipe(
-                Effect.mapError(
-                  (error) => new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
-                ),
-              )
+              const child = yield* sessions
+                .get(input.sessionID)
+                .pipe(
+                  Effect.mapError(
+                    (error) => new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
+                  ),
+                )
               if (child.parentID !== context.sessionID)
                 return yield* new ToolFailure({ message: `Session ${child.id} is not a child of the current session` })
               if (child.time.archived !== undefined)
@@ -211,8 +213,10 @@ export const Plugin = {
                 agent: child.agent,
                 anyAgent: true,
                 onlyIfIdle: {
-                  outcome: child.outcome, idle: child.time.idle && DateTime.toEpochMillis(child.time.idle),
-                  agent: child.agent, model: child.model,
+                  outcome: child.outcome,
+                  idle: child.time.idle && DateTime.toEpochMillis(child.time.idle),
+                  agent: child.agent,
+                  model: child.model,
                 },
                 prompt:
                   "Your parent session explicitly resumed your work. Continue from where you left off without repeating completed work.",
@@ -225,7 +229,11 @@ export const Plugin = {
                 output,
                 content: output.output,
                 metadata: {
-                  "supercode.session_resume": { sessionID: child.id, requesterID: context.sessionID, taskID: result.task.id },
+                  "supercode.session_resume": {
+                    sessionID: child.id,
+                    requesterID: context.sessionID,
+                    taskID: result.task.id,
+                  },
                 },
               }
             }),

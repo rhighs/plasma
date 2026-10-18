@@ -2,12 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { type BrowserChannel, type ChannelOptions, createBrowserChannel } from "../src/channel"
-import { readOwnerRecord } from "../src/discovery"
+import { type BrowserChannel, type ChannelOptions, createBrowserChannel } from "../src/channel.ts"
+import { readOwnerRecord } from "../src/discovery.ts"
 
 const ORIGIN = "chrome-extension://testextensionid"
 
 type Message = Record<string, unknown>
+
+const isMessage = (value: unknown): value is Message => value !== null && typeof value === "object"
 
 const dirs: string[] = []
 const channels: BrowserChannel[] = []
@@ -42,7 +44,9 @@ const nextMessage = (socket: WebSocket, predicate: (message: Message) => boolean
     const listener = (event: MessageEvent) => {
       let parsed: Message
       try {
-        parsed = JSON.parse(String(event.data)) as Message
+        const value: unknown = JSON.parse(String(event.data))
+        if (!isMessage(value)) return
+        parsed = value
       } catch {
         return
       }
@@ -71,7 +75,7 @@ afterEach(async () => {
     try {
       socket.close()
     } catch {
-      // already closed
+      // Socket cleanup can race with the close event.
     }
   }
   for (const created of channels.splice(0)) await created.stop()

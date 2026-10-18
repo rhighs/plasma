@@ -1,4 +1,4 @@
-import type { BuiltinSkill } from "../../skills/model/skills";
+import type { BuiltinSkill } from "../../skills/model/skills"
 
 export const SESSION_FOLDER_COMMAND: BuiltinSkill = {
   kind: "builtin",
@@ -7,30 +7,30 @@ export const SESSION_FOLDER_COMMAND: BuiltinSkill = {
   description: "Place this session in an existing or new sidebar folder.",
   scope: "builtin",
   source: "supercode",
-};
+}
 
 /** Match the standalone composer command without consuming ordinary prompt text. */
 export function isSessionFolderCommand(text: string): boolean {
-  return /^\s*\/add-to-folder\s*$/i.test(text);
+  return /^\s*\/add-to-folder\s*$/i.test(text)
 }
 
 /** Remove the leading local command while preserving the user's actual prompt. */
 export function consumeSessionFolderCommand(text: string): {
-  text: string;
-  matched: boolean;
+  text: string
+  matched: boolean
 } {
-  const match = text.match(/^\s*\/add-to-folder(?=\s|$)\s*/i);
-  if (!match) return { text, matched: false };
-  return { text: text.slice(match[0].length), matched: true };
+  const match = text.match(/^\s*\/add-to-folder(?=\s|$)\s*/i)
+  if (!match) return { text, matched: false }
+  return { text: text.slice(match[0].length), matched: true }
 }
 
 export function runsSessionFolderCommandOnSpace(input: {
-  text: string;
-  selectionStart: number;
-  selectionEnd: number;
-  altKey?: boolean;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
+  text: string
+  selectionStart: number
+  selectionEnd: number
+  altKey?: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
 }): boolean {
   return (
     !input.altKey &&
@@ -39,5 +39,5 @@ export function runsSessionFolderCommandOnSpace(input: {
     input.selectionStart === input.text.length &&
     input.selectionEnd === input.text.length &&
     /^\s*\/add-to-folder$/i.test(input.text)
-  );
+  )
 }

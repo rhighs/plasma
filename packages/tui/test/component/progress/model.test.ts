@@ -83,7 +83,11 @@ describe("pipeline stages", () => {
   })
 
   test("skips planned stages the run already passed", () => {
-    const small = [...steps.slice(0, 3), step("phase#3", "phase", "Implement"), step("implement", "task", "Implement", "running")]
+    const small = [
+      ...steps.slice(0, 3),
+      step("phase#3", "phase", "Implement"),
+      step("implement", "task", "Implement", "running"),
+    ]
     expect(stages(run("running"), small, []).map((s) => s.name)).toEqual([
       "plan",
       "implement",
@@ -94,7 +98,11 @@ describe("pipeline stages", () => {
   })
 
   test("marks the last stage failed when the run failed and stops planning ahead", () => {
-    const failed = [...steps.slice(0, 3), step("phase#3", "phase", "Verify"), step("verify.0", "verify", "Verify", "failed")]
+    const failed = [
+      ...steps.slice(0, 3),
+      step("phase#3", "phase", "Verify"),
+      step("verify.0", "verify", "Verify", "failed"),
+    ]
     const list = stages(run("failed"), failed, [])
     expect(list.map((s) => `${s.name}:${s.mark}`)).toEqual(["plan:done", "verify:failed"])
   })
@@ -107,7 +115,9 @@ describe("pipeline stages", () => {
 
   test("uses top-level steps as stages when a workflow has no phases", () => {
     const flat = [step("a", "shell", "Lint"), step("b", "task", "Fix", "running")]
-    const list = stages(run("running", "custom"), flat, [task("t1", "running", { workflow: { runID: "wfr_1", stepID: "b" } })])
+    const list = stages(run("running", "custom"), flat, [
+      task("t1", "running", { workflow: { runID: "wfr_1", stepID: "b" } }),
+    ])
     expect(list.map((s) => `${s.name}:${s.mark}`)).toEqual(["lint:done", "fix:active"])
     expect(list[1]!.tasks.map((t) => t.id)).toEqual(["t1"])
   })
@@ -117,9 +127,18 @@ describe("agent tree", () => {
   test("nests child agents, hides queued ones and drops finished rows after the fade", () => {
     const now = 100_000
     const tasks = [
-      task("planner", "running", { agent: "planner", sessionID: "ses_p", title: "drafting plan", time: { created: 0, updated: 0, started: 28_000 } }),
+      task("planner", "running", {
+        agent: "planner",
+        sessionID: "ses_p",
+        title: "drafting plan",
+        time: { created: 0, updated: 0, started: 28_000 },
+      }),
       task("r1", "running", { agent: "reader", parentID: "ses_p", sessionID: "ses_r1" }),
-      task("r2", "completed", { agent: "reader", parentID: "ses_p", time: { created: 0, updated: 0, completed: now - 5_000 } }),
+      task("r2", "completed", {
+        agent: "reader",
+        parentID: "ses_p",
+        time: { created: 0, updated: 0, completed: now - 5_000 },
+      }),
       task("old", "completed", { time: { created: 0, updated: 0, completed: now - FADE_MS - 1 } }),
       ...["w1", "w2", "w3", "w4"].map((id) => task(id, "pending")),
     ]
@@ -136,7 +155,9 @@ describe("agent tree", () => {
   test("leaves no roster behind once nothing runs", () => {
     // Queued work never holds the roster open; a waiting task is running, held on a person.
     expect(agentTree([task("a", "pending"), task("b", "blocked"), task("c", "ready")], 0).rows).toEqual([])
-    expect(agentTree([task("done", "completed", { time: { created: 0, updated: 0, completed: 0 } })], FADE_MS).rows).toEqual([])
+    expect(
+      agentTree([task("done", "completed", { time: { created: 0, updated: 0, completed: 0 } })], FADE_MS).rows,
+    ).toEqual([])
     expect(agentTree([task("w", "waiting")], 0).rows.map((r) => r.mark)).toEqual(["active"])
   })
 

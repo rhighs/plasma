@@ -1,40 +1,30 @@
-import {
-  formatReleaseDate,
-  presentReleaseNotes,
-  releaseNotesTitle,
-} from "../model/releaseNotes";
-import { AgentMarkdown } from "../../features/sessions/ui/AgentMarkdown";
-import { Modal } from "../../shared/ui/Modal";
+import { formatReleaseDate, presentReleaseNotes, releaseNotesTitle } from "../model/releaseNotes"
+import { AgentMarkdown } from "../../features/sessions/ui/AgentMarkdown"
+import { Modal } from "../../shared/ui/Modal"
 
 type Props = {
-  version: string;
-  onClose: () => void;
-};
+  version: string
+  onClose: () => void
+}
 
 export function WhatsNewBody({ version }: { version: string }) {
-  const notes = presentReleaseNotes(version);
-  const title = releaseNotesTitle(version);
+  const notes = presentReleaseNotes(version)
+  const title = releaseNotesTitle(version)
 
   return (
     <article aria-label={title} className="px-5 py-4">
       {notes?.markdown ? (
-        <AgentMarkdown
-          className="whats-new-md"
-          text={notes.markdown}
-          streaming={false}
-        />
+        <AgentMarkdown className="whats-new-md" text={notes.markdown} streaming={false} />
       ) : (
-        <p className="text-[13px] text-content/60">
-          Release notes for this version are not available in this build.
-        </p>
+        <p className="text-[13px] text-content/60">Release notes for this version are not available in this build.</p>
       )}
     </article>
-  );
+  )
 }
 
 export function WhatsNewDialog({ version, onClose }: Props) {
-  const notes = presentReleaseNotes(version);
-  const date = notes?.date ? formatReleaseDate(notes.date) : null;
+  const notes = presentReleaseNotes(version)
+  const date = notes?.date ? formatReleaseDate(notes.date) : null
 
   return (
     <Modal
@@ -46,5 +36,5 @@ export function WhatsNewDialog({ version, onClose }: Props) {
     >
       <WhatsNewBody version={version} />
     </Modal>
-  );
+  )
 }

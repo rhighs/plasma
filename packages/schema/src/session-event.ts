@@ -797,20 +797,32 @@ export const EphemeralDefinitions = Event.inventory(
 // retain their own versioned schema instead of being re-encoded as the latest type.
 const ForkedV2Log = Schema.Struct({
   ...ForkedV2.fields,
-  durable: Schema.Struct({ ...ForkedV2.fields.durable.fields, version: Schema.Literal(2).pipe(Schema.brand("Event.Version")) }),
+  durable: Schema.Struct({
+    ...ForkedV2.fields.durable.fields,
+    version: Schema.Literal(2).pipe(Schema.brand("Event.Version")),
+  }),
 })
 const ForkedLog = Schema.Struct({
   ...Forked.fields,
-  durable: Schema.Struct({ ...Forked.fields.durable.fields, version: Schema.Literal(3).pipe(Schema.brand("Event.Version")) }),
+  durable: Schema.Struct({
+    ...Forked.fields.durable.fields,
+    version: Schema.Literal(3).pipe(Schema.brand("Event.Version")),
+  }),
 })
-export const DurableLog = Schema.Union([
-  ...DurableDefinitions.filter((definition) => definition !== Forked && definition !== ForkedV2),
-  ForkedV2Log,
-  ForkedLog,
-], { mode: "oneOf" }).annotate({ identifier: "Session.Event.DurableLog" })
+export const DurableLog = Schema.Union(
+  [
+    ...DurableDefinitions.filter((definition) => definition !== Forked && definition !== ForkedV2),
+    ForkedV2Log,
+    ForkedLog,
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "Session.Event.DurableLog" })
 export type DurableLogEvent = typeof DurableLog.Type
 
-export const Durable = Schema.Union(DurableDefinitions.filter((definition) => definition !== ForkedV2), { mode: "oneOf" })
+export const Durable = Schema.Union(
+  DurableDefinitions.filter((definition) => definition !== ForkedV2),
+  { mode: "oneOf" },
+)
   .pipe(Schema.toTaggedUnion("type"))
   .annotate({ identifier: "Session.Event.Durable" })
 export type DurableEvent = typeof Durable.Type

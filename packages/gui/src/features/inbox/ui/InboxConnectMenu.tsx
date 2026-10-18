@@ -1,11 +1,8 @@
-import {
-  INBOX_SOURCE_LABELS,
-  type ConnectableInboxSource,
-} from "../model/inboxFilters";
-import { InboxProviderMark } from "./InboxProviderMark";
-import { Popover, type PopoverAnchor } from "../../../shared/ui/Popover";
+import { INBOX_SOURCE_LABELS, type ConnectableInboxSource } from "../model/inboxFilters"
+import { InboxProviderMark } from "./InboxProviderMark"
+import { Popover, type PopoverAnchor } from "../../../shared/ui/Popover"
 
-const WIDTH = 188;
+const WIDTH = 188
 
 export function InboxConnectMenu({
   anchor,
@@ -13,10 +10,10 @@ export function InboxConnectMenu({
   onConnect,
   onClose,
 }: {
-  anchor: PopoverAnchor;
-  sources: ConnectableInboxSource[];
-  onConnect: (source: ConnectableInboxSource) => void;
-  onClose: () => void;
+  anchor: PopoverAnchor
+  sources: ConnectableInboxSource[]
+  onConnect: (source: ConnectableInboxSource) => void
+  onClose: () => void
 }) {
   return (
     <Popover
@@ -39,20 +36,15 @@ export function InboxConnectMenu({
           role="menuitem"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
-            onClose();
-            onConnect(source);
+            onClose()
+            onConnect(source)
           }}
           className="flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-none text-content hover:bg-content/5"
         >
-          <InboxProviderMark
-            provider={source}
-            className="block size-3.5 shrink-0"
-          />
-          <span className="min-w-0 flex-1 truncate">
-            Connect {INBOX_SOURCE_LABELS[source]}
-          </span>
+          <InboxProviderMark provider={source} className="block size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Connect {INBOX_SOURCE_LABELS[source]}</span>
         </button>
       ))}
     </Popover>
-  );
+  )
 }

@@ -195,14 +195,17 @@ export function SessionRow(props: SessionRowProps) {
   const { entry } = props
   const state = sessionState({ status: entry.session.status, outcome: entry.session.outcome })
   const color = sessionStateColor(theme, state)
-  const fill = (pressed: boolean) => (props.selected === true ? theme.selection.default : pressed ? theme.selection.hover : "transparent")
+  const fill = (pressed: boolean) =>
+    props.selected === true ? theme.selection.default : pressed ? theme.selection.hover : "transparent"
   // Labels sit tight — the reference's only custom leading token — so a row
   // that carries three lines still reads as one entry.
   const label = { fontSize: theme.type.size.xs, lineHeight: theme.type.size.xs * theme.type.lineHeight.label }
   // A row says which machine it runs on and, when that machine is away, that it
   // is away: the same work reads differently on a machine that will answer.
   const machine =
-    entry.machineStatus === "online" ? entry.machineName : `${entry.machineName} · ${machineStatusLabel(entry.machineStatus)}`
+    entry.machineStatus === "online"
+      ? entry.machineName
+      : `${entry.machineName} · ${machineStatusLabel(entry.machineStatus)}`
 
   const content = (
     <>
@@ -294,9 +297,24 @@ export interface SessionGroupsViewProps {
 export function SessionGroupsView(props: SessionGroupsViewProps) {
   return (
     <View>
-      <Section title="Needs attention" entries={props.groups.needsAttention} onOpenSession={props.onOpenSession} selectedSessionID={props.selectedSessionID} />
-      <Section title="Running" entries={props.groups.running} onOpenSession={props.onOpenSession} selectedSessionID={props.selectedSessionID} />
-      <Section title="Recent" entries={props.groups.recent} onOpenSession={props.onOpenSession} selectedSessionID={props.selectedSessionID} />
+      <Section
+        title="Needs attention"
+        entries={props.groups.needsAttention}
+        onOpenSession={props.onOpenSession}
+        selectedSessionID={props.selectedSessionID}
+      />
+      <Section
+        title="Running"
+        entries={props.groups.running}
+        onOpenSession={props.onOpenSession}
+        selectedSessionID={props.selectedSessionID}
+      />
+      <Section
+        title="Recent"
+        entries={props.groups.recent}
+        onOpenSession={props.onOpenSession}
+        selectedSessionID={props.selectedSessionID}
+      />
     </View>
   )
 }

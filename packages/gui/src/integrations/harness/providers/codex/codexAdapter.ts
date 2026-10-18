@@ -10,24 +10,12 @@ import {
   sendCodexTurn,
   steerCodexTurn,
   stopCodexSession,
-} from "./codex";
-import {
-  generateCodexBranchName,
-  generateCodexCommitMessage,
-  generateCodexPrContent,
-} from "./codexGit";
-import { refreshCodexCatalog } from "./codexCatalog";
-import { generateCodexSessionTitle } from "./codexTitle";
-import {
-  runCodexTextPrompt,
-  stopCodexTextPrompt,
-  warmupCodexText,
-} from "./codexText";
-import {
-  getHarness,
-  registerHarness,
-  type HarnessAdapter,
-} from "../../core/registry";
+} from "./codex"
+import { generateCodexBranchName, generateCodexCommitMessage, generateCodexPrContent } from "./codexGit"
+import { refreshCodexCatalog } from "./codexCatalog"
+import { generateCodexSessionTitle } from "./codexTitle"
+import { runCodexTextPrompt, stopCodexTextPrompt, warmupCodexText } from "./codexText"
+import { getHarness, registerHarness, type HarnessAdapter } from "../../core/registry"
 
 export const codexAdapter: HarnessAdapter = {
   id: "codex",
@@ -51,12 +39,12 @@ export const codexAdapter: HarnessAdapter = {
   warmupText: warmupCodexText,
   runTextPrompt: runCodexTextPrompt,
   stopTextPrompt: stopCodexTextPrompt,
-};
+}
 
-let registered = false;
+let registered = false
 
 export function ensureCodexRegistered(): void {
-  if (registered && getHarness("codex") === codexAdapter) return;
-  registerHarness(codexAdapter);
-  registered = true;
+  if (registered && getHarness("codex") === codexAdapter) return
+  registerHarness(codexAdapter)
+  registered = true
 }

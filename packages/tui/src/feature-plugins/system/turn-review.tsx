@@ -93,26 +93,23 @@ export function patchLines(patch: string): ReviewLine[] {
 
 /** Rows a comment can anchor to: hunk headers and patch metadata are skipped. */
 export function commentableLines(lines: readonly ReviewLine[]) {
-  return lines.flatMap((line, index) => (line.kind === "add" || line.kind === "remove" || line.kind === "context" ? [index] : []))
+  return lines.flatMap((line, index) =>
+    line.kind === "add" || line.kind === "remove" || line.kind === "context" ? [index] : [],
+  )
 }
 
 export function reviewPrompt(comments: readonly ReviewComment[]) {
   const body = comments
     .map((comment) => {
-      const range =
-        comment.endLine !== undefined && comment.endLine !== comment.line ? `-${comment.endLine}` : ""
+      const range = comment.endLine !== undefined && comment.endLine !== comment.line ? `-${comment.endLine}` : ""
       const where =
         comment.line === undefined ? "" : `:${comment.line}${range}${comment.removed ? " (removed line)" : ""}`
       return `- ${comment.file}${where} — ${comment.text}`
     })
     .join("\n")
-  return [
-    "Review comments on this turn's changes:",
-    "",
-    body,
-    "",
-    "Fix or remove what these comments point at.",
-  ].join("\n")
+  return ["Review comments on this turn's changes:", "", body, "", "Fix or remove what these comments point at."].join(
+    "\n",
+  )
 }
 
 /**
@@ -178,7 +175,8 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
   const selection = createMemo(() => {
     const current = at()
     if (current === undefined) return undefined
-    const other = anchor() === undefined ? current : selectable()[Math.max(0, Math.min(selectable().length - 1, anchor()!))]
+    const other =
+      anchor() === undefined ? current : selectable()[Math.max(0, Math.min(selectable().length - 1, anchor()!))]
     if (other === undefined) return undefined
     return { start: Math.min(current, other), end: Math.max(current, other) }
   })
@@ -336,7 +334,10 @@ export function TurnReview(props: { context: Plugin.Context; sessionID: string; 
               onMouseUp={() => setFile(index())}
             >
               {index() === fileIndex() ? "▸ " : "  "}
-              {Locale.truncateWidth(item.file.split("/").at(-1) ?? item.file, Math.max(10, Math.floor(dimensions().width / 4)))}
+              {Locale.truncateWidth(
+                item.file.split("/").at(-1) ?? item.file,
+                Math.max(10, Math.floor(dimensions().width / 4)),
+              )}
               <span style={{ fg: theme().diff.text.added }}> +{item.additions}</span>
               <span style={{ fg: theme().diff.text.removed }}> -{item.deletions}</span>
             </text>

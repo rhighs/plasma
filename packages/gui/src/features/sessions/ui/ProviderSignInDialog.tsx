@@ -1,41 +1,34 @@
-import { useCallback, useEffect, useState } from "react";
-import { loginHarness } from "../../../integrations/harness/core/auth";
-import { HARNESS_TITLE, type HarnessId } from "../model/session";
-import { Modal } from "../../../shared/ui/Modal";
-import {
-  ProviderSignInPanel,
-  type ProviderSignInState,
-} from "./ProviderSignInPanel";
+import { useCallback, useEffect, useState } from "react"
+import { loginHarness } from "../../../integrations/harness/core/auth"
+import { HARNESS_TITLE, type HarnessId } from "../model/session"
+import { Modal } from "../../../shared/ui/Modal"
+import { ProviderSignInPanel, type ProviderSignInState } from "./ProviderSignInPanel"
 
 type Props = {
-  harness: HarnessId;
-  onClose: () => void;
-};
+  harness: HarnessId
+  onClose: () => void
+}
 
 export function ProviderSignInDialog({ harness, onClose }: Props) {
-  const [state, setState] = useState<ProviderSignInState>("idle");
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<ProviderSignInState>("idle")
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    setState("idle");
-    setError(null);
-  }, [harness]);
+    setState("idle")
+    setError(null)
+  }, [harness])
 
   const signIn = useCallback(() => {
-    setState("running");
-    setError(null);
+    setState("running")
+    setError(null)
     void loginHarness(harness).then(
       () => setState("complete"),
       (reason: unknown) => {
-        setState("error");
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : `Could not sign in to ${HARNESS_TITLE[harness]}.`,
-        );
+        setState("error")
+        setError(reason instanceof Error ? reason.message : `Could not sign in to ${HARNESS_TITLE[harness]}.`)
       },
-    );
-  }, [harness]);
+    )
+  }, [harness])
 
   return (
     <Modal
@@ -55,5 +48,5 @@ export function ProviderSignInDialog({ harness, onClose }: Props) {
         autoFocus
       />
     </Modal>
-  );
+  )
 }

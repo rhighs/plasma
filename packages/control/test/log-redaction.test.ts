@@ -1,7 +1,15 @@
 import { SecurityLog } from "@supercode/control/security/log"
 import { Effect } from "effect"
 import { describe, expect, test } from "bun:test"
-import { databaseUrl, openClient, pairMachine, register, startControlPlane, unique, type MachineFixture } from "./support"
+import {
+  databaseUrl,
+  openClient,
+  pairMachine,
+  register,
+  startControlPlane,
+  unique,
+  type MachineFixture,
+} from "./support"
 
 /**
  * Log redaction.

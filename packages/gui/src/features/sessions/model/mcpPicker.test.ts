@@ -1,12 +1,6 @@
-import { expect, it } from "vitest";
-import {
-  mcpContextText,
-  mcpPickerServers,
-  mcpTagParts,
-  newMcpTag,
-  taggedMcpServers,
-} from "./mcpPicker";
-import type { McpConnection } from "../../settings/model/mcp";
+import { expect, it } from "vitest"
+import { mcpContextText, mcpPickerServers, mcpTagParts, newMcpTag, taggedMcpServers } from "./mcpPicker"
+import type { McpConnection } from "../../settings/model/mcp"
 
 const servers: McpConnection[] = [
   {
@@ -30,33 +24,22 @@ const servers: McpConnection[] = [
     configPath: "/repo/.mcp.json",
     transport: "stdio",
   },
-];
+]
 
 it("prioritizes usable servers while retaining authentication and other providers", () => {
-  const ranked = mcpPickerServers(
-    servers,
-    "claude",
-    new Map([["needs-login", "Needs authentication"]]),
-    "",
-  );
+  const ranked = mcpPickerServers(servers, "claude", new Map([["needs-login", "Needs authentication"]]), "")
   expect(ranked.map((server) => [server.name, server.availability])).toEqual([
     ["docs", "available"],
     ["needs-login", "authentication"],
     ["other", "unavailable"],
-  ]);
-  expect(
-    mcpPickerServers(servers, "claude", new Map(), "codex").map(
-      (server) => server.name,
-    ),
-  ).toEqual(["other"]);
-});
+  ])
+  expect(mcpPickerServers(servers, "claude", new Map(), "codex").map((server) => server.name)).toEqual(["other"])
+})
 
 it("adds only selected server names to outgoing context", () => {
-  expect(mcpContextText([servers[2]], "Find the docs")).toContain(
-    '"docs" (claude)',
-  );
-  expect(mcpContextText([], "Find the docs")).toBe("Find the docs");
-});
+  expect(mcpContextText([servers[2]], "Find the docs")).toContain('"docs" (claude)')
+  expect(mcpContextText([], "Find the docs")).toBe("Find the docs")
+})
 
 it("makes disabled provider entries unselectable even when health says Connected", () => {
   for (const provider of ["claude", "claude_desktop", "codex"] as const) {
@@ -65,22 +48,20 @@ it("makes disabled provider entries unselectable even when health says Connected
       provider,
       new Map([["docs", "Connected"]]),
       "",
-    );
-    expect(server.availability).toBe("unavailable");
-    expect(server.detail).toBe("Disabled in provider configuration");
+    )
+    expect(server.availability).toBe("unavailable")
+    expect(server.detail).toBe("Disabled in provider configuration")
   }
-});
+})
 
 it("keeps MCP references inline and only uses tags still in the draft", () => {
-  const docs = newMcpTag(servers[2], []);
-  const anotherDocs = newMcpTag({ ...servers[2], provider: "codex" }, [docs]);
-  expect(docs.token).toBe("@mcp/docs");
-  expect(anotherDocs.token).toBe("@mcp/codex/docs");
-  const text = `Ask ${docs.token} about this, then ${anotherDocs.token}.`;
-  expect(
-    mcpTagParts(text, [docs, anotherDocs]).filter((part) => part.tag),
-  ).toHaveLength(2);
-  expect(taggedMcpServers(text, [docs, anotherDocs])).toHaveLength(2);
-  expect(taggedMcpServers(`Ask ${docs.token}2 about this`, [docs])).toEqual([]);
-  expect(taggedMcpServers("Ask about this", [docs])).toEqual([]);
-});
+  const docs = newMcpTag(servers[2], [])
+  const anotherDocs = newMcpTag({ ...servers[2], provider: "codex" }, [docs])
+  expect(docs.token).toBe("@mcp/docs")
+  expect(anotherDocs.token).toBe("@mcp/codex/docs")
+  const text = `Ask ${docs.token} about this, then ${anotherDocs.token}.`
+  expect(mcpTagParts(text, [docs, anotherDocs]).filter((part) => part.tag)).toHaveLength(2)
+  expect(taggedMcpServers(text, [docs, anotherDocs])).toHaveLength(2)
+  expect(taggedMcpServers(`Ask ${docs.token}2 about this`, [docs])).toEqual([])
+  expect(taggedMcpServers("Ask about this", [docs])).toEqual([])
+})

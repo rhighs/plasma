@@ -167,8 +167,8 @@ export function make(config: TypedToolConfig | DynamicToolConfig): AnyTool {
   if ("jsonSchema" in config) {
     return {
       description: config.description,
-      parameters: Schema.Unknown as ToolSchema<unknown>,
-      success: Schema.Unknown as ToolSchema<unknown>,
+      parameters: Schema.Unknown as ToolSchema<any>,
+      success: Schema.Unknown as ToolSchema<any>,
       execute: config.execute,
       toModelOutput: config.toModelOutput,
       toStructuredOutput: config.toStructuredOutput,

@@ -78,10 +78,7 @@ const withSession = <A, E, R>(
       yield* plugins.awaitActivation
       const registry = yield* Tool.Service
       return yield* body(registry, session.id)
-    }).pipe(
-      Effect.provide(locations.get(location)),
-      Effect.ensuring(locations.invalidate(location)),
-    )
+    }).pipe(Effect.provide(locations.get(location)), Effect.ensuring(locations.invalidate(location)))
   })
 
 const call = (
@@ -123,10 +120,7 @@ describe("watch tool", () => {
                 text: expect.stringContaining(`${id} [running]`),
               })
 
-              const stopped = yield* executeTool(
-                registry,
-                call(sessionID, { action: "stop", id }, "call-watch-stop"),
-              )
+              const stopped = yield* executeTool(registry, call(sessionID, { action: "stop", id }, "call-watch-stop"))
               expect(stopped.status).toBe("completed")
               expect(stopped.output).toMatchObject({ count: 1, id, state: "stopped" })
 

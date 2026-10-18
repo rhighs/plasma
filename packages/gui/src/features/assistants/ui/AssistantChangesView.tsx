@@ -1,58 +1,34 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-} from "react";
-import { Popover } from "../../../shared/ui/Popover";
-import {
-  Check,
-  ChevronDown,
-  FileDiff,
-  FolderTree,
-  GitBranch,
-} from "../../../shared/ui/icons";
-import {
-  basename,
-  gitLocateFiles,
-  subscribeGitChanged,
-  type GitDiffIndex,
-} from "../../../platform/tauri/fs";
-import { prettyCwd, projectKey, projectName } from "../../../shared/lib/paths";
-import {
-  sessionCheckpointStatus,
-  subscribeReviewChanged,
-} from "../../sessions/model/checkpoint";
-import type { HarnessId } from "../../sessions/model/session";
-import { useProjectAppearance } from "../../projects/hooks/useProjectAppearance";
-import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
-import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react"
+import { Popover } from "../../../shared/ui/Popover"
+import { Check, ChevronDown, FileDiff, FolderTree, GitBranch } from "../../../shared/ui/icons"
+import { basename, gitLocateFiles, subscribeGitChanged, type GitDiffIndex } from "../../../platform/tauri/fs"
+import { prettyCwd, projectKey, projectName } from "../../../shared/lib/paths"
+import { sessionCheckpointStatus, subscribeReviewChanged } from "../../sessions/model/checkpoint"
+import type { HarnessId } from "../../sessions/model/session"
+import { useProjectAppearance } from "../../projects/hooks/useProjectAppearance"
+import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos"
+import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon"
+import { ProjectMascot } from "../../projects/ui/ProjectMascot"
 import {
   resolveTabGroupColor,
   resolveTabGroupLabel,
   resolveTabGroupLogo,
   resolveTabGroupMascot,
-} from "../../workspace/model/tabGroups";
-import { EmptyState, PageHeader } from "./assistantPanelParts";
-import { listWorktrees } from "../../source-control/model/worktrees";
-import {
-  AssistantProjectCommit,
-  useProjectIndex,
-  type AssistantProjectFile,
-} from "./AssistantProjectCommit";
-import { lazySurface } from "../../../shared/ui/lazySurface";
-import { isImagePath, isVideoPath } from "../../files/model/filePreview";
-import { BinaryFileView } from "../../files/ui/BinaryFileView";
+} from "../../workspace/model/tabGroups"
+import { EmptyState, PageHeader } from "./assistantPanelParts"
+import { listWorktrees } from "../../source-control/model/worktrees"
+import { AssistantProjectCommit, useProjectIndex, type AssistantProjectFile } from "./AssistantProjectCommit"
+import { lazySurface } from "../../../shared/ui/lazySurface"
+import { isImagePath, isVideoPath } from "../../files/model/filePreview"
+import { BinaryFileView } from "../../files/ui/BinaryFileView"
 
 const FileEditor = lazySurface(async () => {
-  const module = await import("../../files/ui/FileEditor");
-  return { default: module.FileEditor };
-});
+  const module = await import("../../files/ui/FileEditor")
+  return { default: module.FileEditor }
+})
 
 /** What the chat asked the view to show; a new object re-applies it. */
-export type AssistantChangesRequest = { path?: string };
+export type AssistantChangesRequest = { path?: string }
 
 /**
  * An Assistant's session changes, one tab per project they landed in, each with
@@ -66,78 +42,55 @@ export function AssistantChangesView({
   agentName,
   attachedProjects,
 }: {
-  sessionId: string;
-  cwd: string;
-  request: AssistantChangesRequest;
-  textHarness?: HarnessId;
+  sessionId: string
+  cwd: string
+  request: AssistantChangesRequest
+  textHarness?: HarnessId
   /** The Assistant, named in the empty state. */
-  agentName: string;
+  agentName: string
   /** Projects given to the Assistant; each has a tab even before it has changes. */
-  attachedProjects: readonly string[];
+  attachedProjects: readonly string[]
 }) {
-  const { projects, outside, loaded, error } = useSessionProjects(
-    sessionId,
-    cwd,
-    attachedProjects,
-  );
-  const [focusPath, setFocusPath] = useState(request.path);
-  const [selectedRoot, setSelectedRoot] = useState<string | null>(null);
+  const { projects, outside, loaded, error } = useSessionProjects(sessionId, cwd, attachedProjects)
+  const [focusPath, setFocusPath] = useState(request.path)
+  const [selectedRoot, setSelectedRoot] = useState<string | null>(null)
   const project =
     projects.find((entry) => entry.root === selectedRoot) ??
-    (focusPath
-      ? projects.find((entry) =>
-          entry.files.some((item) => item.file.path === focusPath),
-        )
-      : undefined) ??
-    projects[0];
-  const [indexes, setIndexes] = useState<ReadonlyMap<string, GitDiffIndex | null>>(new Map());
+    (focusPath ? projects.find((entry) => entry.files.some((item) => item.file.path === focusPath)) : undefined) ??
+    projects[0]
+  const [indexes, setIndexes] = useState<ReadonlyMap<string, GitDiffIndex | null>>(new Map())
   const updateIndex = useCallback((root: string, index: GitDiffIndex | null) => {
-    setIndexes((previous) => previous.get(root) === index ? previous : new Map(previous).set(root, index));
-  }, []);
+    setIndexes((previous) => (previous.get(root) === index ? previous : new Map(previous).set(root, index)))
+  }, [])
 
   // A changed file, open with its changes over its checkout's list until Back.
-  const [diff, setDiff] = useState<{ root: string; path: string } | null>(null);
+  const [diff, setDiff] = useState<{ root: string; path: string } | null>(null)
 
   useEffect(() => {
-    setFocusPath(request.path);
-    setDiff(null);
-    if (request.path) setSelectedRoot(null);
-  }, [request]);
-  useEffect(() => setDiff(null), [sessionId, cwd]);
+    setFocusPath(request.path)
+    setDiff(null)
+    if (request.path) setSelectedRoot(null)
+  }, [request])
+  useEffect(() => setDiff(null), [sessionId, cwd])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-assistant-changes>
       {diff ? (
         <>
-          <PageHeader
-            title={basename(diff.path)}
-            onBack={() => setDiff(null)}
-          />
+          <PageHeader title={basename(diff.path)} onBack={() => setDiff(null)} />
           <div className="relative min-h-0 flex-1">
             <div className="absolute inset-0">
               {isImagePath(diff.path) || isVideoPath(diff.path) ? (
                 <BinaryFileView path={diff.path} cwd={diff.root} visible />
               ) : (
-                <FileEditor
-                  key={diff.path}
-                  path={diff.path}
-                  cwd={diff.root}
-                  showDiff
-                  active
-                  onDirtyChange={() => {}}
-                />
+                <FileEditor key={diff.path} path={diff.path} cwd={diff.root} showDiff active onDirtyChange={() => {}} />
               )}
             </div>
           </div>
         </>
       ) : null}
       {project && !diff ? (
-        <ProjectTabs
-          projects={projects}
-          selected={project}
-          indexes={indexes}
-          onSelect={setSelectedRoot}
-        />
+        <ProjectTabs projects={projects} selected={project} indexes={indexes} onSelect={setSelectedRoot} />
       ) : null}
       {project ? (
         <div className="relative min-h-0 flex-1" hidden={!!diff}>
@@ -180,7 +133,7 @@ export function AssistantChangesView({
         </p>
       ) : null}
     </div>
-  );
+  )
 }
 
 /** Each checkout stays mounted so its draft, selection and actions survive a switch. */
@@ -188,11 +141,11 @@ function ProjectCommit({
   onIndex,
   ...props
 }: Omit<ComponentProps<typeof AssistantProjectCommit>, "index" | "reloadIndex"> & {
-  onIndex: (root: string, index: GitDiffIndex | null) => void;
+  onIndex: (root: string, index: GitDiffIndex | null) => void
 }) {
-  const { index, reload } = useProjectIndex(props.root);
-  useEffect(() => onIndex(props.root, index), [props.root, index, onIndex]);
-  return <AssistantProjectCommit {...props} index={index} reloadIndex={reload} />;
+  const { index, reload } = useProjectIndex(props.root)
+  useEffect(() => onIndex(props.root, index), [props.root, index, onIndex])
+  return <AssistantProjectCommit {...props} index={index} reloadIndex={reload} />
 }
 
 /**
@@ -206,28 +159,23 @@ function ProjectTabs({
   indexes,
   onSelect,
 }: {
-  projects: SessionProject[];
-  selected: SessionProject;
-  indexes: ReadonlyMap<string, GitDiffIndex | null>;
-  onSelect: (root: string) => void;
+  projects: SessionProject[]
+  selected: SessionProject
+  indexes: ReadonlyMap<string, GitDiffIndex | null>
+  onSelect: (root: string) => void
 }) {
-  const { groupLabels, groupColors, groupCustomColors, groupMascots } =
-    useProjectAppearance();
-  const groupLogos = useTabGroupLogos();
+  const { groupLabels, groupColors, groupCustomColors, groupMascots } = useProjectAppearance()
+  const groupLogos = useTabGroupLogos()
   // The checkout last opened in each project, so its tab returns there.
-  const [lastRoots, setLastRoots] = useState<ReadonlyMap<string, string>>(
-    new Map(),
-  );
+  const [lastRoots, setLastRoots] = useState<ReadonlyMap<string, string>>(new Map())
   useEffect(() => {
     setLastRoots((previous) =>
-      previous.get(selected.main) === selected.root
-        ? previous
-        : new Map(previous).set(selected.main, selected.root),
-    );
-  }, [selected.main, selected.root]);
-  const groups = new Map<string, SessionProject[]>();
+      previous.get(selected.main) === selected.root ? previous : new Map(previous).set(selected.main, selected.root),
+    )
+  }, [selected.main, selected.root])
+  const groups = new Map<string, SessionProject[]>()
   for (const entry of projects) {
-    groups.set(entry.main, [...(groups.get(entry.main) ?? []), entry]);
+    groups.set(entry.main, [...(groups.get(entry.main) ?? []), entry])
   }
   return (
     <div
@@ -237,26 +185,19 @@ function ProjectTabs({
       className="flex h-9 shrink-0 items-center gap-px overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-stroke px-2"
     >
       {[...groups].map(([main, checkouts]) => {
-        const key = projectKey(main);
-        const seed = projectName(main);
-        const label = resolveTabGroupLabel(key, groupLabels, seed);
-        const logoPath = resolveTabGroupLogo(key, groupLogos);
-        const active = main === selected.main;
-        const count = checkouts.reduce(
-          (total, entry) => total + entry.files.length,
-          0,
-        );
+        const key = projectKey(main)
+        const seed = projectName(main)
+        const label = resolveTabGroupLabel(key, groupLabels, seed)
+        const logoPath = resolveTabGroupLogo(key, groupLogos)
+        const active = main === selected.main
+        const count = checkouts.reduce((total, entry) => total + entry.files.length, 0)
         const target =
-          checkouts.find(
-            (entry) => entry.root === (active ? selected.root : lastRoots.get(main)),
-          ) ?? checkouts[0];
+          checkouts.find((entry) => entry.root === (active ? selected.root : lastRoots.get(main))) ?? checkouts[0]
         return (
           <div
             key={main}
             className={`flex h-6 shrink-0 items-center gap-0.5 rounded-md text-[12px] leading-none ${
-              active
-                ? "bg-selection text-content"
-                : "text-content/50 hover:text-content/80"
+              active ? "bg-selection text-content" : "text-content/50 hover:text-content/80"
             } ${checkouts.length > 1 ? "pr-1" : ""}`}
           >
             <button
@@ -266,33 +207,20 @@ function ProjectTabs({
               title={target.root}
               data-assistant-project={main}
               onClick={() => onSelect(target.root)}
-              className={`flex h-full items-center gap-1.5 pl-2 ${
-                checkouts.length > 1 ? "" : "pr-2"
-              }`}
+              className={`flex h-full items-center gap-1.5 pl-2 ${checkouts.length > 1 ? "" : "pr-2"}`}
             >
               {logoPath ? (
-                <ProjectLogoIcon
-                  path={logoPath}
-                  className="size-3.5 shrink-0 rounded-sm"
-                  imageClassName="size-3.5"
-                />
+                <ProjectLogoIcon path={logoPath} className="size-3.5 shrink-0 rounded-sm" imageClassName="size-3.5" />
               ) : (
                 <ProjectMascot
                   project={seed}
-                  color={resolveTabGroupColor(
-                    key,
-                    groupColors,
-                    groupCustomColors,
-                    seed,
-                  )}
+                  color={resolveTabGroupColor(key, groupColors, groupCustomColors, seed)}
                   name={resolveTabGroupMascot(key, groupMascots)}
                   className="size-3 shrink-0"
                 />
               )}
               <span className="max-w-40 truncate">{label}</span>
-              {count > 0 ? (
-                <span className="tabular-nums text-content/40">{count}</span>
-              ) : null}
+              {count > 0 ? <span className="tabular-nums text-content/40">{count}</span> : null}
             </button>
             {checkouts.length > 1 ? (
               <CheckoutPicker
@@ -304,10 +232,10 @@ function ProjectTabs({
               />
             ) : null}
           </div>
-        );
+        )
       })}
     </div>
-  );
+  )
 }
 
 /** The checkouts of one project that hold changes, like the sidebar's working-copy switcher. */
@@ -318,14 +246,14 @@ function CheckoutPicker({
   indexes,
   onSelect,
 }: {
-  project: string;
-  checkouts: SessionProject[];
-  selected?: string;
-  indexes: ReadonlyMap<string, GitDiffIndex | null>;
-  onSelect: (root: string) => void;
+  project: string
+  checkouts: SessionProject[]
+  selected?: string
+  indexes: ReadonlyMap<string, GitDiffIndex | null>
+  onSelect: (root: string) => void
 }) {
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
   return (
     <>
       <button
@@ -352,7 +280,7 @@ function CheckoutPicker({
           className="overflow-y-auto overscroll-none p-1.5"
         >
           {checkouts.map(({ root, main, files }) => {
-            const branch = indexes.get(root)?.branch;
+            const branch = indexes.get(root)?.branch
             return (
               <button
                 key={root}
@@ -361,8 +289,8 @@ function CheckoutPicker({
                 aria-selected={root === selected}
                 title={root}
                 onClick={() => {
-                  onSelect(root);
-                  setOpen(false);
+                  onSelect(root)
+                  setOpen(false)
                 }}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-content/5"
               >
@@ -372,26 +300,22 @@ function CheckoutPicker({
                   <FolderTree className="size-3.5 shrink-0 text-content/50" />
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12px]">
-                    {branch ?? projectName(root)}
-                  </span>
+                  <span className="block truncate text-[12px]">{branch ?? projectName(root)}</span>
                   <span className="block truncate text-[10px] text-content/40">
                     {root === main ? "Project folder" : prettyCwd(root)}
                   </span>
                 </span>
                 {files.length > 0 ? (
-                  <span className="shrink-0 text-[11px] tabular-nums text-content/40">
-                    {files.length}
-                  </span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-content/40">{files.length}</span>
                 ) : null}
                 {root === selected ? <Check className="size-3.5 shrink-0" /> : null}
               </button>
-            );
+            )
           })}
         </Popover>
       ) : null}
     </>
-  );
+  )
 }
 
 /**
@@ -400,35 +324,34 @@ function CheckoutPicker({
  * work hasn't touched it.
  */
 type SessionProject = {
-  root: string;
-  main: string;
-  files: AssistantProjectFile[];
-  placeholder?: boolean;
-};
+  root: string
+  main: string
+  files: AssistantProjectFile[]
+  placeholder?: boolean
+}
 
 /** A path inside `folder`, so locating it finds the checkout `folder` is in. */
-const folderProbe = (folder: string) =>
-  `${folder.replace(/\/+$/, "")}/.supercode-probe`;
+const folderProbe = (folder: string) => `${folder.replace(/\/+$/, "")}/.supercode-probe`
 
-const mainCheckouts = new Map<string, Promise<string>>();
+const mainCheckouts = new Map<string, Promise<string>>()
 
 /** The project folder a checkout belongs to; a worktree resolves to its main checkout. */
 function mainCheckout(root: string): Promise<string> {
-  let main = mainCheckouts.get(root);
+  let main = mainCheckouts.get(root)
   if (!main) {
     main = listWorktrees(root).then(
       ({ worktrees }) => worktrees.find((tree) => tree.isMain)?.path ?? root,
       () => root,
-    );
-    mainCheckouts.set(root, main);
+    )
+    mainCheckouts.set(root, main)
   }
-  return main;
+  return main
 }
 
-type SessionProjects = { projects: SessionProject[]; outside: string[] };
+type SessionProjects = { projects: SessionProject[]; outside: string[] }
 
 /** The last grouping per session, so switching back to an Assistant opens on it. */
-const sessionProjectsCache = new Map<string, SessionProjects>();
+const sessionProjectsCache = new Map<string, SessionProjects>()
 
 /**
  * Group the session's changed files by the repository that holds them. A
@@ -439,117 +362,95 @@ function useSessionProjects(
   cwd: string,
   attachedProjects: readonly string[],
 ): SessionProjects & { loaded: boolean; error: string | null } {
-  const attachedKey = attachedProjects.join("\n");
-  const key = `${sessionId}\n${cwd}\n${attachedKey}`;
+  const attachedKey = attachedProjects.join("\n")
+  const key = `${sessionId}\n${cwd}\n${attachedKey}`
   const [state, setState] = useState<SessionProjects & { key: string }>(() => ({
     key,
     ...(sessionProjectsCache.get(key) ?? { projects: [], outside: [] }),
-  }));
-  const [loadedKey, setLoadedKey] = useState<string | null>(() =>
-    sessionProjectsCache.has(key) ? key : null,
-  );
-  const [error, setError] = useState<string | null>(null);
+  }))
+  const [loadedKey, setLoadedKey] = useState<string | null>(() => (sessionProjectsCache.has(key) ? key : null))
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    const cached = sessionProjectsCache.get(key);
-    setState({ key, ...(cached ?? { projects: [], outside: [] }) });
-    setLoadedKey(cached ? key : null);
-    setError(null);
-    if (!cwd || cwd === "~") return;
-    const attached = attachedKey ? attachedKey.split("\n") : [];
-    let disposed = false;
-    let generation = 0;
+    const cached = sessionProjectsCache.get(key)
+    setState({ key, ...(cached ?? { projects: [], outside: [] }) })
+    setLoadedKey(cached ? key : null)
+    setError(null)
+    if (!cwd || cwd === "~") return
+    const attached = attachedKey ? attachedKey.split("\n") : []
+    let disposed = false
+    let generation = 0
     const load = () => {
-      const current = ++generation;
+      const current = ++generation
       void sessionCheckpointStatus(sessionId, cwd)
         .then(async ({ files }) => {
-          const located = await gitLocateFiles([
-            ...attached.map(folderProbe),
-            ...files.map((file) => file.path),
-          ]);
-          const attachedLocations = located.slice(0, attached.length);
-          const locations = located.slice(attached.length);
-          const roots = [
-            ...new Set(
-              located.flatMap(
-                (location) => location?.root ?? [],
-              ),
-            ),
-          ];
-          const mains = new Map(
-            await Promise.all(
-              roots.map(async (root) => [root, await mainCheckout(root)] as const),
-            ),
-          );
-          if (disposed || current !== generation) return;
-          setError(null);
-          const byRoot = new Map<string, AssistantProjectFile[]>();
-          const outside: string[] = [];
+          const located = await gitLocateFiles([...attached.map(folderProbe), ...files.map((file) => file.path)])
+          const attachedLocations = located.slice(0, attached.length)
+          const locations = located.slice(attached.length)
+          const roots = [...new Set(located.flatMap((location) => location?.root ?? []))]
+          const mains = new Map(await Promise.all(roots.map(async (root) => [root, await mainCheckout(root)] as const)))
+          if (disposed || current !== generation) return
+          setError(null)
+          const byRoot = new Map<string, AssistantProjectFile[]>()
+          const outside: string[] = []
           files.forEach((file, index) => {
-            const location = locations[index];
+            const location = locations[index]
             if (!location) {
-              outside.push(file.path);
-              return;
+              outside.push(file.path)
+              return
             }
-            const group = byRoot.get(location.root) ?? [];
-            group.push({ file, relative: location.relative });
-            byRoot.set(location.root, group);
-          });
-          const previous = (
-            sessionProjectsCache.get(key)?.projects ?? []
-          ).filter((project) => !project.placeholder);
+            const group = byRoot.get(location.root) ?? []
+            group.push({ file, relative: location.relative })
+            byRoot.set(location.root, group)
+          })
+          const previous = (sessionProjectsCache.get(key)?.projects ?? []).filter((project) => !project.placeholder)
           const projects = previous.map((project) => ({
             ...project,
             files: byRoot.get(project.root) ?? [],
-          }));
+          }))
           for (const [root, group] of byRoot) {
             if (!previous.some((project) => project.root === root)) {
-              projects.push({ root, main: mains.get(root) ?? root, files: group });
+              projects.push({ root, main: mains.get(root) ?? root, files: group })
             }
           }
           for (const location of attachedLocations) {
-            const root = location?.root;
-            if (!root || projects.some((project) => project.root === root))
-              continue;
+            const root = location?.root
+            if (!root || projects.some((project) => project.root === root)) continue
             projects.push({
               root,
               main: mains.get(root) ?? root,
               files: [],
               placeholder: true,
-            });
+            })
           }
-          sessionProjectsCache.set(key, { projects, outside });
-          setState({ key, projects, outside });
+          sessionProjectsCache.set(key, { projects, outside })
+          setState({ key, projects, outside })
         })
         .catch((caught: unknown) => {
-          if (!disposed && current === generation)
-            setError(caught instanceof Error ? caught.message : String(caught));
+          if (!disposed && current === generation) setError(caught instanceof Error ? caught.message : String(caught))
         })
         .finally(() => {
-          if (!disposed && current === generation) setLoadedKey(key);
-        });
-    };
-    load();
+          if (!disposed && current === generation) setLoadedKey(key)
+        })
+    }
+    load()
     const unsubscribeReview = subscribeReviewChanged((changed) => {
-      if (!changed || changed === sessionId) load();
-    });
-    const unsubscribeGit = subscribeGitChanged(load);
+      if (!changed || changed === sessionId) load()
+    })
+    const unsubscribeGit = subscribeGitChanged(load)
     return () => {
-      disposed = true;
-      unsubscribeReview();
-      unsubscribeGit();
-    };
-  }, [key, sessionId, cwd, attachedKey]);
+      disposed = true
+      unsubscribeReview()
+      unsubscribeGit()
+    }
+  }, [key, sessionId, cwd, attachedKey])
 
   // Before the effect catches up with a switch, show the new session's cache.
-  const current =
-    state.key === key
-      ? state
-      : (sessionProjectsCache.get(key) ?? { projects: [], outside: [] });
+  const current = state.key === key ? state : (sessionProjectsCache.get(key) ?? { projects: [], outside: [] })
   return {
     projects: current.projects,
     outside: current.outside,
     loaded: loadedKey === key || sessionProjectsCache.has(key),
     error,
-  };
+  }
 }

@@ -2,16 +2,16 @@ import {
   buildThreadTitlePrompt,
   parseGeneratedSessionTitle,
   type GeneratedSessionTitle,
-} from "../../../../features/sessions/model/sessionTitle";
-import { runClaudeTextPrompt } from "./claudeText";
+} from "../../../../features/sessions/model/sessionTitle"
+import { runClaudeTextPrompt } from "./claudeText"
 
-const TITLE_TIMEOUT_MS = 45_000;
+const TITLE_TIMEOUT_MS = 45_000
 
 export async function generateClaudeSessionTitle(input: {
-  sessionId: string;
-  cwd: string;
-  message: string;
-  providerAccountId?: string;
+  sessionId: string
+  cwd: string
+  message: string
+  providerAccountId?: string
 }): Promise<GeneratedSessionTitle | null> {
   try {
     const output = await runClaudeTextPrompt({
@@ -19,10 +19,10 @@ export async function generateClaudeSessionTitle(input: {
       providerAccountId: input.providerAccountId,
       prompt: buildThreadTitlePrompt(input.message),
       timeoutMs: TITLE_TIMEOUT_MS,
-    });
-    return parseGeneratedSessionTitle(output, input.message);
+    })
+    return parseGeneratedSessionTitle(output, input.message)
   } catch (error) {
-    console.debug("[supercode] session title", error);
-    return null;
+    console.debug("[supercode] session title", error)
+    return null
   }
 }

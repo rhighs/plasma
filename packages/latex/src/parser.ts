@@ -5,15 +5,15 @@ import {
   type MathVariant,
   type MatrixEnvironment,
   type ParseOptions,
-} from "./types"
+} from "./types.js"
 import {
   assertNestingDepth,
   assertSourceLength,
   DEFAULT_MAX_NESTING_DEPTH,
   DEFAULT_MAX_SOURCE_LENGTH,
   resolvePositiveInteger,
-} from "./limits"
-import { delimiterTable, largeOperators, namedOperators, spacingCommands, symbolTable } from "./symbols"
+} from "./limits.js"
+import { delimiterTable, largeOperators, namedOperators, spacingCommands, symbolTable } from "./symbols.js"
 
 const matrixEnvironments: MatrixEnvironment[] = [
   "matrix",

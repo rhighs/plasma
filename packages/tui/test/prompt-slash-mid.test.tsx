@@ -33,8 +33,7 @@ function fixtureFetch(session: ReturnType<typeof sessionFixture>, submitted: unk
     if (url.pathname === "/api/command")
       return json({ location, data: [{ name: "review", description: "Review the input" }] })
     if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
-    if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname))
-      return json({ data: [], cursor: {} })
+    if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname)) return json({ data: [], cursor: {} })
     if (/^\/api\/session\/[^/]+\/prompt$/.test(url.pathname)) {
       submitted.push(await request.json())
       return json({ data: {} })

@@ -1,76 +1,59 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { isImeComposition } from "../../../shared/lib/keyboard";
-import { ArrowUp, Plus, SmilePlus } from "../../../shared/ui/icons";
-import { AttachmentChip } from "../../sessions/ui/AttachmentChip";
-import type { Attachment } from "../../sessions/model/session";
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { isImeComposition } from "../../../shared/lib/keyboard"
+import { ArrowUp, Plus, SmilePlus } from "../../../shared/ui/icons"
+import { AttachmentChip } from "../../sessions/ui/AttachmentChip"
+import type { Attachment } from "../../sessions/model/session"
 import {
   attachmentsFromFiles,
   filesFromClipboard,
   mergeAttachments,
   pickAttachments,
   revokeAttachment,
-} from "../../sessions/model/attachments";
-import {
-  getComposerDraft,
-  setComposerDraft,
-} from "../../sessions/model/draftCache";
-import { useFileDrop } from "../../sessions/hooks/useFileDrop";
-import { resizeComposer } from "../../sessions/model/composerResize";
-import { useComposerAutocorrect } from "../../settings/model/displayPrefs";
-import {
-  consumeQuoteRequest,
-  type QuoteRequest,
-} from "../../sessions/model/quoteDraft";
+} from "../../sessions/model/attachments"
+import { getComposerDraft, setComposerDraft } from "../../sessions/model/draftCache"
+import { useFileDrop } from "../../sessions/hooks/useFileDrop"
+import { resizeComposer } from "../../sessions/model/composerResize"
+import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
+import { consumeQuoteRequest, type QuoteRequest } from "../../sessions/model/quoteDraft"
 
 // Loaded on first open, with its emoji data, so neither weighs on startup.
 const EmojiPickerPopover = lazy(() =>
   import("../../../shared/ui/EmojiPicker").then((module) => ({
     default: module.EmojiPickerPopover,
   })),
-);
+)
 
-const DROP_STATE = { current: { attachmentsSupported: true, remote: false } };
+const DROP_STATE = { current: { attachmentsSupported: true, remote: false } }
 
 /** Tallest the field grows before it scrolls, in px. */
-const MAX_HEIGHT = 160;
+const MAX_HEIGHT = 160
 /** The quiet buttons under the input: a glyph that gains a backdrop on hover. */
 const TOOL_BUTTON =
-  "grid size-6.5 shrink-0 place-items-center rounded-md text-content/55 transition-colors hover:bg-content/8 hover:text-content disabled:opacity-50";
-const INPUT_COLUMNS = "grid-cols-[1.625rem_minmax(0,1fr)_1.625rem]";
+  "grid size-6.5 shrink-0 place-items-center rounded-md text-content/55 transition-colors hover:bg-content/8 hover:text-content disabled:opacity-50"
+const INPUT_COLUMNS = "grid-cols-[1.625rem_minmax(0,1fr)_1.625rem]"
 const FIELD_CLASSES =
-  "scrollbar-none block min-w-0 w-full resize-none bg-transparent py-1 text-[13px] leading-4.5 text-content outline-none placeholder:text-content/35";
+  "scrollbar-none block min-w-0 w-full resize-none bg-transparent py-1 text-[13px] leading-4.5 text-content outline-none placeholder:text-content/35"
 
 type Props = {
-  sessionId: string;
-  name: string;
-  enabled?: boolean;
-  focusToken?: number;
-  quoteRequest?: QuoteRequest;
-  onQuoteRequestConsumed?: (id: number) => void;
-  onDraftChange?: (text: string) => void;
+  sessionId: string
+  name: string
+  enabled?: boolean
+  focusToken?: number
+  quoteRequest?: QuoteRequest
+  onQuoteRequestConsumed?: (id: number) => void
+  onDraftChange?: (text: string) => void
   /** Returns false when the message wasn't taken, so the draft stays. */
-  onSubmit: (
-    text: string,
-    attachments: Attachment[],
-  ) => boolean | void | Promise<boolean | void>;
-  onFocus?: () => void;
+  onSubmit: (text: string, attachments: Attachment[]) => boolean | void | Promise<boolean | void>
+  onFocus?: () => void
   /**
    * Sits under the input on the right, like the model and its effort, with
    * attach across from it. Without any, attach and send share the field's
    * line, as in the floating chat.
    */
-  controls?: ReactNode;
+  controls?: ReactNode
   /** Sits beside attach and emoji, on the left under the input. */
-  tools?: ReactNode;
-};
+  tools?: ReactNode
+}
 
 /**
  * A messaging app's input for the Assistant: attach, type, send, whether or not
@@ -92,217 +75,194 @@ export function AssistantComposer({
   controls,
   tools,
 }: Props) {
-  const [text, setText] = useState(() => getComposerDraft(sessionId) ?? "");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const autocorrect = useComposerAutocorrect();
-  const textRef = useRef(text);
-  const attachmentsRef = useRef(attachments);
-  const consumedQuote = useRef<number | null>(null);
-  const readGeneration = useRef(0);
-  const pendingReadsRef = useRef(0);
-  const [pendingReads, setPendingReads] = useState(0);
-  const [multiline, setMultiline] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const inlineMeasure = useRef<HTMLTextAreaElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const [dropError, setDropError] = useState<string | null>(null);
-  const submittingRef = useRef(false);
-  const [submitting, setSubmitting] = useState(false);
-  const ready =
-    enabled &&
-    !submitting &&
-    pendingReads === 0 &&
-    (text.trim().length > 0 || attachments.length > 0);
-  const inline = !controls;
+  const [text, setText] = useState(() => getComposerDraft(sessionId) ?? "")
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const autocorrect = useComposerAutocorrect()
+  const textRef = useRef(text)
+  const attachmentsRef = useRef(attachments)
+  const consumedQuote = useRef<number | null>(null)
+  const readGeneration = useRef(0)
+  const pendingReadsRef = useRef(0)
+  const [pendingReads, setPendingReads] = useState(0)
+  const [multiline, setMultiline] = useState(false)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const inlineMeasure = useRef<HTMLTextAreaElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [dropError, setDropError] = useState<string | null>(null)
+  const submittingRef = useRef(false)
+  const [submitting, setSubmitting] = useState(false)
+  const ready = enabled && !submitting && pendingReads === 0 && (text.trim().length > 0 || attachments.length > 0)
+  const inline = !controls
   // Attachments sit above the field like a second line of text, so an inline
   // field moves above the buttons for them too.
-  const stacked = inline && (multiline || attachments.length > 0);
+  const stacked = inline && (multiline || attachments.length > 0)
 
   useLayoutEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    const measure = inlineMeasure.current;
+    const el = field.current
+    if (!el) return
+    const measure = inlineMeasure.current
     const fit = () => {
-      if (!el.clientWidth) return;
+      if (!el.clientWidth) return
       if (measure?.clientWidth) {
         // Always measure at the inline width. Expanding the field above the
         // buttons must not make it collapse again just because it is wider.
-        const style = getComputedStyle(measure);
+        const style = getComputedStyle(measure)
         const singleLineHeight =
           Number.parseFloat(style.lineHeight) +
           Number.parseFloat(style.paddingTop) +
-          Number.parseFloat(style.paddingBottom);
-        setMultiline(measure.scrollHeight > singleLineHeight + 1);
+          Number.parseFloat(style.paddingBottom)
+        setMultiline(measure.scrollHeight > singleLineHeight + 1)
       }
       // Holds the input's height while measuring, as sessions do, so the
       // transcript above never grows for a moment and loses its bottom pin.
-      resizeComposer(el, MAX_HEIGHT);
-      el.style.overflowY = el.scrollHeight > MAX_HEIGHT ? "auto" : "hidden";
-    };
-    fit();
+      resizeComposer(el, MAX_HEIGHT)
+      el.style.overflowY = el.scrollHeight > MAX_HEIGHT ? "auto" : "hidden"
+    }
+    fit()
     // An empty field stays one line at any width, so once measured, resizing
     // the panes beside it need not measure it every frame.
-    const sized = measure ?? el;
-    if (!text && sized.clientWidth) return;
-    let width = sized.clientWidth;
+    const sized = measure ?? el
+    if (!text && sized.clientWidth) return
+    let width = sized.clientWidth
     const observer = new ResizeObserver(() => {
       // Only a new width can rewrap the text; growing taller is our own doing.
-      if (sized.clientWidth === width) return;
-      width = sized.clientWidth;
-      fit();
-    });
-    observer.observe(sized);
-    return () => observer.disconnect();
-  }, [text, multiline, stacked]);
+      if (sized.clientWidth === width) return
+      width = sized.clientWidth
+      fit()
+    })
+    observer.observe(sized)
+    return () => observer.disconnect()
+  }, [text, multiline, stacked])
 
   useLayoutEffect(() => {
-    if (focusToken != null) field.current?.focus();
-  }, [focusToken]);
+    if (focusToken != null) field.current?.focus()
+  }, [focusToken])
 
   const update = (next: string) => {
-    textRef.current = next;
-    setText(next);
-    setComposerDraft(sessionId, next);
-    onDraftChange?.(next);
-  };
-  const emojiButton = useRef<HTMLButtonElement>(null);
-  const [emojiOpen, setEmojiOpen] = useState(false);
+    textRef.current = next
+    setText(next)
+    setComposerDraft(sessionId, next)
+    onDraftChange?.(next)
+  }
+  const emojiButton = useRef<HTMLButtonElement>(null)
+  const [emojiOpen, setEmojiOpen] = useState(false)
   // Where the pick goes: the field's selection when the picker opened.
-  const emojiSelection = useRef<[number, number] | null>(null);
+  const emojiSelection = useRef<[number, number] | null>(null)
   const toggleEmoji = () => {
-    if (emojiOpen) return setEmojiOpen(false);
-    const el = field.current;
-    emojiSelection.current = el ? [el.selectionStart, el.selectionEnd] : null;
-    setEmojiOpen(true);
-  };
+    if (emojiOpen) return setEmojiOpen(false)
+    const el = field.current
+    emojiSelection.current = el ? [el.selectionStart, el.selectionEnd] : null
+    setEmojiOpen(true)
+  }
   const insertEmoji = (emoji: string) => {
-    const current = textRef.current;
-    const [start, end] = emojiSelection.current ?? [
-      current.length,
-      current.length,
-    ];
-    update(current.slice(0, start) + emoji + current.slice(end));
-    setEmojiOpen(false);
-    const caret = start + emoji.length;
+    const current = textRef.current
+    const [start, end] = emojiSelection.current ?? [current.length, current.length]
+    update(current.slice(0, start) + emoji + current.slice(end))
+    setEmojiOpen(false)
+    const caret = start + emoji.length
     requestAnimationFrame(() => {
-      field.current?.focus();
-      field.current?.setSelectionRange(caret, caret);
-    });
-  };
+      field.current?.focus()
+      field.current?.setSelectionRange(caret, caret)
+    })
+  }
   useLayoutEffect(() => {
-    const next = consumeQuoteRequest(
-      textRef.current,
-      consumedQuote.current,
-      quoteRequest,
-    );
-    consumedQuote.current = next.consumedId;
+    const next = consumeQuoteRequest(textRef.current, consumedQuote.current, quoteRequest)
+    consumedQuote.current = next.consumedId
     if (next.changed) {
-      update(next.draft);
-      if (enabled) field.current?.focus();
+      update(next.draft)
+      if (enabled) field.current?.focus()
     }
-    if (next.consumedId != null) onQuoteRequestConsumed?.(next.consumedId);
-  }, [quoteRequest, onQuoteRequestConsumed, enabled]);
+    if (next.consumedId != null) onQuoteRequestConsumed?.(next.consumedId)
+  }, [quoteRequest, onQuoteRequestConsumed, enabled])
   useLayoutEffect(
     () => () => {
-      readGeneration.current++;
-      for (const file of attachmentsRef.current) revokeAttachment(file);
+      readGeneration.current++
+      for (const file of attachmentsRef.current) revokeAttachment(file)
     },
     [],
-  );
+  )
   const add = (incoming: Attachment[]) => {
-    if (incoming.length === 0) return;
-    const next = mergeAttachments(attachmentsRef.current, incoming);
-    attachmentsRef.current = next;
-    setAttachments(next);
-  };
-  const readAttachments = useCallback(
-    (read: () => Promise<Attachment[]>, dropped = false) => {
-      if (submittingRef.current) return;
-      const generation = readGeneration.current;
-      pendingReadsRef.current++;
-      setPendingReads(pendingReadsRef.current);
-      setDropError(null);
-      Promise.resolve()
-        .then(read)
-        .then((incoming) => {
-          if (generation !== readGeneration.current) {
-            incoming.forEach(revokeAttachment);
-            return;
-          }
-          if (incoming.length === 0) {
-            if (dropped)
-              setDropError(
-                "Nothing to attach from that drop — the file may have been moved, renamed, or deleted.",
-              );
-            return;
-          }
-          add(incoming);
-        })
-        .catch((reason: unknown) => {
-          if (generation === readGeneration.current)
-            setDropError(
-              reason instanceof Error ? reason.message : String(reason),
-            );
-        })
-        .finally(() => {
-          pendingReadsRef.current--;
-          if (generation === readGeneration.current)
-            setPendingReads(pendingReadsRef.current);
-        });
-    },
-    [],
-  );
+    if (incoming.length === 0) return
+    const next = mergeAttachments(attachmentsRef.current, incoming)
+    attachmentsRef.current = next
+    setAttachments(next)
+  }
+  const readAttachments = useCallback((read: () => Promise<Attachment[]>, dropped = false) => {
+    if (submittingRef.current) return
+    const generation = readGeneration.current
+    pendingReadsRef.current++
+    setPendingReads(pendingReadsRef.current)
+    setDropError(null)
+    Promise.resolve()
+      .then(read)
+      .then((incoming) => {
+        if (generation !== readGeneration.current) {
+          incoming.forEach(revokeAttachment)
+          return
+        }
+        if (incoming.length === 0) {
+          if (dropped)
+            setDropError("Nothing to attach from that drop — the file may have been moved, renamed, or deleted.")
+          return
+        }
+        add(incoming)
+      })
+      .catch((reason: unknown) => {
+        if (generation === readGeneration.current)
+          setDropError(reason instanceof Error ? reason.message : String(reason))
+      })
+      .finally(() => {
+        pendingReadsRef.current--
+        if (generation === readGeneration.current) setPendingReads(pendingReadsRef.current)
+      })
+  }, [])
   const readDropped = useCallback(
     (read: () => Promise<Attachment[]>) => {
-      readAttachments(read, true);
+      readAttachments(read, true)
     },
     [readAttachments],
-  );
+  )
   const fileDrag = useFileDrop({
     anchor: box,
     enabled: enabled && !submitting,
     state: DROP_STATE,
     read: readDropped,
     onError: setDropError,
-  });
+  })
   const send = () => {
-    if (!enabled || submittingRef.current || pendingReadsRef.current > 0)
-      return;
-    const message = textRef.current.trim();
-    const draft = textRef.current;
-    const files = attachmentsRef.current;
-    if (!message && !files.length) return;
-    const generation = readGeneration.current;
+    if (!enabled || submittingRef.current || pendingReadsRef.current > 0) return
+    const message = textRef.current.trim()
+    const draft = textRef.current
+    const files = attachmentsRef.current
+    if (!message && !files.length) return
+    const generation = readGeneration.current
     const clear = (accepted: boolean | void) => {
-      if (accepted === false) return;
+      if (accepted === false) return
       if (generation !== readGeneration.current) {
-        if (getComposerDraft(sessionId) === draft)
-          setComposerDraft(sessionId, "");
-        return;
+        if (getComposerDraft(sessionId) === draft) setComposerDraft(sessionId, "")
+        return
       }
-      update("");
-      attachmentsRef.current = [];
-      setAttachments([]);
-      setDropError(null);
-    };
-    const result = onSubmit(message, files);
+      update("")
+      attachmentsRef.current = []
+      setAttachments([])
+      setDropError(null)
+    }
+    const result = onSubmit(message, files)
     if (result instanceof Promise) {
-      submittingRef.current = true;
-      setSubmitting(true);
+      submittingRef.current = true
+      setSubmitting(true)
       void result
         .then(clear)
         .catch((reason: unknown) => {
           if (generation === readGeneration.current)
-            setDropError(
-              reason instanceof Error ? reason.message : String(reason),
-            );
+            setDropError(reason instanceof Error ? reason.message : String(reason))
         })
         .finally(() => {
-          submittingRef.current = false;
-          if (generation === readGeneration.current) setSubmitting(false);
-        });
-    } else clear(result);
-  };
+          submittingRef.current = false
+          if (generation === readGeneration.current) setSubmitting(false)
+        })
+    } else clear(result)
+  }
 
   // `tool` sizes the plus to match the emoji face beside it: its cross fills
   // 14 of the glyph's 24 units against the face's 21, so it is drawn larger,
@@ -316,12 +276,9 @@ export function AssistantComposer({
       onClick={() => readAttachments(pickAttachments)}
       className={className}
     >
-      <Plus
-        className={tool ? "size-4.25" : "size-3.5"}
-        strokeWidth={tool ? 1.5 : 1.75}
-      />
+      <Plus className={tool ? "size-4.25" : "size-3.5"} strokeWidth={tool ? 1.5 : 1.75} />
     </button>
-  );
+  )
   const input = (className: string) => (
     <textarea
       ref={field}
@@ -335,25 +292,21 @@ export function AssistantComposer({
       onFocus={onFocus}
       onChange={(event) => update(event.target.value)}
       onKeyDown={(event) => {
-        if (
-          event.key !== "Enter" ||
-          event.shiftKey ||
-          isImeComposition(event.nativeEvent)
-        ) {
-          return;
+        if (event.key !== "Enter" || event.shiftKey || isImeComposition(event.nativeEvent)) {
+          return
         }
-        event.preventDefault();
-        send();
+        event.preventDefault()
+        send()
       }}
       onPaste={(event) => {
-        const files = filesFromClipboard(event.clipboardData);
-        if (files.length === 0) return;
-        event.preventDefault();
-        readAttachments(() => attachmentsFromFiles(files));
+        const files = filesFromClipboard(event.clipboardData)
+        if (files.length === 0) return
+        event.preventDefault()
+        readAttachments(() => attachmentsFromFiles(files))
       }}
       className={`${FIELD_CLASSES} ${className}`}
     />
-  );
+  )
   const sendButton = (className: string) => (
     <button
       type="submit"
@@ -364,14 +317,14 @@ export function AssistantComposer({
     >
       <ArrowUp className="size-3.5" strokeWidth={2} />
     </button>
-  );
+  )
 
   return (
     <form
       className="mx-auto w-full max-w-4xl shrink-0 p-1.5 pt-0 font-sans"
       onSubmit={(event) => {
-        event.preventDefault();
-        send();
+        event.preventDefault()
+        send()
       }}
     >
       <div
@@ -395,13 +348,11 @@ export function AssistantComposer({
                 key={file.id}
                 attachment={file}
                 onRemove={() => {
-                  if (submittingRef.current) return;
-                  revokeAttachment(file);
-                  const next = attachmentsRef.current.filter(
-                    (item) => item.id !== file.id,
-                  );
-                  attachmentsRef.current = next;
-                  setAttachments(next);
+                  if (submittingRef.current) return
+                  revokeAttachment(file)
+                  const next = attachmentsRef.current.filter((item) => item.id !== file.id)
+                  attachmentsRef.current = next
+                  setAttachments(next)
                 }}
               />
             ))}
@@ -428,12 +379,8 @@ export function AssistantComposer({
             {attachButton(
               `col-start-1 grid size-6.5 place-items-center rounded-md bg-content/8 text-content/55 hover:bg-content/12 hover:text-content ${stacked ? "row-start-2" : "row-start-1"}`,
             )}
-            {input(
-              `row-start-1 ${stacked ? "col-span-3 col-start-1 px-1.5" : "col-start-2"}`,
-            )}
-            {sendButton(
-              `col-start-3 ${stacked ? "row-start-2" : "row-start-1"}`,
-            )}
+            {input(`row-start-1 ${stacked ? "col-span-3 col-start-1 px-1.5" : "col-start-2"}`)}
+            {sendButton(`col-start-3 ${stacked ? "row-start-2" : "row-start-1"}`)}
           </div>
         ) : (
           // Even padding centers send beside one line, and keeps it at the
@@ -468,18 +415,16 @@ export function AssistantComposer({
                 anchor={emojiButton}
                 onPick={insertEmoji}
                 onDismiss={() => {
-                  setEmojiOpen(false);
-                  field.current?.focus();
+                  setEmojiOpen(false)
+                  field.current?.focus()
                 }}
               />
             </Suspense>
           ) : null}
           {tools}
-          <div className="ml-auto flex min-w-0 items-center gap-1">
-            {controls}
-          </div>
+          <div className="ml-auto flex min-w-0 items-center gap-1">{controls}</div>
         </div>
       )}
     </form>
-  );
+  )
 }

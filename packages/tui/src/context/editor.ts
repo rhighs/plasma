@@ -138,7 +138,7 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
     let reconnect: ReturnType<typeof setTimeout> | undefined
     let attempt = 0
     let requestID = 0
-    let zedSelection: Promise<void> | undefined
+    let _zedSelection: Promise<void> | undefined
     let lastZedSelectionKey: string | undefined
     let directory = paths.cwd
     let preserveSelectionOnReconnect = false
@@ -186,7 +186,7 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
           return
         }
 
-        zedSelection ??= editor
+        _zedSelection ??= editor
           .selection(directory)
           .then((result) => {
             if (closed || socket) return
@@ -204,7 +204,7 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
             // Keep the last known Zed selection for transient polling failures.
           })
           .finally(() => {
-            zedSelection = undefined
+            _zedSelection = undefined
           })
         scheduleZedPoll()
         return
@@ -330,7 +330,7 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
       },
       clearSelection() {
         lastZedSelectionKey = undefined
-        zedSelection = undefined
+        _zedSelection = undefined
         setSelection(undefined)
       },
       preserveSelectionFromNewSession() {

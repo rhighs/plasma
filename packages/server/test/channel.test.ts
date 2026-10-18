@@ -16,7 +16,7 @@ it.live("lists, creates, posts to and reads channels as the user", () =>
       fs: { filewatcher: false },
       models: { fetch: false },
     })
-    const call = <T,>(method: string, path: string, body?: unknown) =>
+    const call = <T>(method: string, path: string, body?: unknown) =>
       Effect.promise(async () => {
         const res = await handler(
           new Request(`http://supercode.local${path}`, {
@@ -38,7 +38,10 @@ it.live("lists, creates, posts to and reads channels as the user", () =>
     expect(listed.status).toBe(200)
     expect(listed.body.data.map((item) => item.channel.name)).toContain("tree")
 
-    const created = yield* call<{ id: string }>("POST", `/api/session/${root}/channel`, { name: "#Plans", topic: "the plan" })
+    const created = yield* call<{ id: string }>("POST", `/api/session/${root}/channel`, {
+      name: "#Plans",
+      topic: "the plan",
+    })
     expect(created).toMatchObject({ status: 200, body: { name: "plans", topic: "the plan", rule: "static" } })
     const channelID = created.body.id
     expect((yield* call("POST", `/api/session/${root}/channel`, { name: "plans" })).status).toBe(400)
@@ -48,7 +51,9 @@ it.live("lists, creates, posts to and reads channels as the user", () =>
     const mention = yield* call("POST", `/api/session/${root}/channel/${channelID}/post`, { text: `@${root} look` })
     expect(mention).toMatchObject({ status: 200, body: { post: { seq: 2, mentions: [root] }, pushed: 1 } })
 
-    expect((yield* call<{ data: Post[] }>("GET", `/api/session/${root}/channel/${channelID}/post`)).body.data).toEqual([])
+    expect((yield* call<{ data: Post[] }>("GET", `/api/session/${root}/channel/${channelID}/post`)).body.data).toEqual(
+      [],
+    )
     const read = yield* call<{ data: Post[] }>("GET", `/api/session/${root}/channel/${channelID}/post?since=0`)
     expect(read.status).toBe(200)
     expect(read.body.data.map((post) => post.seq)).toEqual([1, 2])

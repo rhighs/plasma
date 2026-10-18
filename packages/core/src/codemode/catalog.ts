@@ -93,7 +93,6 @@ export function summarize(inventory: Inventory, options: Options = {}): Summary 
     })
 
   const active = new Set(namespaces)
-  // TODO: Bound namespace discovery once large namespace inventories and descriptions can no longer stay inline.
   let remaining =
     budget -
     namespaces.reduce(
@@ -162,7 +161,7 @@ function flatten(entries: ReadonlyArray<Tool | Namespace>, path: ReadonlyArray<s
   return { tools, namespaces }
 }
 
-export function namespaceLine(namespace: typeof NamespaceSummary.Type) {
+export function namespaceLine(namespace: typeof NamespaceSummary.Type): string {
   const count = namespace.count === 1 ? "1 tool" : `${namespace.count} tools`
   const label =
     namespace.entries.length === namespace.count

@@ -86,21 +86,23 @@ const requiredCapability = (method: string, params: unknown): string | undefined
   if ("selector" in params && typeof params.selector === "string") return "page.pointer.selector"
 }
 
-const staleExtensionError = (capability: string, extension: ExtensionInfo | undefined) => {
+const staleExtensionError = (capability: string, extension: ExtensionInfo | undefined): Error => {
   const version = extension?.version ? ` (${extension.version})` : ""
   return new Error(
     `browser bridge: loaded unpacked extension${version} is stale or did not finish its capability handshake; reload Supercode Browser Bridge from plugins/browser/extension, then reconnect (missing ${capability})`,
   )
 }
 
-const digest = (value: string) => createHash("sha256").update(value).digest()
+const digest = (value: string): Buffer => createHash("sha256").update(value).digest()
 
 /** Constant-time comparison over equal-length digests. */
 function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(digest(a), digest(b))
 }
 
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object"
 
 export function createBridge(options: BridgeOptions): Bridge {
   const now = options.now ?? (() => Date.now())
@@ -130,7 +132,7 @@ export function createBridge(options: BridgeOptions): Bridge {
     try {
       socket.send(JSON.stringify(payload))
     } catch {
-      // socket already closing
+      // A send can race with socket teardown; dropping the payload is safe.
     }
   }
 
@@ -157,7 +159,7 @@ export function createBridge(options: BridgeOptions): Bridge {
     try {
       socket.close(1008, reason)
     } catch {
-      // already closed
+      // WebSocket teardown can race with close; no recovery is needed.
     }
   }
 
@@ -171,7 +173,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       try {
         previous.close(1001, "replaced by a new connection")
       } catch {
-        // already closed
+        // WebSocket teardown can race with close; no recovery is needed.
       }
     }
   }
@@ -207,8 +209,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     let message: Record<string, unknown>
     try {
       const parsed: unknown = JSON.parse(typeof raw === "string" ? raw : raw.toString())
-      if (!parsed || typeof parsed !== "object") return
-      message = parsed as Record<string, unknown>
+      if (!isRecord(parsed)) return
+      message = parsed
     } catch {
       return
     }
@@ -252,9 +254,11 @@ export function createBridge(options: BridgeOptions): Bridge {
         if (!entry) return
         pending.delete(id)
         clearTimeout(entry.timer)
-        if (message.ok) entry.resolve(message.result)
-        else
-          entry.reject(new Error(typeof message.error === "string" ? message.error : "browser bridge: extension error"))
+        if (message.ok) {
+          entry.resolve(message.result)
+          return
+        }
+        entry.reject(new Error(typeof message.error === "string" ? message.error : "browser bridge: extension error"))
         return
       }
       default:
@@ -302,8 +306,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     let body: Record<string, unknown>
     try {
       const parsed: unknown = await request.json()
-      if (!parsed || typeof parsed !== "object") return json({ ok: false, error: "bad request" }, 400)
-      body = parsed as Record<string, unknown>
+      if (!isRecord(parsed)) return json({ ok: false, error: "bad request" }, 400)
+      body = parsed
     } catch {
       return json({ ok: false, error: "bad request" }, 400)
     }
@@ -395,7 +399,7 @@ export function createBridge(options: BridgeOptions): Bridge {
           try {
             socket.close(1001, "stale")
           } catch {
-            // already closed
+            // WebSocket teardown can race with close; no recovery is needed.
           }
           return
         }
@@ -418,7 +422,7 @@ export function createBridge(options: BridgeOptions): Bridge {
         try {
           socket.close(1001, "bridge stopped")
         } catch {
-          // already closed
+          // WebSocket teardown can race with close; no recovery is needed.
         }
       }
       const running = server

@@ -1,10 +1,4 @@
-import {
-  ALT,
-  IS_MAC,
-  IS_WIN,
-  MOD,
-  SHIFT,
-} from "../../../platform/tauri/platform";
+import { ALT, IS_MAC, IS_WIN, MOD, SHIFT } from "../../../platform/tauri/platform"
 import {
   canonicalShortcut,
   isGlobalShortcut,
@@ -12,10 +6,10 @@ import {
   quickComposerShortcutLabel,
   shortcutFromKeyEvent,
   shortcutTokens,
-} from "../../quick-composer/model/quickComposerShortcut";
-import { readFlag, writeFlag } from "./storageFlags";
+} from "../../quick-composer/model/quickComposerShortcut"
+import { readFlag, writeFlag } from "./storageFlags"
 
-const SECTION_KEY = "supercode.settingsSection";
+const SECTION_KEY = "supercode.settingsSection"
 
 export type SettingsSectionId =
   | "general"
@@ -29,33 +23,32 @@ export type SettingsSectionId =
   | "assistants"
   | "inbox"
   | "worktrees"
-  | "archive";
+  | "archive"
 
 /** Rail buckets. Sections list in order under their group label. */
-export type SettingsGroupId = "app" | "agents" | "workspace";
+export type SettingsGroupId = "app" | "agents" | "workspace"
 
 export const SETTINGS_GROUPS: { id: SettingsGroupId; label: string }[] = [
   { id: "app", label: "App" },
   { id: "agents", label: "Agents" },
   { id: "workspace", label: "Workspace" },
-];
+]
 
 export type SettingsSection = {
-  id: SettingsSectionId;
-  group: SettingsGroupId;
-  label: string;
-  description: string;
+  id: SettingsSectionId
+  group: SettingsGroupId
+  label: string
+  description: string
   /** Extra words search matches the section on, beyond its label. */
-  keywords?: string;
-};
+  keywords?: string
+}
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: "general",
     group: "app",
     label: "General",
-    description:
-      "The build you are running, how Supercode reaches you, and the panels it shows.",
+    description: "The build you are running, how Supercode reaches you, and the panels it shows.",
     keywords: "version update sounds notifications notes rail",
   },
   {
@@ -69,70 +62,57 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     id: "appearance",
     group: "app",
     label: "Appearance",
-    description:
-      "Theme, tint, translucency, workspace layout, and conversation backgrounds.",
-    keywords:
-      "theme dark light color accent glass blur zoom scale wallpaper rail sidebar",
+    description: "Theme, tint, translucency, workspace layout, and conversation backgrounds.",
+    keywords: "theme dark light color accent glass blur zoom scale wallpaper rail sidebar",
   },
   {
     id: "keybindings",
     group: "app",
     label: "Keybindings",
-    description:
-      "Every shortcut the workspace handles, from the app menu and the key handler.",
+    description: "Every shortcut the workspace handles, from the app menu and the key handler.",
     keywords: "shortcut hotkey keyboard binding",
   },
   {
     id: "chat",
     group: "agents",
     label: "Chat",
-    description:
-      "How transcripts read, what the composer does with a follow-up, how files save, and how diffs open.",
-    keywords:
-      "transcript composer prompt message diff review layout format save editor",
+    description: "How transcripts read, what the composer does with a follow-up, how files save, and how diffs open.",
+    keywords: "transcript composer prompt message diff review layout format save editor",
   },
   {
     id: "providers",
     group: "agents",
     label: "Providers",
-    description:
-      "Provider accounts, agent CLIs Supercode can drive, and the model new sessions start with.",
-    keywords:
-      "account sign in login model harness claude codex gemini cli default hooks",
+    description: "Provider accounts, agent CLIs Supercode can drive, and the model new sessions start with.",
+    keywords: "account sign in login model harness claude codex gemini cli default hooks",
   },
   {
     id: "mcp",
     group: "agents",
     label: "MCP",
-    description:
-      "Find MCP servers across providers and manage their connections.",
-    keywords:
-      "tools servers connections oauth authenticate login claude codex cursor opencode",
+    description: "Find MCP servers across providers and manage their connections.",
+    keywords: "tools servers connections oauth authenticate login claude codex cursor opencode",
   },
   {
     id: "skills",
     group: "agents",
     label: "Skills",
-    description:
-      "Discover and manage file skills from project, personal, and harness folders.",
+    description: "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
   },
   {
     id: "assistants",
     group: "agents",
     label: "Assistants",
-    description:
-      "The resident agent beside your tabs, and which projects have one.",
+    description: "The resident agent beside your tabs, and which projects have one.",
     keywords: "assistant resident agent mascot claim project title bar",
   },
   {
     id: "inbox",
     group: "workspace",
     label: "Inbox",
-    description:
-      "Manage Inbox services and notification preferences for each project.",
-    keywords:
-      "github gitlab linear jira atlassian azure devops connect token integration",
+    description: "Manage Inbox services and notification preferences for each project.",
+    keywords: "github gitlab linear jira atlassian azure devops connect token integration",
   },
   {
     id: "archive",
@@ -148,17 +128,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description: "Manage additional worktrees for each project.",
     keywords: "git branch worktree working copy project create delete",
   },
-];
+]
 
 export function settingsSectionsByGroup(): {
-  id: SettingsGroupId;
-  label: string;
-  sections: SettingsSection[];
+  id: SettingsGroupId
+  label: string
+  sections: SettingsSection[]
 }[] {
   return SETTINGS_GROUPS.map((group) => ({
     ...group,
     sections: SETTINGS_SECTIONS.filter((section) => section.group === group.id),
-  })).filter((group) => group.sections.length > 0);
+  })).filter((group) => group.sections.length > 0)
 }
 
 /**
@@ -166,11 +146,11 @@ export function settingsSectionsByGroup(): {
  * which is also what Settings scrolls to when it opens on an anchor.
  */
 export type SettingsEntry = {
-  id: string;
-  section: SettingsSectionId;
-  label: string;
-  keywords?: string;
-};
+  id: string
+  section: SettingsSectionId
+  label: string
+  keywords?: string
+}
 
 export const SETTINGS_INDEX: SettingsEntry[] = [
   {
@@ -201,8 +181,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "assistant-list",
     section: "assistants",
     label: "Your assistants",
-    keywords:
-      "assistant reset soul name projects sessions sidebar visibility hidden show",
+    keywords: "assistant reset soul name projects sessions sidebar visibility hidden show",
   },
   {
     id: "project-worktrees",
@@ -288,8 +267,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "diff-colors",
     section: "appearance",
     label: "Diff colors",
-    keywords:
-      "colorblind color blind accessibility added removed red green blue orange high contrast changes",
+    keywords: "colorblind color blind accessibility added removed red green blue orange high contrast changes",
   },
   {
     id: "hue",
@@ -373,8 +351,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "model-controls",
     section: "chat",
     label: "Model controls",
-    keywords:
-      "effort thinking reasoning fast service tier model picker composer",
+    keywords: "effort thinking reasoning fast service tier model picker composer",
   },
   {
     id: "composer-autocorrect",
@@ -410,15 +387,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "agent-clis",
     section: "providers",
     label: "Agent CLIs",
-    keywords:
-      "codex opencode cursor grok pi omp fx hermes antigravity devin binary path",
+    keywords: "codex opencode cursor grok pi omp fx hermes antigravity devin binary path",
   },
   {
     id: "provider-accounts",
     section: "providers",
     label: "Provider accounts",
-    keywords:
-      "account sign in login rename remove delete credentials profile usage limit quota exhausted",
+    keywords: "account sign in login rename remove delete credentials profile usage limit quota exhausted",
   },
   {
     id: "show-remaining-usage",
@@ -486,41 +461,34 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     label: "Show archived in the sidebar",
     keywords: "hidden conversations list",
   },
-];
+]
 
 export type SettingsSearchResult = {
-  section: SettingsSectionId;
-  sectionLabel: string;
+  section: SettingsSectionId
+  sectionLabel: string
   /** Row to scroll to, or `null` when the whole section matched. */
-  settingId: string | null;
-  label: string;
-};
+  settingId: string | null
+  label: string
+}
 
 /** Ranks a label/keyword pair against a lowercased needle; `null` means no match. */
-function matchScore(
-  needle: string,
-  label: string,
-  keywords?: string,
-): number | null {
-  const lower = label.toLowerCase();
-  if (lower.startsWith(needle)) return 0;
-  if (lower.includes(needle)) return 1;
-  if (keywords?.toLowerCase().includes(needle)) return 2;
-  return null;
+function matchScore(needle: string, label: string, keywords?: string): number | null {
+  const lower = label.toLowerCase()
+  if (lower.startsWith(needle)) return 0
+  if (lower.includes(needle)) return 1
+  if (keywords?.toLowerCase().includes(needle)) return 2
+  return null
 }
 
 /** Individual settings first, then whole sections, so a row wins its own name. */
-export function searchSettings(
-  query: string,
-  limit = 8,
-): SettingsSearchResult[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-  const scored: { score: number; result: SettingsSearchResult }[] = [];
+export function searchSettings(query: string, limit = 8): SettingsSearchResult[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return []
+  const scored: { score: number; result: SettingsSearchResult }[] = []
 
   for (const entry of SETTINGS_INDEX) {
-    const score = matchScore(needle, entry.label, entry.keywords);
-    if (score == null) continue;
+    const score = matchScore(needle, entry.label, entry.keywords)
+    if (score == null) continue
     scored.push({
       score,
       result: {
@@ -529,16 +497,12 @@ export function searchSettings(
         settingId: entry.id,
         label: entry.label,
       },
-    });
+    })
   }
 
   for (const section of SETTINGS_SECTIONS) {
-    const score = matchScore(
-      needle,
-      section.label,
-      `${section.description} ${section.keywords ?? ""}`,
-    );
-    if (score == null) continue;
+    const score = matchScore(needle, section.label, `${section.description} ${section.keywords ?? ""}`)
+    if (score == null) continue
     scored.push({
       score: score + 0.5,
       result: {
@@ -547,546 +511,499 @@ export function searchSettings(
         settingId: null,
         label: section.label,
       },
-    });
+    })
   }
 
   return scored
-    .sort(
-      (a, b) =>
-        a.score - b.score || a.result.label.localeCompare(b.result.label),
-    )
+    .sort((a, b) => a.score - b.score || a.result.label.localeCompare(b.result.label))
     .slice(0, limit)
-    .map((item) => item.result);
+    .map((item) => item.result)
 }
 
-export const SETTINGS_SECTION_DEFAULT: SettingsSectionId = "general";
+export const SETTINGS_SECTION_DEFAULT: SettingsSectionId = "general"
 
-export function isSettingsSectionId(
-  value: unknown,
-): value is SettingsSectionId {
-  return SETTINGS_SECTIONS.some((section) => section.id === value);
+export function isSettingsSectionId(value: unknown): value is SettingsSectionId {
+  return SETTINGS_SECTIONS.some((section) => section.id === value)
 }
 
 export function settingsSectionLabel(id: SettingsSectionId): string {
-  return (
-    SETTINGS_SECTIONS.find((section) => section.id === id)?.label ?? "General"
-  );
+  return SETTINGS_SECTIONS.find((section) => section.id === id)?.label ?? "General"
 }
 
 export function settingsSectionDescription(id: SettingsSectionId): string {
-  return (
-    SETTINGS_SECTIONS.find((section) => section.id === id)?.description ?? ""
-  );
+  return SETTINGS_SECTIONS.find((section) => section.id === id)?.description ?? ""
 }
 
 export function loadSettingsSection(): SettingsSectionId {
   try {
-    const raw = localStorage.getItem(SECTION_KEY);
-    return isSettingsSectionId(raw) ? raw : SETTINGS_SECTION_DEFAULT;
+    const raw = localStorage.getItem(SECTION_KEY)
+    return isSettingsSectionId(raw) ? raw : SETTINGS_SECTION_DEFAULT
   } catch {
-    return SETTINGS_SECTION_DEFAULT;
+    return SETTINGS_SECTION_DEFAULT
   }
 }
 
 export function saveSettingsSection(id: SettingsSectionId) {
   try {
-    localStorage.setItem(SECTION_KEY, id);
+    localStorage.setItem(SECTION_KEY, id)
   } catch {
     // private mode / quota
   }
 }
 
-const COMPOSER_RUNNER_KEY = "supercode.composerRunner";
+const COMPOSER_RUNNER_KEY = "supercode.composerRunner"
 
-const FOLLOW_UP_BEHAVIOR_KEY = "supercode.followUpBehavior";
+const FOLLOW_UP_BEHAVIOR_KEY = "supercode.followUpBehavior"
 
-const COMPOSER_EFFORT_VISIBLE_KEY = "supercode.composerEffortVisible";
+const COMPOSER_EFFORT_VISIBLE_KEY = "supercode.composerEffortVisible"
 
-const MODEL_CONTROLS_KEY = "supercode.modelControls";
+const MODEL_CONTROLS_KEY = "supercode.modelControls"
 
-const FILE_TAB_MODE_KEY = "supercode.fileTabMode";
+const FILE_TAB_MODE_KEY = "supercode.fileTabMode"
 
-const TAB_ANIMATIONS_ENABLED_KEY = "supercode.tabAnimationsEnabled";
+const TAB_ANIMATIONS_ENABLED_KEY = "supercode.tabAnimationsEnabled"
 
-const COLLAPSED_PROJECT_RAIL_MODE_KEY = "supercode.collapsedProjectRailMode";
+const COLLAPSED_PROJECT_RAIL_MODE_KEY = "supercode.collapsedProjectRailMode"
 
-export type FollowUpBehavior = "steer" | "queue";
+export type FollowUpBehavior = "steer" | "queue"
 
-export const FOLLOW_UP_BEHAVIOR_DEFAULT: FollowUpBehavior = "steer";
+export const FOLLOW_UP_BEHAVIOR_DEFAULT: FollowUpBehavior = "steer"
 
 export function loadFollowUpBehavior(): FollowUpBehavior {
   try {
-    const raw = localStorage.getItem(FOLLOW_UP_BEHAVIOR_KEY);
-    return raw === "queue" || raw === "steer"
-      ? raw
-      : FOLLOW_UP_BEHAVIOR_DEFAULT;
+    const raw = localStorage.getItem(FOLLOW_UP_BEHAVIOR_KEY)
+    return raw === "queue" || raw === "steer" ? raw : FOLLOW_UP_BEHAVIOR_DEFAULT
   } catch {
-    return FOLLOW_UP_BEHAVIOR_DEFAULT;
+    return FOLLOW_UP_BEHAVIOR_DEFAULT
   }
 }
 
 export function saveFollowUpBehavior(value: FollowUpBehavior) {
   try {
-    localStorage.setItem(FOLLOW_UP_BEHAVIOR_KEY, value);
+    localStorage.setItem(FOLLOW_UP_BEHAVIOR_KEY, value)
   } catch {
     // private mode / quota
   }
 }
 
-export type FileTabMode = "pane" | "workspace";
+export type FileTabMode = "pane" | "workspace"
 
-export const FILE_TAB_MODE_DEFAULT: FileTabMode = "pane";
+export const FILE_TAB_MODE_DEFAULT: FileTabMode = "pane"
 
 /** Choose whether an ordinary file joins the active pane or gets a top tab. */
 export function loadFileTabMode(): FileTabMode {
   try {
-    const raw = localStorage.getItem(FILE_TAB_MODE_KEY);
-    return raw === "pane" || raw === "workspace" ? raw : FILE_TAB_MODE_DEFAULT;
+    const raw = localStorage.getItem(FILE_TAB_MODE_KEY)
+    return raw === "pane" || raw === "workspace" ? raw : FILE_TAB_MODE_DEFAULT
   } catch {
-    return FILE_TAB_MODE_DEFAULT;
+    return FILE_TAB_MODE_DEFAULT
   }
 }
 
 export function saveFileTabMode(value: FileTabMode) {
   try {
-    localStorage.setItem(FILE_TAB_MODE_KEY, value);
+    localStorage.setItem(FILE_TAB_MODE_KEY, value)
   } catch {
     // private mode / quota
   }
 }
 
-export const TAB_ANIMATIONS_ENABLED_DEFAULT = false;
+export const TAB_ANIMATIONS_ENABLED_DEFAULT = false
 
 export function loadTabAnimationsEnabled(): boolean {
-  return readFlag(TAB_ANIMATIONS_ENABLED_KEY) ?? TAB_ANIMATIONS_ENABLED_DEFAULT;
+  return readFlag(TAB_ANIMATIONS_ENABLED_KEY) ?? TAB_ANIMATIONS_ENABLED_DEFAULT
 }
 
 export function saveTabAnimationsEnabled(value: boolean) {
-  writeFlag(TAB_ANIMATIONS_ENABLED_KEY, value);
+  writeFlag(TAB_ANIMATIONS_ENABLED_KEY, value)
 }
 
-export type CollapsedProjectRailMode = "compact" | "hidden";
+export type CollapsedProjectRailMode = "compact" | "hidden"
 
-export const COLLAPSED_PROJECT_RAIL_MODE_DEFAULT: CollapsedProjectRailMode =
-  "compact";
+export const COLLAPSED_PROJECT_RAIL_MODE_DEFAULT: CollapsedProjectRailMode = "compact"
 
-export const COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT =
-  "supercode:collapsed-project-rail-mode-change";
+export const COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT = "supercode:collapsed-project-rail-mode-change"
 
 export function loadCollapsedProjectRailMode(): CollapsedProjectRailMode {
   try {
-    const raw = localStorage.getItem(COLLAPSED_PROJECT_RAIL_MODE_KEY);
-    return raw === "compact" || raw === "hidden"
-      ? raw
-      : COLLAPSED_PROJECT_RAIL_MODE_DEFAULT;
+    const raw = localStorage.getItem(COLLAPSED_PROJECT_RAIL_MODE_KEY)
+    return raw === "compact" || raw === "hidden" ? raw : COLLAPSED_PROJECT_RAIL_MODE_DEFAULT
   } catch {
-    return COLLAPSED_PROJECT_RAIL_MODE_DEFAULT;
+    return COLLAPSED_PROJECT_RAIL_MODE_DEFAULT
   }
 }
 
 export function saveCollapsedProjectRailMode(value: CollapsedProjectRailMode) {
   try {
-    localStorage.setItem(COLLAPSED_PROJECT_RAIL_MODE_KEY, value);
+    localStorage.setItem(COLLAPSED_PROJECT_RAIL_MODE_KEY, value)
   } catch {
     // private mode / quota
   }
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined") return
   window.dispatchEvent(
-    new CustomEvent<CollapsedProjectRailMode>(
-      COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT,
-      { detail: value },
-    ),
-  );
+    new CustomEvent<CollapsedProjectRailMode>(COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT, { detail: value }),
+  )
 }
 
 export function subscribeCollapsedProjectRailMode(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(
-    COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT,
-    onStoreChange,
-  );
-  return () =>
-    window.removeEventListener(
-      COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT,
-      onStoreChange,
-    );
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(COLLAPSED_PROJECT_RAIL_MODE_CHANGE_EVENT, onStoreChange)
 }
 
-export type ModelControls = "menu" | "beside";
+export type ModelControls = "menu" | "beside"
 
-export const MODEL_CONTROLS_DEFAULT: ModelControls = "menu";
+export const MODEL_CONTROLS_DEFAULT: ModelControls = "menu"
 
 /** Fired on `window` when the composer model controls setting flips. */
-export const MODEL_CONTROLS_CHANGE_EVENT = "supercode:model-controls-change";
+export const MODEL_CONTROLS_CHANGE_EVENT = "supercode:model-controls-change"
 
 export function loadModelControls(): ModelControls {
   try {
-    const raw = localStorage.getItem(MODEL_CONTROLS_KEY);
-    if (raw === "menu" || raw === "beside") return raw;
+    const raw = localStorage.getItem(MODEL_CONTROLS_KEY)
+    if (raw === "menu" || raw === "beside") return raw
     if (raw == null) {
       // Migrate the previous effort-control toggle: on means beside the picker.
-      const legacy = localStorage.getItem(COMPOSER_EFFORT_VISIBLE_KEY);
-      if (legacy === "1" || legacy === "true") return "beside";
+      const legacy = localStorage.getItem(COMPOSER_EFFORT_VISIBLE_KEY)
+      if (legacy === "1" || legacy === "true") return "beside"
     }
   } catch {
     // private mode / quota
   }
-  return MODEL_CONTROLS_DEFAULT;
+  return MODEL_CONTROLS_DEFAULT
 }
 
 export function saveModelControls(value: ModelControls) {
   try {
-    localStorage.setItem(MODEL_CONTROLS_KEY, value);
+    localStorage.setItem(MODEL_CONTROLS_KEY, value)
   } catch {
     // private mode / quota
   }
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined") return
   window.dispatchEvent(
     new CustomEvent<ModelControls>(MODEL_CONTROLS_CHANGE_EVENT, {
       detail: value,
     }),
-  );
+  )
 }
 
 export function subscribeModelControls(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(MODEL_CONTROLS_CHANGE_EVENT, onStoreChange);
-  return () =>
-    window.removeEventListener(MODEL_CONTROLS_CHANGE_EVENT, onStoreChange);
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(MODEL_CONTROLS_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(MODEL_CONTROLS_CHANGE_EVENT, onStoreChange)
 }
 
-export const COMPOSER_RUNNER_DEFAULT = true;
+export const COMPOSER_RUNNER_DEFAULT = true
 
 /** Fired on `window` when the composer mascot setting flips. */
-export const COMPOSER_RUNNER_CHANGE_EVENT = "supercode:composer-runner-change";
+export const COMPOSER_RUNNER_CHANGE_EVENT = "supercode:composer-runner-change"
 
 export function loadComposerRunner(): boolean {
-  return readFlag(COMPOSER_RUNNER_KEY) ?? COMPOSER_RUNNER_DEFAULT;
+  return readFlag(COMPOSER_RUNNER_KEY) ?? COMPOSER_RUNNER_DEFAULT
 }
 
 export function saveComposerRunner(value: boolean) {
-  writeFlag(COMPOSER_RUNNER_KEY, value);
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<boolean>(COMPOSER_RUNNER_CHANGE_EVENT, { detail: value }),
-  );
+  writeFlag(COMPOSER_RUNNER_KEY, value)
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent<boolean>(COMPOSER_RUNNER_CHANGE_EVENT, { detail: value }))
 }
 
-const NOTES_ENABLED_KEY = "supercode.notesEnabled";
+const NOTES_ENABLED_KEY = "supercode.notesEnabled"
 
-export const NOTES_ENABLED_DEFAULT = true;
+export const NOTES_ENABLED_DEFAULT = true
 
 /** Fired on `window` when the Notes UI setting flips. */
-export const NOTES_ENABLED_CHANGE_EVENT = "supercode:notes-enabled-change";
+export const NOTES_ENABLED_CHANGE_EVENT = "supercode:notes-enabled-change"
 
 export function loadNotesEnabled(): boolean {
-  return readFlag(NOTES_ENABLED_KEY) ?? NOTES_ENABLED_DEFAULT;
+  return readFlag(NOTES_ENABLED_KEY) ?? NOTES_ENABLED_DEFAULT
 }
 
 export function saveNotesEnabled(value: boolean) {
-  writeFlag(NOTES_ENABLED_KEY, value);
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<boolean>(NOTES_ENABLED_CHANGE_EVENT, { detail: value }),
-  );
+  writeFlag(NOTES_ENABLED_KEY, value)
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent<boolean>(NOTES_ENABLED_CHANGE_EVENT, { detail: value }))
 }
 
 export function subscribeNotesEnabled(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange);
-  return () =>
-    window.removeEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange);
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange)
 }
 
-const ASSISTANTS_ENABLED_KEY = "supercode.assistantsEnabled";
+const ASSISTANTS_ENABLED_KEY = "supercode.assistantsEnabled"
 
-export const ASSISTANTS_ENABLED_DEFAULT = true;
+export const ASSISTANTS_ENABLED_DEFAULT = true
 
 /** Fired on `window` when assistants are shown or hidden. */
-export const ASSISTANTS_ENABLED_CHANGE_EVENT = "supercode:assistants-enabled-change";
+export const ASSISTANTS_ENABLED_CHANGE_EVENT = "supercode:assistants-enabled-change"
 
 /** Whether assistants show in the title bar at all, across every project. */
 export function loadAssistantsEnabled(): boolean {
-  return readFlag(ASSISTANTS_ENABLED_KEY) ?? ASSISTANTS_ENABLED_DEFAULT;
+  return readFlag(ASSISTANTS_ENABLED_KEY) ?? ASSISTANTS_ENABLED_DEFAULT
 }
 
 export function saveAssistantsEnabled(value: boolean) {
-  writeFlag(ASSISTANTS_ENABLED_KEY, value);
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<boolean>(ASSISTANTS_ENABLED_CHANGE_EVENT, { detail: value }),
-  );
+  writeFlag(ASSISTANTS_ENABLED_KEY, value)
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent<boolean>(ASSISTANTS_ENABLED_CHANGE_EVENT, { detail: value }))
 }
 
 export function subscribeAssistantsEnabled(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(ASSISTANTS_ENABLED_CHANGE_EVENT, onStoreChange);
-  return () =>
-    window.removeEventListener(ASSISTANTS_ENABLED_CHANGE_EVENT, onStoreChange);
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(ASSISTANTS_ENABLED_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(ASSISTANTS_ENABLED_CHANGE_EVENT, onStoreChange)
 }
 
-const ASSISTANT_MENU_BAR_KEY = "supercode.assistantMenuBarIcon";
+const ASSISTANT_MENU_BAR_KEY = "supercode.assistantMenuBarIcon"
 
 /** Fired on `window` when the menu bar icon is shown or hidden. */
-export const ASSISTANT_MENU_BAR_CHANGE_EVENT = "supercode:assistant-menu-bar-change";
+export const ASSISTANT_MENU_BAR_CHANGE_EVENT = "supercode:assistant-menu-bar-change"
 
 export function loadAssistantMenuBarIcon(): boolean {
-  return readFlag(ASSISTANT_MENU_BAR_KEY) ?? true;
+  return readFlag(ASSISTANT_MENU_BAR_KEY) ?? true
 }
 
 export function saveAssistantMenuBarIcon(value: boolean) {
-  writeFlag(ASSISTANT_MENU_BAR_KEY, value);
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(ASSISTANT_MENU_BAR_CHANGE_EVENT));
+  writeFlag(ASSISTANT_MENU_BAR_KEY, value)
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent(ASSISTANT_MENU_BAR_CHANGE_EVENT))
 }
 
 export function subscribeAssistantMenuBarIcon(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(ASSISTANT_MENU_BAR_CHANGE_EVENT, onStoreChange);
-  return () =>
-    window.removeEventListener(ASSISTANT_MENU_BAR_CHANGE_EVENT, onStoreChange);
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(ASSISTANT_MENU_BAR_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(ASSISTANT_MENU_BAR_CHANGE_EVENT, onStoreChange)
 }
 
-const QUICK_COMPOSER_ENABLED_KEY = "supercode.quickComposerEnabled";
-const QUICK_COMPOSER_SHORTCUT_KEY = "supercode.quickComposerShortcut";
+const QUICK_COMPOSER_ENABLED_KEY = "supercode.quickComposerEnabled"
+const QUICK_COMPOSER_SHORTCUT_KEY = "supercode.quickComposerShortcut"
 
-export const QUICK_COMPOSER_ENABLED_DEFAULT = true;
+export const QUICK_COMPOSER_ENABLED_DEFAULT = true
 
 export function loadQuickComposerEnabled(): boolean {
-  return readFlag(QUICK_COMPOSER_ENABLED_KEY) ?? QUICK_COMPOSER_ENABLED_DEFAULT;
+  return readFlag(QUICK_COMPOSER_ENABLED_KEY) ?? QUICK_COMPOSER_ENABLED_DEFAULT
 }
 
 export function saveQuickComposerEnabled(value: boolean) {
-  writeFlag(QUICK_COMPOSER_ENABLED_KEY, value);
+  writeFlag(QUICK_COMPOSER_ENABLED_KEY, value)
 }
 
 export function loadQuickComposerShortcut(): string {
   try {
-    const value = localStorage.getItem(QUICK_COMPOSER_SHORTCUT_KEY);
-    return value && isGlobalShortcut(value)
-      ? value
-      : QUICK_COMPOSER_DEFAULT_SHORTCUT;
+    const value = localStorage.getItem(QUICK_COMPOSER_SHORTCUT_KEY)
+    return value && isGlobalShortcut(value) ? value : QUICK_COMPOSER_DEFAULT_SHORTCUT
   } catch {
-    return QUICK_COMPOSER_DEFAULT_SHORTCUT;
+    return QUICK_COMPOSER_DEFAULT_SHORTCUT
   }
 }
 
 export function saveQuickComposerShortcut(value: string) {
-  if (!isGlobalShortcut(value)) return;
+  if (!isGlobalShortcut(value)) return
   // Same conflict rules as every other row, so the separately stored Quick
   // Composer chord cannot claim a combination another command already owns.
-  const shortcut = validateKeybindingShortcut(QUICK_COMPOSER_COMMAND, value);
+  const shortcut = validateKeybindingShortcut(QUICK_COMPOSER_COMMAND, value)
   try {
-    localStorage.setItem(QUICK_COMPOSER_SHORTCUT_KEY, shortcut);
+    localStorage.setItem(QUICK_COMPOSER_SHORTCUT_KEY, shortcut)
   } catch {
     // private mode / quota
   }
 }
 
-const LIVE_AGENTS_ENABLED_KEY = "supercode.liveAgentsEnabled";
+const LIVE_AGENTS_ENABLED_KEY = "supercode.liveAgentsEnabled"
 
-export const LIVE_AGENTS_ENABLED_DEFAULT = true;
+export const LIVE_AGENTS_ENABLED_DEFAULT = true
 
 /** Fired on `window` when the working-agents rail card setting flips. */
-export const LIVE_AGENTS_ENABLED_CHANGE_EVENT =
-  "supercode:live-agents-enabled-change";
+export const LIVE_AGENTS_ENABLED_CHANGE_EVENT = "supercode:live-agents-enabled-change"
 
 export function loadLiveAgentsEnabled(): boolean {
-  return readFlag(LIVE_AGENTS_ENABLED_KEY) ?? LIVE_AGENTS_ENABLED_DEFAULT;
+  return readFlag(LIVE_AGENTS_ENABLED_KEY) ?? LIVE_AGENTS_ENABLED_DEFAULT
 }
 
 export function saveLiveAgentsEnabled(value: boolean) {
-  writeFlag(LIVE_AGENTS_ENABLED_KEY, value);
-  if (typeof window === "undefined") return;
+  writeFlag(LIVE_AGENTS_ENABLED_KEY, value)
+  if (typeof window === "undefined") return
   window.dispatchEvent(
     new CustomEvent<boolean>(LIVE_AGENTS_ENABLED_CHANGE_EVENT, {
       detail: value,
     }),
-  );
+  )
 }
 
 export function subscribeLiveAgentsEnabled(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(LIVE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
-  return () =>
-    window.removeEventListener(LIVE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange);
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(LIVE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(LIVE_AGENTS_ENABLED_CHANGE_EVENT, onStoreChange)
 }
 
-const CLOSE_TO_TRAY_KEY = "supercode.closeToTray";
+const CLOSE_TO_TRAY_KEY = "supercode.closeToTray"
 
-export const CLOSE_TO_TRAY_DEFAULT = true;
+export const CLOSE_TO_TRAY_DEFAULT = true
 
 export function loadCloseToTray(): boolean {
   // Close to tray is Windows-only: nowhere else installs a tray icon.
-  if (!IS_WIN) return false;
-  return readFlag(CLOSE_TO_TRAY_KEY) ?? CLOSE_TO_TRAY_DEFAULT;
+  if (!IS_WIN) return false
+  return readFlag(CLOSE_TO_TRAY_KEY) ?? CLOSE_TO_TRAY_DEFAULT
 }
 
 export function saveCloseToTray(value: boolean) {
-  writeFlag(CLOSE_TO_TRAY_KEY, value);
+  writeFlag(CLOSE_TO_TRAY_KEY, value)
 }
 
-const GRID_ARCADE_ENABLED_KEY = "supercode.gridArcadeEnabled";
+const GRID_ARCADE_ENABLED_KEY = "supercode.gridArcadeEnabled"
 
-export const GRID_ARCADE_ENABLED_DEFAULT = true;
+export const GRID_ARCADE_ENABLED_DEFAULT = true
 
 /** Fired on `window` when the empty-session games setting flips. */
-export const GRID_ARCADE_ENABLED_CHANGE_EVENT =
-  "supercode:grid-arcade-enabled-change";
+export const GRID_ARCADE_ENABLED_CHANGE_EVENT = "supercode:grid-arcade-enabled-change"
 
 export function loadGridArcadeEnabled(): boolean {
-  return readFlag(GRID_ARCADE_ENABLED_KEY) ?? GRID_ARCADE_ENABLED_DEFAULT;
+  return readFlag(GRID_ARCADE_ENABLED_KEY) ?? GRID_ARCADE_ENABLED_DEFAULT
 }
 
 export function saveGridArcadeEnabled(value: boolean) {
-  writeFlag(GRID_ARCADE_ENABLED_KEY, value);
-  if (typeof window === "undefined") return;
+  writeFlag(GRID_ARCADE_ENABLED_KEY, value)
+  if (typeof window === "undefined") return
   window.dispatchEvent(
     new CustomEvent<boolean>(GRID_ARCADE_ENABLED_CHANGE_EVENT, {
       detail: value,
     }),
-  );
+  )
 }
 
 export function subscribeGridArcadeEnabled(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(GRID_ARCADE_ENABLED_CHANGE_EVENT, onStoreChange);
-  return () =>
-    window.removeEventListener(GRID_ARCADE_ENABLED_CHANGE_EVENT, onStoreChange);
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(GRID_ARCADE_ENABLED_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(GRID_ARCADE_ENABLED_CHANGE_EVENT, onStoreChange)
 }
 
-const DIFF_VIEWER_KEY = "supercode.diffViewer";
+const DIFF_VIEWER_KEY = "supercode.diffViewer"
 
-export type DiffViewer = "editor" | "unified";
+export type DiffViewer = "editor" | "unified"
 
-export const DIFF_VIEWER_DEFAULT: DiffViewer = "editor";
+export const DIFF_VIEWER_DEFAULT: DiffViewer = "editor"
 
 /** Fired on `window` when the working-tree diff layout flips. */
-export const DIFF_VIEWER_CHANGE_EVENT = "supercode:diff-viewer-change";
+export const DIFF_VIEWER_CHANGE_EVENT = "supercode:diff-viewer-change"
 
 function isDiffViewer(value: unknown): value is DiffViewer {
-  return value === "editor" || value === "unified";
+  return value === "editor" || value === "unified"
 }
 
 export function loadDiffViewer(): DiffViewer {
   try {
-    const raw = localStorage.getItem(DIFF_VIEWER_KEY);
-    return isDiffViewer(raw) ? raw : DIFF_VIEWER_DEFAULT;
+    const raw = localStorage.getItem(DIFF_VIEWER_KEY)
+    return isDiffViewer(raw) ? raw : DIFF_VIEWER_DEFAULT
   } catch {
-    return DIFF_VIEWER_DEFAULT;
+    return DIFF_VIEWER_DEFAULT
   }
 }
 
 export function saveDiffViewer(value: DiffViewer) {
-  const next = isDiffViewer(value) ? value : DIFF_VIEWER_DEFAULT;
+  const next = isDiffViewer(value) ? value : DIFF_VIEWER_DEFAULT
   try {
-    localStorage.setItem(DIFF_VIEWER_KEY, next);
+    localStorage.setItem(DIFF_VIEWER_KEY, next)
   } catch {
     // private mode / quota
   }
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<DiffViewer>(DIFF_VIEWER_CHANGE_EVENT, { detail: next }),
-  );
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent<DiffViewer>(DIFF_VIEWER_CHANGE_EVENT, { detail: next }))
 }
 
 export function subscribeDiffViewer(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener(DIFF_VIEWER_CHANGE_EVENT, onStoreChange);
-  return () =>
-    window.removeEventListener(DIFF_VIEWER_CHANGE_EVENT, onStoreChange);
+  if (typeof window === "undefined") return () => {}
+  window.addEventListener(DIFF_VIEWER_CHANGE_EVENT, onStoreChange)
+  return () => window.removeEventListener(DIFF_VIEWER_CHANGE_EVENT, onStoreChange)
 }
 
-const FORMAT_ON_SAVE_KEY = "supercode.formatOnSave";
+const FORMAT_ON_SAVE_KEY = "supercode.formatOnSave"
 
-export const FORMAT_ON_SAVE_DEFAULT = true;
+export const FORMAT_ON_SAVE_DEFAULT = true
 
 export function loadFormatOnSave(): boolean {
-  return readFlag(FORMAT_ON_SAVE_KEY) ?? FORMAT_ON_SAVE_DEFAULT;
+  return readFlag(FORMAT_ON_SAVE_KEY) ?? FORMAT_ON_SAVE_DEFAULT
 }
 
 export function saveFormatOnSave(value: boolean) {
-  writeFlag(FORMAT_ON_SAVE_KEY, value);
+  writeFlag(FORMAT_ON_SAVE_KEY, value)
 }
 
-const AUTOSAVE_KEY = "supercode.autosave";
-const AUTOSAVE_CHANGE_EVENT = "supercode:autosave-change";
+const AUTOSAVE_KEY = "supercode.autosave"
+const AUTOSAVE_CHANGE_EVENT = "supercode:autosave-change"
 
-export const AUTOSAVE_DEFAULT = false;
+export const AUTOSAVE_DEFAULT = false
 
 export function loadAutosave(): boolean {
-  return readFlag(AUTOSAVE_KEY) ?? AUTOSAVE_DEFAULT;
+  return readFlag(AUTOSAVE_KEY) ?? AUTOSAVE_DEFAULT
 }
 
 export function saveAutosave(value: boolean): boolean {
-  writeFlag(AUTOSAVE_KEY, value);
-  const saved = loadAutosave();
+  writeFlag(AUTOSAVE_KEY, value)
+  const saved = loadAutosave()
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(AUTOSAVE_CHANGE_EVENT));
+    window.dispatchEvent(new CustomEvent(AUTOSAVE_CHANGE_EVENT))
   }
-  return saved;
+  return saved
 }
 
 export function subscribeAutosave(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
+  if (typeof window === "undefined") return () => {}
   const onStorage = (event: StorageEvent) => {
-    if (event.key === AUTOSAVE_KEY) onStoreChange();
-  };
-  window.addEventListener(AUTOSAVE_CHANGE_EVENT, onStoreChange);
-  window.addEventListener("storage", onStorage);
+    if (event.key === AUTOSAVE_KEY) onStoreChange()
+  }
+  window.addEventListener(AUTOSAVE_CHANGE_EVENT, onStoreChange)
+  window.addEventListener("storage", onStorage)
   return () => {
-    window.removeEventListener(AUTOSAVE_CHANGE_EVENT, onStoreChange);
-    window.removeEventListener("storage", onStorage);
-  };
+    window.removeEventListener(AUTOSAVE_CHANGE_EVENT, onStoreChange)
+    window.removeEventListener("storage", onStorage)
+  }
 }
 
-const CLAUDE_HOOKS_KEY = "supercode.claudeHooks";
+const CLAUDE_HOOKS_KEY = "supercode.claudeHooks"
 
-export const CLAUDE_HOOKS_DEFAULT = true;
+export const CLAUDE_HOOKS_DEFAULT = true
 
 export function loadClaudeHooks(): boolean {
-  return readFlag(CLAUDE_HOOKS_KEY) ?? CLAUDE_HOOKS_DEFAULT;
+  return readFlag(CLAUDE_HOOKS_KEY) ?? CLAUDE_HOOKS_DEFAULT
 }
 
 export function saveClaudeHooks(value: boolean) {
-  writeFlag(CLAUDE_HOOKS_KEY, value);
+  writeFlag(CLAUDE_HOOKS_KEY, value)
 }
 
-const IDLE_AGENT_LIMIT_KEY = "supercode.idleAgentLimit";
+const IDLE_AGENT_LIMIT_KEY = "supercode.idleAgentLimit"
 
 /** How many finished conversations keep their agent CLI warm. */
-export const IDLE_AGENT_LIMITS = [0, 1, 2, 3, 5] as const;
-export type IdleAgentLimit = (typeof IDLE_AGENT_LIMITS)[number];
-export const IDLE_AGENT_LIMIT_DEFAULT: IdleAgentLimit = 3;
+export const IDLE_AGENT_LIMITS = [0, 1, 2, 3, 5] as const
+export type IdleAgentLimit = (typeof IDLE_AGENT_LIMITS)[number]
+export const IDLE_AGENT_LIMIT_DEFAULT: IdleAgentLimit = 3
 
 export function loadIdleAgentLimit(): IdleAgentLimit {
   try {
-    const raw = Number(localStorage.getItem(IDLE_AGENT_LIMIT_KEY) ?? NaN);
-    return (
-      IDLE_AGENT_LIMITS.find((limit) => limit === raw) ??
-      IDLE_AGENT_LIMIT_DEFAULT
-    );
+    const raw = Number(localStorage.getItem(IDLE_AGENT_LIMIT_KEY) ?? NaN)
+    return IDLE_AGENT_LIMITS.find((limit) => limit === raw) ?? IDLE_AGENT_LIMIT_DEFAULT
   } catch {
-    return IDLE_AGENT_LIMIT_DEFAULT;
+    return IDLE_AGENT_LIMIT_DEFAULT
   }
 }
 
 export function saveIdleAgentLimit(value: IdleAgentLimit) {
   try {
-    localStorage.setItem(IDLE_AGENT_LIMIT_KEY, String(value));
+    localStorage.setItem(IDLE_AGENT_LIMIT_KEY, String(value))
   } catch {
     // private mode / quota
   }
 }
 
-const CTRL = IS_MAC ? "⌃" : "Ctrl+";
+const CTRL = IS_MAC ? "⌃" : "Ctrl+"
 
 export type KeybindingRow = {
-  command: string;
-  keys: string;
-  when: string;
-  fixed?: true;
-};
+  command: string
+  keys: string
+  when: string
+  fixed?: true
+}
 
 /**
  * Mirrors the bindings we actually handle: the native menu accelerators in
@@ -1199,21 +1116,19 @@ export const KEYBINDINGS: KeybindingRow[] = [
   { command: "Terminal: Toggle Dock", keys: `${MOD}J`, when: "Always" },
   { command: "Editor: Find", keys: `${MOD}F`, when: "editorFocus" },
   { command: "Editor: Replace", keys: `${MOD}${ALT}F`, when: "editorFocus" },
-];
+]
 
-const KEYBINDING_OVERRIDES_KEY = "supercode.keybindingOverrides";
-const KEYBINDINGS_CHANGE_EVENT = "supercode:keybindings-change";
+const KEYBINDING_OVERRIDES_KEY = "supercode.keybindingOverrides"
+const KEYBINDINGS_CHANGE_EVENT = "supercode:keybindings-change"
 
 export type KeybindingOverride = {
-  disabled?: boolean;
-  shortcut?: string;
-};
+  disabled?: boolean
+  shortcut?: string
+}
 
-export type KeybindingOverrides = Record<string, KeybindingOverride>;
+export type KeybindingOverrides = Record<string, KeybindingOverride>
 
-const VALID_COMMANDS = new Set(
-  KEYBINDINGS.filter((row) => !row.fixed).map((row) => row.command),
-);
+const VALID_COMMANDS = new Set(KEYBINDINGS.filter((row) => !row.fixed).map((row) => row.command))
 
 const KEY_CODES: Record<string, string> = {
   " ": "Space",
@@ -1232,7 +1147,7 @@ const KEY_CODES: Record<string, string> = {
   "↓": "ArrowDown",
   "←": "ArrowLeft",
   "→": "ArrowRight",
-};
+}
 
 const DISPLAY_MODIFIERS: [string, string][] = IS_MAC
   ? [
@@ -1245,154 +1160,136 @@ const DISPLAY_MODIFIERS: [string, string][] = IS_MAC
       ["Ctrl+", "Control"],
       ["Alt+", "Option"],
       ["Shift+", "Shift"],
-    ];
+    ]
 
-const QUICK_COMPOSER_COMMAND = "App: Quick Composer";
-const ACTIVATE_RANGE_COMMAND = "Tab: Activate 1–8";
+const QUICK_COMPOSER_COMMAND = "App: Quick Composer"
+const ACTIVATE_RANGE_COMMAND = "Tab: Activate 1–8"
 
 /**
  * Every chord a command owns by default, in stored form. Grouped rows expand
  * to one chord per key so a rebind can never shadow a working shortcut.
  */
 function defaultShortcutsFor(command: string): string[] {
-  const row = KEYBINDINGS.find((entry) => entry.command === command);
-  if (!row) return [];
-  let rest = row.keys;
-  const modifiers: string[] = [];
+  const row = KEYBINDINGS.find((entry) => entry.command === command)
+  if (!row) return []
+  let rest = row.keys
+  const modifiers: string[] = []
   for (const [display, modifier] of DISPLAY_MODIFIERS) {
     if (rest.startsWith(display)) {
-      modifiers.push(modifier);
-      rest = rest.slice(display.length);
+      modifiers.push(modifier)
+      rest = rest.slice(display.length)
     }
   }
   const chords = (code: string) => {
-    const value = canonicalShortcut(
-      modifiers.length ? [...modifiers, code].join("+") : code,
-    );
-    return value ? [value] : [];
-  };
-  if (row.keys.includes("…")) {
-    return [1, 2, 3, 4, 5, 6, 7, 8].flatMap((digit) => chords(`Digit${digit}`));
+    const value = canonicalShortcut(modifiers.length ? [...modifiers, code].join("+") : code)
+    return value ? [value] : []
   }
-  if (/^[A-Za-z]$/.test(rest)) return chords(`Key${rest.toUpperCase()}`);
-  if (/^[0-9]$/.test(rest)) return chords(`Digit${rest}`);
-  if (KEY_CODES[rest]) return chords(KEY_CODES[rest]);
-  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(rest)) return chords(rest);
-  return [];
+  if (row.keys.includes("…")) {
+    return [1, 2, 3, 4, 5, 6, 7, 8].flatMap((digit) => chords(`Digit${digit}`))
+  }
+  if (/^[A-Za-z]$/.test(rest)) return chords(`Key${rest.toUpperCase()}`)
+  if (/^[0-9]$/.test(rest)) return chords(`Digit${rest}`)
+  if (KEY_CODES[rest]) return chords(KEY_CODES[rest])
+  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(rest)) return chords(rest)
+  return []
 }
 
 /** Chord to owning command, covering defaults, live overrides and Quick Composer. */
 function shortcutOwners(): Map<string, string> {
-  const owners = new Map<string, string>();
+  const owners = new Map<string, string>()
   for (const row of KEYBINDINGS) {
     // The Quick Composer chord is stored separately from the table.
     const chords =
-      row.command === QUICK_COMPOSER_COMMAND
-        ? [loadQuickComposerShortcut()]
-        : defaultShortcutsFor(row.command);
-    for (const chord of chords) owners.set(chord, row.command);
+      row.command === QUICK_COMPOSER_COMMAND ? [loadQuickComposerShortcut()] : defaultShortcutsFor(row.command)
+    for (const chord of chords) owners.set(chord, row.command)
   }
   for (const [command, override] of Object.entries(loadKeybindingOverrides())) {
-    if (override.shortcut) owners.set(override.shortcut, command);
+    if (override.shortcut) owners.set(override.shortcut, command)
   }
-  return owners;
+  return owners
 }
 
 function validateShortcut(command: string, shortcut: string): string {
-  const canonical = canonicalShortcut(shortcut);
-  if (!canonical) throw new Error("That combination is not a valid shortcut");
+  const canonical = canonicalShortcut(shortcut)
+  if (!canonical) throw new Error("That combination is not a valid shortcut")
   if (command === ACTIVATE_RANGE_COMMAND && !/Digit[1-8]$/.test(canonical)) {
-    throw new Error("Tab: Activate 1–8 needs a number key from 1 to 8");
+    throw new Error("Tab: Activate 1–8 needs a number key from 1 to 8")
   }
-  return canonical;
+  return canonical
 }
 
 /** Shared by both save paths so no chord can be claimed twice. */
-export function validateKeybindingShortcut(
-  command: string,
-  shortcut: string,
-): string {
-  const canonical = validateShortcut(command, shortcut);
-  const owner = shortcutOwners().get(canonical);
+export function validateKeybindingShortcut(command: string, shortcut: string): string {
+  const canonical = validateShortcut(command, shortcut)
+  const owner = shortcutOwners().get(canonical)
   if (owner && owner !== command) {
-    throw new Error(`Already used by ${owner}`);
+    throw new Error(`Already used by ${owner}`)
   }
-  return canonical;
+  return canonical
 }
 
-let cacheStorage: Storage | null = null;
-let cacheRaw: string | null = null;
-let cacheValue: KeybindingOverrides = {};
+let cacheStorage: Storage | null = null
+let cacheRaw: string | null = null
+let cacheValue: KeybindingOverrides = {}
 
 function parseKeybindingOverrides(raw: string | null): KeybindingOverrides {
-  const value = JSON.parse(raw ?? "{}");
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const next: KeybindingOverrides = {};
-  for (const [command, entry] of Object.entries(
-    value as Record<string, unknown>,
-  )) {
-    if (!VALID_COMMANDS.has(command) || !entry || typeof entry !== "object")
-      continue;
-    const override = entry as { disabled?: unknown; shortcut?: unknown };
-    const disabled = override.disabled === true;
+  const value = JSON.parse(raw ?? "{}")
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  const next: KeybindingOverrides = {}
+  for (const [command, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!VALID_COMMANDS.has(command) || !entry || typeof entry !== "object") continue
+    const override = entry as { disabled?: unknown; shortcut?: unknown }
+    const disabled = override.disabled === true
     const shortcut =
-      typeof override.shortcut === "string"
-        ? (canonicalShortcut(override.shortcut) ?? undefined)
-        : undefined;
-    if (shortcut) next[command] = { shortcut };
-    else if (disabled) next[command] = { disabled: true };
+      typeof override.shortcut === "string" ? (canonicalShortcut(override.shortcut) ?? undefined) : undefined
+    if (shortcut) next[command] = { shortcut }
+    else if (disabled) next[command] = { disabled: true }
   }
-  return next;
+  return next
 }
 
 /** Cached per raw value: this runs several times on every keydown. Returns a fresh object. */
 export function loadKeybindingOverrides(): KeybindingOverrides {
   try {
-    const storage = localStorage;
-    const raw = storage.getItem(KEYBINDING_OVERRIDES_KEY);
-    if (cacheStorage === storage && cacheRaw === raw) return { ...cacheValue };
-    const next = parseKeybindingOverrides(raw);
-    cacheStorage = storage;
-    cacheRaw = raw;
-    cacheValue = next;
-    return { ...next };
+    const storage = localStorage
+    const raw = storage.getItem(KEYBINDING_OVERRIDES_KEY)
+    if (cacheStorage === storage && cacheRaw === raw) return { ...cacheValue }
+    const next = parseKeybindingOverrides(raw)
+    cacheStorage = storage
+    cacheRaw = raw
+    cacheValue = next
+    return { ...next }
   } catch {
-    return {};
+    return {}
   }
 }
 
-export function saveKeybindingOverride(
-  command: string,
-  override: KeybindingOverride,
-): KeybindingOverrides {
-  const next = loadKeybindingOverrides();
-  if (override.disabled) next[command] = { disabled: true };
+export function saveKeybindingOverride(command: string, override: KeybindingOverride): KeybindingOverrides {
+  const next = loadKeybindingOverrides()
+  if (override.disabled) next[command] = { disabled: true }
   else if (override.shortcut) {
-    const shortcut = validateKeybindingShortcut(command, override.shortcut);
-    next[command] = { shortcut };
-  } else delete next[command];
+    const shortcut = validateKeybindingShortcut(command, override.shortcut)
+    next[command] = { shortcut }
+  } else delete next[command]
   try {
     if (Object.keys(next).length) {
-      localStorage.setItem(KEYBINDING_OVERRIDES_KEY, JSON.stringify(next));
+      localStorage.setItem(KEYBINDING_OVERRIDES_KEY, JSON.stringify(next))
     } else {
-      localStorage.removeItem(KEYBINDING_OVERRIDES_KEY);
+      localStorage.removeItem(KEYBINDING_OVERRIDES_KEY)
     }
   } catch {
-    throw new Error("Could not save shortcuts");
+    throw new Error("Could not save shortcuts")
   }
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(KEYBINDINGS_CHANGE_EVENT));
+    window.dispatchEvent(new CustomEvent(KEYBINDINGS_CHANGE_EVENT))
   }
-  return next;
+  return next
 }
 
 export type ShortcutEvent = Pick<KeyboardEvent, "code"> &
-  Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+  Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey">
 
-export function shortcutMatches(
-  shortcut: string,
-  event: ShortcutEvent,
-): boolean {
+export function shortcutMatches(shortcut: string, event: ShortcutEvent): boolean {
   // Copy the fields: real keyboard events expose modifiers as prototype
   // accessors, so spreading the event would silently drop all of them.
   return (
@@ -1403,74 +1300,60 @@ export function shortcutMatches(
       altKey: event.altKey,
       shiftKey: event.shiftKey,
     }) === shortcut
-  );
+  )
 }
 
 export function matchCustomKeybinding(event: ShortcutEvent): string | null {
   for (const [command, override] of Object.entries(loadKeybindingOverrides())) {
     if (override.shortcut && shortcutMatches(override.shortcut, event)) {
-      return command;
+      return command
     }
   }
-  return null;
+  return null
 }
 
-export function keybindingPressed(
-  command: string,
-  event: ShortcutEvent,
-  defaultMatch: boolean,
-): boolean {
-  const override = loadKeybindingOverrides()[command];
-  if (override?.disabled) return false;
-  if (override?.shortcut) return shortcutMatches(override.shortcut, event);
-  return defaultMatch;
+export function keybindingPressed(command: string, event: ShortcutEvent, defaultMatch: boolean): boolean {
+  const override = loadKeybindingOverrides()[command]
+  if (override?.disabled) return false
+  if (override?.shortcut) return shortcutMatches(override.shortcut, event)
+  return defaultMatch
 }
 
-export function keybindingShortcutLabel(
-  command: string,
-  fallback: string,
-): string | null {
-  const override = loadKeybindingOverrides()[command];
-  if (override?.disabled) return null;
-  return override?.shortcut
-    ? quickComposerShortcutLabel(override.shortcut)
-    : fallback;
+export function keybindingShortcutLabel(command: string, fallback: string): string | null {
+  const override = loadKeybindingOverrides()[command]
+  if (override?.disabled) return null
+  return override?.shortcut ? quickComposerShortcutLabel(override.shortcut) : fallback
 }
 
-export function keybindingShortcutTokens(
-  command: string,
-  fallback: string,
-): string | null {
-  const override = loadKeybindingOverrides()[command];
-  if (override?.disabled) return null;
-  return override?.shortcut ? shortcutTokens(override.shortcut) : fallback;
+export function keybindingShortcutTokens(command: string, fallback: string): string | null {
+  const override = loadKeybindingOverrides()[command]
+  if (override?.disabled) return null
+  return override?.shortcut ? shortcutTokens(override.shortcut) : fallback
 }
 
 export function subscribeKeybindings(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
+  if (typeof window === "undefined") return () => {}
   const onStorage = (event: StorageEvent) => {
-    if (event.key === KEYBINDING_OVERRIDES_KEY) onStoreChange();
-  };
-  window.addEventListener(KEYBINDINGS_CHANGE_EVENT, onStoreChange);
-  window.addEventListener("storage", onStorage);
+    if (event.key === KEYBINDING_OVERRIDES_KEY) onStoreChange()
+  }
+  window.addEventListener(KEYBINDINGS_CHANGE_EVENT, onStoreChange)
+  window.addEventListener("storage", onStorage)
   return () => {
-    window.removeEventListener(KEYBINDINGS_CHANGE_EVENT, onStoreChange);
-    window.removeEventListener("storage", onStorage);
-  };
+    window.removeEventListener(KEYBINDINGS_CHANGE_EVENT, onStoreChange)
+    window.removeEventListener("storage", onStorage)
+  }
 }
 
 export function currentKeybindings(): KeybindingRow[] {
-  const overrides = loadKeybindingOverrides();
+  const overrides = loadKeybindingOverrides()
   return KEYBINDINGS.map((row) => {
     if (row.command === "App: Quick Composer") {
       return {
         ...row,
-        keys: loadQuickComposerEnabled()
-          ? quickComposerShortcutLabel(loadQuickComposerShortcut())
-          : "Disabled",
-      };
+        keys: loadQuickComposerEnabled() ? quickComposerShortcutLabel(loadQuickComposerShortcut()) : "Disabled",
+      }
     }
-    const override = overrides[row.command];
+    const override = overrides[row.command]
     return {
       ...row,
       keys: override?.disabled
@@ -1478,20 +1361,17 @@ export function currentKeybindings(): KeybindingRow[] {
         : override?.shortcut
           ? quickComposerShortcutLabel(override.shortcut)
           : row.keys,
-    };
-  });
+    }
+  })
 }
 
-export function filterKeybindings(
-  rows: KeybindingRow[],
-  query: string,
-): KeybindingRow[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return rows;
+export function filterKeybindings(rows: KeybindingRow[], query: string): KeybindingRow[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return rows
   return rows.filter(
     (row) =>
       row.command.toLowerCase().includes(needle) ||
       row.keys.toLowerCase().includes(needle) ||
       row.when.toLowerCase().includes(needle),
-  );
+  )
 }

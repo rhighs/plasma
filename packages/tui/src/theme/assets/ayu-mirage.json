@@ -1,12 +1,6 @@
 {
   "base": {
-    "categorical": [
-      "tint",
-      "entity",
-      "string",
-      "keyword",
-      "constant"
-    ],
+    "categorical": ["tint", "entity", "string", "keyword", "constant"],
     "text": {
       "base": "$hue.neutral.200",
       "muted": "$hue.neutral.400",

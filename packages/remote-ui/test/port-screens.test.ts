@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test"
+import { DateTime } from "effect"
 
 /**
  * Bun cannot parse react-native's Flow entry (`import typeof`), so the platform
@@ -21,22 +22,14 @@ mock.module("react-native", () => ({
 
 const { resolve } = await import("../src/theme/resolve.js")
 const { sessionState, sessionStateColor, sessionStateLabel } = await import("../src/components/sessions.js")
-const {
-  cappedMachines,
-  filterSessionsByTab,
-  matchesSessionQuery,
-  sessionPageSize,
-  silentMachines,
-  workspaceNames,
-} = await import("../src/screens/sessions.js")
+const { cappedMachines, filterSessionsByTab, matchesSessionQuery, sessionPageSize, silentMachines, workspaceNames } =
+  await import("../src/screens/sessions.js")
 const { newSessionHero, workspaceKindLabel } = await import("../src/screens/new-session.js")
 const { diffFileCap, diffRangeLabel, diffState } = await import("../src/screens/diff.js")
-const { isCommandQuery, matchRank, searchDestinations, searchSessionEntries } = await import(
-  "../src/screens/search.js"
-)
+const { isCommandQuery, matchRank, searchDestinations, searchSessionEntries } = await import("../src/screens/search.js")
 
 import type { RemoteFrame } from "@supercode/schema/remote-frame"
-import type { RemoteMachine } from "@supercode/schema/remote-machine"
+import { RemoteMachine } from "@supercode/schema/remote-machine"
 import type { MachineSessions, SessionEntry } from "../src/data/index.js"
 
 const session = (session_id: string, extra: Partial<RemoteFrame.Session> = {}): RemoteFrame.Session => ({
@@ -54,12 +47,12 @@ const entry = (session_id: string, extra: Partial<RemoteFrame.Session> = {}): Se
 })
 
 const machine = (id: string, name: string, status: RemoteMachine.Status): RemoteMachine.Info => ({
-  id: id as RemoteMachine.ID,
+  id: RemoteMachine.ID.make(id),
   name,
   generation: 0,
   status,
   metadata_only: false,
-  created: { _tag: "Utc", epochMilliseconds: 0 } as unknown as RemoteMachine.Info["created"],
+  created: DateTime.makeUnsafe(0),
 })
 
 describe("the session card's state vocabulary", () => {
@@ -131,10 +124,11 @@ describe("what a list query can find", () => {
 
   test("a machine that did not answer is reported, not treated as empty", () => {
     const machines = [machine("mch_1", "workstation", "online"), machine("mch_2", "laptop", "offline")]
-    const answered: ReadonlyArray<MachineSessions> = [
-      { machine: machines[0]!, revision: 1, sessions: [] },
-    ]
-    expect(silentMachines(machines, answered).map((item) => item.id)).toEqual([machines[1]!.id])
+    const answeredMachine = machines[0]
+    const unansweredMachine = machines[1]
+    if (answeredMachine === undefined || unansweredMachine === undefined) throw new Error("test machines are missing")
+    const answered: ReadonlyArray<MachineSessions> = [{ machine: answeredMachine, revision: 1, sessions: [] }]
+    expect(silentMachines(machines, answered).map((item) => item.id)).toEqual([unansweredMachine.id])
     expect(silentMachines(machines, [])).toHaveLength(2)
   })
 
@@ -173,7 +167,9 @@ describe("starting a session", () => {
 
 describe("why a diff cannot be read", () => {
   test("the five reasons are distinct statements, in precedence order", () => {
-    expect(diffState({ sessionFound: false, machineStatus: "online", metadataOnly: false }).state).toBe("unknown-session")
+    expect(diffState({ sessionFound: false, machineStatus: "online", metadataOnly: false }).state).toBe(
+      "unknown-session",
+    )
     expect(diffState({ sessionFound: true, machineStatus: "revoked", metadataOnly: true }).state).toBe("revoked")
     // A policy the account set outranks a machine that is merely away: one is a
     // decision, the other a wait.
@@ -246,10 +242,7 @@ describe("the command palette", () => {
       "sc_old",
     ])
     // Both match; the newer one wins because the rank is equal.
-    expect(searchSessionEntries(entries, "parser").map((item) => item.session.session_id)).toEqual([
-      "sc_new",
-      "sc_old",
-    ])
+    expect(searchSessionEntries(entries, "parser").map((item) => item.session.session_id)).toEqual(["sc_new", "sc_old"])
     expect(searchSessionEntries(entries, "docs")).toHaveLength(1)
     expect(searchSessionEntries(entries, "nothing")).toEqual([])
   })

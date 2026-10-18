@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest"
 
-vi.mock("../../../platform/tauri/platform", () => ({ IS_MAC: true }));
+vi.mock("../../../platform/tauri/platform", () => ({ IS_MAC: true }))
 
 import {
   isGlobalShortcut,
@@ -8,7 +8,7 @@ import {
   quickComposerShortcutLabel,
   quickComposerShortcutPreview,
   shortcutFromKeyEvent,
-} from "./quickComposerShortcut";
+} from "./quickComposerShortcut"
 
 describe("quick composer shortcut", () => {
   it("records physical keys and displays the chosen combination", () => {
@@ -18,9 +18,9 @@ describe("quick composer shortcut", () => {
       ctrlKey: false,
       altKey: true,
       shiftKey: false,
-    });
-    expect(shortcut).toBe("Command+Option+KeyK");
-    expect(quickComposerShortcutLabel(shortcut!)).toBe("⌘⌥K");
+    })
+    expect(shortcut).toBe("Command+Option+KeyK")
+    expect(quickComposerShortcutLabel(shortcut!)).toBe("⌘⌥K")
     expect(
       quickComposerShortcutPreview({
         metaKey: true,
@@ -28,7 +28,7 @@ describe("quick composer shortcut", () => {
         altKey: false,
         shiftKey: false,
       }),
-    ).toBe("⌘");
+    ).toBe("⌘")
     expect(
       quickComposerShortcutPreview(
         {
@@ -39,7 +39,7 @@ describe("quick composer shortcut", () => {
         },
         "KeyK",
       ),
-    ).toBe("⌘K");
+    ).toBe("⌘K")
     expect(
       shortcutFromKeyEvent({
         code: "KeyK",
@@ -48,7 +48,7 @@ describe("quick composer shortcut", () => {
         altKey: false,
         shiftKey: false,
       }),
-    ).toBe("Command+KeyK");
+    ).toBe("Command+KeyK")
     expect(
       shortcutFromKeyEvent({
         code: "Digit2",
@@ -57,8 +57,8 @@ describe("quick composer shortcut", () => {
         altKey: false,
         shiftKey: true,
       }),
-    ).toBe("Control+Shift+Digit2");
-  });
+    ).toBe("Control+Shift+Digit2")
+  })
 
   it("rejects plain typing, modifier keys, and unsupported codes", () => {
     expect(
@@ -69,7 +69,7 @@ describe("quick composer shortcut", () => {
         altKey: false,
         shiftKey: true,
       }),
-    ).toBeNull();
+    ).toBeNull()
     expect(
       shortcutFromKeyEvent({
         code: "MetaLeft",
@@ -78,12 +78,12 @@ describe("quick composer shortcut", () => {
         altKey: false,
         shiftKey: false,
       }),
-    ).toBeNull();
-    expect(isShortcut("Shift+Space")).toBe(false);
-    expect(isShortcut("Command+Command+Space")).toBe(false);
-    expect(isShortcut("Command+KeyK")).toBe(true);
-    expect(isShortcut("Control+KeyK")).toBe(true);
-  });
+    ).toBeNull()
+    expect(isShortcut("Shift+Space")).toBe(false)
+    expect(isShortcut("Command+Command+Space")).toBe(false)
+    expect(isShortcut("Command+KeyK")).toBe(true)
+    expect(isShortcut("Control+KeyK")).toBe(true)
+  })
 
   it("records Option chords but keeps them out of OS-global hotkeys", () => {
     const alt = shortcutFromKeyEvent({
@@ -92,16 +92,16 @@ describe("quick composer shortcut", () => {
       ctrlKey: false,
       altKey: true,
       shiftKey: false,
-    });
-    expect(alt).toBe("Option+KeyK");
+    })
+    expect(alt).toBe("Option+KeyK")
     const altShift = shortcutFromKeyEvent({
       code: "KeyK",
       metaKey: false,
       ctrlKey: false,
       altKey: true,
       shiftKey: true,
-    });
-    expect(altShift).toBe("Option+Shift+KeyK");
+    })
+    expect(altShift).toBe("Option+Shift+KeyK")
     expect(
       shortcutFromKeyEvent({
         code: "KeyK",
@@ -110,10 +110,10 @@ describe("quick composer shortcut", () => {
         altKey: false,
         shiftKey: true,
       }),
-    ).toBeNull();
+    ).toBeNull()
 
-    expect(isShortcut("Option+KeyK")).toBe(true);
-    expect(isGlobalShortcut("Option+KeyK")).toBe(false);
-    expect(isGlobalShortcut("Control+Option+KeyK")).toBe(true);
-  });
-});
+    expect(isShortcut("Option+KeyK")).toBe(true)
+    expect(isGlobalShortcut("Option+KeyK")).toBe(false)
+    expect(isGlobalShortcut("Control+Option+KeyK")).toBe(true)
+  })
+})

@@ -23,7 +23,9 @@ export interface Interface {
   /** Starts execution while idle or joins the active execution. */
   readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, SessionRunner.RunError>
   /** Reserves a recovered execution before asynchronous restart preparation finishes. */
-  readonly reserveRecovery: (sessionID: SessionSchema.ID) => Effect.Effect<SessionRunCoordinator.Reservation | undefined>
+  readonly reserveRecovery: (
+    sessionID: SessionSchema.ID,
+  ) => Effect.Effect<SessionRunCoordinator.Reservation | undefined>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**

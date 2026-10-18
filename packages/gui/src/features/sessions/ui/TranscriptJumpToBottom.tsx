@@ -1,40 +1,36 @@
-import { useState, useSyncExternalStore } from "react";
-import { ChevronDown } from "../../../shared/ui/icons";
+import { useState, useSyncExternalStore } from "react"
+import { ChevronDown } from "../../../shared/ui/icons"
 
 /** Scroll events update the button without rerendering the session pane. */
 export function useTranscriptJumpVisibility() {
   const [visibility] = useState(() => {
-    let visible = false;
-    const listeners = new Set<() => void>();
+    let visible = false
+    const listeners = new Set<() => void>()
     return {
       getSnapshot: () => visible,
       subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+        listeners.add(listener)
+        return () => listeners.delete(listener)
       },
       setVisible: (next: boolean) => {
-        if (visible === next) return;
-        visible = next;
-        for (const listener of listeners) listener();
+        if (visible === next) return
+        visible = next
+        for (const listener of listeners) listener()
       },
-    };
-  });
-  return visibility;
+    }
+  })
+  return visibility
 }
 
 export function TranscriptJumpToBottom({
   visibility,
   onJump,
 }: {
-  visibility: ReturnType<typeof useTranscriptJumpVisibility>;
-  onJump: () => void;
+  visibility: ReturnType<typeof useTranscriptJumpVisibility>
+  onJump: () => void
 }) {
-  const visible = useSyncExternalStore(
-    visibility.subscribe,
-    visibility.getSnapshot,
-    visibility.getSnapshot,
-  );
-  if (!visible) return null;
+  const visible = useSyncExternalStore(visibility.subscribe, visibility.getSnapshot, visibility.getSnapshot)
+  if (!visible) return null
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-2 z-30 flex justify-center">
       <button
@@ -48,5 +44,5 @@ export function TranscriptJumpToBottom({
         <ChevronDown className="size-4" strokeWidth={2} />
       </button>
     </div>
-  );
+  )
 }

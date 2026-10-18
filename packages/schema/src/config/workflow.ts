@@ -16,11 +16,9 @@ export const Info = Schema.Struct({
   max_tasks: PositiveInt.pipe(optional).annotate({
     description: "Most tasks one workflow run may start in total, including retries. Defaults to 40.",
   }),
-  size: Schema.Literals(["small", "medium", "large", "unrestricted"])
-    .pipe(optional)
-    .annotate({
-      description:
-        "How many agents an authored dynamic workflow should aim for: small under 5, medium under 15, large under 50, unrestricted no advice. Defaults to medium.",
-    }),
+  size: Schema.Literals(["small", "medium", "large", "unrestricted"]).pipe(optional).annotate({
+    description:
+      "How many agents an authored dynamic workflow should aim for: small under 5, medium under 15, large under 50, unrestricted no advice. Defaults to medium.",
+  }),
 }).annotate({ identifier: "Config.Workflow" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}

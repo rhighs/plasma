@@ -39,14 +39,16 @@ export function sparkline(values: readonly number[], options: SparklineOptions) 
     return Array.from({ length: width }, (_, cell) => {
       const left = points[cell * 2]
       const right = points[cell * 2 + 1]
-      return BRAILLE_CELLS[(left === undefined ? 0 : height(left, min, range, 4)) * 5 + (right === undefined ? 0 : height(right, min, range, 4))]!
+      return BRAILLE_CELLS[
+        (left === undefined ? 0 : height(left, min, range, 4)) * 5 +
+          (right === undefined ? 0 : height(right, min, range, 4))
+      ]!
     }).join("")
   }
   const glyphs = GLYPHS[options.ramp]
-  return Array.from(
-    { length: width },
-    (_, cell) => glyphs[height(points[cell]!, min, range, glyphs.length - 1)]!,
-  ).join("")
+  return Array.from({ length: width }, (_, cell) => glyphs[height(points[cell]!, min, range, glyphs.length - 1)]!).join(
+    "",
+  )
 }
 
 function height(value: number, min: number, range: number, max: number) {

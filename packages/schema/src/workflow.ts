@@ -31,7 +31,17 @@ export const StepState = Schema.Literals([
 ])
 export type StepState = typeof StepState.Type
 
-export const StepKind = Schema.Literals(["task", "shell", "verify", "approve", "phase", "log", "criterion", "message", "step"])
+export const StepKind = Schema.Literals([
+  "task",
+  "shell",
+  "verify",
+  "approve",
+  "phase",
+  "log",
+  "criterion",
+  "message",
+  "step",
+])
 export type StepKind = typeof StepKind.Type
 
 export const Source = Schema.Literals(["builtin", "project", "global", "dynamic"])

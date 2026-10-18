@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FsEntry } from "../../../platform/tauri/fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { FsEntry } from "../../../platform/tauri/fs"
 import {
   forgetDir,
   listCachedDir,
@@ -8,9 +8,9 @@ import {
   refreshCachedDirs,
   refreshDir,
   subscribeDirsChanged,
-} from "./fileTree";
+} from "./fileTree"
 
-const root = "/tmp/empty-project";
+const root = "/tmp/empty-project"
 
 function entry(name: string): FsEntry {
   return {
@@ -18,64 +18,64 @@ function entry(name: string): FsEntry {
     path: `${root}/${name}`,
     isDir: false,
     ignored: false,
-  };
+  }
 }
 
-const listDir = vi.fn<(path: string) => Promise<FsEntry[]>>();
+const listDir = vi.fn<(path: string) => Promise<FsEntry[]>>()
 
 vi.mock("../../../platform/tauri/fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../platform/tauri/fs")>();
+  const actual = await importOriginal<typeof import("../../../platform/tauri/fs")>()
   return {
     ...actual,
     listDir: (path: string) => listDir(path),
-  };
-});
+  }
+})
 
 describe("fileTree cache", () => {
   beforeEach(() => {
-    forgetDir(root);
-    listDir.mockReset();
-  });
+    forgetDir(root)
+    listDir.mockReset()
+  })
 
   afterEach(() => {
-    vi.useRealTimers();
-  });
+    vi.useRealTimers()
+  })
 
   it("keeps the first listing until refreshDir", async () => {
-    listDir.mockResolvedValueOnce([]);
-    await listCachedDir(root);
-    expect(peekDir(root)).toEqual([]);
+    listDir.mockResolvedValueOnce([])
+    await listCachedDir(root)
+    expect(peekDir(root)).toEqual([])
 
-    listDir.mockResolvedValueOnce([entry("hello.ts")]);
-    expect(await listCachedDir(root)).toEqual([]);
-    expect(listDir).toHaveBeenCalledTimes(1);
+    listDir.mockResolvedValueOnce([entry("hello.ts")])
+    expect(await listCachedDir(root)).toEqual([])
+    expect(listDir).toHaveBeenCalledTimes(1)
 
-    expect(await refreshDir(root)).toEqual([entry("hello.ts")]);
-    expect(peekDir(root)).toEqual([entry("hello.ts")]);
-  });
+    expect(await refreshDir(root)).toEqual([entry("hello.ts")])
+    expect(peekDir(root)).toEqual([entry("hello.ts")])
+  })
 
   it("refreshCachedDirs re-lists every cached folder", async () => {
-    listDir.mockResolvedValueOnce([]);
-    await listCachedDir(root);
-    listDir.mockResolvedValueOnce([entry("created.ts")]);
-    await refreshCachedDirs();
-    expect(peekDir(root)).toEqual([entry("created.ts")]);
-  });
+    listDir.mockResolvedValueOnce([])
+    await listCachedDir(root)
+    listDir.mockResolvedValueOnce([entry("created.ts")])
+    await refreshCachedDirs()
+    expect(peekDir(root)).toEqual([entry("created.ts")])
+  })
 
   it("notifyDirsChanged refreshes the cache and tells listeners", async () => {
-    vi.useFakeTimers();
-    listDir.mockResolvedValueOnce([]);
-    await listCachedDir(root);
+    vi.useFakeTimers()
+    listDir.mockResolvedValueOnce([])
+    await listCachedDir(root)
 
-    const onChange = vi.fn();
-    const stop = subscribeDirsChanged(onChange);
-    listDir.mockResolvedValueOnce([entry("from-agent.ts")]);
-    notifyDirsChanged();
-    expect(peekDir(root)).toEqual([]);
+    const onChange = vi.fn()
+    const stop = subscribeDirsChanged(onChange)
+    listDir.mockResolvedValueOnce([entry("from-agent.ts")])
+    notifyDirsChanged()
+    expect(peekDir(root)).toEqual([])
 
-    await vi.runAllTimersAsync();
-    expect(peekDir(root)).toEqual([entry("from-agent.ts")]);
-    expect(onChange).toHaveBeenCalledTimes(1);
-    stop();
-  });
-});
+    await vi.runAllTimersAsync()
+    expect(peekDir(root)).toEqual([entry("from-agent.ts")])
+    expect(onChange).toHaveBeenCalledTimes(1)
+    stop()
+  })
+})

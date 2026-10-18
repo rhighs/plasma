@@ -1,14 +1,14 @@
-import { CheckRepairForm, type CheckRepair } from "./CheckRepairForm";
+import { CheckRepairForm, type CheckRepair } from "./CheckRepairForm"
 import {
   CheckRepairProgress,
   CheckRepairStatus,
   findCheckRepair,
   useCheckRepairs,
   type RepairGroup,
-} from "./CheckRepairProgress";
-import { CheckEvidence } from "./CheckEvidence";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useId, useRef, useState } from "react";
+} from "./CheckRepairProgress"
+import { CheckEvidence } from "./CheckEvidence"
+import { openUrl } from "@tauri-apps/plugin-opener"
+import { useEffect, useId, useRef, useState } from "react"
 import {
   AlertCircle,
   CheckCircle,
@@ -22,8 +22,8 @@ import {
   RefreshCw,
   Sparkles,
   type IconComponent,
-} from "../../../shared/ui/icons";
-import type { GithubPrChecksView } from "../hooks/useGithubPrChecks";
+} from "../../../shared/ui/icons"
+import type { GithubPrChecksView } from "../hooks/useGithubPrChecks"
 import {
   CHECK_STATES,
   checkDuration,
@@ -38,51 +38,50 @@ import {
   type GithubPrChecksOverall,
   type GithubPrCheckState,
   type GithubCheckDetails,
-} from "../model/githubPrChecks";
+} from "../model/githubPrChecks"
 
-const TAB =
-  "relative flex h-9 items-center gap-1.5 text-[12px] leading-none select-none";
+const TAB = "relative flex h-9 items-center gap-1.5 text-[12px] leading-none select-none"
 
 function overallMark(overall: GithubPrChecksOverall): {
-  Icon: IconComponent;
-  className: string;
+  Icon: IconComponent
+  className: string
 } {
   switch (overall.kind) {
     case "loading":
-      return { Icon: LoaderCircle, className: "animate-spin text-content/45" };
+      return { Icon: LoaderCircle, className: "animate-spin text-content/45" }
     case "error":
-      return { Icon: AlertCircle, className: "text-rose-400/90" };
+      return { Icon: AlertCircle, className: "text-rose-400/90" }
     case "fail":
-      return { Icon: CircleX, className: "text-rose-400/90" };
+      return { Icon: CircleX, className: "text-rose-400/90" }
     case "pending":
       return {
         Icon: LoaderCircle,
         className: "animate-spin text-amber-400/70",
-      };
+      }
     case "pass":
-      return { Icon: CheckCircle, className: "text-emerald-400/90" };
+      return { Icon: CheckCircle, className: "text-emerald-400/90" }
     case "neutral":
-      return { Icon: CircleDashed, className: "text-content/45" };
+      return { Icon: CircleDashed, className: "text-content/45" }
   }
 }
 
 function checkMark(state: GithubPrCheckState): {
-  Icon: IconComponent;
-  className: string;
+  Icon: IconComponent
+  className: string
 } {
   switch (state) {
     case "pass":
-      return { Icon: CheckCircle, className: "text-emerald-400/90" };
+      return { Icon: CheckCircle, className: "text-emerald-400/90" }
     case "fail":
-      return { Icon: CircleX, className: "text-rose-400/90" };
+      return { Icon: CircleX, className: "text-rose-400/90" }
     case "pending":
-      return { Icon: LoaderCircle, className: "animate-spin text-content/55" };
+      return { Icon: LoaderCircle, className: "animate-spin text-content/55" }
     case "cancel":
-      return { Icon: Minus, className: "text-content/45" };
+      return { Icon: Minus, className: "text-content/45" }
     case "unknown":
-      return { Icon: CircleHelp, className: "text-content/45" };
+      return { Icon: CircleHelp, className: "text-content/45" }
     case "skipping":
-      return { Icon: CircleDashed, className: "text-content/40" };
+      return { Icon: CircleDashed, className: "text-content/40" }
   }
 }
 
@@ -92,14 +91,13 @@ export function PrChecksTab({
   selected,
   onSelect,
 }: {
-  overall: GithubPrChecksOverall;
-  selected: boolean;
-  onSelect: () => void;
+  overall: GithubPrChecksOverall
+  selected: boolean
+  onSelect: () => void
 }) {
-  const mark = overallMark(overall);
-  const label = `Checks: ${overall.description}`;
-  const failClass =
-    mark.className.split(" ").find((entry) => entry.startsWith("text-")) ?? "";
+  const mark = overallMark(overall)
+  const label = `Checks: ${overall.description}`
+  const failClass = mark.className.split(" ").find((entry) => entry.startsWith("text-")) ?? ""
   return (
     <button
       type="button"
@@ -111,44 +109,33 @@ export function PrChecksTab({
       className={`${TAB} ${selected ? "text-content" : "text-content/50 hover:text-content"}`}
     >
       <span className="leading-none">Checks</span>
-      <mark.Icon
-        className={`size-3.5 shrink-0 ${mark.className}`}
-        strokeWidth={1.75}
-      />
+      <mark.Icon className={`size-3.5 shrink-0 ${mark.className}`} strokeWidth={1.75} />
       {overall.kind === "fail" ? (
-        <span className={`tabular-nums leading-none ${failClass}`}>
-          {overall.failed}
-        </span>
+        <span className={`tabular-nums leading-none ${failClass}`}>{overall.failed}</span>
       ) : null}
-      {selected ? (
-        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" />
-      ) : null}
+      {selected ? <span className="absolute inset-x-0 bottom-0 h-0.5 bg-content" /> : null}
     </button>
-  );
+  )
 }
 
 const REFRESH_BUTTON =
-  "grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-content/45";
+  "grid size-6 shrink-0 place-items-center rounded-md text-content/45 hover:bg-content/10 hover:text-content disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-content/45"
 
-function selectedChecksStillFailed(
-  selected: readonly GithubPrCheck[],
-  current: readonly GithubPrCheck[],
-): boolean {
-  const failures = new Map<string, number>();
-  const identity = (check: GithubPrCheck) =>
-    JSON.stringify([check.workflow, check.name, check.url]);
+function selectedChecksStillFailed(selected: readonly GithubPrCheck[], current: readonly GithubPrCheck[]): boolean {
+  const failures = new Map<string, number>()
+  const identity = (check: GithubPrCheck) => JSON.stringify([check.workflow, check.name, check.url])
   for (const check of current) {
-    if (check.state !== "fail") continue;
-    const key = identity(check);
-    failures.set(key, (failures.get(key) ?? 0) + 1);
+    if (check.state !== "fail") continue
+    const key = identity(check)
+    failures.set(key, (failures.get(key) ?? 0) + 1)
   }
   return selected.every((check) => {
-    const key = identity(check);
-    const count = failures.get(key) ?? 0;
-    if (count === 0) return false;
-    failures.set(key, count - 1);
-    return true;
-  });
+    const key = identity(check)
+    const count = failures.get(key) ?? 0
+    if (count === 0) return false
+    failures.set(key, count - 1)
+    return true
+  })
 }
 
 function PrCheckRow({
@@ -165,104 +152,90 @@ function PrCheckRow({
   wideStatus,
   revealToken,
 }: {
-  check: GithubPrCheck;
-  cwd: string;
-  repo: string;
-  headOid: string;
-  autoExpand: boolean;
-  refreshToken: unknown;
-  onFix?: (anchor: HTMLButtonElement) => void;
-  fixDisabled?: boolean;
-  fixAnchor?: HTMLButtonElement;
-  repairItem?: RepairGroup["items"][number];
-  wideStatus: boolean;
-  revealToken?: number;
+  check: GithubPrCheck
+  cwd: string
+  repo: string
+  headOid: string
+  autoExpand: boolean
+  refreshToken: unknown
+  onFix?: (anchor: HTMLButtonElement) => void
+  fixDisabled?: boolean
+  fixAnchor?: HTMLButtonElement
+  repairItem?: RepairGroup["items"][number]
+  wideStatus: boolean
+  revealToken?: number
 }) {
-  const rowRef = useRef<HTMLLIElement>(null);
-  const fixRef = useRef<HTMLButtonElement>(null);
-  const fixOpen = Boolean(fixAnchor && fixAnchor === fixRef.current);
-  const jobId = githubActionsJobId(check.url, repo);
-  const expandable = Boolean(cwd && jobId);
-  const [expanded, setExpanded] = useState(autoExpand && expandable);
+  const rowRef = useRef<HTMLLIElement>(null)
+  const fixRef = useRef<HTMLButtonElement>(null)
+  const fixOpen = Boolean(fixAnchor && fixAnchor === fixRef.current)
+  const jobId = githubActionsJobId(check.url, repo)
+  const expandable = Boolean(cwd && jobId)
+  const [expanded, setExpanded] = useState(autoExpand && expandable)
   useEffect(() => {
-    if (!revealToken) return;
-    if (expandable) setExpanded(true);
-    const row = rowRef.current;
-    if (!row) return;
-    row.focus({ preventScroll: true });
-    const scroller = row.closest<HTMLElement>("[data-inbox-detail-scroll]");
-    if (!scroller) return;
-    const bounds = scroller.getBoundingClientRect();
-    const scaleY = scroller.offsetHeight
-      ? bounds.height / scroller.offsetHeight
-      : 1;
+    if (!revealToken) return
+    if (expandable) setExpanded(true)
+    const row = rowRef.current
+    if (!row) return
+    row.focus({ preventScroll: true })
+    const scroller = row.closest<HTMLElement>("[data-inbox-detail-scroll]")
+    if (!scroller) return
+    const bounds = scroller.getBoundingClientRect()
+    const scaleY = scroller.offsetHeight ? bounds.height / scroller.offsetHeight : 1
     // scrollIntoView also scrolls hidden ancestors, including the desktop shell.
     // Move only the PR viewport, accounting for browser preview zoom.
-    scroller.scrollTop +=
-      (row.getBoundingClientRect().top - bounds.top) / (scaleY || 1) -
-      scroller.clientTop;
-  }, [revealToken, expandable]);
-  const [details, setDetails] = useState<GithubCheckDetails | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const detailsId = useId();
-  const detailsKey = JSON.stringify([
-    cwd,
-    repo,
-    headOid,
-    jobId,
-    check.state,
-    check.startedAt,
-    check.completedAt,
-  ]);
+    scroller.scrollTop += (row.getBoundingClientRect().top - bounds.top) / (scaleY || 1) - scroller.clientTop
+  }, [revealToken, expandable])
+  const [details, setDetails] = useState<GithubCheckDetails | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const detailsId = useId()
+  const detailsKey = JSON.stringify([cwd, repo, headOid, jobId, check.state, check.startedAt, check.completedAt])
   useEffect(() => {
-    if (autoExpand && expandable) setExpanded(true);
-  }, [autoExpand, expandable]);
+    if (autoExpand && expandable) setExpanded(true)
+  }, [autoExpand, expandable])
   useEffect(() => {
-    setDetails(null);
-  }, [detailsKey]);
+    setDetails(null)
+  }, [detailsKey])
   useEffect(() => {
-    if (!expanded || !jobId || !cwd) return;
-    let active = true;
-    setLoading(true);
-    setError(null);
+    if (!expanded || !jobId || !cwd) return
+    let active = true
+    setLoading(true)
+    setError(null)
     // Routine polls keep evidence mounted while fetching updated job steps.
     fetchGithubCheckDetails(cwd, repo, jobId)
       .then(
         (result) => {
-          if (active) setDetails(result);
+          if (active) setDetails(result)
         },
         (reason: unknown) => {
-          if (active)
-            setError(reason instanceof Error ? reason.message : String(reason));
+          if (active) setError(reason instanceof Error ? reason.message : String(reason))
         },
       )
       .finally(() => {
-        if (active) setLoading(false);
-      });
+        if (active) setLoading(false)
+      })
     return () => {
-      active = false;
-    };
-  }, [expanded, cwd, repo, jobId, detailsKey, refreshToken, retry]);
-  const mark = checkMark(check.state);
-  const status = checkStateLabel(check.state);
-  const duration = checkDuration(check.startedAt, check.completedAt);
-  const workflow = check.workflow.trim();
-  const meta = [workflow, status, duration].filter((part) => part).join(" · ");
+      active = false
+    }
+  }, [expanded, cwd, repo, jobId, detailsKey, refreshToken, retry])
+  const mark = checkMark(check.state)
+  const status = checkStateLabel(check.state)
+  const duration = checkDuration(check.startedAt, check.completedAt)
+  const workflow = check.workflow.trim()
+  const meta = [workflow, status, duration].filter((part) => part).join(" · ")
   const failedStep = details?.steps
     .filter((step) => step.state === "fail")
     .map((step) => step.name)
-    .join(", ");
+    .join(", ")
   const failureMessage = details?.annotations
     .find((annotation) => annotation.level === "failure")
     ?.message.split(/\r?\n/)
-    .find((line) => line.trim());
-  const subtitle =
-    failureMessage || (failedStep ? `Failed at ${failedStep}` : status);
-  const title = `${check.name} · ${status}${duration ? `, took ${duration}` : ""}${workflow ? `, ${workflow}` : ""}`;
-  const url = check.url;
-  const linked = isHttpUrl(url);
+    .find((line) => line.trim())
+  const subtitle = failureMessage || (failedStep ? `Failed at ${failedStep}` : status)
+  const title = `${check.name} · ${status}${duration ? `, took ${duration}` : ""}${workflow ? `, ${workflow}` : ""}`
+  const url = check.url
+  const linked = isHttpUrl(url)
   const body = (
     <>
       <span className="grid h-7 w-5 shrink-0 place-items-center">
@@ -297,15 +270,10 @@ function PrCheckRow({
         </span>
       </span>
     </>
-  );
-  const className =
-    "flex w-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left";
+  )
+  const className = "flex w-full min-w-0 flex-1 items-center gap-2.5 rounded-md text-left"
   return (
-    <li
-      ref={rowRef}
-      tabIndex={-1}
-      className={`min-w-0 rounded-xl outline-none ${expanded ? "bg-content/[0.02]" : ""}`}
-    >
+    <li ref={rowRef} tabIndex={-1} className={`min-w-0 rounded-xl outline-none ${expanded ? "bg-content/[0.02]" : ""}`}>
       <div className="group/check flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 hover:bg-content/[0.02] @max-[420px]/checks:gap-1">
         {expandable ? (
           <button
@@ -339,11 +307,7 @@ function PrCheckRow({
           {repairItem ? (
             <CheckRepairStatus item={repairItem} />
           ) : (
-            <span
-              className={`text-[11px] ${mark.className.replace("animate-spin", "")}`}
-            >
-              {status}
-            </span>
+            <span className={`text-[11px] ${mark.className.replace("animate-spin", "")}`}>{status}</span>
           )}
         </span>
         <span className="mr-1 w-11 shrink-0 whitespace-nowrap text-right text-[10px] tabular-nums text-content/40 @max-[480px]/checks:hidden">
@@ -398,19 +362,10 @@ function PrCheckRow({
         )}
       </div>
       {expanded ? (
-        <div
-          id={detailsId}
-          className="min-w-0 space-y-3 py-3 pl-10 pr-3 text-[12px] @max-[420px]/checks:pl-3"
-        >
+        <div id={detailsId} className="min-w-0 space-y-3 py-3 pl-10 pr-3 text-[12px] @max-[420px]/checks:pl-3">
           {loading && !details ? (
-            <p
-              role="status"
-              className="flex items-center gap-2 px-2 py-1 text-content/50"
-            >
-              <LoaderCircle
-                className="size-4 shrink-0 animate-spin"
-                strokeWidth={1.75}
-              />
+            <p role="status" className="flex items-center gap-2 px-2 py-1 text-content/50">
+              <LoaderCircle className="size-4 shrink-0 animate-spin" strokeWidth={1.75} />
               Loading steps…
             </p>
           ) : null}
@@ -430,12 +385,7 @@ function PrCheckRow({
           {details ? (
             <>
               {details.annotations.length ? (
-                <CheckEvidence
-                  annotations={details.annotations}
-                  cwd={cwd}
-                  repo={repo}
-                  headOid={headOid}
-                />
+                <CheckEvidence annotations={details.annotations} cwd={cwd} repo={repo} headOid={headOid} />
               ) : null}
               {details.steps.length ? (
                 <details className="group/steps">
@@ -448,41 +398,30 @@ function PrCheckRow({
                   </summary>
                   <ol className="space-y-1" aria-label={`${check.name} steps`}>
                     {details.steps.map((step, index) => {
-                      const stepMark = checkMark(step.state);
+                      const stepMark = checkMark(step.state)
                       return (
                         <li
                           key={index}
                           className={`flex items-center gap-2 rounded px-2 py-1 ${step.state === "fail" ? "bg-rose-400/5" : ""}`}
                         >
-                          <stepMark.Icon
-                            className={`size-4 shrink-0 ${stepMark.className}`}
-                            strokeWidth={1.75}
-                          />
+                          <stepMark.Icon className={`size-4 shrink-0 ${stepMark.className}`} strokeWidth={1.75} />
                           <span className="min-w-0 flex-1 break-words text-content/80">
                             {step.name}
-                            <span className="sr-only">
-                              : {checkStateLabel(step.state)}
-                            </span>
+                            <span className="sr-only">: {checkStateLabel(step.state)}</span>
                           </span>
                           <span className="shrink-0 tabular-nums text-content/45">
                             {checkDuration(step.startedAt, step.completedAt)}
                           </span>
                         </li>
-                      );
+                      )
                     })}
                   </ol>
                 </details>
               ) : (
-                <p className="text-content/50">
-                  No steps reported for this job.
-                </p>
+                <p className="text-content/50">No steps reported for this job.</p>
               )}
-              {check.state === "fail" &&
-              !details.annotations.length &&
-              !details.notice ? (
-                <p className="mt-3 text-content/50">
-                  No error annotations reported. View the full log on GitHub.
-                </p>
+              {check.state === "fail" && !details.annotations.length && !details.notice ? (
+                <p className="mt-3 text-content/50">No error annotations reported. View the full log on GitHub.</p>
               ) : null}
               {details.notice ? (
                 <p role="status" className="mt-3 text-content/50">
@@ -494,7 +433,7 @@ function PrCheckRow({
         </div>
       ) : null}
     </li>
-  );
+  )
 }
 
 /**
@@ -509,49 +448,44 @@ export function InboxPrChecks({
   repo = "",
   repair,
 }: {
-  view: GithubPrChecksView;
-  onRefresh: () => void;
-  cwd?: string;
-  repo?: string;
-  repair?: CheckRepair;
+  view: GithubPrChecksView
+  onRefresh: () => void
+  cwd?: string
+  repo?: string
+  repair?: CheckRepair
 }) {
-  const { checks, loading, refreshing, error, stale } = view;
-  const repairGroups = useCheckRepairs(cwd, repo, repair?.number, view);
-  const revealScope = JSON.stringify([
-    cwd,
-    repo,
-    repair?.number,
-    checks?.headOid,
-  ]);
+  const { checks, loading, refreshing, error, stale } = view
+  const repairGroups = useCheckRepairs(cwd, repo, repair?.number, view)
+  const revealScope = JSON.stringify([cwd, repo, repair?.number, checks?.headOid])
   const [revealed, setRevealed] = useState<{
-    name: string;
-    workflow: string;
-    scope: string;
-    token: number;
-  } | null>(null);
-  const [filter, setFilter] = useState<"attention" | "all">("attention");
-  const [showOthers, setShowOthers] = useState(false);
-  const allFixRef = useRef<HTMLButtonElement>(null);
+    name: string
+    workflow: string
+    scope: string
+    token: number
+  } | null>(null)
+  const [filter, setFilter] = useState<"attention" | "all">("attention")
+  const [showOthers, setShowOthers] = useState(false)
+  const allFixRef = useRef<HTMLButtonElement>(null)
   const [selection, setSelection] = useState<{
-    checks: GithubPrCheck[];
-    anchor: HTMLButtonElement;
-    scope: string;
-  } | null>(null);
+    checks: GithubPrCheck[]
+    anchor: HTMLButtonElement
+    scope: string
+  } | null>(null)
   const selectionValid = Boolean(
     selection &&
       checks &&
       selection.scope === revealScope &&
       selectedChecksStillFailed(selection.checks, checks.checks),
-  );
+  )
   useEffect(() => {
-    if (selection && !selectionValid) setSelection(null);
-  }, [selection, selectionValid]);
+    if (selection && !selectionValid) setSelection(null)
+  }, [selection, selectionValid])
   if (loading) {
     return (
       <div className="flex justify-center py-10 text-content/40">
         <LoaderCircle className="size-4 animate-spin" strokeWidth={1.75} />
       </div>
-    );
+    )
   }
   if (!checks && error) {
     return (
@@ -570,21 +504,17 @@ export function InboxPrChecks({
           Retry
         </button>
       </div>
-    );
+    )
   }
-  const rows = checks ? sortChecks(checks.checks) : [];
-  const counts = countChecks(rows);
-  const attention =
-    counts.fail + counts.pending + counts.cancel + counts.unknown;
-  const activeFilter = attention ? filter : "all";
+  const rows = checks ? sortChecks(checks.checks) : []
+  const counts = countChecks(rows)
+  const attention = counts.fail + counts.pending + counts.cancel + counts.unknown
+  const activeFilter = attention ? filter : "all"
   const groups = CHECK_STATES.map((state) => ({
     state,
     rows: rows.filter((row) => row.state === state),
-    hidden:
-      activeFilter === "attention" &&
-      !showOthers &&
-      (state === "pass" || state === "skipping"),
-  }));
+    hidden: activeFilter === "attention" && !showOthers && (state === "pass" || state === "skipping"),
+  }))
   const headline = counts.fail
     ? `${counts.fail} ${counts.fail === 1 ? "check needs" : "checks need"} a fix`
     : counts.pending
@@ -593,8 +523,8 @@ export function InboxPrChecks({
         ? `${attention} ${attention === 1 ? "check needs" : "checks need"} attention`
         : counts.pass
           ? "Checks passed"
-          : "No checks ran";
-  const summary = describeCheckCounts({ ...counts, fail: 0 });
+          : "No checks ran"
+  const summary = describeCheckCounts({ ...counts, fail: 0 })
   return (
     <section
       data-inbox-pr-checks
@@ -632,17 +562,12 @@ export function InboxPrChecks({
               }
               aria-haspopup="dialog"
               aria-label="Fix all failed"
-              aria-expanded={Boolean(
-                selection && selection.anchor === allFixRef.current,
-              )}
+              aria-expanded={Boolean(selection && selection.anchor === allFixRef.current)}
               className="primary-action inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium focus-visible:outline focus-visible:outline-1 focus-visible:outline-content/50"
             >
               <Sparkles className="size-3.5" strokeWidth={1.75} />
               Fix all failed
-              <span
-                aria-hidden="true"
-                className="ml-1 border-l border-current/20 pl-2 text-[10px] opacity-55"
-              >
+              <span aria-hidden="true" className="ml-1 border-l border-current/20 pl-2 text-[10px] opacity-55">
                 {counts.fail}
               </span>
             </button>
@@ -656,10 +581,7 @@ export function InboxPrChecks({
             className={REFRESH_BUTTON}
           >
             {refreshing ? (
-              <LoaderCircle
-                className="size-3.5 animate-spin"
-                strokeWidth={1.75}
-              />
+              <LoaderCircle className="size-3.5 animate-spin" strokeWidth={1.75} />
             ) : (
               <RefreshCw className="size-3.5" strokeWidth={1.75} />
             )}
@@ -673,14 +595,14 @@ export function InboxPrChecks({
           repair={repair}
           view={view}
           onShowCheck={(check) => {
-            setFilter("all");
-            setSelection(null);
+            setFilter("all")
+            setSelection(null)
             setRevealed((previous) => ({
               name: check.name,
               workflow: check.workflow,
               scope: revealScope,
               token: (previous?.token ?? 0) + 1,
-            }));
+            }))
           }}
         />
       ) : null}
@@ -721,9 +643,9 @@ export function InboxPrChecks({
                 aria-pressed={activeFilter === value}
                 disabled={value === "attention" && !attention}
                 onClick={() => {
-                  setFilter(value);
-                  setShowOthers(false);
-                  setSelection(null);
+                  setFilter(value)
+                  setShowOthers(false)
+                  setSelection(null)
                 }}
                 className={`inline-flex items-center gap-2 rounded-md px-2.5 py-1 text-[12px] disabled:opacity-40 ${activeFilter === value ? "bg-selection text-content shadow-sm" : "text-content/50 hover:text-content"}`}
               >
@@ -743,16 +665,10 @@ export function InboxPrChecks({
         <>
           {groups.map((group) =>
             group.rows.length ? (
-              <div
-                key={group.state}
-                hidden={group.hidden}
-                className={group.hidden ? "hidden" : ""}
-              >
+              <div key={group.state} hidden={group.hidden} className={group.hidden ? "hidden" : ""}>
                 <h3 className="mb-1.5 mt-3 flex items-center gap-2 px-2 text-[12px] font-normal text-content/55">
                   {checkStateLabel(group.state)}
-                  <span className="text-[10px] text-content/35">
-                    {group.rows.length}
-                  </span>
+                  <span className="text-[10px] text-content/35">{group.rows.length}</span>
                 </h3>
                 <ul className="flex flex-col gap-0.5">
                   {group.rows.map((check, index) => (
@@ -769,9 +685,7 @@ export function InboxPrChecks({
                           .slice(0, index)
                           .filter(
                             (row) =>
-                              row.workflow === check.workflow &&
-                              row.name === check.name &&
-                              row.url === check.url,
+                              row.workflow === check.workflow && row.name === check.name && row.url === check.url,
                           ).length,
                       ])}
                       check={check}
@@ -783,14 +697,9 @@ export function InboxPrChecks({
                           ? revealed.token
                           : undefined
                       }
-                      repairItem={
-                        checks
-                          ? findCheckRepair(repairGroups, check, checks)
-                          : undefined
-                      }
+                      repairItem={checks ? findCheckRepair(repairGroups, check, checks) : undefined}
                       onFix={
-                        repair &&
-                        check.state === "fail"
+                        repair && check.state === "fail"
                           ? (anchor) =>
                               setSelection({
                                 checks: [check],
@@ -804,10 +713,7 @@ export function InboxPrChecks({
                       cwd={cwd}
                       repo={repo}
                       headOid={checks?.headOid ?? ""}
-                      autoExpand={
-                        repairGroups.length === 0 &&
-                        check === rows.find((row) => row.state === "fail")
-                      }
+                      autoExpand={repairGroups.length === 0 && check === rows.find((row) => row.state === "fail")}
                       refreshToken={checks}
                     />
                   ))}
@@ -822,9 +728,7 @@ export function InboxPrChecks({
               onClick={() => setShowOthers(!showOthers)}
               className="mt-3 flex items-center gap-2 border-t border-stroke px-2 pt-4 text-left text-[11px] text-content/50 hover:text-content"
             >
-              <ChevronRight
-                className={`size-3 ${showOthers ? "rotate-90" : ""}`}
-              />
+              <ChevronRight className={`size-3 ${showOthers ? "rotate-90" : ""}`} />
               {describeCheckCounts({
                 ...countChecks([]),
                 pass: counts.pass,
@@ -835,5 +739,5 @@ export function InboxPrChecks({
         </>
       )}
     </section>
-  );
+  )
 }

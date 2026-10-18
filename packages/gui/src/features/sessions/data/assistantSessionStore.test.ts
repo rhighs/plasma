@@ -1,26 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
-import {
-  getSession,
-  getAssistantTranscriptPage,
-  upsertSession,
-  persistFingerprint,
-} from "./sessionStore";
-import type { Session } from "../model/session";
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { invoke } from "@tauri-apps/api/core"
+import { getSession, getAssistantTranscriptPage, upsertSession, persistFingerprint } from "./sessionStore"
+import type { Session } from "../model/session"
 import {
   assistantSessionCompletionMessage,
   assistantSessionCompletionResult,
   AssistantSessionCompletionBatches,
-} from "../../assistants/model/assistantSessionCompletion";
-import { canSteerQueuedHead } from "../model/messageQueue";
-import { recordArtifactCard } from "../../artifacts/artifacts";
+} from "../../assistants/model/assistantSessionCompletion"
+import { canSteerQueuedHead } from "../model/messageQueue"
+import { recordArtifactCard } from "../../artifacts/artifacts"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
 vi.mock("../../assistants/model/assistant", () => ({
   isAssistantSession: (id: string) => id.startsWith("assistant"),
-}));
-const call = vi.mocked(invoke);
-let id = 0;
+}))
+const call = vi.mocked(invoke)
+let id = 0
 
 function record(assistant = true) {
   return {
@@ -38,50 +33,50 @@ function record(assistant = true) {
       { id: "a", role: "assistant", text: "Recent answer" },
     ],
     ...(assistant ? { assistantTranscript: { before: 1000, firstBlockId: "u" } } : {}),
-  };
+  }
 }
 
-beforeEach(() => call.mockReset());
+beforeEach(() => call.mockReset())
 async function load(assistant = true): Promise<Session> {
-  const stored = record(assistant);
-  call.mockResolvedValueOnce(stored);
-  return (await getSession(stored.id))!;
+  const stored = record(assistant)
+  call.mockResolvedValueOnce(stored)
+  return (await getSession(stored.id))!
 }
 function saved(session: Session) {
-  return { ...session, createdAt: 1, updatedAt: 2 };
+  return { ...session, createdAt: 1, updatedAt: 2 }
 }
 
 describe("Assistant database pagination and writes", () => {
   it("keeps document and visual references on the source turn after saving and reopening", async () => {
-    let session = await load();
+    let session = await load()
     const card = {
       id: "artifact-report",
       kind: "document" as const,
       title: "PR review",
       summary: "Merge queue",
-    };
+    }
     const visual = {
       id: "artifact-chart",
       kind: "html" as const,
       title: "Build times",
-    };
-    const before = persistFingerprint(session);
-    session = recordArtifactCard(session, session.blocks[0].id, card);
-    session = recordArtifactCard(session, session.blocks[0].id, visual);
-    expect(persistFingerprint(session)).not.toBe(before);
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
-    const payload = (call.mock.calls.at(-1)![1] as { session: Session }).session;
-    expect(payload.blocks[0].artifactCards).toEqual([card, visual]);
-    call.mockResolvedValueOnce(saved(payload));
-    const restored = (await getSession(session.id))!;
-    expect(restored.blocks[0].artifactCards).toEqual([card, visual]);
-  });
+    }
+    const before = persistFingerprint(session)
+    session = recordArtifactCard(session, session.blocks[0].id, card)
+    session = recordArtifactCard(session, session.blocks[0].id, visual)
+    expect(persistFingerprint(session)).not.toBe(before)
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
+    const payload = (call.mock.calls.at(-1)![1] as { session: Session }).session
+    expect(payload.blocks[0].artifactCards).toEqual([card, visual])
+    call.mockResolvedValueOnce(saved(payload))
+    const restored = (await getSession(session.id))!
+    expect(restored.blocks[0].artifactCards).toEqual([card, visual])
+  })
   it("preserves all results and the session count in a combined report across queue and transcript saves", async () => {
-    const session = await load();
+    const session = await load()
     const batches = new AssistantSessionCompletionBatches((_, message) => {
-      session.queuedMessages = [message];
-    });
+      session.queuedMessages = [message]
+    })
     for (const id of ["first", "second"]) {
       batches.watch(
         { assistantId: session.id, turn: 1 },
@@ -94,22 +89,19 @@ describe("Assistant database pagination and writes", () => {
           prompt: `Check ${id}`,
           outcome: { status: "completed", text: `Finished ${id}` },
         }),
-      );
+      )
     }
-    batches.closeInactive(() => false);
-    const notification = session.queuedMessages![0];
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
-    const payload = (call.mock.calls.at(-1)![1] as { session: Session })
-      .session;
-    expect(payload.queuedMessages?.[0]).toEqual(notification);
-    call.mockResolvedValueOnce({ ...payload, createdAt: 1, updatedAt: 2 });
-    const restored = (await getSession(session.id))!;
-    expect(
-      restored.queuedMessages?.[0].assistantSessionCompletion?.sessionCount,
-    ).toBe(2);
-    expect(restored.queuedMessages?.[0].text).toContain("Finished first");
-    expect(restored.queuedMessages?.[0].text).toContain("Finished second");
+    batches.closeInactive(() => false)
+    const notification = session.queuedMessages![0]
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
+    const payload = (call.mock.calls.at(-1)![1] as { session: Session }).session
+    expect(payload.queuedMessages?.[0]).toEqual(notification)
+    call.mockResolvedValueOnce({ ...payload, createdAt: 1, updatedAt: 2 })
+    const restored = (await getSession(session.id))!
+    expect(restored.queuedMessages?.[0].assistantSessionCompletion?.sessionCount).toBe(2)
+    expect(restored.queuedMessages?.[0].text).toContain("Finished first")
+    expect(restored.queuedMessages?.[0].text).toContain("Finished second")
     restored.blocks.push({
       id: "delivery",
       role: "user",
@@ -117,40 +109,36 @@ describe("Assistant database pagination and writes", () => {
       internal: true,
       appRequestId: notification.id,
       assistantSessionCompletion: notification.assistantSessionCompletion,
-    });
-    call.mockResolvedValueOnce(saved(restored));
-    await upsertSession(restored);
-    const delivered = (
-      call.mock.calls.at(-1)![1] as { session: Session }
-    ).session.blocks.at(-1)!;
-    expect(delivered.assistantSessionCompletion?.sessionCount).toBe(2);
-  });
+    })
+    call.mockResolvedValueOnce(saved(restored))
+    await upsertSession(restored)
+    const delivered = (call.mock.calls.at(-1)![1] as { session: Session }).session.blocks.at(-1)!
+    expect(delivered.assistantSessionCompletion?.sessionCount).toBe(2)
+  })
 
   it("keeps completion notifications idle-only across persistence and reload", async () => {
-    const session = await load();
+    const session = await load()
     const notification = assistantSessionCompletionMessage({
       sessionId: "worker",
       requestId: "app-assistant-monitor",
       project: "/tmp",
       prompt: "Review",
       outcome: { status: "completed", text: "Review done" },
-    });
-    session.queuedMessages = [notification];
-    session.queueStatus = "active";
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
-    const payload = (
-      call.mock.calls.at(-1)![1] as { session: Record<string, unknown> }
-    ).session;
-    expect(payload.queuedMessages).toEqual([notification]);
+    })
+    session.queuedMessages = [notification]
+    session.queueStatus = "active"
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
+    const payload = (call.mock.calls.at(-1)![1] as { session: Record<string, unknown> }).session
+    expect(payload.queuedMessages).toEqual([notification])
     call.mockResolvedValueOnce({
       ...record(),
       ...payload,
       createdAt: 1,
       updatedAt: 2,
-    });
-    const restored = (await getSession(session.id))!;
-    expect(restored.queuedMessages?.[0]).toEqual(notification);
+    })
+    const restored = (await getSession(session.id))!
+    expect(restored.queuedMessages?.[0]).toEqual(notification)
     expect(
       canSteerQueuedHead({
         ...restored,
@@ -158,7 +146,7 @@ describe("Assistant database pagination and writes", () => {
         turnReady: true,
         queueStatus: "active",
       }),
-    ).toBe(false);
+    ).toBe(false)
     restored.blocks = [
       ...restored.blocks,
       {
@@ -169,28 +157,26 @@ describe("Assistant database pagination and writes", () => {
         appRequestId: notification.id,
         assistantSessionCompletion: notification.assistantSessionCompletion,
       },
-    ];
-    call.mockResolvedValueOnce(saved(restored));
-    await upsertSession(restored);
-    const delivered = (
-      call.mock.calls.at(-1)![1] as { session: Session }
-    ).session.blocks.at(-1)!;
+    ]
+    call.mockResolvedValueOnce(saved(restored))
+    await upsertSession(restored)
+    const delivered = (call.mock.calls.at(-1)![1] as { session: Session }).session.blocks.at(-1)!
     expect(delivered).toMatchObject({
       internal: true,
       appRequestId: notification.id,
       assistantSessionCompletion: notification.assistantSessionCompletion,
-    });
-  });
+    })
+  })
 
   it("persists queued messages and attachment bytes, then recovers them paused in order", async () => {
-    const session = await load();
-    const original = persistFingerprint(session);
+    const session = await load()
+    const original = persistFingerprint(session)
     const noteCard = {
       id: "note",
       slug: "todo",
       title: "Todo",
       body: "Do this",
-    };
+    }
     session.queuedMessages = [
       {
         id: "waiting-first",
@@ -215,47 +201,37 @@ describe("Assistant database pagination and writes", () => {
         ],
         error: "Connection lost",
       },
-    ];
-    session.queueStatus = "active";
-    expect(persistFingerprint(session)).not.toBe(original);
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
-    const payload = (
-      call.mock.calls.at(-1)![1] as { session: Record<string, unknown> }
-    ).session;
+    ]
+    session.queueStatus = "active"
+    expect(persistFingerprint(session)).not.toBe(original)
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
+    const payload = (call.mock.calls.at(-1)![1] as { session: Record<string, unknown> }).session
     expect(payload.queuedMessages).toEqual([
       session.queuedMessages[0],
       {
         ...session.queuedMessages[1],
         attachments: [expect.objectContaining({ data: "image-bytes" })],
       },
-    ]);
-    expect(
-      (payload.queuedMessages as typeof session.queuedMessages)[1]
-        .attachments[0].previewUrl,
-    ).toBeUndefined();
+    ])
+    expect((payload.queuedMessages as typeof session.queuedMessages)[1].attachments[0].previewUrl).toBeUndefined()
     call.mockResolvedValueOnce({
       ...record(),
       ...payload,
       createdAt: 1,
       updatedAt: 2,
-    });
-    const restored = (await getSession(session.id))!;
-    expect(restored.queueStatus).toBe("paused");
-    expect(restored.busy).toBe(false);
-    expect(restored.queuedMessages?.map((message) => message.id)).toEqual([
-      "waiting-first",
-      "waiting-second",
-    ]);
-    expect(restored.queuedMessages?.[0].noteCard).toEqual(noteCard);
-    expect(restored.queuedMessages?.[0].blockId).toBe("optimistic-first");
-    expect(restored.queuedMessages?.[1].attachments[0].data).toBe(
-      "image-bytes",
-    );
-    expect(restored.queuedMessages?.[1].error).toBe("Connection lost");
-    restored.queuedMessages = [];
-    call.mockResolvedValueOnce(saved(restored));
-    await upsertSession(restored);
+    })
+    const restored = (await getSession(session.id))!
+    expect(restored.queueStatus).toBe("paused")
+    expect(restored.busy).toBe(false)
+    expect(restored.queuedMessages?.map((message) => message.id)).toEqual(["waiting-first", "waiting-second"])
+    expect(restored.queuedMessages?.[0].noteCard).toEqual(noteCard)
+    expect(restored.queuedMessages?.[0].blockId).toBe("optimistic-first")
+    expect(restored.queuedMessages?.[1].attachments[0].data).toBe("image-bytes")
+    expect(restored.queuedMessages?.[1].error).toBe("Connection lost")
+    restored.queuedMessages = []
+    call.mockResolvedValueOnce(saved(restored))
+    await upsertSession(restored)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
@@ -263,24 +239,24 @@ describe("Assistant database pagination and writes", () => {
           queuedMessages: expect.anything(),
         }),
       }),
-    );
-  });
+    )
+  })
   it("keeps habit identity and posting time through saves, reloads and older pages", async () => {
-    const assistantHabit = { id: "habit", name: "Morning check", at: 1_000 };
+    const assistantHabit = { id: "habit", name: "Morning check", at: 1_000 }
     const report = {
       id: "report",
       role: "assistant" as const,
       text: "CI failed.",
       assistantHabit,
-    };
-    const stored = { ...record(), blocks: [report] };
-    call.mockResolvedValueOnce(stored);
-    const session = (await getSession(stored.id))!;
-    expect(session.blocks[0].assistantHabit).toEqual(assistantHabit);
+    }
+    const stored = { ...record(), blocks: [report] }
+    call.mockResolvedValueOnce(stored)
+    const session = (await getSession(stored.id))!
+    expect(session.blocks[0].assistantHabit).toEqual(assistantHabit)
 
-    session.blocks = [...session.blocks, { ...report, id: "next-report" }];
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    session.blocks = [...session.blocks, { ...report, id: "next-report" }]
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
@@ -288,22 +264,22 @@ describe("Assistant database pagination and writes", () => {
           blocks: [expect.objectContaining({ id: "next-report", assistantHabit })],
         }),
       }),
-    );
+    )
 
     call.mockResolvedValueOnce({
       blocks: [report],
       before: null,
       hasNewer: true,
-    });
-    const page = await getAssistantTranscriptPage(session.id, { before: 1_000 });
-    expect(page.blocks[0].assistantHabit).toEqual(assistantHabit);
-  });
+    })
+    const page = await getAssistantTranscriptPage(session.id, { before: 1_000 })
+    expect(page.blocks[0].assistantHabit).toEqual(assistantHabit)
+  })
 
   it("preserves an Assistant after removing its only loaded draft and appends to the saved tail", async () => {
-    const session = await load();
-    session.blocks = [];
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    const session = await load()
+    session.blocks = []
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
@@ -311,40 +287,37 @@ describe("Assistant database pagination and writes", () => {
         appendOnly: false,
         session: expect.objectContaining({ blocks: [] }),
       }),
-    );
-    session.blocks = [{ id: "new", role: "user", text: "Fresh message" }];
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    )
+    session.blocks = [{ id: "new", role: "user", text: "Fresh message" }]
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({ fromBlockId: null, appendOnly: true }),
-    );
-  });
+    )
+  })
 
   it("uses the Assistant command and requests older pages by cursor", async () => {
-    const session = await load();
+    const session = await load()
     expect(call).toHaveBeenCalledWith("assistant_session_get", {
       sessionId: session.id,
-    });
-    expect(session.assistantTranscript?.before).toBe(1000);
-    call.mockResolvedValueOnce({ blocks: [], before: 980, hasNewer: true });
-    await getAssistantTranscriptPage(session.id, { before: 1000 });
+    })
+    expect(session.assistantTranscript?.before).toBe(1000)
+    call.mockResolvedValueOnce({ blocks: [], before: 980, hasNewer: true })
+    await getAssistantTranscriptPage(session.id, { before: 1000 })
     expect(call).toHaveBeenLastCalledWith("assistant_session_page", {
       sessionId: session.id,
       before: 1000,
       beforeBlockId: null,
       aroundBlockId: null,
-    });
-  });
+    })
+  })
 
   it("writes only appended or edited blocks and anchors the partial window", async () => {
-    const session = await load();
-    session.blocks = [
-      ...session.blocks,
-      { id: "next", role: "user", text: "Next" },
-    ];
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    const session = await load()
+    session.blocks = [...session.blocks, { id: "next", role: "user", text: "Next" }]
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
@@ -355,13 +328,10 @@ describe("Assistant database pagination and writes", () => {
           blocks: [expect.objectContaining({ id: "next" })],
         }),
       }),
-    );
-    session.blocks = [
-      { ...session.blocks[0], text: "Edited" },
-      ...session.blocks.slice(1),
-    ];
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    )
+    session.blocks = [{ ...session.blocks[0], text: "Edited" }, ...session.blocks.slice(1)]
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
@@ -369,32 +339,25 @@ describe("Assistant database pagination and writes", () => {
         fromBlockId: "u",
         blocksChanged: true,
       }),
-    );
-  });
+    )
+  })
 
   it("serializes overlapping saves against the last successful suffix", async () => {
-    const session = await load();
+    const session = await load()
     const first = {
       ...session,
-      blocks: [
-        ...session.blocks,
-        { id: "one", role: "user" as const, text: "One" },
-      ],
-    };
+      blocks: [...session.blocks, { id: "one", role: "user" as const, text: "One" }],
+    }
     const second = {
       ...first,
-      blocks: [
-        ...first.blocks,
-        { id: "two", role: "assistant" as const, text: "Two" },
-      ],
-    };
-    call.mockResolvedValue(saved(second));
-    await Promise.all([upsertSession(first), upsertSession(second)]);
-    expect(
-      call.mock.calls
-        .slice(1)
-        .map(([, args]) => (args as { afterBlockId: string }).afterBlockId),
-    ).toEqual(["a", "one"]);
+      blocks: [...first.blocks, { id: "two", role: "assistant" as const, text: "Two" }],
+    }
+    call.mockResolvedValue(saved(second))
+    await Promise.all([upsertSession(first), upsertSession(second)])
+    expect(call.mock.calls.slice(1).map(([, args]) => (args as { afterBlockId: string }).afterBlockId)).toEqual([
+      "a",
+      "one",
+    ])
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
@@ -402,16 +365,16 @@ describe("Assistant database pagination and writes", () => {
           blocks: [expect.objectContaining({ id: "two" })],
         }),
       }),
-    );
-  });
+    )
+  })
 
   it("retries failed writes and persists rewinds and metadata without losing history", async () => {
-    const session = await load();
-    session.blocks = session.blocks.slice(0, 1);
-    call.mockRejectedValueOnce(new Error("Disk busy"));
-    await expect(upsertSession(session)).rejects.toThrow("Disk busy");
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    const session = await load()
+    session.blocks = session.blocks.slice(0, 1)
+    call.mockRejectedValueOnce(new Error("Disk busy"))
+    await expect(upsertSession(session)).rejects.toThrow("Disk busy")
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
@@ -419,34 +382,31 @@ describe("Assistant database pagination and writes", () => {
         blocksChanged: true,
         session: expect.objectContaining({ blocks: [] }),
       }),
-    );
-    session.title = "Renamed";
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    )
+    session.title = "Renamed"
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "assistant_session_upsert",
       expect.objectContaining({
         blocksChanged: false,
         session: expect.objectContaining({ title: "Renamed", blocks: [] }),
       }),
-    );
-  });
+    )
+  })
 
   it("keeps normal session loading and complete saves unchanged", async () => {
-    const session = await load(false);
-    expect(call).toHaveBeenCalledWith("session_get", { sessionId: session.id });
-    call.mockResolvedValueOnce(saved(session));
-    await upsertSession(session);
+    const session = await load(false)
+    expect(call).toHaveBeenCalledWith("session_get", { sessionId: session.id })
+    call.mockResolvedValueOnce(saved(session))
+    await upsertSession(session)
     expect(call).toHaveBeenLastCalledWith(
       "session_upsert",
       expect.objectContaining({
         session: expect.objectContaining({
-          blocks: [
-            expect.objectContaining({ id: "u" }),
-            expect.objectContaining({ id: "a" }),
-          ],
+          blocks: [expect.objectContaining({ id: "u" }), expect.objectContaining({ id: "a" })],
         }),
       }),
-    );
-  });
-});
+    )
+  })
+})

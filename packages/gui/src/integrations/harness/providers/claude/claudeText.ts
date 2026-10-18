@@ -1,13 +1,6 @@
-import { modelsFor } from "../../../../features/sessions/model/models";
-import {
-  killChild,
-  resolveClaudeBinary,
-  spawnChild,
-  unwatchChild,
-  watchChild,
-  writeChild,
-} from "../../core/child";
-import { isAgentToolName } from "../../core/preview";
+import { modelsFor } from "../../../../features/sessions/model/models"
+import { killChild, resolveClaudeBinary, spawnChild, unwatchChild, watchChild, writeChild } from "../../core/child"
+import { isAgentToolName } from "../../core/preview"
 import {
   assistantTextBlocks,
   buildClaudeSpawnArgs,
@@ -26,68 +19,64 @@ import {
   toolTitle,
   tryParseJsonRecord,
   turnStatusFromResult,
-} from "./claudeProtocol";
-import type { TurnIntent } from "../../../../features/sessions/model/session";
-import type { HarnessEvent } from "../../core/types";
-import { mergeStream } from "../../core/streamText";
+} from "./claudeProtocol"
+import type { TurnIntent } from "../../../../features/sessions/model/session"
+import type { HarnessEvent } from "../../core/types"
+import { mergeStream } from "../../core/streamText"
 
-const TEXT_CHILD_ID = "supercode-claude-text";
-const INIT_TIMEOUT_MS = 8_000;
-const REQUEST_TIMEOUT_MS = 45_000;
-const TEXT_MODEL = "claude-haiku-4-5";
+const TEXT_CHILD_ID = "supercode-claude-text"
+const INIT_TIMEOUT_MS = 8_000
+const REQUEST_TIMEOUT_MS = 45_000
+const TEXT_MODEL = "claude-haiku-4-5"
 
 type TextSettings = {
-  key: string;
-  launchModel: string;
-  effort?: string;
-  promptEffort?: string;
-  settings: Record<string, boolean>;
-  permissionMode?: "plan";
-  maxTurns?: number;
-};
+  key: string
+  launchModel: string
+  effort?: string
+  promptEffort?: string
+  settings: Record<string, boolean>
+  permissionMode?: "plan"
+  maxTurns?: number
+}
 
 type InFlightTool = {
-  id: string;
-  name: string;
-  input: Record<string, unknown>;
-  partialJson: string;
-  title: string;
-};
+  id: string
+  name: string
+  input: Record<string, unknown>
+  partialJson: string
+  title: string
+}
 
 type LiveText = {
-  cwd: string;
-  providerAccountId?: string;
-  model: string;
-  settingsKey: string;
-  collecting: boolean;
-  output: string;
-  closed: boolean;
-  ready: boolean;
-  turnDone: (() => void) | null;
-  turnFailed: ((error: Error) => void) | null;
-  readyDone: (() => void) | null;
-  onEvent?: (event: HarnessEvent) => void;
-  toolsByIndex: Map<number, InFlightTool>;
-  toolsById: Map<string, InFlightTool>;
-};
+  cwd: string
+  providerAccountId?: string
+  model: string
+  settingsKey: string
+  collecting: boolean
+  output: string
+  closed: boolean
+  ready: boolean
+  turnDone: (() => void) | null
+  turnFailed: ((error: Error) => void) | null
+  readyDone: (() => void) | null
+  onEvent?: (event: HarnessEvent) => void
+  toolsByIndex: Map<number, InFlightTool>
+  toolsById: Map<string, InFlightTool>
+}
 
-let live: LiveText | null = null;
-let turns: Promise<void> = Promise.resolve();
+let live: LiveText | null = null
+let turns: Promise<void> = Promise.resolve()
 
-function textSettings(
-  model: string,
-  modelSettings?: Record<string, string>,
-  intent?: TurnIntent,
-): TextSettings {
-  const effort = modelSettings?.effort?.trim() || undefined;
-  const context = modelSettings?.context?.trim() || undefined;
-  const thinking = modelSettings?.thinking === "true";
-  const fast = modelSettings?.fast === "true";
-  const readOnly = intent === "plan";
-  const settings: Record<string, boolean> = {};
-  if (thinking) settings.alwaysThinkingEnabled = true;
-  if (fast) settings.fastMode = true;
-  if (isClaudeUltracodeEffort(effort)) settings.ultracode = true;
+function textSettings(model: string, modelSettings?: Record<string, string>, intent?: TurnIntent): TextSettings {
+  const effort = modelSettings?.effort?.trim() || undefined
+  const context = modelSettings?.context?.trim() || undefined
+  const thinking = modelSettings?.thinking === "true"
+  const fast = modelSettings?.fast === "true"
+  const readOnly = intent === "plan"
+  const settings: Record<string, boolean> = {}
+  if (thinking) settings.alwaysThinkingEnabled = true
+  if (fast) settings.fastMode = true
+  if (isClaudeUltracodeEffort(effort)) settings.ultracode = true
   return {
     key: JSON.stringify({ effort, context, thinking, fast, readOnly }),
     launchModel: resolveClaudeApiModelId(model, context),
@@ -95,101 +84,94 @@ function textSettings(
     promptEffort: effort,
     settings,
     ...(readOnly ? { permissionMode: "plan" as const, maxTurns: 1 } : {}),
-  };
+  }
 }
 
 function pickTextModel(requested?: string): string {
-  const selected = requested?.trim();
-  if (selected) return selected;
-  const models = modelsFor("claude");
-  const haiku = models.find((model) =>
-    /haiku/i.test(`${model.nativeId ?? ""} ${model.name} ${model.id}`),
-  );
-  return haiku?.nativeId ?? TEXT_MODEL;
+  const selected = requested?.trim()
+  if (selected) return selected
+  const models = modelsFor("claude")
+  const haiku = models.find((model) => /haiku/i.test(`${model.nativeId ?? ""} ${model.name} ${model.id}`))
+  return haiku?.nativeId ?? TEXT_MODEL
 }
 
 export async function stopClaudeTextPrompt(): Promise<void> {
-  await dropLive();
+  await dropLive()
 }
 
 export function warmupClaudeText(cwd: string): Promise<void> {
-  if (!cwd || cwd === "~") return Promise.resolve();
+  if (!cwd || cwd === "~") return Promise.resolve()
   const run = turns
     .catch(() => undefined)
     .then(async () => {
-      await ensureLive(cwd);
-    });
+      await ensureLive(cwd)
+    })
   turns = run.then(
     () => undefined,
     () => undefined,
-  );
-  return run.catch(() => undefined);
+  )
+  return run.catch(() => undefined)
 }
 
 export async function runClaudeTextPrompt(input: {
-  cwd: string;
-  providerAccountId?: string;
-  model?: string;
-  modelSettings?: Record<string, string>;
-  intent?: TurnIntent;
-  prompt: string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  onEvent?: (event: HarnessEvent) => void;
+  cwd: string
+  providerAccountId?: string
+  model?: string
+  modelSettings?: Record<string, string>
+  intent?: TurnIntent
+  prompt: string
+  timeoutMs?: number
+  signal?: AbortSignal
+  onEvent?: (event: HarnessEvent) => void
 }): Promise<string> {
-  const run = turns.catch(() => undefined).then(() => promptOnLive(input));
+  const run = turns.catch(() => undefined).then(() => promptOnLive(input))
   turns = run.then(
     () => undefined,
     () => undefined,
-  );
-  return run;
+  )
+  return run
 }
 
 async function promptOnLive(input: {
-  cwd: string;
-  providerAccountId?: string;
-  model?: string;
-  modelSettings?: Record<string, string>;
-  intent?: TurnIntent;
-  prompt: string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  onEvent?: (event: HarnessEvent) => void;
+  cwd: string
+  providerAccountId?: string
+  model?: string
+  modelSettings?: Record<string, string>
+  intent?: TurnIntent
+  prompt: string
+  timeoutMs?: number
+  signal?: AbortSignal
+  onEvent?: (event: HarnessEvent) => void
 }): Promise<string> {
-  input.signal?.throwIfAborted();
-  const model = pickTextModel(input.model);
-  const settings = textSettings(model, input.modelSettings, input.intent);
-  const session = await ensureLive(
-    input.cwd,
-    input.providerAccountId,
-    model,
-    settings,
-  );
-  input.signal?.throwIfAborted();
-  session.output = "";
-  session.collecting = true;
-  session.onEvent = input.onEvent;
-  session.toolsByIndex = new Map();
-  session.toolsById = new Map();
-  const timeoutMs = input.timeoutMs ?? REQUEST_TIMEOUT_MS;
-  let abortHandler: (() => void) | undefined;
+  input.signal?.throwIfAborted()
+  const model = pickTextModel(input.model)
+  const settings = textSettings(model, input.modelSettings, input.intent)
+  const session = await ensureLive(input.cwd, input.providerAccountId, model, settings)
+  input.signal?.throwIfAborted()
+  session.output = ""
+  session.collecting = true
+  session.onEvent = input.onEvent
+  session.toolsByIndex = new Map()
+  session.toolsById = new Map()
+  const timeoutMs = input.timeoutMs ?? REQUEST_TIMEOUT_MS
+  let abortHandler: (() => void) | undefined
   const abortPromise = input.signal
     ? new Promise<never>((_, reject) => {
         const cancel = () => {
-          session.turnFailed?.(new Error("By-the-way request cancelled"));
-          reject(new Error("By-the-way request cancelled"));
-        };
-        abortHandler = cancel;
-        input.signal!.addEventListener("abort", cancel, { once: true });
-        if (input.signal!.aborted) cancel();
+          session.turnFailed?.(new Error("By-the-way request cancelled"))
+          reject(new Error("By-the-way request cancelled"))
+        }
+        abortHandler = cancel
+        input.signal!.addEventListener("abort", cancel, { once: true })
+        if (input.signal!.aborted) cancel()
       })
-    : null;
+    : null
 
   try {
     const turnPromise = new Promise<void>((resolve, reject) => {
-      session.turnDone = resolve;
-      session.turnFailed = reject;
-    });
+      session.turnDone = resolve
+      session.turnFailed = reject
+    })
 
     await writeChild(
       TEXT_CHILD_ID,
@@ -199,33 +181,30 @@ async function promptOnLive(input: {
           effort: settings.promptEffort,
         }),
       ),
-    );
+    )
 
     await Promise.race([
       turnPromise,
       new Promise<void>((_, reject) => {
-        setTimeout(
-          () => reject(new Error("Claude text generation timed out")),
-          timeoutMs,
-        );
+        setTimeout(() => reject(new Error("Claude text generation timed out")), timeoutMs)
       }),
       ...(abortPromise ? [abortPromise] : []),
-    ]);
+    ])
 
-    const output = session.output.trim();
-    if (!output) throw new Error("Claude returned empty output.");
-    return output;
+    const output = session.output.trim()
+    if (!output) throw new Error("Claude returned empty output.")
+    return output
   } catch (error) {
-    if (session.closed) await dropLive();
-    throw error;
+    if (session.closed) await dropLive()
+    throw error
   } finally {
     if (abortHandler && input.signal) {
-      input.signal.removeEventListener("abort", abortHandler);
+      input.signal.removeEventListener("abort", abortHandler)
     }
-    session.collecting = false;
-    session.turnDone = null;
-    session.turnFailed = null;
-    await dropLive();
+    session.collecting = false
+    session.turnDone = null
+    session.turnFailed = null
+    await dropLive()
   }
 }
 
@@ -235,8 +214,8 @@ async function ensureLive(
   requestedModel?: string,
   requestedSettings?: TextSettings,
 ): Promise<LiveText> {
-  const model = pickTextModel(requestedModel);
-  const settings = requestedSettings ?? textSettings(model);
+  const model = pickTextModel(requestedModel)
+  const settings = requestedSettings ?? textSettings(model)
   if (
     live &&
     !live.closed &&
@@ -245,10 +224,10 @@ async function ensureLive(
     live.model === model &&
     live.settingsKey === settings.key
   ) {
-    return live;
+    return live
   }
-  await dropLive();
-  return startLive(cwd, providerAccountId, model, settings);
+  await dropLive()
+  return startLive(cwd, providerAccountId, model, settings)
 }
 
 async function startLive(
@@ -257,7 +236,7 @@ async function startLive(
   model = pickTextModel(),
   settings = textSettings(model),
 ): Promise<LiveText> {
-  const { path } = await resolveClaudeBinary();
+  const { path } = await resolveClaudeBinary()
   const session: LiveText = {
     cwd,
     providerAccountId,
@@ -272,21 +251,21 @@ async function startLive(
     readyDone: null,
     toolsByIndex: new Map(),
     toolsById: new Map(),
-  };
+  }
 
   watchChild(
     TEXT_CHILD_ID,
     (line) => handleLine(session, line),
     () => {
-      session.closed = true;
-      if (live === session) live = null;
-      session.turnFailed?.(new Error("Claude text generator exited"));
-      session.readyDone?.();
-      session.turnDone = null;
-      session.turnFailed = null;
-      session.readyDone = null;
+      session.closed = true
+      if (live === session) live = null
+      session.turnFailed?.(new Error("Claude text generator exited"))
+      session.readyDone?.()
+      session.turnDone = null
+      session.turnFailed = null
+      session.readyDone = null
     },
-  );
+  )
 
   try {
     await spawnChild(
@@ -303,84 +282,77 @@ async function startLive(
       cwd,
       { provider: "claude", id: providerAccountId ?? "default" },
       "claude",
-    );
-    live = session;
-    await waitForReady(session, INIT_TIMEOUT_MS);
-    return session;
+    )
+    live = session
+    await waitForReady(session, INIT_TIMEOUT_MS)
+    return session
   } catch (error) {
-    session.closed = true;
-    unwatchChild(TEXT_CHILD_ID);
-    await killChild(TEXT_CHILD_ID).catch(() => undefined);
-    throw error;
+    session.closed = true
+    unwatchChild(TEXT_CHILD_ID)
+    await killChild(TEXT_CHILD_ID).catch(() => undefined)
+    throw error
   }
 }
 
 async function dropLive(): Promise<void> {
-  const current = live;
-  live = null;
+  const current = live
+  live = null
   if (current) {
-    current.closed = true;
-    current.readyDone?.();
-    current.turnFailed?.(new Error("Claude text generator stopped"));
-    current.turnDone = null;
-    current.turnFailed = null;
-    current.readyDone = null;
+    current.closed = true
+    current.readyDone?.()
+    current.turnFailed?.(new Error("Claude text generator stopped"))
+    current.turnDone = null
+    current.turnFailed = null
+    current.readyDone = null
   }
-  unwatchChild(TEXT_CHILD_ID);
-  await killChild(TEXT_CHILD_ID).catch(() => undefined);
+  unwatchChild(TEXT_CHILD_ID)
+  await killChild(TEXT_CHILD_ID).catch(() => undefined)
 }
 
 function handleLine(session: LiveText, line: string): void {
-  const rec = parseJsonLine(line);
-  if (!rec) return;
-  const type = stringField(rec, "type");
-  if (
-    type === "system" &&
-    (stringField(rec, "subtype") === "init" ||
-      stringField(rec, "subtype") === "initialized")
-  ) {
-    session.ready = true;
-    session.readyDone?.();
-    session.readyDone = null;
+  const rec = parseJsonLine(line)
+  if (!rec) return
+  const type = stringField(rec, "type")
+  if (type === "system" && (stringField(rec, "subtype") === "init" || stringField(rec, "subtype") === "initialized")) {
+    session.ready = true
+    session.readyDone?.()
+    session.readyDone = null
   }
-  if (!session.collecting) return;
+  if (!session.collecting) return
   if (type === "assistant") {
-    const snapshot = assistantTextBlocks(rec).join("");
-    if (snapshot) session.output = mergeStream(session.output, snapshot);
-    return;
+    const snapshot = assistantTextBlocks(rec).join("")
+    if (snapshot) session.output = mergeStream(session.output, snapshot)
+    return
   }
   if (type === "stream_event") {
-    handleStreamEvent(session, rec);
-    return;
+    handleStreamEvent(session, rec)
+    return
   }
   if (type === "result") {
-    const result = turnStatusFromResult(rec);
+    const result = turnStatusFromResult(rec)
     if (result.status === "failed") {
-      session.turnFailed?.(new Error(result.error ?? "Claude turn failed"));
+      session.turnFailed?.(new Error(result.error ?? "Claude turn failed"))
     } else {
-      session.turnDone?.();
+      session.turnDone?.()
     }
-    session.turnDone = null;
-    session.turnFailed = null;
+    session.turnDone = null
+    session.turnFailed = null
   }
 }
 
-function handleStreamEvent(
-  session: LiveText,
-  rec: Record<string, unknown>,
-): void {
-  const delta = streamDeltaFromEvent(rec);
+function handleStreamEvent(session: LiveText, rec: Record<string, unknown>): void {
+  const delta = streamDeltaFromEvent(rec)
   if (delta) {
     if (delta.kind === "assistant") {
-      session.output = mergeStream(session.output, delta.text);
-      session.onEvent?.({ type: "message.delta", text: delta.text });
+      session.output = mergeStream(session.output, delta.text)
+      session.onEvent?.({ type: "message.delta", text: delta.text })
     } else {
-      session.onEvent?.({ type: "reasoning.delta", text: delta.text });
+      session.onEvent?.({ type: "reasoning.delta", text: delta.text })
     }
-    return;
+    return
   }
 
-  const started = toolStartFromEvent(rec);
+  const started = toolStartFromEvent(rec)
   if (started) {
     const tool: InFlightTool = {
       id: started.id,
@@ -388,9 +360,9 @@ function handleStreamEvent(
       input: started.input,
       partialJson: "",
       title: toolTitle(started.name, started.input),
-    };
-    if (started.index >= 0) session.toolsByIndex.set(started.index, tool);
-    session.toolsById.set(started.id, tool);
+    }
+    if (started.index >= 0) session.toolsByIndex.set(started.index, tool)
+    session.toolsById.set(started.id, tool)
     session.onEvent?.({
       type: "tool.started",
       callId: tool.id,
@@ -401,19 +373,19 @@ function handleStreamEvent(
         : {}),
       status: isAgentToolName(tool.name) ? "in_progress" : "pending",
       preview: previewFromTool(tool.name, tool.input),
-    });
-    return;
+    })
+    return
   }
 
-  const jsonDelta = inputJsonDeltaFromEvent(rec);
-  if (!jsonDelta) return;
-  const tool = session.toolsByIndex.get(jsonDelta.index);
-  if (!tool) return;
-  tool.partialJson += jsonDelta.partial;
-  const parsed = tryParseJsonRecord(tool.partialJson);
-  if (!parsed) return;
-  tool.input = parsed;
-  tool.title = toolTitle(tool.name, parsed);
+  const jsonDelta = inputJsonDeltaFromEvent(rec)
+  if (!jsonDelta) return
+  const tool = session.toolsByIndex.get(jsonDelta.index)
+  if (!tool) return
+  tool.partialJson += jsonDelta.partial
+  const parsed = tryParseJsonRecord(tool.partialJson)
+  if (!parsed) return
+  tool.input = parsed
+  tool.title = toolTitle(tool.name, parsed)
   session.onEvent?.({
     type: "tool.updated",
     callId: tool.id,
@@ -425,23 +397,23 @@ function handleStreamEvent(
     status: "pending",
     detail: summarizeToolRequest(tool.name, parsed),
     preview: previewFromTool(tool.name, parsed),
-  });
+  })
 }
 
 function waitForReady(session: LiveText, timeoutMs: number): Promise<void> {
-  if (session.ready) return Promise.resolve();
+  if (session.ready) return Promise.resolve()
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      session.readyDone = null;
-      resolve();
-    }, timeoutMs);
+      session.readyDone = null
+      resolve()
+    }, timeoutMs)
     session.readyDone = () => {
-      clearTimeout(timer);
+      clearTimeout(timer)
       if (session.closed) {
-        reject(new Error("Claude text generator exited"));
-        return;
+        reject(new Error("Claude text generator exited"))
+        return
       }
-      resolve();
-    };
-  });
+      resolve()
+    }
+  })
 }

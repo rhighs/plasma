@@ -74,9 +74,9 @@ export const pair = (options: Options): Effect.Effect<Enrollment.Info, Failure> 
     // retried rather than treated as a decision.
     while (Date.now() < deadline) {
       yield* sleep(interval)
-      const result = yield* client.pairingPoll(started.device_code).pipe(
-        Effect.catchTag("RemoteTransportError", () => Effect.succeed(undefined)),
-      )
+      const result = yield* client
+        .pairingPoll(started.device_code)
+        .pipe(Effect.catchTag("RemoteTransportError", () => Effect.succeed(undefined)))
       if (result === undefined) continue
       if (result.status === "pending") continue
       if (result.status === "denied")
@@ -98,7 +98,9 @@ export const pair = (options: Options): Effect.Effect<Enrollment.Info, Failure> 
     }
 
     return yield* Effect.fail(
-      new TimedOut({ message: `Not approved within ${Math.round((options.timeoutMs ?? defaultTimeout) / 60000)} minutes` }),
+      new TimedOut({
+        message: `Not approved within ${Math.round((options.timeoutMs ?? defaultTimeout) / 60000)} minutes`,
+      }),
     )
   })
 

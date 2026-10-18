@@ -1,12 +1,6 @@
-import { LAYER } from "../../../shared/lib/layers";
+import { LAYER } from "../../../shared/lib/layers"
 
-export function FileActionError({
-  message,
-  onDismiss,
-}: {
-  message: string;
-  onDismiss: () => void;
-}) {
+export function FileActionError({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   return (
     <div
       role="alert"
@@ -23,5 +17,5 @@ export function FileActionError({
         Dismiss
       </button>
     </div>
-  );
+  )
 }

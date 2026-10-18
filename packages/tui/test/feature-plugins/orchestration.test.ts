@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
+import type { TaskInfo, WorkflowRun } from "@supercode/client"
 import { currentRun, orchestration, setRuns, setTasks, upsertTask } from "../../src/context/orchestration"
 import { depth, parse } from "../../src/feature-plugins/orchestration"
 
@@ -57,5 +57,4 @@ describe("orchestration workflow", () => {
     expect(depth(task("b", "running", { workflow: { runID: "wfr_1", stepID: "implement" } }), [])).toBe(0)
     expect(depth(task("c", "running"), [])).toBe(0)
   })
-
 })

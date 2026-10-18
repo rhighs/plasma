@@ -1,5 +1,5 @@
 import { Plugin } from "@supercode/plugin/tui"
-import { createLatexCodeBlockRenderer } from "./markdown"
+import { createLatexCodeBlockRenderer } from "./markdown.js"
 
 export default Plugin.define({
   id: "supercode.latex",

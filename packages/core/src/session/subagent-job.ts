@@ -77,7 +77,11 @@ interface Runner {
   owned: typeof owned
   cancelOwned: (sessionID: SessionSchema.ID, taskID?: Task.ID) => Effect.Effect<State>
   /** Runs `admit` (the child's prompt admission) and starts or joins the job observing the child. */
-  start: <E = never>(recovery: Recovery, admit?: Effect.Effect<unknown, E>, recoverable?: boolean) => Effect.Effect<Job.Info, E | StartConflict>
+  start: <E = never>(
+    recovery: Recovery,
+    admit?: Effect.Effect<unknown, E>,
+    recoverable?: boolean,
+  ) => Effect.Effect<Job.Info, E | StartConflict>
   background: (recovery: Recovery) => Effect.Effect<void>
   notify: (recovery: Recovery, generation: string) => Effect.Effect<void>
   /**
@@ -106,7 +110,7 @@ export const make: Effect.Effect<
   const bus = yield* Bus.Service
   const scope = yield* Scope.Scope
   // One observer per job generation, including continuations of the same child.
-   const notifications = new Set<string>()
+  const notifications = new Set<string>()
   // Children whose prompt admission is in flight; the busy period it starts belongs to the job it starts.
   const launching = new Map<SessionSchema.ID, number>()
   // Start time of each busy period in flight at this Location, keyed by Session.
@@ -168,9 +172,7 @@ export const make: Effect.Effect<
       const generation = recovery.taskID ?? SessionMessage.ID.create()
       launching.set(sessionID, (launching.get(sessionID) ?? 0) + 1)
       const run = ready
-        ? Deferred.await(ready).pipe(
-            Effect.andThen(bound(settled(sessionID), bounded, { jobs, sessions, scope })),
-          )
+        ? Deferred.await(ready).pipe(Effect.andThen(bound(settled(sessionID), bounded, { jobs, sessions, scope })))
         : bound(
             Effect.gen(function* () {
               const exit = yield* Effect.exit(sessions.resume(sessionID))
@@ -196,27 +198,37 @@ export const make: Effect.Effect<
         // after admission succeeds, so a slow permission or hook cannot orphan later execution.
         run,
       })
-      const launch = ready ? Effect.acquireUseRelease(
-        begin,
-        (info) => Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
-          if (info.recovery?.kind !== "subagent" || info.recovery.taskID !== recovery.taskID)
-            return yield* new StartConflict({ sessionID })
-          yield* jobs.background(sessionID)
-          yield* restore(admit)
-          yield* Deferred.succeed(ready, undefined)
-           yield* notify(recovery, generation)
-          return info
-        })),
-        (info, exit) => Effect.gen(function* () {
-          if (Exit.isSuccess(exit) || info.recovery?.kind !== "subagent" || info.recovery.taskID !== recovery.taskID) return
-          const cancelled = yield* jobs.cancel(sessionID, { generation })
-          const current = yield* sessions.get(sessionID).pipe(Effect.option)
-          const intent = current._tag === "Some" ? current.value.resume : undefined
-          if (intent?.taskID === recovery.taskID)
-            yield* sessions.interrupt(sessionID, { awaitSettlement: true })
-          if (cancelled?.notificationID) yield* jobs.completeBackground(cancelled.notificationID)
-        }),
-      ) : admit.pipe(Effect.andThen(begin))
+      const launch = ready
+        ? Effect.acquireUseRelease(
+            begin,
+            (info) =>
+              Effect.uninterruptibleMask((restore) =>
+                Effect.gen(function* () {
+                  if (info.recovery?.kind !== "subagent" || info.recovery.taskID !== recovery.taskID)
+                    return yield* new StartConflict({ sessionID })
+                  yield* jobs.background(sessionID)
+                  yield* restore(admit)
+                  yield* Deferred.succeed(ready, undefined)
+                  yield* notify(recovery, generation)
+                  return info
+                }),
+              ),
+            (info, exit) =>
+              Effect.gen(function* () {
+                if (
+                  Exit.isSuccess(exit) ||
+                  info.recovery?.kind !== "subagent" ||
+                  info.recovery.taskID !== recovery.taskID
+                )
+                  return
+                const cancelled = yield* jobs.cancel(sessionID, { generation })
+                const current = yield* sessions.get(sessionID).pipe(Effect.option)
+                const intent = current._tag === "Some" ? current.value.resume : undefined
+                if (intent?.taskID === recovery.taskID) yield* sessions.interrupt(sessionID, { awaitSettlement: true })
+                if (cancelled?.notificationID) yield* jobs.completeBackground(cancelled.notificationID)
+              }),
+          )
+        : admit.pipe(Effect.andThen(begin))
       return yield* launch.pipe(
         Effect.ensuring(
           Effect.sync(() => {
@@ -328,13 +340,25 @@ export const make: Effect.Effect<
     // A subsequent explicit resume must see the terminal child, not its interruption cleanup.
     const interrupted = yield* sessions.interrupt(sessionID, { awaitSettlement: true })
     if (job?.status === "cancelled" && job.recovery?.kind === "subagent" && job.recovery.taskID !== null)
-      yield* tasks.settle(sessionID, { status: "cancelled", error: "Cancelled", ...(job.recovery.taskID ? { taskID: Task.ID.make(job.recovery.taskID) } : {}) })
+      yield* tasks.settle(sessionID, {
+        status: "cancelled",
+        error: "Cancelled",
+        ...(job.recovery.taskID ? { taskID: Task.ID.make(job.recovery.taskID) } : {}),
+      })
     if (job === undefined && interrupted) return "cancelled" as const
     const outcome = Option.getOrUndefined(yield* sessions.get(sessionID).pipe(Effect.option))?.outcome
     return state({ job, active: false, waiting: false, outcome })
   })
 
-  return { start, background, notify, cancelOwned: cancel, cancel: (sessionID, taskID) => owned(sessionID, cancel(sessionID, taskID)), owned, observe }
+  return {
+    start,
+    background,
+    notify,
+    cancelOwned: cancel,
+    cancel: (sessionID, taskID) => owned(sessionID, cancel(sessionID, taskID)),
+    owned,
+    observe,
+  }
 })
 
 /**

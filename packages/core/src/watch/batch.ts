@@ -26,8 +26,7 @@ const HEX_WITH_PREFIX = /\b0x[0-9a-fA-F]+\b/g
 const HEX_ID = /\b(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{8,}\b/g
 const NUMBER = /\b\d+\b/g
 
-export const limit = (line: string, max = LINE_LIMIT) =>
-  line.length <= max ? line : `${line.slice(0, max - 1)}…`
+export const limit = (line: string, max = LINE_LIMIT) => (line.length <= max ? line : `${line.slice(0, max - 1)}…`)
 
 /** Value-independent form of a raw line: ANSI stripped, varying values collapsed to placeholders. */
 export const normalize = (line: string) =>
@@ -127,7 +126,9 @@ const render = (state: State, input: { readonly windowMs: number; readonly carri
       state.first,
     )}`,
     [...signatures, ...(extra > 0 ? [`+${extra} more signatures`] : [])].join(" · "),
-    ...(input.carried > 0 ? [`${input.carried} matching lines suppressed by the ${LINES_PER_MINUTE}/minute budget`] : []),
+    ...(input.carried > 0
+      ? [`${input.carried} matching lines suppressed by the ${LINES_PER_MINUTE}/minute budget`]
+      : []),
   ]
     .filter((line) => line.length > 0)
     .join("\n")

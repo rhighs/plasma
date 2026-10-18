@@ -8,7 +8,6 @@ import {
   Match,
   on,
   onCleanup,
-  onMount,
   Show,
   Switch,
   type Accessor,
@@ -58,7 +57,6 @@ import { channelText } from "../../util/channel"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { useClient } from "../../context/client"
 import { useEditorContext } from "../../context/editor"
-import { openEditor } from "../../editor"
 import { DialogSheet, useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
@@ -116,7 +114,6 @@ import { useArgs } from "../../context/args"
 import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { useSessionTabs, type ScrollAnchor } from "../../context/session-tabs"
 import { createSingleFlight } from "../../util/single-flight"
-import type { SessionInbox } from "@supercode/schema/session-inbox"
 import { SessionLocationMissing } from "./location-missing"
 import { isRecord } from "../../util/record"
 import { createHistoryPrepend } from "./history"
@@ -160,7 +157,7 @@ export function Session(props: {
   const data = useData()
   const local = useLocal()
   const args = useArgs()
-  const paths = useTuiPaths()
+  const _paths = useTuiPaths()
   const pathFormatter = usePathFormatter()
   const configState = useConfig()
   const config = configState.data
@@ -1023,7 +1020,7 @@ export function Session(props: {
   ]
 
   // `/goal` sets the condition; the leader shortcut deletes it. Nothing else.
-  const promptGoal = (sessionID: string, current?: SessionGoal.Info) =>
+  const promptGoal = (_sessionID: string, current?: SessionGoal.Info) =>
     dialog.replace(() => (
       <DialogPrompt
         title={current ? "Change the session goal" : "Session goal"}
@@ -2282,12 +2279,7 @@ function SessionSkillMessage(props: { message: Extract<SessionMessageInfo, { typ
           setExpanded((value) => !value)
         }}
       >
-        <InlineToolRow
-          icon="→"
-          color={hover() ? theme.text.base : theme.text.muted}
-          pending="Skill"
-          complete={true}
-        >
+        <InlineToolRow icon="→" color={hover() ? theme.text.base : theme.text.muted} pending="Skill" complete={true}>
           <span>{heading()}</span>
           <span style={{ fg: theme.text.muted }}>{suffix()}</span>
         </InlineToolRow>
@@ -2877,13 +2869,7 @@ function SessionImages(props: { images: readonly { uri: string }[] }) {
 
   return (
     <Show when={visible().length > 0}>
-      <box
-        flexDirection="row"
-        flexShrink={0}
-        paddingTop={1}
-        paddingBottom={1}
-        gap={1}
-      >
+      <box flexDirection="row" flexShrink={0} paddingTop={1} paddingBottom={1} gap={1}>
         <For each={visible()}>
           {(image, index) => {
             const [failed, setFailed] = createSignal(false)
@@ -3136,7 +3122,9 @@ function BlockTool(props: BlockToolProps) {
               <Show
                 when={props.spinner}
                 fallback={
-                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.activity)}>
+                  <text
+                    fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.activity)}
+                  >
                     {title()}
                   </text>
                 }
@@ -3447,9 +3435,7 @@ function Read(props: ToolProps) {
       <For each={loaded()}>
         {(filepath) => (
           <box>
-            <text fg={theme.text.muted}>
-              ↳ Loaded {pathFormatter.format(filepath)}
-            </text>
+            <text fg={theme.text.muted}>↳ Loaded {pathFormatter.format(filepath)}</text>
           </box>
         )}
       </For>
@@ -3911,9 +3897,7 @@ function Skill(props: ToolProps) {
         onClick={files().length > 0 ? () => setExpanded((value) => !value) : undefined}
       >
         Skill "{name()}"
-        <Show when={source()}>
-          {(value) => <span style={{ fg: theme.text.muted }}>{` · ${value()}`}</span>}
-        </Show>
+        <Show when={source()}>{(value) => <span style={{ fg: theme.text.muted }}>{` · ${value()}`}</span>}</Show>
       </InlineTool>
       <Show when={expanded()}>
         <box>

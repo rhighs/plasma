@@ -6,9 +6,9 @@ import { tmpdir } from "./fixture/fixture"
 import { directory, json } from "./fixture/tui-client"
 
 test("reload startup restores only validated home locations", () => {
-  expect(
-    decodeInitialRoute({ type: "home", location: { directory: "/workspace", workspaceID: "workspace" } }),
-  ).toEqual({ type: "home", location: { directory: "/workspace", workspaceID: "workspace" } })
+  expect(decodeInitialRoute({ type: "home", location: { directory: "/workspace", workspaceID: "workspace" } })).toEqual(
+    { type: "home", location: { directory: "/workspace", workspaceID: "workspace" } },
+  )
   expect(decodeInitialRoute({ type: "home", location: { directory: 42, workspaceID: "workspace" } })).toEqual({
     type: "home",
   })

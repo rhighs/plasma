@@ -1,5 +1,7 @@
 /* oxlint-disable */
+// ast-grep-ignore: no-star-import
 import * as Effect from "effect/Effect"
+// ast-grep-ignore: no-star-import
 import * as Layer from "effect/Layer"
 import { SqlClient } from "effect/unstable/sql/SqlClient"
 import { EffectCache } from "drizzle-orm/cache/core/cache-effect"

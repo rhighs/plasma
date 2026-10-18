@@ -20,7 +20,9 @@ export default function WebHomeRoute() {
   return (
     <View style={{ backgroundColor: theme.background.canvas, flex: 1, gap: theme.space.lg, padding: theme.space.xl }}>
       <View style={{ gap: theme.space.xs }}>
-        <Text style={{ color: theme.text.primary, fontSize: theme.type.size.xl, fontWeight: theme.type.weight.semibold }}>
+        <Text
+          style={{ color: theme.text.primary, fontSize: theme.type.size.xl, fontWeight: theme.type.weight.semibold }}
+        >
           Pick a session
         </Text>
         <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.md }}>

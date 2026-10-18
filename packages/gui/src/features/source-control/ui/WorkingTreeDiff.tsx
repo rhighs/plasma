@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Loader } from "../../../shared/ui/icons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { AlertCircle, Loader } from "../../../shared/ui/icons"
 import {
   gitDiffFiles,
   gitDiscardFile,
@@ -10,92 +10,81 @@ import {
   subscribeGitChanged,
   type GitChangedFile,
   type GitFileDiffKind,
-} from "../../../platform/tauri/fs";
-import { forEachConcurrent } from "../../../shared/lib/concurrent";
-import { buildUnifiedFile, type UnifiedFileDiff } from "../model/unifiedDiff";
+} from "../../../platform/tauri/fs"
+import { forEachConcurrent } from "../../../shared/lib/concurrent"
+import { buildUnifiedFile, type UnifiedFileDiff } from "../model/unifiedDiff"
 import {
   prioritizeWorkingTreeDiffEntries,
   workingTreeDiffEntries,
   workingTreeDiffEntryLabel,
   workingTreeDiffFocusId,
-} from "../model/workingTreeDiff";
-import { stageChunkText } from "../../files/editor/editorGit";
-import { LINE_DIFF_CONFIG } from "../model/lineDiff";
-import { UnifiedDiffView, type UnifiedDiffFileModel } from "./UnifiedDiffView";
+} from "../model/workingTreeDiff"
+import { stageChunkText } from "../../files/editor/editorGit"
+import { LINE_DIFF_CONFIG } from "../model/lineDiff"
+import { UnifiedDiffView, type UnifiedDiffFileModel } from "./UnifiedDiffView"
 
 type Props = {
-  cwd: string;
-  focusPath?: string;
-  focusKind?: GitFileDiffKind;
-};
+  cwd: string
+  focusPath?: string
+  focusKind?: GitFileDiffKind
+}
 
 type LoadedDiff = {
-  binary: boolean;
-  tooLarge: boolean;
-  original: string;
-  current: string;
-  unified: UnifiedFileDiff | null;
-  error?: string;
-};
+  binary: boolean
+  tooLarge: boolean
+  original: string
+  current: string
+  unified: UnifiedFileDiff | null
+  error?: string
+}
 
-const DIFF_LOAD_CONCURRENCY = 4;
+const DIFF_LOAD_CONCURRENCY = 4
 
 export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
-  const [files, setFiles] = useState<GitChangedFile[] | null>(null);
-  const [diffs, setDiffs] = useState<Map<string, LoadedDiff>>(new Map());
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const diffsRef = useRef(diffs);
-  diffsRef.current = diffs;
+  const [files, setFiles] = useState<GitChangedFile[] | null>(null)
+  const [diffs, setDiffs] = useState<Map<string, LoadedDiff>>(new Map())
+  const [error, setError] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const diffsRef = useRef(diffs)
+  diffsRef.current = diffs
 
   useEffect(() => {
     if (!cwd || cwd === "~") {
-      setFiles([]);
-      setDiffs(new Map());
-      return;
+      setFiles([])
+      setDiffs(new Map())
+      return
     }
 
-    let disposed = false;
-    let generation = 0;
-    setFiles(null);
-    setDiffs(new Map());
+    let disposed = false
+    let generation = 0
+    setFiles(null)
+    setDiffs(new Map())
 
     const run = () => {
-      const current = ++generation;
+      const current = ++generation
       void gitDiffFiles(cwd)
         .then(async (index) => {
-          if (disposed || current !== generation) return;
-          setFiles(index.files);
-          setDiffs(new Map());
-          setError(null);
-          const entries = workingTreeDiffEntries(index.files, focusKind);
-          const loadOrder = prioritizeWorkingTreeDiffEntries(
-            entries,
-            focusPath,
-            focusKind,
-          );
+          if (disposed || current !== generation) return
+          setFiles(index.files)
+          setDiffs(new Map())
+          setError(null)
+          const entries = workingTreeDiffEntries(index.files, focusKind)
+          const loadOrder = prioritizeWorkingTreeDiffEntries(entries, focusPath, focusKind)
           await forEachConcurrent(
             loadOrder,
             DIFF_LOAD_CONCURRENCY,
             async (entry) => {
-              let loaded: LoadedDiff;
+              let loaded: LoadedDiff
               try {
-                const diff = await gitFileDiff(
-                  cwd,
-                  entry.file.relative,
-                  entry.kind,
-                );
-                const unified =
-                  !diff.binary && !diff.tooLarge
-                    ? buildUnifiedFile(diff.original, diff.current)
-                    : null;
+                const diff = await gitFileDiff(cwd, entry.file.relative, entry.kind)
+                const unified = !diff.binary && !diff.tooLarge ? buildUnifiedFile(diff.original, diff.current) : null
                 loaded = {
                   binary: diff.binary,
                   tooLarge: diff.tooLarge,
                   original: diff.original,
                   current: diff.current,
                   unified,
-                };
+                }
               } catch (caught: unknown) {
                 loaded = {
                   binary: false,
@@ -103,70 +92,61 @@ export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
                   original: "",
                   current: "",
                   unified: null,
-                  error:
-                    caught instanceof Error ? caught.message : String(caught),
-                };
+                  error: caught instanceof Error ? caught.message : String(caught),
+                }
               }
-              if (disposed || current !== generation) return;
+              if (disposed || current !== generation) return
               setDiffs((existing) => {
-                const next = new Map(existing);
-                next.set(entry.id, loaded);
-                return next;
-              });
+                const next = new Map(existing)
+                next.set(entry.id, loaded)
+                return next
+              })
             },
             () => !disposed && current === generation,
-          );
+          )
         })
         .catch((caught: unknown) => {
-          if (disposed || current !== generation) return;
-          setError(caught instanceof Error ? caught.message : String(caught));
-          setFiles([]);
-        });
-    };
+          if (disposed || current !== generation) return
+          setError(caught instanceof Error ? caught.message : String(caught))
+          setFiles([])
+        })
+    }
 
-    run();
-    let refreshFrame = 0;
+    run()
+    let refreshFrame = 0
     const scheduleRun = () => {
-      if (refreshFrame) return;
+      if (refreshFrame) return
       refreshFrame = window.requestAnimationFrame(() => {
-        refreshFrame = 0;
-        run();
-      });
-    };
-    const unsub = subscribeGitChanged(scheduleRun);
+        refreshFrame = 0
+        run()
+      })
+    }
+    const unsub = subscribeGitChanged(scheduleRun)
     const onFocus = () => {
-      if (!document.hidden) scheduleRun();
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
+      if (!document.hidden) scheduleRun()
+    }
+    window.addEventListener("focus", onFocus)
+    document.addEventListener("visibilitychange", onFocus)
     return () => {
-      disposed = true;
-      if (refreshFrame) window.cancelAnimationFrame(refreshFrame);
-      unsub();
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-    };
-  }, [cwd, focusKind]);
+      disposed = true
+      if (refreshFrame) window.cancelAnimationFrame(refreshFrame)
+      unsub()
+      window.removeEventListener("focus", onFocus)
+      document.removeEventListener("visibilitychange", onFocus)
+    }
+  }, [cwd, focusKind])
 
   // A review opened from the Changes or Staged Changes section shows only that side.
-  const entries = useMemo(
-    () => workingTreeDiffEntries(files ?? [], focusKind),
-    [files, focusKind],
-  );
+  const entries = useMemo(() => workingTreeDiffEntries(files ?? [], focusKind), [files, focusKind])
 
   const models = useMemo<UnifiedDiffFileModel[]>(() => {
-    if (!files) return [];
+    if (!files) return []
     return entries.map((entry) => {
-      const { file, kind } = entry;
-      const loaded = diffs.get(entry.id);
-      const unified = loaded?.unified ?? null;
-      const unchanged =
-        unified != null &&
-        unified.additions === 0 &&
-        unified.deletions === 0 &&
-        !loaded?.binary;
-      const canUseIndexCounts =
-        loaded != null && !loaded.error && !(file.staged && file.unstaged);
+      const { file, kind } = entry
+      const loaded = diffs.get(entry.id)
+      const unified = loaded?.unified ?? null
+      const unchanged = unified != null && unified.additions === 0 && unified.deletions === 0 && !loaded?.binary
+      const canUseIndexCounts = loaded != null && !loaded.error && !(file.staged && file.unstaged)
       return {
         id: entry.id,
         path: file.path,
@@ -183,18 +163,15 @@ export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
                   ? "No staged changes"
                   : "No unstaged changes"
                 : undefined,
-        additions:
-          unified?.additions ?? (canUseIndexCounts ? file.additions : 0),
-        deletions:
-          unified?.deletions ?? (canUseIndexCounts ? file.deletions : 0),
+        additions: unified?.additions ?? (canUseIndexCounts ? file.additions : 0),
+        deletions: unified?.deletions ?? (canUseIndexCounts ? file.deletions : 0),
         blocks: unchanged ? [] : (unified?.blocks ?? []),
         canStage: kind === "unstaged",
         canDiscard: kind === "unstaged",
-        canStageHunk:
-          kind === "unstaged" && !loaded?.binary && !loaded?.tooLarge,
-      };
-    });
-  }, [diffs, entries, files]);
+        canStageHunk: kind === "unstaged" && !loaded?.binary && !loaded?.tooLarge,
+      }
+    })
+  }, [diffs, entries, files])
 
   const totals = useMemo(
     () =>
@@ -206,75 +183,62 @@ export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
         { additions: 0, deletions: 0 },
       ),
     [models],
-  );
+  )
 
-  const focusId = useMemo(
-    () => workingTreeDiffFocusId(entries, focusPath, focusKind),
-    [entries, focusKind, focusPath],
-  );
+  const focusId = useMemo(() => workingTreeDiffFocusId(entries, focusPath, focusKind), [entries, focusKind, focusPath])
 
   const onStageFile = useCallback(
     async (id: string) => {
-      const entry = entries.find((candidate) => candidate.id === id);
-      if (!entry || entry.kind !== "unstaged") return;
-      setBusyId(id);
+      const entry = entries.find((candidate) => candidate.id === id)
+      if (!entry || entry.kind !== "unstaged") return
+      setBusyId(id)
       try {
-        await gitStageFile(cwd, entry.file.relative);
-        notifyGitChanged();
+        await gitStageFile(cwd, entry.file.relative)
+        notifyGitChanged()
       } finally {
-        setBusyId(null);
+        setBusyId(null)
       }
     },
     [cwd, entries],
-  );
+  )
 
   const onDiscardFile = useCallback(
     async (id: string) => {
-      const entry = entries.find((candidate) => candidate.id === id);
-      if (!entry || entry.kind !== "unstaged") return;
-      setBusyId(id);
+      const entry = entries.find((candidate) => candidate.id === id)
+      if (!entry || entry.kind !== "unstaged") return
+      setBusyId(id)
       try {
-        await gitDiscardFile(cwd, entry.file.relative);
-        notifyGitChanged();
+        await gitDiscardFile(cwd, entry.file.relative)
+        notifyGitChanged()
       } finally {
-        setBusyId(null);
+        setBusyId(null)
       }
     },
     [cwd, entries],
-  );
+  )
 
   const onStageHunk = useCallback(
     async (id: string, pos: number) => {
-      const entry = entries.find((candidate) => candidate.id === id);
-      if (!entry || entry.kind !== "unstaged") return;
-      const loaded = diffsRef.current.get(id);
-      if (!loaded) return;
+      const entry = entries.find((candidate) => candidate.id === id)
+      if (!entry || entry.kind !== "unstaged") return
+      const loaded = diffsRef.current.get(id)
+      if (!loaded) return
       // Same diff the view used to produce `pos`, so the same hunk is staged.
-      const next = stageChunkText(
-        loaded.original,
-        loaded.current,
-        pos,
-        null,
-        LINE_DIFF_CONFIG,
-      );
-      if (next == null) return;
-      setBusyId(id);
+      const next = stageChunkText(loaded.original, loaded.current, pos, null, LINE_DIFF_CONFIG)
+      if (next == null) return
+      setBusyId(id)
       try {
-        await gitStageContents(cwd, entry.file.relative, next);
-        notifyGitChanged();
+        await gitStageContents(cwd, entry.file.relative, next)
+        notifyGitChanged()
       } finally {
-        setBusyId(null);
+        setBusyId(null)
       }
     },
     [cwd, entries],
-  );
+  )
 
   if (!cwd || cwd === "~") {
-    return (
-      <p className="grid h-full place-items-center text-[13px] text-content/45">
-        No project folder
-      </p>
-    );
+    return <p className="grid h-full place-items-center text-[13px] text-content/45">No project folder</p>
   }
   if (error) {
     return (
@@ -283,14 +247,14 @@ export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
         <p className="text-[13px] text-content">Couldn’t load changes</p>
         <p className="mt-1 text-[12px] text-content/50">{error}</p>
       </div>
-    );
+    )
   }
   if (files == null) {
     return (
       <div className="grid h-full place-items-center text-content/40">
         <Loader className="size-4 animate-spin" strokeWidth={1.75} />
       </div>
-    );
+    )
   }
 
   return (
@@ -304,5 +268,5 @@ export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
       onDiscardFile={onDiscardFile}
       onStageHunk={onStageHunk}
     />
-  );
+  )
 }

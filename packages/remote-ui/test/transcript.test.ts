@@ -34,8 +34,15 @@ const {
   turnsOf,
   windowOf,
 } = await import("../src/components/transcript.js")
-const { sessionState, sessionStateLabel, sessionStateColor, sessionViewColor, sessionViewLabel, sessionViewNote, sessionViewState } =
-  await import("../src/components/sessions.js")
+const {
+  sessionState,
+  sessionStateLabel,
+  sessionStateColor,
+  sessionViewColor,
+  sessionViewLabel,
+  sessionViewNote,
+  sessionViewState,
+} = await import("../src/components/sessions.js")
 
 const theme = resolve("dark")
 
@@ -77,13 +84,14 @@ describe("a replay window", () => {
 
   test("a later copy of a message updates it where it stands, so a streamed reply is not duplicated", () => {
     const streaming = applyWindow(emptyTranscript(), {
-      messages: [
-        assistant("msg_1", [{ type: "text", text: "Half an ans" }]),
-        message("msg_2"),
-      ],
+      messages: [assistant("msg_1", [{ type: "text", text: "Half an ans" }]), message("msg_2")],
     })
     const completed = applyWindow(streaming, {
-      messages: [assistant("msg_1", [{ type: "text", text: "Half an answer, finished." }], { time: { created: 2_000, streamed: 3_000 } })],
+      messages: [
+        assistant("msg_1", [{ type: "text", text: "Half an answer, finished." }], {
+          time: { created: 2_000, streamed: 3_000 },
+        }),
+      ],
     })
 
     expect(rowsOf(completed).map((row) => row.id)).toEqual(["msg_1#0", "msg_2"])
@@ -160,7 +168,19 @@ describe("a hole in the stream", () => {
 })
 
 describe("every state stays itself", () => {
-  const states = ["unpaired", "offline", "connecting", "reconnecting", "awaiting-approval", "running", "failed", "interrupted", "done", "empty", "idle"] as const
+  const states = [
+    "unpaired",
+    "offline",
+    "connecting",
+    "reconnecting",
+    "awaiting-approval",
+    "running",
+    "failed",
+    "interrupted",
+    "done",
+    "empty",
+    "idle",
+  ] as const
 
   test("the labels are all different sentences", () => {
     const labels = states.map((state) => sessionViewLabel(state))
@@ -185,8 +205,12 @@ describe("every state stays itself", () => {
   test("a machine being away outranks a run that was running when we last heard", () => {
     // The session says running, but the machine is gone: the page must not keep
     // showing live work it cannot see.
-    expect(sessionViewState({ machine: "offline", connection: "connected", status: "running", messages: 4 })).toBe("offline")
-    expect(sessionViewState({ machine: "online", connection: "reconnecting", status: "running", messages: 4 })).toBe("reconnecting")
+    expect(sessionViewState({ machine: "offline", connection: "connected", status: "running", messages: 4 })).toBe(
+      "offline",
+    )
+    expect(sessionViewState({ machine: "online", connection: "reconnecting", status: "running", messages: 4 })).toBe(
+      "reconnecting",
+    )
   })
 
   test("empty means a reachable session we hold no messages for, and unknown is not empty", () => {
@@ -210,7 +234,15 @@ describe("every state stays itself", () => {
   })
 
   test("each state that needs explaining explains itself, and no two say the same thing", () => {
-    const notes = ["unpaired", "offline", "connecting", "reconnecting", "awaiting-approval", "failed", "interrupted"] as const
+    const notes = [
+      "unpaired",
+      "offline",
+      "connecting",
+      "reconnecting",
+      "awaiting-approval",
+      "failed",
+      "interrupted",
+    ] as const
     const titled = notes.map((state) => sessionViewNote(state))
     expect(titled.every((note) => note !== undefined)).toBe(true)
     expect(new Set(titled.map((note) => note?.title)).size).toBe(notes.length)
@@ -249,7 +281,9 @@ describe("what a turn reads as", () => {
         state: { status: "completed", input: { command: "bun test" } },
       },
     ]),
-    assistant("msg_3", [{ type: "text", text: "Fixed it." }], { time: { created: 3_000, streamed: 3_100, completed: 3_200 } }),
+    assistant("msg_3", [{ type: "text", text: "Fixed it." }], {
+      time: { created: 3_000, streamed: 3_100, completed: 3_200 },
+    }),
   ]
 
   test("is the prompt, the work folded behind one line, and the answer", () => {
@@ -278,8 +312,12 @@ describe("what a turn reads as", () => {
     const rows = rowsOf(
       applyWindow(emptyTranscript(), {
         messages: [
-          assistant("msg_1", [{ type: "tool", name: "question", state: { status: "completed", input: { question: "Which one?" } } }]),
-          assistant("msg_2", [{ type: "tool", name: "mcp__github__create_issue", state: { status: "completed", input: {} } }]),
+          assistant("msg_1", [
+            { type: "tool", name: "question", state: { status: "completed", input: { question: "Which one?" } } },
+          ]),
+          assistant("msg_2", [
+            { type: "tool", name: "mcp__github__create_issue", state: { status: "completed", input: {} } },
+          ]),
         ],
       }),
     )
@@ -293,16 +331,27 @@ describe("what a turn reads as", () => {
     expect(settled?.duration).toBe(2_200)
 
     const live = turnsOf(
-      rowsOf(applyWindow(emptyTranscript(), { messages: [message("msg_1"), assistant("msg_2", [{ type: "text", text: "Writ" }])] })),
+      rowsOf(
+        applyWindow(emptyTranscript(), {
+          messages: [message("msg_1"), assistant("msg_2", [{ type: "text", text: "Writ" }])],
+        }),
+      ),
     )[0]
     expect(live?.duration).toBeUndefined()
   })
 
   test("a running tool keeps its turn live, and a streaming answer keeps the caret on", () => {
     const running = applyWindow(emptyTranscript(), {
-      messages: [message("msg_1"), assistant("msg_2", [{ type: "tool", name: "shell", state: { status: "running", input: { command: "sleep 1" } } }])],
+      messages: [
+        message("msg_1"),
+        assistant("msg_2", [
+          { type: "tool", name: "shell", state: { status: "running", input: { command: "sleep 1" } } },
+        ]),
+      ],
     })
-    const streaming = applyWindow(emptyTranscript(), { messages: [message("msg_1"), assistant("msg_2", [{ type: "text", text: "Writ" }])] })
+    const streaming = applyWindow(emptyTranscript(), {
+      messages: [message("msg_1"), assistant("msg_2", [{ type: "text", text: "Writ" }])],
+    })
 
     expect(turnsOf(rowsOf(running))[0]?.live).toBe(true)
     const reply = turnsOf(rowsOf(streaming))[0]?.reply
@@ -313,7 +362,10 @@ describe("what a turn reads as", () => {
     const state = applyWindow(emptyTranscript(), {
       messages: [
         message("msg_1"),
-        assistant("msg_2", [{ type: "text", text: "Let me look." }, { type: "tool", name: "read", state: { status: "running", input: { path: "a.ts" } } }]),
+        assistant("msg_2", [
+          { type: "text", text: "Let me look." },
+          { type: "tool", name: "read", state: { status: "running", input: { path: "a.ts" } } },
+        ]),
         assistant("msg_3", [{ type: "text", text: "It is fixed." }]),
       ],
     })
@@ -325,7 +377,14 @@ describe("what a turn reads as", () => {
 
 describe("what a message becomes on the page", () => {
   test("the reader's words are a prompt, the agent's are a reply", () => {
-    const rows = rowsOf(applyWindow(emptyTranscript(), { messages: [message("msg_1"), assistant("msg_2", [{ type: "text", text: "answer" }], { time: { created: 1, streamed: 2 } })] }))
+    const rows = rowsOf(
+      applyWindow(emptyTranscript(), {
+        messages: [
+          message("msg_1"),
+          assistant("msg_2", [{ type: "text", text: "answer" }], { time: { created: 1, streamed: 2 } }),
+        ],
+      }),
+    )
     expect(rows.map((row) => row.kind)).toEqual(["prompt", "reply"])
   })
 
@@ -361,7 +420,15 @@ describe("what a message becomes on the page", () => {
   test("a failed call says failed and keeps the reason", () => {
     const tool = rowsOf(
       applyWindow(emptyTranscript(), {
-        messages: [assistant("msg_1", [{ type: "tool", name: "shell", state: { status: "error", input: { command: "bun test" }, error: { message: "exit 1" } } }])],
+        messages: [
+          assistant("msg_1", [
+            {
+              type: "tool",
+              name: "shell",
+              state: { status: "error", input: { command: "bun test" }, error: { message: "exit 1" } },
+            },
+          ]),
+        ],
       }),
     )[0]
     expect(tool?.kind === "tool" ? tool.state : undefined).toBe("error")
@@ -371,7 +438,17 @@ describe("what a message becomes on the page", () => {
   test("a shell message is a tool row without going through the assistant", () => {
     const tool = rowsOf(
       applyWindow(emptyTranscript(), {
-        messages: [{ id: "msg_1", type: "shell", command: "bun test", status: "exited", exit: 1, time: { created: 0, completed: 2_000 }, output: { output: "failing", cursor: 7, size: 7, truncated: false } }],
+        messages: [
+          {
+            id: "msg_1",
+            type: "shell",
+            command: "bun test",
+            status: "exited",
+            exit: 1,
+            time: { created: 0, completed: 2_000 },
+            output: { output: "failing", cursor: 7, size: 7, truncated: false },
+          },
+        ],
       }),
     )[0]
     expect(tool?.kind === "tool" ? tool.target : undefined).toBe("bun test")
@@ -379,7 +456,13 @@ describe("what a message becomes on the page", () => {
   })
 
   test("a compaction is a note, not a message row", () => {
-    const rows = rowsOf(applyWindow(emptyTranscript(), { messages: [{ id: "msg_1", type: "compaction", status: "completed", reason: "auto", summary: "s", time: { created: 0 } }] }))
+    const rows = rowsOf(
+      applyWindow(emptyTranscript(), {
+        messages: [
+          { id: "msg_1", type: "compaction", status: "completed", reason: "auto", summary: "s", time: { created: 0 } },
+        ],
+      }),
+    )
     expect(rows).toHaveLength(1)
     expect(rows[0]?.kind === "note" ? rows[0].text : undefined).toBe("Compacted the context automatically")
   })

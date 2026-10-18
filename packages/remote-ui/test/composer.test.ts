@@ -90,8 +90,14 @@ describe("a state that cannot submit refuses, and keeps the draft", () => {
   })
 
   test("a refused control cannot stop a run either, and read-only outranks busy", () => {
-    expect(composerAction({ ...composing, busy: true, readOnly: true })).toEqual({ kind: "refused", reason: "read-only" })
-    expect(composerAction({ ...composing, busy: true, connected: false })).toEqual({ kind: "refused", reason: "offline" })
+    expect(composerAction({ ...composing, busy: true, readOnly: true })).toEqual({
+      kind: "refused",
+      reason: "read-only",
+    })
+    expect(composerAction({ ...composing, busy: true, connected: false })).toEqual({
+      kind: "refused",
+      reason: "offline",
+    })
   })
 
   test("a submission clears the draft; a refusal and a stop keep it", () => {
@@ -107,7 +113,12 @@ describe("a state that cannot submit refuses, and keeps the draft", () => {
 })
 
 describe("how a queued row reads", () => {
-  const item = (over: Partial<QueuedPrompt>): QueuedPrompt => ({ id: "msg_1", text: "run the tests", delivery: "queue", ...over })
+  const item = (over: Partial<QueuedPrompt>): QueuedPrompt => ({
+    id: "msg_1",
+    text: "run the tests",
+    delivery: "queue",
+    ...over,
+  })
 
   test("a waiting row says it is waiting", () => {
     expect(queuedLabel(item({}))).toBe("Waiting to send")

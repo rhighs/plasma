@@ -1,10 +1,10 @@
 type ArchiveContext = {
-  activeTabId: string;
-  tabs: readonly { id: string; focusedId: string; diffFocused?: boolean }[];
-  sessions: readonly { id: string }[];
-  projectTerminalFocused: boolean;
-  surfaceOpen: boolean;
-};
+  activeTabId: string
+  tabs: readonly { id: string; focusedId: string; diffFocused?: boolean }[]
+  sessions: readonly { id: string }[]
+  projectTerminalFocused: boolean
+  surfaceOpen: boolean
+}
 
 /** Archive only after confirming that the focused conversation owns the key. */
 export function archiveFocusedSession(
@@ -12,25 +12,16 @@ export function archiveFocusedSession(
   context: ArchiveContext,
   archive: (sessionId: string) => void,
 ): void {
-  if (
-    event.defaultPrevented ||
-    context.projectTerminalFocused ||
-    context.surfaceOpen
-  )
-    return;
+  if (event.defaultPrevented || context.projectTerminalFocused || context.surfaceOpen) return
 
-  const tab = context.tabs.find((entry) => entry.id === context.activeTabId);
-  if (!tab || tab.diffFocused) return;
-  const session = context.sessions.find((entry) => entry.id === tab.focusedId);
-  if (!session) return;
+  const tab = context.tabs.find((entry) => entry.id === context.activeTabId)
+  if (!tab || tab.diffFocused) return
+  const session = context.sessions.find((entry) => entry.id === tab.focusedId)
+  if (!session) return
 
-  const target = event.target instanceof Element ? event.target : null;
-  if (target?.closest(".cm-editor, .supercode-terminal")) return;
-  if (
-    target?.closest('input, textarea, select, [contenteditable="true"]') &&
-    !target.closest("[data-composer]")
-  )
-    return;
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest(".cm-editor, .supercode-terminal")) return
+  if (target?.closest('input, textarea, select, [contenteditable="true"]') && !target.closest("[data-composer]")) return
 
   // Popovers can leave focus in the composer. Check the whole document,
   // excluding overlays in hidden or inactive surfaces.
@@ -43,10 +34,10 @@ export function archiveFocusedSession(
       element.getClientRects().length > 0 &&
       getComputedStyle(element).visibility !== "hidden" &&
       !element.closest('[hidden], [inert], [aria-hidden="true"]'),
-  );
-  if (overlayOpen) return;
+  )
+  if (overlayOpen) return
 
-  event.preventDefault();
-  event.stopPropagation();
-  archive(session.id);
+  event.preventDefault()
+  event.stopPropagation()
+  archive(session.id)
 }

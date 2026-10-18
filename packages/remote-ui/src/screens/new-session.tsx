@@ -1,15 +1,7 @@
 import { useState } from "react"
 import { Pressable, Text, View } from "react-native"
 import type { RemoteFrame } from "@supercode/schema/remote-frame"
-import {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  MachineStrip,
-  Note,
-  Screen,
-  TextField,
-} from "../components/index.js"
+import { EmptyState, ErrorState, LoadingState, MachineStrip, Note, Screen, TextField } from "../components/index.js"
 import { useMachines, useWorkspaces } from "../data/index.js"
 import { useRemote } from "../remote/index.js"
 import { useTheme } from "../theme/index.js"
@@ -144,7 +136,10 @@ export function NewSessionScreen(props: NewSessionScreenProps) {
             {selected === undefined ? null : spaces.status === "loading" && spaces.data === undefined ? (
               <LoadingState label="Reading workspaces…" />
             ) : spaces.status === "error" && spaces.data === undefined ? (
-              <ErrorState message={spaces.error ?? "The machine's workspaces could not be read"} onRetry={spaces.reload} />
+              <ErrorState
+                message={spaces.error ?? "The machine's workspaces could not be read"}
+                onRetry={spaces.reload}
+              />
             ) : (spaces.data ?? []).length === 0 ? (
               <EmptyState
                 title="No workspaces reported"
@@ -152,7 +147,13 @@ export function NewSessionScreen(props: NewSessionScreenProps) {
               />
             ) : (
               <View style={{ gap: theme.space.sm }}>
-                <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.semibold }}>
+                <Text
+                  style={{
+                    color: theme.text.secondary,
+                    fontSize: theme.type.size.sm,
+                    fontWeight: theme.type.weight.semibold,
+                  }}
+                >
                   Where it runs
                 </Text>
                 {(spaces.data ?? []).map((workspace) => (
@@ -200,7 +201,11 @@ function WorkspaceCard(props: {
       accessibilityState={{ selected: props.selected }}
       onPress={props.onPress}
       style={({ pressed }) => ({
-        backgroundColor: props.selected ? theme.selection.default : pressed ? theme.selection.hover : theme.background.surface,
+        backgroundColor: props.selected
+          ? theme.selection.default
+          : pressed
+            ? theme.selection.hover
+            : theme.background.surface,
         borderColor: props.selected ? theme.border.strong : theme.border.subtle,
         borderRadius: theme.radius.md,
         borderWidth: 1,

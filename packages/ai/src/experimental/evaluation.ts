@@ -112,7 +112,7 @@ export interface EvaluationRoute<Options extends EvaluationOptions = EvaluationO
 }
 
 export class EvaluationModel<Options extends EvaluationOptions = EvaluationOptions> {
-  declare protected readonly _Options: (options: Options) => Options
+  protected declare readonly _Options: (options: Options) => Options
   readonly id: ModelID
   readonly provider: ProviderID
   readonly route: EvaluationRoute<Options>
@@ -164,7 +164,7 @@ export class EvaluationRequest extends Schema.Class<EvaluationRequest>("Evaluati
   options: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   http: Schema.optional(HttpOptions),
 }) {
-  declare protected readonly _EvaluationRequest: void
+  protected declare readonly _EvaluationRequest: void
 }
 
 export type EvaluationModelOptions<Model> = Model extends EvaluationModel<infer Options> ? Options : never

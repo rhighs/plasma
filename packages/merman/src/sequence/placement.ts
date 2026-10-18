@@ -120,7 +120,7 @@ function visualLength(value: string): number {
   return diagramTextWidth(value)
 }
 
-function centeredStart(center: number, text: string): number {
+function _centeredStart(center: number, text: string): number {
   return center - Math.floor(visualLength(text) / 2)
 }
 

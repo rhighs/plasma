@@ -12,11 +12,5 @@ export default function PairRoute() {
   const back = useBack("/")
   const params = useLocalSearchParams<{ code?: string }>()
 
-  return (
-    <PairMachineScreen
-      initialCode={first(params.code)}
-      onApproved={() => router.replace("/")}
-      onBack={back}
-    />
-  )
+  return <PairMachineScreen initialCode={first(params.code)} onApproved={() => router.replace("/")} onBack={back} />
 }

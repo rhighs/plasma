@@ -12,10 +12,10 @@ import { notificationPath } from "@supercode/remote-ui/paths"
  */
 export function routeFor(data: unknown): string | undefined {
   if (typeof data !== "object" || data === null) return undefined
-  const payload = data as Record<string, unknown>
-  const kind = payload.kind
-  const machine = payload.machine_id
-  const session = payload.session_id
+  if (!("kind" in data) || !("machine_id" in data) || !("session_id" in data)) return undefined
+  const kind = data.kind
+  const machine = data.machine_id
+  const session = data.session_id
   if (typeof machine !== "string" || typeof session !== "string") return undefined
   if (kind !== "approval" && kind !== "finished" && kind !== "failed") return undefined
   return notificationPath({ machine_id: machine, session_id: session, kind })

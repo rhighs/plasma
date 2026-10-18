@@ -44,7 +44,7 @@ export const redact = (value: unknown, key: string | undefined, depth = 0): unkn
   if (value instanceof Error) return key === undefined || safeFields.has(key) ? value.name : redacted
   if (typeof value === "object")
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([entryKey, entry]) => [
+      Object.entries(value).map(([entryKey, entry]) => [
         entryKey,
         safeFields.has(entryKey) ? redact(entry, entryKey, depth + 1) : redacted,
       ]),

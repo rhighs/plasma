@@ -1,5 +1,7 @@
 import { isArrayNonEmpty } from "effect/Array"
+// ast-grep-ignore: no-star-import
 import * as NodeSink from "@effect/platform-node/NodeSink"
+// ast-grep-ignore: no-star-import
 import * as NodeStream from "@effect/platform-node/NodeStream"
 import { Deferred, Effect, Exit, FileSystem, Layer, Path, PlatformError, Predicate, Sink, Stream } from "effect"
 import type { Scope } from "effect"

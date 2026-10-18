@@ -54,7 +54,11 @@ function ToastSurface(props: {
         <Show when={props.toast.title}>{props.toast.title} · </Show>
         {props.toast.message}
         <Show when={props.pending}>{` · +${props.pending} more`}</Show>
-        <Show when={props.toast.action}>{(action) => <span style={{ fg: hovered() ? theme.text.base : theme.text.muted }}>{` · ${action().label}`}</span>}</Show>
+        <Show when={props.toast.action}>
+          {(action) => (
+            <span style={{ fg: hovered() ? theme.text.base : theme.text.muted }}>{` · ${action().label}`}</span>
+          )}
+        </Show>
       </text>
     </box>
   )

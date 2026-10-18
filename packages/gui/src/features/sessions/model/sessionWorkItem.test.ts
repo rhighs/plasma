@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   clearInboxCache,
   githubPrAction,
@@ -7,7 +7,7 @@ import {
   inboxItemKey,
   type GithubWorkItem,
   type InboxItem,
-} from "../../inbox/model/githubTasks";
+} from "../../inbox/model/githubTasks"
 import {
   inboxItemMatchesLinkedWorkItem,
   linkedWorkItemInboxKey,
@@ -16,28 +16,24 @@ import {
   parseGithubWorkItemUrl,
   relatedSessionsForInboxItem,
   resolveLinkedWorkItem,
-} from "./sessionWorkItem";
+} from "./sessionWorkItem"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
 
 beforeEach(() => {
-  clearInboxCache();
-  vi.mocked(invoke).mockReset();
-});
+  clearInboxCache()
+  vi.mocked(invoke).mockReset()
+})
 
 describe("session work items", () => {
   it("parses a GitHub pull request URL without repository lookup", () => {
-    expect(
-      parseGithubWorkItemUrl(
-        "Please review https://github.com/openai/codex/pull/321?diff=split",
-      ),
-    ).toEqual({
+    expect(parseGithubWorkItemUrl("Please review https://github.com/openai/codex/pull/321?diff=split")).toEqual({
       kind: "pr",
       repo: "openai/codex",
       number: 321,
       url: "https://github.com/openai/codex/pull/321",
-    });
-  });
+    })
+  })
 
   it("creates a stable link from a GitHub Inbox item", () => {
     const item = {
@@ -46,17 +42,17 @@ describe("session work items", () => {
       repo: "openai/codex",
       number: 12,
       url: "https://github.com/openai/codex/issues/12",
-    } as InboxItem;
-    const linked = linkedWorkItemFromInboxItem(item);
+    } as InboxItem
+    const linked = linkedWorkItemFromInboxItem(item)
     expect(linked).toEqual({
       kind: "issue",
       repo: "openai/codex",
       number: 12,
       url: "https://github.com/openai/codex/issues/12",
-    });
-    expect(inboxItemMatchesLinkedWorkItem(item, linked!)).toBe(true);
-    expect(linkedWorkItemInboxKey(linked!)).toBe(inboxItemKey(item));
-  });
+    })
+    expect(inboxItemMatchesLinkedWorkItem(item, linked!)).toBe(true)
+    expect(linkedWorkItemInboxKey(linked!)).toBe(inboxItemKey(item))
+  })
 
   it("restores a linked PR from a persisted automation event", () => {
     expect(
@@ -70,8 +66,8 @@ describe("session work items", () => {
       repo: "openai/codex",
       number: 321,
       url: "https://github.com/openai/codex/pull/321",
-    });
-  });
+    })
+  })
 
   it("does not link non-GitHub or malformed automation events", () => {
     expect(
@@ -80,31 +76,29 @@ describe("session work items", () => {
         eventKind: "gitlab",
         eventKey: "gitlab:pr:openai/codex:321",
       }),
-    ).toBeNull();
+    ).toBeNull()
     expect(
       linkedWorkItemFromAutomationEvent({
         trigger: "event",
         eventKind: "github",
         eventKey: "github:pr:missing-number",
       }),
-    ).toBeNull();
-  });
+    ).toBeNull()
+  })
 
   it("resolves an explicit PR number against the session repository", async () => {
-    vi.mocked(invoke).mockResolvedValue("openai/codex");
+    vi.mocked(invoke).mockResolvedValue("openai/codex")
 
-    await expect(
-      resolveLinkedWorkItem("Please fix PR #42", "/tmp/codex", null),
-    ).resolves.toEqual({
+    await expect(resolveLinkedWorkItem("Please fix PR #42", "/tmp/codex", null)).resolves.toEqual({
       kind: "pr",
       repo: "openai/codex",
       number: 42,
       url: "https://github.com/openai/codex/pull/42",
-    });
+    })
     expect(invoke).toHaveBeenCalledWith("git_github_repo", {
       cwd: "/tmp/codex",
-    });
-  });
+    })
+  })
 
   it("fetches an exact cache miss once and reuses that result", async () => {
     const result: GithubWorkItem = {
@@ -118,35 +112,29 @@ describe("session work items", () => {
       labels: [],
       assignees: [],
       draft: false,
-    };
-    vi.mocked(invoke).mockResolvedValue(result);
+    }
+    vi.mocked(invoke).mockResolvedValue(result)
 
-    await expect(
-      githubWorkItem("/tmp/codex", "openai/codex", "pr", 42),
-    ).resolves.toEqual(result);
-    await expect(
-      githubWorkItem("/tmp/codex", "openai/codex", "pr", 42),
-    ).resolves.toEqual(result);
+    await expect(githubWorkItem("/tmp/codex", "openai/codex", "pr", 42)).resolves.toEqual(result)
+    await expect(githubWorkItem("/tmp/codex", "openai/codex", "pr", 42)).resolves.toEqual(result)
 
-    const refreshed = { ...result, updatedAt: "2026-09-09T12:01:00Z" };
-    vi.mocked(invoke).mockResolvedValueOnce(refreshed);
+    const refreshed = { ...result, updatedAt: "2026-09-09T12:01:00Z" }
+    vi.mocked(invoke).mockResolvedValueOnce(refreshed)
     await expect(
       githubWorkItem("/tmp/codex", "openai/codex", "pr", 42, {
         force: true,
       }),
-    ).resolves.toEqual(refreshed);
-    await expect(
-      githubWorkItem("/tmp/codex", "openai/codex", "pr", 42),
-    ).resolves.toEqual(refreshed);
+    ).resolves.toEqual(refreshed)
+    await expect(githubWorkItem("/tmp/codex", "openai/codex", "pr", 42)).resolves.toEqual(refreshed)
 
-    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(2)
     expect(invoke).toHaveBeenCalledWith("git_github_work_item", {
       cwd: "/tmp/codex",
       repo: "openai/codex",
       kind: "pr",
       number: 42,
-    });
-  });
+    })
+  })
 
   it("runs a pull request action and caches the refreshed result", async () => {
     const merged: GithubWorkItem = {
@@ -160,24 +148,20 @@ describe("session work items", () => {
       labels: [],
       assignees: [],
       draft: false,
-    };
-    vi.mocked(invoke).mockResolvedValue(merged);
+    }
+    vi.mocked(invoke).mockResolvedValue(merged)
 
-    await expect(
-      githubPrAction("/tmp/codex", "openai/codex", 42, "squash"),
-    ).resolves.toEqual(merged);
-    await expect(
-      githubWorkItem("/tmp/codex", "openai/codex", "pr", 42),
-    ).resolves.toEqual(merged);
+    await expect(githubPrAction("/tmp/codex", "openai/codex", 42, "squash")).resolves.toEqual(merged)
+    await expect(githubWorkItem("/tmp/codex", "openai/codex", "pr", 42)).resolves.toEqual(merged)
 
-    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledTimes(1)
     expect(invoke).toHaveBeenCalledWith("git_github_pr_action", {
       cwd: "/tmp/codex",
       repo: "openai/codex",
       number: 42,
       action: "squash",
-    });
-  });
+    })
+  })
 
   it("does not associate a Linear Inbox item", () => {
     expect(
@@ -187,8 +171,8 @@ describe("session work items", () => {
         number: 12,
         repo: "",
       } as InboxItem),
-    ).toBeNull();
-  });
+    ).toBeNull()
+  })
 
   it("finds sessions related to the same GitHub Inbox item", () => {
     const item = {
@@ -196,7 +180,7 @@ describe("session work items", () => {
       kind: "pr",
       repo: "Acme/App",
       number: 42,
-    } as InboxItem;
+    } as InboxItem
     const matching = {
       id: "matching",
       linkedWorkItem: {
@@ -205,7 +189,7 @@ describe("session work items", () => {
         number: 42,
         url: "https://github.com/acme/app/pull/42",
       },
-    };
+    }
     const sessions = [
       matching,
       {
@@ -220,14 +204,11 @@ describe("session work items", () => {
         },
       },
       { id: "unlinked" },
-    ];
+    ]
 
-    expect(relatedSessionsForInboxItem(item, sessions)).toEqual([matching]);
-    expect(
-      relatedSessionsForInboxItem(
-        { ...item, provider: "linear", kind: "linear" } as InboxItem,
-        sessions,
-      ),
-    ).toEqual([]);
-  });
-});
+    expect(relatedSessionsForInboxItem(item, sessions)).toEqual([matching])
+    expect(relatedSessionsForInboxItem({ ...item, provider: "linear", kind: "linear" } as InboxItem, sessions)).toEqual(
+      [],
+    )
+  })
+})

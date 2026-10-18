@@ -1,6 +1,6 @@
-import { Check, CircleDot, GitPullRequest } from "../../../shared/ui/icons";
-import { type ReactNode } from "react";
-import type { InboxKind } from "../model/githubTasks";
+import { Check, CircleDot, GitPullRequest } from "../../../shared/ui/icons"
+import { type ReactNode } from "react"
+import type { InboxKind } from "../model/githubTasks"
 import {
   DEFAULT_INBOX_FILTERS,
   hasActiveInboxFilters,
@@ -9,50 +9,50 @@ import {
   type InboxSource,
   type InboxTimeFilter,
   type LinearProjectOption,
-} from "../model/inboxFilters";
-import type { JiraProject } from "../model/jira";
-import type { LinearTeam } from "../model/linear";
-import { Popover } from "../../../shared/ui/Popover";
-import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
+} from "../model/inboxFilters"
+import type { JiraProject } from "../model/jira"
+import type { LinearTeam } from "../model/linear"
+import { Popover } from "../../../shared/ui/Popover"
+import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon"
 
-export const INBOX_FILTER_MENU_WIDTH = 228;
+export const INBOX_FILTER_MENU_WIDTH = 228
 
 type ProjectOption = {
-  path: string;
-  name: string;
-  logoPath: string | null;
-};
+  path: string
+  name: string
+  logoPath: string | null
+}
 
 type Props = {
-  x: number;
-  y: number;
-  projects: ProjectOption[];
-  linearProjects: LinearProjectOption[];
-  linearTeams: LinearTeam[];
-  hiddenLinearTeamIds: string[];
-  jiraProjects: JiraProject[];
-  hiddenJiraProjectIds: string[];
-  source: InboxSource;
-  filters: InboxFilters;
-  onChange: (filters: InboxFilters) => void;
+  x: number
+  y: number
+  projects: ProjectOption[]
+  linearProjects: LinearProjectOption[]
+  linearTeams: LinearTeam[]
+  hiddenLinearTeamIds: string[]
+  jiraProjects: JiraProject[]
+  hiddenJiraProjectIds: string[]
+  source: InboxSource
+  filters: InboxFilters
+  onChange: (filters: InboxFilters) => void
   /** Shared with Settings → Inbox → Linear; narrows the fetch, not just the list. */
-  onLinearTeamsChange: (ids: string[]) => void;
+  onLinearTeamsChange: (ids: string[]) => void
   /** Shared with Settings → Inbox → Jira; narrows the fetch, not just the list. */
-  onJiraProjectsChange: (ids: string[]) => void;
-  onClose: () => void;
-};
+  onJiraProjectsChange: (ids: string[]) => void
+  onClose: () => void
+}
 
 const TIME_OPTIONS: { id: InboxTimeFilter; label: string }[] = [
   { id: "all", label: "All time" },
   { id: "today", label: "Today" },
   { id: "7d", label: "Last 7 days" },
   { id: "30d", label: "Last 30 days" },
-];
+]
 
 const KIND_OPTIONS: {
-  id: InboxKind;
-  label: string;
-  icon: ReactNode;
+  id: InboxKind
+  label: string
+  icon: ReactNode
 }[] = [
   {
     id: "issue",
@@ -64,7 +64,7 @@ const KIND_OPTIONS: {
     label: "Pull requests",
     icon: <GitPullRequest className="size-3.5 shrink-0" strokeWidth={1.75} />,
   },
-];
+]
 
 export function InboxFiltersMenu({
   x,
@@ -82,65 +82,64 @@ export function InboxFiltersMenu({
   onJiraProjectsChange,
   onClose,
 }: Props) {
-  const hiddenProjects = new Set(filters.hiddenProjects);
-  const hiddenLinearProjects = new Set(filters.hiddenLinearProjects);
-  const hiddenTeams = new Set(hiddenLinearTeamIds);
-  const hiddenKinds = new Set(filters.hiddenKinds);
-  const teamsActive = source === "linear" && hiddenLinearTeamIds.length > 0;
-  const hiddenJira = new Set(hiddenJiraProjectIds);
-  const jiraProjectsActive =
-    source === "jira" && hiddenJiraProjectIds.length > 0;
-  const tracker = isTrackerSource(source);
+  const hiddenProjects = new Set(filters.hiddenProjects)
+  const hiddenLinearProjects = new Set(filters.hiddenLinearProjects)
+  const hiddenTeams = new Set(hiddenLinearTeamIds)
+  const hiddenKinds = new Set(filters.hiddenKinds)
+  const teamsActive = source === "linear" && hiddenLinearTeamIds.length > 0
+  const hiddenJira = new Set(hiddenJiraProjectIds)
+  const jiraProjectsActive = source === "jira" && hiddenJiraProjectIds.length > 0
+  const tracker = isTrackerSource(source)
 
   const toggleAssigned = () => {
-    onChange({ ...filters, assignedToMe: !filters.assignedToMe });
-  };
+    onChange({ ...filters, assignedToMe: !filters.assignedToMe })
+  }
 
   const toggleKind = (kind: InboxKind) => {
-    const next = new Set(hiddenKinds);
-    if (next.has(kind)) next.delete(kind);
-    else next.add(kind);
-    onChange({ ...filters, hiddenKinds: [...next] });
-  };
+    const next = new Set(hiddenKinds)
+    if (next.has(kind)) next.delete(kind)
+    else next.add(kind)
+    onChange({ ...filters, hiddenKinds: [...next] })
+  }
 
   const toggleProject = (path: string) => {
-    const next = new Set(hiddenProjects);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
-    onChange({ ...filters, hiddenProjects: [...next] });
-  };
+    const next = new Set(hiddenProjects)
+    if (next.has(path)) next.delete(path)
+    else next.add(path)
+    onChange({ ...filters, hiddenProjects: [...next] })
+  }
 
   const toggleLinearTeam = (id: string) => {
-    const next = new Set(hiddenTeams);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    onLinearTeamsChange([...next]);
-  };
+    const next = new Set(hiddenTeams)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    onLinearTeamsChange([...next])
+  }
 
   const toggleJiraProject = (id: string) => {
-    const next = new Set(hiddenJira);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    onJiraProjectsChange([...next]);
-  };
+    const next = new Set(hiddenJira)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    onJiraProjectsChange([...next])
+  }
 
   const toggleLinearProject = (id: string) => {
-    const next = new Set(hiddenLinearProjects);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    onChange({ ...filters, hiddenLinearProjects: [...next] });
-  };
+    const next = new Set(hiddenLinearProjects)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    onChange({ ...filters, hiddenLinearProjects: [...next] })
+  }
 
   const setTime = (time: InboxTimeFilter) => {
-    onChange({ ...filters, time });
-  };
+    onChange({ ...filters, time })
+  }
 
   const toggleStatus = (key: keyof InboxFilters["status"]) => {
     onChange({
       ...filters,
       status: { ...filters.status, [key]: !filters.status[key] },
-    });
-  };
+    })
+  }
 
   return (
     <Popover
@@ -155,39 +154,19 @@ export function InboxFiltersMenu({
       className="overflow-y-auto overscroll-none p-1"
     >
       <FilterItem
-        label={
-          source === "gitlab" || source === "azuredevops"
-            ? "Needs attention"
-            : "Assigned to me"
-        }
+        label={source === "gitlab" || source === "azuredevops" ? "Needs attention" : "Assigned to me"}
         checked={filters.assignedToMe}
         onClick={toggleAssigned}
       />
 
       <SectionLabel>Status</SectionLabel>
-      <FilterItem
-        label="Open"
-        checked={filters.status.open}
-        onClick={() => toggleStatus("open")}
-      />
+      <FilterItem label="Open" checked={filters.status.open} onClick={() => toggleStatus("open")} />
       {!tracker ? (
-        <FilterItem
-          label="Draft"
-          checked={filters.status.draft}
-          onClick={() => toggleStatus("draft")}
-        />
+        <FilterItem label="Draft" checked={filters.status.draft} onClick={() => toggleStatus("draft")} />
       ) : null}
-      <FilterItem
-        label="Closed"
-        checked={filters.status.closed}
-        onClick={() => toggleStatus("closed")}
-      />
+      <FilterItem label="Closed" checked={filters.status.closed} onClick={() => toggleStatus("closed")} />
       {!tracker ? (
-        <FilterItem
-          label="Merged"
-          checked={filters.status.merged}
-          onClick={() => toggleStatus("merged")}
-        />
+        <FilterItem label="Merged" checked={filters.status.merged} onClick={() => toggleStatus("merged")} />
       ) : null}
 
       <SectionLabel>Time</SectionLabel>
@@ -206,11 +185,7 @@ export function InboxFiltersMenu({
           {KIND_OPTIONS.map((option) => (
             <FilterItem
               key={option.id}
-              label={
-                source === "gitlab" && option.id === "pr"
-                  ? "Merge requests"
-                  : option.label
-              }
+              label={source === "gitlab" && option.id === "pr" ? "Merge requests" : option.label}
               checked={!hiddenKinds.has(option.id)}
               icon={option.icon}
               onClick={() => toggleKind(option.id)}
@@ -262,10 +237,7 @@ export function InboxFiltersMenu({
       ) : null}
 
       {!tracker &&
-      !(
-        (source === "gitlab" || source === "azuredevops") &&
-        filters.assignedToMe
-      ) &&
+      !((source === "gitlab" || source === "azuredevops") && filters.assignedToMe) &&
       projects.length > 0 ? (
         <>
           <SectionLabel>Projects</SectionLabel>
@@ -289,12 +261,7 @@ export function InboxFiltersMenu({
         </>
       ) : null}
 
-      {hasActiveInboxFilters(
-        filters,
-        source,
-        hiddenLinearTeamIds,
-        hiddenJiraProjectIds,
-      ) ? (
+      {hasActiveInboxFilters(filters, source, hiddenLinearTeamIds, hiddenJiraProjectIds) ? (
         <>
           <div role="separator" className="my-1 h-px bg-content/10" />
           <button
@@ -302,9 +269,9 @@ export function InboxFiltersMenu({
             role="menuitem"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              onChange(DEFAULT_INBOX_FILTERS);
-              if (teamsActive) onLinearTeamsChange([]);
-              if (jiraProjectsActive) onJiraProjectsChange([]);
+              onChange(DEFAULT_INBOX_FILTERS)
+              if (teamsActive) onLinearTeamsChange([])
+              if (jiraProjectsActive) onJiraProjectsChange([])
             }}
             className="flex h-7 w-full items-center rounded-lg px-2 text-left text-[13px] leading-none text-content/70 hover:bg-content/5 hover:text-content"
           >
@@ -313,7 +280,7 @@ export function InboxFiltersMenu({
         </>
       ) : null}
     </Popover>
-  );
+  )
 }
 
 function SectionLabel({ children }: { children: string }) {
@@ -321,7 +288,7 @@ function SectionLabel({ children }: { children: string }) {
     <div className="px-2 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-content/40">
       {children}
     </div>
-  );
+  )
 }
 
 function FilterItem({
@@ -330,10 +297,10 @@ function FilterItem({
   icon,
   onClick,
 }: {
-  label: string;
-  checked: boolean;
-  icon?: ReactNode;
-  onClick: () => void;
+  label: string
+  checked: boolean
+  icon?: ReactNode
+  onClick: () => void
 }) {
   return (
     <button
@@ -346,9 +313,7 @@ function FilterItem({
     >
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {checked ? (
-        <Check className="size-3.5 shrink-0" strokeWidth={2.25} />
-      ) : null}
+      {checked ? <Check className="size-3.5 shrink-0" strokeWidth={2.25} /> : null}
     </button>
-  );
+  )
 }

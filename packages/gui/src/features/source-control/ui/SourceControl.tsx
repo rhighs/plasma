@@ -1,18 +1,18 @@
-import type { HarnessId } from "../../sessions/model/session";
-import type { GitFileDiffKind, GitHistoryCommit } from "../../../platform/tauri/fs";
-import { GitChangesPanel } from "./GitChangesPanel";
+import type { HarnessId } from "../../sessions/model/session"
+import type { GitFileDiffKind, GitHistoryCommit } from "../../../platform/tauri/fs"
+import { GitChangesPanel } from "./GitChangesPanel"
 
 type Props = {
-  cwd: string;
-  enabled: boolean;
-  textHarness?: HarnessId;
-  selectedPath?: string;
-  selectedKind?: GitFileDiffKind;
-  selectedSha?: string;
-  onOpenFile: (path: string, kind: GitFileDiffKind) => void;
-  onOpenAllChanges: (kind: GitFileDiffKind) => void;
-  onOpenCommit: (commit: GitHistoryCommit) => void;
-};
+  cwd: string
+  enabled: boolean
+  textHarness?: HarnessId
+  selectedPath?: string
+  selectedKind?: GitFileDiffKind
+  selectedSha?: string
+  onOpenFile: (path: string, kind: GitFileDiffKind) => void
+  onOpenAllChanges: (kind: GitFileDiffKind) => void
+  onOpenCommit: (commit: GitHistoryCommit) => void
+}
 
 export function SourceControl({
   cwd,
@@ -40,5 +40,5 @@ export function SourceControl({
         onOpenCommit={onOpenCommit}
       />
     </div>
-  );
+  )
 }

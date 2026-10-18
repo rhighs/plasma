@@ -485,10 +485,7 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
             server: Flag.string("server").pipe(
               Flag.withDescription("Control-plane URL, for example https://remote.example.com"),
             ),
-            name: Flag.string("name").pipe(
-              Flag.withDescription("Display name for this machine"),
-              Flag.optional,
-            ),
+            name: Flag.string("name").pipe(Flag.withDescription("Display name for this machine"), Flag.optional),
           },
         }),
         Spec.make("status", { description: "Show this machine's pairing state" }),

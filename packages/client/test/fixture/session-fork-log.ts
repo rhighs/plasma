@@ -28,4 +28,5 @@ export const forkV3 = {
   },
 }
 
-export const frame = (...events: ReadonlyArray<unknown>) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
+export const frame = (...events: ReadonlyArray<unknown>) =>
+  events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")

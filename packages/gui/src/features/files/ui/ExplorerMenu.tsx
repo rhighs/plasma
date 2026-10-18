@@ -6,55 +6,47 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-} from "react";
-import { LAYER } from "../../../shared/lib/layers";
-import { Check, ChevronRight } from "../../../shared/ui/icons";
-import { Popover } from "../../../shared/ui/Popover";
+} from "react"
+import { LAYER } from "../../../shared/lib/layers"
+import { Check, ChevronRight } from "../../../shared/ui/icons"
+import { Popover } from "../../../shared/ui/Popover"
 
 type MenuAction = {
-  kind: "item";
-  id: string;
-  label: string;
-  description?: string;
-  shortcut?: string;
-  disabled?: boolean;
-  danger?: boolean;
-  checked?: boolean;
-};
+  kind: "item"
+  id: string
+  label: string
+  description?: string
+  shortcut?: string
+  disabled?: boolean
+  danger?: boolean
+  checked?: boolean
+}
 
-export type ExplorerMenuItem =
-  { kind: "sep" } | (MenuAction & { submenu?: MenuAction[] });
+export type ExplorerMenuItem = { kind: "sep" } | (MenuAction & { submenu?: MenuAction[] })
 
-type Props = (
-  | { x: number; y: number; anchor?: never }
-  | { anchor: HTMLElement; x?: never; y?: never }
-) & {
-  ownerId?: string;
-  onBack?: () => void;
-  items: ExplorerMenuItem[];
-  ariaLabel?: string;
-  header?: ReactNode;
-  width?: number;
-  onPick: (id: string) => void;
-  onClose: () => void;
-  onMouseEnter?: () => void;
-  onMouseLeave?: () => void;
-};
+type Props = ({ x: number; y: number; anchor?: never } | { anchor: HTMLElement; x?: never; y?: never }) & {
+  ownerId?: string
+  onBack?: () => void
+  items: ExplorerMenuItem[]
+  ariaLabel?: string
+  header?: ReactNode
+  width?: number
+  onPick: (id: string) => void
+  onClose: () => void
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
+}
 
-const MENU_WIDTH = 228;
+const MENU_WIDTH = 228
 
-function itemIndexAt(
-  items: ExplorerMenuItem[],
-  start: number,
-  dir: 1 | -1,
-): number {
-  let i = start;
+function itemIndexAt(items: ExplorerMenuItem[], start: number, dir: 1 | -1): number {
+  let i = start
   while (i >= 0 && i < items.length) {
-    const item = items[i];
-    if (item?.kind === "item") return i;
-    i += dir;
+    const item = items[i]
+    if (item?.kind === "item") return i
+    i += dir
   }
-  return start;
+  return start
 }
 
 export function ExplorerMenu({
@@ -72,122 +64,111 @@ export function ExplorerMenu({
   onMouseEnter,
   onMouseLeave,
 }: Props) {
-  const menuId = useId();
-  const menuRef = useRef<HTMLDivElement>(null);
-  const submenuRef = useRef<HTMLDivElement>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [active, setActive] = useState(() => itemIndexAt(items, 0, 1));
+  const menuId = useId()
+  const menuRef = useRef<HTMLDivElement>(null)
+  const submenuRef = useRef<HTMLDivElement>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [active, setActive] = useState(() => itemIndexAt(items, 0, 1))
   const [submenu, setSubmenu] = useState<{
-    index: number;
-    anchor: HTMLButtonElement;
-  } | null>(null);
-  const [submenuActive, setSubmenuActive] = useState(-1);
-  const submenuItem = submenu ? items[submenu.index] : undefined;
-  const submenuItems =
-    submenuItem?.kind === "item" ? submenuItem.submenu : undefined;
+    index: number
+    anchor: HTMLButtonElement
+  } | null>(null)
+  const [submenuActive, setSubmenuActive] = useState(-1)
+  const submenuItem = submenu ? items[submenu.index] : undefined
+  const submenuItems = submenuItem?.kind === "item" ? submenuItem.submenu : undefined
 
   const cancelClose = () => {
-    if (closeTimer.current != null) clearTimeout(closeTimer.current);
-    closeTimer.current = null;
-  };
+    if (closeTimer.current != null) clearTimeout(closeTimer.current)
+    closeTimer.current = null
+  }
 
   const closeSubmenu = () => {
-    cancelClose();
+    cancelClose()
     if (submenuRef.current?.contains(document.activeElement)) {
-      menuRef.current?.focus();
+      menuRef.current?.focus()
     }
-    setSubmenu(null);
-    setSubmenuActive(-1);
-  };
+    setSubmenu(null)
+    setSubmenuActive(-1)
+  }
 
   const scheduleClose = () => {
-    cancelClose();
-    closeTimer.current = setTimeout(closeSubmenu, 180);
-  };
+    cancelClose()
+    closeTimer.current = setTimeout(closeSubmenu, 180)
+  }
 
-  useEffect(() => cancelClose, []);
+  useEffect(() => cancelClose, [])
 
   const ids = useMemo(
     () =>
-      items.flatMap((item, index) =>
-        item.kind === "item"
-          ? [{ index, id: item.id, disabled: !!item.disabled }]
-          : [],
-      ),
+      items.flatMap((item, index) => (item.kind === "item" ? [{ index, id: item.id, disabled: !!item.disabled }] : [])),
     [items],
-  );
+  )
 
   const move = (dir: 1 | -1) => {
-    const from = ids.findIndex((item) => item.index === active);
-    const next = ids[(from + dir + ids.length) % ids.length];
-    if (next) setActive(next.index);
-  };
+    const from = ids.findIndex((item) => item.index === active)
+    const next = ids[(from + dir + ids.length) % ids.length]
+    if (next) setActive(next.index)
+  }
 
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowLeft" && !submenuItems && onBack) {
-      e.preventDefault();
-      e.stopPropagation();
-      onBack();
-      return;
+      e.preventDefault()
+      e.stopPropagation()
+      onBack()
+      return
     }
     if (submenuItems) {
       if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeSubmenu();
+        e.preventDefault()
+        e.stopPropagation()
+        closeSubmenu()
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const direction = e.key === "ArrowDown" ? 1 : -1;
+        e.preventDefault()
+        const direction = e.key === "ArrowDown" ? 1 : -1
         setSubmenuActive((current) =>
           current < 0
             ? direction === 1
               ? 0
               : submenuItems.length - 1
             : (current + direction + submenuItems.length) % submenuItems.length,
-        );
+        )
       } else if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        const item = submenuItems[submenuActive];
-        if (item && !item.disabled) onPick(item.id);
+        e.preventDefault()
+        const item = submenuItems[submenuActive]
+        if (item && !item.disabled) onPick(item.id)
       }
-      return;
+      return
     }
     if (e.key === "ArrowDown") {
-      e.preventDefault();
-      move(1);
-      return;
+      e.preventDefault()
+      move(1)
+      return
     }
     if (e.key === "ArrowUp") {
-      e.preventDefault();
-      move(-1);
-      return;
+      e.preventDefault()
+      move(-1)
+      return
     }
     if (e.key === "Enter" || e.key === " " || e.key === "ArrowRight") {
-      e.preventDefault();
-      const item = items[active];
-      if (item?.kind !== "item" || item.disabled) return;
+      e.preventDefault()
+      const item = items[active]
+      if (item?.kind !== "item" || item.disabled) return
       if (item.submenu?.length) {
-        const anchor = menuRef.current?.querySelector<HTMLButtonElement>(
-          `[data-menu-index="${active}"]`,
-        );
+        const anchor = menuRef.current?.querySelector<HTMLButtonElement>(`[data-menu-index="${active}"]`)
         if (anchor) {
-          cancelClose();
-          setSubmenu({ index: active, anchor });
-          setSubmenuActive(0);
+          cancelClose()
+          setSubmenu({ index: active, anchor })
+          setSubmenuActive(0)
         }
       } else if (e.key !== "ArrowRight") {
-        onPick(item.id);
+        onPick(item.id)
       }
     }
-  };
+  }
 
-  const renderItem = (
-    item: MenuAction & { submenu?: MenuAction[] },
-    index: number,
-    inSubmenu = false,
-  ) => {
-    const highlighted = index === (inSubmenu ? submenuActive : active);
-    const hasSubmenu = !!item.submenu?.length;
+  const renderItem = (item: MenuAction & { submenu?: MenuAction[] }, index: number, inSubmenu = false) => {
+    const highlighted = index === (inSubmenu ? submenuActive : active)
+    const hasSubmenu = !!item.submenu?.length
     return (
       <button
         key={item.id}
@@ -198,37 +179,33 @@ export function ExplorerMenu({
         aria-checked={item.checked}
         aria-haspopup={hasSubmenu ? "menu" : undefined}
         aria-expanded={hasSubmenu ? submenu?.index === index : undefined}
-        aria-controls={
-          hasSubmenu && submenu?.index === index
-            ? `${menuId}-submenu`
-            : undefined
-        }
+        aria-controls={hasSubmenu && submenu?.index === index ? `${menuId}-submenu` : undefined}
         disabled={item.disabled}
         onMouseDown={(e) => e.preventDefault()}
         onMouseEnter={(e) => {
-          cancelClose();
+          cancelClose()
           if (inSubmenu) {
-            setSubmenuActive(index);
-            submenuRef.current?.focus();
-            return;
+            setSubmenuActive(index)
+            submenuRef.current?.focus()
+            return
           }
-          setActive(index);
+          setActive(index)
           if (hasSubmenu && !item.disabled) {
-            setSubmenu({ index, anchor: e.currentTarget });
-            setSubmenuActive(-1);
+            setSubmenu({ index, anchor: e.currentTarget })
+            setSubmenuActive(-1)
           } else {
-            closeSubmenu();
+            closeSubmenu()
           }
         }}
         onClick={(e) => {
-          if (item.disabled) return;
+          if (item.disabled) return
           if (hasSubmenu) {
-            cancelClose();
-            setSubmenu({ index, anchor: e.currentTarget });
-            setSubmenuActive(0);
-            submenuRef.current?.focus();
+            cancelClose()
+            setSubmenu({ index, anchor: e.currentTarget })
+            setSubmenuActive(0)
+            submenuRef.current?.focus()
           } else {
-            onPick(item.id);
+            onPick(item.id)
           }
         }}
         className={`flex ${item.description ? "py-1.5" : "h-7"} w-full items-center gap-3 rounded-lg px-2 text-left text-[13px] leading-none ${
@@ -246,26 +223,19 @@ export function ExplorerMenu({
         <span className="min-w-0 flex-1">
           <span className="block truncate">{item.label}</span>
           {item.description ? (
-            <span className="mt-1 block text-[11px] leading-snug text-content/50">
-              {item.description}
-            </span>
+            <span className="mt-1 block text-[11px] leading-snug text-content/50">{item.description}</span>
           ) : null}
         </span>
         {hasSubmenu ? (
-          <ChevronRight
-            className="size-3.5 shrink-0 text-content/50"
-            strokeWidth={1.75}
-          />
+          <ChevronRight className="size-3.5 shrink-0 text-content/50" strokeWidth={1.75} />
         ) : item.checked ? (
           <Check className="size-3.5 shrink-0" strokeWidth={2.25} />
         ) : item.shortcut ? (
-          <span className="shrink-0 text-[11px] text-content/40">
-            {item.shortcut}
-          </span>
+          <span className="shrink-0 text-[11px] text-content/40">{item.shortcut}</span>
         ) : null}
       </button>
-    );
-  };
+    )
+  }
 
   return (
     <>
@@ -279,8 +249,8 @@ export function ExplorerMenu({
         width={width}
         autoFocus
         onDismiss={(reason) => {
-          if (reason === "escape" && submenu) closeSubmenu();
-          else onClose();
+          if (reason === "escape" && submenu) closeSubmenu()
+          else onClose()
         }}
         ignore={`[data-explorer-menu="${menuId}"]`}
         data-explorer-menu={menuId}
@@ -291,12 +261,12 @@ export function ExplorerMenu({
         onKeyDown={onMenuKey}
         onContextMenu={(e) => e.preventDefault()}
         onMouseEnter={() => {
-          cancelClose();
-          onMouseEnter?.();
+          cancelClose()
+          onMouseEnter?.()
         }}
         onMouseLeave={() => {
-          if (submenu) scheduleClose();
-          onMouseLeave?.();
+          if (submenu) scheduleClose()
+          onMouseLeave?.()
         }}
         className="overflow-y-auto overscroll-none p-1"
       >
@@ -308,15 +278,9 @@ export function ExplorerMenu({
         ) : null}
         {items.map((item, index) => {
           if (item.kind === "sep") {
-            return (
-              <div
-                key={`sep-${index}`}
-                role="separator"
-                className="my-1 h-px bg-content/10"
-              />
-            );
+            return <div key={`sep-${index}`} role="separator" className="my-1 h-px bg-content/10" />
           }
-          return renderItem(item, index);
+          return renderItem(item, index)
         })}
       </Popover>
       {submenu && submenuItems && submenuItem?.kind === "item" ? (
@@ -332,20 +296,18 @@ export function ExplorerMenu({
           role="menu"
           tabIndex={-1}
           aria-label={submenuItem.label}
-          aria-activedescendant={
-            submenuActive >= 0 ? `${menuId}-sub-${submenuActive}` : undefined
-          }
+          aria-activedescendant={submenuActive >= 0 ? `${menuId}-sub-${submenuActive}` : undefined}
           data-explorer-menu={menuId}
           data-menu-owner={ownerId}
           onKeyDown={onMenuKey}
           onContextMenu={(e) => e.preventDefault()}
           onMouseEnter={() => {
-            cancelClose();
-            onMouseEnter?.();
+            cancelClose()
+            onMouseEnter?.()
           }}
           onMouseLeave={() => {
-            scheduleClose();
-            onMouseLeave?.();
+            scheduleClose()
+            onMouseLeave?.()
           }}
           className="overflow-y-auto overscroll-none p-1"
         >
@@ -353,5 +315,5 @@ export function ExplorerMenu({
         </Popover>
       ) : null}
     </>
-  );
+  )
 }

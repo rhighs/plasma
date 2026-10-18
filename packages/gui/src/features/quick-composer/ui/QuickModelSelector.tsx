@@ -1,14 +1,7 @@
-import "./QuickModelSelector.css";
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { emit } from "@tauri-apps/api/event";
-import { Check, RotateCcw, Search, Star, Zap } from "../../../shared/ui/icons";
+import "./QuickModelSelector.css"
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { emit } from "@tauri-apps/api/event"
+import { Check, RotateCcw, Search, Star, Zap } from "../../../shared/ui/icons"
 import {
   findModel,
   getModelSnapshot,
@@ -23,144 +16,104 @@ import {
   subscribePickerVisibility,
   type AgentModel,
   type ModelPickerTab,
-} from "../../sessions/model/models";
-import {
-  HARNESSES,
-  HARNESS_TITLE,
-  type HarnessId,
-} from "../../sessions/model/session";
-import { HarnessIcon } from "../../sessions/ui/HarnessIcon";
-import {
-  filterQuickModels,
-  QUICK_COMPOSER_CATALOG_REQUEST_EVENT,
-} from "../model/quickComposer";
+} from "../../sessions/model/models"
+import { HARNESSES, HARNESS_TITLE, type HarnessId } from "../../sessions/model/session"
+import { HarnessIcon } from "../../sessions/ui/HarnessIcon"
+import { filterQuickModels, QUICK_COMPOSER_CATALOG_REQUEST_EVENT } from "../model/quickComposer"
 
 type Props = {
-  model: AgentModel;
-  values: Record<string, string>;
-  availableHarnesses: HarnessId[] | null;
-  onChange: (model: AgentModel) => void;
-  onSettingsChange: (values: Record<string, string>) => void;
-  onClose: () => void;
-};
+  model: AgentModel
+  values: Record<string, string>
+  availableHarnesses: HarnessId[] | null
+  onChange: (model: AgentModel) => void
+  onSettingsChange: (values: Record<string, string>) => void
+  onClose: () => void
+}
 
 /** Inline model browser: providers share the full width above search/results. */
-export function QuickModelSelector({
-  model,
-  values,
-  availableHarnesses,
-  onChange,
-  onSettingsChange,
-  onClose,
-}: Props) {
-  const catalogVersion = useSyncExternalStore(
-    subscribeModels,
-    getModelSnapshot,
-  );
-  useSyncExternalStore(subscribePickerVisibility, getPickerVisibilitySnapshot);
-  const [tab, setTab] = useState<ModelPickerTab>(model.harness);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const [favorites, setFavorites] = useState(loadFavoriteModels);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const listId = useId();
+export function QuickModelSelector({ model, values, availableHarnesses, onChange, onSettingsChange, onClose }: Props) {
+  const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot)
+  useSyncExternalStore(subscribePickerVisibility, getPickerVisibilitySnapshot)
+  const [tab, setTab] = useState<ModelPickerTab>(model.harness)
+  const [query, setQuery] = useState("")
+  const [active, setActive] = useState(0)
+  const [favorites, setFavorites] = useState(loadFavoriteModels)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const listId = useId()
   const providers = HARNESSES.filter((id) =>
-    showProviderInModelPicker(
-      id,
-      availableHarnesses?.includes(id) ?? false,
-      availableHarnesses != null,
-    ),
-  );
-  const tabs: ModelPickerTab[] = ["favorites", ...providers];
-  const visibleTab = tabs.includes(tab) ? tab : "favorites";
+    showProviderInModelPicker(id, availableHarnesses?.includes(id) ?? false, availableHarnesses != null),
+  )
+  const tabs: ModelPickerTab[] = ["favorites", ...providers]
+  const visibleTab = tabs.includes(tab) ? tab : "favorites"
   const pool =
     visibleTab === "favorites"
-      ? favorites
-          .map(findModel)
-          .filter(
-            (item): item is AgentModel =>
-              !!item && providers.includes(item.harness),
-          )
-      : modelsFor(visibleTab);
-  const models = filterQuickModels(pool, query);
+      ? favorites.map(findModel).filter((item): item is AgentModel => !!item && providers.includes(item.harness))
+      : modelsFor(visibleTab)
+  const models = filterQuickModels(pool, query)
   const effort =
     modelEffortSetting(model) ??
     model.settings?.find(
-      (setting) =>
-        setting.kind === "select" &&
-        /^(effort|reasoning effort|reasoning)$/i.test(setting.label),
-    );
-  const valueFor = (id: string, fallback: string) => values[id] ?? fallback;
-  const changeSetting = (id: string, value: string) =>
-    onSettingsChange({ ...values, [id]: value });
+      (setting) => setting.kind === "select" && /^(effort|reasoning effort|reasoning)$/i.test(setting.label),
+    )
+  const valueFor = (id: string, fallback: string) => values[id] ?? fallback
+  const changeSetting = (id: string, value: string) => onSettingsChange({ ...values, [id]: value })
   const effortIndex = Math.max(
     0,
-    effort?.options.findIndex(
-      (option) => option.value === valueFor(effort.id, effort.value),
-    ) ?? 0,
-  );
+    effort?.options.findIndex((option) => option.value === valueFor(effort.id, effort.value)) ?? 0,
+  )
   const fast = model.settings?.find(
-    (setting) =>
-      setting.id === "fast" ||
-      setting.id === "serviceTier" ||
-      /^fast( mode)?$/i.test(setting.label),
-  );
+    (setting) => setting.id === "fast" || setting.id === "serviceTier" || /^fast( mode)?$/i.test(setting.label),
+  )
   const fastOn = fast?.options.find(
-    (option) =>
-      /^(true|fast|priority)$/i.test(option.value) ||
-      /^(on|fast)$/i.test(option.label),
-  )?.value;
+    (option) => /^(true|fast|priority)$/i.test(option.value) || /^(on|fast)$/i.test(option.label),
+  )?.value
   const fastOff = fast?.options.find(
     (option) =>
-      /^(false|default|standard|normal)$/i.test(option.value) ||
-      /^(off|standard|normal)$/i.test(option.label),
-  )?.value;
-  const canToggleFast = fast != null && fastOn != null && fastOff != null;
-  const fastEnabled = canToggleFast && valueFor(fast.id, fast.value) === fastOn;
+      /^(false|default|standard|normal)$/i.test(option.value) || /^(off|standard|normal)$/i.test(option.label),
+  )?.value
+  const canToggleFast = fast != null && fastOn != null && fastOff != null
+  const fastEnabled = canToggleFast && valueFor(fast.id, fast.value) === fastOn
   const resetSettings = () => {
-    const defaults = preferredModelSettings(model);
+    const defaults = preferredModelSettings(model)
     onSettingsChange({
       ...values,
       ...(effort ? { [effort.id]: defaults[effort.id] } : {}),
       ...(canToggleFast ? { [fast.id]: defaults[fast.id] } : {}),
-    });
-  };
-  const enabled = (item: AgentModel) =>
-    availableHarnesses?.includes(item.harness) ?? false;
+    })
+  }
+  const enabled = (item: AgentModel) => availableHarnesses?.includes(item.harness) ?? false
 
   useEffect(() => {
-    searchRef.current?.focus({ preventScroll: true });
-  }, []);
+    searchRef.current?.focus({ preventScroll: true })
+  }, [])
   useEffect(() => {
-    if (visibleTab !== "favorites")
-      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, visibleTab);
-  }, [visibleTab]);
+    if (visibleTab !== "favorites") void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, visibleTab)
+  }, [visibleTab])
 
   useLayoutEffect(() => {
-    const selected = models.findIndex((item) => item.id === model.id);
-    setActive(selected >= 0 ? selected : 0);
-  }, [visibleTab, query, catalogVersion, model.id, favorites]);
+    const selected = models.findIndex((item) => item.id === model.id)
+    setActive(selected >= 0 ? selected : 0)
+  }, [visibleTab, query, catalogVersion, model.id, favorites])
 
   useLayoutEffect(() => {
-    const list = listRef.current;
-    const row = list?.querySelector<HTMLElement>(`[data-index="${active}"]`);
-    if (!list || !row) return;
-    const bounds = list.getBoundingClientRect();
-    const rect = row.getBoundingClientRect();
-    if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top;
-    else if (rect.bottom > bounds.bottom)
-      list.scrollTop += rect.bottom - bounds.bottom;
-  }, [active, visibleTab, query, catalogVersion, favorites]);
+    const list = listRef.current
+    const row = list?.querySelector<HTMLElement>(`[data-index="${active}"]`)
+    if (!list || !row) return
+    const bounds = list.getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top
+    else if (rect.bottom > bounds.bottom) list.scrollTop += rect.bottom - bounds.bottom
+  }, [active, visibleTab, query, catalogVersion, favorites])
 
   const selectTab = (next: ModelPickerTab) => {
-    setTab(next);
-    setQuery("");
-    setActive(0);
-  };
+    setTab(next)
+    setQuery("")
+    setActive(0)
+  }
   const pick = (item: AgentModel) => {
-    if (enabled(item)) onChange(item);
-  };
+    if (enabled(item)) onChange(item)
+  }
 
   return (
     <section
@@ -168,9 +121,9 @@ export function QuickModelSelector({
       className="flex min-h-0 flex-col border-t border-stroke"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
+          event.preventDefault()
+          event.stopPropagation()
+          onClose()
         }
       }}
     >
@@ -180,7 +133,7 @@ export function QuickModelSelector({
         className="grid h-11 shrink-0 grid-flow-col auto-cols-fr items-center gap-1 border-b border-stroke px-2"
       >
         {tabs.map((id, index) => {
-          const title = id === "favorites" ? "Favorites" : HARNESS_TITLE[id];
+          const title = id === "favorites" ? "Favorites" : HARNESS_TITLE[id]
           return (
             <button
               key={id}
@@ -192,32 +145,27 @@ export function QuickModelSelector({
               tabIndex={visibleTab === id ? 0 : -1}
               onClick={() => selectTab(id)}
               onKeyDown={(event) => {
-                let next: number;
-                if (event.key === "ArrowRight")
-                  next = (index + 1) % tabs.length;
-                else if (event.key === "ArrowLeft")
-                  next = (index - 1 + tabs.length) % tabs.length;
-                else if (event.key === "Home") next = 0;
-                else if (event.key === "End") next = tabs.length - 1;
-                else return;
-                event.preventDefault();
-                selectTab(tabs[next]);
+                let next: number
+                if (event.key === "ArrowRight") next = (index + 1) % tabs.length
+                else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length
+                else if (event.key === "Home") next = 0
+                else if (event.key === "End") next = tabs.length - 1
+                else return
+                event.preventDefault()
+                selectTab(tabs[next])
                 event.currentTarget.parentElement
                   ?.querySelectorAll<HTMLButtonElement>("button")
-                  [next]?.focus({ preventScroll: true });
+                  [next]?.focus({ preventScroll: true })
               }}
               className={`flex h-8 w-full min-w-0 items-center justify-center rounded-lg transition-colors ${visibleTab === id ? "bg-selection-emphasis text-content" : "text-content/40 hover:text-content hover:bg-selection-hover"}`}
             >
               {id === "favorites" ? (
-                <Star
-                  className="size-4"
-                  fill={visibleTab === id ? "currentColor" : "none"}
-                />
+                <Star className="size-4" fill={visibleTab === id ? "currentColor" : "none"} />
               ) : (
                 <HarnessIcon harness={id} className="size-4" />
               )}
             </button>
-          );
+          )
         })}
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -227,37 +175,29 @@ export function QuickModelSelector({
             ref={searchRef}
             value={query}
             onChange={(event) => {
-              setQuery(event.target.value);
-              setActive(0);
+              setQuery(event.target.value)
+              setActive(0)
             }}
             role="combobox"
             aria-label="Search models"
             aria-controls={listId}
             aria-expanded="true"
             aria-autocomplete="list"
-            aria-activedescendant={
-              models[active] ? `${listId}-${active}` : undefined
-            }
+            aria-activedescendant={models[active] ? `${listId}-${active}` : undefined}
             placeholder="Search models…"
             autoComplete="off"
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/35"
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (event.nativeEvent.isComposing) return
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                event.preventDefault();
+                event.preventDefault()
                 if (models.length)
-                  setActive(
-                    (index) =>
-                      (index +
-                        (event.key === "ArrowDown" ? 1 : -1) +
-                        models.length) %
-                      models.length,
-                  );
+                  setActive((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + models.length) % models.length)
               } else if (event.key === "Enter") {
-                event.preventDefault();
-                const selected = models[active];
-                if (selected) pick(selected);
+                event.preventDefault()
+                const selected = models[active]
+                if (selected) pick(selected)
               }
             }}
           />
@@ -288,52 +228,34 @@ export function QuickModelSelector({
                   className="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-[13px] text-content disabled:opacity-35"
                 >
                   {visibleTab === "favorites" ? (
-                    <HarnessIcon
-                      harness={item.harness}
-                      className="size-3.5 shrink-0"
-                    />
+                    <HarnessIcon harness={item.harness} className="size-3.5 shrink-0" />
                   ) : null}
                   <span className="truncate">{item.name}</span>
                   {item.provider ? (
-                    <span className="ml-auto truncate text-[11px] text-content/40">
-                      {item.provider.name}
-                    </span>
+                    <span className="ml-auto truncate text-[11px] text-content/40">{item.provider.name}</span>
                   ) : null}
-                  {item.id === model.id ? (
-                    <Check className="ml-auto size-3.5 shrink-0 text-accent" />
-                  ) : null}
+                  {item.id === model.id ? <Check className="ml-auto size-3.5 shrink-0 text-accent" /> : null}
                 </button>
                 <button
                   type="button"
-                  title={
-                    favorites.includes(item.id)
-                      ? "Remove from favorites"
-                      : "Add to favorites"
-                  }
+                  title={favorites.includes(item.id) ? "Remove from favorites" : "Add to favorites"}
                   aria-label={`${favorites.includes(item.id) ? "Remove" : "Add"} ${item.name} ${favorites.includes(item.id) ? "from" : "to"} favorites`}
                   onClick={() => {
                     const next = favorites.includes(item.id)
                       ? favorites.filter((id) => id !== item.id)
-                      : [...favorites, item.id];
-                    setFavorites(next);
-                    saveFavoriteModels(next);
+                      : [...favorites, item.id]
+                    setFavorites(next)
+                    saveFavoriteModels(next)
                   }}
                   className="grid size-8 shrink-0 place-items-center text-content/35 hover:text-content"
                 >
-                  <Star
-                    className="size-3.5"
-                    fill={favorites.includes(item.id) ? "currentColor" : "none"}
-                  />
+                  <Star className="size-3.5" fill={favorites.includes(item.id) ? "currentColor" : "none"} />
                 </button>
               </div>
             ))
           ) : (
             <p className="px-2 py-6 text-center text-[12px] text-content/45">
-              {query
-                ? "No matching models"
-                : visibleTab === "favorites"
-                  ? "No favorite models"
-                  : "Loading models…"}
+              {query ? "No matching models" : visibleTab === "favorites" ? "No favorite models" : "Loading models…"}
             </p>
           )}
         </div>
@@ -345,18 +267,11 @@ export function QuickModelSelector({
                   type="button"
                   aria-label="Fast mode"
                   aria-pressed={fastEnabled}
-                  title={
-                    fastEnabled ? "Turn off fast mode" : "Turn on fast mode"
-                  }
-                  onClick={() =>
-                    changeSetting(fast.id, fastEnabled ? fastOff : fastOn)
-                  }
+                  title={fastEnabled ? "Turn off fast mode" : "Turn on fast mode"}
+                  onClick={() => changeSetting(fast.id, fastEnabled ? fastOff : fastOn)}
                   className={`grid size-7 place-items-center rounded-md transition-colors ${fastEnabled ? "bg-amber-400/20 text-amber-400 hover:bg-amber-400/30" : "text-content/40 hover:bg-selection-hover hover:text-content"}`}
                 >
-                  <Zap
-                    className="size-4"
-                    fill={fastEnabled ? "currentColor" : "none"}
-                  />
+                  <Zap className="size-4" fill={fastEnabled ? "currentColor" : "none"} />
                 </button>
               ) : (
                 <span />
@@ -382,10 +297,7 @@ export function QuickModelSelector({
                   background: `linear-gradient(to right, var(--color-accent) ${(effortIndex / Math.max(1, effort.options.length - 1)) * 100}%, color-mix(in srgb, var(--color-content) 15%, transparent) 0%)`,
                 }}
               />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-2.5 top-1/2"
-              >
+              <div aria-hidden="true" className="pointer-events-none absolute inset-x-2.5 top-1/2">
                 {effort.options.map((option, index) => (
                   <span
                     key={option.value}
@@ -404,12 +316,7 @@ export function QuickModelSelector({
                 step={1}
                 value={effortIndex}
                 aria-valuetext={effort.options[effortIndex]?.label}
-                onChange={(event) =>
-                  changeSetting(
-                    effort.id,
-                    effort.options[Number(event.target.value)].value,
-                  )
-                }
+                onChange={(event) => changeSetting(effort.id, effort.options[Number(event.target.value)].value)}
                 className="quick-reasoning-slider relative z-10 block h-6 w-full"
               />
             </div>
@@ -417,5 +324,5 @@ export function QuickModelSelector({
         ) : null}
       </div>
     </section>
-  );
+  )
 }

@@ -28,10 +28,7 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
     const found = stores.get(key)
     if (found) return found
     const value = { ...input.initial }
-    const entry = [
-      value,
-      async (mutation: (draft: Record<string, unknown>) => void) => void mutation(value),
-    ] as const
+    const entry = [value, async (mutation: (draft: Record<string, unknown>) => void) => void mutation(value)] as const
     stores.set(key, entry)
     return entry
   }
@@ -43,7 +40,7 @@ function context(messages: Record<string, SessionMessageInfo[]> = {}) {
     data: {
       session: {
         family: () => family(),
-        status: (id: string) => running().includes(id) ? "running" : "idle",
+        status: (id: string) => (running().includes(id) ? "running" : "idle"),
         get: (id: string) => ({
           id,
           agent: id === "ses_team" ? "teammate" : "explore",

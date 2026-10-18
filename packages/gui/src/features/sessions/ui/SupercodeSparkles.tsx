@@ -1,25 +1,25 @@
-import { useState, type CSSProperties } from "react";
-import { useTurnCelebration } from "./turnCelebration";
+import { useState, type CSSProperties } from "react"
+import { useTurnCelebration } from "./turnCelebration"
 
 // Longest sparkle delay plus duration, with a little slack for the fade.
-const CELEBRATE_MS = 3200;
-const SPARKLE_COUNT = 18;
+const CELEBRATE_MS = 3200
+const SPARKLE_COUNT = 18
 const STAR_PATH =
-  "M12 0C12.9 6.6 17.4 11.1 24 12C17.4 12.9 12.9 17.4 12 24C11.1 17.4 6.6 12.9 0 12C6.6 11.1 11.1 6.6 12 0Z";
+  "M12 0C12.9 6.6 17.4 11.1 24 12C17.4 12.9 12.9 17.4 12 24C11.1 17.4 6.6 12.9 0 12C6.6 11.1 11.1 6.6 12 0Z"
 
 type Sparkle = {
-  star: boolean;
-  x: number;
-  size: number;
-  delay: number;
-  duration: number;
-  drift: number;
-  spin: number;
-};
+  star: boolean
+  x: number
+  size: number
+  delay: number
+  duration: number
+  drift: number
+  spin: number
+}
 
 function makeSparkles(): Sparkle[] {
   return Array.from({ length: SPARKLE_COUNT }, (_, i) => {
-    const star = i % 3 !== 2;
+    const star = i % 3 !== 2
     return {
       star,
       // Spread evenly across the bubble with some jitter so it never reads as a grid.
@@ -29,22 +29,16 @@ function makeSparkles(): Sparkle[] {
       duration: 1200 + Math.random() * 800,
       drift: (Math.random() - 0.5) * 28,
       spin: (Math.random() < 0.5 ? -1 : 1) * (90 + Math.random() * 120),
-    };
-  }).sort(() => Math.random() - 0.5);
+    }
+  }).sort(() => Math.random() - 0.5)
 }
 
 /** A one-shot burst of rising sparkles inside a freshly sent /operator bubble. */
-export function SupercodeSparkles({
-  blockId,
-  startedAt,
-}: {
-  blockId: string;
-  startedAt?: number;
-}) {
-  const active = useTurnCelebration(blockId, startedAt, CELEBRATE_MS);
-  const [sparkles] = useState(makeSparkles);
+export function SupercodeSparkles({ blockId, startedAt }: { blockId: string; startedAt?: number }) {
+  const active = useTurnCelebration(blockId, startedAt, CELEBRATE_MS)
+  const [sparkles] = useState(makeSparkles)
 
-  if (!active) return null;
+  if (!active) return null
   return (
     <span aria-hidden className="supercode-sparkles">
       {sparkles.map((sparkle, index) => (
@@ -72,5 +66,5 @@ export function SupercodeSparkles({
         </span>
       ))}
     </span>
-  );
+  )
 }

@@ -94,7 +94,7 @@ cd supercode
 ./install.sh
 ```
 
-`install.sh` runs `bun install`, builds the `supercode` binary for your machine (`bun run build`), and links it to `~/.local/bin/supercode` (`bun run link`). If `~/.local/bin` is not on your `PATH`, it prints the line to add.
+`install.sh` runs `bun install --frozen-lockfile`, applies the native dependency fix, builds the `supercode` binary for your machine (`bun run build`), and links it to `~/.local/bin/supercode` (`bun run link`). If `~/.local/bin` is not on your `PATH`, it prints the line to add.
 
 ### 2. Start it in a project
 
@@ -1129,12 +1129,13 @@ The catalog is a bundled snapshot. Set `SUPERCODE_MODELS_FETCH=1` to refresh it 
 supercode is a lean fork of [OpenCode v2](https://github.com/anomalyco/opencode): the runtime, local server and TUI, with upstream's desktop and web apps, hosted services and distribution removed. The TUI is the reference client; `packages/gui` is the supported Supercode desktop client, with provenance recorded in [`packages/gui/UPSTREAM.md`](packages/gui/UPSTREAM.md). [`docs/upstream.md`](docs/upstream.md) lists what changed and how upstream changes are brought in.
 
 ```sh
-bun install
+bun install --frozen-lockfile
+bun run fix:dependencies
 bun run dev                        # CLI + TUI from source (channel local)
 bun run dev:vite                   # TUI with hot reload
 bun run build                      # build packages/cli/dist/supercode
 bun run link / bun run unlink      # manage ~/.local/bin/supercode
-bun run check                      # lint + typecheck
+bun run check                      # full repository gate
 cd packages/core && bun run test   # tests run per package, never from the root
 ```
 

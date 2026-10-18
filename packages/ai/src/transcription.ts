@@ -18,7 +18,7 @@ export class TranscriptionModel<Options extends TranscriptionOptions = Transcrip
   TranscriptionRoute,
   Options
 > {
-  declare protected readonly _TranscriptionModel: void
+  protected declare readonly _TranscriptionModel: void
 
   /** The number of type arguments selects the kind: `<Options>`, `<Options, Frame, State>`, or `<Options, Token>`. */
   static fromRoute<Options extends TranscriptionOptions>(
@@ -77,7 +77,7 @@ export class TranscriptionRequest extends Schema.Class<TranscriptionRequest>("Tr
   providerOptions: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   http: Schema.optional(HttpOptions),
 }) {
-  declare protected readonly _TranscriptionRequest: void
+  protected declare readonly _TranscriptionRequest: void
 }
 
 export type TranscriptionRequestFor<Options extends TranscriptionOptions = TranscriptionOptions> = Omit<

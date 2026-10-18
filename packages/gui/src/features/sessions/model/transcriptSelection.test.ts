@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { validateTranscriptSelection } from "./transcriptSelection";
+import { describe, expect, it } from "vitest"
+import { validateTranscriptSelection } from "./transcriptSelection"
 
 describe("validateTranscriptSelection", () => {
   it("accepts non-empty text within one settled response", () => {
@@ -10,8 +10,8 @@ describe("validateTranscriptSelection", () => {
         anchorResponseId: "response-1",
         focusResponseId: "response-1",
       }),
-    ).toBe("selected");
-  });
+    ).toBe("selected")
+  })
 
   it.each([
     [true, "response-1", "response-1"],
@@ -26,6 +26,6 @@ describe("validateTranscriptSelection", () => {
         anchorResponseId: anchor,
         focusResponseId: focus,
       }),
-    ).toBeNull();
-  });
-});
+    ).toBeNull()
+  })
+})

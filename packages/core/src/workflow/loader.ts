@@ -17,7 +17,10 @@ export interface Roots {
 }
 
 /** A Session's roots: its directory, and the directory it was opened above when it has a subpath. */
-export function roots(session: { readonly location: { readonly directory: string }; readonly subpath?: string }, global: string): Roots {
+export function roots(
+  session: { readonly location: { readonly directory: string }; readonly subpath?: string },
+  global: string,
+): Roots {
   const dir = session.location.directory
   const depth = session.subpath ? session.subpath.split("/").filter(Boolean).length : 0
   const root = depth ? path.resolve(dir, ...Array<string>(depth).fill("..")) : dir
@@ -36,7 +39,8 @@ function scan(directory: string, source: Workflow.Source) {
 /** Every workflow visible from the roots, later roots overriding earlier ones by name: built-in, global, project. */
 export function list(roots: Roots): Workflow.Definition[] {
   const found = new Map<string, Workflow.Definition>()
-  for (const item of builtin) found.set(item.name, { name: item.name, source: "builtin", description: item.description })
+  for (const item of builtin)
+    found.set(item.name, { name: item.name, source: "builtin", description: item.description })
   for (const item of scan(roots.global, "global")) found.set(item.name, item)
   for (const root of roots.project)
     for (const item of scan(path.join(root, ".supercode"), "project")) found.set(item.name, item)
@@ -58,7 +62,9 @@ export function reason(cause: unknown): string {
   if (cause instanceof AggregateError && cause.errors.length) return cause.errors.map(reason).join("\n")
   if (cause && typeof cause === "object" && "position" in cause) {
     const err = cause as Positioned
-    return err.position ? `${err.message} (${path.basename(err.position.file)}:${err.position.line}:${err.position.column})` : err.message
+    return err.position
+      ? `${err.message} (${path.basename(err.position.file)}:${err.position.line}:${err.position.column})`
+      : err.message
   }
   return cause instanceof Error ? cause.message : String(cause)
 }
@@ -78,7 +84,9 @@ function metadata(value: unknown): { name?: string; description?: string; phases
     : undefined
   return {
     ...(typeof meta.name === "string" && meta.name.trim() ? { name: meta.name.trim() } : {}),
-    ...(typeof meta.description === "string" && meta.description.trim() ? { description: meta.description.trim() } : {}),
+    ...(typeof meta.description === "string" && meta.description.trim()
+      ? { description: meta.description.trim() }
+      : {}),
     ...(phases?.length ? { phases } : {}),
   }
 }
@@ -102,7 +110,10 @@ export async function load(definition: Workflow.Definition): Promise<Loaded> {
   const value = module.default ?? defined
   const script: Script | undefined =
     typeof value === "function"
-      ? { run: value as Script["run"], ...(typeof module.description === "string" ? { description: module.description } : {}) }
+      ? {
+          run: value as Script["run"],
+          ...(typeof module.description === "string" ? { description: module.description } : {}),
+        }
       : value && typeof value === "object" && typeof (value as Script).run === "function"
         ? (value as Script)
         : undefined
@@ -114,7 +125,7 @@ export async function load(definition: Workflow.Definition): Promise<Loaded> {
   return {
     ...script,
     name: meta.name ?? definition.name,
-    ...(meta.description ?? script.description ? { description: meta.description ?? script.description } : {}),
+    ...((meta.description ?? script.description) ? { description: meta.description ?? script.description } : {}),
     ...(meta.phases ? { phases: meta.phases } : {}),
     source: definition.source,
     path: definition.path,

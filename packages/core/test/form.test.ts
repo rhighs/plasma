@@ -58,13 +58,17 @@ describe("Form", () => {
       const settled: string[] = []
       const unsubscribe = yield* bus.listen((event) =>
         Effect.sync(() => {
-          if (event.type === Form.Event.Replied.type || event.type === Form.Event.Cancelled.type) settled.push(event.type)
+          if (event.type === Form.Event.Replied.type || event.type === Form.Event.Cancelled.type)
+            settled.push(event.type)
         }),
       )
       yield* Effect.addFinalizer(() => unsubscribe)
       const form = yield* service.create({ ...input, id: Form.ID.create("frm_race") })
       const [replied, cancelled] = yield* Effect.all(
-        [service.reply({ id: form.id, answer: { name: "Ava" } }).pipe(Effect.exit), service.cancel(form.id).pipe(Effect.exit)],
+        [
+          service.reply({ id: form.id, answer: { name: "Ava" } }).pipe(Effect.exit),
+          service.cancel(form.id).pipe(Effect.exit),
+        ],
         { concurrency: "unbounded" },
       )
       expect([replied, cancelled].filter(Exit.isSuccess)).toHaveLength(1)

@@ -1,17 +1,14 @@
-import { useContext } from "react";
-import { NativePopupHost } from "../../../shared/ui/NativePopupHost";
-import type { ComponentPropsWithoutRef } from "react";
-import { FolderTree, GitBranch } from "../../../shared/ui/icons";
+import { useContext } from "react"
+import { NativePopupHost } from "../../../shared/ui/NativePopupHost"
+import type { ComponentPropsWithoutRef } from "react"
+import { FolderTree, GitBranch } from "../../../shared/ui/icons"
 
-type Props = Omit<
-  ComponentPropsWithoutRef<"button">,
-  "children" | "className"
-> & {
-  label: string;
-  loading?: boolean;
-  worktree?: boolean;
-  dimWhenDisabled?: boolean;
-};
+type Props = Omit<ComponentPropsWithoutRef<"button">, "children" | "className"> & {
+  label: string
+  loading?: boolean
+  worktree?: boolean
+  dimWhenDisabled?: boolean
+}
 
 /** Keep working-copy and branch modes visually identical in the composer. */
 export function GitPickerTrigger({
@@ -21,9 +18,9 @@ export function GitPickerTrigger({
   dimWhenDisabled = true,
   ...props
 }: Props) {
-  const host = useContext(NativePopupHost);
-  if (host) return null;
-  const Icon = worktree ? FolderTree : GitBranch;
+  const host = useContext(NativePopupHost)
+  if (host) return null
+  const Icon = worktree ? FolderTree : GitBranch
   return (
     <button
       type="button"
@@ -42,11 +39,7 @@ export function GitPickerTrigger({
           label
         )}
       </span>
-      {worktree && (
-        <span className="shrink-0 rounded bg-content/8 px-1 text-[10px] text-content/45">
-          Worktree
-        </span>
-      )}
+      {worktree && <span className="shrink-0 rounded bg-content/8 px-1 text-[10px] text-content/45">Worktree</span>}
     </button>
-  );
+  )
 }

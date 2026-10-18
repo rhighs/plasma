@@ -117,7 +117,8 @@ await Effect.runPromise(
             },
             "session.log": {
               name: "SessionEvent.DurableLogEvent | EventLog.Synced",
-              import: 'import type { SessionEvent } from "@supercode/schema/session-event"\nimport type { EventLog } from "@supercode/schema/event-log"',
+              import:
+                'import type { SessionEvent } from "@supercode/schema/session-event"\nimport type { EventLog } from "@supercode/schema/event-log"',
             },
           },
         }),

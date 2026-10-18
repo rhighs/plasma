@@ -1,22 +1,15 @@
-import { useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { AgentTranscript } from "../../src/features/sessions/ui/AgentTranscript";
-import { AssistantComposer } from "../../src/features/assistants/ui/AssistantComposer";
-import { MessageQueue } from "../../src/features/sessions/ui/MessageQueue";
-import { visibleAssistantCompletionMessages } from "../../src/features/assistants/model/assistantMessaging";
-import {
-  newSession,
-  type Block,
-  type QueuedMessage,
-} from "../../src/features/sessions/model/session";
-import {
-  saveTranscriptAnchor,
-  saveTranscriptLayout,
-} from "../../src/features/settings/model/appearance";
-import "../../src/styles/index.css";
+import { useEffect, useState } from "react"
+import { createRoot } from "react-dom/client"
+import { AgentTranscript } from "../../src/features/sessions/ui/AgentTranscript"
+import { AssistantComposer } from "../../src/features/assistants/ui/AssistantComposer"
+import { MessageQueue } from "../../src/features/sessions/ui/MessageQueue"
+import { visibleAssistantCompletionMessages } from "../../src/features/assistants/model/assistantMessaging"
+import { newSession, type Block, type QueuedMessage } from "../../src/features/sessions/model/session"
+import { saveTranscriptAnchor, saveTranscriptLayout } from "../../src/features/settings/model/appearance"
+import "../../src/styles/index.css"
 
-saveTranscriptAnchor(false);
-saveTranscriptLayout("chat");
+saveTranscriptAnchor(false)
+saveTranscriptLayout("chat")
 
 // Settled plain text isolates layout during scrolling from streaming, image
 // loading and asynchronous syntax highlighting. Turns deliberately vary in size.
@@ -35,68 +28,54 @@ const blocks: Block[] = Array.from({ length: 20 }, (_, index): Block[] => [
         `Paragraph ${paragraph}. This is a settled answer with enough text to exercise variable message heights.`,
     ).join("\n\n"),
   },
-]).flat();
+]).flat()
 
 // Like the transcript pool, parking detaches the transcript from the page.
-const root = document.getElementById("root")!;
-const host = document.createElement("div");
-host.className = "contents";
-root.appendChild(host);
+const root = document.getElementById("root")!
+const host = document.createElement("div")
+host.className = "contents"
+root.appendChild(host)
 
 function Fixture() {
-  const [parked, setParked] = useState(false);
+  const [parked, setParked] = useState(false)
   useEffect(() => {
     Object.assign(window, {
       parkTranscript: () => {
-        host.remove();
-        setParked(true);
+        host.remove()
+        setParked(true)
       },
       showTranscript: () => {
-        root.appendChild(host);
-        setParked(false);
+        root.appendChild(host)
+        setParked(false)
       },
-    });
-  }, []);
-  return (
-    <AgentTranscript
-      blocks={blocks}
-      initialTurns={20}
-      visible={!parked}
-      parked={parked}
-    />
-  );
+    })
+  }, [])
+  return <AgentTranscript blocks={blocks} initialTurns={20} visible={!parked} parked={parked} />
 }
 
-const assistantAnswer =
-  "A reply arriving in chunks that should glide smoothly as the conversation grows. ".repeat(
-    35,
-  );
+const assistantAnswer = "A reply arriving in chunks that should glide smoothly as the conversation grows. ".repeat(35)
 
 function AssistantFixture() {
-  const history = blocks.slice(-12);
+  const history = blocks.slice(-12)
   const prompt: Block = {
     id: "assistant-prompt",
     role: "user",
     text: "Explain this in detail",
-  };
-  const [busy, setBusy] = useState(true);
+  }
+  const [busy, setBusy] = useState(true)
   const [conversation, setConversation] = useState<Block[]>([
     ...history,
     prompt,
     { id: "assistant-answer", role: "assistant", text: assistantAnswer, streaming: true },
-  ]);
+  ])
   useEffect(() => {
     Object.assign(window, {
       completeAssistantReply: (text = assistantAnswer) => {
-        setConversation([
-          ...history,
-          prompt,
-          { id: "assistant-answer", role: "assistant", text, streaming: false },
-        ]);
-        setBusy(false);
+        setConversation([...history, prompt, { id: "assistant-answer", role: "assistant", text, streaming: false }])
+        setBusy(false)
       },
-    });
-  }, []);
+    })
+  }, [])
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
@@ -117,21 +96,19 @@ function AssistantFixture() {
         controls={<span className="h-6.5">Model · Effort · Context</span>}
       />
     </div>
-  );
+  )
 }
 
 function AssistantCompletionFixture() {
-  const history = new URLSearchParams(location.search).has("short")
-    ? []
-    : blocks.slice(-12);
-  const start = Date.now();
+  const history = new URLSearchParams(location.search).has("short") ? [] : blocks.slice(-12)
+  const start = Date.now()
   const launched = {
     sessionId: "app-assistant-review",
     cwd: "/repo",
     title: "Review the changes",
     harness: "codex" as const,
     model: "gpt-6",
-  };
+  }
   const original: Block[] = [
     ...history,
     {
@@ -153,7 +130,7 @@ function AssistantCompletionFixture() {
       role: "assistant",
       text: "I started the review session. I’ll report back when it finishes.",
     },
-  ];
+  ]
   const completion: Block = {
     id: "assistant-completion",
     role: "user",
@@ -161,12 +138,12 @@ function AssistantCompletionFixture() {
     internal: true,
     appRequestId: "assistant-completion-batch-review",
     startedAt: start + 5000,
-  };
-  const [conversation, setConversation] = useState(original);
-  const [notifications, setNotifications] = useState<QueuedMessage[]>([]);
-  const [session] = useState(() => newSession("codex", "/repo"));
-  const [busy, setBusy] = useState(false);
-  const [state, setState] = useState<"working" | "done">("working");
+  }
+  const [conversation, setConversation] = useState(original)
+  const [notifications, setNotifications] = useState<QueuedMessage[]>([])
+  const [session] = useState(() => newSession("codex", "/repo"))
+  const [busy, setBusy] = useState(false)
+  const [state, setState] = useState<"working" | "done">("working")
   useEffect(() => {
     Object.assign(window, {
       queueAssistantCompletion: () => {
@@ -181,14 +158,14 @@ function AssistantCompletionFixture() {
               status: "completed",
             },
           },
-        ]);
-        setState("done");
+        ])
+        setState("done")
       },
       beginAssistantCompletion: () => {
-        setNotifications([]);
-        setConversation([...original, completion]);
-        setBusy(true);
-        setState("done");
+        setNotifications([])
+        setConversation([...original, completion])
+        setBusy(true)
+        setState("done")
       },
       finishAssistantCompletion: () => {
         setConversation([
@@ -199,11 +176,11 @@ function AssistantCompletionFixture() {
             role: "assistant",
             text: "The review is complete. Here are the results. ".repeat(40),
           },
-        ]);
-        setBusy(false);
+        ])
+        setBusy(false)
       },
-    });
-  }, []);
+    })
+  }, [])
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
@@ -216,9 +193,7 @@ function AssistantCompletionFixture() {
           inlineWork
           onOpenSession={() => {}}
           onShowWork={() => {}}
-          launchedSessions={
-            new Map([[launched.sessionId, { state, title: launched.title }]])
-          }
+          launchedSessions={new Map([[launched.sessionId, { state, title: launched.title }]])}
         />
       </div>
       <MessageQueue
@@ -240,13 +215,11 @@ function AssistantCompletionFixture() {
         controls={<span className="h-6.5">Model · Effort · Context</span>}
       />
     </div>
-  );
+  )
 }
 
-const params = new URLSearchParams(location.search);
-const assistant = params.has("assistant");
-const completion = params.has("assistantCompletion");
-if (assistant || completion) root.style.width = "540px";
-createRoot(host).render(
-  completion ? <AssistantCompletionFixture /> : assistant ? <AssistantFixture /> : <Fixture />,
-);
+const params = new URLSearchParams(location.search)
+const assistant = params.has("assistant")
+const completion = params.has("assistantCompletion")
+if (assistant || completion) root.style.width = "540px"
+createRoot(host).render(completion ? <AssistantCompletionFixture /> : assistant ? <AssistantFixture /> : <Fixture />)

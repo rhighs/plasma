@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { diffCommentLocation, formatDiffComment } from "./diffComment";
+import { describe, expect, it } from "vitest"
+import { diffCommentLocation, formatDiffComment } from "./diffComment"
 
 describe("diff comments", () => {
   it("formats a comment on a current line for the composer", () => {
@@ -11,9 +11,9 @@ describe("diff comments", () => {
         oldNumber: null,
         newNumber: 42,
       },
-    };
+    }
 
-    expect(diffCommentLocation(target)).toBe("src/auth.ts:42");
+    expect(diffCommentLocation(target)).toBe("src/auth.ts:42")
     expect(formatDiffComment(target, " Please handle a missing cookie. ")).toBe(
       [
         "Diff comment on `src/auth.ts:42`:",
@@ -22,8 +22,8 @@ describe("diff comments", () => {
         "",
         "Please handle a missing cookie.",
       ].join("\n"),
-    );
-  });
+    )
+  })
 
   it("uses the old line number and labels deleted lines", () => {
     expect(
@@ -39,8 +39,8 @@ describe("diff comments", () => {
         },
         "Keep this behavior.",
       ),
-    ).toContain("`src/old.ts:8` (deleted line)");
-  });
+    ).toContain("`src/old.ts:8` (deleted line)")
+  })
 
   it("ignores an empty comment", () => {
     expect(
@@ -56,6 +56,6 @@ describe("diff comments", () => {
         },
         " \n ",
       ),
-    ).toBe("");
-  });
-});
+    ).toBe("")
+  })
+})

@@ -352,7 +352,15 @@ export function emitPromise(
   return {
     operations: promiseOperations(groups),
     files: [
-      { path: "types.ts", content: renderPromiseTypes(groups, options?.outputTypes, options?.mutableOutputs ?? false, options?.typeAliases) },
+      {
+        path: "types.ts",
+        content: renderPromiseTypes(
+          groups,
+          options?.outputTypes,
+          options?.mutableOutputs ?? false,
+          options?.typeAliases,
+        ),
+      },
       {
         path: "client-error.ts",
         content: `export type ClientErrorReason = "Transport" | "UnexpectedStatus" | "UnsupportedContentType" | "MalformedResponse" | "SseEventTooLarge"\n\nexport class ClientError extends Error {\n  override readonly name = "ClientError"\n  constructor(readonly reason: ClientErrorReason, options?: ErrorOptions & { readonly detail?: string | null }) {\n    const detail = options?.detail ?? (options?.cause instanceof Error ? options.cause.message : undefined)\n    super(detail ? \`\${reason}: \${detail}\` : reason, options)\n  }\n}\n`,
@@ -591,7 +599,8 @@ function assertPromiseEndpoint(endpoint: Endpoint) {
   const payloadEncoding =
     payload === undefined
       ? undefined
-      : (resolveHttpApiEncoding(payload.ast)?._tag ?? (HttpMethod.hasBody(endpoint.endpoint.method) ? "Json" : "FormUrlEncoded"))
+      : (resolveHttpApiEncoding(payload.ast)?._tag ??
+        (HttpMethod.hasBody(endpoint.endpoint.method) ? "Json" : "FormUrlEncoded"))
   if (payloadEncoding !== undefined && payloadEncoding !== "Json" && payloadEncoding !== "Uint8Array") {
     throw new GenerationError({ reason: `Unsupported Promise payload encoding: ${name}` })
   }
@@ -650,10 +659,7 @@ function renderEffectFiles(groups: ReadonlyArray<Group>): Output["files"] {
   ]
 }
 
-function renderImportedEffectFiles(
-  groups: ReadonlyArray<Group>,
-  options: ImportedEffectOptions,
-): Output["files"] {
+function renderImportedEffectFiles(groups: ReadonlyArray<Group>, options: ImportedEffectOptions): Output["files"] {
   const adapters = groups.map((group) => {
     const rawGroup = group.endpoints[0]?.topLevel ? "RawClient" : `RawClient[${JSON.stringify(group.sourceIdentifier)}]`
     const methods = group.endpoints.map((item) => {
@@ -696,7 +702,10 @@ function renderImportedEffectFiles(
           ? `Stream.unwrap(${rawCall}.pipe(Effect.mapError(mapClientError), Effect.map((stream) => stream.pipe(Stream.mapError(mapClientError)))))`
           : mapped
       const decoder = options.streamOutputDecoders?.[clientOperationKey(group, item)]
-      const decoded = decoder === undefined ? result : `${result}.pipe(Stream.map((value) => Schema.decodeUnknownSync(${decoder.schema})(value)))`
+      const decoded =
+        decoder === undefined
+          ? result
+          : `${result}.pipe(Stream.map((value) => Schema.decodeUnknownSync(${decoder.schema})(value)))`
       const output =
         options.shapeModule === undefined
           ? decoded
@@ -746,7 +755,9 @@ function renderImportedEffectFiles(
       ? `import { ${api} } from ${JSON.stringify(options.module)}`
       : `import { HttpApi, HttpApiClient${"endpoints" in options ? ", HttpApiGroup" : ""} } from "effect/unstable/httpapi"\nimport { ${projection.imports.join(", ")} } from ${JSON.stringify(options.module)}`
   const httpApiImport = projection === undefined ? 'import { HttpApiClient } from "effect/unstable/httpapi"\n' : ""
-  const decoderImports = [...new Set(Object.values(options.streamOutputDecoders ?? {}).map((decoder) => decoder.import))].join("\n")
+  const decoderImports = [
+    ...new Set(Object.values(options.streamOutputDecoders ?? {}).map((decoder) => decoder.import)),
+  ].join("\n")
   const shapeTypes = groups.flatMap((group) =>
     group.endpoints.flatMap((endpoint) => [
       ...(endpoint.operation.inputMode === "none" ? [] : [`${endpointTypeName(group, endpoint)}Input`]),
@@ -912,7 +923,9 @@ function renderPromiseTypes(
     ? `export type JsonValue = null | boolean | number | string | ${mutableOutputs ? "Array<JsonValue> | { [key: string]: JsonValue }" : "ReadonlyArray<JsonValue> | { readonly [key: string]: JsonValue }"}`
     : ""
   const imports = [...new Set(Object.values(outputTypes ?? {}).map((override) => override.import))]
-  return [...imports, json, ...rendered.definitions, ...aliases, ...resolvedErrors, resolvedOperations].filter(Boolean).join("\n\n")
+  return [...imports, json, ...rendered.definitions, ...aliases, ...resolvedErrors, resolvedOperations]
+    .filter(Boolean)
+    .join("\n\n")
 }
 
 function mutableType(type: string) {
@@ -1260,7 +1273,7 @@ function normalizePromiseClientContent(content: string, groups: ReadonlyArray<Gr
           'if (descriptor.body !== undefined && !headers.has("content-type"))\n      headers.set("content-type", descriptor.binaryBody ? "application/octet-stream" : "application/json")',
         ),
         "body: descriptor.body === undefined ? undefined : JSON.stringify(descriptor.body),",
-        "body:\n          descriptor.body === undefined\n            ? undefined\n            : descriptor.binaryBody\n              ? (descriptor.body as RequestInit[\"body\"])\n              : JSON.stringify(descriptor.body),",
+        'body:\n          descriptor.body === undefined\n            ? undefined\n            : descriptor.binaryBody\n              ? (descriptor.body as RequestInit["body"])\n              : JSON.stringify(descriptor.body),',
       )
     : binaryReady
   return usesWildcard
@@ -1926,7 +1939,7 @@ function renderSchemas(slots: ReadonlyArray<Slot>) {
       tagged.fields.map(([name, schema]) => ({ name: `Class${classIndex}${name}`, schema })),
     ),
   ]
-  const [first, ...rest] = expanded
+  const [_first, ..._rest] = expanded
   const document = SchemaRepresentation.toCodeDocument(
     SchemaRepresentation.toRepresentations(
       codegenAsts(expanded.map((slot) => slot.schema.ast)) as [SchemaAST.AST, ...Array<SchemaAST.AST>],

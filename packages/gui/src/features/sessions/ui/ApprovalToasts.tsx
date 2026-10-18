@@ -1,40 +1,27 @@
-import { CircleAlert } from "../../../shared/ui/icons";
-import { useState } from "react";
-import { createPortal } from "react-dom";
-import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
-import { knownNotificationProject } from "../../notifications/model/notificationProjects";
-import { useProjectNotificationPreferences } from "../../notifications/hooks/useProjectNotificationPreferences";
-import type { ApprovalDecision } from "../../../integrations/harness";
-import type { PendingApprovalNotice } from "../../notifications/model/approvalToast";
-import { LAYER } from "../../../shared/lib/layers";
-import {
-  HARNESS_TITLE,
-  sessionDisplayTitle,
-  type Session,
-} from "../model/session";
-import { HarnessIcon } from "./HarnessIcon";
+import { CircleAlert } from "../../../shared/ui/icons"
+import { useState } from "react"
+import { createPortal } from "react-dom"
+import { allowsProjectNotification } from "../../notifications/model/notificationPreferences"
+import { knownNotificationProject } from "../../notifications/model/notificationProjects"
+import { useProjectNotificationPreferences } from "../../notifications/hooks/useProjectNotificationPreferences"
+import type { ApprovalDecision } from "../../../integrations/harness"
+import type { PendingApprovalNotice } from "../../notifications/model/approvalToast"
+import { LAYER } from "../../../shared/lib/layers"
+import { HARNESS_TITLE, sessionDisplayTitle, type Session } from "../model/session"
+import { HarnessIcon } from "./HarnessIcon"
 
-type Notice = PendingApprovalNotice & { session: Session };
+type Notice = PendingApprovalNotice & { session: Session }
 
 type Props = {
-  notices: Notice[];
-  topOffset?: number;
-  onFocusSession: (sessionId: string) => void;
-  onApproval: (
-    sessionId: string,
-    requestId: number,
-    decision: ApprovalDecision,
-  ) => void;
-};
+  notices: Notice[]
+  topOffset?: number
+  onFocusSession: (sessionId: string) => void
+  onApproval: (sessionId: string, requestId: number, decision: ApprovalDecision) => void
+}
 
-export function ApprovalToasts({
-  notices,
-  onFocusSession,
-  onApproval,
-  topOffset = 12,
-}: Props) {
-  useProjectNotificationPreferences();
-  if (notices.length === 0) return null;
+export function ApprovalToasts({ notices, onFocusSession, onApproval, topOffset = 12 }: Props) {
+  useProjectNotificationPreferences()
+  if (notices.length === 0) return null
 
   return createPortal(
     <div
@@ -52,19 +39,19 @@ export function ApprovalToasts({
       ))}
     </div>,
     document.body,
-  );
+  )
 }
 
 function ProjectApprovalToast(props: {
-  notice: Notice;
-  onFocusSession: Props["onFocusSession"];
-  onApproval: Props["onApproval"];
+  notice: Notice
+  onFocusSession: Props["onFocusSession"]
+  onApproval: Props["onApproval"]
 }) {
-  const path = props.notice.session.cwd;
+  const path = props.notice.session.cwd
   // The keyed gate stays mounted even while hidden. Resuming notifications
   // must not turn a pending request into a new popup.
-  const [occurredAt] = useState(Date.now);
-  const project = knownNotificationProject(path);
+  const [occurredAt] = useState(Date.now)
+  const project = knownNotificationProject(path)
 
   if (
     !project ||
@@ -74,8 +61,8 @@ function ProjectApprovalToast(props: {
       occurredAt,
     })
   )
-    return null;
-  return <ApprovalToastCard {...props} />;
+    return null
+  return <ApprovalToastCard {...props} />
 }
 
 function ApprovalToastCard({
@@ -83,15 +70,15 @@ function ApprovalToastCard({
   onFocusSession,
   onApproval,
 }: {
-  notice: Notice;
-  onFocusSession: (sessionId: string) => void;
-  onApproval: Props["onApproval"];
+  notice: Notice
+  onFocusSession: (sessionId: string) => void
+  onApproval: Props["onApproval"]
 }) {
-  const { session, label, requestId } = notice;
-  const title = sessionDisplayTitle(session.title, session.harness);
-  const harness = HARNESS_TITLE[session.harness];
+  const { session, label, requestId } = notice
+  const title = sessionDisplayTitle(session.title, session.harness)
+  const harness = HARNESS_TITLE[session.harness]
 
-  const openSession = () => onFocusSession(session.id);
+  const openSession = () => onFocusSession(session.id)
 
   return (
     <article
@@ -105,17 +92,13 @@ function ApprovalToastCard({
       >
         <span className="flex items-center gap-2">
           <HarnessIcon harness={session.harness} className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">
-            {title}
-          </span>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-snug text-content">{title}</span>
           <span className="flex shrink-0 items-center gap-1 text-[11px] text-amber-400">
             <CircleAlert className="size-3.5" strokeWidth={1.75} />
             <span>{notice.kind === "question" ? "Question" : "Approval"}</span>
           </span>
         </span>
-        <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">
-          {label}
-        </span>
+        <span className="line-clamp-3 text-[12px] leading-relaxed text-content/70">{label}</span>
         <span className="text-[11px] text-content/40">{harness}</span>
       </button>
       {notice.kind === "question" ? null : (
@@ -137,5 +120,5 @@ function ApprovalToastCard({
         </div>
       )}
     </article>
-  );
+  )
 }

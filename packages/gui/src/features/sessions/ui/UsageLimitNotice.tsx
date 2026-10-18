@@ -1,10 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Clock, Gauge, Play, X } from "../../../shared/ui/icons";
-import type { UsageLimit } from "../model/session";
-import { formatUsageLimitReset } from "../model/usageLimit";
+import { useEffect, useState, type ReactNode } from "react"
+import { Clock, Gauge, Play, X } from "../../../shared/ui/icons"
+import type { UsageLimit } from "../model/session"
+import { formatUsageLimitReset } from "../model/usageLimit"
 
-const BUTTON =
-  "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 hover:bg-content/10 hover:text-content";
+const BUTTON = "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 hover:bg-content/10 hover:text-content"
 
 export function UsageLimitNotice({
   limit,
@@ -15,22 +14,22 @@ export function UsageLimitNotice({
   providerName,
   modelPicker,
 }: {
-  limit: UsageLimit;
-  onResume?: () => void;
-  onResumeAtReset?: (enabled: boolean) => void;
-  onDismiss?: () => void;
-  variant?: "composer" | "assistant";
-  providerName?: string;
-  modelPicker?: ReactNode;
+  limit: UsageLimit
+  onResume?: () => void
+  onResumeAtReset?: (enabled: boolean) => void
+  onDismiss?: () => void
+  variant?: "composer" | "assistant"
+  providerName?: string
+  modelPicker?: ReactNode
 }) {
-  const [now, setNow] = useState(Date.now);
-  const waiting = limit.resetsAt != null && limit.resetsAt > now;
+  const [now, setNow] = useState(Date.now)
+  const waiting = limit.resetsAt != null && limit.resetsAt > now
   // Tick the countdown, and flip to "Resume" once the window resets.
   useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [waiting]);
+    if (!waiting) return
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [waiting])
 
   return (
     <div
@@ -51,9 +50,7 @@ export function UsageLimitNotice({
       >
         <Gauge className="size-3.5 shrink-0 text-amber-400" />
         <span className="shrink-0 text-content/85">
-          {providerName
-            ? `${providerName} usage limit reached`
-            : "Usage limit reached"}
+          {providerName ? `${providerName} usage limit reached` : "Usage limit reached"}
         </span>
         {variant === "assistant" ? null : (
           <span className="min-w-0 flex-1 truncate">
@@ -66,12 +63,7 @@ export function UsageLimitNotice({
         )}
         {variant === "assistant" ? null : modelPicker}
         {variant === "assistant" ? null : (
-          <ResumeControls
-            limit={limit}
-            waiting={waiting}
-            onResume={onResume}
-            onResumeAtReset={onResumeAtReset}
-          />
+          <ResumeControls limit={limit} waiting={waiting} onResume={onResume} onResumeAtReset={onResumeAtReset} />
         )}
         {onDismiss ? (
           <button
@@ -88,29 +80,21 @@ export function UsageLimitNotice({
       {variant === "assistant" ? (
         <div className="pl-5.5">
           <p className="mt-1 leading-relaxed">
-            Your conversation is saved. Choose another model or account to keep
-            going.
+            Your conversation is saved. Choose another model or account to keep going.
           </p>
           {limit.resetsAt != null ? (
             <p className="mt-1 text-content/45">
-              {waiting
-                ? `Resets ${formatUsageLimitReset(limit.resetsAt, now)}`
-                : "Limit has reset"}
+              {waiting ? `Resets ${formatUsageLimitReset(limit.resetsAt, now)}` : "Limit has reset"}
             </p>
           ) : null}
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {modelPicker}
-            <ResumeControls
-              limit={limit}
-              waiting={waiting}
-              onResume={onResume}
-              onResumeAtReset={onResumeAtReset}
-            />
+            <ResumeControls limit={limit} waiting={waiting} onResume={onResume} onResumeAtReset={onResumeAtReset} />
           </div>
         </div>
       ) : null}
     </div>
-  );
+  )
 }
 
 function ResumeControls({
@@ -119,10 +103,10 @@ function ResumeControls({
   onResume,
   onResumeAtReset,
 }: {
-  limit: UsageLimit;
-  waiting: boolean;
-  onResume?: () => void;
-  onResumeAtReset?: (enabled: boolean) => void;
+  limit: UsageLimit
+  waiting: boolean
+  onResume?: () => void
+  onResumeAtReset?: (enabled: boolean) => void
 }) {
   return (
     <>
@@ -153,5 +137,5 @@ function ResumeControls({
         </button>
       )}
     </>
-  );
+  )
 }

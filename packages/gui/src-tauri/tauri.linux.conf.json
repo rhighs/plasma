@@ -18,10 +18,7 @@
     ]
   },
   "bundle": {
-    "targets": [
-      "deb",
-      "appimage"
-    ],
+    "targets": ["deb", "appimage"],
     "createUpdaterArtifacts": false,
     "category": "DeveloperTool",
     "linux": {

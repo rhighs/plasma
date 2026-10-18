@@ -63,5 +63,5 @@ Further divergences are listed per commit in `git log upstream/v2..main`.
 2. `git log --oneline main..upstream/v2 -- packages/{core,server,tui,cli,client,protocol,schema,util,ai,plugin,theme,codemode}` shows the changes that can matter.
 3. Skip commits that only touch removed surfaces (table above).
 4. Upstream code still says `opencode`. Rename it before bringing it in: `git worktree add ../upstream-renamed upstream/v2`, then `bun script/rename.ts ../upstream-renamed` and commit there. Merge that commit, or for a single upstream commit `X`, rename worktrees at `X^` and `X` and apply the diff between them. Lines that upstream changed and that contain a renamed name conflict; resolve them by keeping upstream's change with the supercode names. If the change adds a name an outside service owns, add it to the `keep` list in `script/rename.ts`. Never run the script on this repository itself: its docs name `opencode` on purpose.
-5. Run `bun install && bun run check` and the package tests.
+5. Run `bun install --frozen-lockfile && bun run fix:dependencies && bun run check` and the package tests.
 6. If a change reintroduces a removed dependency direction (for example core importing a deleted package), move the needed piece into a retained package instead of restoring the deleted one.

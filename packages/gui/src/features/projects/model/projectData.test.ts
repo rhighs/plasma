@@ -1,30 +1,14 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { projectKey } from "../../../shared/lib/paths";
-import {
-  loadSessionFolders,
-  saveSessionFolders,
-} from "../../sessions/model/sessionFolders";
-import {
-  loadTabGroupLabels,
-  saveTabGroupLabel,
-} from "../../workspace/model/tabGroups";
-import {
-  loadProjectChatBackgroundSettings,
-  saveProjectChatBackgroundSettings,
-} from "./projectChatBackground";
-import { rebaseProjectData } from "./projectData";
-import {
-  loadProjectSidebarTab,
-  saveProjectSidebarTab,
-} from "../../settings/model/projectSidebarTab";
-import {
-  loadProjectGroupAssignments,
-  saveProjectGroups,
-  setProjectGroupAssignment,
-} from "./projectGroups";
+import { beforeEach, describe, expect, it } from "vitest"
+import { projectKey } from "../../../shared/lib/paths"
+import { loadSessionFolders, saveSessionFolders } from "../../sessions/model/sessionFolders"
+import { loadTabGroupLabels, saveTabGroupLabel } from "../../workspace/model/tabGroups"
+import { loadProjectChatBackgroundSettings, saveProjectChatBackgroundSettings } from "./projectChatBackground"
+import { rebaseProjectData } from "./projectData"
+import { loadProjectSidebarTab, saveProjectSidebarTab } from "../../settings/model/projectSidebarTab"
+import { loadProjectGroupAssignments, saveProjectGroups, setProjectGroupAssignment } from "./projectGroups"
 
 function mockBrowserStorage() {
-  const data = new Map<string, string>();
+  const data = new Map<string, string>()
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
@@ -34,36 +18,36 @@ function mockBrowserStorage() {
       clear: () => data.clear(),
       key: (index: number) => [...data.keys()][index] ?? null,
       get length() {
-        return data.size;
+        return data.size
       },
     },
-  });
+  })
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: new EventTarget(),
-  });
+  })
 }
 
-beforeEach(mockBrowserStorage);
+beforeEach(mockBrowserStorage)
 
 describe("rebaseProjectData", () => {
   it("moves path-keyed project settings to the renamed folder", () => {
-    const from = "/work/supercode";
-    const to = "/work/supercode-personal";
-    const oldKey = projectKey(from);
-    const newKey = projectKey(to);
+    const from = "/work/supercode"
+    const to = "/work/supercode-personal"
+    const oldKey = projectKey(from)
+    const newKey = projectKey(to)
 
-    saveProjectGroups([{ id: "personal", name: "Personal", collapsed: false }]);
-    setProjectGroupAssignment(from, "personal");
-    saveTabGroupLabel(oldKey, "My Supercode");
-    saveProjectSidebarTab(from, "changes");
+    saveProjectGroups([{ id: "personal", name: "Personal", collapsed: false }])
+    setProjectGroupAssignment(from, "personal")
+    saveTabGroupLabel(oldKey, "My Supercode")
+    saveProjectSidebarTab(from, "changes")
     saveProjectChatBackgroundSettings(oldKey, {
       path: "/images/background.png",
       emptyOpacity: 0.2,
       sessionOpacity: 0.1,
       scope: "all",
       effect: "dither",
-    });
+    })
     saveSessionFolders(from, [
       {
         id: "folder-1",
@@ -71,20 +55,18 @@ describe("rebaseProjectData", () => {
         sessionIds: ["session-1"],
         collapsed: false,
       },
-    ]);
+    ])
 
-    rebaseProjectData(from, to);
+    rebaseProjectData(from, to)
 
-    expect(loadTabGroupLabels()).toEqual({ [newKey]: "My Supercode" });
-    expect(loadProjectGroupAssignments()).toEqual({ [to]: "personal" });
-    expect(loadProjectChatBackgroundSettings(oldKey)).toBeNull();
-    expect(loadProjectChatBackgroundSettings(newKey)?.path).toBe(
-      "/images/background.png",
-    );
-    expect(loadProjectChatBackgroundSettings(newKey)?.effect).toBe("dither");
-    expect(loadSessionFolders(from)).toEqual([]);
-    expect(loadSessionFolders(to)[0]?.name).toBe("Active");
-    expect(loadProjectSidebarTab(to)).toBe("changes");
-    expect(loadProjectSidebarTab(from)).toBe("sessions");
-  });
-});
+    expect(loadTabGroupLabels()).toEqual({ [newKey]: "My Supercode" })
+    expect(loadProjectGroupAssignments()).toEqual({ [to]: "personal" })
+    expect(loadProjectChatBackgroundSettings(oldKey)).toBeNull()
+    expect(loadProjectChatBackgroundSettings(newKey)?.path).toBe("/images/background.png")
+    expect(loadProjectChatBackgroundSettings(newKey)?.effect).toBe("dither")
+    expect(loadSessionFolders(from)).toEqual([])
+    expect(loadSessionFolders(to)[0]?.name).toBe("Active")
+    expect(loadProjectSidebarTab(to)).toBe("changes")
+    expect(loadProjectSidebarTab(from)).toBe("sessions")
+  })
+})

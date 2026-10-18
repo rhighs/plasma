@@ -135,7 +135,8 @@ export function DiffScreen(props: DiffScreenProps) {
   const machine = (machines.data ?? []).find((candidate) => candidate.id === props.machineID)
   const statement = diffState({
     sessionFound: entry !== undefined,
-    machineStatus: entry === undefined ? undefined : (remote.presence[props.machineID] ?? machine?.status ?? entry.machineStatus),
+    machineStatus:
+      entry === undefined ? undefined : (remote.presence[props.machineID] ?? machine?.status ?? entry.machineStatus),
     // The index's policy flag is the account's own setting; live presence does
     // not change it, so the machine record is the right source.
     metadataOnly: machine?.metadata_only === true,
@@ -156,7 +157,10 @@ export function DiffScreen(props: DiffScreenProps) {
         <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.md }}>
           {session === undefined ? "" : diffRangeLabel(session)}
         </Text>
-        <Note tone={statement.state === "policy" || statement.state === "revoked" ? "info" : "warning"} title={statement.title}>
+        <Note
+          tone={statement.state === "policy" || statement.state === "revoked" ? "info" : "warning"}
+          title={statement.title}
+        >
           {statement.body}
         </Note>
         <ReviewRules />
@@ -189,7 +193,9 @@ function ReviewRules() {
         padding: theme.space.md,
       }}
     >
-      <Text style={{ color: theme.text.secondary, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.semibold }}>
+      <Text
+        style={{ color: theme.text.secondary, fontSize: theme.type.size.sm, fontWeight: theme.type.weight.semibold }}
+      >
         How review works here
       </Text>
       {rules.map((rule) => (

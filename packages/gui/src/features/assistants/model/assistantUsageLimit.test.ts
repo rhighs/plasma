@@ -1,17 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { applyHarnessEvent } from "../../../integrations/harness/core/apply";
-import { canDispatchQueuedHead } from "../../sessions/model/messageQueue";
-import { CONTINUE_PROMPT } from "../../sessions/model/inFlight";
-import {
-  pendingComposerSwitch,
-  planComposerSwitch,
-  shouldAskOutgoingAgent,
-} from "../../sessions/model/handoff";
-import { newSession, type Session } from "../../sessions/model/session";
-import {
-  resumeAssistantUsageLimit,
-  switchAssistantUsageLimitAccount,
-} from "./assistantUsageLimit";
+import { describe, expect, it } from "vitest"
+import { applyHarnessEvent } from "../../../integrations/harness/core/apply"
+import { canDispatchQueuedHead } from "../../sessions/model/messageQueue"
+import { CONTINUE_PROMPT } from "../../sessions/model/inFlight"
+import { pendingComposerSwitch, planComposerSwitch, shouldAskOutgoingAgent } from "../../sessions/model/handoff"
+import { newSession, type Session } from "../../sessions/model/session"
+import { resumeAssistantUsageLimit, switchAssistantUsageLimitAccount } from "./assistantUsageLimit"
 
 function limited(patch: Partial<Session> = {}): Session {
   return {
@@ -30,20 +23,20 @@ function limited(patch: Partial<Session> = {}): Session {
     busy: false,
     usageLimit: { resetsAt: 1000, resumeAtReset: true },
     ...patch,
-  };
+  }
 }
 
 describe("Assistant usage recovery", () => {
   it("continues the stopped work once when there are no queued messages", () => {
-    const original = limited();
-    const resumed = resumeAssistantUsageLimit(original);
-    expect(resumed.usageLimit).toBeUndefined();
-    expect(resumed.queuedMessages).toHaveLength(1);
-    expect(resumed.queuedMessages?.[0].text).toBe(CONTINUE_PROMPT);
-    expect(resumed.blocks.slice(0, 2)).toEqual(original.blocks);
-    expect(canDispatchQueuedHead(resumed)).toBe(true);
-    expect(resumeAssistantUsageLimit(resumed)).toBe(resumed);
-  });
+    const original = limited()
+    const resumed = resumeAssistantUsageLimit(original)
+    expect(resumed.usageLimit).toBeUndefined()
+    expect(resumed.queuedMessages).toHaveLength(1)
+    expect(resumed.queuedMessages?.[0].text).toBe(CONTINUE_PROMPT)
+    expect(resumed.blocks.slice(0, 2)).toEqual(original.blocks)
+    expect(canDispatchQueuedHead(resumed)).toBe(true)
+    expect(resumeAssistantUsageLimit(resumed)).toBe(resumed)
+  })
 
   it("resumes the existing outbox without adding a duplicate continuation", () => {
     const attachments = [
@@ -55,7 +48,7 @@ describe("Assistant usage recovery", () => {
         size: 10,
         mimeType: "text/plain",
       },
-    ];
+    ]
     const original = limited({
       queueStatus: "paused",
       queuedMessages: [
@@ -68,69 +61,66 @@ describe("Assistant usage recovery", () => {
         },
         { id: "second", text: "Then run tests", attachments: [] },
       ],
-    });
-    const resumed = resumeAssistantUsageLimit(original);
-    expect(resumed.blocks).toBe(original.blocks);
-    expect(resumed.queuedMessages?.map((message) => message.id)).toEqual([
-      "first",
-      "second",
-    ]);
-    expect(resumed.queuedMessages?.[0].attachments).toBe(attachments);
-    expect(resumed.queuedMessages?.[0].error).toBeUndefined();
-    expect(canDispatchQueuedHead(resumed)).toBe(true);
-  });
+    })
+    const resumed = resumeAssistantUsageLimit(original)
+    expect(resumed.blocks).toBe(original.blocks)
+    expect(resumed.queuedMessages?.map((message) => message.id)).toEqual(["first", "second"])
+    expect(resumed.queuedMessages?.[0].attachments).toBe(attachments)
+    expect(resumed.queuedMessages?.[0].error).toBeUndefined()
+    expect(canDispatchQueuedHead(resumed)).toBe(true)
+  })
 
   it("keeps busy or ordinary conversations unchanged", () => {
-    const busy = limited({ busy: true });
-    const ordinary = limited({ usageLimit: undefined });
-    expect(resumeAssistantUsageLimit(busy)).toBe(busy);
-    expect(resumeAssistantUsageLimit(ordinary)).toBe(ordinary);
-  });
+    const busy = limited({ busy: true })
+    const ordinary = limited({ usageLimit: undefined })
+    expect(resumeAssistantUsageLimit(busy)).toBe(busy)
+    expect(resumeAssistantUsageLimit(ordinary)).toBe(ordinary)
+  })
 
   it("switches providers with a transcript recap instead of contacting the exhausted provider", () => {
-    const original = limited();
-    const plan = planComposerSwitch(original, "codex");
-    expect(plan.kind).toBe("arm");
-    if (plan.kind !== "arm") throw new Error("Expected a handoff");
+    const original = limited()
+    const plan = planComposerSwitch(original, "codex")
+    expect(plan.kind).toBe("arm")
+    if (plan.kind !== "arm") throw new Error("Expected a handoff")
     const resumed = resumeAssistantUsageLimit({
       ...original,
       harness: "codex",
       providerAccountId: undefined,
       providerSessionId: undefined,
       pendingSwitch: plan.pending,
-    });
-    expect(pendingComposerSwitch(resumed)?.from).toBe("claude");
-    expect(shouldAskOutgoingAgent(resumed)).toBe(false);
-    expect(canDispatchQueuedHead(resumed)).toBe(true);
-  });
+    })
+    expect(pendingComposerSwitch(resumed)?.from).toBe("claude")
+    expect(shouldAskOutgoingAgent(resumed)).toBe(false)
+    expect(canDispatchQueuedHead(resumed)).toBe(true)
+  })
 
   it("uses a fresh account-owned thread while preserving the conversation", () => {
-    const original = limited();
-    const resumed = switchAssistantUsageLimitAccount(original, "account-work");
-    expect(resumed.providerAccountId).toBe("account-work");
-    expect(resumed.providerSessionId).toBeUndefined();
-    expect(resumed.blocks.slice(0, 2)).toEqual(original.blocks);
+    const original = limited()
+    const resumed = switchAssistantUsageLimitAccount(original, "account-work")
+    expect(resumed.providerAccountId).toBe("account-work")
+    expect(resumed.providerSessionId).toBeUndefined()
+    expect(resumed.blocks.slice(0, 2)).toEqual(original.blocks)
     expect(pendingComposerSwitch(resumed)).toMatchObject({
       from: "claude",
       fromProviderSessionId: "old-thread",
       fromProviderAccountId: "default",
       skipOutgoingRecap: true,
-    });
-    expect(shouldAskOutgoingAgent(resumed)).toBe(false);
-    expect(canDispatchQueuedHead(resumed)).toBe(true);
-    expect(switchAssistantUsageLimitAccount(original, "default")).toBe(original);
-    const legacy = limited({ providerAccountId: undefined });
-    expect(switchAssistantUsageLimitAccount(legacy, "default")).toBe(legacy);
-  });
+    })
+    expect(shouldAskOutgoingAgent(resumed)).toBe(false)
+    expect(canDispatchQueuedHead(resumed)).toBe(true)
+    expect(switchAssistantUsageLimitAccount(original, "default")).toBe(original)
+    const legacy = limited({ providerAccountId: undefined })
+    expect(switchAssistantUsageLimitAccount(legacy, "default")).toBe(legacy)
+  })
 
   it("shows recovery again if the replacement account also runs out", () => {
-    const resumed = resumeAssistantUsageLimit(limited());
+    const resumed = resumeAssistantUsageLimit(limited())
     const stopped = applyHarnessEvent(resumed, {
       type: "session.error",
       message: "Quota exceeded",
-    });
-    expect(stopped.usageLimit).toEqual({});
-    expect(stopped.queueStatus).toBe("paused");
-    expect(canDispatchQueuedHead(stopped)).toBe(false);
-  });
-});
+    })
+    expect(stopped.usageLimit).toEqual({})
+    expect(stopped.queueStatus).toBe("paused")
+    expect(canDispatchQueuedHead(stopped)).toBe(false)
+  })
+})

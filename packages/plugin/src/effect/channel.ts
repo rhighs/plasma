@@ -78,10 +78,12 @@ export type ChannelDomain = Omit<ChannelApi<ChannelError>, "create" | "read" | "
     readonly channelID: Channel.ID
     readonly notify: Channel.Notify
   }) => Effect.Effect<void, ChannelError>
-  readonly setTopic: (input: ChannelScope & {
-    readonly channelID: Channel.ID
-    readonly topic: string
-  }) => Effect.Effect<Channel.Info, ChannelError>
+  readonly setTopic: (
+    input: ChannelScope & {
+      readonly channelID: Channel.ID
+      readonly topic: string
+    },
+  ) => Effect.Effect<Channel.Info, ChannelError>
   /** The channel's posts without touching any read cursor. */
   readonly history: (input: ChannelReadInput) => Effect.Effect<Channel.Post[], ChannelError>
   /** Channels the Session follows that have unread posts. */

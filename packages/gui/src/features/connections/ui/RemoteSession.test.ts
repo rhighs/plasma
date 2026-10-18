@@ -1,30 +1,21 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { invoke } from "@tauri-apps/api/core";
-import {
-  SessionPane,
-  type SessionPaneProps,
-} from "../../sessions/ui/SessionPane";
-import type { Block, Session } from "../../sessions/model/session";
-import type { AgentModel } from "../../sessions/model/models";
-import { rememberRemoteProject } from "../model/remoteProjects";
-import { preloadRemoteSession } from "./RemoteSession";
-import { rememberRemoteSession, remoteSessionFor } from "../model/connections";
-import "../model/remoteCommands";
-import type {
-  HostCommand,
-  HostDescriptor,
-  HostModelCatalog,
-  HostSession,
-  RemoteMachine,
-} from "../model/protocol";
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { invoke } from "@tauri-apps/api/core"
+import { SessionPane, type SessionPaneProps } from "../../sessions/ui/SessionPane"
+import type { Block, Session } from "../../sessions/model/session"
+import type { AgentModel } from "../../sessions/model/models"
+import { rememberRemoteProject } from "../model/remoteProjects"
+import { preloadRemoteSession } from "./RemoteSession"
+import { rememberRemoteSession, remoteSessionFor } from "../model/connections"
+import "../model/remoteCommands"
+import type { HostCommand, HostDescriptor, HostModelCatalog, HostSession, RemoteMachine } from "../model/protocol"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
-}));
+}))
 vi.mock("../../sessions/ui/AgentTranscript", () => ({
   AgentTranscript: ({
     blocks,
@@ -34,12 +25,12 @@ vi.mock("../../sessions/ui/AgentTranscript", () => ({
     onOpenFile,
     onOpenDiff,
   }: {
-    blocks: Block[];
-    busy: boolean;
-    onSendDraft?: (block: Block) => void;
-    onRemoveDraft?: (block: Block) => void;
-    onOpenFile?: (path: string) => void;
-    onOpenDiff?: (path: string) => void;
+    blocks: Block[]
+    busy: boolean
+    onSendDraft?: (block: Block) => void
+    onRemoveDraft?: (block: Block) => void
+    onOpenFile?: (path: string) => void
+    onOpenDiff?: (path: string) => void
   }) =>
     createElement(
       "ol",
@@ -74,14 +65,14 @@ vi.mock("../../sessions/ui/AgentTranscript", () => ({
         ),
       ),
     ),
-}));
+}))
 
 const machine: RemoteMachine = {
   id: "machine",
   name: "Home server",
   endpoint: "ssh://me@home",
   environmentId: "env",
-};
+}
 const effort = (id: string, value: string) => ({
   id,
   label: "Reasoning",
@@ -91,72 +82,71 @@ const effort = (id: string, value: string) => ({
     value: option,
     label: option[0].toUpperCase() + option.slice(1),
   })),
-});
+})
 const gpt: AgentModel = {
   id: "codex:gpt-test",
   harness: "codex",
   name: "GPT Test",
   nativeId: "gpt-test",
   settings: [effort("reasoningEffort", "medium")],
-};
+}
 const sonnet: AgentModel = {
   id: "claude:sonnet-5",
   harness: "claude",
   name: "Sonnet Test",
   nativeId: "claude-sonnet-5",
   settings: [],
-};
+}
 
-let root: Root;
-let container: HTMLDivElement;
-let host: HostSession | undefined;
-let catalog: HostModelCatalog | Error;
-let providers: HostDescriptor["providers"];
-let commands: HostCommand[];
-let projectKey: string;
-let syncDelay: Promise<void> | undefined;
-let dispatchDelay: Promise<void> | undefined;
-let branchFailure: string | undefined;
-let branchActionFailure: string | undefined;
-let currentBranch: string;
-let createdBranch: string | undefined;
-let createdWorktree: string | undefined;
-let deletedSessions: string[];
+let root: Root
+let container: HTMLDivElement
+let host: HostSession | undefined
+let catalog: HostModelCatalog | Error
+let providers: HostDescriptor["providers"]
+let commands: HostCommand[]
+let projectKey: string
+let syncDelay: Promise<void> | undefined
+let dispatchDelay: Promise<void> | undefined
+let branchFailure: string | undefined
+let branchActionFailure: string | undefined
+let currentBranch: string
+let createdBranch: string | undefined
+let createdWorktree: string | undefined
+let deletedSessions: string[]
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  localStorage.clear();
-  localStorage.setItem("supercode.modelControls", "beside");
-  commands = [];
-  host = undefined;
-  syncDelay = undefined;
-  dispatchDelay = undefined;
-  branchFailure = undefined;
-  branchActionFailure = undefined;
-  currentBranch = "main";
-  createdBranch = undefined;
-  createdWorktree = undefined;
-  deletedSessions = [];
-  catalog = { models: { codex: [gpt] }, errors: {} };
-  providers = ["codex"];
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  localStorage.clear()
+  localStorage.setItem("supercode.modelControls", "beside")
+  commands = []
+  host = undefined
+  syncDelay = undefined
+  dispatchDelay = undefined
+  branchFailure = undefined
+  branchActionFailure = undefined
+  currentBranch = "main"
+  createdBranch = undefined
+  createdWorktree = undefined
+  deletedSessions = []
+  catalog = { models: { codex: [gpt] }, errors: {} }
+  providers = ["codex"]
   projectKey = rememberRemoteProject("env", {
     id: "project",
     name: "repo",
     cwd: "/home/me/repo",
-  }).key;
-  vi.mocked(invoke).mockReset();
+  }).key
+  vi.mocked(invoke).mockReset()
   vi.mocked(invoke).mockImplementation(async (command, input) => {
-    if (command === "remote_machines") return [machine];
-    if (command !== "remote_request") return undefined;
+    if (command === "remote_machines") return [machine]
+    if (command !== "remote_request") return undefined
     const { method, params } = input as {
-      method: string;
-      params: HostCommand & { sessionId?: string };
-    };
-    const workspace = method === "workspace.run"
-      ? params as unknown as { command: string; args: Record<string, unknown> }
-      : undefined;
-    const operation = workspace?.command ?? method;
-    const commandParams = workspace?.args ?? params;
+      method: string
+      params: HostCommand & { sessionId?: string }
+    }
+    const workspace =
+      method === "workspace.run" ? (params as unknown as { command: string; args: Record<string, unknown> }) : undefined
+    const operation = workspace?.command ?? method
+    const commandParams = workspace?.args ?? params
     if (method === "environment.describe")
       return {
         protocolVersion: 1,
@@ -164,23 +154,27 @@ beforeEach(() => {
         name: "home",
         providers,
         capabilities: ["attachments.upload", "sessions.plan", "sessions.draft"],
-      };
+      }
     if (method === "models.list") {
-      if (catalog instanceof Error) throw catalog.message;
-      return catalog;
+      if (catalog instanceof Error) throw catalog.message
+      return catalog
     }
     if (operation === "git.branches" || operation === "git_branches") {
-      if (branchFailure) throw new Error(branchFailure);
-      if (workspace) return {
-        current: currentBranch,
-        detached: false,
-        branches: ["main", "dev", ...(createdBranch ? [createdBranch] : [])]
-          .map((name) => ({ name, current: name === currentBranch, remote: null })),
-      };
+      if (branchFailure) throw new Error(branchFailure)
+      if (workspace)
+        return {
+          current: currentBranch,
+          detached: false,
+          branches: ["main", "dev", ...(createdBranch ? [createdBranch] : [])].map((name) => ({
+            name,
+            current: name === currentBranch,
+            remote: null,
+          })),
+        }
       return {
         current: currentBranch,
         branches: ["main", "dev", ...(createdBranch ? [createdBranch] : [])],
-      };
+      }
     }
     if (operation === "git.worktrees" || operation === "git_worktrees")
       return {
@@ -212,61 +206,64 @@ beforeEach(() => {
               ]
             : []),
         ],
-      };
+      }
     if (method === "git.worktreeCreate") {
-      createdBranch = params.branch;
-      createdWorktree = `/home/me/repo-worktrees/wt-${params.branch.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+      createdBranch = params.branch
+      createdWorktree = `/home/me/repo-worktrees/wt-${params.branch.replace(/[^a-zA-Z0-9_-]/g, "-")}`
       return {
         path: createdWorktree,
         branch: createdBranch,
         head: "abc",
         isMain: false,
         missing: false,
-      };
+      }
     }
-    if (operation === "git.switch" || operation === "git.createBranch" ||
-        operation === "git_checkout" || operation === "git_create_branch") {
-      if (branchActionFailure) throw new Error(branchActionFailure);
-      currentBranch = String(operation.startsWith("git_") ? commandParams.name : params.branch);
-      if (operation === "git.createBranch" || operation === "git_create_branch") createdBranch = currentBranch;
-      if (workspace) return currentBranch;
+    if (
+      operation === "git.switch" ||
+      operation === "git.createBranch" ||
+      operation === "git_checkout" ||
+      operation === "git_create_branch"
+    ) {
+      if (branchActionFailure) throw new Error(branchActionFailure)
+      currentBranch = String(operation.startsWith("git_") ? commandParams.name : params.branch)
+      if (operation === "git.createBranch" || operation === "git_create_branch") createdBranch = currentBranch
+      if (workspace) return currentBranch
       return {
         current: params.branch,
         branches: ["main", "dev", ...(createdBranch ? [createdBranch] : [])],
-      };
+      }
     }
     if (method === "sessions.sync") {
-      if (syncDelay) await syncDelay;
-      return { kind: "snapshot", value: host };
+      if (syncDelay) await syncDelay
+      return { kind: "snapshot", value: host }
     }
-    if (method === "attachments.upload")
-      return { offset: (params as { size: number }).size };
+    if (method === "attachments.upload") return { offset: (params as { size: number }).size }
     if (method === "commands.dispatch") {
-      if (dispatchDelay) await dispatchDelay;
-      return dispatch(params);
+      if (dispatchDelay) await dispatchDelay
+      return dispatch(params)
     }
     if (method === "sessions.delete") {
-      deletedSessions.push(params.sessionId!);
-      host = undefined;
-      return { deleted: true };
+      deletedSessions.push(params.sessionId!)
+      host = undefined
+      return { deleted: true }
     }
-    throw new Error(`Unexpected method ${method}`);
-  });
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
+    throw new Error(`Unexpected method ${method}`)
+  })
+  container = document.createElement("div")
+  document.body.append(container)
+  root = createRoot(container)
+})
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  document.body.innerHTML = "";
-  vi.unstubAllGlobals();
-  localStorage.clear();
-});
+  act(() => root.unmount())
+  container.remove()
+  document.body.innerHTML = ""
+  vi.unstubAllGlobals()
+  localStorage.clear()
+})
 
 /** A minimal host engine: persists commands the way the real one does. */
 function dispatch(command: HostCommand) {
-  commands.push(command);
+  commands.push(command)
   if (command.type === "create") {
     host = {
       projectId: command.projectId,
@@ -283,7 +280,7 @@ function dispatch(command: HostCommand) {
         title: "New remote session",
         blocks: [],
       },
-    };
+    }
   } else if (host && command.type === "configure") {
     host = {
       ...host,
@@ -294,7 +291,7 @@ function dispatch(command: HostCommand) {
         modelSettings: command.modelSettings,
         runtimeMode: command.runtimeMode,
       },
-    };
+    }
   } else if (host && command.type === "send") {
     host = {
       ...host,
@@ -303,14 +300,12 @@ function dispatch(command: HostCommand) {
       session: {
         ...host.session,
         blocks: [
-          ...host.session.blocks.filter(
-            (block) => block.id !== command.draftBlockId,
-          ),
+          ...host.session.blocks.filter((block) => block.id !== command.draftBlockId),
           { id: command.commandId, role: "user", text: command.text },
           { id: `${command.commandId}-reply`, role: "assistant", text: "Done" },
         ],
       },
-    };
+    }
   } else if (host && command.type === "draft") {
     host = {
       ...host,
@@ -327,24 +322,22 @@ function dispatch(command: HostCommand) {
           },
         ],
       },
-    };
+    }
   } else if (host && command.type === "removeDraft") {
     host = {
       ...host,
       revision: host.revision + 1,
       session: {
         ...host.session,
-        blocks: host.session.blocks.filter(
-          (block) => block.id !== command.draftBlockId,
-        ),
+        blocks: host.session.blocks.filter((block) => block.id !== command.draftBlockId),
       },
-    };
+    }
   }
   return {
     commandId: command.commandId,
     sessionId: "host-session",
     revision: host?.revision ?? 1,
-  };
+  }
 }
 
 const shell = (): Session => ({
@@ -356,12 +349,9 @@ const shell = (): Session => ({
   runtimeMode: "supervised",
   title: "New session",
   blocks: [],
-});
+})
 
-async function render(
-  session = shell(),
-  extra: Partial<SessionPaneProps> = {},
-) {
+async function render(session = shell(), extra: Partial<SessionPaneProps> = {}) {
   const props = {
     session,
     visible: true,
@@ -372,85 +362,73 @@ async function render(
     onFocus: vi.fn(),
     onClose: vi.fn(),
     ...extra,
-  } as unknown as SessionPaneProps;
-  await act(async () => root.render(createElement(SessionPane, props)));
-  await settle();
+  } as unknown as SessionPaneProps
+  await act(async () => root.render(createElement(SessionPane, props)))
+  await settle()
 }
 async function settle() {
   for (let i = 0; i < 5; i++)
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
 }
-const byLabel = (prefix: string) =>
-  container.querySelector<HTMLButtonElement>(`button[aria-label^="${prefix}"]`);
+const byLabel = (prefix: string) => container.querySelector<HTMLButtonElement>(`button[aria-label^="${prefix}"]`)
 async function type(text: string) {
-  const textarea = container.querySelector("textarea")!;
+  const textarea = container.querySelector("textarea")!
   await act(async () => {
-    Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      "value",
-    )!.set!.call(textarea, text);
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, text)
+    textarea.dispatchEvent(new Event("input", { bubbles: true }))
+  })
 }
 async function send(text: string) {
-  await type(text);
-  await act(async () => byLabel("Send")!.click());
-  await settle();
+  await type(text)
+  await act(async () => byLabel("Send")!.click())
+  await settle()
 }
 async function chooseEffort(label: string) {
-  await act(async () => byLabel("Reasoning:")!.click());
-  const option = [
-    ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="menuitemradio"]',
-    ),
-  ].find((item) => item.textContent?.includes(label))!;
-  await act(async () => option.click());
-  await settle();
+  await act(async () => byLabel("Reasoning:")!.click())
+  const option = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((item) =>
+    item.textContent?.includes(label),
+  )!
+  await act(async () => option.click())
+  await settle()
 }
 
 it("uses the normal composer with the host branch in its top row", async () => {
-  await render();
-  expect(container.querySelector("textarea")).not.toBeNull();
+  await render()
+  expect(container.querySelector("textarea")).not.toBeNull()
   // The machine is named in the project rail, not the composer.
-  expect(container.textContent).not.toContain("Home server");
-  expect(byLabel("Branch main")).not.toBeNull();
-  expect(
-    [...container.querySelectorAll("button")].some(
-      (button) => button.textContent === "Changes",
-    ),
-  ).toBe(false);
+  expect(container.textContent).not.toContain("Home server")
+  expect(byLabel("Branch main")).not.toBeNull()
+  expect([...container.querySelectorAll("button")].some((button) => button.textContent === "Changes")).toBe(false)
   // The host's model, keeping the tab's effort where the model supports it.
-  expect(byLabel("Reasoning:")?.getAttribute("aria-label")).toBe(
-    "Reasoning: High",
-  );
-  expect(container.textContent).toContain("GPT Test");
+  expect(byLabel("Reasoning:")?.getAttribute("aria-label")).toBe("Reasoning: High")
+  expect(container.textContent).toContain("GPT Test")
   // Nothing from the old standalone remote view or local-only tools.
-  expect(container.textContent).not.toContain("New remote session");
-  expect(container.textContent).not.toContain("Apply settings");
-  expect(byLabel("Add files or choose a mode")?.closest(".hidden")).toBeNull();
-  await act(async () => byLabel("Add files or choose a mode")!.click());
-  expect(document.body.textContent).toContain("Upload file");
-  expect(document.body.textContent).toContain("Plan mode");
-  expect(document.body.textContent).toContain("Draft");
-  expect(document.body.textContent).not.toContain("Operator");
-  expect(byLabel("Project ")).toBeNull();
-});
+  expect(container.textContent).not.toContain("New remote session")
+  expect(container.textContent).not.toContain("Apply settings")
+  expect(byLabel("Add files or choose a mode")?.closest(".hidden")).toBeNull()
+  await act(async () => byLabel("Add files or choose a mode")!.click())
+  expect(document.body.textContent).toContain("Upload file")
+  expect(document.body.textContent).toContain("Plan mode")
+  expect(document.body.textContent).toContain("Draft")
+  expect(document.body.textContent).not.toContain("Operator")
+  expect(byLabel("Project ")).toBeNull()
+})
 
 it("opens transcript files and diffs through the shared remote tabs", async () => {
-  const onOpenFile = vi.fn();
-  const onOpenDiff = vi.fn();
-  await render(shell(), { onOpenFile, onOpenDiff });
-  await send("Inspect files");
-  await act(async () => byLabel("Open transcript file")!.click());
-  await act(async () => byLabel("Open transcript diff")!.click());
-  expect(onOpenFile).toHaveBeenCalledWith("remote://env/home/me/repo/src/app.ts");
-  expect(onOpenDiff).toHaveBeenCalledWith("remote://env/home/me/repo/src/app.ts");
-});
+  const onOpenFile = vi.fn()
+  const onOpenDiff = vi.fn()
+  await render(shell(), { onOpenFile, onOpenDiff })
+  await send("Inspect files")
+  await act(async () => byLabel("Open transcript file")!.click())
+  await act(async () => byLabel("Open transcript diff")!.click())
+  expect(onOpenFile).toHaveBeenCalledWith("remote://env/home/me/repo/src/app.ts")
+  expect(onOpenDiff).toHaveBeenCalledWith("remote://env/home/me/repo/src/app.ts")
+})
 
 it("opens a host conversation in an already mounted empty tab", async () => {
-  await render();
+  await render()
   dispatch({
     type: "create",
     commandId: "existing-session",
@@ -458,7 +436,7 @@ it("opens a host conversation in an already mounted empty tab", async () => {
     harness: "codex",
     model: gpt.id,
     runtimeMode: "supervised",
-  });
+  })
   host = {
     ...host!,
     session: {
@@ -466,15 +444,15 @@ it("opens a host conversation in an already mounted empty tab", async () => {
       title: "Codex · Existing conversation",
       blocks: [{ id: "old-message", role: "user", text: "Earlier message" }],
     },
-  };
-  commands = [];
-  await act(async () => rememberRemoteSession("shell", "host-session"));
-  await settle();
-  expect(container.textContent).toContain("Earlier message");
-  await send("Continue here");
-  expect(commands.some((command) => command.type === "create")).toBe(false);
-  expect(commands.some((command) => command.type === "send")).toBe(true);
-});
+  }
+  commands = []
+  await act(async () => rememberRemoteSession("shell", "host-session"))
+  await settle()
+  expect(container.textContent).toContain("Earlier message")
+  await send("Continue here")
+  expect(commands.some((command) => command.type === "create")).toBe(false)
+  expect(commands.some((command) => command.type === "send")).toBe(true)
+})
 
 it("keeps an unopened remote conversation docked while its transcript loads", async () => {
   dispatch({
@@ -484,7 +462,7 @@ it("keeps an unopened remote conversation docked while its transcript loads", as
     harness: "codex",
     model: gpt.id,
     runtimeMode: "supervised",
-  });
+  })
   host = {
     ...host!,
     session: {
@@ -492,27 +470,27 @@ it("keeps an unopened remote conversation docked while its transcript loads", as
       id: "unopened-session",
       blocks: [{ id: "old-message", role: "user", text: "Earlier message" }],
     },
-  };
-  rememberRemoteSession("shell", "unopened-session");
-  let releaseSync = () => {};
+  }
+  rememberRemoteSession("shell", "unopened-session")
+  let releaseSync = () => {}
   syncDelay = new Promise<void>((resolve) => {
-    releaseSync = resolve;
-  });
+    releaseSync = resolve
+  })
 
-  await render();
-  const composer = container.querySelector("[data-session-composer]");
-  expect(composer?.classList.contains("max-w-4xl")).toBe(true);
-  expect(container.textContent).not.toContain("Loading conversation…");
-  expect(container.textContent).not.toContain("What should we work on?");
+  await render()
+  const composer = container.querySelector("[data-session-composer]")
+  expect(composer?.classList.contains("max-w-4xl")).toBe(true)
+  expect(container.textContent).not.toContain("Loading conversation…")
+  expect(container.textContent).not.toContain("What should we work on?")
 
   await act(async () => {
-    releaseSync();
-    syncDelay = undefined;
-  });
-  await settle();
-  expect(container.textContent).toContain("Earlier message");
-  expect(container.querySelector("[data-session-composer]")).toBe(composer);
-});
+    releaseSync()
+    syncDelay = undefined
+  })
+  await settle()
+  expect(container.textContent).toContain("Earlier message")
+  expect(container.querySelector("[data-session-composer]")).toBe(composer)
+})
 
 it("shows a preloaded conversation's transcript on its first render", async () => {
   dispatch({
@@ -522,7 +500,7 @@ it("shows a preloaded conversation's transcript on its first render", async () =
     harness: "codex",
     model: gpt.id,
     runtimeMode: "supervised",
-  });
+  })
   host = {
     ...host!,
     session: {
@@ -530,11 +508,11 @@ it("shows a preloaded conversation's transcript on its first render", async () =
       id: "preloaded-session",
       blocks: [{ id: "old-message", role: "user", text: "Earlier message" }],
     },
-  };
-  await preloadRemoteSession(machine.id, "preloaded-session");
-  rememberRemoteSession("shell", "preloaded-session");
+  }
+  await preloadRemoteSession(machine.id, "preloaded-session")
+  rememberRemoteSession("shell", "preloaded-session")
   // Hold every later sync: what shows must come from the preload alone.
-  syncDelay = new Promise<void>(() => {});
+  syncDelay = new Promise<void>(() => {})
 
   await act(async () =>
     root.render(
@@ -549,58 +527,58 @@ it("shows a preloaded conversation's transcript on its first render", async () =
         onClose: vi.fn(),
       } as unknown as SessionPaneProps),
     ),
-  );
-  expect(container.textContent).toContain("Earlier message");
-  expect(container.textContent).not.toContain("What should we work on?");
-});
+  )
+  expect(container.textContent).toContain("Earlier message")
+  expect(container.textContent).not.toContain("What should we work on?")
+})
 
 it("shows an unavailable branch when Git lookup fails", async () => {
-  branchFailure = "fatal: not a git repository";
-  await render();
-  const picker = byLabel("No git repository");
-  expect(picker).not.toBeNull();
-  expect((picker as HTMLButtonElement).disabled).toBe(true);
-});
+  branchFailure = "fatal: not a git repository"
+  await render()
+  const picker = byLabel("No git repository")
+  expect(picker).not.toBeNull()
+  expect((picker as HTMLButtonElement).disabled).toBe(true)
+})
 
 it("creates the host session with the chosen settings on the first message", async () => {
-  await render();
-  await chooseEffort("Medium");
-  expect(commands).toHaveLength(0);
-  await send("Fix the tests");
-  expect(commands.map((command) => command.type)).toEqual(["create", "send"]);
+  await render()
+  await chooseEffort("Medium")
+  expect(commands).toHaveLength(0)
+  await send("Fix the tests")
+  expect(commands.map((command) => command.type)).toEqual(["create", "send"])
   expect(commands[0]).toMatchObject({
     projectId: "project",
     harness: "codex",
     model: "codex:gpt-test",
     modelSettings: { reasoningEffort: "medium" },
-  });
+  })
   expect(commands[1]).toMatchObject({
     sessionId: "host-session",
     text: "Fix the tests",
-  });
-  expect(remoteSessionFor("shell")).toBe("host-session");
-  expect(container.textContent).toContain("Fix the tests");
-});
+  })
+  expect(remoteSessionFor("shell")).toBe("host-session")
+  expect(container.textContent).toContain("Fix the tests")
+})
 
 it("keeps a new session on its selected remote provider", async () => {
-  providers = ["codex", "claude"];
+  providers = ["codex", "claude"]
   catalog = {
     models: { codex: [gpt], claude: [sonnet] },
     errors: {},
-  };
+  }
   await render({
     ...shell(),
     harness: "claude",
     model: sonnet.id,
     modelSettings: {},
-  });
-  await send("Use Claude remotely");
+  })
+  await send("Use Claude remotely")
   expect(commands[0]).toMatchObject({
     type: "create",
     harness: "claude",
     model: sonnet.id,
-  });
-});
+  })
+})
 
 it("drops settings from the tab that the host's model does not offer", async () => {
   await render({
@@ -608,237 +586,214 @@ it("drops settings from the tab that the host's model does not offer", async () 
     harness: "codex",
     model: "codex:gpt-test",
     modelSettings: { reasoningEffort: "high", serviceTier: "fast" },
-  });
-  await send("Fix the tests");
-  expect(commands[0]).toMatchObject({ type: "create", model: "codex:gpt-test" });
+  })
+  await send("Fix the tests")
+  expect(commands[0]).toMatchObject({ type: "create", model: "codex:gpt-test" })
   expect(commands[0]).toHaveProperty("modelSettings", {
     reasoningEffort: "high",
-  });
-});
+  })
+})
 
 it("sends a remote plan turn from the plus menu", async () => {
-  await render();
-  await act(async () => byLabel("Add files or choose a mode")!.click());
-  const plan = [
-    ...document.body.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent?.includes("Plan mode"))!;
-  await act(async () => plan.click());
-  await send("Plan the migration");
+  await render()
+  await act(async () => byLabel("Add files or choose a mode")!.click())
+  const plan = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+    button.textContent?.includes("Plan mode"),
+  )!
+  await act(async () => plan.click())
+  await send("Plan the migration")
   expect(commands.at(-1)).toMatchObject({
     type: "send",
     text: "Plan the migration",
     intent: "plan",
-  });
-});
+  })
+})
 
 async function saveDraft(text: string) {
-  await act(async () => byLabel("Add files or choose a mode")!.click());
-  const draft = [
-    ...document.body.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) =>
+  await act(async () => byLabel("Add files or choose a mode")!.click())
+  const draft = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
     button.textContent?.includes("Save this message without starting"),
-  )!;
-  await act(async () => draft.click());
-  await type(text);
-  await act(async () => byLabel("Save draft")!.click());
-  await settle();
+  )!
+  await act(async () => draft.click())
+  await type(text)
+  await act(async () => byLabel("Save draft")!.click())
+  await settle()
 }
 const transcriptItems = (text: string) =>
-  [...container.querySelectorAll("ol[aria-label='Transcript'] li")].filter(
-    (item) => item.textContent?.includes(text),
-  );
+  [...container.querySelectorAll("ol[aria-label='Transcript'] li")].filter((item) => item.textContent?.includes(text))
 
 it("saves and sends a remote draft", async () => {
-  await render();
-  await saveDraft("Review this later");
-  expect(commands.map((command) => command.type)).toEqual(["create", "draft"]);
+  await render()
+  await saveDraft("Review this later")
+  expect(commands.map((command) => command.type)).toEqual(["create", "draft"])
   expect(commands.at(-1)).toMatchObject({
     type: "draft",
     text: "Review this later",
-  });
-  expect(byLabel("Send remote draft")).not.toBeNull();
-  await act(async () => byLabel("Send remote draft")!.click());
-  await settle();
+  })
+  expect(byLabel("Send remote draft")).not.toBeNull()
+  await act(async () => byLabel("Send remote draft")!.click())
+  await settle()
   expect(commands.at(-1)).toMatchObject({
     type: "send",
     text: "Review this later",
     draftBlockId: commands[1].commandId,
-  });
-});
+  })
+})
 
 it("keeps a new draft on screen while the host confirms it", async () => {
-  await render();
-  let releaseSync = () => {};
+  await render()
+  let releaseSync = () => {}
   syncDelay = new Promise<void>((resolve) => {
-    releaseSync = resolve;
-  });
-  await saveDraft("Review this later");
-  expect(commands.map((command) => command.type)).toEqual(["create", "draft"]);
-  expect(transcriptItems("Review this later")).toHaveLength(1);
-  expect(container.textContent).not.toContain("What should we work on");
-  expect(container.querySelector('[aria-label="Transcript"]')?.getAttribute("data-busy")).toBe("false");
-  expect(byLabel("Send remote draft")).not.toBeNull();
-  expect(byLabel("Remove remote draft")).not.toBeNull();
+    releaseSync = resolve
+  })
+  await saveDraft("Review this later")
+  expect(commands.map((command) => command.type)).toEqual(["create", "draft"])
+  expect(transcriptItems("Review this later")).toHaveLength(1)
+  expect(container.textContent).not.toContain("What should we work on")
+  expect(container.querySelector('[aria-label="Transcript"]')?.getAttribute("data-busy")).toBe("false")
+  expect(byLabel("Send remote draft")).not.toBeNull()
+  expect(byLabel("Remove remote draft")).not.toBeNull()
   await act(async () => {
-    releaseSync();
-    syncDelay = undefined;
-  });
-  await settle();
-  expect(transcriptItems("Review this later")).toHaveLength(1);
-});
+    releaseSync()
+    syncDelay = undefined
+  })
+  await settle()
+  expect(transcriptItems("Review this later")).toHaveLength(1)
+})
 
 it("replaces a sent draft with its message at once", async () => {
-  await render();
-  await saveDraft("Review this later");
-  syncDelay = new Promise<void>(() => {});
-  await act(async () => byLabel("Send remote draft")!.click());
-  expect(commands.at(-1)).toMatchObject({ type: "send" });
-  expect(transcriptItems("Review this later")).toHaveLength(1);
-  expect(byLabel("Send remote draft")).toBeNull();
-});
+  await render()
+  await saveDraft("Review this later")
+  syncDelay = new Promise<void>(() => {})
+  await act(async () => byLabel("Send remote draft")!.click())
+  expect(commands.at(-1)).toMatchObject({ type: "send" })
+  expect(transcriptItems("Review this later")).toHaveLength(1)
+  expect(byLabel("Send remote draft")).toBeNull()
+})
 
 it("removes a draft-only conversation with its draft, as a local one", async () => {
-  await render();
-  await saveDraft("Review this later");
-  const sessionId = remoteSessionFor("shell");
-  expect(sessionId).toBe("host-session");
-  await act(async () => byLabel("Remove remote draft")!.click());
-  expect(transcriptItems("Review this later")).toHaveLength(0);
-  await settle();
-  expect(deletedSessions).toEqual([sessionId]);
-  expect(commands.some((command) => command.type === "removeDraft")).toBe(
-    false,
-  );
-  expect(remoteSessionFor("shell")).toBeUndefined();
-  expect(container.textContent).toContain("What should we work on");
-});
+  await render()
+  await saveDraft("Review this later")
+  const sessionId = remoteSessionFor("shell")
+  expect(sessionId).toBe("host-session")
+  await act(async () => byLabel("Remove remote draft")!.click())
+  expect(transcriptItems("Review this later")).toHaveLength(0)
+  await settle()
+  expect(deletedSessions).toEqual([sessionId])
+  expect(commands.some((command) => command.type === "removeDraft")).toBe(false)
+  expect(remoteSessionFor("shell")).toBeUndefined()
+  expect(container.textContent).toContain("What should we work on")
+})
 
 it("keeps a sent message visible until the host sync confirms it", async () => {
-  await render();
-  await send("First");
-  let releaseSync = () => {};
+  await render()
+  await send("First")
+  let releaseSync = () => {}
   syncDelay = new Promise<void>((resolve) => {
-    releaseSync = resolve;
-  });
-  await type("Second");
-  await act(async () => byLabel("Send")!.click());
-  expect(commands.at(-1)).toMatchObject({ type: "send", text: "Second" });
+    releaseSync = resolve
+  })
+  await type("Second")
+  await act(async () => byLabel("Send")!.click())
+  expect(commands.at(-1)).toMatchObject({ type: "send", text: "Second" })
   const secondMessages = () =>
-    [...container.querySelectorAll("ol[aria-label='Transcript'] li")].filter(
-      (item) => item.textContent === "Second",
-    );
-  expect(secondMessages()).toHaveLength(1);
-  expect(
-    container
-      .querySelector("ol[aria-label='Transcript']")
-      ?.getAttribute("data-busy"),
-  ).toBe("true");
+    [...container.querySelectorAll("ol[aria-label='Transcript'] li")].filter((item) => item.textContent === "Second")
+  expect(secondMessages()).toHaveLength(1)
+  expect(container.querySelector("ol[aria-label='Transcript']")?.getAttribute("data-busy")).toBe("true")
   await act(async () => {
-    releaseSync();
-    syncDelay = undefined;
-  });
-  await settle();
-  expect(secondMessages()).toHaveLength(1);
-});
+    releaseSync()
+    syncDelay = undefined
+  })
+  await settle()
+  expect(secondMessages()).toHaveLength(1)
+})
 
 it("does not flash a status banner while an ordinary message is in flight", async () => {
-  await render();
-  await send("First");
-  let releaseDispatch = () => {};
+  await render()
+  await send("First")
+  let releaseDispatch = () => {}
   dispatchDelay = new Promise<void>((resolve) => {
-    releaseDispatch = resolve;
-  });
+    releaseDispatch = resolve
+  })
 
-  await type("Second");
-  await act(async () => byLabel("Send")!.click());
-  expect(container.textContent).toContain("Second");
-  expect(container.textContent).not.toContain("Waiting for the host to confirm");
+  await type("Second")
+  await act(async () => byLabel("Send")!.click())
+  expect(container.textContent).toContain("Second")
+  expect(container.textContent).not.toContain("Waiting for the host to confirm")
 
   await act(async () => {
-    releaseDispatch();
-    dispatchDelay = undefined;
-  });
-  await settle();
-  expect(commands.at(-1)).toMatchObject({ type: "send", text: "Second" });
-});
+    releaseDispatch()
+    dispatchDelay = undefined
+  })
+  await settle()
+  expect(commands.at(-1)).toMatchObject({ type: "send", text: "Second" })
+})
 
 it("keeps the first turn active while its accepted message awaits host sync", async () => {
-  await render();
-  let releaseSync = () => {};
+  await render()
+  let releaseSync = () => {}
   syncDelay = new Promise<void>((resolve) => {
-    releaseSync = resolve;
-  });
-  await send("First remote turn");
-  expect(commands.map((command) => command.type)).toEqual(["create", "send"]);
-  const transcript = () =>
-    container.querySelector("ol[aria-label='Transcript']");
-  expect(transcript()?.textContent).toContain("First remote turn");
-  expect(transcript()?.getAttribute("data-busy")).toBe("true");
+    releaseSync = resolve
+  })
+  await send("First remote turn")
+  expect(commands.map((command) => command.type)).toEqual(["create", "send"])
+  const transcript = () => container.querySelector("ol[aria-label='Transcript']")
+  expect(transcript()?.textContent).toContain("First remote turn")
+  expect(transcript()?.getAttribute("data-busy")).toBe("true")
   await act(async () => {
-    releaseSync();
-    syncDelay = undefined;
-  });
-  await settle();
-  expect(transcript()?.querySelectorAll("li")).toHaveLength(2);
-  expect(transcript()?.getAttribute("data-busy")).toBe("false");
-});
+    releaseSync()
+    syncDelay = undefined
+  })
+  await settle()
+  expect(transcript()?.querySelectorAll("li")).toHaveLength(2)
+  expect(transcript()?.getAttribute("data-busy")).toBe("false")
+})
 
 it("starts a remote session in the worktree chosen before its first message", async () => {
-  await render();
-  await act(async () => byLabel("Workspace Current checkout")!.click());
-  const existing = [
-    ...document.body.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent?.trim() === "Existing worktree…");
-  await act(async () => existing!.click());
-  await settle();
-  const worktree = [
-    ...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-  ].find((button) => button.title === "remote://env/home/me/repo-worktrees/dev");
-  expect(worktree).toBeDefined();
-  await act(async () => worktree!.click());
-  await send("Work in dev");
+  await render()
+  await act(async () => byLabel("Workspace Current checkout")!.click())
+  const existing = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === "Existing worktree…",
+  )
+  await act(async () => existing!.click())
+  await settle()
+  const worktree = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+    (button) => button.title === "remote://env/home/me/repo-worktrees/dev",
+  )
+  expect(worktree).toBeDefined()
+  await act(async () => worktree!.click())
+  await send("Work in dev")
   expect(commands[0]).toMatchObject({
     type: "create",
     worktreeCwd: "/home/me/repo-worktrees/dev",
-  });
-  expect(host?.session.cwd).toBe("/home/me/repo-worktrees/dev");
-  expect(container.querySelector('[aria-label="Workspace Worktree"]')?.tagName)
-    .toBe("DIV");
-  expect(byLabel("Workspace Worktree")).toBeNull();
-});
+  })
+  expect(host?.session.cwd).toBe("/home/me/repo-worktrees/dev")
+  expect(container.querySelector('[aria-label="Workspace Worktree"]')?.tagName).toBe("DIV")
+  expect(byLabel("Workspace Worktree")).toBeNull()
+})
 
 it("creates a host worktree through the composer and selects it", async () => {
-  await render();
-  await act(async () => byLabel("Workspace Current checkout")!.click());
-  expect(
-    document.body.querySelector('[aria-label="Workspace"]'),
-  ).not.toBeNull();
-  expect(document.body.textContent).toContain("Existing worktree…");
-  expect(document.body.textContent).not.toContain("Worktree settings");
-  expect(
-    document.body.querySelector('[aria-label="Existing worktrees"]'),
-  ).toBeNull();
-  expect(
-    document.body.querySelector('input[placeholder="Search working copies…"]'),
-  ).toBeNull();
-  const create = [
-    ...document.body.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent?.trim() === "New worktree");
-  await act(async () => create!.click());
-  expect(byLabel("Workspace New worktree")).not.toBeNull();
-  expect(byLabel("Create worktree from main")).not.toBeNull();
-  expect(byLabel("Branch main")).toBeNull();
-  await act(async () => byLabel("Create worktree from main")!.click());
-  const devBase = [
-    ...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-  ].find((button) => button.textContent?.trim() === "dev");
-  await act(async () => devBase!.click());
-  expect(byLabel("Create worktree from dev")).not.toBeNull();
-  expect(invoke).not.toHaveBeenCalledWith(
-    "remote_request",
-    expect.objectContaining({ method: "git.worktreeCreate" }),
-  );
-  await send("Work in new tree");
+  await render()
+  await act(async () => byLabel("Workspace Current checkout")!.click())
+  expect(document.body.querySelector('[aria-label="Workspace"]')).not.toBeNull()
+  expect(document.body.textContent).toContain("Existing worktree…")
+  expect(document.body.textContent).not.toContain("Worktree settings")
+  expect(document.body.querySelector('[aria-label="Existing worktrees"]')).toBeNull()
+  expect(document.body.querySelector('input[placeholder="Search working copies…"]')).toBeNull()
+  const create = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === "New worktree",
+  )
+  await act(async () => create!.click())
+  expect(byLabel("Workspace New worktree")).not.toBeNull()
+  expect(byLabel("Create worktree from main")).not.toBeNull()
+  expect(byLabel("Branch main")).toBeNull()
+  await act(async () => byLabel("Create worktree from main")!.click())
+  const devBase = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+    (button) => button.textContent?.trim() === "dev",
+  )
+  await act(async () => devBase!.click())
+  expect(byLabel("Create worktree from dev")).not.toBeNull()
+  expect(invoke).not.toHaveBeenCalledWith("remote_request", expect.objectContaining({ method: "git.worktreeCreate" }))
+  await send("Work in new tree")
   expect(invoke).toHaveBeenCalledWith(
     "remote_request",
     expect.objectContaining({
@@ -851,34 +806,27 @@ it("creates a host worktree through the composer and selects it", async () => {
         existing: false,
       }),
     }),
-  );
+  )
   expect(commands[0]).toMatchObject({
     type: "create",
     worktreeCwd: createdWorktree,
     autoWorktreeBranch: createdBranch,
-  });
-});
+  })
+})
 
 it("searches and creates a host branch from the composer picker", async () => {
-  await render();
-  await act(async () => byLabel("Branch main")!.click());
-  const search = document.body.querySelector<HTMLInputElement>(
-    'input[aria-label="Search or create a branch"]',
-  )!;
+  await render()
+  await act(async () => byLabel("Branch main")!.click())
+  const search = document.body.querySelector<HTMLInputElement>('input[aria-label="Search or create a branch"]')!
   await act(async () => {
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!.call(search, "feature/test");
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  const create = [
-    ...document.body.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) =>
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "feature/test")
+    search.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  const create = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
     button.textContent?.includes("Create and checkout feature/test"),
-  );
-  await act(async () => create!.click());
-  await settle();
+  )
+  await act(async () => create!.click())
+  await settle()
   expect(invoke).toHaveBeenCalledWith(
     "remote_request",
     expect.objectContaining({
@@ -891,25 +839,22 @@ it("searches and creates a host branch from the composer picker", async () => {
         }),
       }),
     }),
-  );
-  expect(byLabel("Branch feature/test")).not.toBeNull();
-});
+  )
+  expect(byLabel("Branch feature/test")).not.toBeNull()
+})
 
 it("keeps a failed host branch action in the picker", async () => {
-  branchActionFailure =
-    "Commit or stash changes on the host before switching branches";
-  await render();
-  await act(async () => byLabel("Branch main")!.click());
-  const dev = [
-    ...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-  ].find((button) => button.textContent?.includes("dev"));
-  await act(async () => dev!.click());
-  await settle();
-  expect(
-    document.body.querySelector('[aria-label="Branch picker"]'),
-  ).not.toBeNull();
-  expect(document.body.textContent).toContain(branchActionFailure);
-});
+  branchActionFailure = "Commit or stash changes on the host before switching branches"
+  await render()
+  await act(async () => byLabel("Branch main")!.click())
+  const dev = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) =>
+    button.textContent?.includes("dev"),
+  )
+  await act(async () => dev!.click())
+  await settle()
+  expect(document.body.querySelector('[aria-label="Branch picker"]')).not.toBeNull()
+  expect(document.body.textContent).toContain(branchActionFailure)
+})
 
 it("locks a started remote session to its worktree like a local session", async () => {
   host = {
@@ -927,90 +872,79 @@ it("locks a started remote session to its worktree like a local session", async 
       title: "Existing conversation",
       blocks: [{ id: "first", role: "user", text: "Earlier work" }],
     },
-  };
-  rememberRemoteSession("shell", "host-session");
-  await render();
-  expect(container.querySelector('[aria-label="Workspace Current checkout"]')?.tagName)
-    .toBe("DIV");
-  expect(byLabel("Workspace Current checkout")).toBeNull();
-  expect(byLabel("Branch main")).not.toBeNull();
-  expect(commands).toHaveLength(0);
-});
+  }
+  rememberRemoteSession("shell", "host-session")
+  await render()
+  expect(container.querySelector('[aria-label="Workspace Current checkout"]')?.tagName).toBe("DIV")
+  expect(byLabel("Workspace Current checkout")).toBeNull()
+  expect(byLabel("Branch main")).not.toBeNull()
+  expect(commands).toHaveLength(0)
+})
 
 it("applies effort changes directly and uses them on the next turn", async () => {
-  await render();
-  await send("First");
-  await chooseEffort("Low");
+  await render()
+  await send("First")
+  await chooseEffort("Low")
   expect(commands.at(-1)).toMatchObject({
     type: "configure",
     model: "codex:gpt-test",
     modelSettings: { reasoningEffort: "low" },
-  });
-  expect(host?.session.modelSettings).toEqual({ reasoningEffort: "low" });
-  await settle();
-  expect(
-    commands.filter((command) => command.type === "configure"),
-  ).toHaveLength(1);
-  await send("Second");
-  expect(commands.at(-1)).toMatchObject({ type: "send", text: "Second" });
+  })
+  expect(host?.session.modelSettings).toEqual({ reasoningEffort: "low" })
+  await settle()
+  expect(commands.filter((command) => command.type === "configure")).toHaveLength(1)
+  await send("Second")
+  expect(commands.at(-1)).toMatchObject({ type: "send", text: "Second" })
 
   // Reopening the tab shows the saved setting.
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await render();
-  expect(byLabel("Reasoning:")?.getAttribute("aria-label")).toBe(
-    "Reasoning: Low",
-  );
-});
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await render()
+  expect(byLabel("Reasoning:")?.getAttribute("aria-label")).toBe("Reasoning: Low")
+})
 
 it("keeps a saved model's effort editable when the host catalog fails", async () => {
-  await render();
-  await send("First");
-  catalog = new Error("Codex CLI is not authenticated");
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await render();
-  expect(container.textContent).toContain("Couldn’t load models");
-  expect(byLabel("Reasoning:")?.getAttribute("aria-label")).toBe(
-    "Reasoning: High",
-  );
-  await chooseEffort("Low");
+  await render()
+  await send("First")
+  catalog = new Error("Codex CLI is not authenticated")
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  await render()
+  expect(container.textContent).toContain("Couldn’t load models")
+  expect(byLabel("Reasoning:")?.getAttribute("aria-label")).toBe("Reasoning: High")
+  await chooseEffort("Low")
   expect(commands.at(-1)).toMatchObject({
     type: "configure",
     model: "codex:gpt-test",
     modelSettings: { reasoningEffort: "low" },
-  });
-});
+  })
+})
 
 it("asks to connect the machine when it is not set up on this computer", async () => {
-  vi.mocked(invoke).mockImplementation(async (command) =>
-    command === "remote_machines" ? [] : undefined,
-  );
-  await render();
-  expect(container.textContent).toContain(
-    "The machine for this project isn’t connected on this computer.",
-  );
-  expect(container.querySelector("textarea")).toBeNull();
-});
+  vi.mocked(invoke).mockImplementation(async (command) => (command === "remote_machines" ? [] : undefined))
+  await render()
+  expect(container.textContent).toContain("The machine for this project isn’t connected on this computer.")
+  expect(container.querySelector("textarea")).toBeNull()
+})
 
 it("holds a settings change during a running turn and applies it afterwards", async () => {
-  await render();
-  await send("First");
+  await render()
+  await send("First")
   host = {
     ...host!,
     revision: host!.revision + 1,
     status: "running",
     runId: "run",
     session: { ...host!.session, busy: true },
-  };
+  }
   await vi.waitFor(() => expect(byLabel("Stop")).not.toBeNull(), {
     timeout: 4_000,
-  });
-  await chooseEffort("Low");
-  expect(commands.some((command) => command.type === "configure")).toBe(false);
+  })
+  await chooseEffort("Low")
+  expect(commands.some((command) => command.type === "configure")).toBe(false)
 
-  await act(async () => byLabel("Stop")!.click());
-  expect(commands.at(-1)).toMatchObject({ type: "cancel", runId: "run" });
+  await act(async () => byLabel("Stop")!.click())
+  expect(commands.at(-1)).toMatchObject({ type: "cancel", runId: "run" })
 
   host = {
     ...host!,
@@ -1018,7 +952,7 @@ it("holds a settings change during a running turn and applies it afterwards", as
     status: "idle",
     runId: undefined,
     session: { ...host!.session, busy: false },
-  };
+  }
   await vi.waitFor(
     () =>
       expect(commands.at(-1)).toMatchObject({
@@ -1026,51 +960,59 @@ it("holds a settings change during a running turn and applies it afterwards", as
         modelSettings: { reasoningEffort: "low" },
       }),
     { timeout: 4_000 },
-  );
-});
+  )
+})
 
-it.each([false, true])("retries a lost create response without duplicating the first turn (remount: %s)", async (remount) => {
-  const original = vi.mocked(invoke).getMockImplementation()!;
-  let accepted: ReturnType<typeof dispatch> | undefined;
-  const attempts: HostCommand[] = [];
-  vi.mocked(invoke).mockImplementation(async (command, input) => {
-    const request = input as { method?: string; params?: HostCommand } | undefined;
-    if (request?.method === "commands.dispatch" && request.params?.type === "create") {
-      attempts.push(request.params);
-      if (accepted) return accepted;
-      accepted = dispatch(request.params);
-      throw new Error("Response lost after host accepted the request");
+it.each([false, true])(
+  "retries a lost create response without duplicating the first turn (remount: %s)",
+  async (remount) => {
+    const original = vi.mocked(invoke).getMockImplementation()!
+    let accepted: ReturnType<typeof dispatch> | undefined
+    const attempts: HostCommand[] = []
+    vi.mocked(invoke).mockImplementation(async (command, input) => {
+      const request = input as { method?: string; params?: HostCommand } | undefined
+      if (request?.method === "commands.dispatch" && request.params?.type === "create") {
+        attempts.push(request.params)
+        if (accepted) return accepted
+        accepted = dispatch(request.params)
+        throw new Error("Response lost after host accepted the request")
+      }
+      return original(command, input)
+    })
+    await render()
+    await send("Keep this first message")
+    expect(commands.map((command) => command.type)).toEqual(["create"])
+    if (remount) {
+      await act(async () => root.unmount())
+      root = createRoot(container)
+      await render()
     }
-    return original(command, input);
-  });
-  await render();
-  await send("Keep this first message");
-  expect(commands.map((command) => command.type)).toEqual(["create"]);
-  if (remount) {
-    await act(async () => root.unmount());
-    root = createRoot(container);
-    await render();
-  }
-  const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Retry")!;
-  expect(retry).toBeTruthy();
-  await act(async () => retry.click());
-  await settle();
-  expect(attempts).toHaveLength(2);
-  expect(attempts[1]).toEqual(attempts[0]);
-  expect(commands.map((command) => command.type)).toEqual(["create", "send"]);
-  expect(commands[1]).toMatchObject({ text: "Keep this first message", sessionId: "host-session" });
-  expect(transcriptItems("Keep this first message")).toHaveLength(1);
-});
+    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Retry")!
+    expect(retry).toBeTruthy()
+    await act(async () => retry.click())
+    await settle()
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).toEqual(attempts[0])
+    expect(commands.map((command) => command.type)).toEqual(["create", "send"])
+    expect(commands[1]).toMatchObject({ text: "Keep this first message", sessionId: "host-session" })
+    expect(transcriptItems("Keep this first message")).toHaveLength(1)
+  },
+)
 
 it("ignores a late create response after its tab has switched conversations", async () => {
-  await render();
-  let release!: () => void;
-  dispatchDelay = new Promise<void>((resolve) => { release = resolve; });
-  await send("Pending first message");
-  await act(async () => rememberRemoteSession("shell", "different-session"));
-  await act(async () => { release(); dispatchDelay = undefined; });
-  await settle();
-  expect(remoteSessionFor("shell")).toBe("different-session");
-  expect(commands.map((command) => command.type)).toEqual(["create"]);
-  expect(container.textContent).not.toContain("Pending first message");
-});
+  await render()
+  let release!: () => void
+  dispatchDelay = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await send("Pending first message")
+  await act(async () => rememberRemoteSession("shell", "different-session"))
+  await act(async () => {
+    release()
+    dispatchDelay = undefined
+  })
+  await settle()
+  expect(remoteSessionFor("shell")).toBe("different-session")
+  expect(commands.map((command) => command.type)).toEqual(["create"])
+  expect(container.textContent).not.toContain("Pending first message")
+})

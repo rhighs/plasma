@@ -184,7 +184,10 @@ describe("EditTool", () => {
               })
               expect(edit.writes).toEqual([yield* Effect.promise(() => fs.realpath(target))])
               expect(edit.bus.events).toEqual([
-                { type: "filesystem.edited", data: { file: yield* Effect.promise(() => fs.realpath(target)), sessionID } },
+                {
+                  type: "filesystem.edited",
+                  data: { file: yield* Effect.promise(() => fs.realpath(target)), sessionID },
+                },
               ])
             }),
           ),

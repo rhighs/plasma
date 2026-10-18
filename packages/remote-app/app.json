@@ -21,7 +21,7 @@
     },
     "plugins": [
       "expo-router",
-      "./plugins/with-cleartext-traffic.cjs",
+      "./plugins/with-release-origin.cjs",
       [
         "expo-splash-screen",
         {

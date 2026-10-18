@@ -7,7 +7,7 @@ import {
   Ungroup,
   X,
   type IconComponent,
-} from "../../../shared/ui/icons";
+} from "../../../shared/ui/icons"
 import {
   Fragment,
   useEffect,
@@ -16,79 +16,74 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-} from "react";
-import { normalizeHex } from "../../../shared/lib/colorUtils";
-import { projectKey } from "../../../shared/lib/paths";
-import { clearProjectLogo, pickAndSetProjectLogo } from "../../projects/model/projectLogos";
-import { PROJECT_MASCOTS, projectMascot } from "../../projects/model/projectMascots";
-import { TAB_GROUP_COLORS } from "../model/tabGroups";
-import { ColorPickerPopover, ColorSwatchRow } from "../../../shared/ui/ColorPickerPopover";
-import { Popover } from "../../../shared/ui/Popover";
-import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon";
-import { ProjectMascot } from "../../projects/ui/ProjectMascot";
-import { MOD } from "../../../platform/tauri/platform";
-import { ExplorerMenu, type ExplorerMenuItem } from "../../files/ui/ExplorerMenu";
+} from "react"
+import { normalizeHex } from "../../../shared/lib/colorUtils"
+import { projectKey } from "../../../shared/lib/paths"
+import { clearProjectLogo, pickAndSetProjectLogo } from "../../projects/model/projectLogos"
+import { PROJECT_MASCOTS, projectMascot } from "../../projects/model/projectMascots"
+import { TAB_GROUP_COLORS } from "../model/tabGroups"
+import { ColorPickerPopover, ColorSwatchRow } from "../../../shared/ui/ColorPickerPopover"
+import { Popover } from "../../../shared/ui/Popover"
+import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon"
+import { ProjectMascot } from "../../projects/ui/ProjectMascot"
+import { MOD } from "../../../platform/tauri/platform"
+import { ExplorerMenu, type ExplorerMenuItem } from "../../files/ui/ExplorerMenu"
 
-export type TabGroupMenuAction =
-  | "new-tab"
-  | "new-window"
-  | "close-group"
-  | "ungroup"
-  | "delete-group";
+export type TabGroupMenuAction = "new-tab" | "new-window" | "close-group" | "ungroup" | "delete-group"
 
 export type TabGroupMenuExtraItem = {
-  id: string;
-  label: string;
-  description?: string;
-  icon: IconComponent;
-  danger?: boolean;
-  sepBefore?: boolean;
-  disabled?: boolean;
-  submenu?: ExplorerMenuItem[];
-};
+  id: string
+  label: string
+  description?: string
+  icon: IconComponent
+  danger?: boolean
+  sepBefore?: boolean
+  disabled?: boolean
+  submenu?: ExplorerMenuItem[]
+}
 
 type Props = {
-  x: number;
-  y: number;
-  groupId: string;
-  label: string;
-  colorIndex: number | null;
-  customColor: string | null;
-  currentColor: string;
-  logoPath: string | null;
+  x: number
+  y: number
+  groupId: string
+  label: string
+  colorIndex: number | null
+  customColor: string | null
+  currentColor: string
+  logoPath: string | null
   /** Original project directory for the logo picker. */
-  logoProject?: string | null;
+  logoProject?: string | null
   /** Explicit mascot pick; null means the one hashed from `mascotProject`. */
-  mascotName: string | null;
+  mascotName: string | null
   /** Key the fallback mascot is hashed from — same one the icon uses. */
-  mascotProject: string;
-  onRename: (groupId: string, label: string) => void;
-  onColorChange: (groupId: string, colorIndex: number | null) => void;
-  onCustomColorChange: (groupId: string, color: string) => void;
-  onMascotChange: (groupId: string, name: string | null) => void;
-  onLogoChange: () => void;
-  onPick: (action: TabGroupMenuAction) => void;
-  onClose: () => void;
-  ariaLabel?: string;
+  mascotProject: string
+  onRename: (groupId: string, label: string) => void
+  onColorChange: (groupId: string, colorIndex: number | null) => void
+  onCustomColorChange: (groupId: string, color: string) => void
+  onMascotChange: (groupId: string, name: string | null) => void
+  onLogoChange: () => void
+  onPick: (action: TabGroupMenuAction) => void
+  onClose: () => void
+  ariaLabel?: string
   /** When false, only name / logo / color controls are shown. */
-  showActions?: boolean;
+  showActions?: boolean
   /** Active state action shown before the name and appearance controls. */
-  leadingAction?: Pick<TabGroupMenuExtraItem, "id" | "label" | "description" | "icon">;
-  extraItems?: TabGroupMenuExtraItem[];
+  leadingAction?: Pick<TabGroupMenuExtraItem, "id" | "label" | "description" | "icon">
+  extraItems?: TabGroupMenuExtraItem[]
   /** Return false to keep the menu open after validation or persistence errors. */
-  onExtraPick?: (id: string) => void | boolean;
-  footer?: ReactNode;
-};
+  onExtraPick?: (id: string) => void | boolean
+  footer?: ReactNode
+}
 
-const MENU_WIDTH = 260;
+const MENU_WIDTH = 260
 
 type MenuItem = {
-  id: string;
-  label: string;
-  shortcut?: string;
-  danger?: boolean;
-  icon: IconComponent;
-};
+  id: string
+  label: string
+  shortcut?: string
+  danger?: boolean
+  icon: IconComponent
+}
 
 const ITEMS: MenuItem[] = [
   {
@@ -119,7 +114,7 @@ const ITEMS: MenuItem[] = [
     danger: true,
     icon: Trash2,
   },
-];
+]
 
 export function TabGroupMenu({
   x,
@@ -147,51 +142,51 @@ export function TabGroupMenu({
   onExtraPick,
   footer,
 }: Props) {
-  const menuId = useId();
+  const menuId = useId()
   const [submenu, setSubmenu] = useState<{
-    item: TabGroupMenuExtraItem;
-    anchor: HTMLButtonElement;
-  } | null>(null);
-  const submenuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    item: TabGroupMenuExtraItem
+    anchor: HTMLButtonElement
+  } | null>(null)
+  const submenuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const cancelSubmenuClose = () => {
-    if (submenuCloseTimer.current != null) clearTimeout(submenuCloseTimer.current);
-    submenuCloseTimer.current = null;
-  };
+    if (submenuCloseTimer.current != null) clearTimeout(submenuCloseTimer.current)
+    submenuCloseTimer.current = null
+  }
   const closeSubmenu = () => {
-    cancelSubmenuClose();
-    submenu?.anchor.focus();
-    setSubmenu(null);
-  };
+    cancelSubmenuClose()
+    submenu?.anchor.focus()
+    setSubmenu(null)
+  }
   const scheduleSubmenuClose = () => {
-    cancelSubmenuClose();
-    if (submenu) submenuCloseTimer.current = setTimeout(closeSubmenu, 180);
-  };
-  useEffect(() => cancelSubmenuClose, [submenu]);
+    cancelSubmenuClose()
+    if (submenu) submenuCloseTimer.current = setTimeout(closeSubmenu, 180)
+  }
+  useEffect(() => cancelSubmenuClose, [submenu])
   const pickExtra = (id: string) => {
-    if (onExtraPick?.(id) !== false) onClose();
-  };
-  const input = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState(label);
-  const [customPickerOpen, setCustomPickerOpen] = useState(false);
+    if (onExtraPick?.(id) !== false) onClose()
+  }
+  const input = useRef<HTMLInputElement>(null)
+  const [name, setName] = useState(label)
+  const [customPickerOpen, setCustomPickerOpen] = useState(false)
 
   useEffect(() => {
-    input.current?.focus();
-    input.current?.select();
-  }, []);
+    input.current?.focus()
+    input.current?.select()
+  }, [])
 
-  const shownMascot = projectMascot(mascotProject, mascotName).name;
+  const shownMascot = projectMascot(mascotProject, mascotName).name
 
   const commitName = () => {
-    onRename(groupId, name.trim());
-  };
+    onRename(groupId, name.trim())
+  }
 
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Enter" && e.target === input.current) {
-      e.preventDefault();
-      commitName();
-      onClose();
+      e.preventDefault()
+      commitName()
+      onClose()
     }
-  };
+  }
 
   return (
     <>
@@ -202,8 +197,8 @@ export function TabGroupMenu({
         width={MENU_WIDTH}
         constrainHeight={false}
         onDismiss={(reason) => {
-          if (reason === "escape" && submenu) closeSubmenu();
-          else onClose();
+          if (reason === "escape" && submenu) closeSubmenu()
+          else onClose()
         }}
         ignore={`[data-menu-owner="${menuId}"]`}
         data-menu-owner={menuId}
@@ -218,11 +213,7 @@ export function TabGroupMenu({
       >
         {leadingAction ? (
           <>
-            <MenuRow
-              item={leadingAction}
-              onHover={() => setSubmenu(null)}
-              onPick={() => pickExtra(leadingAction.id)}
-            />
+            <MenuRow item={leadingAction} onHover={() => setSubmenu(null)} onPick={() => pickExtra(leadingAction.id)} />
             <div role="separator" className="my-1 h-px bg-content/10" />
           </>
         ) : null}
@@ -245,14 +236,14 @@ export function TabGroupMenu({
               onClick={() => {
                 void (async () => {
                   try {
-                    const path = await pickAndSetProjectLogo(logoProject);
-                    if (path) onLogoChange();
+                    const path = await pickAndSetProjectLogo(logoProject)
+                    if (path) onLogoChange()
                   } catch (error) {
-                    console.error("Failed to save project logo:", error);
+                    console.error("Failed to save project logo:", error)
                   } finally {
-                    onClose();
+                    onClose()
                   }
-                })();
+                })()
               }}
               className="grid size-9 shrink-0 place-items-center rounded-lg border border-content/10 bg-content/5 hover:bg-content/10"
             >
@@ -277,7 +268,7 @@ export function TabGroupMenu({
                 aria-label="Remove project logo"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
-                  void clearProjectLogo(projectKey(logoProject)).then(onLogoChange);
+                  void clearProjectLogo(projectKey(logoProject)).then(onLogoChange)
                 }}
                 className="grid size-7 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/10 hover:text-content"
               >
@@ -294,8 +285,8 @@ export function TabGroupMenu({
             customColor={customColor}
             customPickerOpen={customPickerOpen}
             onPickIndex={(index) => {
-              setCustomPickerOpen(false);
-              onColorChange(groupId, index === 0 ? null : index);
+              setCustomPickerOpen(false)
+              onColorChange(groupId, index === 0 ? null : index)
             }}
             onToggleCustom={() => setCustomPickerOpen((open) => !open)}
           />
@@ -318,11 +309,7 @@ export function TabGroupMenu({
                 selected={shownMascot === mascot.name}
                 onPick={() => onMascotChange(groupId, mascot.name)}
               >
-                <ProjectMascot
-                  project={groupId}
-                  name={mascot.name}
-                  className="size-3 text-content/75"
-                />
+                <ProjectMascot project={groupId} name={mascot.name} className="size-3 text-content/75" />
               </MascotSwatch>
             ))}
           </div>
@@ -370,18 +357,14 @@ export function TabGroupMenu({
             <div className="my-1 h-px bg-content/10" />
             {extraItems.map((item) => (
               <Fragment key={item.id}>
-                {item.sepBefore ? (
-                  <div role="separator" className="my-1 h-px bg-content/10" />
-                ) : null}
+                {item.sepBefore ? <div role="separator" className="my-1 h-px bg-content/10" /> : null}
                 <MenuRow
                   item={item}
                   expanded={submenu?.item.id === item.id}
-                  onHover={(anchor) =>
-                    setSubmenu(item.submenu && !item.disabled ? { item, anchor } : null)
-                  }
+                  onHover={(anchor) => setSubmenu(item.submenu && !item.disabled ? { item, anchor } : null)}
                   onPick={(anchor) => {
-                    if (item.submenu) setSubmenu({ item, anchor });
-                    else pickExtra(item.id);
+                    if (item.submenu) setSubmenu({ item, anchor })
+                    else pickExtra(item.id)
                   }}
                 />
               </Fragment>
@@ -404,7 +387,7 @@ export function TabGroupMenu({
         />
       ) : null}
     </>
-  );
+  )
 }
 
 function MascotSwatch({
@@ -413,10 +396,10 @@ function MascotSwatch({
   onPick,
   children,
 }: {
-  title: string;
-  selected: boolean;
-  onPick: () => void;
-  children: ReactNode;
+  title: string
+  selected: boolean
+  onPick: () => void
+  children: ReactNode
 }) {
   return (
     <button
@@ -427,14 +410,12 @@ function MascotSwatch({
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPick}
       className={`grid size-5 shrink-0 place-items-center rounded-md ${
-        selected
-          ? "bg-selection-hover ring-1 ring-content/50"
-          : "hover:bg-content/8"
+        selected ? "bg-selection-hover ring-1 ring-content/50" : "hover:bg-content/8"
       }`}
     >
       {children}
     </button>
-  );
+  )
 }
 
 function MenuRow({
@@ -443,12 +424,12 @@ function MenuRow({
   onHover,
   expanded,
 }: {
-  item: MenuItem & Pick<TabGroupMenuExtraItem, "disabled" | "submenu" | "description">;
-  onPick: (anchor: HTMLButtonElement) => void;
-  onHover?: (anchor: HTMLButtonElement) => void;
-  expanded?: boolean;
+  item: MenuItem & Pick<TabGroupMenuExtraItem, "disabled" | "submenu" | "description">
+  onPick: (anchor: HTMLButtonElement) => void
+  onHover?: (anchor: HTMLButtonElement) => void
+  expanded?: boolean
 }) {
-  const Icon = item.icon;
+  const Icon = item.icon
   return (
     <button
       type="button"
@@ -463,8 +444,8 @@ function MenuRow({
       onClick={(e) => onPick(e.currentTarget)}
       onKeyDown={(e) => {
         if (item.submenu && e.key === "ArrowRight") {
-          e.preventDefault();
-          onPick(e.currentTarget);
+          e.preventDefault()
+          onPick(e.currentTarget)
         }
       }}
       className={`flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-[13px] leading-none ${
@@ -479,19 +460,11 @@ function MenuRow({
       <span className={`min-w-0 flex-1 leading-label ${item.description ? "py-2" : "truncate"}`}>
         {item.label}
         {item.description ? (
-          <span className="mt-1 block text-[11px] leading-snug text-content/60">
-            {item.description}
-          </span>
+          <span className="mt-1 block text-[11px] leading-snug text-content/60">{item.description}</span>
         ) : null}
       </span>
-      {item.submenu ? (
-        <ChevronRight className="size-3.5 shrink-0 text-content/50" strokeWidth={1.75} />
-      ) : null}
-      {item.shortcut ? (
-        <span className="shrink-0 text-[11px] text-content/40">
-          {item.shortcut}
-        </span>
-      ) : null}
+      {item.submenu ? <ChevronRight className="size-3.5 shrink-0 text-content/50" strokeWidth={1.75} /> : null}
+      {item.shortcut ? <span className="shrink-0 text-[11px] text-content/40">{item.shortcut}</span> : null}
     </button>
-  );
+  )
 }

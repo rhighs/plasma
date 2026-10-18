@@ -304,10 +304,8 @@ export const make = Effect.fn("PluginHost.make")(function* (
           .resolve({ sessionID: input.sessionID, user: input.user === true }, input.name)
           .pipe(Effect.mapError(channelError)),
       get: (input) => channels.get(input.channelID).pipe(Effect.mapError(channelError)),
-      join: (input) =>
-        channels.join(input.sessionID, input.channelID).pipe(Effect.mapError(channelError)),
-      leave: (input) =>
-        channels.leave(input.sessionID, input.channelID).pipe(Effect.mapError(channelError)),
+      join: (input) => channels.join(input.sessionID, input.channelID).pipe(Effect.mapError(channelError)),
+      leave: (input) => channels.leave(input.sessionID, input.channelID).pipe(Effect.mapError(channelError)),
       setNotify: (input) =>
         channels.setNotify(input.sessionID, input.channelID, input.notify).pipe(Effect.mapError(channelError)),
       setTopic: (input) =>
@@ -350,13 +348,15 @@ export const make = Effect.fn("PluginHost.make")(function* (
     form: {
       list: () => response(forms.list()),
       ask: (input) =>
-        forms.ask(input).pipe(
-          Effect.mapError((error) =>
-            error._tag === "Form.AlreadyExistsError"
-              ? { _tag: "Form.AlreadyExistsError" as const, id: error.id }
-              : { _tag: "Form.InvalidFormError" as const, message: error.message },
+        forms
+          .ask(input)
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "Form.AlreadyExistsError"
+                ? { _tag: "Form.AlreadyExistsError" as const, id: error.id }
+                : { _tag: "Form.InvalidFormError" as const, message: error.message },
+            ),
           ),
-        ),
     },
     generate: {
       text: (input) => generate.text(input).pipe(Effect.map((text) => ({ text }))),
@@ -692,7 +692,9 @@ export const requirements = LayerNode.group([
 
 function channelError(
   error: Channel.NotFoundError | Channel.RejectedError,
-): { readonly _tag: "Channel.NotFoundError"; readonly channel: string } | { readonly _tag: "Channel.RejectedError"; readonly message: string } {
+):
+  | { readonly _tag: "Channel.NotFoundError"; readonly channel: string }
+  | { readonly _tag: "Channel.RejectedError"; readonly message: string } {
   if (error._tag === "Channel.NotFoundError") return { _tag: "Channel.NotFoundError", channel: error.channel }
   return { _tag: "Channel.RejectedError", message: error.message }
 }

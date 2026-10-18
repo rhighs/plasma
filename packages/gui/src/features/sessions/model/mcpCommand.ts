@@ -1,4 +1,4 @@
-import type { BuiltinSkill } from "../../skills/model/skills";
+import type { BuiltinSkill } from "../../skills/model/skills"
 
 export const MCP_COMMAND: BuiltinSkill = {
   kind: "builtin",
@@ -7,8 +7,8 @@ export const MCP_COMMAND: BuiltinSkill = {
   description: "Find an MCP server for this message.",
   scope: "builtin",
   source: "supercode",
-};
+}
 
 export function isMcpCommand(text: string): boolean {
-  return /^\s*\/mcp\s*$/i.test(text);
+  return /^\s*\/mcp\s*$/i.test(text)
 }

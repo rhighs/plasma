@@ -28,7 +28,7 @@ export function SessionFrame(props: { sessionID: string }) {
   const sessions = useSessionTerminals()
   const prompt = usePromptRef()
   const config = useConfig()
-  const data = useData()
+  const _data = useData()
   const toast = useToast()
   const terminalError = () => toast.show({ variant: "error", message: "Unable to load terminal" })
   const renderer = useRenderer()

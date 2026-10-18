@@ -14,4 +14,11 @@ export type { SessionGroupsViewProps, SessionRowProps } from "./sessions.js"
 export { Screen } from "./screen.js"
 export type { ScreenProps } from "./screen.js"
 export { Composer } from "./composer.js"
-export type { AccessOption, ComposerCapabilities, ComposerMode, ComposerProps, QueueAction, QueuedPrompt } from "./composer.js"
+export type {
+  AccessOption,
+  ComposerCapabilities,
+  ComposerMode,
+  ComposerProps,
+  QueueAction,
+  QueuedPrompt,
+} from "./composer.js"

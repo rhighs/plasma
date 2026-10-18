@@ -53,8 +53,7 @@ export function ShortcutBar(props: { sessionID?: string; width: number }) {
   const besideTitle = () => fit(room() - titleRoom() - GAP)
   // The buttons are the row's job, so the title is the part that gives way — but only to buttons
   // that exist: while the keymap has fewer than the title leaves room for, the title still reads.
-  const showTitle = () =>
-    title() !== "" && (actions().length <= BESIDE_TITLE || besideTitle().length >= BESIDE_TITLE)
+  const showTitle = () => title() !== "" && (actions().length <= BESIDE_TITLE || besideTitle().length >= BESIDE_TITLE)
   const buttons = () => (showTitle() ? besideTitle() : fit(room()))
   // The row is reserved once the pane is wide enough, even before the commands register: a header
   // that appears late would move the transcript under the reader.

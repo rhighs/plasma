@@ -1,20 +1,13 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
-import { isImeComposition } from "../../../shared/lib/keyboard";
-import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll";
-import { Modal } from "../../../shared/ui/Modal";
-import { Popover } from "../../../shared/ui/Popover";
-import { Settings, Sparkles, StickyNote } from "../../../shared/ui/icons";
-import type { HarnessId, RuntimeMode } from "../../sessions/model/session";
-import { AccessPicker } from "../../sessions/ui/AccessPicker";
-import { ModelPicker, ModelSettingRows } from "../../sessions/ui/ModelPicker";
-import { PixelMascot } from "../../projects/ui/PixelMascot";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
+import { isImeComposition } from "../../../shared/lib/keyboard"
+import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
+import { Modal } from "../../../shared/ui/Modal"
+import { Popover } from "../../../shared/ui/Popover"
+import { Settings, Sparkles, StickyNote } from "../../../shared/ui/icons"
+import type { HarnessId, RuntimeMode } from "../../sessions/model/session"
+import { AccessPicker } from "../../sessions/ui/AccessPicker"
+import { ModelPicker, ModelSettingRows } from "../../sessions/ui/ModelPicker"
+import { PixelMascot } from "../../projects/ui/PixelMascot"
 import {
   defaultAssistantName,
   findAssistant,
@@ -24,43 +17,43 @@ import {
   updateAssistant,
   type AssistantLook,
   type AssistantState,
-} from "../model/assistant";
-import { ConfirmReset } from "./ConfirmReset";
-import { MemoryPage, SoulPage, useAssistantFiles } from "./AssistantFilePages";
-import { AssistantProjects } from "./AssistantProjects";
-import { ColorPicker, MascotPicker, SwitchRow } from "./assistantPanelParts";
+} from "../model/assistant"
+import { ConfirmReset } from "./ConfirmReset"
+import { MemoryPage, SoulPage, useAssistantFiles } from "./AssistantFilePages"
+import { AssistantProjects } from "./AssistantProjects"
+import { ColorPicker, MascotPicker, SwitchRow } from "./assistantPanelParts"
 
-export type AssistantSettingsSection = "general" | "soul" | "memory";
+export type AssistantSettingsSection = "general" | "soul" | "memory"
 
 const SECTIONS: {
-  id: AssistantSettingsSection;
-  label: string;
-  icon: typeof Settings;
+  id: AssistantSettingsSection
+  label: string
+  icon: typeof Settings
 }[] = [
   { id: "general", label: "General", icon: Settings },
   { id: "soul", label: "Soul", icon: Sparkles },
   { id: "memory", label: "Memory", icon: StickyNote },
-];
+]
 
 type Props = {
-  assistantId: string;
-  agent: AssistantLook;
+  assistantId: string
+  agent: AssistantLook
   /** Its soul and memory reload when a turn ends. */
-  status: AssistantState["status"];
+  status: AssistantState["status"]
   /** Its conversation's folder, which the model picker reads settings from. */
-  cwd: string;
-  harness: HarnessId;
-  model: string;
-  modelSettings: Record<string, string>;
-  runtimeMode: RuntimeMode;
-  busy?: boolean;
-  initialSection?: AssistantSettingsSection;
-  onModelChange: (harness: HarnessId, model: string) => void;
-  onModelSettingsChange: (settings: Record<string, string>) => void;
-  onRuntimeModeChange: (mode: RuntimeMode) => void;
-  onReset?: () => Promise<void>;
-  onClose: () => void;
-};
+  cwd: string
+  harness: HarnessId
+  model: string
+  modelSettings: Record<string, string>
+  runtimeMode: RuntimeMode
+  busy?: boolean
+  initialSection?: AssistantSettingsSection
+  onModelChange: (harness: HarnessId, model: string) => void
+  onModelSettingsChange: (settings: Record<string, string>) => void
+  onRuntimeModeChange: (mode: RuntimeMode) => void
+  onReset?: () => Promise<void>
+  onClose: () => void
+}
 
 /**
  * Who the Assistant is and how it works, in a dialog of its own: its name, face,
@@ -74,8 +67,8 @@ export function AssistantSettingsDialog({
   onClose,
   ...general
 }: Props) {
-  const [section, setSection] = useState(initialSection);
-  const files = useAssistantFiles(assistantId, status);
+  const [section, setSection] = useState(initialSection)
+  const files = useAssistantFiles(assistantId, status)
   return (
     <Modal
       title={`${agent.name} settings`}
@@ -92,13 +85,8 @@ export function AssistantSettingsDialog({
         style={{ "--assistant-window-controls-width": "2rem" } as CSSProperties}
         data-assistant-settings
       >
-        <nav
-          aria-label="Settings sections"
-          className="flex w-48 shrink-0 flex-col gap-px border-r border-stroke p-2"
-        >
-          <p className="px-2.5 pb-2 pt-1.5 text-[11px] text-content/45">
-            Settings
-          </p>
+        <nav aria-label="Settings sections" className="flex w-48 shrink-0 flex-col gap-px border-r border-stroke p-2">
+          <p className="px-2.5 pb-2 pt-1.5 text-[11px] text-content/45">Settings</p>
           {SECTIONS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -106,9 +94,7 @@ export function AssistantSettingsDialog({
               aria-current={section === id ? "page" : undefined}
               onClick={() => setSection(id)}
               className={`flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] ${
-                section === id
-                  ? "bg-content/8 text-content"
-                  : "text-content/65 hover:bg-content/5 hover:text-content"
+                section === id ? "bg-content/8 text-content" : "text-content/65 hover:bg-content/5 hover:text-content"
               }`}
             >
               <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
@@ -127,7 +113,7 @@ export function AssistantSettingsDialog({
         </div>
       </div>
     </Modal>
-  );
+  )
 }
 
 function GeneralSection({
@@ -144,20 +130,17 @@ function GeneralSection({
   onRuntimeModeChange,
   onReset,
 }: Omit<Props, "status" | "initialSection" | "onClose">) {
-  const lock = useLockOverscroll<HTMLDivElement>();
+  const lock = useLockOverscroll<HTMLDivElement>()
   const shown = useSyncExternalStore(
     subscribeAssistants,
     () => findAssistant(assistantId)?.showStartedSessionsInSidebar === true,
-  );
+  )
   const folders = useSyncExternalStore(
     subscribeAssistants,
     () => findAssistant(assistantId)?.useSidebarFolders === true,
-  );
+  )
   return (
-    <div
-      ref={lock}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-none px-8 pb-8 pt-6"
-    >
+    <div ref={lock} className="min-h-0 flex-1 overflow-y-auto overscroll-none px-8 pb-8 pt-6">
       <h3 className="text-[14px] font-medium text-content">General</h3>
 
       <div className="flex flex-col items-center pb-6 pt-4">
@@ -167,10 +150,7 @@ function GeneralSection({
 
       <GroupHeading title="Model" />
       <SettingGroup>
-        <SettingRow
-          label="Model"
-          description="What it thinks and replies with."
-        >
+        <SettingRow label="Model" description="What it thinks and replies with.">
           <ModelPicker
             harness={harness}
             model={model}
@@ -189,28 +169,14 @@ function GeneralSection({
           values={modelSettings}
           side="bottom"
           onSettingsChange={onModelSettingsChange}
-          row={({ label, control }) => (
-            <SettingRow label={label}>{control}</SettingRow>
-          )}
+          row={({ label, control }) => <SettingRow label={label}>{control}</SettingRow>}
         />
-        <SettingRow
-          label="Permissions"
-          description="What it may do without asking."
-        >
-          <AccessPicker
-            value={runtimeMode}
-            onChange={onRuntimeModeChange}
-            busy={busy}
-            side="bottom"
-            variant="plain"
-          />
+        <SettingRow label="Permissions" description="What it may do without asking.">
+          <AccessPicker value={runtimeMode} onChange={onRuntimeModeChange} busy={busy} side="bottom" variant="plain" />
         </SettingRow>
       </SettingGroup>
 
-      <GroupHeading
-        title="Projects"
-        description="It can see every session, note and folder in these."
-      />
+      <GroupHeading title="Projects" description="It can see every session, note and folder in these." />
       <SettingGroup>
         <AssistantProjects assistantId={assistantId} projects={agent.projects} />
       </SettingGroup>
@@ -274,25 +240,17 @@ function GeneralSection({
         </>
       ) : null}
     </div>
-  );
+  )
 }
 
 /** A titled group of settings, with what it covers under the title. */
-function GroupHeading({
-  title,
-  description,
-}: {
-  title: string;
-  description?: string;
-}) {
+function GroupHeading({ title, description }: { title: string; description?: string }) {
   return (
     <div className="px-1 pb-2 pt-7">
       <h4 className="text-[12px] font-medium text-content/70">{title}</h4>
-      {description ? (
-        <p className="text-[12px] leading-5 text-content/40">{description}</p>
-      ) : null}
+      {description ? <p className="text-[12px] leading-5 text-content/40">{description}</p> : null}
     </div>
-  );
+  )
 }
 
 /** Settings that belong together, in one card with a line between rows. */
@@ -301,43 +259,29 @@ function SettingGroup({ children }: { children: ReactNode }) {
     <div className="flex flex-col divide-y divide-stroke rounded-xl border border-stroke bg-content/[0.02]">
       {children}
     </div>
-  );
+  )
 }
 
 /**
  * A setting's name and what it does on the left, its control on the right.
  * Controls get a column of their own, wide enough that a value is never cut.
  */
-function SettingRow({
-  label,
-  description,
-  children,
-}: {
-  label: string;
-  description?: string;
-  children: ReactNode;
-}) {
+function SettingRow({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-12 items-center gap-4 px-3 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="text-[13px] leading-5 text-content/90">{label}</span>
-        {description ? (
-          <span className="text-[12px] leading-5 text-content/40">
-            {description}
-          </span>
-        ) : null}
+        {description ? <span className="text-[12px] leading-5 text-content/40">{description}</span> : null}
       </div>
-      <div className="flex w-56 shrink-0 items-center justify-end pr-1.5 text-[12px] text-content/85">
-        {children}
-      </div>
+      <div className="flex w-56 shrink-0 items-center justify-end pr-1.5 text-[12px] text-content/85">{children}</div>
     </div>
-  );
+  )
 }
 
 /** The Assistant's face, which opens its mascots and colors in a popover. */
 function LookButton({ assistantId, agent }: { assistantId: string; agent: AssistantLook }) {
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
   return (
     <>
       <button
@@ -352,11 +296,7 @@ function LookButton({ assistantId, agent }: { assistantId: string; agent: Assist
           open ? "bg-content/8" : "bg-content/4"
         }`}
       >
-        <PixelMascot
-          name={agent.mascot}
-          color={agent.color}
-          className="size-12 shrink-0"
-        />
+        <PixelMascot name={agent.mascot} color={agent.color} className="size-12 shrink-0" />
       </button>
       {open ? (
         <Popover
@@ -381,35 +321,33 @@ function LookButton({ assistantId, agent }: { assistantId: string; agent: Assist
             inline
             columns={5}
             current={agent.color}
-            onPick={(color) =>
-              updateAssistant(assistantId, (assistant) => ({ ...assistant, color }))
-            }
+            onPick={(color) => updateAssistant(assistantId, (assistant) => ({ ...assistant, color }))}
           />
         </Popover>
       ) : null}
     </>
-  );
+  )
 }
 
 /** The Assistant's name, edited in place; empty goes back to its mascot's name. */
 function NameField({ assistantId, fallback }: { assistantId: string; fallback: string }) {
-  const saved = () => findAssistant(assistantId)?.name ?? "";
-  const [draft, setDraft] = useState(saved);
-  const editing = useRef(false);
+  const saved = () => findAssistant(assistantId)?.name ?? ""
+  const [draft, setDraft] = useState(saved)
+  const editing = useRef(false)
   // A reset clears the name while this dialog is open.
   useEffect(
     () =>
       subscribeAssistants(() => {
-        if (!editing.current) setDraft(saved());
+        if (!editing.current) setDraft(saved())
       }),
     [assistantId],
-  );
-  const placeholder = defaultAssistantName(fallback);
+  )
+  const placeholder = defaultAssistantName(fallback)
   const save = () => {
-    const name = draft.trim().slice(0, 40);
-    if (name !== saved()) saveAssistantName(assistantId, name);
-    setDraft(name);
-  };
+    const name = draft.trim().slice(0, 40)
+    if (name !== saved()) saveAssistantName(assistantId, name)
+    setDraft(name)
+  }
   return (
     <input
       aria-label="Name"
@@ -419,19 +357,19 @@ function NameField({ assistantId, fallback }: { assistantId: string; fallback: s
       onChange={(event) => setDraft(event.target.value)}
       onFocus={() => (editing.current = true)}
       onBlur={() => {
-        editing.current = false;
-        save();
+        editing.current = false
+        save()
       }}
       onKeyDown={(event) => {
         if (event.key === "Enter" && !isImeComposition(event.nativeEvent)) {
-          event.currentTarget.blur();
+          event.currentTarget.blur()
         }
         if (event.key === "Escape") {
-          setDraft(saved());
-          event.currentTarget.blur();
+          setDraft(saved())
+          event.currentTarget.blur()
         }
       }}
       className="mt-3 h-8 w-full max-w-64 rounded-md bg-transparent px-2 text-center text-[15px] font-medium text-content outline-none placeholder:text-content/60 hover:bg-content/5 focus:bg-content/5"
     />
-  );
+  )
 }

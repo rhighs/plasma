@@ -11,7 +11,7 @@ import { resolveTheme as resolveV1 } from "../../../src/theme"
 import { supercodeV1, supercodeV2, v1Themes } from "../../fixture/themes"
 
 const supercodeLight = resolveThemeDocument(supercodeV2, "light")
-const supercodeDark = resolveThemeDocument(supercodeV2, "dark")
+const _supercodeDark = resolveThemeDocument(supercodeV2, "dark")
 const supercodeLightHues = allHues(supercodeLight)
 
 test("migrates resolved V1 modes into V2 tokens", () => {

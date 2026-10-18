@@ -1,7 +1,7 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { MarkdownDocumentPreview } from "./MarkdownDocumentPreview";
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it } from "vitest"
+import { MarkdownDocumentPreview } from "./MarkdownDocumentPreview"
 
 describe("MarkdownDocumentPreview", () => {
   it.each([
@@ -15,13 +15,13 @@ describe("MarkdownDocumentPreview", () => {
         text,
         metadataLabel: "Properties",
       }),
-    );
+    )
 
-    expect(html).toContain("<details");
-    expect(html).toContain("Properties");
-    expect(html).toMatch(/<h1[^>]*>Heading<\/h1>/);
-    expect(html).not.toContain('data-streamdown="horizontal-rule"');
-  });
+    expect(html).toContain("<details")
+    expect(html).toContain("Properties")
+    expect(html).toMatch(/<h1[^>]*>Heading<\/h1>/)
+    expect(html).not.toContain('data-streamdown="horizontal-rule"')
+  })
 
   it.each([
     "# No frontmatter",
@@ -33,10 +33,10 @@ describe("MarkdownDocumentPreview", () => {
         text,
         metadataLabel: "Properties",
       }),
-    );
+    )
 
-    expect(html).not.toContain("<details");
-  });
+    expect(html).not.toContain("<details")
+  })
 
   it("shows frontmatter verbatim in the disclosure", () => {
     const html = renderToStaticMarkup(
@@ -44,12 +44,12 @@ describe("MarkdownDocumentPreview", () => {
         text: "---\ntitle: Example Note\ntags:\n  - alpha\n  - beta\n---\n\nBody.",
         metadataLabel: "Properties",
       }),
-    );
+    )
 
-    expect(html).toContain("title: Example Note\ntags:\n  - alpha\n  - beta");
-    expect(html).toMatch(/<p[^>]*>Body\.<\/p>/);
-    expect(html).not.toContain("<ul");
-  });
+    expect(html).toContain("title: Example Note\ntags:\n  - alpha\n  - beta")
+    expect(html).toMatch(/<p[^>]*>Body\.<\/p>/)
+    expect(html).not.toContain("<ul")
+  })
 
   it("keeps consecutive lines on their own lines", () => {
     const html = renderToStaticMarkup(
@@ -57,8 +57,8 @@ describe("MarkdownDocumentPreview", () => {
         text: "> first line\n> second line\n> third line",
         metadataLabel: "Properties",
       }),
-    );
+    )
 
-    expect(html).toContain("<p>first line<br/>second line<br/>third line</p>");
-  });
-});
+    expect(html).toContain("<p>first line<br/>second line<br/>third line</p>")
+  })
+})

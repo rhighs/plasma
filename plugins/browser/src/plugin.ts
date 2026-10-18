@@ -1,13 +1,13 @@
 import type { Plugin } from "@supercode/plugin"
-import { createBrowserChannel } from "./channel"
-import { bridgePort, EXTENSION_ORIGIN, PLUGIN_ID, stateFile } from "./config"
-import { type PluginState, registerBrowserTool } from "./tools"
+import { createBrowserChannel } from "./channel.ts"
+import { bridgePort, EXTENSION_ORIGIN, PLUGIN_ID, stateFile } from "./config.ts"
+import { type PluginState, registerBrowserTool } from "./tools.ts"
 
 const TOKEN_KEY = "extension-token"
 
 export default {
   id: PLUGIN_ID,
-  async setup(ctx: Plugin.Context) {
+  async setup(ctx: Plugin.Context): Promise<Plugin.Cleanup> {
     const channel = await createBrowserChannel({
       port: bridgePort(),
       extensionOrigin: EXTENSION_ORIGIN,

@@ -119,5 +119,8 @@ export function stripUltracode(text: string): string {
     cursor = span.end
   }
   result += text.slice(cursor)
-  return result.replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/, "").replace(/[ \t]+$/, "")
+  return result
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/^[ \t]+/, "")
+    .replace(/[ \t]+$/, "")
 }

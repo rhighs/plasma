@@ -66,7 +66,10 @@ export interface Context {
    * by `workflow.max_parallel`, and every stage call is a persisted step, so a resume replays it.
    */
   pipeline<T, R>(items: readonly T[], ...stages: ReadonlyArray<PipelineStage>): Promise<R[]>
-  shell(command: string, options?: { readonly id?: string; readonly title?: string; readonly timeout?: number }): Promise<ShellResult>
+  shell(
+    command: string,
+    options?: { readonly id?: string; readonly title?: string; readonly timeout?: number },
+  ): Promise<ShellResult>
   /**
    * Runs verification commands. Commands a model proposed pass the owner Session's shell permission rules, so the
    * user may be asked first. Never throws on a failing check.
@@ -80,7 +83,11 @@ export interface Context {
   /** Asks the user. Resolves true when approved. */
   approve(options: { readonly id?: string; readonly title: string; readonly message: string }): Promise<boolean>
   /** Records evidence against an acceptance criterion of the owner Session's goal. */
-  criterion(options: { readonly text: string; readonly status: "met" | "unmet"; readonly evidence: string }): Promise<void>
+  criterion(options: {
+    readonly text: string
+    readonly status: "met" | "unmet"
+    readonly evidence: string
+  }): Promise<void>
   /** Sends a durable message to a Session; `owner` is the Session that started the run. */
   message(to: string, text: string): Promise<void>
   /** Runs `fn` once and replays its JSON result on resume. */

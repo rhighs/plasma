@@ -70,7 +70,7 @@ class Cdp {
     try {
       this.socket.close()
     } catch {
-      // already closed
+      // WebSocket teardown can race with close; no recovery is needed.
     }
   }
 }
@@ -157,7 +157,6 @@ try {
   const status = await bridge.request("status")
   log("extension status:", JSON.stringify(status))
 
-  // M2a path: open a tab, group it, snapshot, move the pointer to a ref, read text.
   const tab = await bridge.request("tabs.open", { url: "example.com" })
   log("opened tab:", JSON.stringify(tab))
   if (typeof tab.groupId !== "number") throw new Error(`tab was not grouped (groupId=${tab.groupId})`)

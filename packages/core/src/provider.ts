@@ -101,7 +101,10 @@ const builtins = new Map<string, () => Promise<unknown>>([
   ["@supercode/ai/providers/xai", () => import("@supercode/ai/providers/xai")],
   ["@supercode/ai/providers/zai/chat", () => import("@supercode/ai/providers/zai/chat")],
   ["@supercode/ai/providers/zai-coding-plan/chat", () => import("@supercode/ai/providers/zai-coding-plan/chat")],
-  ["@supercode/ai/providers/zai-coding-plan/messages", () => import("@supercode/ai/providers/zai-coding-plan/messages")],
+  [
+    "@supercode/ai/providers/zai-coding-plan/messages",
+    () => import("@supercode/ai/providers/zai-coding-plan/messages"),
+  ],
   [
     "@supercode/ai/providers/zai-coding-plan/responses",
     () => import("@supercode/ai/providers/zai-coding-plan/responses"),

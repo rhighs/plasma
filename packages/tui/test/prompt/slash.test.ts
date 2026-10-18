@@ -3,7 +3,12 @@ import type { KeymapCommand } from "@supercode/plugin/tui/context"
 import { slashNames, slashToken } from "../../src/component/prompt/slash"
 
 const commands: KeymapCommand[] = [
-  { id: "workflow.run", title: "Workflow", slash: { name: "workflow", aliases: ["wf"], arguments: true }, run: () => {} },
+  {
+    id: "workflow.run",
+    title: "Workflow",
+    slash: { name: "workflow", aliases: ["wf"], arguments: true },
+    run: () => {},
+  },
   { id: "session.new", title: "New", run: () => {} },
 ]
 const names = slashNames(commands, [{ name: "review" }, { name: "github:triage" }])
