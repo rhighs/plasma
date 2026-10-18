@@ -218,7 +218,7 @@
     },
     "packages/gui": {
       "name": "@supercode/gui",
-      "version": "2.0.18",
+      "version": "2.0.19",
       "dependencies": {
         "@codemirror/autocomplete": "6.20.3",
         "@codemirror/commands": "6.11.1",

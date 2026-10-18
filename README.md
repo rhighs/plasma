@@ -179,7 +179,7 @@ bun run --cwd packages/gui build:windows
 Start-Process -FilePath .\packages\gui\target\release\supercode-gui.exe
 ```
 
-Download [desktop installers and packages](https://github.com/superaligned-to/supercode/releases/tag/gui-v2.0.18), or build from source above. To use the Supercode agent, start the local server separately with `bun run dev service start` and configure a provider as described above. See the [GUI README](packages/gui/README.md#status) for the current integration status. The TUI remains the reference interface.
+Download the attached [desktop installers and packages](https://github.com/superaligned-to/supercode/releases/tag/gui-v2.0.19), or build from source above if your platform is not attached yet. To use the Supercode agent, start the local server separately with `bun run dev service start`, then use `/connect` or **Connect provider** in the GUI model picker. `/models` opens the full model list, including the Codex CLI catalog. See the [GUI README](packages/gui/README.md#status) for the current integration status. The TUI remains the reference interface.
 
 ---
 

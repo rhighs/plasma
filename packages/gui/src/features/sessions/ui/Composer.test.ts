@@ -194,6 +194,19 @@ describe("Composer question focus", () => {
     })
   }
 
+  it.each(["models", "connect"])("handles /%s locally without sending a model prompt", async (command) => {
+    const onSubmit = vi.fn()
+    await renderComposer(undefined, vi.fn(), false, 0, `/${command}`, undefined, onSubmit)
+    const textarea = container.querySelector("textarea")!
+    await act(async () =>
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+    )
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(textarea.value).toBe("")
+    if (command === "models") expect(document.querySelector('input[aria-label="Search models"]')).not.toBeNull()
+    if (command === "connect") expect(document.body.textContent).toContain("Connect provider")
+  })
+
   it("opens BTW as soon as `/btw ` is typed and hands over the rest", async () => {
     const onBtwCommand = vi.fn(() => true)
     await renderComposer(undefined, vi.fn(), false, 0, undefined, onBtwCommand)

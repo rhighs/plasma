@@ -1,5 +1,12 @@
 # Supercode GUI changelog
 
+## [2.0.19] - 2026-10-18
+
+- Load the full Codex model catalog, including hidden models and every page, and refresh it when opening the picker.
+- Add provider connections from the model picker, Settings, and `/connect`, using the same authentication flows and credential store as the Supercode TUI.
+- Add custom endpoints with model discovery, manual model IDs, and context limits.
+- Add `/models`, a taller searchable model list, and project-aware Supercode catalog refreshes.
+
 ## [2.0.18] - 2026-10-17
 
 - Added native desktop release packaging for Windows x64, macOS Apple Silicon and Intel, and Linux DEB, RPM, and AppImage.

@@ -130,8 +130,8 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
         .reply({ sessionID: bound.sessionId, requestID: String(requestId), decision: reply })
         .catch(() => undefined)
     },
-    async refreshCatalog() {
-      await refreshSupercodeCatalog(transport)
+    async refreshCatalog(directory) {
+      await refreshSupercodeCatalog(transport, directory)
     },
     async compactContext(input) {
       const bound = binding(input.sessionId)

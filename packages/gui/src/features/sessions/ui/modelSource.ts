@@ -19,7 +19,7 @@ export type ModelSource = {
   available(harness: HarnessId): boolean
   probed(): boolean
   /** Refresh availability and catalogs, when the source supports it. */
-  refresh(harnesses: HarnessId[]): void
+  refresh(harnesses: HarnessId[], directory?: string): void
 }
 
 export const LOCAL_MODEL_SOURCE: ModelSource = {
@@ -28,9 +28,9 @@ export const LOCAL_MODEL_SOURCE: ModelSource = {
   find: findModel,
   available: isHarnessAvailable,
   probed: hasProbedHarnessAvailability,
-  refresh: (harnesses) => {
+  refresh: (harnesses, directory) => {
     void probeHarnessAvailability()
-    void refreshHarnessCatalogs(harnesses)
+    void refreshHarnessCatalogs(harnesses, { force: true, directory })
   },
 }
 

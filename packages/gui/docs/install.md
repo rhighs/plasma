@@ -1,6 +1,6 @@
 # Linux installation
 
-Download the x86_64 `.deb`, `.rpm`, or AppImage from the [Supercode GUI release](https://github.com/superaligned-to/supercode/releases/tag/gui-v2.0.18). Configure a [supported agent](providers.md) before starting a session.
+Download the x86_64 `.deb`, `.rpm`, or AppImage attached to the [Supercode GUI release](https://github.com/superaligned-to/supercode/releases/tag/gui-v2.0.19). If Linux packages are not attached yet, follow the [local build instructions](../README.md#build-and-install-the-desktop-app). Configure a [supported agent](providers.md) before starting a session.
 
 ## Ubuntu / Debian packages
 

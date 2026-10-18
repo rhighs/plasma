@@ -1,10 +1,13 @@
-Supercode's first desktop preview brings the local coding-agent interface to Windows, macOS, and Linux.
+Supercode GUI 2.0.19 adds the full Codex model catalog and provider connections directly in the desktop app.
 
-- Supercode branding, app icons, installer artwork, and an independent desktop identity (`dev.supercode.gui`).
-- Server-owned Supercode sessions through the generated client, alongside the retained Claude Code and Codex adapters.
-- Assistants, project tabs, terminal panes, file editing, and native desktop integration.
+- The Codex picker loads every page, includes models hidden from the default CLI picker, and refreshes when opened.
+- Use `/models` to browse models and `/connect` or **Connect provider** to add providers with an API key, browser/device authorization, or CLI sign-in.
+- Add custom OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages endpoints with model discovery or manual model IDs.
+- Provider connections use the Supercode server and are shared with the TUI. Configured models appear under the Supercode tab.
 
 ## Downloads
+
+The release workflow builds the packages below. A draft release may have an incomplete set of attachments; download only the packages attached to that release.
 
 | Platform | Package |
 | --- | --- |

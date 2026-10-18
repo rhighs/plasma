@@ -4,7 +4,7 @@ The Supercode desktop client for Windows, macOS, and Linux, built with React and
 
 ## Install a release
 
-Download the [Supercode GUI desktop preview](https://github.com/superaligned-to/supercode/releases/tag/gui-v2.0.18). Repository access is required while this repository is private.
+Download the [Supercode GUI desktop preview](https://github.com/superaligned-to/supercode/releases/tag/gui-v2.0.19). Repository access is required while this repository is private. Draft releases may contain only the platforms built so far; use an attached package or build locally below.
 
 | Platform | Download and install |
 | --- | --- |
@@ -22,6 +22,8 @@ For release maintainers, [releasing](docs/releasing.md) describes the build matr
 ## Status
 
 The GUI has a Supercode adapter that connects to the local server through `@supercode/client`, discovers configured providers and models, and runs server-owned sessions. Claude Code and Codex CLI adapters also remain available. The desktop client does not start the Supercode server itself.
+
+Use `/models` to browse models and `/connect` (or **Connect provider** in the picker) to connect providers with an API key or sign-in, including custom model endpoints. See [provider setup](docs/providers.md).
 
 The port is still in progress: some session activity and other surfaces are incomplete. The app has its own identity (`dev.supercode.gui`), settings, and session database; it does not migrate another application's data. The native executable is `supercode-gui` (`supercode-gui.exe` on Windows). Legacy SSH host auto-installation is unavailable; local Supercode service discovery and the retained CLI adapters are the supported starting points.
 
@@ -118,7 +120,7 @@ To use the **Supercode** agent, start the local server from a second terminal at
 bun run dev service start
 ```
 
-The GUI discovers the live `local` or `stable` service registration under `~/.local/state/supercode/` (`%USERPROFILE%\.local\state\supercode\` on Windows). Configure a model provider using the TUI's `/connect` or `/settings` flow described in the [root quickstart](../../README.md#quickstart-5-minutes), then choose Supercode in the GUI. To stop the source-run service later, run `bun run dev service stop`.
+The GUI discovers the live `local` or `stable` service registration under `~/.local/state/supercode/` (`%USERPROFILE%\.local\state\supercode\` on Windows). Use `/connect` in the GUI or **Connect provider** in its model picker, then choose a model under Supercode. Provider connections are shared with the TUI's `/connect` and `/settings` flows described in the [root quickstart](../../README.md#quickstart-5-minutes). To stop the source-run service later, run `bun run dev service stop`.
 
 You can open the GUI without a server or provider credentials. Agent execution requires a configured Supercode server, or a separately installed and authenticated Claude Code/Codex CLI. No `.env` file is required just to build and open the GUI.
 

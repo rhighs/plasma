@@ -22,10 +22,10 @@ export function modelsFromCatalog(catalog: SupercodeCatalog): AgentModel[] {
     .sort((left, right) => left.name.localeCompare(right.name))
 }
 
-export async function refreshSupercodeCatalog(transport: SupercodeTransport): Promise<void> {
-  const catalog = await transport.catalog()
+export async function refreshSupercodeCatalog(transport: SupercodeTransport, directory?: string): Promise<void> {
+  const catalog = await transport.catalog(directory)
   const models = modelsFromCatalog(catalog)
-  if (models.length > 0) setHarnessModels("supercode", models)
+  setHarnessModels("supercode", models)
 }
 
 export const SUPERCODE_FALLBACK_MODELS: AgentModel[] = [

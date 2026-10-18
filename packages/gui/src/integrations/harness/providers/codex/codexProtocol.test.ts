@@ -859,6 +859,17 @@ describe("approvals", () => {
 })
 
 describe("parseCodexModelList", () => {
+  it("keeps hidden models from the full catalog and deduplicates native IDs", () => {
+    const models = parseCodexModelList([
+      { model: "older-codex", displayName: "Older Codex", hidden: true, supportedReasoningEfforts: ["low", "high"] },
+      { model: "current-codex", displayName: "Current Codex", isDefault: true },
+      { model: "older-codex", hidden: true },
+      {},
+    ])
+    expect(models.map((model) => model.nativeId)).toEqual(["current-codex", "older-codex"])
+    expect(models[1].settings?.[0].options.map((option) => option.value)).toEqual(["low", "high"])
+  })
+
   it("builds models with reasoning and service tier settings", () => {
     const models = parseCodexModelList([
       {

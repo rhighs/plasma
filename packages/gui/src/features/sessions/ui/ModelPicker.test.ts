@@ -189,9 +189,12 @@ describe("model picker", () => {
 
     hover(modelRow)
     const modelFlyout = container.querySelector<HTMLElement>('[role="dialog"][aria-label="Models"]')!
-    expect(modelFlyout.style.height).toBe("152px")
-    expect(modelFlyout.dataset.minHeight).toBe("154")
-    expect(modelFlyout.dataset.maxHeight).toBe("154")
+    expect(modelFlyout.style.height).toBe("360px")
+    expect(modelFlyout.dataset.minHeight).toBe("362")
+    expect(modelFlyout.dataset.maxHeight).toBe("362")
+    expect(
+      [...modelFlyout.querySelectorAll("button")].some((button) => button.textContent?.includes("Connect provider")),
+    ).toBe(true)
     expect(container.querySelector('[role="tablist"][aria-orientation="vertical"]')).not.toBeNull()
     expect(container.querySelector('[role="tab"][aria-label="Favorites"]')).not.toBeNull()
     expect(container.querySelector('[role="tab"][aria-label="Codex"]')).not.toBeNull()

@@ -99,6 +99,7 @@ import { InboxMiniCard } from "../../inbox/ui/InboxMiniCard"
 import { NoteMiniCard } from "../../notes/ui/NoteMiniCard"
 import { HandoffMiniCard } from "./HandoffMiniCard"
 import { ModelControlPills, ModelPicker } from "./ModelPicker"
+import { PROVIDER_COMMANDS, providerCommand } from "../model/providerCommands"
 import { QuestionForm } from "./QuestionForm"
 import { MessageQueue } from "./MessageQueue"
 import { SkillPicker } from "../../skills/ui/SkillPicker"
@@ -408,6 +409,7 @@ export function Composer({
   const [orchestrationSelected, setOrchestrationSelected] = useState(false)
   const [draftSelected, setDraftSelected] = useState(false)
   const [slash, setSlash] = useState<SlashToken | null>(null)
+  const [modelRequest, setModelRequest] = useState<{ kind: "models" | "connect" }>()
   const [skillActive, setSkillActive] = useState(0)
   const [creatingSkill, setCreatingSkill] = useState(false)
   const [sessionFolderOpen, setSessionFolderOpen] = useState(false)
@@ -460,6 +462,7 @@ export function Composer({
       remote
         ? [...(remoteFeatures?.plan ? [PLAN_COMMAND] : []), COMPACT_COMMAND]
         : [
+            ...PROVIDER_COMMANDS,
             SESSION_FOLDER_COMMAND,
             MCP_COMMAND,
             OPERATOR_COMMAND,
@@ -470,7 +473,12 @@ export function Composer({
             ...(supportsBtwHarness(harness) ? [BTW_COMMAND] : []),
             ...skills.filter(
               (skill) =>
-                ![OPERATOR_COMMAND.name, "assistant", "supercode"].includes(skill.name) &&
+                ![
+                  OPERATOR_COMMAND.name,
+                  "assistant",
+                  "supercode",
+                  ...PROVIDER_COMMANDS.map((command) => command.name),
+                ].includes(skill.name) &&
                 (skill.kind === "native" ||
                   (skill.name !== PLAN_COMMAND.name &&
                     skill.name !== COMPACT_COMMAND.name &&
@@ -898,6 +906,17 @@ export function Composer({
         openMcpPicker()
         return
       }
+      if (skill.kind === "builtin" && (skill.name === "models" || skill.name === "connect")) {
+        const next = `${el.value.slice(0, token.start)}${el.value.slice(token.end).replace(/^\s/, "")}`
+        el.value = next
+        resizeComposer(el)
+        setDraft(next)
+        onDraftChange?.(next)
+        syncHasValue(next, attachmentsRef.current)
+        setSlash(null)
+        setModelRequest({ kind: skill.name })
+        return
+      }
       const sessionFolderCommand =
         skill.kind === "builtin" && skill.name === SESSION_FOLDER_COMMAND.name && !!onPlaceInFolder
       if (sessionFolderCommand) {
@@ -1100,6 +1119,19 @@ export function Composer({
     }
     const value = ref.current?.value ?? submittedValue
     if (disabled || worktreeRemoved) return
+    const modelCommand = !remote && providerCommand(value)
+    if (modelCommand) {
+      if (ref.current) {
+        ref.current.value = ""
+        ref.current.style.height = "auto"
+      }
+      setDraft("")
+      onDraftChange?.("")
+      setSlash(null)
+      syncHasValue("", attachments)
+      setModelRequest({ kind: modelCommand })
+      return
+    }
     if (isMcpCommand(value)) {
       mcpInsertAt.current = 0
       if (ref.current) {
@@ -2057,6 +2089,7 @@ export function Composer({
             >
               <div className="flex shrink-0 items-center gap-1">
                 <ModelPicker
+                  request={modelRequest}
                   harness={harness}
                   model={model}
                   values={modelSettings}

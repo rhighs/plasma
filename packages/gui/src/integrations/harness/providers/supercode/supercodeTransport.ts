@@ -32,7 +32,7 @@ export type SupercodeTransport = {
   /** Resolves the current endpoint, connecting when one is available. */
   connect(): Promise<SupercodeConnectionStatus>
   disconnect(): Promise<void>
-  catalog(): Promise<SupercodeCatalog>
+  catalog(directory?: string): Promise<SupercodeCatalog>
   createSession(input: {
     title?: string
     directory: string
@@ -102,19 +102,20 @@ export function createSupercodeTransport(options?: {
       endpoint = null
       status = "disconnected"
     },
-    async catalog() {
+    async catalog(directory) {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
-      const [providers, models] = await Promise.all([ensured.provider.list(), ensured.model.list()])
+      const input = directory ? { location: { directory } } : undefined
+      const [providers, models] = await Promise.all([ensured.provider.list(input), ensured.model.list(input)])
       const modelList = models.data ?? []
       return {
         providers: (providers.data ?? []).map((provider) => ({
           id: provider.id,
           name: provider.name ?? provider.id,
-          models: modelList.filter((model) => model.providerID === provider.id).map((model) => model.modelID),
+          models: modelList.filter((model) => model.providerID === provider.id).map((model) => model.id),
         })),
         models: modelList.map((model) => ({
-          id: model.modelID,
+          id: model.id,
           name: model.name ?? model.modelID,
           providerID: model.providerID,
         })),

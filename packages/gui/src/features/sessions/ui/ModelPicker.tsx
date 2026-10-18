@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Gauge, Search, Star, Zap } from "../../../shared/ui/icons"
+import { Check, ChevronDown, ChevronRight, Gauge, Plus, Search, Star, Zap } from "../../../shared/ui/icons"
 import {
   Fragment,
   useEffect,
@@ -18,6 +18,7 @@ import {
   loadFavoriteModels,
   loadRecentModelChoices,
   saveFavoriteModels,
+  savePickerProviderVisible,
   showProviderInModelPicker,
   subscribeModels,
   subscribePickerVisibility,
@@ -25,11 +26,17 @@ import {
   type ModelPickerTab,
   type ModelSetting,
 } from "../model/models"
-import { isProviderHidden, projectProvidersRevision, subscribeProjectProviders } from "../model/projectProviders"
+import {
+  isProviderHidden,
+  projectProvidersRevision,
+  setProjectProviderHidden,
+  subscribeProjectProviders,
+} from "../model/projectProviders"
 import {
   harnessUnavailableHint,
   subscribeHarnessAvailability,
   getHarnessAvailabilitySnapshot,
+  probeHarnessAvailability,
 } from "../../../integrations/harness/core/availability"
 import { useModelSource, type ModelSource } from "./modelSource"
 import { HARNESSES, HARNESS_TITLE, type HarnessId } from "../model/session"
@@ -39,9 +46,11 @@ import { HarnessIcon } from "./HarnessIcon"
 import { Popover } from "../../../shared/ui/Popover"
 import { MOD } from "../../../platform/tauri/platform"
 import { keybindingPressed } from "../../settings/model/settings"
+import { ConnectProviderDialog } from "../../providers/ui/ConnectProviderDialog"
 import "./ModelPicker.css"
 
 type Props = {
+  request?: { kind: "models" | "connect" }
   harness: HarnessId
   model: string
   values: Record<string, string>
@@ -92,11 +101,7 @@ const SETTING_MENU_WIDTH = 210
 const SUBMENU_OVERLAP = -4
 const SELF = "[data-model-picker]"
 
-const PROVIDER_TAB_SIZE = 32
-const PROVIDER_TAB_GAP = 4
-const PROVIDER_RAIL_PADDING = 12
-const MODEL_MENU_HEIGHT =
-  (HARNESSES.length + 1) * PROVIDER_TAB_SIZE + HARNESSES.length * PROVIDER_TAB_GAP + PROVIDER_RAIL_PADDING
+const MODEL_MENU_HEIGHT = 360
 const MODEL_MENU_FRAME_HEIGHT = MODEL_MENU_HEIGHT + 2
 
 const SETTING_ORDER = [
@@ -262,6 +267,7 @@ function modelGroups(tab: ModelPickerTab, models: AgentModel[]): ModelGroup[] {
 
 /** Model selection and settings control shared by the composer and session toolbar. */
 export function ModelPicker({
+  request,
   harness,
   model,
   values,
@@ -295,6 +301,9 @@ export function ModelPicker({
     projectProvidersRevision,
   )
   const [open, setOpen] = useState(false)
+  const [catalogOnly, setCatalogOnly] = useState(false)
+  const [connecting, setConnecting] = useState(false)
+  const requestedTab = useRef<ModelPickerTab | undefined>(undefined)
   const [tab, setTab] = useState<ModelPickerTab>(harness)
   const [active, setActive] = useState(0)
   const [activeModel, setActiveModel] = useState(0)
@@ -318,6 +327,7 @@ export function ModelPicker({
   recentOpenRef.current = recentMenu != null
 
   const current = source.resolve(harness, model)
+  const canConnect = !source.id && (!allowedHarnesses || allowedHarnesses.includes("supercode"))
   currentRef.current = current
   const settings = useMemo(() => {
     void catalogVersion
@@ -367,7 +377,7 @@ export function ModelPicker({
         : source.modelsFor(visibleTab)
     const matches = needle
       ? pool.filter((item) =>
-          `${item.name} ${HARNESS_TITLE[item.harness]} ${item.provider?.name ?? ""} ${item.provider?.id ?? ""}`
+          `${item.name} ${item.nativeId ?? item.id} ${HARNESS_TITLE[item.harness]} ${item.provider?.name ?? ""} ${item.provider?.id ?? ""}`
             .toLowerCase()
             .includes(needle),
         )
@@ -386,6 +396,7 @@ export function ModelPicker({
     if (openRef.current) dismiss(true)
     else {
       setRecentMenu(null)
+      setCatalogOnly(false)
       setOpen(true)
     }
   }
@@ -419,15 +430,29 @@ export function ModelPicker({
 
   useEffect(() => {
     if (!open) return
-    source.refresh([current.harness])
-    setTab(coerceModelPickerTab(current.harness, (id) => pickerHarnesses.includes(id)))
+    source.refresh([current.harness], project)
+    setTab(coerceModelPickerTab(requestedTab.current ?? current.harness, (id) => pickerHarnesses.includes(id)))
+    requestedTab.current = undefined
     setActive(0)
     // Beside-picker mode leaves only the Model row; open its list directly
     // instead of making it one more hover step.
-    setSubmenu(hideSettings ? { kind: "models" } : null)
+    setSubmenu(hideSettings || catalogOnly ? { kind: "models" } : null)
     setQuery("")
     setFavorites(loadFavoriteModels())
-  }, [open, current.harness, hideSettings])
+  }, [open, current.harness, hideSettings, catalogOnly])
+
+  useEffect(() => {
+    if (!request) return
+    if (request.kind === "connect") {
+      if (!canConnect) return
+      dismiss(false)
+      setConnecting(true)
+      return
+    }
+    setRecentMenu(null)
+    setCatalogOnly(true)
+    setOpen(true)
+  }, [request])
 
   useEffect(() => {
     if (visibleTab === tab) return
@@ -438,8 +463,8 @@ export function ModelPicker({
     if (!open || submenu?.kind !== "models" || visibleTab === "favorites") {
       return
     }
-    source.refresh([visibleTab])
-  }, [open, submenu?.kind, visibleTab])
+    source.refresh([visibleTab], project)
+  }, [open, submenu?.kind, visibleTab, project])
 
   useEffect(() => {
     if (!open) return
@@ -679,7 +704,27 @@ export function ModelPicker({
         )}
       </button>
 
-      {open && hideSettings ? (
+      {connecting ? (
+        <ConnectProviderDialog
+          directory={project}
+          onClose={() => {
+            setConnecting(false)
+            onClose?.()
+          }}
+          onConnected={() => {
+            savePickerProviderVisible("supercode", true)
+            if (project) setProjectProviderHidden(project, "supercode", false)
+            void probeHarnessAvailability().then(() => {
+              setConnecting(false)
+              requestedTab.current = "supercode"
+              setCatalogOnly(true)
+              setOpen(true)
+            })
+          }}
+        />
+      ) : null}
+
+      {open && (hideSettings || catalogOnly) ? (
         <ModelFlyout
           anchor={button}
           side={side}
@@ -698,10 +743,18 @@ export function ModelPicker({
           onActive={setActiveModel}
           onPick={pickModel}
           onToggleFavorite={toggleFavorite}
+          onConnect={
+            canConnect
+              ? () => {
+                  dismiss(false)
+                  setConnecting(true)
+                }
+              : undefined
+          }
         />
       ) : null}
 
-      {open && !hideSettings ? (
+      {open && !hideSettings && !catalogOnly ? (
         <>
           <Popover
             anchor={button}
@@ -865,6 +918,14 @@ export function ModelPicker({
               onActive={setActiveModel}
               onPick={pickModel}
               onToggleFavorite={toggleFavorite}
+              onConnect={
+                canConnect
+                  ? () => {
+                      dismiss(false)
+                      setConnecting(true)
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </>
@@ -1261,6 +1322,7 @@ function ModelFlyout({
   onActive,
   onPick,
   onToggleFavorite,
+  onConnect,
 }: {
   anchor: HTMLButtonElement | { current: HTMLButtonElement | null }
   side?: "right" | "top" | "bottom"
@@ -1279,6 +1341,7 @@ function ModelFlyout({
   onActive: (index: number) => void
   onPick: (model: AgentModel) => void
   onToggleFavorite: (id: string) => void
+  onConnect?: () => void
 }) {
   const source = useModelSource()
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
@@ -1418,7 +1481,9 @@ function ModelFlyout({
                   ? harnessUnavailableHint(tab)
                   : tab === "codex" && !query.trim()
                     ? "Loading Codex models…"
-                    : "No matching models"}
+                    : tab === "supercode" && !query.trim()
+                      ? "No models available. Connect a provider to get started."
+                      : "No matching models"}
             </div>
           ) : (
             groups.map((group) => (
@@ -1494,6 +1559,16 @@ function ModelFlyout({
             ))
           )}
         </div>
+        {onConnect ? (
+          <button
+            type="button"
+            className="flex shrink-0 items-center gap-2 border-t border-stroke px-3 py-2.5 text-left text-[12px] text-content/70 hover:bg-content/5 hover:text-content"
+            onClick={onConnect}
+          >
+            <Plus className="size-3.5" strokeWidth={1.75} />
+            Connect provider
+          </button>
+        ) : null}
       </div>
     </Popover>
   )

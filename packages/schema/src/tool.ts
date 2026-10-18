@@ -54,7 +54,7 @@ type OutputValue<S> = S extends undefined
   ? never
   : S extends Schema.Codec<infer A, any>
     ? A
-  : S extends StandardSchemaV1<infer A, any>
+    : S extends StandardSchemaV1<infer A, any>
       ? A
       : any
 

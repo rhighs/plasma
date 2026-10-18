@@ -116,7 +116,7 @@ async function listAllModels(rpc: JsonRpcClient): Promise<AgentModel[]> {
     const response = await rpc.request<{
       data?: unknown[]
       nextCursor?: string | null
-    }>("model/list", cursor ? { cursor } : {}, REQUEST_TIMEOUT_MS)
+    }>("model/list", { includeHidden: true, ...(cursor ? { cursor } : {}) }, REQUEST_TIMEOUT_MS)
     const page = Array.isArray(response.data) ? response.data : []
     rows.push(...page)
     for (const row of page) {
@@ -144,7 +144,6 @@ export function parseCodexModelList(data: unknown[]): AgentModel[] {
 function parseModel(raw: unknown): AgentModel | null {
   const rec = asRecord(raw)
   if (!rec) return null
-  if (rec.hidden === true) return null
   const nativeId = stringField(rec, "model") ?? stringField(rec, "slug") ?? stringField(rec, "id")
   if (!nativeId) return null
   const name = formatDisplayName(stringField(rec, "displayName") ?? stringField(rec, "name") ?? nativeId)

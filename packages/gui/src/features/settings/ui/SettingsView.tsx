@@ -210,6 +210,7 @@ import {
   useProviderAccountIdentities,
 } from "../../providers/model/providerAccountIdentity"
 import { ProviderAccountSubtitle } from "../../providers/ui/ProviderAccountSubtitle"
+import { ConnectProviderDialog } from "../../providers/ui/ConnectProviderDialog"
 import {
   saveComposerAutocorrect,
   saveMaskEmails,
@@ -2761,6 +2762,7 @@ function ProviderBinaryControl({ provider }: { provider: ConfigurableBinaryProvi
 }
 
 function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject[] }) {
+  const [connectingProvider, setConnectingProvider] = useState(false)
   useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
   useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot)
   const providersRevision = useSyncExternalStore(
@@ -2865,6 +2867,23 @@ function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject
   return (
     <>
       <ProviderAccountsSettings />
+
+      <Group
+        title="Model providers"
+        description="Connect providers and custom endpoints to the Supercode server. Connections are shared with the TUI."
+      >
+        <SecondaryButton onClick={() => setConnectingProvider(true)}>
+          <Plus className="size-3.5" />
+          Connect provider
+        </SecondaryButton>
+      </Group>
+      {connectingProvider ? (
+        <ConnectProviderDialog
+          directory={cwd}
+          onClose={() => setConnectingProvider(false)}
+          onConnected={() => setConnectingProvider(false)}
+        />
+      ) : null}
 
       <UsageDisplaySettings />
 

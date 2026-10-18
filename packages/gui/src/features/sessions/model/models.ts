@@ -136,7 +136,6 @@ export function getModelSnapshot(): number {
 }
 
 export function setHarnessModels(harness: HarnessId, models: AgentModel[]) {
-  if (models.length === 0) return
   overlays = { ...overlays, [harness]: models }
   overlayDefaults = {
     ...overlayDefaults,
