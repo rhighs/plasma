@@ -152,6 +152,8 @@ export const make = Effect.fn("Watch.make")(function* () {
     yield* publish(active, "updated")
   })
 
+  const stopped = (active: Active) => active.state === "stopped" || active.stopRequested !== undefined
+
   const sink = Effect.fnUntraced(function* (active: Active, text: string, lines: number) {
     const spool = active.spool
     yield* sessions
@@ -196,24 +198,29 @@ export const make = Effect.fn("Watch.make")(function* () {
     return shell
   })
 
-  const tick = Effect.fnUntraced(function* (active: Active, now: number) {
+  const flush = Effect.fnUntraced(function* (active: Active, now: number) {
+    const used = active.minute.reduce((sum, entry) => sum + entry.lines, 0)
+    const flushed = WatchBatch.flush(active.batch, { now, windowMs: active.windowMs, used })
+    active.batch = flushed.state
+    active.suppressed = active.suppressed + flushed.suppressed
+    if (flushed.item === undefined) return
+    active.minute.push({ at: now, lines: flushed.lines })
+    yield* sink(active, flushed.item, flushed.lines)
+  })
+
+  const tick = Effect.fnUntraced(function* (active: Active, now: number, terminal = false) {
     active.minute = active.minute.filter((entry) => now - entry.at < WatchBatch.MINUTE_MS)
     if (active.maxRuntimeMs > 0 && now - active.startedAt >= active.maxRuntimeMs)
       return yield* end(active, `max runtime ${Math.round(active.maxRuntimeMs / 1_000)}s reached`)
     if (active.state === "paused") {
+      if (terminal && active.autoPaused) return
       if (WatchBatch.due(active.batch, now, active.windowMs)) active.batch = WatchBatch.empty(now)
       return
     }
     if (WatchBatch.due(active.batch, now, active.windowMs)) {
-      const used = active.minute.reduce((sum, entry) => sum + entry.lines, 0)
-      const flushed = WatchBatch.flush(active.batch, { now, windowMs: active.windowMs, used })
-      active.batch = flushed.state
-      active.suppressed = active.suppressed + flushed.suppressed
-      if (flushed.item !== undefined) {
-        active.minute.push({ at: now, lines: flushed.lines })
-        yield* sink(active, flushed.item, flushed.lines)
-      }
+      yield* flush(active, now)
     }
+    if (terminal) return
     const idleSince = (yield* SynchronizedRef.get(activity)).get(active.sessionID) ?? active.startedAt
     if (active.idleTimeoutMs > 0 && now - idleSince >= active.idleTimeoutMs && active.state === "running") {
       active.state = "paused"
@@ -223,25 +230,29 @@ export const make = Effect.fn("Watch.make")(function* () {
     }
   })
 
-  const poll = Effect.fnUntraced(function* (active: Active, shell: Shell.Interface) {
+  const poll = Effect.fnUntraced(function* (active: Active, shell: Shell.Interface, terminal = false) {
     if (active.shellID === undefined) return
-    const page = yield* shell
-      .output(active.shellID, { cursor: active.cursor })
-      .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
-    if (page === undefined) return
-    active.cursor = page.cursor
-    const now = yield* Clock.currentTimeMillis
-    if (page.output.length > 0) {
-      const lines = (active.carry + page.output).split("\n")
-      active.carry = lines.pop() ?? ""
-      for (const line of lines.slice(-POLL_LINES)) {
-        if (active.regex !== undefined && !active.regex.test(line)) continue
-        active.matched = active.matched + 1
-        active.lastLine = WatchBatch.limit(line)
-        if (active.state === "running") active.batch = WatchBatch.push(active.batch, line)
+    while (true) {
+      const page = yield* shell
+        .output(active.shellID, { cursor: active.cursor })
+        .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
+      if (page === undefined) return
+      active.cursor = page.cursor
+      if (page.output.length > 0 || (terminal && active.carry.length > 0)) {
+        const lines = (active.carry + page.output).split("\n")
+        active.carry = lines.pop() ?? ""
+        const complete = terminal && active.cursor >= page.size && active.carry.length > 0 ? [...lines, active.carry] : lines
+        if (terminal && active.cursor >= page.size) active.carry = ""
+        for (const line of complete.slice(-POLL_LINES)) {
+          if (active.regex !== undefined && !active.regex.test(line)) continue
+          active.matched = active.matched + 1
+          active.lastLine = WatchBatch.limit(line)
+          if (active.state === "running" || (terminal && active.autoPaused)) active.batch = WatchBatch.push(active.batch, line)
+        }
       }
+      if (!terminal || active.cursor >= page.size) break
     }
-    yield* tick(active, now)
+    yield* tick(active, yield* Clock.currentTimeMillis, terminal)
   })
 
   /** Resolves once the command reaches a terminal status, or early when the watcher stopped itself. */
@@ -255,7 +266,8 @@ export const make = Effect.fn("Watch.make")(function* () {
         const info = yield* shell
           .get(shellID)
           .pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
-        if (info !== undefined && info.status !== "running") return info
+        if (info !== undefined && info.status !== "running")
+          return yield* shell.wait(shellID).pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
       }
     })
     const waited = shell
@@ -274,7 +286,12 @@ export const make = Effect.fn("Watch.make")(function* () {
             `could not start command: ${Cause.prettyErrors(opened.cause).map((error) => error.message).join("; ") || "unknown error"}`,
           )
         const terminal = yield* monitor(active, opened.value)
-        if (active.state === "stopped" || active.stopRequested !== undefined) return
+        if (stopped(active)) return
+        // Shell.wait resolves only after the output stream closes, so terminal draining can consume every page.
+        yield* poll(active, opened.value, true)
+        if (stopped(active)) return
+        if (active.state === "running" || active.autoPaused) yield* flush(active, yield* Clock.currentTimeMillis)
+        if (stopped(active)) return
         if (terminal?.status === "exited" && terminal.exit === 0) return yield* end(active, "command finished")
         if (active.restarts >= 1) return yield* end(active, `${describeExit(terminal)}; restart failed`)
         active.restarts = active.restarts + 1

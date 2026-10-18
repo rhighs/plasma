@@ -159,6 +159,48 @@ describe("Watch", () => {
     }),
   )
 
+  it.live("drains every terminal output page before matching the final line", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "node -e \"process.stdout.write('skip\\n'.repeat(40000)); process.stdout.write('final page line\\n')\"",
+        pattern: "final page line",
+        windowMs: 60_000,
+        pollMs: 60_000,
+        idleTimeoutMs: 0,
+        maxRuntimeMs: 0,
+      })
+
+      const queued = yield* until(fixture.session.inbox(fixture.created.id), (items) => items.length >= 1)
+      expect(queued[0]).toMatchObject({
+        payload: { metadata: { watchID: watcher.id, lines: 1 }, text: expect.stringContaining("final page line") },
+      })
+      expect(yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "stopped")).toMatchObject({
+        injections: 1,
+        matched: 1,
+      })
+    }),
+  )
+
+  it.live("does not inject an auto-paused batch after max runtime stops the watcher", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "node -e \"console.log('expired line'); setTimeout(() => {}, 500)\"",
+        windowMs: 60_000,
+        pollMs: 40,
+        idleTimeoutMs: 1,
+        maxRuntimeMs: 100,
+      })
+
+      const stopped = yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "stopped")
+      expect(stopped).toMatchObject({ injections: 0, reason: "max runtime 0s reached" })
+      expect(yield* fixture.session.inbox(fixture.created.id)).toHaveLength(0)
+    }),
+  )
+
   it.live("restarts an unexpected exit once, then stops and reports why", () =>
     Effect.gen(function* () {
       const fixture = yield* setup
