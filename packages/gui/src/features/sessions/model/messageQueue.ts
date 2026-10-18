@@ -1,4 +1,5 @@
 import { isPreparingHandoff } from "./handoff";
+import { moveItem } from "../../../shared/lib/reorder";
 import type { QueuedMessage, Session } from "./session";
 
 export function queuedHead(session: Session): QueuedMessage | undefined {
@@ -15,6 +16,10 @@ export function dequeueQueuedMessage(
   session: Session,
   messageId: string,
 ): Session {
+  const message = session.queuedMessages?.find(
+    (entry) => entry.id === messageId,
+  );
+  if (!message || session.sendingQueuedMessageId === messageId) return session;
   const queuedMessages = (session.queuedMessages ?? []).filter(
     (message) => message.id !== messageId,
   );
@@ -26,6 +31,76 @@ export function dequeueQueuedMessage(
       session.editingQueuedMessageId === messageId
         ? undefined
         : session.editingQueuedMessageId,
+  };
+}
+
+export function updateQueuedMessage(
+  session: Session,
+  messageId: string,
+  update: Pick<QueuedMessage, "text" | "attachments">,
+): Session {
+  const message = session.queuedMessages?.find(
+    (entry) => entry.id === messageId,
+  );
+  if (
+    !message ||
+    message.assistantSessionCompletion ||
+    session.sendingQueuedMessageId === messageId ||
+    (!update.text.trim() && update.attachments.length === 0)
+  ) {
+    return session;
+  }
+  return {
+    ...session,
+    queuedMessages: session.queuedMessages?.map((entry) =>
+      entry.id === messageId
+        ? { ...entry, ...update, error: undefined }
+        : entry,
+    ),
+    editingQueuedMessageId: undefined,
+  };
+}
+
+export function canMoveQueuedMessage(
+  messages: QueuedMessage[],
+  messageId: string,
+  direction: -1 | 1,
+  sendingId?: string,
+): boolean {
+  const from = messages.findIndex((entry) => entry.id === messageId);
+  const message = messages[from];
+  const destination = messages[from + direction];
+  return Boolean(
+    message &&
+      destination &&
+      message.id !== sendingId &&
+      destination.id !== sendingId &&
+      !message.assistantSessionCompletion &&
+      !destination.assistantSessionCompletion,
+  );
+}
+
+export function moveQueuedMessage(
+  session: Session,
+  messageId: string,
+  direction: -1 | 1,
+): Session {
+  const queuedMessages = session.queuedMessages;
+  if (
+    !queuedMessages ||
+    !canMoveQueuedMessage(
+      queuedMessages,
+      messageId,
+      direction,
+      session.sendingQueuedMessageId,
+    )
+  ) {
+    return session;
+  }
+  const from = queuedMessages.findIndex((entry) => entry.id === messageId);
+  return {
+    ...session,
+    queuedMessages: moveItem(queuedMessages, from, from + direction),
   };
 }
 

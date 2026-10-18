@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   CornerDownRight,
   ListEnd,
   Pause,
@@ -10,13 +12,20 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import { isImeComposition } from "../../../shared/lib/keyboard";
-import type { MessageQueueStatus, QueuedMessage } from "../model/session";
+import { canMoveQueuedMessage } from "../model/messageQueue";
+import type {
+  Attachment,
+  MessageQueueStatus,
+  QueuedMessage,
+} from "../model/session";
+import { AttachmentChip } from "./AttachmentChip";
 
 export function MessageQueue({
   messages,
   status,
   onDelete,
   onEdit,
+  onMove,
   onEditingChange,
   onSteer,
   onResume,
@@ -26,7 +35,12 @@ export function MessageQueue({
   messages: QueuedMessage[];
   status?: MessageQueueStatus;
   onDelete?: (messageId: string) => void;
-  onEdit?: (messageId: string, text: string) => void;
+  onEdit?: (
+    messageId: string,
+    text: string,
+    attachments: Attachment[],
+  ) => void;
+  onMove?: (messageId: string, direction: -1 | 1) => void;
   onEditingChange?: (messageId?: string) => void;
   onSteer?: (messageId: string) => void;
   onResume?: () => void;
@@ -35,6 +49,7 @@ export function MessageQueue({
 }) {
   const [editingId, setEditingId] = useState<string>();
   const [editDraft, setEditDraft] = useState("");
+  const [editAttachments, setEditAttachments] = useState<Attachment[]>([]);
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
   const editingIdRef = useRef(editingId);
@@ -51,18 +66,21 @@ export function MessageQueue({
   const startEdit = (message: QueuedMessage) => {
     setEditingId(message.id);
     setEditDraft(message.text);
+    setEditAttachments(message.attachments);
     onEditingChange?.(message.id);
   };
   const cancelEdit = () => {
     setEditingId(undefined);
     setEditDraft("");
+    setEditAttachments([]);
     onEditingChange?.();
   };
   const saveEdit = (message: QueuedMessage) => {
-    if (!editDraft.trim() && message.attachments.length === 0) return;
-    onEdit?.(message.id, editDraft);
+    if (!editDraft.trim() && editAttachments.length === 0) return;
+    onEdit?.(message.id, editDraft, editAttachments);
     setEditingId(undefined);
     setEditDraft("");
+    setEditAttachments([]);
   };
 
   return (
@@ -136,12 +154,29 @@ export function MessageQueue({
                     }}
                     className="min-h-6 min-w-0 flex-1 resize-none rounded-md border border-content/15 bg-content/5 px-1.5 py-0.5 text-[12px] text-content outline-none focus:border-content/30"
                   />
+                  {editAttachments.length ? (
+                    <div className="flex min-w-0 flex-wrap gap-1 py-1">
+                      {editAttachments.map((attachment) => (
+                        <AttachmentChip
+                          key={attachment.id}
+                          attachment={attachment}
+                          onRemove={() =>
+                            setEditAttachments((current) =>
+                              current.filter(
+                                (entry) => entry.id !== attachment.id,
+                              ),
+                            )
+                          }
+                        />
+                      ))}
+                    </div>
+                  ) : null}
                   <button
                     type="button"
                     title="Save queued message"
                     aria-label="Save queued message"
                     disabled={
-                      !editDraft.trim() && message.attachments.length === 0
+                      !editDraft.trim() && editAttachments.length === 0
                     }
                     onClick={() => saveEdit(message)}
                     className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-content/10 hover:text-content disabled:opacity-30"
@@ -180,6 +215,44 @@ export function MessageQueue({
                       <CornerDownRight className="size-3.5" />
                       Steer
                     </button>
+                  ) : null}
+                  {onMove ? (
+                    <>
+                      <button
+                        type="button"
+                        title="Move queued message earlier"
+                        aria-label="Move queued message earlier"
+                        disabled={
+                          !canMoveQueuedMessage(
+                            messages,
+                            message.id,
+                            -1,
+                            sendingId,
+                          )
+                        }
+                        onClick={() => onMove(message.id, -1)}
+                        className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-content/10 hover:text-content disabled:opacity-30"
+                      >
+                        <ChevronUp className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Move queued message later"
+                        aria-label="Move queued message later"
+                        disabled={
+                          !canMoveQueuedMessage(
+                            messages,
+                            message.id,
+                            1,
+                            sendingId,
+                          )
+                        }
+                        onClick={() => onMove(message.id, 1)}
+                        className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-content/10 hover:text-content disabled:opacity-30"
+                      >
+                        <ChevronDown className="size-3.5" />
+                      </button>
+                    </>
                   ) : null}
                   <button
                     type="button"

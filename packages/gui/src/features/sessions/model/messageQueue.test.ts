@@ -5,8 +5,10 @@ import {
   canSteerQueuedHead,
   dequeueQueuedMessage,
   isEditingQueuedHead,
+  moveQueuedMessage,
   queuedHead,
   queuedMessageForSubmit,
+  updateQueuedMessage,
 } from "./messageQueue";
 import { newSession, type QueuedMessage, type Session } from "./session";
 
@@ -153,6 +155,95 @@ describe("dequeueQueuedMessage", () => {
     expect(next.queuedMessages?.map((message) => message.id)).toEqual(["b"]);
     expect(next.editingQueuedMessageId).toBe("b");
     expect(next.queueStatus).toBe("active");
+  });
+
+  it("does not remove a sending message", () => {
+    const sending = chat({ sendingQueuedMessageId: "a" });
+    expect(dequeueQueuedMessage(sending, "a")).toBe(sending);
+  });
+});
+
+describe("queued follow-up editing and ordering", () => {
+  const attachment = {
+    id: "file",
+    name: "file.txt",
+    mimeType: "text/plain",
+    kind: "file" as const,
+    size: 1,
+  };
+
+  it("updates text and attachments atomically", () => {
+    const next = updateQueuedMessage(
+      chat({ editingQueuedMessageId: "a" }),
+      "a",
+      { text: "edited", attachments: [attachment] },
+    );
+    expect(next.queuedMessages?.[0]).toMatchObject({
+      text: "edited",
+      attachments: [attachment],
+      error: undefined,
+    });
+    expect(next.editingQueuedMessageId).toBeUndefined();
+  });
+
+  it("rejects empty, sending, and assistant completion edits", () => {
+    const session = chat();
+    expect(
+      updateQueuedMessage(session, "a", { text: " ", attachments: [] }),
+    ).toBe(session);
+    const sending = chat({ sendingQueuedMessageId: "a" });
+    expect(
+      updateQueuedMessage(sending, "a", { text: "edited", attachments: [] }),
+    ).toBe(sending);
+    const completion = chat({
+      queuedMessages: [
+        {
+          ...queued("a"),
+          assistantSessionCompletion: {
+            sessionId: "worker",
+            title: "Done",
+            status: "completed",
+          },
+        },
+      ],
+    });
+    expect(
+      updateQueuedMessage(completion, "a", {
+        text: "edited",
+        attachments: [],
+      }),
+    ).toBe(completion);
+  });
+
+  it("moves ordinary messages and dispatches the current head", () => {
+    const next = moveQueuedMessage(chat(), "b", -1);
+    expect(next.queuedMessages?.map((message) => message.id)).toEqual([
+      "b",
+      "a",
+    ]);
+    expect(queuedMessageForSubmit(next, "a", "dispatch")).toBeUndefined();
+    expect(queuedMessageForSubmit(next, "b", "dispatch")?.id).toBe("b");
+  });
+
+  it("does not move protected sources or destinations", () => {
+    const sending = chat({ sendingQueuedMessageId: "a" });
+    expect(moveQueuedMessage(sending, "a", 1)).toBe(sending);
+    expect(moveQueuedMessage(sending, "b", -1)).toBe(sending);
+    const completion = chat({
+      queuedMessages: [
+        queued("a"),
+        {
+          ...queued("completion"),
+          assistantSessionCompletion: {
+            sessionId: "worker",
+            title: "Done",
+            status: "completed",
+          },
+        },
+      ],
+    });
+    expect(moveQueuedMessage(completion, "completion", -1)).toBe(completion);
+    expect(moveQueuedMessage(completion, "a", 1)).toBe(completion);
   });
 });
 

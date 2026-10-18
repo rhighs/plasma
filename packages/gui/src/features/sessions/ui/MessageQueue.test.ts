@@ -54,3 +54,33 @@ it("labels a combined report without exposing the app prompt", () => {
   expect(markup).toContain("3 sessions finished");
   expect(markup).not.toContain("Supercode completion notification");
 });
+
+it("does not offer moves across a completion notification", () => {
+  const completion = assistantSessionCompletionMessage({
+    sessionId: "worker",
+    requestId: "request",
+    project: "/code/project",
+    prompt: "Review",
+    outcome: { status: "completed", text: "Done" },
+  });
+  const container = document.createElement("div");
+  container.innerHTML = renderToStaticMarkup(
+    createElement(MessageQueue, {
+      messages: [
+        { id: "ordinary", text: "Later", attachments: [] },
+        completion,
+      ],
+      onMove: vi.fn(),
+    }),
+  );
+  expect(
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Move queued message later"]',
+    )?.disabled,
+  ).toBe(true);
+  expect(
+    container.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="Move queued message earlier"]',
+    )[1]?.disabled,
+  ).toBe(true);
+});
