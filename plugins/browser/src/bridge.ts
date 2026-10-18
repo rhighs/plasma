@@ -5,6 +5,8 @@ export type BridgeEvent = { readonly name: string; readonly data: unknown }
 export type ExtensionInfo = {
   readonly version?: string
   readonly browser?: string
+  /** Operational metadata only; capabilities never grant bridge authorization. */
+  readonly capabilities?: readonly string[]
 }
 
 export type PairingCode = {
@@ -56,6 +58,7 @@ type Pending = {
   readonly resolve: (value: unknown) => void
   readonly reject: (error: Error) => void
   readonly timer: ReturnType<typeof setTimeout>
+  readonly socket: Bun.ServerWebSocket<SocketData>
 }
 
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000
@@ -73,6 +76,22 @@ const FORWARDABLE = new Set([
   "page.text",
   "page.navigate",
 ])
+
+const requiredCapability = (method: string, params: unknown): string | undefined => {
+  if (method === "page.text") return "page.text"
+  if (method === "page.navigate") return "page.navigate"
+  if (method !== "page.pointer" || !params || typeof params !== "object") return
+  if ("x" in params && typeof params.x === "number" && "y" in params && typeof params.y === "number") return
+  if ("ref" in params && typeof params.ref === "string") return
+  if ("selector" in params && typeof params.selector === "string") return "page.pointer.selector"
+}
+
+const staleExtensionError = (capability: string, extension: ExtensionInfo | undefined) => {
+  const version = extension?.version ? ` (${extension.version})` : ""
+  return new Error(
+    `browser bridge: loaded unpacked extension${version} is stale or did not finish its capability handshake; reload Supercode Browser Bridge from plugins/browser/extension, then reconnect (missing ${capability})`,
+  )
+}
 
 const digest = (value: string) => createHash("sha256").update(value).digest()
 
@@ -123,6 +142,15 @@ export function createBridge(options: BridgeOptions): Bridge {
     }
   }
 
+  const failSocketPending = (socket: Bun.ServerWebSocket<SocketData>, error: Error) => {
+    for (const [id, entry] of pending) {
+      if (entry.socket !== socket) continue
+      clearTimeout(entry.timer)
+      entry.reject(error)
+      pending.delete(id)
+    }
+  }
+
   const closeUnauthenticated = (socket: Bun.ServerWebSocket<SocketData>, reason: string) => {
     record(`rejected: ${reason}`)
     send(socket, { t: "auth-fail", reason })
@@ -138,6 +166,8 @@ export function createBridge(options: BridgeOptions): Bridge {
     socket.data.authed = true
     authedSocket = socket
     if (previous && previous !== socket) {
+      extension = undefined
+      failSocketPending(previous, new Error("browser bridge: extension connection replaced"))
       try {
         previous.close(1001, "replaced by a new connection")
       } catch {
@@ -196,11 +226,16 @@ export function createBridge(options: BridgeOptions): Bridge {
       return
     }
 
+    if (socket !== authedSocket) return
+
     switch (message.t) {
       case "hello":
         extension = {
           ...(typeof message.version === "string" ? { version: message.version } : {}),
           ...(typeof message.browser === "string" ? { browser: message.browser } : {}),
+          ...(Array.isArray(message.capabilities)
+            ? { capabilities: message.capabilities.filter((item) => typeof item === "string") }
+            : {}),
         }
         return
       case "ping":
@@ -236,13 +271,17 @@ export function createBridge(options: BridgeOptions): Bridge {
   const dispatch = <T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> => {
     const socket = authedSocket
     if (!socket) return Promise.reject(new Error("browser bridge: extension not connected"))
+    const capability = requiredCapability(method, params)
+    if (capability && !extension?.capabilities?.includes(capability)) {
+      return Promise.reject(staleExtensionError(capability, extension))
+    }
     const id = `r${++sequence}`
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id)
         reject(new Error(`browser bridge: ${method} timed out`))
       }, timeoutMs ?? requestTimeoutMs)
-      pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
+      pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer, socket })
       send(socket, { t: "req", id, method, params })
     })
   }

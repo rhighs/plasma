@@ -99,6 +99,14 @@ async function connect(port: number, origin = ORIGIN): Promise<Fake> {
 const closed = (socket: WebSocket) =>
   new Promise<void>((resolve) => socket.addEventListener("close", () => resolve(), { once: true }))
 
+const waitForExtension = async (bridge: Bridge, predicate: (extension: NonNullable<Bridge["extension"]>) => boolean) => {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (bridge.extension && predicate(bridge.extension)) return
+    await Bun.sleep(10)
+  }
+  throw new Error("extension hello did not arrive")
+}
+
 const control = "c".repeat(64)
 
 const rpc = (port: number, token: string | undefined, payload: unknown) =>
@@ -176,6 +184,60 @@ describe("bridge", () => {
     expect(message.method).toBe("status")
     fake.send({ t: "res", id: message.id, ok: true, result: { ok: true } })
     expect(await pending).toEqual({ ok: true })
+  })
+
+  test("requires capabilities only for the pointer path the extension will use", async () => {
+    const bridge = await start({ token: "t" })
+    const fake = await connect(bridge.port)
+    fake.send({ t: "auth", token: "t" })
+    await fake.waitFor((message) => message.t === "auth-ok")
+    fake.send({ t: "hello", capabilities: [] })
+    await waitForExtension(bridge, (extension) => Array.isArray(extension.capabilities))
+
+    await expect(bridge.request("page.pointer", { selector: "button" })).rejects.toThrow("missing page.pointer.selector")
+
+    const coordinateRequest = fake.waitFor((message) => message.t === "req" && message.id === "r1")
+    const coordinatePending = bridge.request("page.pointer", { x: 1, y: 2, selector: "button" })
+    const coordinate = await coordinateRequest
+    fake.send({ t: "res", id: coordinate.id, ok: true, result: { clicked: true } })
+    expect(await coordinatePending).toEqual({ clicked: true })
+
+    const refRequest = fake.waitFor((message) => message.t === "req" && message.id === "r2")
+    const refPending = bridge.request("page.pointer", { ref: "e1", selector: "button" })
+    const ref = await refRequest
+    fake.send({ t: "res", id: ref.id, ok: true, result: { clicked: true } })
+    expect(await refPending).toEqual({ clicked: true })
+  })
+
+  test("clears capabilities and rejects retired requests when a socket is replaced", async () => {
+    const bridge = await start({ token: "t" })
+    const first = await connect(bridge.port)
+    first.send({ t: "auth", token: "t" })
+    await first.waitFor((message) => message.t === "auth-ok")
+    first.send({ t: "hello", capabilities: ["page.text"] })
+    await waitForExtension(bridge, (extension) => extension.capabilities?.includes("page.text") ?? false)
+
+    const firstRequest = first.waitFor((message) => message.t === "req")
+    const pending = bridge.request("page.text")
+    await firstRequest
+    const rejection = pending.then(
+      () => new Error("request unexpectedly resolved"),
+      (error: Error) => error,
+    )
+
+    const second = await connect(bridge.port)
+    second.send({ t: "auth", token: "t" })
+    await second.waitFor((message) => message.t === "auth-ok")
+    expect((await rejection).message).toContain("connection replaced")
+    expect(bridge.extension).toBeUndefined()
+    await expect(bridge.request("page.text")).rejects.toThrow("did not finish its capability handshake")
+
+    first.send({ t: "hello", capabilities: ["page.text"] })
+    await Bun.sleep(20)
+    expect(bridge.extension).toBeUndefined()
+
+    second.send({ t: "hello", capabilities: ["page.text"] })
+    await waitForExtension(bridge, (extension) => extension.capabilities?.includes("page.text") ?? false)
   })
 
   test("fails a request when the extension disconnects", async () => {
