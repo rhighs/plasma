@@ -188,6 +188,7 @@ let inboxListCache: InboxListCache | null = null;
 let inboxCacheGeneration = 0;
 const inboxListInflight = new Map<string, Promise<InboxListResult>>();
 const repoByPath = new Map<string, string>();
+const repositoriesInflightByPath = new Map<string, Promise<string[]>>();
 const repositoriesByPath = new Map<string, string[]>();
 const workItemByKey = new Map<string, GithubWorkItem>();
 const workItemInflight = new Map<string, Promise<GithubWorkItem>>();
@@ -216,6 +217,7 @@ export function clearInboxCache() {
   inboxListCache = null;
   inboxListInflight.clear();
   repoByPath.clear();
+  repositoriesInflightByPath.clear();
   repositoriesByPath.clear();
   workItemByKey.clear();
   workItemInflight.clear();
@@ -291,8 +293,11 @@ export async function githubRepo(cwd: string): Promise<string> {
   if (cached !== undefined) return cached;
   const repositories = repositoriesByPath.get(key);
   if (repositories?.[0]) return repositories[0];
+  const generation = inboxCacheGeneration;
   const repo = await invoke<string>("git_github_repo", { cwd });
-  repoByPath.set(key, repo);
+  if (generation === inboxCacheGeneration) {
+    repoByPath.set(key, repo);
+  }
   return repo;
 }
 
@@ -300,15 +305,27 @@ export async function githubRepositories(cwd: string): Promise<string[]> {
   const key = normalizeProjectPath(cwd);
   const cached = repositoriesByPath.get(key);
   if (cached) return cached;
-  const repositories = await invoke<string[]>("git_github_repositories", {
-    cwd,
-  });
-  if (repositories.length === 0) {
-    throw new Error("GitHub did not return a repository");
-  }
-  repositoriesByPath.set(key, repositories);
-  repoByPath.set(key, repositories[0]!);
-  return repositories;
+  const pending = repositoriesInflightByPath.get(key);
+  if (pending) return pending;
+  const generation = inboxCacheGeneration;
+  const promise = invoke<string[]>("git_github_repositories", { cwd })
+    .then((repositories) => {
+      if (repositories.length === 0) {
+        throw new Error("GitHub did not return a repository");
+      }
+      if (generation === inboxCacheGeneration) {
+        repositoriesByPath.set(key, repositories);
+        repoByPath.set(key, repositories[0]!);
+      }
+      return repositories;
+    })
+    .finally(() => {
+      if (repositoriesInflightByPath.get(key) === promise) {
+        repositoriesInflightByPath.delete(key);
+      }
+    });
+  repositoriesInflightByPath.set(key, promise);
+  return promise;
 }
 
 export function listGithubWorkItems(
