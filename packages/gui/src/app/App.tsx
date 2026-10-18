@@ -430,10 +430,12 @@ import {
 } from "../features/sessions/model/session"
 
 import {
+  canAutoSteerQueuedHead,
   canDispatchQueuedHead,
   canSteerQueuedHead,
   dequeueQueuedMessage,
   queuedMessageForSubmit,
+  resolveFollowUpBehavior,
 } from "../features/sessions/model/messageQueue"
 import { deliverQueuedFollowUp } from "../features/sessions/model/queuedFollowUp"
 import {
@@ -5921,21 +5923,13 @@ function Workspace({
           return false
         }
         const steerable = isLiveHarness(current.harness) && canSteerHarness(current.harness)
-        const followUpBehavior =
-          current.worktreePreparing || intent === "plan" || intent === "orchestrate" || operatorCommand.matched
-            ? "queue"
-            : // The agent has yielded and only background work is left, which
-              // may never end (a dev server). Queuing would park the message
-              // behind it, so hand it to the agent now.
-              current.backgroundTasks?.length
-              ? "steer"
-              : // Messaging an Assistant mid-reply is like texting a friend twice:
-                // it reads the new message now, or right after if it can't.
-                assistant
-                ? steerable
-                  ? "steer"
-                  : "queue"
-                : (options?.followUpBehavior ?? loadFollowUpBehavior())
+        const followUpBehavior = resolveFollowUpBehavior(current, {
+          intent,
+          operatorCommand: operatorCommand.matched,
+          assistant,
+          steerable,
+          behavior: options?.followUpBehavior ?? loadFollowUpBehavior(),
+        })
         if (followUpBehavior === "queue") {
           setSessions((prev) =>
             prev.map((s) =>
@@ -7363,7 +7357,7 @@ function Workspace({
         !(
           canDispatchQueuedHead(session) ||
           (assistantForSession(session.id) &&
-            canSteerQueuedHead(session) &&
+            canAutoSteerQueuedHead(session, loadFollowUpBehavior()) &&
             canSteerHarness(session.harness) &&
             !consumeOperatorCommand(queued[0].text).matched)
         ) ||
@@ -7388,7 +7382,7 @@ function Workspace({
             !(
               canDispatchQueuedHead(latest) ||
               (assistantForSession(latest.id) &&
-                canSteerQueuedHead(latest) &&
+                canAutoSteerQueuedHead(latest, loadFollowUpBehavior()) &&
                 canSteerHarness(latest.harness) &&
                 !consumeOperatorCommand(head.text).matched)
             )

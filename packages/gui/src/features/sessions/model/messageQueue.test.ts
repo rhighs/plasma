@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { appendPreparingHandoff } from "./handoff"
 import {
+  canAutoSteerQueuedHead,
   canDispatchQueuedHead,
   canSteerQueuedHead,
   dequeueQueuedMessage,
@@ -8,6 +9,7 @@ import {
   moveQueuedMessage,
   queuedHead,
   queuedMessageForSubmit,
+  resolveFollowUpBehavior,
   updateQueuedMessage,
 } from "./messageQueue"
 import { newSession, type QueuedMessage, type Session } from "./session"
@@ -24,6 +26,43 @@ function chat(patch: Partial<Session> = {}): Session {
     ...patch,
   }
 }
+
+describe("resolveFollowUpBehavior", () => {
+  const options = {
+    intent: "default" as const,
+    operatorCommand: false,
+    assistant: false,
+    steerable: true,
+    behavior: "queue" as const,
+  }
+
+  it.each(["claude", "codex", "supercode"] as const)(
+    "keeps %s follow-ups queued while agents and background work are running",
+    (harness) => {
+      expect(resolveFollowUpBehavior(chat({ harness, busy: true }), options)).toBe("queue")
+      expect(resolveFollowUpBehavior(chat({ harness, busy: true, backgroundTasks: ["Running tests"] }), options)).toBe(
+        "queue",
+      )
+    },
+  )
+
+  it("allows explicit steering during active work", () => {
+    expect(resolveFollowUpBehavior(chat({ busy: true }), { ...options, behavior: "steer" })).toBe("steer")
+  })
+
+  it.each(["plan", "orchestrate"] as const)("queues a %s request even when steering is selected", (intent) => {
+    expect(resolveFollowUpBehavior(chat({ busy: true }), { ...options, intent, behavior: "steer" })).toBe("queue")
+  })
+
+  it("queues operator commands and worktree preparation before steering", () => {
+    expect(
+      resolveFollowUpBehavior(chat({ busy: true }), { ...options, operatorCommand: true, behavior: "steer" }),
+    ).toBe("queue")
+    expect(
+      resolveFollowUpBehavior(chat({ busy: true, worktreePreparing: true }), { ...options, behavior: "steer" }),
+    ).toBe("queue")
+  })
+})
 
 describe("queuedHead", () => {
   it("returns the first queued follow-up", () => {
@@ -67,6 +106,19 @@ describe("canDispatchQueuedHead", () => {
 
   it("does not dispatch an empty queue", () => {
     expect(canDispatchQueuedHead(chat({ queuedMessages: undefined }))).toBe(false)
+  })
+})
+
+describe("canAutoSteerQueuedHead", () => {
+  it("holds Assistant follow-ups when queueing is selected, including while background work is running", () => {
+    const session = chat({ busy: true, turnReady: true, backgroundTasks: ["Running tests"] })
+    expect(canAutoSteerQueuedHead(session, "queue")).toBe(false)
+    expect(canSteerQueuedHead(session)).toBe(true)
+  })
+
+  it("delivers Assistant follow-ups during active work only when steering is selected", () => {
+    expect(canAutoSteerQueuedHead(chat({ busy: true, turnReady: true }), "steer")).toBe(true)
+    expect(canAutoSteerQueuedHead(chat({ busy: true }), "steer")).toBe(false)
   })
 })
 

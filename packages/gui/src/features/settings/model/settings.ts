@@ -567,7 +567,7 @@ const COLLAPSED_PROJECT_RAIL_MODE_KEY = "supercode.collapsedProjectRailMode"
 
 export type FollowUpBehavior = "steer" | "queue"
 
-export const FOLLOW_UP_BEHAVIOR_DEFAULT: FollowUpBehavior = "steer"
+export const FOLLOW_UP_BEHAVIOR_DEFAULT: FollowUpBehavior = "queue"
 
 export function loadFollowUpBehavior(): FollowUpBehavior {
   try {

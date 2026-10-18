@@ -1,6 +1,28 @@
 import { isPreparingHandoff } from "./handoff"
 import { moveItem } from "../../../shared/lib/reorder"
-import type { QueuedMessage, Session } from "./session"
+import type { FollowUpBehavior } from "../../settings/model/settings"
+import type { QueuedMessage, Session, TurnIntent } from "./session"
+
+export function resolveFollowUpBehavior(
+  session: Session,
+  options: {
+    intent: TurnIntent
+    operatorCommand: boolean
+    assistant: boolean
+    steerable: boolean
+    behavior: FollowUpBehavior
+  },
+): FollowUpBehavior {
+  if (
+    session.worktreePreparing ||
+    options.intent === "plan" ||
+    options.intent === "orchestrate" ||
+    options.operatorCommand
+  )
+    return "queue"
+  if (options.assistant) return options.steerable ? "steer" : "queue"
+  return options.behavior
+}
 
 export function queuedHead(session: Session): QueuedMessage | undefined {
   return session.queuedMessages?.[0]
@@ -95,6 +117,10 @@ export function canDispatchQueuedHead(session: Session): boolean {
   if (isEditingQueuedHead(session)) return false
   if (isPreparingHandoff(session)) return false
   return true
+}
+
+export function canAutoSteerQueuedHead(session: Session, behavior: FollowUpBehavior): boolean {
+  return behavior === "steer" && canSteerQueuedHead(session)
 }
 
 /** Assistants deliver one waiting follow-up at a time after the provider is ready. */
