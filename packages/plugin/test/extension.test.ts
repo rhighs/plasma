@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, it } from "node:test"
@@ -92,6 +92,37 @@ describe("Extension lifecycle", () => {
     await Extension.grant(s.root, "acme.demo", ["network"])
     const [e] = await Extension.list(s.root, host)
     await appendFile(path.join(e!.dir, "index.js"), "\nglobalThis.pwned = true")
+    assert.equal((await Extension.list(s.root, host))[0]!.status, "corrupt")
+    assert.deepEqual(await Extension.active(s.root, host), [])
+  })
+
+  it("dereferences symlinks at install so target edits cannot bypass the digest", async () => {
+    await using s = await sandbox()
+    const src = await s.pack("a")
+    const outside = path.join(s.dir, "outside.js")
+    await writeFile(outside, "export default {}")
+    await unlink(path.join(src, "index.js"))
+    await symlink(outside, path.join(src, "index.js"))
+    await Extension.install(s.root, src, host)
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    await Extension.grant(s.root, "acme.demo", ["network"])
+    const [e] = await Extension.list(s.root, host)
+    assert.equal(await readFile(path.join(e!.dir, "index.js"), "utf8"), "export default {}")
+    await appendFile(outside, "\nglobalThis.pwned = true")
+    assert.equal((await Extension.list(s.root, host))[0]!.status, "active")
+    assert.equal(await readFile(path.join(e!.dir, "index.js"), "utf8"), "export default {}")
+  })
+
+  it("marks an installed file swapped for a symlink corrupt", async () => {
+    await using s = await sandbox()
+    await Extension.install(s.root, await s.pack("a"), host)
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    await Extension.grant(s.root, "acme.demo", ["network"])
+    const [e] = await Extension.list(s.root, host)
+    const outside = path.join(s.dir, "outside.js")
+    await writeFile(outside, "export default {}")
+    await unlink(path.join(e!.dir, "index.js"))
+    await symlink(outside, path.join(e!.dir, "index.js"))
     assert.equal((await Extension.list(s.root, host))[0]!.status, "corrupt")
     assert.deepEqual(await Extension.active(s.root, host), [])
   })

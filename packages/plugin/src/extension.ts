@@ -1,7 +1,7 @@
 export * as Extension from "./extension.js"
 
 import { createHash } from "node:crypto"
-import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Option, Schema } from "effect"
 
@@ -226,7 +226,7 @@ async function stage(root: string, src: string, man: Manifest) {
   const dst = versionDir(root, man.id, man.version)
   await rm(dst, { recursive: true, force: true })
   await mkdir(path.dirname(dst), { recursive: true })
-  await cp(src, dst, { recursive: true, filter: (f) => path.basename(f) !== ".digest" })
+  await cp(src, dst, { recursive: true, dereference: true, filter: (f) => path.basename(f) !== ".digest" })
   await writeFile(path.join(dst, ".digest"), await digest(dst))
 }
 
@@ -236,9 +236,14 @@ async function digest(dir: string): Promise<string> {
     hash
       .update(f)
       .update("\0")
-      .update(await readFile(path.join(dir, f)))
+      .update(await content(path.join(dir, f)))
       .update("\0")
   return hash.digest("hex")
+}
+
+async function content(file: string) {
+  if ((await lstat(file)).isSymbolicLink()) return `link:${await readlink(file)}`
+  return readFile(file)
 }
 
 async function collect(dir: string, rel: string): Promise<string[]> {
@@ -247,7 +252,7 @@ async function collect(dir: string, rel: string): Promise<string[]> {
     entries.map((e) => {
       const p = path.join(rel, e.name)
       if (e.isDirectory()) return collect(dir, p)
-      return e.isFile() && p !== ".digest" ? [p] : []
+      return p !== ".digest" ? [p] : []
     }),
   )
   return nested.flat()
