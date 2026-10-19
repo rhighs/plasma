@@ -78,7 +78,7 @@ export function WorkerDock({
       className={`flex min-h-0 min-w-0 flex-col border-l border-content/10 bg-background ${
         layout.overlay ? "absolute inset-0 z-10" : "shrink-0"
       }`}
-      style={layout.overlay ? undefined : { flex: `0 1 ${win.visible.length * DOCK_DEFAULT_WIDTH}px` }}
+      style={layout.overlay ? undefined : { flex: `0 1 ${win.visible.reduce((n, id) => n + (state.widths[id] ?? DOCK_DEFAULT_WIDTH), 0)}px` }}
     >
       <div className="flex shrink-0 items-center gap-1 border-b border-content/10 px-2 py-1 text-[11px] text-content/55">
         {layout.overlay && (
@@ -148,7 +148,7 @@ export function WorkerDock({
           Reconnecting. Showing the last known agents.
         </p>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-row">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-x-auto">
         {win.visible.map((id) => (
           <WorkerPane
             key={id}
@@ -213,7 +213,7 @@ function WorkerPane({
       data-pinned={pinned}
       onFocusCapture={onFocus}
       className="relative flex min-h-0 min-w-0 flex-col border-r border-content/10 last:border-r-0"
-      style={{ flex: `1 1 ${basis}px`, minWidth: DOCK_MIN_WIDTH }}
+      style={{ flex: `0 0 ${basis}px`, minWidth: DOCK_MIN_WIDTH }}
     >
       <header className="flex shrink-0 items-center gap-1.5 px-2 py-1 text-[12px]">
         <span className="min-w-0 flex-1 truncate font-medium text-content/80">
