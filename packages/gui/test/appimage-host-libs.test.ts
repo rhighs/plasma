@@ -90,6 +90,10 @@ describe("release path invokes repack and assertion", () => {
     expect(workflow).toMatch(/platform: linux-x64\n\s+script: build:linux/)
   })
 
+  it("verify:appimage runs the host-library assertion", () => {
+    expect(pkg.scripts["verify:appimage"]).toBe("bash scripts/assert-appimage-host-libs.sh")
+  })
+
   it("the repack script drops bundled libraries and the GTK hook", () => {
     const repack = readFileSync(join(root, "scripts/repack-appimage.sh"), "utf8")
     expect(repack).toContain('rm -rf "$appdir/usr/lib" "$appdir/apprun-hooks"')
