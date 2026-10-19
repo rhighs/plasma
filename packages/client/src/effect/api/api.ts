@@ -2142,6 +2142,51 @@ export interface ChannelApi<E = never> {
   readonly delete: ChannelDeleteOperation<E>
 }
 
+export type BrowserStatusOutput = {
+  readonly available: boolean
+  readonly connected: boolean
+  readonly paired: boolean
+  readonly stale: boolean
+  readonly extension?: { readonly version?: string | undefined; readonly browser?: string | undefined } | undefined
+  readonly error?: string | undefined
+}
+export type BrowserStatusOperation<E = never> = () => Effect.Effect<BrowserStatusOutput, E>
+
+export type BrowserPageListInput = { readonly sessionID: Session.ID }
+export type BrowserPageListOutput = ReadonlyArray<{
+  readonly id: number
+  readonly title?: string | undefined
+  readonly url?: string | undefined
+  readonly active: boolean
+  readonly owner?: Session.ID | undefined
+}>
+export type BrowserPageListOperation<E = never> = (
+  input: BrowserPageListInput,
+) => Effect.Effect<BrowserPageListOutput, E>
+
+export type BrowserNavigateInput = {
+  readonly sessionID: Session.ID
+  readonly url: string
+  readonly tabId?: number | undefined
+}
+export type BrowserNavigateOutput = { readonly tabId: number; readonly url: string; readonly loaded: boolean }
+export type BrowserNavigateOperation<E = never> = (
+  input: BrowserNavigateInput,
+) => Effect.Effect<BrowserNavigateOutput, E>
+
+export type BrowserScreenshotInput = { readonly sessionID: Session.ID; readonly tabId?: number | undefined }
+export type BrowserScreenshotOutput = { readonly tabId: number; readonly mime: "image/png"; readonly data: string }
+export type BrowserScreenshotOperation<E = never> = (
+  input: BrowserScreenshotInput,
+) => Effect.Effect<BrowserScreenshotOutput, E>
+
+export interface BrowserApi<E = never> {
+  readonly status: BrowserStatusOperation<E>
+  readonly page: { readonly list: BrowserPageListOperation<E> }
+  readonly navigate: BrowserNavigateOperation<E>
+  readonly screenshot: BrowserScreenshotOperation<E>
+}
+
 export type WorkflowDefinitionListInput = { readonly sessionID: Session.ID }
 export type WorkflowDefinitionListOutput = ReadonlyArray<{
   readonly name: string
@@ -2413,6 +2458,7 @@ export interface AppApi<E = never> {
   readonly task: TaskApi<E>
   readonly mailbox: MailboxApi<E>
   readonly channel: ChannelApi<E>
+  readonly browser: BrowserApi<E>
   readonly workflow: WorkflowApi<E>
   readonly team: TeamApi<E>
 }

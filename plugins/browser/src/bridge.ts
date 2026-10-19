@@ -75,9 +75,15 @@ const FORWARDABLE = new Set([
   "page.pointer",
   "page.text",
   "page.navigate",
+  "page.screenshot",
 ])
 
-export const EXTENSION_CAPABILITIES = ["page.text", "page.navigate", "page.pointer.selector"] as const
+export const EXTENSION_CAPABILITIES = [
+  "page.text",
+  "page.navigate",
+  "page.pointer.selector",
+  "page.screenshot",
+] as const
 
 export const isStaleExtension = (extension: ExtensionInfo | undefined): boolean =>
   extension !== undefined && EXTENSION_CAPABILITIES.some((cap) => !extension.capabilities?.includes(cap))
@@ -87,6 +93,7 @@ const STALE_FAILURE = /unknown method|before initialization/
 const requiredCapability = (method: string, params: unknown): string | undefined => {
   if (method === "page.text") return "page.text"
   if (method === "page.navigate") return "page.navigate"
+  if (method === "page.screenshot") return "page.screenshot"
   if (method !== "page.pointer" || !params || typeof params !== "object") return
   if ("x" in params && typeof params.x === "number" && "y" in params && typeof params.y === "number") return
   if ("ref" in params && typeof params.ref === "string") return

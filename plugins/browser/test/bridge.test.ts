@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { type Bridge, createBridge, isStaleExtension } from "../src/bridge.ts"
+import { type Bridge, createBridge, EXTENSION_CAPABILITIES, isStaleExtension } from "../src/bridge.ts"
 
 const ORIGIN = "chrome-extension://testextensionid"
 
@@ -224,7 +224,7 @@ describe("bridge", () => {
     const fake = await connect(bridge.port)
     fake.send({ t: "auth", token: "t" })
     await fake.waitFor((message) => message.t === "auth-ok")
-    fake.send({ t: "hello", capabilities: ["page.text", "page.navigate", "page.pointer.selector"] })
+    fake.send({ t: "hello", capabilities: [...EXTENSION_CAPABILITIES] })
     await waitForExtension(bridge, (extension) => Array.isArray(extension.capabilities))
     expect(isStaleExtension(bridge.extension)).toBe(false)
 
@@ -351,6 +351,32 @@ describe("bridge", () => {
     if (!isMessage(body)) throw new Error("request response was not an object")
     expect(body.ok).toBe(true)
     expect(body.result).toEqual([{ id: 7, title: "docs" }])
+  })
+
+  test("forwards screenshots only to an extension that advertises the capability", async () => {
+    const bridge = await start({ token: "t", controlToken: control })
+    const fake = await connect(bridge.port)
+    fake.send({ t: "auth", token: "t" })
+    await fake.waitFor((message) => message.t === "auth-ok")
+    fake.send({ t: "hello", capabilities: ["page.text", "page.navigate", "page.pointer.selector"] })
+    await waitForExtension(bridge, (extension) => Array.isArray(extension.capabilities))
+
+    const stale: unknown = await (
+      await rpc(bridge.port, control, { op: "request", method: "page.screenshot", params: { tabId: 7 } })
+    ).json()
+    if (!isMessage(stale)) throw new Error("stale response was not an object")
+    expect(stale.ok).toBe(false)
+    expect(String(stale.error)).toContain("missing page.screenshot")
+
+    fake.send({ t: "hello", capabilities: [...EXTENSION_CAPABILITIES] })
+    await waitForExtension(bridge, (extension) => extension.capabilities?.includes("page.screenshot") === true)
+    const response = rpc(bridge.port, control, { op: "request", method: "page.screenshot", params: { tabId: 7 } })
+    const request = await fake.waitFor((message) => message.t === "req" && message.method === "page.screenshot")
+    expect(request.params).toEqual({ tabId: 7 })
+    fake.send({ t: "res", id: request.id, ok: true, result: { tabId: 7, data: "cG5n" } })
+    const body: unknown = await (await response).json()
+    if (!isMessage(body)) throw new Error("screenshot response was not an object")
+    expect(body.result).toEqual({ tabId: 7, data: "cG5n" })
   })
 
   test("refuses methods outside the forwarding allowlist", async () => {

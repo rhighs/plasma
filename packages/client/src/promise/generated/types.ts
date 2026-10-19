@@ -563,6 +563,14 @@ export type MailboxInfo1 = {
   time: { created: number; read?: number }
 }
 
+export type BrowserExtension = { version?: string; browser?: string }
+
+export type BrowserPage = { id: number; title?: string; url?: string; active: boolean; owner?: string }
+
+export type BrowserNavigated = { tabId: number; url: string; loaded: boolean }
+
+export type BrowserScreenshot = { tabId: number; mime: "image/png"; data: string }
+
 export type WorkflowPhase = { title: string; detail?: string }
 
 export type WorkflowRun1 = {
@@ -2073,6 +2081,15 @@ export type ConfigHooks = {
 }
 
 export type ConfigCompat = { claude?: ConfigCompatClaude }
+
+export type BrowserStatus = {
+  available: boolean
+  connected: boolean
+  paired: boolean
+  stale: boolean
+  extension?: BrowserExtension
+  error?: string
+}
 
 export type WorkflowDefinition = {
   name: string
@@ -9746,6 +9763,27 @@ export type ChannelDeleteInput = {
 }
 
 export type ChannelDeleteOutput = void
+
+export type BrowserStatusOutput = BrowserStatus
+
+export type BrowserPageListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type BrowserPageListOutput = { data: Array<BrowserPage> }["data"]
+
+export type BrowserNavigateInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly url: { readonly url: string; readonly tabId?: number }["url"]
+  readonly tabId?: { readonly url: string; readonly tabId?: number }["tabId"]
+}
+
+export type BrowserNavigateOutput = BrowserNavigated
+
+export type BrowserScreenshotInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly tabId?: { readonly tabId?: number }["tabId"]
+}
+
+export type BrowserScreenshotOutput = BrowserScreenshot
 
 export type WorkflowDefinitionListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 

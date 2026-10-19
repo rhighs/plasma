@@ -5,6 +5,7 @@ import { LayerNode } from "@supercode/util/effect/layer-node"
 import { Node } from "@supercode/util/effect/app-node"
 import { httpClient } from "@supercode/util/effect/app-node-platform"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
+import { Browser } from "@supercode/core/browser"
 import { Bus } from "@supercode/core/bus"
 import { EventLogger } from "@supercode/core/event-logger"
 import { FileSystemSearch } from "@supercode/core/filesystem/search"
@@ -86,6 +87,7 @@ const applicationServiceNodes = [
   Channel.node,
   Team.node,
   Workflow.node,
+  Browser.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 

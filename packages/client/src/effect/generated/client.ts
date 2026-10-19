@@ -307,6 +307,13 @@ import type {
   ChannelMembersOutput,
   ChannelDeleteInput,
   ChannelDeleteOutput,
+  BrowserStatusOutput,
+  BrowserPageListInput,
+  BrowserPageListOutput,
+  BrowserNavigateInput,
+  BrowserNavigateOutput,
+  BrowserScreenshotInput,
+  BrowserScreenshotOutput,
   WorkflowDefinitionListInput,
   WorkflowDefinitionListOutput,
   WorkflowListInput,
@@ -1842,6 +1849,39 @@ const adaptGroupChannel = (raw: RawClient["server.channel"]) => ({
   delete: EndpointChannelDelete(raw),
 })
 
+const EndpointBrowserStatus = (raw: RawClient["server.browser"]) => () =>
+  preserveEffect<BrowserStatusOutput>()(raw["browser.status"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointBrowserPageList = (raw: RawClient["server.browser"]) => (input: BrowserPageListInput) =>
+  preserveEffect<BrowserPageListOutput>()(
+    raw["browser.page.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointBrowserNavigate = (raw: RawClient["server.browser"]) => (input: BrowserNavigateInput) =>
+  preserveEffect<BrowserNavigateOutput>()(
+    raw["browser.navigate"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { url: input["url"], tabId: input["tabId"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointBrowserScreenshot = (raw: RawClient["server.browser"]) => (input: BrowserScreenshotInput) =>
+  preserveEffect<BrowserScreenshotOutput>()(
+    raw["browser.screenshot"]({ params: { sessionID: input["sessionID"] }, payload: { tabId: input["tabId"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const adaptGroupBrowser = (raw: RawClient["server.browser"]) => ({
+  status: EndpointBrowserStatus(raw),
+  page: { list: EndpointBrowserPageList(raw) },
+  navigate: EndpointBrowserNavigate(raw),
+  screenshot: EndpointBrowserScreenshot(raw),
+})
+
 const EndpointWorkflowDefinitionList = (raw: RawClient["server.workflow"]) => (input: WorkflowDefinitionListInput) =>
   preserveEffect<WorkflowDefinitionListOutput>()(
     raw["workflow.definition.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
@@ -1974,6 +2014,7 @@ const adaptClient = (raw: RawClient) => ({
   task: adaptGroupTask(raw["server.task"]),
   mailbox: adaptGroupMailbox(raw["server.mailbox"]),
   channel: adaptGroupChannel(raw["server.channel"]),
+  browser: adaptGroupBrowser(raw["server.browser"]),
   workflow: adaptGroupWorkflow(raw["server.workflow"]),
   team: adaptGroupTeam(raw["server.team"]),
 })

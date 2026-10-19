@@ -1,5 +1,9 @@
 import { Supercode, isWorktreeError } from "@supercode/client"
 import type {
+  BrowserNavigated,
+  BrowserPage,
+  BrowserScreenshot,
+  BrowserStatus,
   ChannelInfo,
   ChannelPost,
   ChannelSummary,
@@ -124,6 +128,10 @@ export type SupercodeTransport = {
   switchModel(input: { sessionID: string; model: { id: string; providerID: string; variant?: string } }): Promise<void>
   sessionUltracode(sessionID: string): Promise<boolean>
   setSessionUltracode(sessionID: string, on: boolean): Promise<void>
+  browserStatus(): Promise<BrowserStatus>
+  browserPages(sessionID: string): Promise<BrowserPage[]>
+  browserNavigate(sessionID: string, input: { url: string; tabId?: number }): Promise<BrowserNavigated>
+  browserScreenshot(sessionID: string, input: { tabId?: number }): Promise<BrowserScreenshot>
   workflowDefinitions(sessionID: string): Promise<WorkflowDefinition[]>
   workflowRuns(sessionID: string): Promise<WorkflowRun1[]>
   recentWorkflowRuns(sessionID?: string, limit?: number): Promise<WorkflowRun1[]>
@@ -425,6 +433,18 @@ export function createSupercodeTransport(options?: {
       if (!ensured) throw new Error("No Supercode server is connected")
       const session = await ensured.session.get({ sessionID })
       await ensured.session.update({ sessionID, metadata: { ...session.metadata, ultracode: on } })
+    },
+    async browserStatus() {
+      return (await required()).browser.status()
+    },
+    async browserPages(sessionID) {
+      return (await required()).browser.page.list({ sessionID })
+    },
+    async browserNavigate(sessionID, input) {
+      return (await required()).browser.navigate({ sessionID, ...input })
+    },
+    async browserScreenshot(sessionID, input) {
+      return (await required()).browser.screenshot({ sessionID, ...input })
     },
     async workflowDefinitions(sessionID) {
       const ensured = await ensureClient()
