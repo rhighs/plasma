@@ -86,6 +86,8 @@ import { ReadToolFileSystem } from "../tool/read-filesystem.js"
 import { ReadTool } from "../tool/plugin/read.js"
 import { ShellTool } from "../tool/plugin/shell.js"
 import { SkillTool } from "../tool/plugin/skill.js"
+import { SettingsTool } from "../tool/plugin/settings.js"
+import { AgentSettings } from "../agent-settings.js"
 import { SubagentTool } from "../tool/plugin/subagent.js"
 import { OrchestrationTools } from "../tool/plugin/orchestration.js"
 import { WorkflowTool } from "../tool/plugin/workflow.js"
@@ -162,6 +164,7 @@ const services = [
   Shell.Service,
   ShellSelect.Service,
   Snapshot.Service,
+  AgentSettings.Service,
   Skill.Service,
   SkillDiscovery.Service,
   SkillUsage.Service,
@@ -223,6 +226,7 @@ export const requirements = LayerNode.group([
   Shell.node,
   ShellSelect.node,
   Snapshot.node,
+  AgentSettings.node,
   Skill.node,
   SkillDiscovery.node,
   SkillUsage.node,
@@ -270,6 +274,7 @@ const pre = [
   ShellTool.Plugin,
   WatchTool.Plugin,
   SkillTool.Plugin,
+  SettingsTool.Plugin,
   SubagentTool.Plugin,
   OrchestrationTools.Plugin,
   WorkflowTool.Plugin,

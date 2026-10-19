@@ -24,6 +24,32 @@ export type PaletteItem = FuzzyHit & {
 }
 
 const KEYWORD_PENALTY = 40
+const TYPO_PENALTY = 60
+const MIN_TYPO_LEN = 4
+
+const within1 = (a: string, b: string) => {
+  if (a === b) return true
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  if (a.length === b.length) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)
+  }
+  const [long, short] = a.length > b.length ? [a, b] : [b, a]
+  return long.slice(i + 1) === short.slice(i)
+}
+
+const typoMatch = (needle: string, text: string) => {
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+  return needle
+    .toLowerCase()
+    .split(/\s+/)
+    .every((t) => t.length >= MIN_TYPO_LEN && words.some((w) => within1(t, w)))
+}
 
 export function rankPalette(query: string, commands: PaletteCommand[], limit = 50): PaletteItem[] {
   const needle = query.trim()
@@ -43,7 +69,8 @@ export function rankPalette(query: string, commands: PaletteCommand[], limit = 5
   const hits = [
     ...cmds.flatMap((c) => {
       const hit = fuzzyMatch(needle, c.label)
-      return hit ? [{ ...c, ...hit }] : []
+      if (hit) return [{ ...c, ...hit }]
+      return typoMatch(needle, c.label) ? [{ ...c, score: -TYPO_PENALTY, positions: [] }] : []
     }),
     ...settingItems(needle),
   ]
@@ -74,7 +101,10 @@ function settingItems(needle: string): PaletteItem[] {
         .toLowerCase()
         .split(/\s+/)
         .every((t) => words.includes(t))
-    const hit = label ?? (inExtra ? { score: -KEYWORD_PENALTY, positions: [] } : null)
+    const typo = !label && !inExtra && typoMatch(needle, `${e.label} ${e.extra}`)
+    const hit =
+      label ??
+      (inExtra ? { score: -KEYWORD_PENALTY, positions: [] } : typo ? { score: -TYPO_PENALTY, positions: [] } : null)
     if (!hit) return []
     return [
       {

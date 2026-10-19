@@ -30,6 +30,8 @@ export const Info = Schema.Struct({
   name: Name,
   description: Schema.String.pipe(optional),
   autoinvoke: Schema.Boolean.pipe(optional),
+  /** Where the skill came from; on an ID collision project outranks user outranks bundled. */
+  scope: Schema.Literals(["bundled", "user", "project"]).pipe(optional),
   path: AbsolutePath,
   content: Schema.String,
 }).annotate({ identifier: "Skill.Info" })

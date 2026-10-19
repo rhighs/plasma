@@ -16,6 +16,7 @@ import { SkillDiscovery } from "../../skill/discovery.js"
 import { SkillFile } from "./skill-file.js"
 
 type Source = Skill.DirectorySource | Skill.UrlSource
+type Scoped = { source: Source; scope: "user" | "project" }
 
 export const Plugin = define({
   id: "supercode.config.skill",
@@ -77,25 +78,29 @@ export const Plugin = define({
     })
 
     const sources = () => {
-      const result: Source[] = []
-      const add = (source: Source) => {
-        if (result.some((item) => Skill.Source.equals(item, source))) return
-        result.push(source)
+      const result: Scoped[] = []
+      const add = (source: Source, scope: Scoped["scope"]) => {
+        if (result.some((item) => Skill.Source.equals(item.source, source))) return
+        result.push({ source, scope })
       }
-      const directory = (item: AbsolutePath) => add(Skill.DirectorySource.make({ type: "directory", path: item }))
-      const configured = (entries: Entry[]) => {
+      const directory = (item: AbsolutePath, scope: Scoped["scope"]) =>
+        add(Skill.DirectorySource.make({ type: "directory", path: item }), scope)
+      const configured = (entries: Entry[], scope: Scoped["scope"]) => {
         for (const entry of entries) {
           if (entry.type !== "directory") continue
-          directory(AbsolutePath.make(path.join(entry.path, "skill")))
-          directory(AbsolutePath.make(path.join(entry.path, "skills")))
+          directory(AbsolutePath.make(path.join(entry.path, "skill")), scope)
+          directory(AbsolutePath.make(path.join(entry.path, "skills")), scope)
         }
         for (const item of entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))) {
           if (URL.canParse(item) && /^(https?:)$/.test(new URL(item).protocol)) {
-            add(Skill.UrlSource.make({ type: "url", url: item }))
+            add(Skill.UrlSource.make({ type: "url", url: item }), scope)
             continue
           }
           const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
-          directory(AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)))
+          directory(
+            AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)),
+            scope,
+          )
         }
       }
       // Scope outranks origin: global compat < global config < project compat < project config.
@@ -103,14 +108,14 @@ export const Plugin = define({
         loaded.entries.findLastIndex(
           (entry) => entry.path !== undefined && FSUtil.contains(global.config, entry.path),
         ) + 1
-      loaded.layout.global.skills.forEach(directory)
-      configured(loaded.entries.slice(0, split))
-      loaded.layout.project.skills.forEach(directory)
-      configured(loaded.entries.slice(split))
+      loaded.layout.global.skills.forEach((item) => directory(item, "user"))
+      configured(loaded.entries.slice(0, split), "user")
+      loaded.layout.project.skills.forEach((item) => directory(item, "project"))
+      configured(loaded.entries.slice(split), "project")
       return result
     }
 
-    const load = Effect.fn("ConfigSkillPlugin.load")(function* (source: Source) {
+    const load = Effect.fn("ConfigSkillPlugin.load")(function* ({ source, scope }: Scoped) {
       const directories =
         source.type === "directory"
           ? [source.path]
@@ -142,7 +147,7 @@ export const Plugin = define({
             })
             continue
           }
-          skills.push(parsed.skill)
+          skills.push({ ...parsed.skill, scope })
         }
       }
       yield* Effect.logDebug("skill source loaded", {
@@ -168,7 +173,7 @@ export const Plugin = define({
         if (file) {
           yield* Effect.logInfo("skills rescanned", {
             file,
-            sources: current.map(Skill.Source.key),
+            sources: current.map((item) => Skill.Source.key(item.source)),
             skills: loaded.skills.map((skill) => skill.id),
           })
         }

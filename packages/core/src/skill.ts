@@ -37,16 +37,31 @@ export const available = (skills: ReadonlyArray<Info>, permissions: Permission.R
 const escape = (val: string) =>
   val.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 
+export const TEMPLATE_VERSION = 1
+export const MAX_ARGUMENTS = 16
+export const MAX_ARGUMENT_LENGTH = 4000
+
+export class ArgumentError extends Error {}
+
+export const checkArguments = (args: Readonly<Record<string, string>> | undefined) => {
+  const entries = Object.entries(args ?? {})
+  if (entries.length > MAX_ARGUMENTS) return new ArgumentError(`At most ${MAX_ARGUMENTS} skill arguments are allowed`)
+  const long = entries.find(([, v]) => v.length > MAX_ARGUMENT_LENGTH)
+  if (long) return new ArgumentError(`Skill argument ${long[0]} exceeds ${MAX_ARGUMENT_LENGTH} characters`)
+}
+
+const BOUNDARY = /<(\/?)(skill_content|skill_arguments)/gi
+
 export const hash = (skill: Info) => createHash("sha256").update(skill.content).digest("hex").slice(0, 16)
 
 export const toModelOutput = (skill: Info, files: ReadonlyArray<string>, args?: Readonly<Record<string, string>>) => {
   const directory = path.dirname(skill.path)
   const entries = Object.entries(args ?? {})
   return [
-    `<skill_content name="${escape(skill.name)}" id="${escape(skill.id)}" hash="${hash(skill)}" source="${escape(skill.path)}">`,
+    `<skill_content name="${escape(skill.name)}" id="${escape(skill.id)}" hash="${hash(skill)}" scope="${skill.scope ?? "unknown"}" template="${TEMPLATE_VERSION}" source="${escape(skill.path)}">`,
     `# Skill: ${skill.name}`,
     "",
-    skill.content.trim(),
+    skill.content.trim().replace(BOUNDARY, "<$1\u200b$2"),
     "",
     ...(entries.length
       ? [
@@ -73,6 +88,8 @@ export const prepare = Effect.fn("Skill.prepare")(function* (
   skill: Info,
   args?: Readonly<Record<string, string>>,
 ) {
+  const invalid = checkArguments(args)
+  if (invalid) return yield* Effect.fail(invalid)
   const directory = path.dirname(skill.path)
   const files =
     path.basename(skill.path) === "SKILL.md"

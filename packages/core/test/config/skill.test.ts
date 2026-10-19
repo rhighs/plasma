@@ -474,6 +474,8 @@ describe("ConfigSkillPlugin.Plugin", () => {
               discovered.compatibility,
               global,
             )
+            const scopes = Object.fromEntries((yield* skill.list()).map((item) => [item.id, item.scope]))
+            expect(scopes).toMatchObject({ a: "user", g: "user", b: "project", c: "project", d: "project" })
             const origin = Object.fromEntries((yield* skill.list()).map((item) => [item.id, item.description]))
             expect(origin).toEqual({
               a: path.join(global, "skills"),

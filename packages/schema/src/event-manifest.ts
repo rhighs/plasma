@@ -30,6 +30,7 @@ import { Pty } from "./pty.js"
 import { Reference } from "./reference.js"
 import { ServerEvent } from "./server-event.js"
 import { Shell } from "./shell.js"
+import { AgentSettings } from "./agent-settings.js"
 import { Skill } from "./skill.js"
 import { Task } from "./task.js"
 import { Team } from "./team.js"
@@ -66,6 +67,7 @@ const featureDefinitions = Event.inventory(
   ...Command.Event.Definitions,
   ...Config.Event.Definitions,
   ...Skill.Event.Definitions,
+  ...AgentSettings.Event.Definitions,
   ...Pty.Event.Definitions,
   ...PersistentPty.Event.Definitions,
   ...Shell.Event.Definitions,
