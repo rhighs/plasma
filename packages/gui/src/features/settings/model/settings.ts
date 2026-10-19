@@ -20,6 +20,7 @@ export type SettingsSectionId =
   | "providers"
   | "mcp"
   | "skills"
+  | "agents"
   | "conversations"
   | "assistants"
   | "inbox"
@@ -100,6 +101,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Skills",
     description: "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
+  },
+  {
+    id: "agents",
+    group: "agents",
+    label: "Saved agents",
+    description: "Agents saved from sessions, reusable from any Supercode client.",
+    keywords: "agent identity save reuse profile model instructions permissions",
   },
   {
     id: "conversations",

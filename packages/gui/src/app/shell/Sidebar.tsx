@@ -149,6 +149,7 @@ import { SearchableProjectPicker } from "../../features/projects/ui/SearchablePr
 import { useRailTooltip } from "./RailTooltip"
 import { useProjectMenu } from "./useProjectMenu"
 import { SessionFiltersMenu } from "../../features/sessions/ui/SessionFiltersMenu"
+import { SaveAgentDialog } from "../../features/agents/ui/SaveAgentDialog"
 import { LinkSessionWorkItemDialog } from "../../features/sessions/ui/LinkSessionWorkItemDialog"
 import { sessionReminderPresets } from "../../features/sessions/ui/sessionReminderPresets"
 import { formatReminderTime, reminderTime, type SessionReminder } from "../../features/sessions/model/sessionReminders"
@@ -566,6 +567,7 @@ function SidebarComponent({
     sessionId: string
   } | null>(null)
   const [linkingSession, setLinkingSession] = useState<SessionSummary | null>(null)
+  const [savingAgent, setSavingAgent] = useState<SessionSummary | null>(null)
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(() => new Set())
   const contextSelectionRef = useRef(false)
   const selectionAnchorRef = useRef<string | null>(null)
@@ -1067,6 +1069,9 @@ function SidebarComponent({
           },
         ]
       : []),
+    ...(!multipleMenuSessions && menuSessions[0]?.harness === "supercode" && menuSessions[0].providerSessionId
+      ? [{ kind: "item" as const, id: "save-agent", label: "Save as agent…" }]
+      : []),
     ...(!multipleMenuSessions && onSetSessionLinkedWorkItem
       ? [
           {
@@ -1196,6 +1201,10 @@ function SidebarComponent({
           console.error("Failed to copy session ID:", error)
         })
       }
+      return
+    }
+    if (id === "save-agent") {
+      setSavingAgent(menuSessions[0] ?? null)
       return
     }
     if (id === "link-work-item") {
@@ -1932,6 +1941,15 @@ function SidebarComponent({
           filters={sessionFilters}
           onChange={onSessionFiltersChange}
           onClose={() => setFilterMenu(null)}
+        />
+      ) : null}
+      {savingAgent?.providerSessionId ? (
+        <SaveAgentDialog
+          directory={cwd}
+          sessionID={savingAgent.providerSessionId}
+          sessionTitle={sessionDisplayTitle(savingAgent.title, savingAgent.harness)}
+          onSaved={() => setSavingAgent(null)}
+          onClose={() => setSavingAgent(null)}
         />
       ) : null}
       {linkingSession ? (
