@@ -8,8 +8,13 @@ describe("text harness selection", () => {
     expect(pickTextHarness()).toBe("supercode")
   })
 
-  it("keeps an available preferred native harness", () => {
+  it("prefers the server over an available preferred native harness", () => {
     setHarnessAvailability({ supercode: true, claude: true, codex: true })
+    expect(pickTextHarness("codex")).toBe("supercode")
+  })
+
+  it("falls back to the preferred native harness when the server is unavailable", () => {
+    setHarnessAvailability({ supercode: false, claude: true, codex: true })
     expect(pickTextHarness("codex")).toBe("codex")
   })
 

@@ -7,10 +7,11 @@ const TEXT_HARNESSES: HarnessId[] = ["supercode", "claude", "codex"]
 
 /** Pick the harness used for titles, commit messages, and PR text. */
 export function pickTextHarness(preferred?: HarnessId): HarnessId {
-  const ordered =
-    preferred && TEXT_HARNESSES.includes(preferred)
-      ? [preferred, ...TEXT_HARNESSES.filter((id) => id !== preferred)]
-      : TEXT_HARNESSES
+  const ordered = [
+    "supercode" as const,
+    ...(preferred && preferred !== "supercode" ? [preferred] : []),
+    ...TEXT_HARNESSES,
+  ]
   for (const id of ordered) {
     if (isHarnessAvailable(id)) return id
   }
