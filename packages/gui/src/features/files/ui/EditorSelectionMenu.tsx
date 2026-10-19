@@ -18,10 +18,12 @@ const BTN =
 export function EditorSelectionMenu({
   selection,
   isStale,
+  onReview,
   onDismiss,
 }: {
   selection: EditorSelectionTarget | null
   isStale: (anchor: SelectionAnchor) => boolean
+  onReview?: (anchor: SelectionAnchor, comment: string) => void
   onDismiss: () => void
 }) {
   const key = selection ? anchorKey(selection.anchor) : null
@@ -67,6 +69,17 @@ export function EditorSelectionMenu({
       return
     }
     requestAddToChat(formatSelectionContext(selection.anchor, comment), "plain")
+    drafts.delete(key!)
+    setComment("")
+    onDismiss()
+  }
+
+  const review = () => {
+    if (isStale(selection.anchor)) {
+      setStale(true)
+      return
+    }
+    onReview?.(selection.anchor, comment)
     drafts.delete(key!)
     setComment("")
     onDismiss()
@@ -124,6 +137,11 @@ export function EditorSelectionMenu({
           <MessageSquarePlus aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
           Add to chat
         </button>
+        {onReview ? (
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={review} className={BTN}>
+            Review
+          </button>
+        ) : null}
         {commenting ? <span className="ml-auto pr-1 text-[10px] text-content/35">{MOD}↩ to add</span> : null}
       </div>
     </Popover>
