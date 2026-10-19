@@ -1,6 +1,7 @@
 export * as LspClient from "./client.js"
 
 import { spawn } from "node:child_process"
+import { Option, Schema } from "effect"
 
 export interface Capabilities {
   readonly definition: boolean
@@ -50,6 +51,8 @@ export interface Opts {
 type Json = Record<string, unknown>
 type Pending = { resolve: (val: unknown) => void; reject: (err: Error) => void }
 
+const decodeJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
+
 const isObj = (val: unknown): val is Json => typeof val === "object" && val !== null
 
 export const connect = async (opts: Opts): Promise<Interface> => {
@@ -93,9 +96,13 @@ export const connect = async (opts: Opts): Promise<Interface> => {
     const len = Number(/Content-Length:\s*(\d+)/i.exec(buf.subarray(0, end).toString())?.[1])
     if (!Number.isFinite(len)) return fail(new Error("Malformed LSP frame"))
     if (buf.length < end + 4 + len) return
-    const msg: unknown = JSON.parse(buf.subarray(end + 4, end + 4 + len).toString())
+    const msg = decodeJson(buf.subarray(end + 4, end + 4 + len).toString())
     buf = buf.subarray(end + 4 + len)
-    if (isObj(msg)) handle(msg)
+    if (Option.isNone(msg)) {
+      proc.kill()
+      return fail(new Error("Malformed LSP frame"))
+    }
+    if (isObj(msg.value)) handle(msg.value)
     drain()
   }
 

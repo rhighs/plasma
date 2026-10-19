@@ -153,4 +153,20 @@ describe("lsp tool", () => {
       )
     }),
   )
+
+  it.live("falls back to text when the server emits a malformed frame", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const file = path.join(tmp.path, "a.ts")
+      yield* Effect.promise(() => Bun.write(file, "const foo = 1\nfoo\n"))
+      yield* withTools(tmp.path, (registry, lsp) =>
+        Effect.gen(function* () {
+          yield* configure(lsp, "garbage")
+          const res = yield* executeTool(registry, call({ op: "definition", path: file, line: 2, character: 1 }))
+          expect(res.output).toMatchObject({ backend: "text", semantic: false })
+          expect(res.output.reason).toContain("fake failed to answer")
+        }),
+      )
+    }),
+  )
 })

@@ -10,6 +10,10 @@ const send = (msg: object) => {
 type Msg = { id?: number; method?: string; params?: { textDocument: { uri: string; version: number } } }
 
 const handle = (msg: Msg) => {
+  if (msg.method === "initialize" && mode === "garbage") {
+    const bad = Buffer.from("{not json")
+    return void process.stdout.write(Buffer.concat([Buffer.from(`Content-Length: ${bad.length}\r\n\r\n`), bad]))
+  }
   if (msg.method === "initialize")
     return send({
       id: msg.id,
