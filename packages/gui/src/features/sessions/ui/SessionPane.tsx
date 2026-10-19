@@ -466,9 +466,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
       cancelAnimationFrame(frame)
     }
   }, [visible, navigatorReady, jumpRequest, navigateBlock, session.id])
-  const addSelectionToChat = useCallback((text: string, mode?: QuoteRequest["mode"]) => {
+  const addSelectionToChat = useCallback((text: string, mode?: QuoteRequest["mode"], files?: File[]) => {
     quoteRequestId.current += 1
-    setQuoteRequest({ id: quoteRequestId.current, text, mode })
+    setQuoteRequest({ id: quoteRequestId.current, text, mode, files })
   }, [])
   const acknowledgeQuote = useCallback((handledId: number) => {
     setQuoteRequest((current) => acknowledgeQuoteRequest(current, handledId))
@@ -502,8 +502,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
     if (!addToChatTarget) return
     const onAdd = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail
-      if (!detail?.text) return
-      addSelectionToChat(detail.text, detail.mode)
+      if (!detail?.text && !detail?.files?.length) return
+      addSelectionToChat(detail.text, detail.mode, detail.files)
     }
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd)
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd)
