@@ -1626,6 +1626,178 @@
         }
       }
     },
+    "/api/experimental/session/import/native/preview": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "experimental.session.nativePreview",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SessionNativeImport.Preview"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Parse a user-supplied Claude or Codex transcript and report its source, size, omitted content and continuation capabilities without storing anything.",
+        "summary": "Preview native CLI history",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "$ref": "#/components/schemas/SessionNativeImport.Source"
+                  },
+                  "content": {
+                    "type": "string"
+                  }
+                },
+                "required": ["source", "content"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/session/import/native": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "experimental.session.nativeImport",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "session": {
+                          "$ref": "#/components/schemas/Session.Info"
+                        },
+                        "deduped": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["session", "deduped"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Import the text history of a user-supplied Claude or Codex transcript as a Supercode session. Tool calls and attachments are omitted, provider runtime state is not recreated, and a repeated import of the same source conversation returns the existing session.",
+        "summary": "Import native CLI history",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "$ref": "#/components/schemas/SessionNativeImport.Source"
+                  },
+                  "content": {
+                    "type": "string"
+                  },
+                  "location": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Location.PublicRef"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["source", "content"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/session/{sessionID}/export": {
       "get": {
         "tags": ["session"],
@@ -5941,6 +6113,48 @@
         }
       }
     },
+    "/api/theme": {
+      "get": {
+        "tags": ["theme"],
+        "operationId": "theme.list",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ThemeListResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List validated declarative themes from the user's themes directory and from enabled extensions, resolved to flat semantic colors per mode, plus the themes that failed validation.",
+        "summary": "List themes"
+      }
+    },
     "/api/provider": {
       "get": {
         "tags": ["provider"],
@@ -9298,6 +9512,521 @@
         }
       }
     },
+    "/api/lsp/capabilities": {
+      "get": {
+        "tags": ["lsp"],
+        "operationId": "lsp.capabilities",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Lsp.Capability"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Report which semantic operations the configured language server for the file supports. A file with no configured server reports none.",
+        "summary": "Language server capabilities"
+      }
+    },
+    "/api/lsp/query": {
+      "post": {
+        "tags": ["lsp"],
+        "operationId": "lsp.query",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Lsp.Result"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "FileNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Go to definition, find references or list symbols through the configured language server, optionally against an unsaved buffer. Results with semantic false are labelled text matches. A revision that no longer matches the content is a conflict.",
+        "summary": "Navigate symbols",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Lsp.Query"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/wiki": {
+      "get": {
+        "tags": ["wiki"],
+        "operationId": "wiki.list",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Wiki.Index"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List the generated wiki pages of the location. An absent wiki is an empty index.",
+        "summary": "List wiki pages"
+      }
+    },
+    "/api/wiki/page": {
+      "get": {
+        "tags": ["wiki"],
+        "operationId": "wiki.read",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Wiki.Content"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "FileNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read one generated wiki page by its path relative to the wiki root. The wiki is read-only and the path cannot leave the wiki root.",
+        "summary": "Read wiki page"
+      }
+    },
+    "/api/codeview/ack": {
+      "post": {
+        "tags": ["codeview"],
+        "operationId": "codeview.ack",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "commandID": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["commandID"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "A client reports whether it applied, deferred or rejected an agent code view command. The agent is told it was shown only on an applied outcome.",
+        "summary": "Acknowledge code view command",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeView.Ack"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/command": {
       "get": {
         "tags": ["command"],
@@ -9474,10 +10203,116 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Retrieve currently registered skills.",
         "summary": "List skills"
+      }
+    },
+    "/api/skill/root": {
+      "get": {
+        "tags": ["skill"],
+        "operationId": "skill.roots",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Skill.Root"
+                      }
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Retrieve every skill source the server consulted, with whether it was found and how many skills it held.",
+        "summary": "List skill roots"
       }
     },
     "/api/watch": {
@@ -9749,6 +10584,178 @@
         },
         "description": "Stop a watcher and kill its command. Returns null when the watcher is unknown. Experimental: may change without compatibility guarantees.",
         "summary": "Stop a watcher"
+      }
+    },
+    "/api/presentation/{sessionID}": {
+      "get": {
+        "tags": ["presentation"],
+        "operationId": "presentation.get",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Presentation.Descriptor"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Return the server-owned, revision-fenced card descriptor for a Session. The descriptor is derived from the projected Session, so reconnects and replays observe the same revision. Experimental: may change without compatibility guarantees.",
+        "summary": "Get the execution card descriptor"
+      }
+    },
+    "/api/presentation/{sessionID}/action": {
+      "post": {
+        "tags": ["presentation"],
+        "operationId": "presentation.act",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Presentation.Outcome"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Run one named action of the current descriptor. The action is rejected when the descriptor, version or revision no longer matches or the action is not offered, and a retried client key replays the recorded outcome without repeating the action. Experimental: may change without compatibility guarantees.",
+        "summary": "Run a card action",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "descriptorID": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "actionID": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "clientKey": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  }
+                },
+                "required": ["descriptorID", "version", "revision", "actionID", "clientKey"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/api/rpc/{rpcID}/{method}": {
@@ -12462,6 +13469,347 @@
         }
       }
     },
+    "/api/repo-set": {
+      "get": {
+        "tags": ["repoSet"],
+        "operationId": "repoSet.list",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RepoSet.Info"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List saved repository sets that can be started as one task workspace.",
+        "summary": "List repository sets"
+      },
+      "post": {
+        "tags": ["repoSet"],
+        "operationId": "repoSet.create",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "RepoSet.Info",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoSet.Info"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ProjectNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Save a named set of known projects, each with an optional branch. A project may appear only once in a set.",
+        "summary": "Create repository set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoSet.CreateInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/repo-set/{setID}": {
+      "delete": {
+        "tags": ["repoSet"],
+        "operationId": "repoSet.remove",
+        "parameters": [
+          {
+            "name": "setID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RepoSetNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoSetNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Delete a saved repository set. Started tasks and their worktrees are kept.",
+        "summary": "Remove repository set"
+      }
+    },
+    "/api/repo-set/start": {
+      "post": {
+        "tags": ["repoSet"],
+        "operationId": "repoSet.start",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "RepoSet.Task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoSet.Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RepoSetStartError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RepoSetStartErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RepoSetNotFoundError | ProjectNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RepoSetNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProjectNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Create one worktree per member of the set on this host and record the task. If any member fails, worktrees created so far are removed and the failure reports what was rolled back.",
+        "summary": "Start repository task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoSet.StartInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/repo-set/task": {
+      "get": {
+        "tags": ["repoSet"],
+        "operationId": "repoSet.task.list",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RepoSet.Task"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List started repository tasks with the worktree directory of each member.",
+        "summary": "List repository tasks"
+      }
+    },
+    "/api/repo-set/task/{taskID}": {
+      "delete": {
+        "tags": ["repoSet"],
+        "operationId": "repoSet.task.remove",
+        "parameters": [
+          {
+            "name": "taskID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RepoSetNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoSetNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Forget the task grouping. Member worktrees are kept; remove them through the worktree routes.",
+        "summary": "Forget repository task"
+      }
+    },
     "/api/vcs": {
       "get": {
         "tags": ["vcs"],
@@ -15055,6 +16403,375 @@
         "summary": "Delete channel"
       }
     },
+    "/api/browser": {
+      "get": {
+        "tags": ["browser"],
+        "operationId": "browser.status",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Browser.Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Browser.Status"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Report whether the browser bridge and its extension are usable.",
+        "summary": "Browser bridge status"
+      }
+    },
+    "/api/session/{sessionID}/browser/page": {
+      "get": {
+        "tags": ["browser"],
+        "operationId": "browser.page.list",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Browser.Page"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List open browser tabs with the session that owns each one. Requires the browser permission.",
+        "summary": "List browser pages"
+      }
+    },
+    "/api/session/{sessionID}/browser/navigate": {
+      "post": {
+        "tags": ["browser"],
+        "operationId": "browser.navigate",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Browser.Navigated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Browser.Navigated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Open a URL in a new tab or navigate an existing tab, and make the session its owner. Requires the browser permission.",
+        "summary": "Navigate browser page",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Browser.NavigateInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/session/{sessionID}/browser/screenshot": {
+      "post": {
+        "tags": ["browser"],
+        "operationId": "browser.screenshot",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Browser.Screenshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Browser.Screenshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Capture a PNG of a tab the session owns, or of its latest tab when none is given. Requires the browser permission.",
+        "summary": "Capture browser page",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Browser.ScreenshotInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/session/{sessionID}/workflow/definition": {
       "get": {
         "tags": ["workflow"],
@@ -15397,6 +17114,309 @@
         },
         "description": "Recent workflow runs across sessions, newest first, optionally for one session.",
         "summary": "List recent workflow runs"
+      }
+    },
+    "/api/session/{sessionID}/workflow/design": {
+      "get": {
+        "tags": ["workflow"],
+        "operationId": "workflow.design.list",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Workflow.Design"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Saved role, task, dependency and review-gate designs visible to a session; each runs by name like any workflow.",
+        "summary": "List workflow designs"
+      },
+      "put": {
+        "tags": ["workflow"],
+        "operationId": "workflow.design.save",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Workflow.Design",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow.Design"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Validate and save a design as the next revision. Invalid dependencies, unknown roles or unbounded repair loops are rejected with the reasons; a stale expectedRevision conflicts. Saving never starts a run.",
+        "summary": "Save workflow design",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "design": {
+                    "$ref": "#/components/schemas/Workflow.Design"
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": ["project", "global"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "expectedRevision": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["design"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/session/{sessionID}/workflow/design/revise": {
+      "post": {
+        "tags": ["workflow"],
+        "operationId": "workflow.design.revise",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:sc_|ses)"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Workflow.Design",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workflow.Design"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Ask the model to create or change a design from a natural-language instruction. The result is a validated proposal and is not saved; save it to make it the next revision.",
+        "summary": "Revise workflow design",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "instruction": {
+                    "type": "string"
+                  },
+                  "design": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Workflow.Design"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["instruction"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/api/session/{sessionID}/workflow/interrupt": {
@@ -16134,6 +18154,122 @@
         "required": ["_tag", "agentID", "message"],
         "additionalProperties": false
       },
+      "Browser.Extension": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "browser": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Browser.NavigateInput": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "tabId": {
+            "type": "integer"
+          }
+        },
+        "required": ["url"],
+        "additionalProperties": false
+      },
+      "Browser.Navigated": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "loaded": {
+            "type": "boolean"
+          }
+        },
+        "required": ["tabId", "url", "loaded"],
+        "additionalProperties": false
+      },
+      "Browser.Page": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          }
+        },
+        "required": ["id", "active"],
+        "additionalProperties": false
+      },
+      "Browser.Screenshot": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer"
+          },
+          "mime": {
+            "type": "string",
+            "enum": ["image/png"]
+          },
+          "data": {
+            "type": "string",
+            "description": "Base64-encoded PNG"
+          }
+        },
+        "required": ["tabId", "mime", "data"],
+        "additionalProperties": false
+      },
+      "Browser.ScreenshotInput": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Browser.Status": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "paired": {
+            "type": "boolean"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "extension": {
+            "$ref": "#/components/schemas/Browser.Extension"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": ["available", "connected", "paired", "stale"],
+        "additionalProperties": false
+      },
       "Channel.Info": {
         "type": "object",
         "properties": {
@@ -16268,6 +18404,26 @@
         },
         "required": ["_tag", "channel", "message"],
         "additionalProperties": false
+      },
+      "CodeView.Ack": {
+        "type": "object",
+        "properties": {
+          "commandID": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/CodeView.Outcome"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": ["commandID", "outcome"],
+        "additionalProperties": false
+      },
+      "CodeView.Outcome": {
+        "type": "string",
+        "enum": ["applied", "deferred", "rejected"]
       },
       "Command.Info": {
         "type": "object",
@@ -20178,6 +22334,109 @@
         "required": ["directory"],
         "additionalProperties": false
       },
+      "Lsp.Capability": {
+        "type": "object",
+        "properties": {
+          "definition": {
+            "type": "boolean"
+          },
+          "references": {
+            "type": "boolean"
+          },
+          "symbols": {
+            "type": "boolean"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": ["definition", "references", "symbols"],
+        "additionalProperties": false
+      },
+      "Lsp.Item": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "character": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["path", "line", "character"],
+        "additionalProperties": false
+      },
+      "Lsp.Operation": {
+        "type": "string",
+        "enum": ["definition", "references", "symbols"]
+      },
+      "Lsp.Query": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "$ref": "#/components/schemas/Lsp.Operation"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "character": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "revision": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["op", "file", "line", "character"],
+        "additionalProperties": false
+      },
+      "Lsp.Result": {
+        "type": "object",
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": ["lsp", "text"]
+          },
+          "semantic": {
+            "type": "boolean"
+          },
+          "server": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Lsp.Item"
+            }
+          }
+        },
+        "required": ["backend", "semantic", "revision", "items"],
+        "additionalProperties": false
+      },
       "Mailbox.Info": {
         "type": "object",
         "properties": {
@@ -21499,6 +23758,160 @@
           }
         ]
       },
+      "Presentation.Action": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["open_diff"]
+              }
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": ["id", "label"],
+        "additionalProperties": false
+      },
+      "Presentation.Card": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["execution"]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "completed", "failed"]
+          },
+          "fallback": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Presentation.File"
+            },
+            "maxItems": 50
+          }
+        },
+        "required": ["kind", "title", "status", "fallback", "files"],
+        "additionalProperties": false
+      },
+      "Presentation.Descriptor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number",
+            "enum": [1]
+          },
+          "sessionID": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "card": {
+            "$ref": "#/components/schemas/Presentation.Card"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Presentation.Action"
+            },
+            "maxItems": 4
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["session"]
+              },
+              "updated": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["kind", "updated"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "version", "sessionID", "revision", "card", "actions", "source"],
+        "additionalProperties": false
+      },
+      "Presentation.File": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["path", "added", "removed"],
+        "additionalProperties": false
+      },
+      "Presentation.Outcome": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["completed", "rejected"]
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["stale", "unknown_descriptor", "unsupported_version", "unknown_action"]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "navigation": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["diff"]
+              },
+              "sessionID": {
+                "type": "string",
+                "pattern": "^(?:sc_|ses)"
+              }
+            },
+            "required": ["type", "sessionID"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["status", "revision", "duplicate"],
+        "additionalProperties": false
+      },
       "Project": {
         "type": "object",
         "properties": {
@@ -22153,6 +24566,163 @@
             "$ref": "#/components/schemas/Reference.GitSource"
           }
         ]
+      },
+      "RepoSet.CreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoSet.Member"
+            },
+            "minItems": 1
+          }
+        },
+        "required": ["name", "members"],
+        "additionalProperties": false
+      },
+      "RepoSet.Info": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoSet.Member"
+            }
+          },
+          "timeCreated": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["id", "name", "members", "timeCreated"],
+        "additionalProperties": false
+      },
+      "RepoSet.Member": {
+        "type": "object",
+        "properties": {
+          "projectID": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          }
+        },
+        "required": ["projectID"],
+        "additionalProperties": false
+      },
+      "RepoSet.StartInput": {
+        "type": "object",
+        "properties": {
+          "setID": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "setup": {
+            "type": "boolean"
+          }
+        },
+        "required": ["setID"],
+        "additionalProperties": false
+      },
+      "RepoSet.Task": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "setID": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepoSet.TaskMember"
+            }
+          },
+          "timeCreated": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["id", "setID", "name", "members", "timeCreated"],
+        "additionalProperties": false
+      },
+      "RepoSet.TaskMember": {
+        "type": "object",
+        "properties": {
+          "projectID": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          }
+        },
+        "required": ["projectID", "directory"],
+        "additionalProperties": false
+      },
+      "RepoSetNotFoundErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["RepoSetNotFoundError"]
+          },
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["_tag", "id", "message"],
+        "additionalProperties": false
+      },
+      "RepoSetStartErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["RepoSetStartError"]
+          },
+          "projectID": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "rolledBack": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rollbackFailed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["_tag", "projectID", "message", "rolledBack", "rollbackFailed"],
+        "additionalProperties": false
       },
       "Rpc.Input": {
         "type": "object",
@@ -23756,6 +26326,52 @@
             },
             "description": "Estimated share of `total` per category: characters over four per part, scaled so the categories add up to `total`."
           },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "$ref": "#/components/schemas/SessionContextBreakdown.Category"
+                },
+                "label": {
+                  "type": "string",
+                  "description": "What the entry is: an instruction source key, a tool name, or a history message type."
+                },
+                "source": {
+                  "type": "string"
+                },
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": ["category", "label", "tokens"],
+              "additionalProperties": false
+            },
+            "description": "What enters the next request, entry by entry, on the same scale as `categories`; history messages are grouped by type."
+          },
+          "omitted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "server": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": ["pending", "disabled", "failed", "needs_auth"]
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": ["server", "status"],
+              "additionalProperties": false
+            },
+            "description": "MCP servers that are not connected, so none of their tools or guidance are in the request."
+          },
           "compaction": {
             "type": "object",
             "properties": {
@@ -23775,7 +26391,7 @@
             "additionalProperties": false
           }
         },
-        "required": ["model", "limit", "total", "estimated", "categories"],
+        "required": ["model", "limit", "total", "estimated", "categories", "items", "omitted"],
         "additionalProperties": false
       },
       "SessionGenerateResponse": {
@@ -23854,6 +26470,76 @@
         },
         "required": ["data", "cursor"],
         "additionalProperties": false
+      },
+      "SessionNativeImport.Capabilities": {
+        "type": "object",
+        "properties": {
+          "nativeResume": {
+            "type": "boolean",
+            "enum": [false]
+          },
+          "contextHandoff": {
+            "type": "boolean",
+            "enum": [true]
+          }
+        },
+        "required": ["nativeResume", "contextHandoff"],
+        "additionalProperties": false
+      },
+      "SessionNativeImport.Preview": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/SessionNativeImport.Source"
+          },
+          "sourceID": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "number"
+          },
+          "bytes": {
+            "type": "number"
+          },
+          "created": {
+            "type": "number"
+          },
+          "updated": {
+            "type": "number"
+          },
+          "omitted": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "number"
+              },
+              "attachments": {
+                "type": "number"
+              }
+            },
+            "required": ["tools", "attachments"],
+            "additionalProperties": false
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/SessionNativeImport.Capabilities"
+          },
+          "sessionID": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          }
+        },
+        "required": ["source", "sourceID", "messages", "bytes", "omitted", "capabilities"],
+        "additionalProperties": false
+      },
+      "SessionNativeImport.Source": {
+        "type": "string",
+        "enum": ["claude", "codex"]
       },
       "SessionNotFoundErrorEncoded": {
         "type": "object",
@@ -24237,6 +26923,10 @@
           "autoinvoke": {
             "type": "boolean"
           },
+          "scope": {
+            "type": "string",
+            "enum": ["bundled", "user", "project"]
+          },
           "path": {
             "type": "string"
           },
@@ -24249,6 +26939,30 @@
         },
         "required": ["id", "name", "path", "content", "usage"],
         "additionalProperties": false
+      },
+      "Skill.Root": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["directory", "url"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["loaded", "missing", "unreadable", "unavailable"],
+            "description": "loaded: scanned. missing: the directory does not exist. unreadable: it exists but cannot be scanned. unavailable: a remote index produced no directories."
+          },
+          "skills": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["source", "type", "status", "skills"],
+        "additionalProperties": false,
+        "description": "A skill source the server consulted and what it found there."
       },
       "Skill.Usage": {
         "type": "object",
@@ -24486,6 +27200,131 @@
           }
         },
         "required": ["name", "sessionID", "agent"],
+        "additionalProperties": false
+      },
+      "Theme.Entry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["config", "extension"]
+          },
+          "extension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["light", "dark"]
+            }
+          },
+          "colors": {
+            "type": "object",
+            "properties": {
+              "light": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dark": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["id", "source", "modes", "colors", "issues"],
+        "additionalProperties": false
+      },
+      "Theme.Invalid": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["config", "extension"]
+          },
+          "extension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "source", "message"],
+        "additionalProperties": false
+      },
+      "Theme.List": {
+        "type": "object",
+        "properties": {
+          "themes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Theme.Entry"
+            }
+          },
+          "invalid": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Theme.Invalid"
+            }
+          }
+        },
+        "required": ["themes", "invalid"],
+        "additionalProperties": false
+      },
+      "ThemeListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Theme.List"
+          }
+        },
+        "required": ["data"],
         "additionalProperties": false
       },
       "TokenUsage.Info": {
@@ -24829,6 +27668,58 @@
         "required": ["url", "time"],
         "additionalProperties": false
       },
+      "Wiki.Content": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "modified": {
+            "type": "number"
+          }
+        },
+        "required": ["path", "content", "revision", "modified"],
+        "additionalProperties": false
+      },
+      "Wiki.Index": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Wiki.Page"
+            }
+          }
+        },
+        "required": ["root", "pages"],
+        "additionalProperties": false
+      },
+      "Wiki.Page": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modified": {
+            "type": "number"
+          }
+        },
+        "required": ["path", "size", "modified"],
+        "additionalProperties": false
+      },
       "Workflow.Definition": {
         "type": "object",
         "properties": {
@@ -24853,6 +27744,118 @@
           }
         },
         "required": ["name", "source"],
+        "additionalProperties": false
+      },
+      "Workflow.Design": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Workflow.DesignRole"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Workflow.DesignTask"
+            }
+          },
+          "source": {
+            "type": "string",
+            "enum": ["builtin", "project", "global", "dynamic"]
+          }
+        },
+        "required": ["name", "revision", "roles", "tasks"],
+        "additionalProperties": false
+      },
+      "Workflow.DesignGate": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["review", "test", "approval"]
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "repair": {
+            "$ref": "#/components/schemas/Workflow.DesignRepair"
+          }
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+      },
+      "Workflow.DesignRepair": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "max": {
+            "type": "number"
+          }
+        },
+        "required": ["task", "max"],
+        "additionalProperties": false
+      },
+      "Workflow.DesignRole": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
+      },
+      "Workflow.DesignTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gate": {
+            "$ref": "#/components/schemas/Workflow.DesignGate"
+          }
+        },
+        "required": ["id", "title", "prompt", "role", "dependsOn"],
         "additionalProperties": false
       },
       "Workflow.Detail": {
@@ -25034,6 +28037,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "setup": {
+            "type": "boolean"
           }
         },
         "required": ["projectID"],
@@ -25150,6 +28156,10 @@
       "description": "Experimental one-shot generation routes."
     },
     {
+      "name": "theme",
+      "description": "Declarative theme routes."
+    },
+    {
       "name": "provider",
       "description": "Experimental provider routes."
     },
@@ -25181,6 +28191,18 @@
       "description": "Experimental location-scoped filesystem routes."
     },
     {
+      "name": "lsp",
+      "description": "Location-scoped language server navigation routes."
+    },
+    {
+      "name": "wiki",
+      "description": "Read-only access to generated wiki pages."
+    },
+    {
+      "name": "codeview",
+      "description": "Client acknowledgements for agent code layout commands."
+    },
+    {
       "name": "command",
       "description": "Experimental command routes."
     },
@@ -25191,6 +28213,10 @@
     {
       "name": "watch",
       "description": "Watcher routes."
+    },
+    {
+      "name": "presentation",
+      "description": "Presentation descriptor routes."
     },
     {
       "name": "rpc",
@@ -25219,6 +28245,10 @@
     {
       "name": "worktree",
       "description": "Project-based worktree management routes."
+    },
+    {
+      "name": "repoSet",
+      "description": "Repository set and task workspace routes."
     },
     {
       "name": "vcs",
@@ -25253,6 +28283,10 @@
     {
       "name": "channel",
       "description": "Shared post logs inside one session tree."
+    },
+    {
+      "name": "browser",
+      "description": "Session-owned browser bridge routes."
     },
     {
       "name": "workflow",
