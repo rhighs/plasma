@@ -63,7 +63,7 @@ vi.mock("../../../shared/ui/Popover", () => ({
     ),
 }))
 
-import { ModelControlPills, ModelPicker } from "./ModelPicker"
+import { ModelControlPills, ModelPicker, modelSourceLabel } from "./ModelPicker"
 import {
   resetHarnessModelOverlays,
   resolveModel,
@@ -443,7 +443,7 @@ describe("model picker", () => {
     )
 
     const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
-    expect(trigger.getAttribute("aria-label")).toBe("Supercode, OpenCode Go, GPT-5.6 Luna")
+    expect(trigger.getAttribute("aria-label")).toBe("OpenCode Go, GPT-5.6 Luna")
     act(() => trigger.click())
     const modelRow = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
       button.textContent?.startsWith("Model"),
@@ -1292,5 +1292,15 @@ describe("model picker", () => {
     })
     expect(container.querySelector('[role="menu"][aria-label="Recently used models"]')).not.toBeNull()
     expect(container.querySelector('[role="menu"][aria-label="Model and settings"]')).toBeNull()
+  })
+})
+
+describe("modelSourceLabel", () => {
+  it("names a server-catalog model by its configured provider only", () => {
+    expect(modelSourceLabel({ harness: "supercode", provider: { id: "varco", name: "Varco" } })).toBe("Varco")
+  })
+
+  it("keeps the harness prefix for other harnesses", () => {
+    expect(modelSourceLabel({ harness: "codex", provider: { id: "x", name: "X" } })).toBe("Codex · X")
   })
 })

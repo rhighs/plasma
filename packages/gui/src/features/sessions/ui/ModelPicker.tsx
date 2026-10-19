@@ -221,6 +221,11 @@ function groupsByProvider(tab: ModelPickerTab, models: AgentModel[]): boolean {
   return tab !== "favorites" && models.some((item) => item.provider)
 }
 
+export function modelSourceLabel(item: Pick<AgentModel, "harness" | "provider">): string {
+  if (item.harness === "supercode" && item.provider) return item.provider.name
+  return [HARNESS_TITLE[item.harness], item.provider?.name].filter(Boolean).join(" · ")
+}
+
 /** Use the upstream provider when present, otherwise the model's harness. */
 function modelProvider(item: AgentModel): { id: string; name: string } {
   return item.provider ?? { id: item.harness, name: HARNESS_TITLE[item.harness] }
@@ -350,9 +355,11 @@ export function ModelPicker({
   const triggerEffortSetting = hideSettings ? undefined : effortSetting(current)
   const triggerEffortLabel = triggerEffortSetting ? settingValueLabel(triggerEffortSetting, values) : undefined
   const triggerModelName = current.harness === "claude" ? current.name.replace(/^Claude /, "") : current.name
-  const triggerTitle = [HARNESS_TITLE[current.harness], current.provider?.name, current.name, triggerEffortLabel]
-    .filter(Boolean)
-    .join(" · ")
+  const ariaSource =
+    current.harness === "supercode" && current.provider
+      ? `${current.provider.name},`
+      : `${HARNESS_TITLE[current.harness]}${current.provider ? `, ${current.provider.name},` : ""}`
+  const triggerTitle = [modelSourceLabel(current), current.name, triggerEffortLabel].filter(Boolean).join(" · ")
   const pickerHarnesses = useMemo(() => {
     void availabilityVersion
     void visibilityVersion
@@ -665,10 +672,7 @@ export function ModelPicker({
           triggerLabel ? `${triggerLabel} · ${triggerTitle}` : `${triggerTitle} · Recent models: right-click or ${MOD}.`
         }
         aria-label={
-          triggerLabel ??
-          `${HARNESS_TITLE[current.harness]}${current.provider ? `, ${current.provider.name},` : ""} ${current.name}${
-            triggerEffortLabel ? `, effort ${triggerEffortLabel}` : ""
-          }`
+          triggerLabel ?? `${ariaSource} ${current.name}${triggerEffortLabel ? `, effort ${triggerEffortLabel}` : ""}`
         }
         aria-keyshortcuts={`${MOD}.`}
         aria-expanded={open || recentMenu != null}
@@ -979,10 +983,7 @@ export function ModelPicker({
                 <HarnessIcon harness={item.harness} className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] leading-4">{item.name}</span>
-                  <span className="block truncate text-[11px] leading-4 text-content/45">
-                    {HARNESS_TITLE[item.harness]}
-                    {item.provider ? ` · ${item.provider.name}` : ""}
-                  </span>
+                  <span className="block truncate text-[11px] leading-4 text-content/45">{modelSourceLabel(item)}</span>
                 </span>
                 {selected ? <Check className="size-3.5 shrink-0 text-content/55" strokeWidth={2} /> : null}
               </button>

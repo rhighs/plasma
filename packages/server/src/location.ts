@@ -4,6 +4,8 @@ import { AbsolutePath } from "@supercode/core/schema"
 import { Plugin } from "@supercode/core/plugin"
 import { Session } from "@supercode/core/session"
 import { InvalidRequestError, ServiceUnavailableError } from "@supercode/protocol/errors"
+import os from "node:os"
+import path from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { HttpServerRequest } from "effect/unstable/http"
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
@@ -60,8 +62,14 @@ export function requestRef(request: HttpServerRequest.HttpServerRequest): Locati
     query.get("location[directory]") ||
     (request.headers["x-supercode-directory"] ? decode(request.headers["x-supercode-directory"]) : process.cwd())
   return Location.Ref.make({
-    directory: AbsolutePath.make(directory),
+    directory: AbsolutePath.make(expandHome(directory)),
   })
+}
+
+function expandHome(directory: string) {
+  if (directory === "~") return os.homedir()
+  if (directory.startsWith("~/")) return path.join(os.homedir(), directory.slice(2))
+  return directory
 }
 
 function decode(input: string) {
