@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { cleanupWorktree, inspectWorktrees, type WorktreeTransport } from "./worktreeCleanup"
+import { cleanupWorktree, confirmPhrase, inspectWorktrees, type WorktreeTransport } from "./worktreeCleanup"
 
 function server(init: { changes?: Record<string, string[] | Error>; sessions?: Record<string, number> } = {}) {
   const state = {
@@ -58,15 +58,24 @@ describe("worktree cleanup", () => {
     expect(state.calls).toEqual([])
   })
 
-  it("forces only after the shown reasons are confirmed", async () => {
+  it("forces only after the shown reasons are confirmed and the name is typed", async () => {
     const { t, state } = server({ changes: { "/wt/a": ["x.ts"] } })
-    expect(await cleanupWorktree(t, "p1", "/wt/a", ["dirty"])).toEqual({ kind: "removed" })
+    expect((await cleanupWorktree(t, "p1", "/wt/a", ["dirty"])).kind).toBe("confirm")
+    expect((await cleanupWorktree(t, "p1", "/wt/a", ["dirty"], "wt/a")).kind).toBe("confirm")
+    expect((await cleanupWorktree(t, "p1", "/wt/a", ["dirty"], "A")).kind).toBe("confirm")
+    expect(state.calls).toEqual([])
+    expect(await cleanupWorktree(t, "p1", "/wt/a", ["dirty"], "a")).toEqual({ kind: "removed" })
     expect(state.calls).toEqual([{ directory: "/wt/a", force: true }])
+  })
+
+  it("derives the phrase from the last path segment on either separator", () => {
+    expect(confirmPhrase("/wt/feature-x/")).toBe("feature-x")
+    expect(confirmPhrase("C:\\wt\\feature-x")).toBe("feature-x")
   })
 
   it("re-asks when state changed after confirmation", async () => {
     const { t, state } = server({ changes: { "/wt/a": ["x.ts"] }, sessions: { "/wt/a": 2 } })
-    expect((await cleanupWorktree(t, "p1", "/wt/a", ["dirty"])).kind).toBe("confirm")
+    expect((await cleanupWorktree(t, "p1", "/wt/a", ["dirty"], "a")).kind).toBe("confirm")
     expect(state.calls).toEqual([])
   })
 
@@ -80,7 +89,7 @@ describe("worktree cleanup", () => {
     expect(res.kind === "confirm" && res.row.reasons).toEqual(["dirty"])
     expect(state.calls).toEqual([{ directory: "/wt/a", force: false }])
     if (res.kind !== "confirm") return
-    expect(await cleanupWorktree(t, "p1", "/wt/a", res.row.reasons)).toEqual({ kind: "removed" })
+    expect(await cleanupWorktree(t, "p1", "/wt/a", res.row.reasons, "a")).toEqual({ kind: "removed" })
     expect(state.calls[1]).toEqual({ directory: "/wt/a", force: true })
   })
 })

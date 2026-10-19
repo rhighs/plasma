@@ -252,6 +252,16 @@ import type {
   WorktreeRemoveOutput,
   WorktreeRefreshInput,
   WorktreeRefreshOutput,
+  RepoSetListOutput,
+  RepoSetCreateInput,
+  RepoSetCreateOutput,
+  RepoSetRemoveInput,
+  RepoSetRemoveOutput,
+  RepoSetStartInput,
+  RepoSetStartOutput,
+  RepoSetTaskListOutput,
+  RepoSetTaskRemoveInput,
+  RepoSetTaskRemoveOutput,
   VcsGetInput,
   VcsGetOutput,
   VcsBaseInput,
@@ -2192,6 +2202,7 @@ export function make(options: ClientOptions) {
               branch: input["branch"],
               directory: input["directory"],
               name: input["name"],
+              setup: input["setup"],
             },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
@@ -2223,6 +2234,72 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+    },
+    repoSet: {
+      list: (requestOptions?: RequestOptions) =>
+        request<RepoSetListOutput>(
+          { method: "GET", path: `/api/repo-set`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
+          requestOptions,
+        ),
+      create: (input: RepoSetCreateInput, requestOptions?: RequestOptions) =>
+        request<RepoSetCreateOutput>(
+          {
+            method: "POST",
+            path: `/api/repo-set`,
+            body: { name: input["name"], members: input["members"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      remove: (input: RepoSetRemoveInput, requestOptions?: RequestOptions) =>
+        request<RepoSetRemoveOutput>(
+          {
+            method: "DELETE",
+            path: `/api/repo-set/${encodeURIComponent(input.setID)}`,
+            successStatus: 204,
+            declaredStatuses: [400, 401, 404],
+            empty: true,
+          },
+          requestOptions,
+        ),
+      start: (input: RepoSetStartInput, requestOptions?: RequestOptions) =>
+        request<RepoSetStartOutput>(
+          {
+            method: "POST",
+            path: `/api/repo-set/start`,
+            body: { setID: input["setID"], name: input["name"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      task: {
+        list: (requestOptions?: RequestOptions) =>
+          request<RepoSetTaskListOutput>(
+            {
+              method: "GET",
+              path: `/api/repo-set/task`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        remove: (input: RepoSetTaskRemoveInput, requestOptions?: RequestOptions) =>
+          request<RepoSetTaskRemoveOutput>(
+            {
+              method: "DELETE",
+              path: `/api/repo-set/task/${encodeURIComponent(input.taskID)}`,
+              successStatus: 204,
+              declaredStatuses: [400, 401, 404],
+              empty: true,
+            },
+            requestOptions,
+          ),
+      },
     },
     vcs: {
       get: (input?: VcsGetInput, requestOptions?: RequestOptions) =>

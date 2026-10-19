@@ -255,6 +255,16 @@ import type {
   WorktreeRemoveOutput,
   WorktreeRefreshInput,
   WorktreeRefreshOutput,
+  RepoSetListOutput,
+  RepoSetCreateInput,
+  RepoSetCreateOutput,
+  RepoSetRemoveInput,
+  RepoSetRemoveOutput,
+  RepoSetStartInput,
+  RepoSetStartOutput,
+  RepoSetTaskListOutput,
+  RepoSetTaskRemoveInput,
+  RepoSetTaskRemoveOutput,
   VcsGetInput,
   VcsGetOutput,
   VcsBaseInput,
@@ -1585,6 +1595,7 @@ const EndpointWorktreeCreate = (raw: RawClient["server.worktree"]) => (input: Wo
         branch: input["branch"],
         directory: input["directory"],
         name: input["name"],
+        setup: input["setup"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -1606,6 +1617,44 @@ const adaptGroupWorktree = (raw: RawClient["server.worktree"]) => ({
   create: EndpointWorktreeCreate(raw),
   remove: EndpointWorktreeRemove(raw),
   refresh: EndpointWorktreeRefresh(raw),
+})
+
+const EndpointRepoSetList = (raw: RawClient["server.repoSet"]) => () =>
+  preserveEffect<RepoSetListOutput>()(raw["repoSet.list"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointRepoSetCreate = (raw: RawClient["server.repoSet"]) => (input: RepoSetCreateInput) =>
+  preserveEffect<RepoSetCreateOutput>()(
+    raw["repoSet.create"]({ payload: { name: input["name"], members: input["members"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointRepoSetRemove = (raw: RawClient["server.repoSet"]) => (input: RepoSetRemoveInput) =>
+  preserveEffect<RepoSetRemoveOutput>()(
+    raw["repoSet.remove"]({ params: { setID: input["setID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointRepoSetStart = (raw: RawClient["server.repoSet"]) => (input: RepoSetStartInput) =>
+  preserveEffect<RepoSetStartOutput>()(
+    raw["repoSet.start"]({ payload: { setID: input["setID"], name: input["name"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointRepoSetTaskList = (raw: RawClient["server.repoSet"]) => () =>
+  preserveEffect<RepoSetTaskListOutput>()(raw["repoSet.task.list"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointRepoSetTaskRemove = (raw: RawClient["server.repoSet"]) => (input: RepoSetTaskRemoveInput) =>
+  preserveEffect<RepoSetTaskRemoveOutput>()(
+    raw["repoSet.task.remove"]({ params: { taskID: input["taskID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupRepoSet = (raw: RawClient["server.repoSet"]) => ({
+  list: EndpointRepoSetList(raw),
+  create: EndpointRepoSetCreate(raw),
+  remove: EndpointRepoSetRemove(raw),
+  start: EndpointRepoSetStart(raw),
+  task: { list: EndpointRepoSetTaskList(raw), remove: EndpointRepoSetTaskRemove(raw) },
 })
 
 const EndpointVcsGet = (raw: RawClient["server.vcs"]) => (input?: VcsGetInput) =>
@@ -1966,6 +2015,7 @@ const adaptClient = (raw: RawClient) => ({
   shell: adaptGroupShell(raw["server.shell"]),
   reference: adaptGroupReference(raw["server.reference"]),
   worktree: adaptGroupWorktree(raw["server.worktree"]),
+  repoSet: adaptGroupRepoSet(raw["server.repoSet"]),
   vcs: adaptGroupVcs(raw["server.vcs"]),
   debug: adaptGroupDebug(raw["server.debug"]),
   migration: adaptGroupMigration(raw["server.migration"]),

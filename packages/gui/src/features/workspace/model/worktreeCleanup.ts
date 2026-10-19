@@ -16,6 +16,10 @@ export type WorktreeRow = {
 
 export type CleanupResult = { kind: "removed" } | { kind: "confirm"; row: WorktreeRow }
 
+export function confirmPhrase(directory: string) {
+  return directory.split(/[\\/]/).filter(Boolean).at(-1) ?? directory
+}
+
 export async function inspectWorktrees(t: WorktreeTransport, directory: string) {
   const project = (await t.projects()).find((p) => p.canonical === directory || p.sandboxes.includes(directory))
   if (!project) return { projectID: undefined, rows: [] as WorktreeRow[] }
@@ -41,8 +45,10 @@ export async function cleanupWorktree(
   projectID: string,
   directory: string,
   confirmed: readonly WorktreeReason[] = [],
+  typed = "",
 ): Promise<CleanupResult> {
   const row = await inspectOne(t, directory)
+  if (confirmed.length > 0 && typed !== confirmPhrase(directory)) return { kind: "confirm", row }
   if (row.reasons.some((r) => !confirmed.includes(r))) return { kind: "confirm", row }
   const res = await t.removeWorktree({ projectID, directory, force: row.reasons.length > 0 || confirmed.length > 0 })
   if (res === "removed") return { kind: "removed" }

@@ -233,7 +233,7 @@ const layer = Layer.effect(
           replace: true,
         }),
       )
-      const command = row.commands?.start?.trim()
+      const command = input.setup === false ? undefined : row.commands?.start?.trim()
       if (command) {
         const windows = process.platform === "win32"
         yield* processService

@@ -16,6 +16,7 @@ import { PersistentPty } from "@supercode/core/persistent-pty"
 import { Watch } from "@supercode/core/watch"
 import { Project } from "@supercode/core/project"
 import { Worktree } from "@supercode/core/worktree"
+import { RepoSet } from "@supercode/core/repo-set"
 import { Session } from "@supercode/core/session"
 import { Instance } from "@supercode/core/instance/service"
 import { SessionTransfer } from "@supercode/core/session/transfer"
@@ -64,6 +65,7 @@ const applicationServiceNodes = [
   Job.node,
   Project.node,
   Worktree.node,
+  RepoSet.node,
   Session.node,
   Instance.node,
   SessionTransfer.node,
