@@ -29,7 +29,7 @@ The GUI is a client of the Supercode server, like the TUI. It reaches the server
 | Supercode integration | Adapter and transport on `@supercode/client`, native discovery of the live local or stable service, provider and model catalog, `/connect`, text prompts, server-backed MCP, skills and runtime settings | Recorded unit, native and probe runs in [UPSTREAM.md](UPSTREAM.md); `scripts/probe-supercode-server.ts` against a live server |
 | Legacy migration code | Claude Code and Codex CLI adapters, SSH remote client and local assistants remain as legacy code. They are not an alternative architecture: new work goes through the server, and these paths are being removed or moved behind it | [trim candidates](docs/trim-candidates.md) |
 | Deferred | Title generation, richer tool-row activity mapping, remaining panels from the trim ledger, a browser-only run against a remote server, and reconnect and detach checks across GUI and TUI | Not implemented or not validated |
-| Release | Preview builds from the root `gui-release` workflow; Windows unsigned, macOS ad-hoc signed, no updater feed | [releasing](docs/releasing.md); `test/release-gate.test.ts`, `test/appimage-host-libs.test.ts` |
+| Release | Preview builds from the root `gui-release` workflow; Windows unsigned, macOS ad-hoc signed, no updater feed. The workflow gates builds on version, root check and GUI tests, asserts the AppImage uses host libraries, and verifies the release set against `SHA256SUMS` before publishing. `release:rollback` checks that a prior commit is a redeployable ancestor. Not yet done: AppImage launch on real Wayland/X11 hosts, signing, Coolify backup/restore and rollback drills, HTTPS smoke | [releasing](docs/releasing.md); `test/release-gate.test.ts`, `test/appimage-host-libs.test.ts` |
 
 Recorded test, build and probe results are not interactive desktop validation. No platform build in this document has been validated by hand on a running desktop unless [UPSTREAM.md](UPSTREAM.md) says so, and a build on one operating system does not validate the others.
 
@@ -184,6 +184,8 @@ bun run check                         # canonical repository lint + typecheck
 bun run --cwd packages/gui typecheck  # focused GUI typecheck (tsgo, never tsc)
 bun run --cwd packages/gui test       # GUI's Vitest suite
 bun run --cwd packages/gui build      # web assets only
+bun run --cwd packages/gui verify:appimage [file]  # after build:linux: no bundled libraries, notices present
+bun run --cwd packages/gui release:rollback <ref>  # prior commit is an ancestor with consistent versions
 ```
 
 For native checks, run `cargo check --locked` or `cargo test --locked` from `packages/gui`. The native workspace sits outside Bun/turbo; `bun install` and the TypeScript checks do not compile it.
