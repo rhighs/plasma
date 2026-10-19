@@ -71,7 +71,12 @@ describe("supercode adapter", () => {
       directory: "/repo",
       model: undefined,
     })
-    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_1", text: "hello", id: undefined, skills: undefined })
+    expect(prompt).toHaveBeenCalledWith({
+      sessionID: "sc_1",
+      text: "hello",
+      id: expect.stringMatching(/^msg_/),
+      skills: undefined,
+    })
     expect(onAccepted).toHaveBeenCalledOnce()
     // The turn is still pending: the server owns execution until it settles.
     ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
@@ -88,7 +93,12 @@ describe("supercode adapter", () => {
     await vi.waitFor(() => expect(prompt).toHaveBeenCalled())
 
     expect(createSession).not.toHaveBeenCalled()
-    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_existing", text: "again", id: undefined, skills: undefined })
+    expect(prompt).toHaveBeenCalledWith({
+      sessionID: "sc_existing",
+      text: "again",
+      id: expect.stringMatching(/^msg_/),
+      skills: undefined,
+    })
     ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_existing")
     await sending
   })
@@ -114,7 +124,7 @@ describe("supercode adapter", () => {
       expect(prompt).toHaveBeenCalledWith({
         sessionID: "sc_existing",
         text: "/review inspect",
-        id: undefined,
+        id: expect.stringMatching(/^msg_/),
         skills: ["server-only"],
       }),
     )
@@ -127,7 +137,12 @@ describe("supercode adapter", () => {
       text: "/review next",
       skillIDs: ["server-only"],
     })
-    expect(prompt).toHaveBeenLastCalledWith({ sessionID: "sc_existing", text: "/review next", skills: ["server-only"] })
+    expect(prompt).toHaveBeenLastCalledWith({
+      sessionID: "sc_existing",
+      id: expect.stringMatching(/^msg_/),
+      text: "/review next",
+      skills: ["server-only"],
+    })
   })
 
   it("creates new sessions with exact custom provider, model, and variant", async () => {
@@ -278,6 +293,70 @@ describe("supercode adapter", () => {
     emit("sc_btw", { type: "message.delta", text: "ok" })
     settle("sc_btw")
     await expect(running).resolves.toBe("ok")
+  })
+})
+
+describe("supercode adapter reconnect", () => {
+  it("retries a failed prompt with the same id and reports unknown delivery if it keeps failing", async () => {
+    const ids: (string | undefined)[] = []
+    const prompt = vi.fn(async (input: { id?: string }) => {
+      ids.push(input.id)
+      throw new Error("socket closed")
+    })
+    const transport = stubTransport({ prompt })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    await expect(adapter.sendTurn(turn("hello", () => undefined))).rejects.toThrow(/delivery is unknown/)
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toMatch(/^msg_/)
+    expect(ids[1]).toBe(ids[0])
+  })
+
+  it("accepts the turn when the retry of an uncertain prompt succeeds", async () => {
+    let calls = 0
+    const prompt = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) throw new Error("socket closed")
+    })
+    const transport = stubTransport({ prompt })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    const onAccepted = vi.fn()
+    const sending = adapter.sendTurn({ ...turn("hello", () => undefined), onAccepted })
+    await vi.waitFor(() => expect(onAccepted).toHaveBeenCalledOnce())
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
+    await sending
+    expect(prompt).toHaveBeenCalledTimes(2)
+  })
+
+  it("surfaces connection states and a lost log as events instead of swallowing them", async () => {
+    const events: HarnessEvent[] = []
+    const transport = stubTransport({
+      follow: async (_id, _signal, _onEvent, _onSettled, onReady, onState) => {
+        onReady?.()
+        onState?.("reconnecting")
+        onState?.("offline")
+        throw new Error("The Supercode server is unreachable")
+      },
+    })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    await adapter.sendTurn(turn("hello", (event) => events.push(event)))
+    expect(events).toContainEqual({ type: "status", key: "connection", text: "Reconnecting" })
+    expect(events).toContainEqual({ type: "status", key: "connection", text: "Offline" })
+    expect(events).toContainEqual({ type: "session.error", message: "The Supercode server is unreachable" })
+  })
+
+  it("detaching the GUI does not interrupt the server session", async () => {
+    const interrupt = vi.fn(async () => undefined)
+    const transport = stubTransport({ interrupt })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    const sending = adapter.sendTurn(turn("hello", () => undefined))
+    await vi.waitFor(() => expect(transport.prompt).toHaveBeenCalled())
+    await adapter.stopSession("thread-1")
+    await sending
+    expect(interrupt).not.toHaveBeenCalled()
   })
 })
 
