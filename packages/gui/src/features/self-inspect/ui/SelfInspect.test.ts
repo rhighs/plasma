@@ -204,6 +204,9 @@ it("omits container text and redacts credentials", () => {
   expect(t.omitted).toContain("container-text")
   expect(redact("Authorization: Bearer abcdefghijklmnop")).not.toContain("abcdefghijklmnop")
   expect(redact("postgres://user:pw@host/db")).not.toContain("pw@")
+  expect(redact("access_token=abc123")).not.toContain("abc123")
+  expect(redact('{"client_secret":"x1"}')).not.toContain("x1")
+  expect(redact('password: "my long pass"')).not.toContain("long pass")
 })
 
 it("survives unavailable storage", () => {

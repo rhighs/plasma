@@ -50,8 +50,12 @@ describe("EnduranceReport", () => {
         input({
           expected: "token=abcdef123456 should work",
           actual: "Authorization: Bearer abcdefghijkl1234",
-          steps: "used sk-abcdefghijklmnop and postgres://user:pw@host/db",
-          evidence: JSON.stringify({ password: "hunter2", note: "key AKIAABCDEFGHIJKLMNOP" }),
+          steps: 'used sk-abcdefghijklmnop and postgres://user:pw@host/db password: "my long pass"',
+          evidence: JSON.stringify({
+            password: "hunter2",
+            client_secret: "x1y2z3",
+            note: "key AKIAABCDEFGHIJKLMNOP access_token=tok99 ",
+          }),
         }),
       ),
     )
@@ -64,6 +68,9 @@ describe("EnduranceReport", () => {
       "sk-abcdefghijklmnop",
       "user:pw",
       "hunter2",
+      "x1y2z3",
+      "tok99",
+      "long pass",
       "AKIAABCDEFGHIJKLMNOP",
     ])
       expect(sent).not.toContain(leak)
