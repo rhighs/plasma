@@ -9,13 +9,10 @@ import type {
   MailboxInfo,
   McpAddInput,
   McpServer,
-<<<<<<< HEAD
   PresentationDescriptor,
   PresentationOutcome,
   SessionContextBreakdownOutput,
-=======
   ReportEnduranceInput,
->>>>>>> self-inspect-2
   SessionInfo,
   SessionNativeImportPreview,
   SessionNativeImportSource,
