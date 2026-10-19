@@ -3,6 +3,7 @@ import type { ApprovalDecision, HarnessEvent, SendTurnInput, SteerTurnInput } fr
 import { applyGoal, readGoal, withGoal } from "../../../../features/sessions/model/goalCommand"
 import { refreshSupercodeCatalog } from "./supercodeCatalog"
 import type { UserQuestion, UserQuestionReply } from "../../../../features/sessions/model/userQuestion"
+import { clearQuestionDraft } from "../../../../features/sessions/model/questionDraft"
 import { answerFromReply, isQuestionForm, questionsFromForm } from "./supercodeQuestions"
 import { createSupercodeTransport, type SupercodeTransport } from "./supercodeTransport"
 
@@ -15,11 +16,13 @@ type BoundSession = {
   /** Callback that releases a pending `sendTurn` when the turn settles. */
   settled: (() => void) | null
   onEvent: ((event: HarnessEvent) => void) | null
-  questions: Map<number, { formID: string; questions: UserQuestion[] }>
+  questions: Map<number, { formID: string; questions: UserQuestion[]; expiresAt?: number }>
   nextRequest: number
 }
 
 const FORM_POLL_MS = 1000
+
+const draftKey = (formID: string) => `form:${formID}`
 
 /**
  * The Supercode adapter: the GUI's agent surface. The server owns sessions,
@@ -117,7 +120,9 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     for (const [requestId, entry] of bound.questions) {
       if (live.has(entry.formID)) continue
       bound.questions.delete(requestId)
-      onEvent({ type: "question.resolved", requestId, decision: "cancelled" })
+      clearQuestionDraft(draftKey(entry.formID))
+      const expired = entry.expiresAt != null && Date.now() >= entry.expiresAt
+      onEvent({ type: "question.resolved", requestId, decision: expired ? "expired" : "cancelled" })
     }
     const known = new Set([...bound.questions.values()].map((entry) => entry.formID))
     for (const form of pending) {
@@ -125,8 +130,16 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       const questions = questionsFromForm(form)
       if (questions.length === 0) continue
       const requestId = bound.nextRequest++
-      bound.questions.set(requestId, { formID: form.id, questions })
-      onEvent({ type: "question.asked", requestId, title: form.title, questions })
+      const expiresAt = typeof form.metadata?.expiresAt === "number" ? form.metadata.expiresAt : undefined
+      bound.questions.set(requestId, { formID: form.id, questions, ...(expiresAt == null ? {} : { expiresAt }) })
+      onEvent({
+        type: "question.asked",
+        requestId,
+        title: form.title,
+        questions,
+        draftKey: draftKey(form.id),
+        ...(expiresAt == null ? {} : { expiresAt }),
+      })
     }
   }
 
@@ -179,7 +192,13 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       const sessionID = bound.sessionId
       const resolve = (decision: "answered" | "skipped" | "cancelled") => {
         bound.questions.delete(requestId)
-        bound.onEvent?.({ type: "question.resolved", requestId, decision })
+        clearQuestionDraft(draftKey(entry.formID))
+        bound.onEvent?.({
+          type: "question.resolved",
+          requestId,
+          decision,
+          ...(reply.kind === "answered" ? { reply } : {}),
+        })
       }
       if (reply.kind === "skipped") {
         void transport

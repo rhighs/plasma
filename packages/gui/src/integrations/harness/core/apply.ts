@@ -16,6 +16,7 @@ import { taskListText } from "../../../features/sessions/model/taskList"
 import { isReviewablePlan } from "../../../features/sessions/model/plan"
 import { resolveModel } from "../../../features/sessions/model/models"
 import type { HarnessEvent } from "./types"
+import { questionResult, questionResultText } from "../../../features/sessions/model/userQuestion"
 import { usageLimitFromError } from "../../../features/sessions/model/usageLimit"
 
 /** Apply one delivery batch without copying the transcript for every token. */
@@ -99,6 +100,8 @@ export function applyHarnessEvent(session: Session, event: HarnessEvent): Sessio
           questions: event.questions,
           ...(event.title ? { title: event.title } : {}),
           ...(event.autoResolveAt != null ? { autoResolveAt: event.autoResolveAt } : {}),
+          ...(event.draftKey ? { draftKey: event.draftKey } : {}),
+          ...(event.expiresAt != null ? { expiresAt: event.expiresAt } : {}),
         },
       }
     case "question.updated":
@@ -111,10 +114,19 @@ export function applyHarnessEvent(session: Session, event: HarnessEvent): Sessio
             },
           }
         : session
-    case "question.resolved":
-      return session.pendingQuestion?.requestId === event.requestId
-        ? { ...session, pendingQuestion: undefined }
-        : session
+    case "question.resolved": {
+      const pending = session.pendingQuestion
+      if (pending?.requestId !== event.requestId) return session
+      const cleared = { ...session, pendingQuestion: undefined }
+      if (!event.reply && event.decision !== "expired") return cleared
+      const result = questionResult(pending.questions, event.decision, event.reply)
+      return appendBlock(cleared, {
+        id: crypto.randomUUID(),
+        role: "system",
+        text: questionResultText(result),
+        questionResult: result,
+      })
+    }
     case "context":
       return {
         ...session,

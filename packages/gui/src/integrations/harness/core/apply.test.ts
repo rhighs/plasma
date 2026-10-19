@@ -1349,6 +1349,35 @@ describe("clarifying questions", () => {
     expect(session.pendingQuestion).toBeUndefined()
   })
 
+  it("records the submitted answers in the transcript", () => {
+    let session = newSession("claude", "/repo")
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 3, questions })
+    session = applyHarnessEvent(session, {
+      type: "question.resolved",
+      requestId: 3,
+      decision: "answered",
+      reply: { kind: "answered", answers: { "Which file?": ["b.ts"] } },
+    })
+    expect(session.blocks).toHaveLength(1)
+    expect(session.blocks[0].questionResult).toEqual({
+      status: "answered",
+      items: [{ prompt: "Which file?", answers: ["b.ts"] }],
+    })
+  })
+
+  it("records an expired form without answers and ignores a stale resolution", () => {
+    let session = newSession("claude", "/repo")
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 3, questions })
+    const stale = applyHarnessEvent(session, { type: "question.resolved", requestId: 9, decision: "expired" })
+    expect(stale).toBe(session)
+    session = applyHarnessEvent(session, { type: "question.resolved", requestId: 3, decision: "expired" })
+    expect(session.pendingQuestion).toBeUndefined()
+    expect(session.blocks[0].questionResult).toEqual({
+      status: "expired",
+      items: [{ prompt: "Which file?", answers: [] }],
+    })
+  })
+
   it("drops a parked prompt when the turn stops", () => {
     let session = newSession("claude", "/repo")
     session = applyHarnessEvent(session, {

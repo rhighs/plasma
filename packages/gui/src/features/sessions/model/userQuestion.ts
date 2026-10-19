@@ -24,6 +24,35 @@ export type UserQuestionPrompt = {
   questions: UserQuestion[]
   /** Deadline owned by the harness; interaction can disable automatic skipping. */
   autoResolveAt?: number
+  draftKey?: string
+  expiresAt?: number
+}
+
+export type UserQuestionStatus = "answered" | "skipped" | "cancelled" | "expired"
+
+export type QuestionResult = {
+  status: UserQuestionStatus
+  items: { header?: string; prompt: string; answers: string[] }[]
+}
+
+export function questionResultText(result: QuestionResult): string {
+  const lines = result.items.map((item) => `${item.prompt}: ${item.answers.join(", ") || "No answer"}`)
+  return [`Questions ${result.status}`, ...lines].join("\n")
+}
+
+export function questionResult(
+  questions: UserQuestion[],
+  status: UserQuestionStatus,
+  reply?: UserQuestionReply,
+): QuestionResult {
+  return {
+    status,
+    items: questions.map((question) => ({
+      ...(question.header ? { header: question.header } : {}),
+      prompt: question.prompt,
+      answers: reply?.kind === "answered" ? selectedAnswerLabels(question, reply) : [],
+    })),
+  }
 }
 
 export type UserQuestionReply =

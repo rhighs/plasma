@@ -1,3 +1,4 @@
+import { QuestionResult } from "./QuestionResult"
 import {
   ArrowUp,
   Check,
@@ -1996,6 +1997,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
     if (block.interjection) {
       return <InterjectionDivider block={block} />
     }
+    if (block.questionResult) return <QuestionResult result={block.questionResult} embedded={embedded} />
     return (
       <div className={`${embedded ? "" : "px-4"} py-2 text-content/50`}>
         <pre className="min-w-0 whitespace-pre-wrap break-words">{block.text}</pre>

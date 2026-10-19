@@ -2,7 +2,7 @@ export * as QuestionTool from "./question.js"
 
 import type { Context } from "@supercode/plugin/effect/plugin"
 import { ToolFailure } from "@supercode/ai"
-import { Effect, Schema } from "effect"
+import { Clock, Duration, Effect, Option, Schema } from "effect"
 import { Form } from "../../form.js"
 import { Permission } from "../../permission.js"
 import { Question } from "@supercode/schema/question"
@@ -19,12 +19,13 @@ Usage notes:
 - Ask every open question in one call: the user answers all of them in a single submission
 - A "Type your own answer" option is added automatically; don't include a separate option for free form answers, or set \`custom: false\` to restrict to the listed options
 - Set \`required: true\` on questions that must be answered before the user can submit
+- Set \`kind\` to confirm (yes/no), choice, multi or text (free text, no options); it is inferred when omitted
+- Several questions in one call are shown as one form and submitted together
+- Set \`expiresInSeconds\` only when an unanswered form should stop blocking you
 - Set \`multiple: true\` to allow selecting more than one option
 - If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label`
 
-export const Input = Schema.Struct({
-  questions: Schema.Array(Question.Prompt).check(Schema.isNonEmpty()).annotate({ description: "Questions to ask" }),
-})
+export const Input = Question.Group
 
 export const Output = Schema.Struct({
   answers: Schema.Array(Question.Answer),
@@ -62,70 +63,67 @@ export const Plugin = {
           input: Input,
           output: Output,
           execute: (input, context) =>
-            permission
-              .assert({
-                action: "question",
-                resources: ["*"],
+            Effect.gen(function* () {
+              yield* permission
+                .assert({
+                  action: "question",
+                  resources: ["*"],
+                  sessionID: context.sessionID,
+                  agent: context.agent,
+                  source: { type: "tool", messageID: context.messageID, id: context.id },
+                })
+                .pipe(Effect.mapError((error) => new ToolFailure({ message: "Permission denied: question", error })))
+              const now = yield* Clock.currentTimeMillis
+              const ttl = input.expiresInSeconds
+              const ask = forms.ask({
                 sessionID: context.sessionID,
-                agent: context.agent,
-                source: { type: "tool", messageID: context.messageID, id: context.id },
+                title: "Questions",
+                metadata: {
+                  kind: "question",
+                  tool: { messageID: context.messageID, id: context.id },
+                  ...(ttl === undefined ? {} : { expiresAt: now + ttl * 1000 }),
+                },
+                fields: [
+                  Question.toField(input.questions[0], 0),
+                  ...input.questions.slice(1).map((question, index) => Question.toField(question, index + 1)),
+                ],
               })
-              .pipe(
-                Effect.mapError((error) => new ToolFailure({ message: "Permission denied: question", error })),
-                Effect.andThen(
-                  forms
-                    .ask({
-                      sessionID: context.sessionID,
-                      title: "Questions",
-                      metadata: {
-                        kind: "question",
-                        tool: { messageID: context.messageID, id: context.id },
-                      },
-                      fields: [
-                        toField(input.questions[0], 0),
-                        ...input.questions.slice(1).map((question, index) => toField(question, index + 1)),
-                      ],
-                    })
-                    .pipe(Effect.orDie),
-                ),
-                Effect.flatMap((state) => {
-                  // Deliberate defect tunnel (see Permission.assert): a dismissal must dodge
-                  // leaf `mapError` blankets so it never becomes model-facing tool output; it
-                  // resurfaces as a typed failure at SessionModelRequest.executeTool.
-                  if (state.status === "cancelled") return Effect.die(new CancelledError())
-                  const output = {
-                    answers: input.questions.map((_, index): Question.Answer => {
-                      const value = state.answer[`q${index}`]
-                      if (value === undefined) return []
-                      if (typeof value === "object") return Array.from(value)
-                      return [String(value)]
-                    }),
-                  }
-                  return Effect.succeed({
-                    output,
-                    content: toModelContent(input.questions, output.answers),
-                    metadata: { answers: output.answers },
-                  })
+              const state =
+                ttl === undefined
+                  ? yield* ask.pipe(Effect.orDie)
+                  : yield* ask.pipe(
+                      Effect.orDie,
+                      Effect.timeoutOption(Duration.seconds(ttl)),
+                      Effect.map((res) => (Option.isSome(res) ? res.value : undefined)),
+                    )
+              // Deliberate defect tunnel (see Permission.assert): a dismissal must dodge
+              // leaf `mapError` blankets so it never becomes model-facing tool output; it
+              // resurfaces as a typed failure at SessionModelRequest.executeTool.
+              if (state?.status === "cancelled") return yield* Effect.die(new CancelledError())
+              const output = {
+                answers: input.questions.map((_, index): Question.Answer => {
+                  const value = state?.status === "answered" ? state.answer[`q${index}`] : undefined
+                  if (value === undefined) return []
+                  if (typeof value === "object") return Array.from(value)
+                  return [String(value)]
                 }),
-              ),
+              }
+              if (state === undefined)
+                return {
+                  output,
+                  content: EXPIRED,
+                  metadata: { answers: output.answers, status: "expired" as const },
+                }
+              return {
+                output,
+                content: toModelContent(input.questions, output.answers),
+                metadata: { answers: output.answers, status: "answered" as const },
+              }
+            }),
         }),
       )
       .pipe(Effect.orDie)
   }),
 }
 
-function toField(question: Question.Prompt, index: number): Form.Field {
-  return {
-    key: `q${index}`,
-    title: question.header,
-    description: question.question,
-    type: question.multiple === true ? "multiselect" : "string",
-    options: question.options.map((option) => ({
-      value: option.label,
-      label: option.label,
-      description: option.description,
-    })),
-    custom: question.custom !== false,
-    ...(question.required ? { required: true } : {}),
-  }
-}
+const EXPIRED = "The questions expired without an answer. Proceed with your best judgment or ask again later."
