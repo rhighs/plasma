@@ -21,6 +21,7 @@ import {
 } from "../model/workingTreeDiff"
 import { stageChunkText } from "../../files/editor/editorGit"
 import { LINE_DIFF_CONFIG } from "../model/lineDiff"
+import { harnessReviewConfig } from "./diffReviewConfig"
 import { UnifiedDiffView, type UnifiedDiffFileModel } from "./UnifiedDiffView"
 
 type Props = {
@@ -173,6 +174,7 @@ export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
     })
   }, [diffs, entries, files])
 
+  const review = useMemo(() => harnessReviewConfig(cwd), [cwd])
   const totals = useMemo(
     () =>
       models.reduce(
@@ -267,6 +269,7 @@ export function WorkingTreeDiff({ cwd, focusPath, focusKind }: Props) {
       onStageFile={onStageFile}
       onDiscardFile={onDiscardFile}
       onStageHunk={onStageHunk}
+      review={review}
     />
   )
 }

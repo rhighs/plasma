@@ -17,6 +17,7 @@ import { basename } from "../../../platform/tauri/fs"
 import { highlightDiffFile, type SyntaxToken } from "../../files/editor/syntaxTokens"
 import { EditorSelectionMenu, type EditorSelectionTarget } from "../../files/ui/EditorSelectionMenu"
 import { diffSelectionAnchor, isAnchorStale, type SelectionAnchor } from "../../files/model/selectionContext"
+import { DiffReviewButton, DiffReviewPanel, useDiffReview, type DiffReviewConfig } from "./DiffReviewPanel"
 import { expandFold, type FoldReveal, type UnifiedBlock, type UnifiedLine } from "../model/unifiedDiff"
 import {
   flattenVisibleRows,
@@ -45,6 +46,8 @@ export type UnifiedDiffFileModel = {
   canStageHunk?: boolean
 }
 
+type ReviewSelectionFn = (anchor: SelectionAnchor, comment: string) => void
+
 type FileLayout = "stacked" | "cards"
 type InitialExpansion = "all" | "first" | "none"
 
@@ -66,6 +69,7 @@ type Props = {
   onDiscardFile?: (id: string) => void
   onStageHunk?: (id: string, pos: number) => void
   scope?: string
+  review?: DiffReviewConfig
 }
 
 export function UnifiedDiffView({
@@ -83,11 +87,18 @@ export function UnifiedDiffView({
   onDiscardFile,
   onStageHunk,
   scope,
+  review: reviewCfg,
 }: Props) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   const colorScheme = useColorScheme()
   const [open, setOpen] = useState<Set<string>>(() => initiallyOpenFiles(files, initialExpansion))
   const [reveals, setReveals] = useState<Record<string, Record<string, FoldReveal>>>({})
+  const review = useDiffReview(files, reviewCfg)
+  const startReview = review.start
+  const onReviewSelection = useMemo(
+    () => (reviewCfg ? (anchor: SelectionAnchor, comment: string) => startReview({ anchor, comment }) : undefined),
+    [reviewCfg, startReview],
+  )
   const fileRefs = useRef(new Map<string, HTMLElement>())
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const fileKey = useMemo(() => files.map((file) => file.id).join("\n"), [files])
@@ -167,6 +178,7 @@ export function UnifiedDiffView({
         <span className="text-content/70">{fileLabel}</span>
         <DiffCounts additions={additions} deletions={deletions} />
         <span className="ml-auto flex items-center gap-0.5">
+          {reviewCfg ? <DiffReviewButton review={review} /> : null}
           <button
             type="button"
             title="Expand all files"
@@ -188,6 +200,7 @@ export function UnifiedDiffView({
           </button>
         </span>
       </div>
+      {reviewCfg ? <DiffReviewPanel review={review} choices={reviewCfg.choices} files={files} /> : null}
       <div
         ref={bindScroller}
         className={fill ? "unified-diff min-h-0 flex-1 overflow-y-auto overscroll-none" : "unified-diff"}
@@ -215,6 +228,7 @@ export function UnifiedDiffView({
               onDiscardFile={onDiscardFile}
               onStageHunk={onStageHunk}
               scope={scope}
+              onReviewSelection={onReviewSelection}
               bindRef={bindFileRef}
             />
           ))}
@@ -239,6 +253,7 @@ type FileSectionProps = {
   onDiscardFile?: (id: string) => void
   onStageHunk?: (id: string, pos: number) => void
   scope?: string
+  onReviewSelection?: ReviewSelectionFn
   bindRef: (path: string, node: HTMLElement | null) => void
 }
 
@@ -257,6 +272,7 @@ const FileSection = memo(function FileSection({
   onDiscardFile,
   onStageHunk,
   scope,
+  onReviewSelection,
   bindRef,
 }: FileSectionProps) {
   const Chevron = expanded ? ChevronDown : ChevronRight
@@ -367,6 +383,7 @@ const FileSection = memo(function FileSection({
           }}
           onStageHunk={onStageHunk}
           scope={scope}
+          onReviewSelection={onReviewSelection}
         />
       ) : null}
     </section>
@@ -391,6 +408,7 @@ function equalFileSectionProps(previous: FileSectionProps, next: FileSectionProp
     previous.onDiscardFile === next.onDiscardFile &&
     previous.onStageHunk === next.onStageHunk &&
     previous.scope === next.scope &&
+    previous.onReviewSelection === next.onReviewSelection &&
     previous.bindRef === next.bindRef
   )
 }
@@ -421,6 +439,7 @@ function FileBody({
   onReveal,
   onStageHunk,
   scope,
+  onReviewSelection,
 }: {
   file: UnifiedDiffFileModel
   reveals: Record<string, FoldReveal>
@@ -430,6 +449,7 @@ function FileBody({
   onReveal: (foldId: string, direction: "up" | "down" | "all") => void
   onStageHunk?: (id: string, pos: number) => void
   scope?: string
+  onReviewSelection?: ReviewSelectionFn
 }) {
   if (file.binary) return <EmptyBody>Binary file changed</EmptyBody>
   if (file.tooLarge) return <EmptyBody>Diff is too large to display</EmptyBody>
@@ -449,6 +469,7 @@ function FileBody({
       onReveal={onReveal}
       onStageHunk={onStageHunk}
       scope={scope}
+      onReviewSelection={onReviewSelection}
     />
   )
 }
@@ -465,6 +486,7 @@ function VirtualRows({
   onReveal,
   onStageHunk,
   scope,
+  onReviewSelection,
 }: {
   fileId: string
   filePath: string
@@ -477,6 +499,7 @@ function VirtualRows({
   onReveal: (foldId: string, direction: "up" | "down" | "all") => void
   onStageHunk?: (id: string, pos: number) => void
   scope?: string
+  onReviewSelection?: ReviewSelectionFn
 }) {
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const codeRef = useRef<HTMLDivElement | null>(null)
@@ -720,7 +743,12 @@ function VirtualRows({
           <div style={{ ...lanePad, minWidth: `max(100%, ${minWidthCh}ch)` }}>{renderLane("code")}</div>
         </div>
       </div>
-      <EditorSelectionMenu selection={selectionTarget} isStale={isStale} onDismiss={() => setSelectionTarget(null)} />
+      <EditorSelectionMenu
+        selection={selectionTarget}
+        isStale={isStale}
+        onReview={onReviewSelection}
+        onDismiss={() => setSelectionTarget(null)}
+      />
     </>
   )
 }
