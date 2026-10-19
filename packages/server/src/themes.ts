@@ -6,6 +6,7 @@ import { flattenTheme, themeIssues, themeModes } from "@supercode/schema/theme-r
 import { Schema } from "effect"
 
 const decode = Schema.decodeUnknownSync(Theme.ThemeDocument)
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
 export async function listThemes(cfg: string, extRoot: string, host: string): Promise<Theme.List> {
   const entries = await readdir(path.join(cfg, "themes"), { withFileTypes: true }).catch(() => [])
@@ -46,7 +47,7 @@ type Result = { entry: Theme.Entry } | { invalid: Theme.Invalid }
 
 function parse(text: string, name: string): Doc {
   try {
-    return validate(JSON.parse(text) as unknown)
+    return validate(decodeJson(text))
   } catch {
     return { err: `${name} is not valid JSON` }
   }

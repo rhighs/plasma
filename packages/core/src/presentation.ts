@@ -1,15 +1,15 @@
 export * as Presentation from "./presentation.js"
 
-import { Presentation as PresentationSchema } from "@supercode/schema/presentation"
+import { Presentation } from "@supercode/schema/presentation"
 import { Context, DateTime, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { makeGlobalNode } from "@supercode/util/effect/app-node"
 import { KV } from "./kv.js"
 import { Session } from "./session.js"
 import type { SessionSchema } from "./session/schema.js"
 
-export type Descriptor = PresentationSchema.Descriptor
-export type ActInput = PresentationSchema.ActInput
-export type Outcome = PresentationSchema.Outcome
+export type Descriptor = Presentation.Descriptor
+export type ActInput = Presentation.ActInput
+export type Outcome = Presentation.Outcome
 
 export interface Interface {
   readonly describe: (sessionID: SessionSchema.ID) => Effect.Effect<Descriptor, Session.NotFoundError>
@@ -18,8 +18,8 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Presentation") {}
 
-const decodeOutcome = Schema.decodeUnknownOption(PresentationSchema.Outcome)
-const encodeOutcome = Schema.encodeSync(PresentationSchema.Outcome)
+const decodeOutcome = Schema.decodeUnknownOption(Presentation.Outcome)
+const encodeOutcome = Schema.encodeSync(Presentation.Outcome)
 
 export const layer = Layer.effect(
   Service,
@@ -34,7 +34,7 @@ export const layer = Layer.effect(
       const diffs = yield* sessions.diff({ sessionID }).pipe(Effect.orElseSucceed(() => []))
       const files = diffs
         .filter((item) => item.file.length > 0)
-        .slice(0, PresentationSchema.MAX_FILES)
+        .slice(0, Presentation.MAX_FILES)
         .map((item) => ({ path: item.file.slice(0, 512), added: item.additions, removed: item.deletions }))
       const status = active
         ? "pending"
@@ -47,7 +47,7 @@ export const layer = Layer.effect(
       const updated = DateTime.toEpochMillis(info.time.updated)
       return {
         id: `${sessionID}:execution`,
-        version: PresentationSchema.VERSION,
+        version: Presentation.VERSION,
         sessionID,
         revision: updated,
         card: {
@@ -63,7 +63,7 @@ export const layer = Layer.effect(
     })
 
     const decide = (desc: Descriptor, input: ActInput): Omit<Outcome, "duplicate"> => {
-      const reject = (reason: PresentationSchema.Reason) => ({
+      const reject = (reason: Presentation.Reason) => ({
         status: "rejected" as const,
         reason,
         revision: desc.revision,

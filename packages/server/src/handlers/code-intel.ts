@@ -69,10 +69,10 @@ export const WikiHandler = HttpApiBuilder.group(Api, "server.wiki", (handlers) =
 
 export const CodeViewHandler = HttpApiBuilder.group(Api, "server.codeview", (handlers) =>
   Effect.gen(function* () {
+    const bus = yield* Bus.Service
     return handlers.handle("codeview.ack", (ctx) =>
       response(
         Effect.gen(function* () {
-          const bus = yield* Bus.Service
           yield* bus.publish(CodeView.Event.Acked, ctx.payload)
           return { commandID: ctx.payload.commandID }
         }),

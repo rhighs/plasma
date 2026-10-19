@@ -2,7 +2,7 @@ export * as SessionNativeImport from "./native-import.js"
 
 import { createHash } from "node:crypto"
 import { Agent } from "@supercode/schema/agent"
-import { SessionNativeImport as SessionNativeImportSchema } from "@supercode/schema/session-native-import"
+import { SessionNativeImport } from "@supercode/schema/session-native-import"
 import { Model } from "@supercode/schema/model"
 import { Money } from "@supercode/schema/money"
 import { Provider } from "@supercode/schema/provider"
@@ -14,10 +14,10 @@ import { Location } from "../location.js"
 import { Project } from "../project.js"
 import { SessionTransfer } from "./transfer.js"
 
-export const Source = SessionNativeImportSchema.Source
-export type Source = SessionNativeImportSchema.Source
-export type Capabilities = SessionNativeImportSchema.Capabilities
-export type Preview = SessionNativeImportSchema.Preview
+export const Source = SessionNativeImport.Source
+export type Source = SessionNativeImport.Source
+export type Capabilities = SessionNativeImport.Capabilities
+export type Preview = SessionNativeImport.Preview
 
 export class ParseError extends Schema.TaggedError<ParseError>()("SessionNativeImport.ParseError", {
   message: Schema.String,
