@@ -119,6 +119,7 @@ type Shared = {
   onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
   onSecondOpinion?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
   onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
+  onBranchMessage?: (sessionId: string, blockId: string) => void
   onBtwSubmit?: (
     sessionId: string,
     turn: Block[],
@@ -226,6 +227,7 @@ function PaneTreeComponent({
   onBtwStop,
   onBtwModelChange,
   onHandoff,
+  onBranchMessage,
   onMovePane,
   onDetachPane,
   onNewTerminal,
@@ -493,6 +495,7 @@ function PaneTreeComponent({
                   onBuildPlan={onBuildPlan}
                   onSecondOpinion={onSecondOpinion}
                   onHandoff={onHandoff}
+                  onBranchMessage={onBranchMessage}
                   onBtwSubmit={onBtwSubmit}
                   onBtwRetry={onBtwRetry}
                   onBtwDelete={onBtwDelete}

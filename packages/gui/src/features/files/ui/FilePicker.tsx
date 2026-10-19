@@ -30,7 +30,10 @@ export function reloadActionHint(mod = MOD, shift = SHIFT) {
   return `${mod}${shift}R`
 }
 
-const ACTIONS: PaletteCommand[] = [{ id: "reload", label: "Reload Supercode", hint: reloadActionHint() }]
+const ACTIONS: PaletteCommand[] = [
+  { id: "reload", label: "Reload Supercode", hint: reloadActionHint() },
+  { id: "import-history", label: "Import CLI History…" },
+]
 
 type Props = {
   open: boolean

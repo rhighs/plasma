@@ -73,6 +73,10 @@ export type SessionStatsToolUsage = {
 
 export type SessionStatsActivity = { date: string; steps: number }
 
+export type SessionNativeImportSource = "claude" | "codex"
+
+export type SessionNativeImportCapabilities = { nativeResume: false; contextHandoff: true }
+
 export type SessionMessageAgentSelected = {
   id: string
   metadata?: { [x: string]: JsonValue }
@@ -708,6 +712,20 @@ export type ConfigSettingsSummary = {
     globalDiffers: boolean
   }>
   agents: Array<{ id: string; model: ModelRef; globalModel?: ModelRef; globalDiffers: boolean }>
+}
+
+export type SessionNativeImportPreview = {
+  source: SessionNativeImportSource
+  sourceID: string
+  title?: string
+  directory?: string
+  messages: number
+  bytes: number
+  created?: number
+  updated?: number
+  omitted: { tools: number; attachments: number }
+  capabilities: SessionNativeImportCapabilities
+  sessionID?: string
 }
 
 export type PromptFileAttachment = {
@@ -4590,6 +4608,33 @@ export type SessionImportInput = {
 }
 
 export type SessionImportOutput = { data: SessionInfo }["data"]
+
+export type SessionNativePreviewInput = {
+  readonly source: { readonly source: "claude" | "codex"; readonly content: string }["source"]
+  readonly content: { readonly source: "claude" | "codex"; readonly content: string }["content"]
+}
+
+export type SessionNativePreviewOutput = { data: SessionNativeImportPreview }["data"]
+
+export type SessionNativeImportInput = {
+  readonly source: {
+    readonly source: "claude" | "codex"
+    readonly content: string
+    readonly location?: { readonly directory: string } | undefined
+  }["source"]
+  readonly content: {
+    readonly source: "claude" | "codex"
+    readonly content: string
+    readonly location?: { readonly directory: string } | undefined
+  }["content"]
+  readonly location?: {
+    readonly source: "claude" | "codex"
+    readonly content: string
+    readonly location?: { readonly directory: string } | undefined
+  }["location"]
+}
+
+export type SessionNativeImportOutput = { data: { session: SessionInfo; deduped: boolean } }["data"]
 
 export type SessionExportInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]

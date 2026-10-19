@@ -255,12 +255,15 @@ import {
   bindHarnessSession,
   cancelHarnessTurn,
   canCompactHarnessContext,
+  canForkHarnessSession,
   canRewindHarnessLastTurn,
   canSteerHarness,
   compactHarnessContext,
   rewindHarnessLastTurn,
   forgetHarnessSession,
+  forkHarnessSession,
   getHarness,
+  nativeHistoryApi,
   generateHarnessTitle,
   generateHarnessBranchName,
   migrateAssistantCodexSession,
@@ -320,6 +323,9 @@ import {
 import { isEditTool } from "../integrations/harness/core/preview"
 import { sessionEditPaths, trackSessionEdits } from "../features/sessions/model/checkpointEdits"
 import { useSessionChangeTotals } from "../features/sessions/ui/SessionReview"
+import { branchFromMessage } from "../features/sessions/model/branchFromMessage"
+import { nativeImportedSession, type NativeHistoryApi } from "../features/sessions/model/nativeHistory"
+import { NativeHistoryDialog } from "../features/sessions/ui/NativeHistoryDialog"
 import { createEditedResendAttempt, createEditedResendCoordinator } from "../features/sessions/model/editLastTurn"
 import {
   beginSessionTurn,
@@ -939,6 +945,17 @@ type AppProps = {
 /** The worktree a project's workspace currently shows. */
 function currentWorkspace(project: string): string {
   return worktreeFocus(project)?.path ?? project
+}
+
+const requireNativeHistory = (): NativeHistoryApi => {
+  const api = nativeHistoryApi("supercode")
+  if (!api) throw new Error("Connect a Supercode server to import history")
+  return api
+}
+
+const nativeHistory: NativeHistoryApi = {
+  preview: (source, content) => requireNativeHistory().preview(source, content),
+  import: (source, content, cwd) => requireNativeHistory().import(source, content, cwd),
 }
 
 export default function App(props: AppProps) {
@@ -8336,6 +8353,65 @@ function Workspace({
     [openSessionBeside],
   )
 
+  const onBranchMessage = useCallback(
+    async (sourceId: string, blockId: string) => {
+      const source = sessionsRef.current.find((session) => session.id === sourceId)
+      if (!source || source.worktreeRemoved) return
+      const display = sessionDisplayTitle(source.title, source.harness)
+      try {
+        const branch = await branchFromMessage({
+          session: source,
+          blockId,
+          canFork: canForkHarnessSession(source.harness),
+          fork: (before) =>
+            forkHarnessSession({ harness: source.harness, sessionId: sourceId, beforeMessageId: before }),
+          seed: {
+            ...newSession(source.harness, source.cwd, source.model, source.runtimeMode),
+            worktreeCwd: source.worktreeCwd,
+            branch: source.branch,
+            modelSettings: source.modelSettings,
+            title: formatSessionTitle(source.harness, `${display} (branch)`),
+          },
+        })
+        bindHarnessSession(branch.harness, branch.id, branch.providerSessionId!, sessionWorkCwd(branch))
+        openSessionBeside(sourceId, branch, source.cwd, true)
+      } catch (err: unknown) {
+        const next = sessionsRef.current.map((session) =>
+          session.id === sourceId
+            ? applyHarnessEvent(session, {
+                type: "status",
+                text: `Could not branch: ${err instanceof Error ? err.message : String(err)}`,
+              })
+            : session,
+        )
+        sessionsRef.current = next
+        setSessions(next)
+      }
+    },
+    [openSessionBeside],
+  )
+
+  const [nativeImportOpen, setNativeImportOpen] = useState(false)
+  const onNativeImported = useCallback(
+    (imported: Awaited<ReturnType<NativeHistoryApi["import"]>>) => {
+      const existing = sessionsRef.current.find((session) => session.providerSessionId === imported.session.id)
+      if (existing && focusOpenSession(existing.id)) return
+      const session = nativeImportedSession(
+        existing ?? newSession("supercode", sidebarCwd, undefined, sessionDefaults?.runtimeMode),
+        imported,
+      )
+      bindHarnessSession(session.harness, session.id, imported.session.id, sidebarCwd)
+      const tab = newTab(session.id)
+      const next = [...sessionsRef.current.filter((entry) => entry.id !== session.id), session]
+      sessionsRef.current = next
+      setSessions(next)
+      appendTab(tab, sidebarCwd)
+      setActiveTabId(tab.id)
+      setNativeImportOpen(false)
+    },
+    [appendTab, focusOpenSession, sessionDefaults?.runtimeMode, sidebarCwd],
+  )
+
   const autoContinueKey = sessions
     .filter((session) => canAutoContinue(session) && isLiveHarness(session.harness))
     .map((session) => session.id)
@@ -10382,6 +10458,7 @@ function Workspace({
     onBuildPlan,
     onSecondOpinion,
     onHandoff,
+    onBranchMessage,
     onBtwSubmit,
     onBtwRetry,
     onBtwDelete,
@@ -11127,9 +11204,19 @@ function Workspace({
               onOpenFile={onOpenFile}
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload()
+                if (id === "import-history") setNativeImportOpen(true)
               }}
               onOpenSetting={(section, settingId) => openSettings(section, settingId ?? undefined)}
               onClose={() => setFilePickerOpen(false)}
+            />
+          ) : null}
+
+          {nativeImportOpen ? (
+            <NativeHistoryDialog
+              api={nativeHistory}
+              cwd={sidebarCwd}
+              onClose={() => setNativeImportOpen(false)}
+              onImported={onNativeImported}
             />
           ) : null}
 

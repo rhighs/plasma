@@ -6,6 +6,7 @@ import { hasLiveCatalog } from "../../../features/sessions/model/models"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 import type { GoalCommand } from "../../../features/sessions/model/goalCommand"
 import type { NativeCommandProvider } from "./nativeCommands"
+import type { NativeHistoryApi } from "../../../features/sessions/model/nativeHistory"
 import type { SupercodeSkill, WorkerSnapshot, WorkerTranscript } from "../providers/supercode/supercodeTransport"
 import type {
   ApprovalDecision,
@@ -75,6 +76,8 @@ export type HarnessAdapter = {
   readModel?(threadId: string): Promise<{ id: string; providerID: string; variant?: string } | undefined>
   /** Server-owned branch: copies history before a message into a new session and leaves the original untouched. */
   forkSession?(threadId: string, beforeMessageId: string): Promise<string>
+  /** Server-owned import of a user-supplied Claude or Codex transcript. */
+  nativeHistory?: NativeHistoryApi
   /** Seed provider task state from a restored session's persisted panels. */
   restoreTaskLists?(threadId: string, lists: TaskListMeta[]): void
   /** Refresh the model catalog overlay when supported. */
@@ -326,6 +329,28 @@ export function rewindHarnessLastTurn(
     } finally {
       scheduleIdlePark(input.harness, input.sessionId)
     }
+  })
+}
+
+export function nativeHistoryApi(id: HarnessId): NativeHistoryApi | undefined {
+  const adapter = adapters.get(id)
+  return adapter?.live === true ? adapter.nativeHistory : undefined
+}
+
+export function canForkHarnessSession(id: HarnessId): boolean {
+  const adapter = adapters.get(id)
+  return adapter?.live === true && adapter.forkSession != null
+}
+
+export function forkHarnessSession(input: {
+  harness: HarnessId
+  sessionId: string
+  beforeMessageId: string
+}): Promise<string> {
+  return queueSessionOperation(input.sessionId, async () => {
+    const adapter = requireHarness(input.harness)
+    if (!adapter.forkSession) throw new Error(`${input.harness} does not support branching from a message`)
+    return adapter.forkSession(input.sessionId, input.beforeMessageId)
   })
 }
 

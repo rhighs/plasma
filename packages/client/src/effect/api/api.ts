@@ -260,6 +260,34 @@ export type SessionImportInput = {
 export type SessionImportOutput = Session.Info
 export type SessionImportOperation<E = never> = (input: SessionImportInput) => Effect.Effect<SessionImportOutput, E>
 
+export type SessionNativePreviewInput = { readonly source: "claude" | "codex"; readonly content: string }
+export type SessionNativePreviewOutput = {
+  readonly source: "claude" | "codex"
+  readonly sourceID: string
+  readonly title?: string | undefined
+  readonly directory?: string | undefined
+  readonly messages: number
+  readonly bytes: number
+  readonly created?: number | undefined
+  readonly updated?: number | undefined
+  readonly omitted: { readonly tools: number; readonly attachments: number }
+  readonly capabilities: { readonly nativeResume: false; readonly contextHandoff: true }
+  readonly sessionID?: Session.ID | undefined
+}
+export type SessionNativePreviewOperation<E = never> = (
+  input: SessionNativePreviewInput,
+) => Effect.Effect<SessionNativePreviewOutput, E>
+
+export type SessionNativeImportInput = {
+  readonly source: "claude" | "codex"
+  readonly content: string
+  readonly location?: Location.PublicRef | undefined
+}
+export type SessionNativeImportOutput = { readonly session: Session.Info; readonly deduped: boolean }
+export type SessionNativeImportOperation<E = never> = (
+  input: SessionNativeImportInput,
+) => Effect.Effect<SessionNativeImportOutput, E>
+
 export type SessionExportInput = { readonly sessionID: Session.ID; readonly sanitize?: boolean | undefined }
 export type SessionExportOutput = { readonly info: Session.Info; readonly messages: ReadonlyArray<SessionMessage.Info> }
 export type SessionExportOperation<E = never> = (input: SessionExportInput) => Effect.Effect<SessionExportOutput, E>
@@ -582,6 +610,8 @@ export interface SessionApi<E = never> {
   readonly stats: SessionStatsOperation<E>
   readonly create: SessionCreateOperation<E>
   readonly import: SessionImportOperation<E>
+  readonly nativePreview: SessionNativePreviewOperation<E>
+  readonly nativeImport: SessionNativeImportOperation<E>
   readonly export: SessionExportOperation<E>
   readonly active: SessionActiveOperation<E>
   readonly get: SessionGetOperation<E>

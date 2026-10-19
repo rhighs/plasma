@@ -32,6 +32,10 @@ import type {
   SessionCreateOutput,
   SessionImportInput,
   SessionImportOutput,
+  SessionNativePreviewInput,
+  SessionNativePreviewOutput,
+  SessionNativeImportInput,
+  SessionNativeImportOutput,
   SessionExportInput,
   SessionExportOutput,
   SessionActiveOutput,
@@ -504,6 +508,24 @@ const EndpointSessionImport = (raw: RawClient["server.session"]) => (input: Sess
     ),
   )
 
+const EndpointSessionNativePreview = (raw: RawClient["server.session"]) => (input: SessionNativePreviewInput) =>
+  preserveEffect<SessionNativePreviewOutput>()(
+    raw["session.nativePreview"]({ payload: { source: input["source"], content: input["content"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointSessionNativeImport = (raw: RawClient["server.session"]) => (input: SessionNativeImportInput) =>
+  preserveEffect<SessionNativeImportOutput>()(
+    raw["session.nativeImport"]({
+      payload: { source: input["source"], content: input["content"], location: input["location"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointSessionExport = (raw: RawClient["server.session"]) => (input: SessionExportInput) =>
   preserveEffect<SessionExportOutput>()(
     raw["session.export"]({ params: { sessionID: input["sessionID"] }, query: { sanitize: input["sanitize"] } }).pipe(
@@ -864,6 +886,8 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   stats: EndpointSessionStats(raw),
   create: EndpointSessionCreate(raw),
   import: EndpointSessionImport(raw),
+  nativePreview: EndpointSessionNativePreview(raw),
+  nativeImport: EndpointSessionNativeImport(raw),
   export: EndpointSessionExport(raw),
   active: EndpointSessionActive(raw),
   get: EndpointSessionGet(raw),

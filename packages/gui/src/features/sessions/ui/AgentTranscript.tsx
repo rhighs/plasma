@@ -8,6 +8,7 @@ import {
   FilePlusCorner,
   ListBullet,
   Minus,
+  GitBranch,
   Pencil,
   PenLine,
   Bot,
@@ -222,6 +223,8 @@ type Props = {
   onSecondOpinion?: (target: ModelTarget, turn: Block[]) => void
   onHandoff?: (target: ModelTarget, turn: Block[]) => void
   onEditLastTurn?: () => void
+  onBranchMessage?: (blockId: string) => void
+  branchBlockedReason?: (block: Block) => string | undefined
   editingLastTurn?: boolean
   onJumpToBottomChange?: (show: boolean) => void
 
@@ -284,6 +287,8 @@ function AgentTranscriptComponent({
   onSecondOpinion,
   onHandoff,
   onEditLastTurn,
+  onBranchMessage,
+  branchBlockedReason,
   editingLastTurn = false,
   onJumpToBottomChange,
   onJumpToBottomReady,
@@ -1199,6 +1204,16 @@ function AgentTranscriptComponent({
                     : undefined
                 }
                 editing={editingLastTurn && item.block.role === "user" && item.block.id === editableUserBlockId}
+                onBranch={
+                  item.block.role === "user" && onBranchMessage && !item.block.draft && !item.block.internal
+                    ? onBranchMessage
+                    : undefined
+                }
+                branchBlocked={
+                  item.block.role === "user" && onBranchMessage && !item.block.draft && !item.block.internal
+                    ? branchBlockedReason?.(item.block)
+                    : undefined
+                }
               />
             )
           // The fold reaches across a stack of delegated runs, but those rows
@@ -1834,6 +1849,25 @@ function EditLastTurnButton({ onEdit, editing = false }: { onEdit: () => void; e
   )
 }
 
+function BranchFromMessageButton({ onBranch, blockedReason }: { onBranch: () => void; blockedReason?: string }) {
+  const label = "Edit in a new branch"
+  return (
+    <button
+      type="button"
+      title={blockedReason ?? `${label}: the original conversation stays unchanged`}
+      aria-label={label}
+      disabled={blockedReason != null}
+      onClick={(event) => {
+        event.stopPropagation()
+        onBranch()
+      }}
+      className="rounded-md p-1 text-content/40 transition-[background-color,color] duration-150 hover:bg-content/8 hover:text-content/70 focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+    >
+      <GitBranch className="size-3.5" strokeWidth={1.75} />
+    </button>
+  )
+}
+
 const TranscriptBlock = memo(function TranscriptBlock({
   block,
   layout,
@@ -1863,6 +1897,8 @@ const TranscriptBlock = memo(function TranscriptBlock({
   planModelSettings,
   onEditLastTurn,
   editing = false,
+  onBranch,
+  branchBlocked,
 }: {
   block: Block
   layout: TranscriptLayout
@@ -1896,6 +1932,8 @@ const TranscriptBlock = memo(function TranscriptBlock({
   planModelSettings?: Record<string, string>
   onEditLastTurn?: () => void
   editing?: boolean
+  onBranch?: (blockId: string) => void
+  branchBlocked?: string
 }) {
   if (block.role === "user") {
     return (
@@ -1912,6 +1950,8 @@ const TranscriptBlock = memo(function TranscriptBlock({
         cwd={cwd}
         onEdit={onEditLastTurn}
         editing={editing}
+        onBranch={onBranch}
+        branchBlocked={branchBlocked}
         onSaveNote={onSaveNote}
         onSendDraft={onSendDraft}
         onRemoveDraft={onRemoveDraft}
@@ -2055,6 +2095,8 @@ function UserMessageBlock({
   stickyIndex,
   onEdit,
   editing = false,
+  onBranch,
+  branchBlocked,
   cwd,
   onSaveNote,
   onSendDraft,
@@ -2071,6 +2113,8 @@ function UserMessageBlock({
   stickyIndex: number
   onEdit?: () => void
   editing?: boolean
+  onBranch?: (blockId: string) => void
+  branchBlocked?: string
   cwd?: string
   onSaveNote?: (text: string) => void | Promise<void>
   onSendDraft?: (block: Block) => boolean | void
@@ -2368,12 +2412,15 @@ function UserMessageBlock({
           )}
         </div>
         {deliveryControl}
-        {!compactFollowUp && (text || block.attachments?.length || messageAt != null || onEdit) ? (
+        {!compactFollowUp && (text || block.attachments?.length || messageAt != null || onEdit || onBranch) ? (
           <div className="user-message-actions flex items-center gap-1 px-3 pt-1">
             {text || block.attachments?.length ? (
               <CopyTurnButton text={text} attachments={block.attachments} label="Copy message" />
             ) : null}
             {onEdit ? <EditLastTurnButton onEdit={onEdit} editing={editing} /> : null}
+            {onBranch ? (
+              <BranchFromMessageButton onBranch={() => onBranch(block.id)} blockedReason={branchBlocked} />
+            ) : null}
             {text && onSaveNote ? <SaveNoteButton text={text} onSave={onSaveNote} /> : null}
             {messageAt != null ? (
               <time
