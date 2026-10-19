@@ -219,6 +219,7 @@ export function buildClaudeSpawnArgs(input: {
   includePartialMessages?: boolean
   maxTurns?: number
   isolated?: boolean
+  toolFree?: boolean
 }): string[] {
   const args = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"]
   if (!input.isolated) {
@@ -243,6 +244,7 @@ export function buildClaudeSpawnArgs(input: {
     args.push(`--setting-sources=${CLAUDE_SETTING_SOURCES}`)
     args.push("--settings", JSON.stringify(settings))
   }
+  if (input.toolFree) args.push("--tools", "")
   if (input.model) args.push("--model", input.model)
   if (input.effort) args.push("--effort", input.effort)
   if (input.permissionMode) {

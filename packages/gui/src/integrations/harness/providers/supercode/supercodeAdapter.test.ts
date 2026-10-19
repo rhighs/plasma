@@ -27,6 +27,7 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     sessionModel: async () => undefined,
     switchModel: async () => undefined,
     createSession: async () => ({ id: "sc_1" }),
+    forkSession: async () => ({ id: "sc_fork" }),
     prompt: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
     permissions: async () => [],
@@ -76,6 +77,39 @@ describe("supercode adapter", () => {
     // The turn is still pending: the server owns execution until it settles.
     ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
     await sending
+  })
+
+  it("forks a bound session before a message on the server and leaves the original bound", async () => {
+    const forkSession = vi.fn(async () => ({ id: "sc_branch" }))
+    const prompt = vi.fn(async () => undefined)
+    const adapter = createSupercodeAdapter(stubTransport({ forkSession, prompt }))
+    adapter.bindSession("thread-1", "sc_orig", "/repo")
+    const id = await adapter.forkSession!("thread-1", "msg_3")
+    expect(id).toBe("sc_branch")
+    expect(forkSession).toHaveBeenCalledWith({ sessionID: "sc_orig", before: "msg_3" })
+    adapter.bindSession("thread-2", id, "/repo")
+    await adapter.steerTurn({ sessionId: "thread-2", text: "edited" } as never)
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ sessionID: "sc_branch", text: "edited" }))
+    await adapter.steerTurn({ sessionId: "thread-1", text: "orig" } as never)
+    expect(prompt).toHaveBeenLastCalledWith(expect.objectContaining({ sessionID: "sc_orig" }))
+  })
+
+  it("rejects forking an unbound session and surfaces server rejection", async () => {
+    const forkSession = vi.fn(async () => {
+      throw new Error("message not found")
+    })
+    const adapter = createSupercodeAdapter(stubTransport({ forkSession }))
+    await expect(adapter.forkSession!("none", "msg_1")).rejects.toThrow("No Supercode session is bound")
+    adapter.bindSession("t", "sc_orig", "/repo")
+    await expect(adapter.forkSession!("t", "stale")).rejects.toThrow("message not found")
+  })
+
+  it("does not fork while the server is unavailable", async () => {
+    const forkSession = vi.fn(async () => ({ id: "x" }))
+    const adapter = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable", forkSession }))
+    adapter.bindSession("t", "sc_orig", "/repo")
+    await expect(adapter.forkSession!("t", "m")).rejects.toThrow("No Supercode server is connected")
+    expect(forkSession).not.toHaveBeenCalled()
   })
 
   it("reuses the bound session instead of creating another", async () => {

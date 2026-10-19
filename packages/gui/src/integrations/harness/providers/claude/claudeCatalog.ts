@@ -283,7 +283,14 @@ async function discoverViaListModels(workingDirectory?: string): Promise<AgentMo
   )
 
   try {
-    await spawnChild(probeId, path, buildClaudeSpawnArgs({ isolated: true, sessionId }), cwd, undefined, "claude")
+    await spawnChild(
+      probeId,
+      path,
+      buildClaudeSpawnArgs({ isolated: true, toolFree: true, sessionId }),
+      cwd,
+      undefined,
+      "claude",
+    )
     await writeChild(probeId, JSON.stringify(buildControlRequest(INIT_REQUEST_ID, { subtype: "initialize" })))
     return await withTimeout(DISCOVERY_TIMEOUT_MS, pending, () => {
       void stop()

@@ -65,6 +65,7 @@ export type SupercodeTransport = {
     directory: string
     model?: { id: string; providerID: string; variant?: string }
   }): Promise<{ id: string }>
+  forkSession(input: { sessionID: string; before: string }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
   interrupt(sessionID: string): Promise<void>
   permissions(sessionID: string): Promise<SupercodePermission[]>
@@ -240,6 +241,12 @@ export function createSupercodeTransport(options?: {
         location: { directory: input.directory },
         model: input.model ?? null,
       })
+      return { id: session.id }
+    },
+    async forkSession(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const session = await ensured.session.fork({ sessionID: input.sessionID, before: input.before })
       return { id: session.id }
     },
     async prompt(input) {
