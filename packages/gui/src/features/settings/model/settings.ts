@@ -372,6 +372,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "prettier quotes editor save format",
   },
   {
+    id: "editor-vim",
+    section: "chat",
+    label: "Vim mode",
+    keywords: "vim modal editor normal insert visual keybindings",
+  },
+  {
+    id: "editor-cursor",
+    section: "chat",
+    label: "Cursor style",
+    keywords: "cursor caret block bar underline editor vim",
+  },
+  {
     id: "diff-view",
     section: "chat",
     label: "Diff view",
@@ -927,6 +939,56 @@ export function loadFormatOnSave(): boolean {
 
 export function saveFormatOnSave(value: boolean) {
   writeFlag(FORMAT_ON_SAVE_KEY, value)
+}
+
+const VIM_MODE_KEY = "supercode.editor-vim"
+const CURSOR_STYLE_KEY = "supercode.editor-cursor"
+const EDITOR_INPUT_CHANGE_EVENT = "supercode:editor-input-change"
+
+export type CursorStyle = "auto" | "block" | "bar" | "underline"
+
+export const CURSOR_STYLES: readonly CursorStyle[] = ["auto", "block", "bar", "underline"]
+
+export const VIM_MODE_DEFAULT = false
+export const CURSOR_STYLE_DEFAULT: CursorStyle = "auto"
+
+export function loadVimMode(): boolean {
+  return readFlag(VIM_MODE_KEY) ?? VIM_MODE_DEFAULT
+}
+
+export function saveVimMode(value: boolean) {
+  writeFlag(VIM_MODE_KEY, value)
+  window.dispatchEvent(new CustomEvent(EDITOR_INPUT_CHANGE_EVENT))
+}
+
+export function loadCursorStyle(): CursorStyle {
+  try {
+    const raw = localStorage.getItem(CURSOR_STYLE_KEY)
+    return CURSOR_STYLES.find((style) => style === raw) ?? CURSOR_STYLE_DEFAULT
+  } catch {
+    return CURSOR_STYLE_DEFAULT
+  }
+}
+
+export function saveCursorStyle(value: CursorStyle) {
+  try {
+    localStorage.setItem(CURSOR_STYLE_KEY, value)
+  } catch {
+    // private mode / quota
+  }
+  window.dispatchEvent(new CustomEvent(EDITOR_INPUT_CHANGE_EVENT))
+}
+
+export function subscribeEditorInput(onStoreChange: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === VIM_MODE_KEY || event.key === CURSOR_STYLE_KEY) onStoreChange()
+  }
+  window.addEventListener(EDITOR_INPUT_CHANGE_EVENT, onStoreChange)
+  window.addEventListener("storage", onStorage)
+  return () => {
+    window.removeEventListener(EDITOR_INPUT_CHANGE_EVENT, onStoreChange)
+    window.removeEventListener("storage", onStorage)
+  }
 }
 
 const AUTOSAVE_KEY = "supercode.autosave"

@@ -57,6 +57,7 @@
     "@lezer/common": "1.5.3",
     "@lezer/highlight": "1.2.3",
     "@replit/codemirror-lang-svelte": "6.0.0",
+    "@replit/codemirror-vim": "6.4.0",
     "@streamdown/code": "1.1.1",
     "@streamdown/mermaid": "1.0.2",
     "@supercode/client": "workspace:*",

@@ -30,7 +30,13 @@ import { loadFileViewMode, saveFileViewMode } from "../model/fileViewMode"
 import { useColorScheme } from "../../../shared/hooks/useColorScheme"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
 import { isLightScheme } from "../../settings/model/appearance"
-import { loadAutosave, loadFormatOnSave } from "../../settings/model/settings"
+import {
+  loadAutosave,
+  loadCursorStyle,
+  loadFormatOnSave,
+  loadVimMode,
+  subscribeEditorInput,
+} from "../../settings/model/settings"
 import { formatText } from "../../../shared/lib/format"
 import {
   basename,
@@ -69,6 +75,7 @@ import {
   editorGit,
   setGitOriginal,
 } from "../editor/editorGit"
+import { editorCursor, editorVim, vimCommandMode } from "../editor/editorVim"
 import { editorLint } from "../editor/editorLint"
 import { editorSearch } from "../editor/editorSearch"
 import { editorScrollbar } from "../editor/editorScrollbar"
@@ -80,6 +87,11 @@ export const FILE_EDITOR_AUTOSAVE_DELAY_MS = 1_000
 
 const editorScheme = new Compartment()
 const editorGitConfig = new Compartment()
+const editorInput = new Compartment()
+
+function inputExtensions(write: () => void) {
+  return [loadVimMode() ? editorVim(write) : [], editorCursor(loadCursorStyle())]
+}
 
 type Props = {
   path: string
@@ -670,6 +682,7 @@ export function CodeMirrorEditor({
       doc: valueRef.current,
       parent: host,
       extensions: [
+        editorInput.of(inputExtensions(() => void save())),
         minimalSetup,
         showDiff ? editorGitConfig.of(editorGit(gitOptions)) : [],
         // Diff tabs put the fold arrows first so each line number sits right
@@ -694,12 +707,13 @@ export function CodeMirrorEditor({
             {
               key: "Tab",
               run: (view) => {
+                if (vimCommandMode(view)) return true
                 if (completionStatus(view.state) === "active" && acceptCompletion(view)) {
                   return true
                 }
                 return tryExpandEmmet(view) || indentOrInsertTab(view)
               },
-              shift: indentLess,
+              shift: (view) => vimCommandMode(view) || indentLess(view),
               preventDefault: true,
             },
           ]),
@@ -743,6 +757,9 @@ export function CodeMirrorEditor({
     dirtyRef.current = false
     viewRef.current = view
     lockOverscroll(view.scrollDOM as HTMLDivElement)
+    const unsubscribeInput = subscribeEditorInput(() => {
+      view.dispatch({ effects: editorInput.reconfigure(inputExtensions(() => void save())) })
+    })
     if (showDiff) {
       if (gitOriginalRef.current) {
         setGitOriginal(view, gitOriginalRef.current)
@@ -766,6 +783,7 @@ export function CodeMirrorEditor({
 
     return () => {
       disposed = true
+      unsubscribeInput()
       window.clearTimeout(autosaveTimer)
       onErrorCountChangeRef.current(0)
       lockOverscroll(null)

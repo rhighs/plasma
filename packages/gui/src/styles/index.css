@@ -4009,3 +4009,9 @@ html.theme-light .btw-burst {
     var(--color-background-base)
   );
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-cursorLayer {
+    animation: none !important;
+  }
+}
