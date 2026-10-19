@@ -26,7 +26,7 @@ const SECRETS: RegExp[] = [
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g,
   /\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abprs])[-_][A-Za-z0-9_-]{10,}/g,
   /\bAKIA[0-9A-Z]{16}\b/g,
-  /\b(?:api[_-]?key|token|secret|password|passwd|pwd|authorization)\s*[:=]\s*\S+/gi,
+  /"?[A-Za-z0-9_-]*(?:api[_-]?key|token|secret|password|passwd|pwd|authorization)"?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s",]+)/gi,
   /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/g,
   /\b[A-Fa-f0-9]{32,}\b/g,
 ]

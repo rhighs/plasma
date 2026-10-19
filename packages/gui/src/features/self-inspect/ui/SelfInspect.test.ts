@@ -3,6 +3,7 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { bundle, describe as describeEl, INSPECT_EVENT, loadDraft, redact, status, toggle } from "../model/inspect"
+import type { ReportRequest } from "../model/report"
 import { SelfInspect } from "./SelfInspect"
 
 const build = { version: "1.2.3", sha: null, platform: "test" }
@@ -22,13 +23,40 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(onInvestigate = vi.fn()) {
+const flush = () => act(async () => {})
+
+function mount(
+  onInvestigate = vi.fn(),
+  onReport: (req: ReportRequest) => Promise<{ ref: string; title: string }> = vi.fn(async (req) => ({
+    ref: "END-1",
+    title: req.title,
+  })),
+) {
   const mountPoint = document.createElement("div")
   document.body.append(mountPoint)
   root = createRoot(mountPoint)
-  act(() => root.render(createElement(SelfInspect, { build, onInvestigate })))
+  const listServers = async () => ["endurance"]
+  act(() => root.render(createElement(SelfInspect, { build, onInvestigate, listServers, onReport })))
   return onInvestigate
 }
+
+function type(label: string, val: string) {
+  const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    `[aria-label='${label}']`,
+  )!
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : el instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype
+  act(() => {
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, val)
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }))
+  })
+}
+
+const button = (name: string) => Array.from(document.querySelectorAll("button")).find((b) => b.textContent === name)!
 
 function enter() {
   act(() => {
@@ -176,6 +204,9 @@ it("omits container text and redacts credentials", () => {
   expect(t.omitted).toContain("container-text")
   expect(redact("Authorization: Bearer abcdefghijklmnop")).not.toContain("abcdefghijklmnop")
   expect(redact("postgres://user:pw@host/db")).not.toContain("pw@")
+  expect(redact("access_token=abc123")).not.toContain("abc123")
+  expect(redact('{"client_secret":"x1"}')).not.toContain("x1")
+  expect(redact('password: "my long pass"')).not.toContain("long pass")
 })
 
 it("survives unavailable storage", () => {
@@ -185,4 +216,83 @@ it("survives unavailable storage", () => {
     },
   }
   expect(loadDraft(broken, "k")).toBe("")
+})
+
+async function openReport(onReport?: (req: ReportRequest) => Promise<{ ref: string; title: string }>) {
+  const btn = document.createElement("button")
+  btn.textContent = "Target"
+  host.append(btn)
+  mount(vi.fn(), onReport)
+  enter()
+  click(btn)
+  click(button("Report to Endurance"))
+  await flush()
+  return btn
+}
+
+it("previews a redacted payload and sends nothing until the user confirms", async () => {
+  const onReport = vi.fn(async (req: ReportRequest) => ({ ref: "END-9", title: req.title }))
+  await openReport(onReport)
+  type("Report title", "Save fails token=abcdef123456")
+  type("Actual behavior", "Authorization: Bearer abcdefghijkl1234")
+  type("Endurance server", "endurance")
+  type("Board", "supercode")
+
+  const preview = document.querySelector("[aria-label='Report preview']")!.textContent!
+  expect(preview).toContain("Save fails")
+  expect(preview).toContain("[redacted]")
+  expect(preview).not.toContain("abcdef123456")
+  expect(preview).not.toContain("abcdefghijkl1234")
+  expect(onReport).not.toHaveBeenCalled()
+
+  click(button("Confirm and file"))
+  await flush()
+  expect(onReport).toHaveBeenCalledTimes(1)
+  const req = onReport.mock.calls[0]![0]
+  expect(req.confirm).toBe(true)
+  expect(JSON.stringify(req)).not.toContain("abcdef123456")
+  expect(JSON.stringify(req)).not.toContain("abcdefghijkl1234")
+  expect(document.querySelector("[role=status]")?.textContent).toContain("END-9")
+  expect(localStorage.getItem("supercode:self-inspect:report")).toBeNull()
+})
+
+it("keeps the draft and reuses the same key when filing fails, so a retry cannot duplicate", async () => {
+  let n = 0
+  const onReport = vi.fn(async (req: ReportRequest) => {
+    if (n++ === 0) throw new Error("No Supercode server is connected")
+    return { ref: "END-2", title: req.title }
+  })
+  await openReport(onReport)
+  type("Report title", "Broken")
+  type("Endurance server", "endurance")
+  type("Board", "supercode")
+
+  click(button("Confirm and file"))
+  await flush()
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("Not submitted")
+  expect(document.querySelector("[role=status]")).toBeNull()
+  expect(localStorage.getItem("supercode:self-inspect:report")).toContain("Broken")
+
+  click(button("Confirm and file"))
+  await flush()
+  expect(onReport).toHaveBeenCalledTimes(2)
+  expect(onReport.mock.calls[1]![0].key).toBe(onReport.mock.calls[0]![0].key)
+  expect(document.querySelector("[role=status]")?.textContent).toContain("END-2")
+})
+
+it("blocks filing without a live selection, a server and a board", async () => {
+  const onReport = vi.fn(async (req: ReportRequest) => ({ ref: "END-3", title: req.title }))
+  const btn = await openReport(onReport)
+  type("Report title", "Broken")
+  expect(button("Confirm and file").disabled).toBe(true)
+  type("Endurance server", "endurance")
+  type("Board", "supercode")
+  expect(button("Confirm and file").disabled).toBe(false)
+  btn.remove()
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 300))
+  })
+  expect(button("Confirm and file").disabled).toBe(true)
+  click(button("Confirm and file"))
+  expect(onReport).not.toHaveBeenCalled()
 })

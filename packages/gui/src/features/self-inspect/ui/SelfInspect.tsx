@@ -12,21 +12,31 @@ import {
   type Selection,
 } from "../model/inspect"
 import { startPicker } from "../model/picker"
+import { loadReport, newDraft, ready, request, saveReport, type ReportDraft, type ReportRequest } from "../model/report"
 
 const DRAFT_KEY = "supercode:self-inspect:draft"
+const REPORT_KEY = "supercode:self-inspect:report"
+
+type Phase = { at: "idle" } | { at: "sending" } | { at: "done"; ref: string } | { at: "failed"; msg: string }
 
 type Props = {
   build: Build
   onInvestigate: (text: string) => void
+  listServers: () => Promise<string[]>
+  onReport: (req: ReportRequest) => Promise<{ ref: string; title: string }>
 }
 
-export function SelfInspect({ build, onInvestigate }: Props) {
+export function SelfInspect({ build, onInvestigate, listServers, onReport }: Props) {
   const [on, setOn] = useState(false)
   const [sels, setSels] = useState<Selection[]>([])
   const [hover, setHover] = useState<Element | null>(null)
   const [comment, setComment] = useState(() => loadDraft(localStorage, DRAFT_KEY))
   const [, setTick] = useState(0)
   const first = useRef(true)
+  const [draft, setDraft] = useState<ReportDraft | null>(() => loadReport(localStorage, REPORT_KEY))
+  const [open, setOpen] = useState(false)
+  const [servers, setServers] = useState<string[]>([])
+  const [phase, setPhase] = useState<Phase>({ at: "idle" })
 
   useEffect(() => {
     const onToggle = () => setOn((v) => !v)
@@ -69,6 +79,15 @@ export function SelfInspect({ build, onInvestigate }: Props) {
     saveDraft(localStorage, DRAFT_KEY, comment)
   }, [comment])
 
+  useEffect(() => {
+    saveReport(localStorage, REPORT_KEY, draft)
+  }, [draft])
+
+  useEffect(() => {
+    if (!on || !open) return
+    void listServers().then(setServers, () => setServers([]))
+  }, [on, open, listServers])
+
   if (!on) return null
 
   const view = sels.map((s) => ({ s, st: status(s) }))
@@ -81,6 +100,22 @@ export function SelfInspect({ build, onInvestigate }: Props) {
     setSels([])
     setOn(false)
   }
+
+  const req = draft ? request(draft, data) : null
+  const file = () => {
+    if (!req || !draft) return
+    setPhase({ at: "sending" })
+    onReport(req).then(
+      (res) => {
+        setPhase({ at: "done", ref: res.ref })
+        setDraft(null)
+        setOpen(false)
+      },
+      (err: unknown) =>
+        setPhase({ at: "failed", msg: err instanceof Error ? err.message : "Endurance could not be reached" }),
+    )
+  }
+  const edit = (patch: Partial<ReportDraft>) => setDraft((cur) => ({ ...(cur ?? newDraft()), ...patch }))
 
   return (
     <div data-inspect-ui className="pointer-events-none fixed inset-0 z-[2000]">
@@ -149,9 +184,90 @@ export function SelfInspect({ build, onInvestigate }: Props) {
             Refresh snapshot
           </button>
         </div>
-        <p className="text-xs text-content/60">
-          Reporting to Endurance is not available yet. Your comment stays on this device.
-        </p>
+        <button
+          type="button"
+          className="self-start rounded px-2 py-1 text-content/60"
+          onClick={() => {
+            setDraft((cur) => cur ?? newDraft())
+            setOpen((v) => !v)
+          }}
+        >
+          {open ? "Hide report" : "Report to Endurance"}
+        </button>
+        {phase.at === "done" ? (
+          <p role="status" className="text-xs">
+            Filed and verified as {phase.ref}.
+          </p>
+        ) : null}
+        {open && draft && req ? (
+          <section aria-label="Report to Endurance" className="flex flex-col gap-2">
+            <input
+              aria-label="Report title"
+              className="rounded border border-content/7 bg-transparent p-1"
+              placeholder="Title"
+              value={draft.title}
+              onChange={(e) => edit({ title: e.target.value })}
+            />
+            <textarea
+              aria-label="Expected behavior"
+              className="min-h-10 rounded border border-content/7 bg-transparent p-1"
+              placeholder="Expected"
+              value={draft.expected}
+              onChange={(e) => edit({ expected: e.target.value })}
+            />
+            <textarea
+              aria-label="Actual behavior"
+              className="min-h-10 rounded border border-content/7 bg-transparent p-1"
+              placeholder="Actual"
+              value={draft.actual}
+              onChange={(e) => edit({ actual: e.target.value })}
+            />
+            <textarea
+              aria-label="Steps to reproduce"
+              className="min-h-10 rounded border border-content/7 bg-transparent p-1"
+              placeholder="Steps to reproduce"
+              value={draft.steps}
+              onChange={(e) => edit({ steps: e.target.value })}
+            />
+            <select
+              aria-label="Endurance server"
+              className="rounded border border-content/7 bg-transparent p-1"
+              value={draft.server}
+              onChange={(e) => edit({ server: e.target.value })}
+            >
+              <option value="">Choose a connected MCP server</option>
+              {servers.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label="Board"
+              className="rounded border border-content/7 bg-transparent p-1"
+              placeholder="Board"
+              value={draft.board}
+              onChange={(e) => edit({ board: e.target.value })}
+            />
+            <p className="text-xs text-content/60">Exactly this redacted payload is sent when you confirm.</p>
+            <pre aria-label="Report preview" className="max-h-40 overflow-auto text-[10px]">
+              {JSON.stringify({ ...req, confirm: undefined }, null, 2)}
+            </pre>
+            {phase.at === "failed" ? (
+              <p role="alert" className="text-xs">
+                Not submitted: {phase.msg}. Your draft is kept; confirming again will not create a duplicate.
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="self-start rounded bg-content/8 px-2 py-1 disabled:opacity-40"
+              disabled={!ready(draft, live.length > 0) || phase.at === "sending"}
+              onClick={file}
+            >
+              {phase.at === "sending" ? "Filing" : "Confirm and file"}
+            </button>
+          </section>
+        ) : null}
       </aside>
     </div>
   )
