@@ -771,6 +771,40 @@ export function toHarnessEvent(item: unknown): HarnessEvent | null {
     const delta = field(data, "delta")
     return delta ? { type: "reasoning.delta", text: delta } : null
   }
+  if (type === "session.text.ended") return { type: "message.completed" }
+  if (type === "session.reasoning.ended") return { type: "reasoning.completed" }
+  if (type === "session.tool.input.started") {
+    const callId = field(data, "id")
+    const title = field(data, "name")
+    return callId && title ? { type: "tool.started", callId, title, status: "pending" } : null
+  }
+  if (type === "session.tool.called") {
+    const callId = field(data, "id")
+    return callId ? { type: "tool.updated", callId, status: "in_progress" } : null
+  }
+  if (type === "session.tool.success") {
+    const callId = field(data, "id")
+    return callId ? { type: "tool.updated", callId, status: "completed" } : null
+  }
+  if (type === "session.tool.failed") {
+    const callId = field(data, "id")
+    if (!callId) return null
+    const detail = structuredError(data)
+    return { type: "tool.updated", callId, status: "failed", ...(detail ? { detail } : {}) }
+  }
+  if (type === "session.retry.scheduled") {
+    const attempt = (data as { attempt?: unknown } | undefined)?.attempt
+    return {
+      type: "status",
+      key: "retry",
+      text: typeof attempt === "number" ? `Retrying (attempt ${attempt})` : "Retrying",
+    }
+  }
+  if (type === "session.compaction.started") return { type: "status", key: "compaction", text: "Compacting context" }
+  if (type === "session.compaction.ended") return { type: "status", key: "compaction", text: "Context compacted" }
+  if (type === "session.compaction.failed") {
+    return { type: "status", key: "compaction", text: structuredError(data) ?? "Compaction failed" }
+  }
   if (type === "session.execution.interrupted") {
     return { type: "status", text: "Interrupted" }
   }
