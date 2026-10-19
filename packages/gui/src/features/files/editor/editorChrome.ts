@@ -17,7 +17,7 @@ function editorThemeStyles(dark: boolean) {
         height: "100%",
         backgroundColor: "transparent",
         color: "var(--color-content)",
-        fontSize: "13px",
+        fontSize: "var(--editor-font-size, 13px)",
         userSelect: "text",
       },
       "&.cm-focused": {
@@ -27,6 +27,7 @@ function editorThemeStyles(dark: boolean) {
         overflow: "auto",
         overscrollBehavior: "none",
         fontFamily: "var(--font-mono)",
+        fontWeight: "var(--editor-font-weight, 400)",
         lineHeight: "1.6",
       },
       ".cm-content": {

@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import { hslToRgb, isHexColor, type Rgb } from "../../../shared/lib/colorUtils"
 import { IS_LINUX, IS_MAC } from "../../../platform/tauri/platform"
 import { readFlag, writeFlag } from "./storageFlags"
+import { initFontPrefs } from "./fontPrefs"
 import { applyUiScale, loadUiScale } from "./uiScale"
 import { applyPreparedNewThreadBackground, clearPreparedNewThreadBackground } from "./newThreadBackgroundEffects"
 
@@ -283,6 +284,7 @@ export function initAppearance() {
   applyChatBackgroundSessionOpacity(loadChatBackgroundSessionOpacity())
   applyChatBackgroundScope(loadChatBackgroundScope())
   applyDiffPalette(loadDiffPalette())
+  initFontPrefs()
   void applyUiScale(loadUiScale())
 }
 

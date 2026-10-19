@@ -255,6 +255,47 @@ describe("settings pages", () => {
     expect(container.textContent).toContain("Rebuilds the artwork with a dithered color palette.")
   })
 
+  it("applies, persists, previews and resets custom fonts from the appearance page", async () => {
+    const queryLocalFonts = vi.fn(async () => [{ family: "Zed Mono" }, { family: "Alpha Sans" }])
+    vi.stubGlobal("queryLocalFonts", queryLocalFonts)
+    await render("appearance")
+    const family = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="${label} family"]`)!
+    await act(async () => family("Editor font").dispatchEvent(new FocusEvent("focusin", { bubbles: true })))
+    expect(queryLocalFonts).toHaveBeenCalledOnce()
+    expect(Array.from(container.querySelectorAll("datalist option"), (o) => o.getAttribute("value"))).toEqual([
+      "Alpha Sans",
+      "Zed Mono",
+    ])
+
+    const commit = async (value: string) => {
+      const input = family("Editor font")
+      input.value = value
+      await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })))
+    }
+    await commit("Zed Mono")
+    expect(JSON.parse(localStorage.getItem("supercode.fonts")!).editor.family).toBe("Zed Mono")
+    expect(document.documentElement.style.getPropertyValue("--font-mono")).toContain('"Zed Mono"')
+    expect(container.querySelector<HTMLElement>('[data-testid="font-preview-editor"]')!.style.fontFamily).toContain(
+      "Zed Mono",
+    )
+
+    await commit('Bad"; color: red')
+    expect(JSON.parse(localStorage.getItem("supercode.fonts") ?? "null")).toBeNull()
+    expect(document.documentElement.style.getPropertyValue("--font-mono")).toBe("")
+
+    await commit("Zed Mono")
+    const reset = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Reset fonts")!
+    await act(async () => reset.click())
+    expect(localStorage.getItem("supercode.fonts")).toBeNull()
+    expect(document.documentElement.style.getPropertyValue("--font-mono")).toBe("")
+    expect(family("Editor font").value).toBe("")
+  })
+
+  it("explains that installed fonts cannot be listed when the runtime lacks the capability", async () => {
+    await render("appearance")
+    expect(container.textContent).toContain("This runtime cannot list installed fonts")
+  })
+
   it("previews and restores Haze with the existing empty-chat visibility", async () => {
     localStorage.setItem("supercode.chatBackgroundPath", "/background.png")
     localStorage.setItem("supercode.chatBackgroundEmptyOpacity", "0.4")
