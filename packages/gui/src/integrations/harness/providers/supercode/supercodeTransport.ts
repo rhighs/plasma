@@ -1,7 +1,11 @@
 import { Supercode } from "@supercode/client"
 import type {
+  ChannelInfo,
+  ChannelPost,
+  ChannelSummary,
   ConfigUpdateSafeSettingsInput,
   ConfigSettingsSummary,
+  MailboxInfo,
   McpServer,
   SessionInfo,
   SessionMessageInfo,
@@ -38,6 +42,27 @@ export function supercodeLocation(directory?: string) {
   return directory ? { location: { directory } } : {}
 }
 
+export type SupercodeMailboxTree = { data: MailboxInfo[]; names: Record<string, string> }
+
+export type SupercodeConversationsApi = {
+  rootSessions(directory?: string): Promise<{ id: string; title?: string }[]>
+  channels(sessionID: string): Promise<ChannelSummary[]>
+  mailboxTree(sessionID: string): Promise<SupercodeMailboxTree>
+  posts(input: { sessionID: string; channelID: string; last?: number }): Promise<ChannelPost[]>
+  markRead(input: { sessionID: string; channelID: string }): Promise<void>
+  members(input: { sessionID: string; channelID: string }): Promise<string[]>
+  post(input: {
+    sessionID: string
+    channelID: string
+    id: string
+    text: string
+    replyTo?: string
+  }): Promise<ChannelPost>
+  createChannel(input: { sessionID: string; name: string; topic?: string }): Promise<ChannelInfo>
+  deleteChannel(input: { sessionID: string; channelID: string }): Promise<void>
+  watch(signal: AbortSignal, onEvent: (type: string) => void): Promise<void>
+}
+
 export type SupercodePermission = {
   id: string
   sessionID: string
@@ -72,8 +97,12 @@ export type SupercodeTransport = {
   forkSession(input: { sessionID: string; before: string }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
   interrupt(sessionID: string): Promise<void>
+<<<<<<< HEAD
   workerSnapshot(rootID: string): Promise<WorkerSnapshot | null>
   compact(sessionID: string): Promise<void>
+=======
+  conversations: SupercodeConversationsApi
+>>>>>>> conversations
   permissions(sessionID: string): Promise<SupercodePermission[]>
   reply(input: { sessionID: string; requestID: string; decision: "once" | "always" | "reject" }): Promise<void>
   /** Durable, replayable activity for one session. `onSettled` fires when a turn ends. */
@@ -122,8 +151,54 @@ export function createSupercodeTransport(options?: {
     return client
   }
 
+  const required = async () => {
+    const ensured = await ensureClient()
+    if (!ensured) throw new Error("No Supercode server is connected")
+    return ensured
+  }
+
+  const conversations: SupercodeConversationsApi = {
+    async rootSessions(directory) {
+      const res = await (await required()).session.list({ ...(directory ? { directory } : {}), limit: 100 })
+      return res.data.filter((item) => !item.parentID).map((item) => ({ id: item.id, title: item.title }))
+    },
+    async channels(sessionID) {
+      return [...(await (await required()).channel.list({ sessionID }))]
+    },
+    async mailboxTree(sessionID) {
+      const res = await (await required()).mailbox.tree({ sessionID })
+      return { data: [...res.data], names: { ...res.names } }
+    },
+    async posts(input) {
+      return [...(await (await required()).channel.read(input))]
+    },
+    async markRead(input) {
+      await (await required()).channel.read(input)
+    },
+    async members(input) {
+      return [...(await (await required()).channel.members(input))]
+    },
+    async post(input) {
+      return (await (await required()).channel.post(input)).post
+    },
+    async createChannel(input) {
+      return (await required()).channel.create(input)
+    },
+    async deleteChannel(input) {
+      await (await required()).channel.delete(input)
+    },
+    async watch(signal, onEvent) {
+      const ensured = await required()
+      for await (const item of ensured.event.subscribe({ signal })) {
+        if (signal.aborted) return
+        onEvent(item.type)
+      }
+    },
+  }
+
   return {
     status: () => status,
+    conversations,
     connect() {
       if (connecting) return connecting
       const pending = (async (): Promise<SupercodeConnectionStatus> => {

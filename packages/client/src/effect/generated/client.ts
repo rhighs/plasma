@@ -1814,7 +1814,7 @@ const EndpointChannelPost = (raw: RawClient["server.channel"]) => (input: Channe
   preserveEffect<ChannelPostOutput>()(
     raw["channel.post"]({
       params: { sessionID: input["sessionID"], channelID: input["channelID"] },
-      payload: { text: input["text"], replyTo: input["replyTo"] },
+      payload: { id: input["id"], text: input["text"], replyTo: input["replyTo"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
 

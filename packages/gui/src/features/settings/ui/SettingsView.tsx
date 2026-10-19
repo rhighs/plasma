@@ -356,6 +356,7 @@ import {
 } from "../../../app/model/updater"
 
 import { SkillsPage } from "../../skills/ui/SkillsPage"
+import { ConversationsPage } from "../../conversations/ui/ConversationsPage"
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings"
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage"
 import { removeWorktree, type RemoveWorktree } from "../../source-control/model/worktrees"
@@ -366,6 +367,14 @@ import type { Session } from "../../sessions/model/session"
  * `SETTINGS_INDEX`. Inbox integrations pass their provider id.
  */
 export type SettingsAnchor = string
+
+function serverSessionLinks(live: Session[] | undefined) {
+  return Object.fromEntries(
+    (live ?? []).flatMap((item) =>
+      item.harness === "supercode" && item.providerSessionId ? [[item.providerSessionId, item.id]] : [],
+    ),
+  )
+}
 
 const settingDomId = (id: string) => `setting-${id}`
 
@@ -516,6 +525,9 @@ export function SettingsView({
               {section === "chat" ? <ChatPage /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
               {section === "assistants" ? <AssistantsPage /> : null}
+              {section === "conversations" ? (
+                <ConversationsPage cwd={cwd} links={serverSessionLinks(liveSessions)} onOpenSession={onOpenSession} />
+              ) : null}
               {section === "mcp" ? <McpSettings cwd={cwd} recents={recents} /> : null}
               {section === "providers" ? <ProvidersPage cwd={cwd} recents={recents} /> : null}
               {section === "worktrees" ? (

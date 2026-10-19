@@ -20,6 +20,7 @@ export type SettingsSectionId =
   | "providers"
   | "mcp"
   | "skills"
+  | "conversations"
   | "assistants"
   | "inbox"
   | "worktrees"
@@ -99,6 +100,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Skills",
     description: "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
+  },
+  {
+    id: "conversations",
+    group: "agents",
+    label: "Conversations",
+    description: "Channels and agent-to-agent mailbox messages across a session tree.",
+    keywords: "channel mailbox agent message post chat team",
   },
   {
     id: "assistants",
