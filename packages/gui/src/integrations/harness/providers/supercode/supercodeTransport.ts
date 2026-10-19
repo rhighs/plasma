@@ -9,6 +9,8 @@ import type {
   McpAddInput,
   McpServer,
   SessionInfo,
+  SessionNativeImportPreview,
+  SessionNativeImportSource,
   SessionMessageInfo,
   WorkflowDefinition,
   WorkflowDetail,
@@ -120,6 +122,12 @@ export type SupercodeTransport = {
   sessionCount(directory: string): Promise<number>
   removeWorktree(input: { projectID: string; directory: string; force: boolean }): Promise<"removed" | "force-required">
   sessionTranscript(sessionID: string): Promise<{ session: SessionInfo; messages: SessionMessageInfo[] }>
+  nativePreview(input: { source: SessionNativeImportSource; content: string }): Promise<SessionNativeImportPreview>
+  nativeImport(input: {
+    source: SessionNativeImportSource
+    content: string
+    directory: string
+  }): Promise<{ session: SessionInfo; deduped: boolean }>
   sessionModel(sessionID: string): Promise<{ id: string; providerID: string; variant?: string } | undefined>
   switchModel(input: { sessionID: string; model: { id: string; providerID: string; variant?: string } }): Promise<void>
   sessionUltracode(sessionID: string): Promise<boolean>
@@ -404,6 +412,20 @@ export function createSupercodeTransport(options?: {
       )
       const messages = pages.flat().sort((a, b) => a.time.created - b.time.created || a.id.localeCompare(b.id))
       return { session, messages }
+    },
+    async nativePreview(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.session.nativePreview(input)
+    },
+    async nativeImport(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.session.nativeImport({
+        source: input.source,
+        content: input.content,
+        location: { directory: input.directory },
+      })
     },
     async sessionModel(sessionID) {
       const ensured = await ensureClient()

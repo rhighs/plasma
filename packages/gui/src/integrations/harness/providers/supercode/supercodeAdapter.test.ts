@@ -28,6 +28,19 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     switchModel: async () => undefined,
     createSession: async () => ({ id: "sc_1" }),
     forkSession: async () => ({ id: "sc_fork" }),
+    nativePreview: async (input) => ({
+      source: input.source,
+      sourceID: "src-1",
+      messages: 2,
+      bytes: input.content.length,
+      omitted: { tools: 0, attachments: 0 },
+      capabilities: { nativeResume: false, contextHandoff: true },
+    }),
+    nativeImport: async () => ({ session: { id: "sc_imported" } as never, deduped: false }),
+    sessionTranscript: async (sessionID) => ({
+      session: { id: sessionID, title: "Imported" } as never,
+      messages: [],
+    }),
     sessionUltracode: async () => false,
     setSessionUltracode: async () => undefined,
     workflowDefinitions: async () => [],
@@ -250,6 +263,37 @@ describe("supercode adapter", () => {
     expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ sessionID: "sc_branch", text: "edited" }))
     await adapter.steerTurn({ sessionId: "thread-1", text: "orig" } as never)
     expect(prompt).toHaveBeenLastCalledWith(expect.objectContaining({ sessionID: "sc_orig" }))
+  })
+
+  it("reports the admitted message id so a later fork can branch before that message", async () => {
+    const prompt = vi.fn(async () => undefined)
+    const forkSession = vi.fn(async () => ({ id: "sc_branch" }))
+    const transport = stubTransport({ prompt, forkSession })
+    const adapter = createSupercodeAdapter(transport)
+    const events: HarnessEvent[] = []
+    const sending = adapter.sendTurn(turn("go", (event) => events.push(event)))
+    await vi.waitFor(() => expect(events.find((event) => event.type === "turn.started")).toBeDefined())
+    const started = events.find((event) => event.type === "turn.started")!
+    const sent = prompt.mock.calls[0]![0] as { id: string }
+    expect(started).toEqual({ type: "turn.started", providerTurnId: sent.id })
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
+    await sending
+    await adapter.forkSession!("thread-1", sent.id)
+    expect(forkSession).toHaveBeenCalledWith({ sessionID: "sc_1", before: sent.id })
+  })
+
+  it("imports native history through the server and reports dedupe and unavailability", async () => {
+    const nativeImport = vi.fn(async () => ({ session: { id: "sc_imported" } as never, deduped: true }))
+    const adapter = createSupercodeAdapter(stubTransport({ nativeImport }))
+    const res = await adapter.nativeHistory!.import("claude", "{}", "/repo")
+    expect(nativeImport).toHaveBeenCalledWith({ source: "claude", content: "{}", directory: "/repo" })
+    expect(res.deduped).toBe(true)
+    expect(res.session.id).toBe("sc_imported")
+    const down = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable", nativeImport }))
+    await expect(down.nativeHistory!.preview("codex", "{}")).rejects.toThrow("No Supercode server is connected")
+    nativeImport.mockClear()
+    await expect(down.nativeHistory!.import("codex", "{}", "/repo")).rejects.toThrow("No Supercode server is connected")
+    expect(nativeImport).not.toHaveBeenCalled()
   })
 
   it("rejects forking an unbound session and surfaces server rejection", async () => {

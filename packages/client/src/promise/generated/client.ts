@@ -25,6 +25,10 @@ import type {
   SessionCreateOutput,
   SessionImportInput,
   SessionImportOutput,
+  SessionNativePreviewInput,
+  SessionNativePreviewOutput,
+  SessionNativeImportInput,
+  SessionNativeImportOutput,
   SessionExportInput,
   SessionExportOutput,
   SessionActiveOutput,
@@ -713,6 +717,30 @@ export function make(options: ClientOptions) {
             body: { info: input["info"], messages: input["messages"], location: input["location"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      nativePreview: (input: SessionNativePreviewInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionNativePreviewOutput }>(
+          {
+            method: "POST",
+            path: `/api/experimental/session/import/native/preview`,
+            body: { source: input["source"], content: input["content"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      nativeImport: (input: SessionNativeImportInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionNativeImportOutput }>(
+          {
+            method: "POST",
+            path: `/api/experimental/session/import/native`,
+            body: { source: input["source"], content: input["content"], location: input["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
             empty: false,
           },
           requestOptions,

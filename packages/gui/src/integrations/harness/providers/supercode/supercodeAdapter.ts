@@ -106,6 +106,7 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
         )
       })
     })
+    return id
   }
 
   const pollForms = async (bound: BoundSession) => {
@@ -160,7 +161,8 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
         const tick = () => void pollForms(bound).catch(() => undefined)
         timer = setInterval(tick, FORM_POLL_MS)
         tick()
-        await admitPrompt({ sessionID, text: input.text, skills: input.skillIDs })
+        const messageID = await admitPrompt({ sessionID, text: input.text, skills: input.skillIDs })
+        input.onEvent({ type: "turn.started", providerTurnId: messageID })
         input.onAccepted?.()
         await settled
       } finally {
@@ -251,6 +253,20 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       const bound = sessions.get(threadId)
       if (!bound?.sessionId) throw new Error("No Supercode session is bound")
       return transport.sessionModel(bound.sessionId)
+    },
+    nativeHistory: {
+      async preview(source, content) {
+        const status = await transport.connect()
+        if (status !== "connected") throw new Error("No Supercode server is connected")
+        return transport.nativePreview({ source, content })
+      },
+      async import(source, content, cwd) {
+        const status = await transport.connect()
+        if (status !== "connected") throw new Error("No Supercode server is connected")
+        const imported = await transport.nativeImport({ source, content, directory: cwd })
+        const transcript = await transport.sessionTranscript(imported.session.id)
+        return { deduped: imported.deduped, session: transcript.session, messages: transcript.messages }
+      },
     },
     async forkSession(threadId, beforeMessageId) {
       const status = await transport.connect()

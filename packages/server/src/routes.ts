@@ -19,6 +19,7 @@ import { Worktree } from "@supercode/core/worktree"
 import { Session } from "@supercode/core/session"
 import { Instance } from "@supercode/core/instance/service"
 import { SessionTransfer } from "@supercode/core/session/transfer"
+import { SessionNativeImport } from "@supercode/core/session/native-import"
 import { ShellSelect } from "@supercode/core/shell/select"
 import { Job } from "@supercode/core/job"
 import { Channel } from "@supercode/core/channel"
@@ -67,6 +68,7 @@ const applicationServiceNodes = [
   Session.node,
   Instance.node,
   SessionTransfer.node,
+  SessionNativeImport.node,
   SdkPlugins.node,
   PluginUpdate.node,
   PermissionSaved.node,

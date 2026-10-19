@@ -18,7 +18,12 @@ import { LinkedWorkItemUpdateNotice } from "../../inbox/ui/LinkedWorkItemUpdateN
 import { SessionReview } from "./SessionReview"
 import { sessionEditPaths } from "../model/checkpointEdits"
 import { PromptOutline } from "./PromptOutline"
-import { canCompactHarnessContext, type ApprovalDecision, type UserQuestionReply } from "../../../integrations/harness"
+import {
+  canCompactHarnessContext,
+  canForkHarnessSession,
+  type ApprovalDecision,
+  type UserQuestionReply,
+} from "../../../integrations/harness"
 import { looksLikeProject, type RecentProject } from "../../projects/model/recents"
 import {
   sessionDisplayTitle,
@@ -83,6 +88,7 @@ import { isOpus55Model } from "../model/opusWelcome"
 import { AstraWelcome } from "./AstraWelcome"
 import { OpusWelcome } from "./OpusWelcome"
 import { projectKey } from "../../../shared/lib/paths"
+import { branchBlockedReason } from "../model/branchFromMessage"
 import { canEditLastTurn, lastTurnRecall } from "../model/editLastTurn"
 import {
   loadProjectChatBackgroundSettings,
@@ -177,6 +183,7 @@ export type SessionPaneProps = {
   onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
   onSecondOpinion?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
   onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
+  onBranchMessage?: (sessionId: string, blockId: string) => void
   onBtwSubmit?: (
     sessionId: string,
     turn: Block[],
@@ -298,6 +305,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onBuildPlan,
   onSecondOpinion,
   onHandoff,
+  onBranchMessage,
   onBtwSubmit,
   onBtwRetry,
   onBtwDelete,
@@ -825,6 +833,14 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onRevealReady={onRevealReady}
                     onNavigateReady={onNavigateReady}
                     onScrollerChange={setTranscriptScroller}
+                    onBranchMessage={
+                      !agent && !remote && !session.inboxAsk && !session.worktreeRemoved && onBranchMessage
+                        ? (blockId) => onBranchMessage(session.id, blockId)
+                        : undefined
+                    }
+                    branchBlockedReason={(block) =>
+                      branchBlockedReason(session, block, canForkHarnessSession(session.harness))
+                    }
                     editingLastTurn={editingLastTurn}
                     onEditLastTurn={
                       editLastTurnSupported && !assistantTranscript.viewingOlderPage
