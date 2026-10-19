@@ -56,7 +56,39 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     const abort = new AbortController()
     bound.abort = abort
     return new Promise<void>((resolve, reject) => {
-      void transport.follow(sessionID, abort.signal, onEvent, onSettled, resolve).catch(reject)
+      let ready = false
+      void transport
+        .follow(
+          sessionID,
+          abort.signal,
+          onEvent,
+          onSettled,
+          () => {
+            ready = true
+            resolve()
+          },
+          (state) => onEvent({ type: "status", key: "connection", text: connectionText[state] }),
+        )
+        .catch((err: unknown) => {
+          if (!ready) return reject(err)
+          onEvent({
+            type: "session.error",
+            message: err instanceof Error ? err.message : "Lost the Supercode session log",
+          })
+          onSettled?.()
+        })
+    })
+  }
+
+  const admitPrompt = async (input: { sessionID: string; text: string; skills?: readonly string[] }) => {
+    const id = promptID()
+    const send = () => transport.prompt({ ...input, id })
+    await send().catch(async () => {
+      await send().catch(() => {
+        throw new Error(
+          "Prompt delivery is unknown: the server may or may not have admitted it. Check the session before resending.",
+        )
+      })
     })
   }
 
@@ -85,7 +117,7 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       const ready = forward(input.sessionId, sessionID, input.onEvent, () => bound.settled?.())
       try {
         await ready
-        await transport.prompt({ sessionID, text: input.text, id: undefined, skills: input.skillIDs })
+        await admitPrompt({ sessionID, text: input.text, skills: input.skillIDs })
         input.onAccepted?.()
         await settled
       } finally {
@@ -97,7 +129,7 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     async steerTurn(input: SteerTurnInput) {
       const bound = binding(input.sessionId)
       if (!bound.sessionId) return
-      await transport.prompt({ sessionID: bound.sessionId, text: input.text, skills: input.skillIDs })
+      await admitPrompt({ sessionID: bound.sessionId, text: input.text, skills: input.skillIDs })
     },
     /** The user asked to stop the turn; the server owns when that lands. */
     async cancelTurn(threadId: string) {
@@ -248,6 +280,15 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     },
   }
 }
+
+const connectionText = {
+  live: "Connected",
+  reconnecting: "Reconnecting",
+  stale: "Out of sync",
+  offline: "Offline",
+}
+
+const promptID = () => `msg_${crypto.randomUUID().replaceAll("-", "")}`
 
 /** `supercode:provider/model` (or the fallback id) → the server's model ref. */
 export function modelRef(

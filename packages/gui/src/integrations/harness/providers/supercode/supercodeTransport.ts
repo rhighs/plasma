@@ -16,6 +16,7 @@ import {
 } from "./supercodeEndpoint"
 
 export type SupercodeConnectionStatus = "disconnected" | "connecting" | "connected" | "unavailable"
+export type SupercodeFollowState = "live" | "reconnecting" | "stale" | "offline"
 export const SUPERCODE_CONNECTION_CHANGE_EVENT = "supercode:server-connection-change"
 
 function notifyConnectionChange() {
@@ -82,12 +83,14 @@ export type SupercodeTransport = {
     onEvent: (event: HarnessEvent) => void,
     onSettled?: () => void,
     onReady?: () => void,
+    onState?: (state: SupercodeFollowState) => void,
   ): Promise<void>
 }
 
 export function createSupercodeTransport(options?: {
   resolveEndpoint?: () => Promise<SupercodeEndpoint | null>
   headers?: (endpoint: SupercodeEndpoint) => Record<string, string>
+  retry?: { max?: number; delayMs?: (n: number) => number }
 }): SupercodeTransport {
   let endpoint: SupercodeEndpoint | null = null
   let client: ReturnType<typeof Supercode.make> | null = null
@@ -332,31 +335,78 @@ export function createSupercodeTransport(options?: {
         decision: input.decision,
       })
     },
-    async follow(sessionID, signal, onEvent, onSettled, onReady) {
-      const ensured = await ensureClient()
-      if (!ensured) return
+    async follow(sessionID, signal, onEvent, onSettled, onReady, onState) {
       const controller = new AbortController()
       followers.add(controller)
       const abort = () => controller.abort()
       signal.addEventListener("abort", abort, { once: true })
-      try {
-        // A new follower reads old durable events before its log.synced marker.
-        // The transcript already contains those messages; dispatch only events
-        // after the marker, and admit our own prompt once the follower is live.
-        let ready = false
-        for await (const item of ensured.session.log({ sessionID, follow: true }, { signal: controller.signal })) {
-          if (controller.signal.aborted) break
-          if (item.type === "log.synced") {
-            ready = true
-            onReady?.()
-            continue
+      const retry = { max: 5, delayMs: (n: number) => Math.min(250 * 2 ** n, 5000), ...options?.retry }
+      let mark: number | undefined
+      let attempt = 0
+      let announced = false
+      let gap = false
+      const read = async () => {
+        const ensured = await ensureClient()
+        if (!ensured) return false
+        const after = mark !== undefined && mark >= 0 ? { after: mark } : {}
+        try {
+          for await (const item of ensured.session.log(
+            { sessionID, follow: true, ...after },
+            { signal: controller.signal },
+          )) {
+            if (controller.signal.aborted) return true
+            if (isSynced(item)) {
+              if (mark === undefined) {
+                mark = item.seq ?? -1
+              }
+              if (!announced) {
+                announced = true
+                onReady?.()
+              }
+              if (!gap) {
+                attempt = 0
+                onState?.("live")
+              }
+              continue
+            }
+            if (mark === undefined) continue
+            const seq = itemSeq(item)
+            if (seq !== undefined) {
+              if (seq <= mark) continue
+              if (mark >= 0 && seq > mark + 1) {
+                gap = true
+                return true
+              }
+              mark = seq
+              attempt = 0
+              if (gap) onState?.("live")
+              gap = false
+            }
+            const event = toHarnessEvent(item)
+            if (event) onEvent(event)
+            if (isTurnSettled(item)) onSettled?.()
           }
-          if (!ready) continue
-          const event = toHarnessEvent(item)
-          if (event) onEvent(event)
-          if (isTurnSettled(item)) onSettled?.()
+          return true
+        } catch {
+          return false
         }
-        if (!ready && !controller.signal.aborted) throw new Error("The Supercode session log ended before it was ready")
+      }
+      try {
+        while (!controller.signal.aborted) {
+          await read()
+          if (controller.signal.aborted) return
+          if (attempt >= retry.max) {
+            onState?.(gap ? "stale" : "offline")
+            throw new Error(
+              gap
+                ? "The Supercode session log has a gap that could not be resynced"
+                : "The Supercode server is unreachable",
+            )
+          }
+          onState?.(gap ? "stale" : "reconnecting")
+          await sleep(retry.delayMs(attempt), controller.signal)
+          attempt += 1
+        }
       } finally {
         signal.removeEventListener("abort", abort)
         followers.delete(controller)
@@ -412,6 +462,30 @@ export function isTurnSettled(item: unknown): boolean {
     type === "session.execution.failed" ||
     type === "session.execution.interrupted"
   )
+}
+
+function isSynced(item: unknown): item is { type: "log.synced"; seq?: number } {
+  return frame(item).type === "log.synced"
+}
+
+function itemSeq(item: unknown): number | undefined {
+  if (typeof item !== "object" || item === null) return undefined
+  const durable = (item as { durable?: { seq?: unknown } }).durable
+  return typeof durable?.seq === "number" ? durable.seq : undefined
+}
+
+function sleep(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, ms)
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t)
+        resolve()
+      },
+      { once: true },
+    )
+  })
 }
 
 function frame(item: unknown): { type: string | null; data: unknown } {
