@@ -47,7 +47,6 @@ import { syncWatchedMtime, watchFile } from "../model/fileWatch"
 import { displayPath } from "../../../shared/lib/paths"
 import type { EditorNavigation } from "../../search/model/search"
 import { MarkdownDocumentPreview } from "../../sessions/ui/MarkdownDocumentPreview"
-import { DiffCommentComposer, type DiffCommentComposerTarget } from "../../source-control/ui/DiffCommentComposer"
 import { editorAutocomplete } from "../editor/editorAutocomplete"
 import { languageForPath, schemeExtensions } from "../editor/editorChrome"
 import {
@@ -59,6 +58,7 @@ import {
   restoreLineEnding,
 } from "../editor/editorDoc"
 import { editorMatching, editorTyping, tryExpandEmmet } from "../editor/editorEditing"
+import { isAnchorStale } from "../model/selectionContext"
 import { EditorSelectionMenu, type EditorSelectionTarget } from "./EditorSelectionMenu"
 import {
   diffActiveChunkIndex,
@@ -527,11 +527,9 @@ export function CodeMirrorEditor({
     additions: number
     deletions: number
   } | null>(null)
-  const [commentTarget, setCommentTarget] = useState<DiffCommentComposerTarget | null>(null)
   const [selectionTarget, setSelectionTarget] = useState<EditorSelectionTarget | null>(null)
   const gitOptions = {
     onStage: canStage ? (contents: string) => onStageGitRef.current?.(contents) : undefined,
-    onComment: setCommentTarget,
   }
   activeRef.current = active
   onDirtyChangeRef.current = onDirtyChange
@@ -893,10 +891,16 @@ export function CodeMirrorEditor({
         ) : null}
         <div ref={hostRef} className="min-h-0 flex-1" />
       </div>
-      {commentTarget ? (
-        <DiffCommentComposer path={commentPath} target={commentTarget} onDismiss={() => setCommentTarget(null)} />
-      ) : null}
-      <EditorSelectionMenu selection={selectionTarget} onDismiss={() => setSelectionTarget(null)} />
+      <EditorSelectionMenu
+        selection={selectionTarget}
+        isStale={(anchor) => {
+          const doc = viewRef.current?.state.doc
+          return isAnchorStale(anchor, (_side, num) =>
+            doc && num >= 1 && num <= doc.lines ? doc.line(num).text : undefined,
+          )
+        }}
+        onDismiss={() => setSelectionTarget(null)}
+      />
     </>
   )
 }
@@ -921,12 +925,22 @@ function editorSelectionTarget(view: EditorView, path: string): EditorSelectionT
     return null
   }
 
-  const lastSelectedPosition = Math.max(selection.from, selection.to - 1)
+  const startLine = view.state.doc.lineAt(selection.from).number
+  const endLine = view.state.doc.lineAt(Math.max(selection.from, selection.to - 1)).number
   return {
-    path,
-    startLine: view.state.doc.lineAt(selection.from).number,
-    endLine: view.state.doc.lineAt(lastSelectedPosition).number,
-    anchor: new DOMRect(
+    anchor: {
+      path,
+      side: "new",
+      startLine,
+      endLine,
+      lines: Array.from({ length: endLine - startLine + 1 }, (_, i) => ({
+        mark: " " as const,
+        side: "new" as const,
+        num: startLine + i,
+        text: view.state.doc.line(startLine + i).text,
+      })),
+    },
+    rect: new DOMRect(
       coordinates.left,
       coordinates.top,
       Math.max(1, coordinates.right - coordinates.left),
