@@ -14,6 +14,7 @@ test("exposes every standard HTTP API group", () => {
     "message",
     "model",
     "generate",
+    "theme",
     "provider",
     "integration",
     "mcp",

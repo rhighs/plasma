@@ -532,6 +532,7 @@ describe("LocationServiceMap", () => {
             "question",
             "read",
             "session_resume",
+            "settings",
             "shell",
             "shell_job",
             "skill",
