@@ -11092,6 +11092,7 @@ function Workspace({
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload()
               }}
+              onOpenSetting={(section, settingId) => openSettings(section, settingId ?? undefined)}
               onClose={() => setFilePickerOpen(false)}
             />
           ) : null}
