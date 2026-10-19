@@ -118,7 +118,7 @@ export function applyHarnessEvent(session: Session, event: HarnessEvent): Sessio
       const pending = session.pendingQuestion
       if (pending?.requestId !== event.requestId) return session
       const cleared = { ...session, pendingQuestion: undefined }
-      if (!event.reply && event.decision !== "expired") return cleared
+      if (event.decision === "cancelled") return cleared
       const result = questionResult(pending.questions, event.decision, event.reply)
       return appendBlock(cleared, {
         id: crypto.randomUUID(),

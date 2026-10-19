@@ -1378,6 +1378,21 @@ describe("clarifying questions", () => {
     })
   })
 
+  it("records a skipped form and leaves no card for a cancelled one", () => {
+    let session = newSession("claude", "/repo")
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 3, questions })
+    session = applyHarnessEvent(session, { type: "question.resolved", requestId: 3, decision: "skipped" })
+    expect(session.pendingQuestion).toBeUndefined()
+    expect(session.blocks[0].questionResult).toEqual({
+      status: "skipped",
+      items: [{ prompt: "Which file?", answers: [] }],
+    })
+    session = applyHarnessEvent(session, { type: "question.asked", requestId: 4, questions })
+    session = applyHarnessEvent(session, { type: "question.resolved", requestId: 4, decision: "cancelled" })
+    expect(session.pendingQuestion).toBeUndefined()
+    expect(session.blocks).toHaveLength(1)
+  })
+
   it("drops a parked prompt when the turn stops", () => {
     let session = newSession("claude", "/repo")
     session = applyHarnessEvent(session, {
