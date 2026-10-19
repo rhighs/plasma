@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
+import { useVisibleInterval } from "../../../app/hooks/useVisibleInterval"
 import { Clock, Gauge, Play, X } from "../../../shared/ui/icons"
 import type { UsageLimit } from "../model/session"
 import { formatUsageLimitReset } from "../model/usageLimit"
@@ -25,11 +26,7 @@ export function UsageLimitNotice({
   const [now, setNow] = useState(Date.now)
   const waiting = limit.resetsAt != null && limit.resetsAt > now
   // Tick the countdown, and flip to "Resume" once the window resets.
-  useEffect(() => {
-    if (!waiting) return
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(timer)
-  }, [waiting])
+  useVisibleInterval(() => setNow(Date.now()), 30_000, waiting)
 
   return (
     <div

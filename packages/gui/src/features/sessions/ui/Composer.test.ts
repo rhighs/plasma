@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, useState } from "react"
+import { act, createElement, memo, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -285,6 +285,52 @@ describe("Composer question focus", () => {
     await typeInto(textarea, "/btw why")
     expect(onBtwCommand).toHaveBeenCalledWith("why", { draft: true })
     expect(textarea.value).toBe("")
+  })
+
+  it("keeps keystrokes inside the composer: no parent or sibling render and no backend call per character", async () => {
+    const noop = () => {}
+    const renders = { parent: 0, sibling: 0 }
+    const Sibling = memo(() => {
+      renders.sibling += 1
+      return null
+    })
+    const draft = { text: "" }
+    const onDraftChange = (text: string) => {
+      draft.text = text
+    }
+    const Parent = () => {
+      renders.parent += 1
+      return createElement(
+        "div",
+        null,
+        createElement(Sibling),
+        createElement(Composer, {
+          focused: true,
+          harness: "claude",
+          model: "claude-sonnet",
+          runtimeMode: "supervised",
+          executionCwd: "/repo",
+          hideProjectPicker: true,
+          hideBranchPicker: true,
+          onDraftChange,
+          onFocus: noop,
+          onCwdChange: noop,
+          onModelChange: noop,
+          onRuntimeModeChange: noop,
+          onSubmit: noop,
+        }),
+      )
+    }
+    await act(async () => root.render(createElement(Parent)))
+    const textarea = container.querySelector("textarea")!
+    const before = { ...renders }
+    const calls = mcpInvoke.mock.calls.length + serverMcpList.mock.calls.length
+    const text = "plain words with no triggers"
+    for (let i = 1; i <= text.length; i++) await typeInto(textarea, text.slice(0, i))
+    expect(textarea.value).toBe(text)
+    expect(draft.text).toBe(text)
+    expect(renders).toEqual(before)
+    expect(mcpInvoke.mock.calls.length + serverMcpList.mock.calls.length).toBe(calls)
   })
 
   it("leaves a typed `/btw ` alone when BTW is unavailable", async () => {
