@@ -7,6 +7,10 @@ import {
   flattenWorkerTree,
   paneChain,
   restoreWorkerView,
+  ROW_HEIGHT,
+  VIEWPORT,
+  VIRTUAL_AT,
+  windowRows,
   toggleWorker,
   workerLineage,
   type WorkerNode,
@@ -14,7 +18,7 @@ import {
   type WorkerView,
 } from "../model/workerTree"
 
-const LABEL: Record<WorkerStatus, string> = {
+export const LABEL: Record<WorkerStatus, string> = {
   running: "Working",
   approval: "Needs approval",
   failed: "Failed",
@@ -55,8 +59,18 @@ export function WorkerTree({
   const state = useSyncExternalStore(store.subscribe, store.get, store.get)
   const [view, setView] = useState<WorkerView>({ collapsed: [] })
   const [focusID, setFocusID] = useState<string>()
+  const [scrollTop, setScrollTop] = useState(0)
   const restored = useRef(false)
   const refs = useRef(new Map<string, HTMLDivElement>())
+  const box = useRef<HTMLDivElement>(null)
+  const pending = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!pending.current) return
+    const el = refs.current.get(pending.current)
+    if (!el) return
+    pending.current = undefined
+    el.focus()
+  })
   useEffect(() => {
     void store.refresh()
     if (!pollMs) return
@@ -83,9 +97,17 @@ export function WorkerTree({
     setView(next)
     writeView(rootID, next)
   }
+  const virtual = rows.length > VIRTUAL_AT
+  const win = virtual ? windowRows(rows.length, scrollTop) : { start: 0, end: rows.length }
   const focus = (id: string) => {
     setFocusID(id)
-    refs.current.get(id)?.focus()
+    const el = refs.current.get(id)
+    if (el) return el.focus()
+    const at = rows.findIndex((row) => row.node.id === id)
+    if (at < 0 || !box.current) return
+    pending.current = id
+    box.current.scrollTop = Math.max(0, at * ROW_HEIGHT - VIEWPORT / 2)
+    setScrollTop(box.current.scrollTop)
   }
   const onKey = (event: KeyboardEvent, idx: number) => {
     const row = rows[idx]!
@@ -116,6 +138,8 @@ export function WorkerTree({
     }
   }
   const tabID = [focusID, selectedID].find((id) => rows.some((row) => row.node.id === id)) ?? tree.id
+  const tabAt = rows.findIndex((row) => row.node.id === tabID)
+  const tabHidden = virtual && (tabAt < win.start || tabAt >= win.end)
   return (
     <div>
       {state.stale && (
@@ -123,75 +147,100 @@ export function WorkerTree({
           Reconnecting. Showing the last known agents.
         </p>
       )}
-      <div role="tree" aria-label="Agent hierarchy" className="flex flex-col gap-px">
-        {rows.map((row, idx) => {
-          const node = row.node
-          const selected = node.id === selectedID
-          const unread = node.unread && !selected
-          const alert = node.status === "approval" || node.status === "failed" || node.status === "interrupted"
-          return (
-            <div
-              key={node.id}
-              ref={(el) => {
-                if (el) refs.current.set(node.id, el)
-                else refs.current.delete(node.id)
-              }}
-              role="treeitem"
-              tabIndex={node.id === tabID ? 0 : -1}
-              aria-level={node.depth + 1}
-              aria-selected={selected}
-              aria-expanded={node.children.length > 0 ? row.expanded : undefined}
-              data-worker={node.id}
-              data-status={node.status}
-              data-unread={unread}
-              data-lineage={!selected && lineage.has(node.id)}
-              onFocus={() => setFocusID(node.id)}
-              onKeyDown={(event) => onKey(event, idx)}
-              onClick={() => onSelect(node)}
-              style={{ paddingLeft: 8 + node.depth * 14 }}
-              className={`flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-accent/50 ${
-                selected ? "bg-selection" : lineage.has(node.id) ? "bg-content/5" : "hover:bg-content/10"
-              }`}
-            >
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={row.expanded ? `Collapse ${node.title}` : `Expand ${node.title}`}
-                disabled={node.children.length === 0}
-                className="grid size-3.5 shrink-0 place-items-center text-content/45 disabled:invisible"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setCollapsed(node.id, row.expanded)
+      <div
+        ref={box}
+        data-virtual={virtual}
+        tabIndex={tabHidden ? 0 : undefined}
+        onFocus={(event) => {
+          if (event.target === event.currentTarget) focus(tabID)
+        }}
+        onScroll={virtual ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined}
+        style={virtual ? { maxHeight: VIEWPORT, overflowY: "auto" } : undefined}
+      >
+        <div
+          role="tree"
+          aria-label="Agent hierarchy"
+          className="flex flex-col gap-px"
+          style={
+            virtual
+              ? { paddingTop: win.start * ROW_HEIGHT, paddingBottom: (rows.length - win.end) * ROW_HEIGHT }
+              : undefined
+          }
+        >
+          {rows.slice(win.start, win.end).map((row, at) => {
+            const idx = win.start + at
+            const node = row.node
+            const selected = node.id === selectedID
+            const unread = node.unread && !selected
+            const alert = node.status === "approval" || node.status === "failed" || node.status === "interrupted"
+            return (
+              <div
+                key={node.id}
+                ref={(el) => {
+                  if (el) refs.current.set(node.id, el)
+                  else refs.current.delete(node.id)
                 }}
+                role="treeitem"
+                tabIndex={node.id === tabID ? 0 : -1}
+                aria-level={node.depth + 1}
+                aria-setsize={virtual ? rows.length : undefined}
+                aria-posinset={virtual ? idx + 1 : undefined}
+                aria-selected={selected}
+                aria-expanded={node.children.length > 0 ? row.expanded : undefined}
+                data-worker={node.id}
+                data-status={node.status}
+                data-unread={unread}
+                data-lineage={!selected && lineage.has(node.id)}
+                onFocus={() => setFocusID(node.id)}
+                onKeyDown={(event) => onKey(event, idx)}
+                onClick={() => onSelect(node)}
+                style={{ paddingLeft: 8 + node.depth * 14, ...(virtual ? { height: ROW_HEIGHT } : {}) }}
+                className={`flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-accent/50 ${
+                  selected ? "bg-selection" : lineage.has(node.id) ? "bg-content/5" : "hover:bg-content/10"
+                }`}
               >
-                {row.expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-              </button>
-              <span className={`min-w-0 flex-1 truncate text-[12px] ${unread ? "font-semibold" : ""} text-content/80`}>
-                {node.title}
-              </span>
-              {!row.expanded && (row.rollup.approval > 0 || row.rollup.unread > 0 || row.rollup.running > 0) && (
-                <span className="shrink-0 text-[10px] tabular-nums text-content/45" data-rollup>
-                  {row.rollup.approval > 0
-                    ? `${row.rollup.approval} approval`
-                    : `${row.rollup.running + row.rollup.unread} active`}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={row.expanded ? `Collapse ${node.title}` : `Expand ${node.title}`}
+                  disabled={node.children.length === 0}
+                  className="grid size-3.5 shrink-0 place-items-center text-content/45 disabled:invisible"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setCollapsed(node.id, row.expanded)
+                  }}
+                >
+                  {row.expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                </button>
+                <span
+                  className={`min-w-0 flex-1 truncate text-[12px] ${unread ? "font-semibold" : ""} text-content/80`}
+                >
+                  {node.title}
                 </span>
-              )}
-              {unread && <span aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-accent" />}
-              <span
-                className={`flex shrink-0 items-center gap-1 text-[11px] ${alert ? "text-amber-400" : "text-content/45"}`}
-              >
-                {alert ? (
-                  <CircleAlert className="size-3" strokeWidth={1.75} />
-                ) : node.status === "running" ? (
-                  <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none text-accent" />
-                ) : node.status === "done" ? (
-                  <Check className="size-3 text-emerald-400" strokeWidth={2.25} />
-                ) : null}
-                <span>{LABEL[node.status]}</span>
-              </span>
-            </div>
-          )
-        })}
+                {!row.expanded && (row.rollup.approval > 0 || row.rollup.unread > 0 || row.rollup.running > 0) && (
+                  <span className="shrink-0 text-[10px] tabular-nums text-content/45" data-rollup>
+                    {row.rollup.approval > 0
+                      ? `${row.rollup.approval} approval`
+                      : `${row.rollup.running + row.rollup.unread} active`}
+                  </span>
+                )}
+                {unread && <span aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-accent" />}
+                <span
+                  className={`flex shrink-0 items-center gap-1 text-[11px] ${alert ? "text-amber-400" : "text-content/45"}`}
+                >
+                  {alert ? (
+                    <CircleAlert className="size-3" strokeWidth={1.75} />
+                  ) : node.status === "running" ? (
+                    <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none text-accent" />
+                  ) : node.status === "done" ? (
+                    <Check className="size-3 text-emerald-400" strokeWidth={2.25} />
+                  ) : null}
+                  <span>{LABEL[node.status]}</span>
+                </span>
+              </div>
+            )
+          })}
+        </div>
       </div>
     </div>
   )

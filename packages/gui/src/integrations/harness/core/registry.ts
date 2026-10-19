@@ -6,7 +6,7 @@ import { hasLiveCatalog } from "../../../features/sessions/model/models"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 import type { GoalCommand } from "../../../features/sessions/model/goalCommand"
 import type { NativeCommandProvider } from "./nativeCommands"
-import type { SupercodeSkill, WorkerSnapshot } from "../providers/supercode/supercodeTransport"
+import type { SupercodeSkill, WorkerSnapshot, WorkerTranscript } from "../providers/supercode/supercodeTransport"
 import type {
   ApprovalDecision,
   CompactContextInput,
@@ -80,6 +80,8 @@ export type HarnessAdapter = {
   /** Refresh the model catalog overlay when supported. */
   refreshCatalog?(directory?: string): Promise<void>
   workerSnapshot?(rootID: string): Promise<WorkerSnapshot | null>
+  workerTranscript?(sessionID: string): Promise<WorkerTranscript | null>
+  markWorkerViewed?(sessionID: string, idle: number): Promise<void>
   /** Apply a /goal command to the server-owned session goal; resolves to the message to show. */
   runGoal?(threadId: string, command: GoalCommand): Promise<string>
   /** Location-scoped server skill metadata, not desktop skill files or bodies. */

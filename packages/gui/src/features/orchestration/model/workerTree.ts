@@ -23,6 +23,7 @@ export type WorkerNode = {
   status: WorkerStatus
   unread: boolean
   updated: number
+  idle?: number
   depth: number
   children: WorkerNode[]
 }
@@ -63,6 +64,7 @@ export function buildWorkerTree(
       status: workerStatus(src, live),
       unread: src.idle !== undefined && (src.viewed === undefined || src.idle > src.viewed),
       updated: src.updated,
+      ...(src.idle === undefined ? {} : { idle: src.idle }),
       depth,
       children: (byParent.get(src.id) ?? [])
         .filter((child) => !seen.has(child.id) && child.archived === undefined)
@@ -180,4 +182,16 @@ export function restoreWorkerView(raw: string | null, root: WorkerNode): WorkerV
       ? (parsed as WorkerView).collapsed
       : []
   return { collapsed: list.filter((id): id is string => typeof id === "string" && !!findWorker(root, id)) }
+}
+
+export const ROW_HEIGHT = 26
+export const VIRTUAL_AT = 150
+export const VIEWPORT = 320
+const OVERSCAN = 8
+
+export function windowRows(total: number, scrollTop: number): { start: number; end: number } {
+  return {
+    start: Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN),
+    end: Math.min(total, Math.ceil((scrollTop + VIEWPORT) / ROW_HEIGHT) + OVERSCAN),
+  }
 }
