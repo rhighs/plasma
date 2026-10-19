@@ -2508,7 +2508,7 @@ export function make(options: ClientOptions) {
           {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/channel/${encodeURIComponent(input.channelID)}/post`,
-            body: { text: input["text"], replyTo: input["replyTo"] },
+            body: { id: input["id"], text: input["text"], replyTo: input["replyTo"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

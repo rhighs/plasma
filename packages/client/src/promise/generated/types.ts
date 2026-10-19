@@ -9636,8 +9636,17 @@ export type ChannelReadOutput = { data: Array<ChannelPost> }["data"]
 export type ChannelPostInput = {
   readonly sessionID: { readonly sessionID: string; readonly channelID: string }["sessionID"]
   readonly channelID: { readonly sessionID: string; readonly channelID: string }["channelID"]
-  readonly text: { readonly text: string; readonly replyTo?: string | undefined }["text"]
-  readonly replyTo?: { readonly text: string; readonly replyTo?: string | undefined }["replyTo"]
+  readonly id?: { readonly id?: string | undefined; readonly text: string; readonly replyTo?: string | undefined }["id"]
+  readonly text: {
+    readonly id?: string | undefined
+    readonly text: string
+    readonly replyTo?: string | undefined
+  }["text"]
+  readonly replyTo?: {
+    readonly id?: string | undefined
+    readonly text: string
+    readonly replyTo?: string | undefined
+  }["replyTo"]
 }
 
 export type ChannelPostOutput = { post: ChannelPost; pushed: number }

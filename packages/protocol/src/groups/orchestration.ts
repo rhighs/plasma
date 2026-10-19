@@ -146,11 +146,19 @@ export const ChannelGroup = HttpApiGroup.make("server.channel")
   .add(
     HttpApiEndpoint.post("channel.post", "/api/session/:sessionID/channel/:channelID/post", {
       params: ChannelParams,
-      payload: Schema.Struct({ text: Schema.String, replyTo: Schema.optional(Channel.PostID) }),
+      payload: Schema.Struct({
+        id: Schema.optional(Channel.PostID),
+        text: Schema.String,
+        replyTo: Schema.optional(Channel.PostID),
+      }),
       success: Schema.Struct({ post: Channel.Post, pushed: Schema.Finite }),
       error: ChannelErrors,
     }).annotateMerge(
-      docs("channel.post", "Post to channel", "Post to a channel as the user; @name and @channel notify."),
+      docs(
+        "channel.post",
+        "Post to channel",
+        "Post to a channel as the user; @name and @channel notify. A repeated post id with the same content returns the original post.",
+      ),
     ),
   )
   .add(

@@ -2075,6 +2075,7 @@ export type ChannelReadOperation<E = never> = (input: ChannelReadInput) => Effec
 export type ChannelPostInput = {
   readonly sessionID: Session.ID
   readonly channelID: string & Brand.Brand<"Channel.ID">
+  readonly id?: (string & Brand.Brand<"Channel.PostID">) | undefined
   readonly text: string
   readonly replyTo?: (string & Brand.Brand<"Channel.PostID">) | undefined
 }

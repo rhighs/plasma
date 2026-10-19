@@ -177,6 +177,7 @@ export const ChannelHandler = HttpApiBuilder.group(Api, "server.channel", (handl
                 sessionID: ctx.params.sessionID,
                 user: true,
                 channelID: ctx.params.channelID,
+                ...(ctx.payload.id ? { id: ctx.payload.id } : {}),
                 text: ctx.payload.text,
                 ...(ctx.payload.replyTo ? { replyTo: ctx.payload.replyTo } : {}),
               }),
