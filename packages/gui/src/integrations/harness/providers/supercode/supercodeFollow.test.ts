@@ -125,6 +125,44 @@ describe("supercode follow replay", () => {
     expect(texts(f.events)).toEqual(["first"])
   })
 
+  it("starts a second follow at its own sync marker without replaying a prior settle", async () => {
+    const succeeded = {
+      id: "e",
+      created: 1,
+      type: "session.execution.succeeded",
+      durable: { aggregateID: "ses_1", seq: 3, version: 1 },
+      data: {},
+    }
+    const { url, afters } = await serve([
+      (res) => send(res, synced(2), durable(3, "a")),
+      (res) => send(res, durable(1, "o"), succeeded, synced(3), durable(4, "b")),
+    ])
+    const transport = createSupercodeTransport({
+      resolveEndpoint: async () => ({ url }) as never,
+      headers: () => ({}),
+    })
+    const first = new AbortController()
+    const e1: HarnessEvent[] = []
+    const d1 = transport.follow("ses_1", first.signal, (e) => e1.push(e))
+    await vi.waitFor(() => expect(texts(e1)).toEqual(["a"]))
+    first.abort()
+    await d1
+    const second = new AbortController()
+    const e2: HarnessEvent[] = []
+    let settled = 0
+    const d2 = transport.follow(
+      "ses_1",
+      second.signal,
+      (e) => e2.push(e),
+      () => settled++,
+    )
+    await vi.waitFor(() => expect(texts(e2)).toEqual(["b"]))
+    second.abort()
+    await d2
+    expect(settled).toBe(0)
+    expect(afters[1]).toBeNull()
+  })
+
   it("goes offline with an explicit error when the server is unreachable", async () => {
     const { url, server } = await serve([() => undefined])
     server.closeAllConnections()

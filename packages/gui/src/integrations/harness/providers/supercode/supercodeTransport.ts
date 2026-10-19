@@ -91,7 +91,6 @@ export function createSupercodeTransport(options?: {
   let status: SupercodeConnectionStatus = "disconnected"
   let connecting: Promise<SupercodeConnectionStatus> | null = null
   const followers = new Set<AbortController>()
-  const marks = new Map<string, number>()
 
   const ensureClient = async () => {
     const resolved =
@@ -292,7 +291,7 @@ export function createSupercodeTransport(options?: {
       const abort = () => controller.abort()
       signal.addEventListener("abort", abort, { once: true })
       const retry = { max: 5, delayMs: (n: number) => Math.min(250 * 2 ** n, 5000), ...options?.retry }
-      let mark = marks.get(sessionID)
+      let mark: number | undefined
       let attempt = 0
       let announced = false
       let gap = false
@@ -309,7 +308,6 @@ export function createSupercodeTransport(options?: {
             if (isSynced(item)) {
               if (mark === undefined) {
                 mark = item.seq ?? -1
-                marks.set(sessionID, mark)
               }
               if (!announced) {
                 announced = true
@@ -330,7 +328,6 @@ export function createSupercodeTransport(options?: {
                 return true
               }
               mark = seq
-              marks.set(sessionID, seq)
               attempt = 0
               if (gap) onState?.("live")
               gap = false
