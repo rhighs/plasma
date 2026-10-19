@@ -111,6 +111,26 @@ describe.skipIf(databaseUrl === undefined)("control-plane migrations", () => {
     })
   })
 
+  test("a journal that is not a prefix is refused before any SQL runs", async () => {
+    await withScratchDatabase(async (url) => {
+      await withDatabase(url, (db) =>
+        Effect.gen(function* () {
+          yield* db.migrate
+          const ids = migrations.map((migration) => migration.id).sort()
+          const gap = ids[ids.length - 2]
+          yield* Effect.promise(() => db.sql.unsafe(`DELETE FROM control_migration WHERE id = $1`, [gap]))
+
+          const refused = yield* db.migrate.pipe(Effect.flip)
+          expect(refused.message).toContain("not a prefix")
+          expect(refused.message).toContain(gap)
+
+          const rows = yield* Effect.promise(() => db.sql.unsafe(`SELECT id FROM control_migration`))
+          expect(rows.length).toBe(ids.length - 1)
+        }),
+      )
+    })
+  })
+
   test("a fresh database reads as reachable and pending, not unreachable", async () => {
     await withScratchDatabase(async (url) => {
       await withDatabase(url, (db) =>

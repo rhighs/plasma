@@ -78,10 +78,20 @@ export function make(url: string): Effect.Effect<Interface, DbError, Scope.Scope
               `The database records migrations this image does not ship (${unknown.join(", ")}); it was migrated by a newer release. Deploy that release or newer, or restore a backup taken before it.`,
             )
 
+          const ordered = [...migrations].sort((left, right) => left.id.localeCompare(right.id))
+          const gaps = ordered
+            .slice(0, ordered.findLastIndex((migration) => applied.has(migration.id)) + 1)
+            .filter((migration) => !applied.has(migration.id))
+            .map((migration) => migration.id)
+          if (gaps.length > 0)
+            throw new Error(
+              `The migration journal is not a prefix of this image's migrations; ${gaps.join(", ")} sort before an applied migration but are not recorded. Restore the journal or a backup taken before the later migration.`,
+            )
+
           const appliedNow: string[] = []
           // Ids are ordered prefixes. Sorting is what guarantees the order, so a
           // migration added out of position cannot run before its prerequisites.
-          for (const migration of [...migrations].sort((left, right) => left.id.localeCompare(right.id))) {
+          for (const migration of ordered) {
             const digest = checksum(migration.sql)
             const previous = applied.get(migration.id)
             if (previous !== undefined) {
