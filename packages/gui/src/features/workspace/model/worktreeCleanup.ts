@@ -44,7 +44,7 @@ export async function cleanupWorktree(
 ): Promise<CleanupResult> {
   const row = await inspectOne(t, directory)
   if (row.reasons.some((r) => !confirmed.includes(r))) return { kind: "confirm", row }
-  const res = await t.removeWorktree({ projectID, directory, force: row.reasons.length > 0 })
+  const res = await t.removeWorktree({ projectID, directory, force: row.reasons.length > 0 || confirmed.length > 0 })
   if (res === "removed") return { kind: "removed" }
   const reasons: WorktreeReason[] = row.reasons.includes("dirty") ? row.reasons : [...row.reasons, "dirty"]
   return { kind: "confirm", row: { ...row, reasons } }

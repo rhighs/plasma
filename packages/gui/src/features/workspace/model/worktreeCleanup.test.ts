@@ -79,5 +79,8 @@ describe("worktree cleanup", () => {
     const res = await cleanupWorktree(t, "p1", "/wt/a")
     expect(res.kind === "confirm" && res.row.reasons).toEqual(["dirty"])
     expect(state.calls).toEqual([{ directory: "/wt/a", force: false }])
+    if (res.kind !== "confirm") return
+    expect(await cleanupWorktree(t, "p1", "/wt/a", res.row.reasons)).toEqual({ kind: "removed" })
+    expect(state.calls[1]).toEqual({ directory: "/wt/a", force: true })
   })
 })
