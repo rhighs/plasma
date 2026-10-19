@@ -7,7 +7,7 @@ const send = (msg: object) => {
   process.stdout.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]))
 }
 
-type Msg = { id?: number; method?: string; params?: { textDocument: { uri: string; version: number } } }
+type Msg = { id?: number; method?: string; params: { textDocument: { uri: string; version: number } } }
 
 const handle = (msg: Msg) => {
   if (msg.method === "initialize" && mode === "garbage") {
@@ -31,7 +31,7 @@ const handle = (msg: Msg) => {
   if (msg.method === "shutdown") return send({ id: msg.id, result: null })
   if (msg.method === "exit") return process.exit(0)
   if (msg.id === undefined) return
-  const uri = msg.params?.textDocument?.uri
+  const uri = msg.params.textDocument.uri
   const version = versions.get(uri) ?? 0
   if (msg.method === "textDocument/definition")
     return send({
