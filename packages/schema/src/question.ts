@@ -13,6 +13,10 @@ const base = {
   header: Schema.String.annotate({ description: "Very short label (max 30 chars)" }),
   options: Schema.Array(Option).annotate({ description: "Available choices" }),
   multiple: Schema.Boolean.pipe(optional).annotate({ description: "Allow selecting multiple choices" }),
+  required: Schema.Boolean.pipe(optional).annotate({
+    description: "The user must answer this question before submitting",
+  }),
+  custom: Schema.Boolean.pipe(optional).annotate({ description: "Allow a typed answer (default true)" }),
 }
 
 export const Prompt = Schema.Struct(base).annotate({ identifier: "Question.Prompt" })

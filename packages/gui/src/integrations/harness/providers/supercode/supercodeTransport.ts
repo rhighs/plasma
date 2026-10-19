@@ -42,6 +42,22 @@ export type SupercodePermission = {
   message?: string
 }
 
+export type SupercodeForm = {
+  id: string
+  title: string
+  metadata?: Record<string, unknown>
+  fields: {
+    key: string
+    type: string
+    title?: string
+    description?: string
+    custom?: boolean
+    options?: { value: string; label: string; description?: string }[]
+  }[]
+}
+
+type FormID = Parameters<ReturnType<typeof Supercode.make>["session"]["form"]["cancel"]>[0]["formID"]
+
 /**
  * The transport is deliberately injectable: the desktop client talks to the
  * server over HTTP, and tests drive the same adapter against a stub instead of
@@ -69,6 +85,9 @@ export type SupercodeTransport = {
   interrupt(sessionID: string): Promise<void>
   permissions(sessionID: string): Promise<SupercodePermission[]>
   reply(input: { sessionID: string; requestID: string; decision: "once" | "always" | "reject" }): Promise<void>
+  forms(sessionID: string): Promise<SupercodeForm[]>
+  replyForm(input: { sessionID: string; formID: string; answer: Record<string, string | string[]> }): Promise<void>
+  cancelForm(input: { sessionID: string; formID: string }): Promise<void>
   /** Durable, replayable activity for one session. `onSettled` fires when a turn ends. */
   follow(
     sessionID: string,
@@ -281,6 +300,37 @@ export function createSupercodeTransport(options?: {
         requestID: input.requestID,
         decision: input.decision,
       })
+    },
+    async forms(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) return []
+      return (await ensured.session.form.list({ sessionID })).map((form) => ({
+        id: form.id,
+        title: form.title,
+        ...(form.metadata ? { metadata: form.metadata } : {}),
+        fields: form.fields.map((field) => ({
+          key: field.key,
+          type: field.type,
+          ...(field.title ? { title: field.title } : {}),
+          ...(field.description ? { description: field.description } : {}),
+          ...("custom" in field && field.custom ? { custom: true } : {}),
+          ...("options" in field && field.options ? { options: field.options.map((opt) => ({ ...opt })) } : {}),
+        })),
+      }))
+    },
+    async replyForm(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.session.form.reply({
+        sessionID: input.sessionID,
+        formID: input.formID as FormID,
+        answer: input.answer,
+      })
+    },
+    async cancelForm(input) {
+      const ensured = await ensureClient()
+      if (!ensured) return
+      await ensured.session.form.cancel({ sessionID: input.sessionID, formID: input.formID as FormID })
     },
     async follow(sessionID, signal, onEvent, onSettled, onReady) {
       const ensured = await ensureClient()

@@ -16,7 +16,9 @@ export const description = `Use this tool when you need to ask the user question
 4. Offer choices to the user about what direction to take.
 
 Usage notes:
-- A "Type your own answer" option is added automatically; don't include a separate option for free form answers
+- Ask every open question in one call: the user answers all of them in a single submission
+- A "Type your own answer" option is added automatically; don't include a separate option for free form answers, or set \`custom: false\` to restrict to the listed options
+- Set \`required: true\` on questions that must be answered before the user can submit
 - Set \`multiple: true\` to allow selecting more than one option
 - If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label`
 
@@ -123,6 +125,7 @@ function toField(question: Question.Prompt, index: number): Form.Field {
       label: option.label,
       description: option.description,
     })),
-    custom: true,
+    custom: question.custom !== false,
+    ...(question.required ? { required: true } : {}),
   }
 }
