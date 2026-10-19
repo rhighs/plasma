@@ -48,6 +48,12 @@ import { Popover } from "../../../shared/ui/Popover"
 import { MOD } from "../../../platform/tauri/platform"
 import { keybindingPressed } from "../../settings/model/settings"
 import { ConnectProviderDialog } from "../../providers/ui/ConnectProviderDialog"
+import {
+  ultracodeSettingsChange,
+  ultracodeValues,
+  withUltracodeEffort,
+  type UltracodeEffort,
+} from "../model/effortUltracode"
 import "./ModelPicker.css"
 
 type Props = {
@@ -79,6 +85,7 @@ type Props = {
   labelClassName?: string
   onChange: (harness: HarnessId, model: string) => void
   onSettingsChange: (settings: Record<string, string>) => void
+  ultracode?: UltracodeEffort
   onClose?: () => void
 }
 
@@ -276,7 +283,7 @@ export function ModelPicker({
   request,
   harness,
   model,
-  values,
+  values: rawValues,
   project,
   hideSettings = false,
   allowedHarnesses,
@@ -286,7 +293,8 @@ export function ModelPicker({
   triggerLabel,
   labelClassName = "",
   onChange,
-  onSettingsChange,
+  onSettingsChange: rawSettingsChange,
+  ultracode,
   onClose,
 }: Props) {
   const source = useModelSource()
@@ -332,7 +340,9 @@ export function ModelPicker({
   openRef.current = open
   recentOpenRef.current = recentMenu != null
 
-  const current = source.resolve(harness, model)
+  const current = withUltracodeEffort(source.resolve(harness, model), ultracode)
+  const values = ultracodeValues(current, rawValues, ultracode)
+  const onSettingsChange = ultracodeSettingsChange(ultracode, rawSettingsChange)
   const canConnect = !source.id && (!allowedHarnesses || allowedHarnesses.includes("supercode"))
   currentRef.current = current
   const settings = useMemo(() => {
@@ -998,15 +1008,21 @@ export function ModelPicker({
 export function ModelControlPills({
   harness,
   model,
-  values,
+  values: rawValues,
   variant = "pill",
   labelClassName,
-  onSettingsChange,
+  onSettingsChange: rawSettingsChange,
+  ultracode,
   onClose,
-}: Pick<Props, "harness" | "model" | "values" | "variant" | "labelClassName" | "onSettingsChange" | "onClose">) {
+}: Pick<
+  Props,
+  "harness" | "model" | "values" | "variant" | "labelClassName" | "onSettingsChange" | "ultracode" | "onClose"
+>) {
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
   void catalogVersion
-  const current = useModelSource().resolve(harness, model)
+  const current = withUltracodeEffort(useModelSource().resolve(harness, model), ultracode)
+  const values = ultracodeValues(current, rawValues, ultracode)
+  const onSettingsChange = ultracodeSettingsChange(ultracode, rawSettingsChange)
   const pills = pillSettings(current)
   const effort = pills.find((setting) => setting.kind === "select" && isEffortSetting(setting))
   const groupedSettings = effort ? pills.filter((setting) => setting.id === "fast" || setting.id === "serviceTier") : []
@@ -1068,16 +1084,19 @@ function controlClass(variant: Variant, open = false): string {
 export function ModelSettingRows({
   harness,
   model,
-  values,
+  values: rawValues,
   side = "top",
-  onSettingsChange,
+  onSettingsChange: rawSettingsChange,
+  ultracode,
   row,
-}: Pick<Props, "harness" | "model" | "values" | "side" | "onSettingsChange"> & {
+}: Pick<Props, "harness" | "model" | "values" | "side" | "onSettingsChange" | "ultracode"> & {
   row: (setting: { id: string; label: string; control: ReactNode }) => ReactNode
 }) {
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
   void catalogVersion
-  const current = useModelSource().resolve(harness, model)
+  const current = withUltracodeEffort(useModelSource().resolve(harness, model), ultracode)
+  const values = ultracodeValues(current, rawValues, ultracode)
+  const onSettingsChange = ultracodeSettingsChange(ultracode, rawSettingsChange)
   return (
     <>
       {pillSettings(current).map((setting) => (

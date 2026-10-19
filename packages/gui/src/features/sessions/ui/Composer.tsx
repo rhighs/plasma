@@ -415,6 +415,10 @@ export function Composer({
   const [draft, setDraft] = useState(initialDraft ?? "")
   const [ultracodeIgnored, setUltracodeIgnored] = useState(false)
   const ultracode = useSupercodeUltracode(harness === "supercode" ? providerSessionId : undefined)
+  const ultracodeEffort =
+    harness === "supercode" && providerSessionId
+      ? { on: ultracode.on, set: (on: boolean) => void ultracode.set(on) }
+      : undefined
   const keywordBadge =
     harness === "supercode"
       ? ultracodeBadge({ text: draft, sessionOn: ultracode.on, ignored: ultracodeIgnored })
@@ -2310,6 +2314,7 @@ export function Composer({
                   hotkeys={hotkeys && enabled}
                   onChange={onModelChange}
                   onSettingsChange={(settings) => onModelSettingsChange?.(settings)}
+                  ultracode={ultracodeEffort}
                   onClose={() => ref.current?.focus()}
                 />
                 {controlsBeside ? (
@@ -2318,6 +2323,7 @@ export function Composer({
                     model={model}
                     values={modelSettings}
                     onSettingsChange={(settings) => onModelSettingsChange?.(settings)}
+                    ultracode={ultracodeEffort}
                     onClose={() => ref.current?.focus()}
                   />
                 ) : null}
