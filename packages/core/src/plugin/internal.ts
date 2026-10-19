@@ -18,6 +18,7 @@ import { ConfigAgentPlugin } from "../config/plugin/agent.js"
 import { ConfigCommandPlugin } from "../config/plugin/command.js"
 import { ConfigCompactionPlugin } from "../config/plugin/compaction.js"
 import { ConfigFormatterPlugin } from "../config/plugin/formatter.js"
+import { ConfigLspPlugin } from "../config/plugin/lsp.js"
 import { ConfigImagePlugin } from "../config/plugin/image.js"
 import { ConfigInstructionPlugin } from "../config/plugin/instruction.js"
 import { ConfigLocationWatcherPlugin } from "../config/plugin/location-watcher.js"
@@ -39,6 +40,7 @@ import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { Formatter } from "../formatter.js"
+import { Lsp } from "../lsp.js"
 import { Form } from "../form.js"
 import { FileSystem } from "../filesystem.js"
 import { LocationWatcherPolicy } from "../filesystem/location-watcher-policy.js"
@@ -76,6 +78,8 @@ import { PatchTool } from "../tool/plugin/patch.js"
 import { EditTool } from "../tool/plugin/edit.js"
 import { GlobTool } from "../tool/plugin/glob.js"
 import { GrepTool } from "../tool/plugin/grep.js"
+import { CodeViewTool } from "../tool/plugin/code-view.js"
+import { LspTool } from "../tool/plugin/lsp.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
 import { SupercodeTools } from "../tool/plugin/supercode.js"
 import { QuestionTool } from "../tool/plugin/question.js"
@@ -83,6 +87,8 @@ import { ReadToolFileSystem } from "../tool/read-filesystem.js"
 import { ReadTool } from "../tool/plugin/read.js"
 import { ShellTool } from "../tool/plugin/shell.js"
 import { SkillTool } from "../tool/plugin/skill.js"
+import { SettingsTool } from "../tool/plugin/settings.js"
+import { AgentSettings } from "../agent-settings.js"
 import { SubagentTool } from "../tool/plugin/subagent.js"
 import { OrchestrationTools } from "../tool/plugin/orchestration.js"
 import { WorkflowTool } from "../tool/plugin/workflow.js"
@@ -126,6 +132,7 @@ const services = [
   FileAccess.Service,
   FileMutation.Service,
   Formatter.Service,
+  Lsp.Service,
   LocationWatcherPolicy.Service,
   FileSystem.Service,
   FSUtil.Service,
@@ -158,6 +165,7 @@ const services = [
   Shell.Service,
   ShellSelect.Service,
   Snapshot.Service,
+  AgentSettings.Service,
   Skill.Service,
   SkillDiscovery.Service,
   SkillUsage.Service,
@@ -186,6 +194,7 @@ export const requirements = LayerNode.group([
   FileAccess.node,
   FileMutation.node,
   Formatter.node,
+  Lsp.node,
   LocationWatcherPolicy.node,
   FileSystem.node,
   FSUtil.node,
@@ -218,6 +227,7 @@ export const requirements = LayerNode.group([
   Shell.node,
   ShellSelect.node,
   Snapshot.node,
+  AgentSettings.node,
   Skill.node,
   SkillDiscovery.node,
   SkillUsage.node,
@@ -254,9 +264,11 @@ const pre = [
   ...OptimizePlugin.Plugins,
   VerbosityPlugin.Plugin,
   IdentityPlugin.Plugin,
+  CodeViewTool.Plugin,
   EditTool.Plugin,
   GlobTool.Plugin,
   GrepTool.Plugin,
+  LspTool.Plugin,
   SupercodeTools.Plugin,
   McpResourceTools.Plugin,
   QuestionTool.Plugin,
@@ -264,6 +276,7 @@ const pre = [
   ShellTool.Plugin,
   WatchTool.Plugin,
   SkillTool.Plugin,
+  SettingsTool.Plugin,
   SubagentTool.Plugin,
   OrchestrationTools.Plugin,
   WorkflowTool.Plugin,
@@ -280,6 +293,7 @@ const post = [
   ConfigCommandPlugin.Plugin,
   ConfigCompactionPlugin.Plugin,
   ConfigFormatterPlugin.Plugin,
+  ConfigLspPlugin.Plugin,
   ConfigImagePlugin.Plugin,
   ConfigLocationWatcherPlugin.Plugin,
   ConfigShellPlugin.Plugin,

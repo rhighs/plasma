@@ -15,6 +15,8 @@ Lowest to highest precedence. A later skill with the same directory name replace
 | project | `<dir>/.agents/skills`                                                   | on      |
 | project | `<dir>/.supercode/skill(s)`, `skills` paths in project config            | on      |
 
+Other harness roots, such as Codex (`~/.codex/skills`) or a second account's profile, load when listed under `skills` in the global or project config; `~` expands to the home directory. Symlinked roots and skills resolve to their real path and are loaded once, so a link loop cannot repeat or escape a root. `GET /api/skill/root` reports every consulted source as `loaded`, `missing`, `unreadable` or `unavailable` with its skill count, and the desktop Skills page lists them. Supercode never installs plugins or copies skills between accounts.
+
 `~/.config` is the XDG config home, the parent of the supercode config directory. Each `SKILL.md` needs `name` and `description` frontmatter; other spec fields (`license`, `allowed-tools`, `compatibility`, `metadata`) are accepted and ignored. `metadata.supercode/autoinvoke: false` hides a skill from automatic invocation.
 
 Commands follow the same scope order: OpenCode `command(s)/*.md` and, when enabled, Claude Code `~/.claude/commands`, `<project>/.claude/commands` and plugin `commands/` load below supercode's own `command(s)` directories. A Claude `model:` alias such as `sonnet` is dropped because it is not a provider/model reference.

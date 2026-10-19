@@ -107,6 +107,12 @@ const it = testEffect(
       ),
       Mcp.node.replace(
         Layer.mock(Mcp.Service, {
+          servers: () =>
+            Effect.succeed([
+              { name: "docs", status: { status: "connected" } },
+              { name: "broken", status: { status: "failed", error: "spawn ENOENT" } },
+              { name: "off", status: { status: "disabled" } },
+            ]),
           tools: () =>
             Effect.succeed([
               {
@@ -268,6 +274,36 @@ it.effect("breaks the next request down by category, scaled to measured usage, w
     expect(tokens(breakdown, "mcp")).toBeGreaterThan(tokens(breakdown, "tools"))
     // The pending instruction change counts with instructions, next to the baseline it will update.
     expect(tokens(breakdown, "instructions")).toBeGreaterThan(tokens(breakdown, "skills"))
+  }),
+)
+
+it.effect("lists each entry with its provenance and the servers left out", () =>
+  Effect.gen(function* () {
+    projectInstructions = "Project rule. ".repeat(40)
+    const { bus } = yield* setup
+    yield* deliver(bus, "Please read the README.")
+
+    const breakdown = yield* SessionContextBreakdown.inspect(sessionID)
+
+    const find = (label: string) => breakdown.items.find((item) => item.label === label)
+    expect(find("docs_search")).toMatchObject({ category: "mcp", source: "docs" })
+    expect(find("read")).toMatchObject({ category: "tools" })
+    expect(find("read")?.source).toBeUndefined()
+    expect(find("core/instructions")).toMatchObject({ category: "instructions" })
+    expect(find("user")).toMatchObject({ category: "conversation" })
+    expect(breakdown.items.map((item) => item.tokens)).toEqual(
+      breakdown.items.map((item) => item.tokens).toSorted((a, b) => b - a),
+    )
+    for (const category of breakdown.categories) {
+      const sum = breakdown.items
+        .filter((item) => item.category === category.category)
+        .reduce((total, item) => total + item.tokens, 0)
+      expect(Math.abs(sum - category.tokens)).toBeLessThanOrEqual(breakdown.items.length)
+    }
+    expect(breakdown.omitted).toEqual([
+      { server: "broken", status: "failed", error: "spawn ENOENT" },
+      { server: "off", status: "disabled" },
+    ])
   }),
 )
 

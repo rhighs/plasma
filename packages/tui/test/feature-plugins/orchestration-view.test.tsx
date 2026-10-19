@@ -464,10 +464,10 @@ test("the workflow page walks phases and steps and opens the selected step's ses
     await app.renderOnce()
     const frame = markSelected(app.captureSpans())
     console.log(`--- workflow navigator\n${frame}`)
-    expect(frame).toContain("ultra · running · 4/5 steps · 1 running · Explore · 1m15")
+    expect(frame).toContain("ultra · running · 4/5 steps · 4/5 agents · 1 running · Explore · 1m15")
     // Phases are headers with their own progress; steps carry state, owner and duration.
-    expect(frame).toMatch(/✓ Plan\s+1\/1/)
-    expect(frame).toMatch(/Explore\s+3\/4/)
+    expect(frame).toMatch(/✓ Plan\s+1\/1 · done/)
+    expect(frame).toMatch(/Explore\s+3\/4 · running/)
     expect(frame).toMatch(/✓ Plan\s+done · planner · 4s/)
     // The cursor starts on the running step and its detail names the stale write honestly.
     expect(frame).toMatch(/▸\s+◐ Explore: question 3\s+running · explore · 1m/)
@@ -523,7 +523,7 @@ test("a failed step shows its error in the detail footer", async () => {
     await app.renderOnce()
     const frame = markSelected(app.captureSpans())
     console.log(`--- workflow navigator failed\n${frame}`)
-    expect(frame).toContain("0/1 steps · 1 failed · Implement")
+    expect(frame).toContain("0/1 steps · 0/1 agents · 1 failed · Implement")
     expect(frame).toMatch(/▸\s+× Repair 1\/3\s+failed · attempt 2 · general · 10s/)
     expect(frame).toContain("exit 1: tests failed")
   } finally {
@@ -610,3 +610,135 @@ test("the workflow page runs the workflow again with the remembered input", asyn
     app.renderer.destroy()
   }
 })
+
+const PAGE_WIDTHS = [80, 120]
+
+async function pageFrame(width: number, height = 24) {
+  const { ctx } = context(messages)
+  const app = await testRender(
+    () => <WorkflowPage context={ctx} sessionID="ses_v" onOpenRun={() => {}} onBack={() => {}} />,
+    { width, height },
+  )
+  await app.renderOnce()
+  const frame = app.captureCharFrame()
+  app.renderer.destroy()
+  return frame
+}
+
+function blankRuns(frame: string) {
+  const lines = frame.split("\n")
+  const last = lines.findLastIndex((line) => line.includes("esc back"))
+  return lines.slice(0, last).reduce(
+    (acc, line) => {
+      const run = line.trim() === "" ? acc.run + 1 : 0
+      return { run, max: Math.max(acc.max, run) }
+    },
+    { run: 0, max: 0 },
+  ).max
+}
+
+for (const width of PAGE_WIDTHS) {
+  test(`workflow page frame at ${width} columns: finished and running phases with agent counts`, async () => {
+    Date.now = () => NOW
+    seed()
+    const frame = await pageFrame(width)
+    console.log(`--- page ${width} finished+running\n${frame}`)
+    const head = frame.split("\n").find((line) => line.includes("ultra · running"))!
+    expect(head).toContain("4/5 agents")
+    expect(head).toContain("1 running")
+    expect(frame).toMatch(/✓ Plan\s+1\/1 · done/)
+    expect(frame).toMatch(/Explore\s+3\/4 · running/)
+    expect(frame).not.toContain("0 agents")
+    expect(frame).not.toContain("─▶")
+    expect(blankRuns(frame)).toBeLessThanOrEqual(1)
+    for (const line of frame.split("\n")) expect(line.length).toBeLessThanOrEqual(width)
+  })
+
+  test(`workflow page frame at ${width} columns: one agent in flight`, async () => {
+    Date.now = () => NOW
+    setSteps(run.id, [
+      step("phase#1", "phase", "Measure", "running"),
+      step("m1", "task", "Measure", "running", { started: NOW - 10_000 }, { taskID: "tsk_m1" }),
+    ])
+    setTasks("ses_v", [
+      task("tsk_m1", "running", {
+        agent: "explore",
+        title: "Measure",
+        time: { created: 0, updated: NOW, started: NOW - 10_000 },
+      }),
+    ])
+    setRuns("ses_v", [run])
+    const frame = await pageFrame(width)
+    console.log(`--- page ${width} one agent\n${frame}`)
+    expect(frame).toContain("ultra · running · 0/1 steps · 0/1 agents · 1 running · Measure")
+    expect(frame).toMatch(/Measure\s+0\/1 · running/)
+    expect(blankRuns(frame)).toBeLessThanOrEqual(1)
+  })
+
+  test(`workflow page frame at ${width} columns: fresh run`, async () => {
+    Date.now = () => NOW
+    setSteps(run.id, [])
+    setTasks("ses_v", [])
+    setRuns("ses_v", [{ ...run, status: "queued" }])
+    const frame = await pageFrame(width)
+    console.log(`--- page ${width} fresh\n${frame}`)
+    expect(frame).toContain("ultra · queued · 0/0 steps")
+    expect(frame).not.toContain("agents")
+    expect(frame).toContain("No steps recorded yet")
+    expect(blankRuns(frame)).toBeLessThanOrEqual(1)
+  })
+
+  test(`workflow page frame at ${width} columns: failed run`, async () => {
+    Date.now = () => NOW
+    setSteps(run.id, [
+      step("phase#1", "phase", "Plan", "completed"),
+      step(
+        "plan",
+        "task",
+        "Plan",
+        "completed",
+        { started: NOW - 60_000, completed: NOW - 50_000 },
+        { taskID: "tsk_p" },
+      ),
+      step("phase#2", "phase", "Verify", "failed"),
+      step(
+        "v1",
+        "task",
+        "Verify",
+        "failed",
+        { started: NOW - 40_000, completed: NOW - 30_000 },
+        { taskID: "tsk_v", error: "exit 1: tests failed" },
+      ),
+      step("phase#3", "phase", "Review", "pending"),
+    ])
+    setTasks("ses_v", [
+      task("tsk_p", "completed", {
+        agent: "planner",
+        title: "Plan",
+        time: { created: 0, updated: 0, completed: NOW - 50_000 },
+      }),
+      task("tsk_v", "failed", {
+        agent: "general",
+        title: "Verify",
+        error: "exit 1: tests failed",
+        time: { created: 0, updated: NOW - 30_000, completed: NOW - 30_000 },
+      }),
+    ])
+    setRuns("ses_v", [
+      {
+        ...run,
+        status: "failed",
+        error: "verify failed",
+        time: { created: NOW - 60_000, updated: NOW, completed: NOW },
+      },
+    ])
+    const frame = await pageFrame(width)
+    console.log(`--- page ${width} failed\n${frame}`)
+    expect(frame).toContain("ultra · failed · 1/2 steps · 1/2 agents · 1 failed")
+    expect(frame).toMatch(/Plan\s+1\/1 · done/)
+    expect(frame).toMatch(/Verify\s+0\/1 · failed/)
+    expect(frame).toMatch(/Review\s+0\/0 · pending/)
+    expect(frame).toContain("exit 1: tests failed")
+    expect(blankRuns(frame)).toBeLessThanOrEqual(1)
+  })
+}

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
+import type { SkillRoot } from "@supercode/client"
 import { revealItemInDir } from "@tauri-apps/plugin-opener"
 import { Copy, Eye, FolderOpen, RefreshCw, Search, X } from "../../../shared/ui/icons"
 import { CreateSkillForm } from "./SkillPicker"
@@ -17,6 +18,7 @@ import {
   loadSkills,
   type ServerSkill,
 } from "../model/skills"
+import { getHarness } from "../../../integrations/harness/core/registry"
 import { SUPERCODE_CONNECTION_CHANGE_EVENT } from "../../../integrations/harness/providers/supercode/supercodeTransport"
 
 /** Supercode skills are execution-location scoped. Local preferences cannot disable server skills. */
@@ -41,6 +43,8 @@ export function SkillsPage({ cwd, header }: { cwd: string; header?: ReactNode })
 function ServerSkillsPage({ cwd, header, onLocal }: { cwd: string; header?: ReactNode; onLocal: () => void }) {
   const [result, setResult] = useState<{ cwd: string; skills: ServerSkill[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [roots, setRoots] = useState<{ cwd: string; roots: SkillRoot[] } | null>(null)
+  const [rootsError, setRootsError] = useState(false)
   const [reload, setReload] = useState(0)
   useEffect(() => {
     const onConnection = () => setReload((value) => value + 1)
@@ -55,6 +59,18 @@ function ServerSkillsPage({ cwd, header, onLocal }: { cwd: string; header?: Reac
     let current = true
     setResult(null)
     setError(null)
+    setRoots(null)
+    setRootsError(false)
+    void getHarness("supercode")
+      ?.listSkillRoots?.(cwd)
+      .then(
+        (list) => {
+          if (current) setRoots({ cwd, roots: list })
+        },
+        () => {
+          if (current) setRootsError(true)
+        },
+      )
     void loadSkills({ harness: "supercode", cwd }, { refresh: true }).then(
       (skills) => {
         if (current) setResult({ cwd, skills: skills.filter((skill): skill is ServerSkill => skill.kind === "server") })
@@ -105,8 +121,39 @@ function ServerSkillsPage({ cwd, header, onLocal }: { cwd: string; header?: Reac
           ))}
         </ul>
       )}
+      <h3 className="mt-6 mb-2 text-[12px] font-medium">Skill sources</h3>
+      {rootsError ? (
+        <p role="alert" className="text-[12px] text-red-400">
+          Could not load skill sources.
+        </p>
+      ) : roots?.cwd !== cwd ? null : (
+        <ul aria-label="Skill sources" className="divide-y divide-stroke rounded-lg border border-stroke">
+          {roots.roots.map((root) => (
+            <li key={`${root.type}:${root.source}`} className="flex items-baseline gap-2 px-3 py-2 text-[11px]">
+              <span className="min-w-0 flex-1 truncate" title={root.source}>
+                {root.source}
+              </span>
+              <span
+                className={
+                  root.status === "unreadable" || root.status === "unavailable" ? "text-red-400" : "text-content/50"
+                }
+              >
+                {ROOT_STATUS[root.status]}
+              </span>
+              <span className="text-content/40">{root.skills}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
+}
+
+const ROOT_STATUS: Record<SkillRoot["status"], string> = {
+  loaded: "Loaded",
+  missing: "Not found",
+  unreadable: "Cannot be read",
+  unavailable: "Unavailable",
 }
 
 /** Inspect local secondary-harness files without modifying provider-owned catalogs. */

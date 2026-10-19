@@ -1,4 +1,5 @@
 import { stringWidth } from "../../util/string-width"
+import { formatCost } from "../progress/format"
 
 export type PromptStatusTone = "base" | "muted" | "sep" | "activity" | "identity" | "success" | "warning" | "error"
 export type PromptStatusSpan = { text: string; tone: PromptStatusTone; id?: string }
@@ -96,7 +97,7 @@ function build(input: PromptStatusInput, level: Level) {
         : []),
     ])
   // A zero cost is either an unpriced provider or nothing spent yet; neither is worth a `$0.00`.
-  if (input.cost && level.cost) segs.push([{ text: `$${input.cost.toFixed(2)}`, tone: "base" }])
+  if (formatCost(input.cost) && level.cost) segs.push([{ text: formatCost(input.cost), tone: "base" }])
   const place = [
     ...(level.directory ? [{ text: level.directory, tone: "muted" as const, id: "location" }] : []),
     ...(input.branch ? [{ text: input.branch, tone: "muted" as const }] : []),

@@ -179,6 +179,22 @@ describe("Channel", () => {
     }),
   )
 
+  it.live("replays a repeated post id without a second post and refuses a conflicting reuse", () =>
+    Effect.gen(function* () {
+      const { root, channels } = yield* setup
+      const tree = yield* channels.resolve({ sessionID: root.id }, "tree")
+      const id = Channel.PostID.create()
+      const input = { sessionID: root.id, user: true, channelID: tree.id, id, text: "once" }
+      const first = yield* channels.post(input)
+      const again = yield* channels.post(input)
+      expect(again.post).toEqual(first.post)
+      expect(again.pushed).toEqual([])
+      expect((yield* channels.history({ sessionID: root.id, channelID: tree.id })).map((post) => post.id)).toEqual([id])
+      expect(yield* rejected(channels.post({ ...input, text: "changed" }))).toContain("already used")
+      expect(yield* rejected(channels.post({ ...input, user: false }))).toContain("already used")
+    }),
+  )
+
   it.live("pushes mentions and replies, never plain posts", () =>
     Effect.gen(function* () {
       const { sessions, root, child, channels } = yield* setup

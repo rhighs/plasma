@@ -1,11 +1,49 @@
-import type { McpServer } from "@supercode/client"
-import { createSupercodeTransport } from "../../../integrations/harness/providers/supercode/supercodeTransport"
+import type { McpAddInput, McpServer } from "@supercode/client"
+import {
+  createSupercodeTransport,
+  type SupercodeMcpAction,
+} from "../../../integrations/harness/providers/supercode/supercodeTransport"
 
 export type SupercodeMcpServer = McpServer
 
 /** The server supplies status and scope, not a machine ID or a safe MCP config document. */
 export async function listSupercodeMcp(directory: string): Promise<SupercodeMcpServer[]> {
   return createSupercodeTransport().mcp(directory)
+}
+
+export async function actSupercodeMcp(directory: string, server: string, action: SupercodeMcpAction) {
+  return createSupercodeTransport().mcpAct(directory, server, action)
+}
+
+export async function addSupercodeMcp(directory: string, server: string, text: string) {
+  return createSupercodeTransport().mcpAdd(directory, server, parseSupercodeMcpConfig(text))
+}
+
+export function supercodeMcpActions(server: SupercodeMcpServer): SupercodeMcpAction[] {
+  switch (server.status.status) {
+    case "connected":
+      return ["disconnect", "remove"]
+    case "pending":
+    case "needs_auth":
+      return ["remove"]
+    case "disabled":
+    case "failed":
+      return ["connect", "remove"]
+  }
+}
+
+export function supercodeMcpRemoveWarning(server: SupercodeMcpServer) {
+  return server.scope === "global"
+    ? `Remove ${server.name} from the running server? It is a global server shared across locations. This lasts until the server restarts.`
+    : `Remove ${server.name} from the running server? This lasts until the server restarts.`
+}
+
+export function parseSupercodeMcpConfig(text: string): McpAddInput["config"] {
+  const val: unknown = JSON.parse(text)
+  if (!val || typeof val !== "object" || Array.isArray(val)) throw new Error("Configuration must be a JSON object")
+  const type = (val as { type?: unknown }).type
+  if (type !== "local" && type !== "remote") throw new Error('Configuration needs "type": "local" or "remote"')
+  return val as McpAddInput["config"]
 }
 
 export function supercodeMcpStatus(server: SupercodeMcpServer) {

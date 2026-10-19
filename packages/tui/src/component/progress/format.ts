@@ -9,6 +9,12 @@ export const SPIN = ["◐", "◓", "◑", "◒"] as const
 
 export const SEP = " · "
 
+export function formatCost(cost?: number): string {
+  if (!cost || !(cost > 0)) return ""
+  const text = cost.toFixed(2)
+  return text === "0.00" ? "<$0.01" : `$${text}`
+}
+
 const pad = (n: number) => String(n).padStart(2, "0")
 
 export function clock(ms: number): string {

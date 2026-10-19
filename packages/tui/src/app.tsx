@@ -80,6 +80,7 @@ import { FrecencyProvider } from "./prompt/frecency"
 import { PromptStashProvider } from "./prompt/stash"
 import { Toast, ToastProvider, useToast } from "./ui/toast"
 import { isFallbackTitle } from "@supercode/util/session-title-fallback"
+import { hasQueuedPrompt } from "./util/session"
 import * as Model from "./util/model"
 import { ArgsProvider, useArgs, type Args } from "./context/args"
 import { PromptRefProvider, usePromptRef } from "./context/prompt"
@@ -514,7 +515,12 @@ function SessionDialogProvider(props: ParentProps) {
       scope={() => (route.data.type === "session" ? route.data.sessionID : undefined)}
       onInterrupt={() => {
         if (route.data.type !== "session" || data.session.status(route.data.sessionID) !== "running") return false
-        void client.api.session.interrupt({ sessionID: route.data.sessionID, resume: false }).catch(toast.error)
+        void client.api.session
+          .interrupt({
+            sessionID: route.data.sessionID,
+            resume: hasQueuedPrompt(data.session.pending.list(route.data.sessionID)),
+          })
+          .catch(toast.error)
         return true
       }}
     >

@@ -8,6 +8,7 @@ import {
 } from "../../sessions/model/checkpoint"
 import { forEachConcurrent } from "../../../shared/lib/concurrent"
 import { buildUnifiedFile, type UnifiedFileDiff } from "../model/unifiedDiff"
+import { harnessReviewConfig } from "./diffReviewConfig"
 import { UnifiedDiffView, type UnifiedDiffFileModel } from "./UnifiedDiffView"
 
 type Props = {
@@ -132,6 +133,7 @@ export function SessionChangesDiff({ cwd, sessionId, focusPath, paths, initialEx
     })
   }, [diffs, files])
 
+  const review = useMemo(() => harnessReviewConfig(cwd), [cwd])
   const totals = useMemo(
     () =>
       models.reduce(
@@ -167,7 +169,15 @@ export function SessionChangesDiff({ cwd, sessionId, focusPath, paths, initialEx
     return <p className="grid h-full place-items-center text-[13px] text-content/45">No session changes</p>
   }
 
-  return <UnifiedDiffView files={models} focusPath={focusPath} totals={totals} initialExpansion={initialExpansion} />
+  return (
+    <UnifiedDiffView
+      files={models}
+      focusPath={focusPath}
+      totals={totals}
+      initialExpansion={initialExpansion}
+      review={review}
+    />
+  )
 }
 
 function prioritizeFile(files: readonly CheckpointFile[], focusPath: string | undefined): CheckpointFile[] {

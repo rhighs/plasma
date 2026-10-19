@@ -132,6 +132,12 @@ describe("buildClaudeSpawnArgs", () => {
     expect(args).not.toContain("--permission-prompt-tool")
   })
 
+  it("disables all tools for tool-free spawns only", () => {
+    const free = buildClaudeSpawnArgs({ isolated: true, toolFree: true })
+    expect(free[free.indexOf("--tools") + 1]).toBe("")
+    expect(buildClaudeSpawnArgs({ isolated: true })).not.toContain("--tools")
+  })
+
   it("locks isolated read-only prompts to plan mode", () => {
     const args = buildClaudeSpawnArgs({
       isolated: true,

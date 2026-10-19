@@ -1,4 +1,4 @@
-const { AndroidConfig, withAndroidManifest } = require("expo/config-plugins")
+const { AndroidConfig, withAndroidManifest, withInfoPlist } = require("expo/config-plugins")
 
 const invalidOrigin = "EXPO_PUBLIC_CONTROL_URL must be a credential-free HTTPS origin for a native release"
 const loopbackOrigin = "EXPO_PUBLIC_CONTROL_URL must not use an IPv4 or IPv6 loopback origin for a native release"
@@ -39,11 +39,16 @@ function isLoopback(value) {
 }
 
 module.exports = function withReleaseOrigin(config) {
-  return withAndroidManifest(config, (config) => {
+  const android = withAndroidManifest(config, (cfg) => {
     requireReleaseOrigin()
-    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults)
+    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(cfg.modResults)
     application.$["android:usesCleartextTraffic"] = "false"
-    return config
+    return cfg
+  })
+  return withInfoPlist(android, (cfg) => {
+    requireReleaseOrigin()
+    cfg.modResults.NSAppTransportSecurity = { NSAllowsArbitraryLoads: false }
+    return cfg
   })
 }
 module.exports.releaseOrigin = releaseOrigin

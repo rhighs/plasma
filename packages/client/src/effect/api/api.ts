@@ -2,8 +2,8 @@
 import type { Effect, Stream } from "effect"
 import type { Location } from "@supercode/schema/location"
 import type { Agent } from "@supercode/schema/agent"
-import type { Plugin } from "@supercode/schema/plugin"
 import type { Session } from "@supercode/schema/session"
+import type { Plugin } from "@supercode/schema/plugin"
 import type { AbsolutePath } from "@supercode/schema/schema"
 import type { Project } from "@supercode/schema/project"
 import type { RelativePath } from "@supercode/schema/schema"
@@ -23,12 +23,16 @@ import type { Event } from "@supercode/schema/event"
 import type { SessionEvent } from "@supercode/schema/session-event"
 import type { EventLog } from "@supercode/schema/event-log"
 import type { Form } from "@supercode/schema/form"
+import type { Theme } from "@supercode/schema/theme"
 import type { Provider } from "@supercode/schema/provider"
 import type { Integration } from "@supercode/schema/integration"
 import type { Mcp } from "@supercode/schema/mcp"
 import type { Credential } from "@supercode/schema/credential"
 import type { PermissionSaved } from "@supercode/schema/permission-saved"
 import type { FileSystem } from "@supercode/schema/filesystem"
+import type { Lsp } from "@supercode/schema/lsp"
+import type { Wiki } from "@supercode/schema/wiki"
+import type { CodeView } from "@supercode/schema/code-view"
 import type { Command } from "@supercode/schema/command"
 import type { SupercodeEvent } from "@supercode/protocol/groups/event"
 import type { Pty } from "@supercode/schema/pty"
@@ -75,9 +79,33 @@ export type AgentGetInput = {
 export type AgentGetOutput = { readonly location: Location.PublicRef; readonly data: Agent.Info }
 export type AgentGetOperation<E = never> = (input: AgentGetInput) => Effect.Effect<AgentGetOutput, E>
 
+export type AgentSaveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: Session.ID
+  readonly id: Agent.ID
+  readonly scope: "project" | "global"
+  readonly description?: string
+}
+export type AgentSaveOutput = { readonly location: Location.PublicRef; readonly data: Agent.Info }
+export type AgentSaveOperation<E = never> = (input: AgentSaveInput) => Effect.Effect<AgentSaveOutput, E>
+
+export type AgentUpdateInput = {
+  readonly agentID: Agent.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly description?: string
+  readonly system?: string
+  readonly color?: string
+  readonly steps?: number
+  readonly timeout?: number
+}
+export type AgentUpdateOutput = { readonly location: Location.PublicRef; readonly data: Agent.Info }
+export type AgentUpdateOperation<E = never> = (input: AgentUpdateInput) => Effect.Effect<AgentUpdateOutput, E>
+
 export interface AgentApi<E = never> {
   readonly list: AgentListOperation<E>
   readonly get: AgentGetOperation<E>
+  readonly save: AgentSaveOperation<E>
+  readonly update: AgentUpdateOperation<E>
 }
 
 export type PluginListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -235,6 +263,34 @@ export type SessionImportInput = {
 }
 export type SessionImportOutput = Session.Info
 export type SessionImportOperation<E = never> = (input: SessionImportInput) => Effect.Effect<SessionImportOutput, E>
+
+export type SessionNativePreviewInput = { readonly source: "claude" | "codex"; readonly content: string }
+export type SessionNativePreviewOutput = {
+  readonly source: "claude" | "codex"
+  readonly sourceID: string
+  readonly title?: string | undefined
+  readonly directory?: string | undefined
+  readonly messages: number
+  readonly bytes: number
+  readonly created?: number | undefined
+  readonly updated?: number | undefined
+  readonly omitted: { readonly tools: number; readonly attachments: number }
+  readonly capabilities: { readonly nativeResume: false; readonly contextHandoff: true }
+  readonly sessionID?: Session.ID | undefined
+}
+export type SessionNativePreviewOperation<E = never> = (
+  input: SessionNativePreviewInput,
+) => Effect.Effect<SessionNativePreviewOutput, E>
+
+export type SessionNativeImportInput = {
+  readonly source: "claude" | "codex"
+  readonly content: string
+  readonly location?: Location.PublicRef | undefined
+}
+export type SessionNativeImportOutput = { readonly session: Session.Info; readonly deduped: boolean }
+export type SessionNativeImportOperation<E = never> = (
+  input: SessionNativeImportInput,
+) => Effect.Effect<SessionNativeImportOutput, E>
 
 export type SessionExportInput = { readonly sessionID: Session.ID; readonly sanitize?: boolean | undefined }
 export type SessionExportOutput = { readonly info: Session.Info; readonly messages: ReadonlyArray<SessionMessage.Info> }
@@ -405,6 +461,26 @@ export type SessionContextBreakdownOutput = {
       | "other"
     readonly tokens: number
   }>
+  readonly items: ReadonlyArray<{
+    readonly category:
+      | "system"
+      | "instructions"
+      | "skills"
+      | "conversation"
+      | "tool_results"
+      | "compaction"
+      | "tools"
+      | "mcp"
+      | "other"
+    readonly label: string
+    readonly source?: string | undefined
+    readonly tokens: number
+  }>
+  readonly omitted: ReadonlyArray<{
+    readonly server: string
+    readonly status: "pending" | "disabled" | "failed" | "needs_auth"
+    readonly error?: string | undefined
+  }>
   readonly compaction?:
     | { readonly messageID: SessionMessage.ID; readonly reason: "auto" | "manual"; readonly time: DateTime.Utc }
     | undefined
@@ -558,6 +634,8 @@ export interface SessionApi<E = never> {
   readonly stats: SessionStatsOperation<E>
   readonly create: SessionCreateOperation<E>
   readonly import: SessionImportOperation<E>
+  readonly nativePreview: SessionNativePreviewOperation<E>
+  readonly nativeImport: SessionNativeImportOperation<E>
   readonly export: SessionExportOperation<E>
   readonly active: SessionActiveOperation<E>
   readonly get: SessionGetOperation<E>
@@ -665,6 +743,13 @@ export type GenerateTextOperation<E = never> = (input: GenerateTextInput) => Eff
 
 export interface GenerateApi<E = never> {
   readonly text: GenerateTextOperation<E>
+}
+
+export type ThemeListOutput = Theme.List
+export type ThemeListOperation<E = never> = () => Effect.Effect<ThemeListOutput, E>
+
+export interface ThemeApi<E = never> {
+  readonly list: ThemeListOperation<E>
 }
 
 export type ProviderListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -1017,6 +1102,61 @@ export interface FileApi<E = never> {
   readonly find: FileFindOperation<E>
 }
 
+export type LspCapabilitiesInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly file: string
+}
+export type LspCapabilitiesOutput = { readonly location: Location.PublicRef; readonly data: Lsp.Capability }
+export type LspCapabilitiesOperation<E = never> = (
+  input: LspCapabilitiesInput,
+) => Effect.Effect<LspCapabilitiesOutput, E>
+
+export type LspQueryInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly op: Lsp.Operation
+  readonly file: string
+  readonly line: number
+  readonly character: number
+  readonly revision?: string | undefined
+  readonly text?: string | undefined
+}
+export type LspQueryOutput = { readonly location: Location.PublicRef; readonly data: Lsp.Result }
+export type LspQueryOperation<E = never> = (input: LspQueryInput) => Effect.Effect<LspQueryOutput, E>
+
+export interface LspApi<E = never> {
+  readonly capabilities: LspCapabilitiesOperation<E>
+  readonly query: LspQueryOperation<E>
+}
+
+export type WikiListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type WikiListOutput = { readonly location: Location.PublicRef; readonly data: Wiki.Index }
+export type WikiListOperation<E = never> = (input?: WikiListInput) => Effect.Effect<WikiListOutput, E>
+
+export type WikiReadInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly path: string
+}
+export type WikiReadOutput = { readonly location: Location.PublicRef; readonly data: Wiki.Content }
+export type WikiReadOperation<E = never> = (input: WikiReadInput) => Effect.Effect<WikiReadOutput, E>
+
+export interface WikiApi<E = never> {
+  readonly list: WikiListOperation<E>
+  readonly read: WikiReadOperation<E>
+}
+
+export type CodeviewAckInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly commandID: string
+  readonly outcome: CodeView.Outcome
+  readonly reason?: string | undefined
+}
+export type CodeviewAckOutput = { readonly location: Location.PublicRef; readonly data: { readonly commandID: string } }
+export type CodeviewAckOperation<E = never> = (input: CodeviewAckInput) => Effect.Effect<CodeviewAckOutput, E>
+
+export interface CodeviewApi<E = never> {
+  readonly ack: CodeviewAckOperation<E>
+}
+
 export type CommandListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type CommandListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Command.Info> }
 export type CommandListOperation<E = never> = (input?: CommandListInput) => Effect.Effect<CommandListOutput, E>
@@ -1029,8 +1169,13 @@ export type SkillListInput = { readonly location?: { readonly directory?: string
 export type SkillListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Skill.ListEntry> }
 export type SkillListOperation<E = never> = (input?: SkillListInput) => Effect.Effect<SkillListOutput, E>
 
+export type SkillRootsInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type SkillRootsOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Skill.Root> }
+export type SkillRootsOperation<E = never> = (input?: SkillRootsInput) => Effect.Effect<SkillRootsOutput, E>
+
 export interface SkillApi<E = never> {
   readonly list: SkillListOperation<E>
+  readonly roots: SkillRootsOperation<E>
 }
 
 export type WatchListInput = { readonly sessionID?: Session.ID | undefined }
@@ -1046,6 +1191,9 @@ export type WatchListOutput = ReadonlyArray<{
   readonly maxRuntimeMs: number
   readonly restarts: number
   readonly injections: number
+  readonly maxInjections: number
+  readonly workflow?: string | undefined
+  readonly workflowRuns: number
   readonly matched: number
   readonly suppressed: number
   readonly lastLine?: string | undefined
@@ -1061,6 +1209,8 @@ export type WatchStartInput = {
   readonly pattern?: string | undefined
   readonly idleTimeoutMs?: number | undefined
   readonly maxRuntimeMs?: number | undefined
+  readonly maxInjections?: number | undefined
+  readonly workflow?: string | undefined
 }
 export type WatchStartOutput = {
   readonly id: string & Brand.Brand<"Watch.ID">
@@ -1074,6 +1224,9 @@ export type WatchStartOutput = {
   readonly maxRuntimeMs: number
   readonly restarts: number
   readonly injections: number
+  readonly maxInjections: number
+  readonly workflow?: string | undefined
+  readonly workflowRuns: number
   readonly matched: number
   readonly suppressed: number
   readonly lastLine?: string | undefined
@@ -1095,6 +1248,9 @@ export type WatchStopOutput = {
   readonly maxRuntimeMs: number
   readonly restarts: number
   readonly injections: number
+  readonly maxInjections: number
+  readonly workflow?: string | undefined
+  readonly workflowRuns: number
   readonly matched: number
   readonly suppressed: number
   readonly lastLine?: string | undefined
@@ -1107,6 +1263,50 @@ export interface WatchApi<E = never> {
   readonly list: WatchListOperation<E>
   readonly start: WatchStartOperation<E>
   readonly stop: WatchStopOperation<E>
+}
+
+export type PresentationGetInput = { readonly sessionID: Session.ID }
+export type PresentationGetOutput = {
+  readonly id: string
+  readonly version: 1
+  readonly sessionID: Session.ID
+  readonly revision: number
+  readonly card: {
+    readonly kind: "execution"
+    readonly title: string
+    readonly status: "pending" | "completed" | "failed"
+    readonly fallback: string
+    readonly files: ReadonlyArray<{ readonly path: string; readonly added: number; readonly removed: number }>
+  }
+  readonly actions: ReadonlyArray<{ readonly id: "open_diff"; readonly label: string }>
+  readonly source: { readonly kind: "session"; readonly updated: number }
+}
+export type PresentationGetOperation<E = never> = (
+  input: PresentationGetInput,
+) => Effect.Effect<PresentationGetOutput, E>
+
+export type PresentationActInput = {
+  readonly sessionID: Session.ID
+  readonly descriptorID: string
+  readonly version: number
+  readonly revision: number
+  readonly actionID: string
+  readonly clientKey: string
+}
+export type PresentationActOutput = {
+  readonly status: "completed" | "rejected"
+  readonly reason?: "stale" | "unknown_descriptor" | "unsupported_version" | "unknown_action" | undefined
+  readonly revision: number
+  readonly duplicate: boolean
+  readonly navigation?: { readonly type: "diff"; readonly sessionID: Session.ID } | undefined
+}
+export type PresentationActOperation<E = never> = (
+  input: PresentationActInput,
+) => Effect.Effect<PresentationActOutput, E>
+
+export interface PresentationApi<E = never> {
+  readonly get: PresentationGetOperation<E>
+  readonly act: PresentationActOperation<E>
 }
 
 export type RpcCallInput = {
@@ -1438,6 +1638,7 @@ export type WorktreeCreateInput = {
   readonly branch?: string | undefined
   readonly directory?: AbsolutePath | undefined
   readonly name?: string | undefined
+  readonly setup?: boolean | undefined
 }
 export type WorktreeCreateOutput = Worktree.Info
 export type WorktreeCreateOperation<E = never> = (input: WorktreeCreateInput) => Effect.Effect<WorktreeCreateOutput, E>
@@ -1461,6 +1662,75 @@ export interface WorktreeApi<E = never> {
   readonly create: WorktreeCreateOperation<E>
   readonly remove: WorktreeRemoveOperation<E>
   readonly refresh: WorktreeRefreshOperation<E>
+}
+
+export type RepoSetListOutput = ReadonlyArray<{
+  readonly id: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{ readonly projectID: Project.ID; readonly branch?: string | undefined }>
+  readonly timeCreated: number
+}>
+export type RepoSetListOperation<E = never> = () => Effect.Effect<RepoSetListOutput, E>
+
+export type RepoSetCreateInput = {
+  readonly name: string
+  readonly members: ReadonlyArray<{ readonly projectID: Project.ID; readonly branch?: string | undefined }>
+}
+export type RepoSetCreateOutput = {
+  readonly id: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{ readonly projectID: Project.ID; readonly branch?: string | undefined }>
+  readonly timeCreated: number
+}
+export type RepoSetCreateOperation<E = never> = (input: RepoSetCreateInput) => Effect.Effect<RepoSetCreateOutput, E>
+
+export type RepoSetRemoveInput = { readonly setID: string & Brand.Brand<"RepoSet.ID"> }
+export type RepoSetRemoveOutput = void
+export type RepoSetRemoveOperation<E = never> = (input: RepoSetRemoveInput) => Effect.Effect<RepoSetRemoveOutput, E>
+
+export type RepoSetStartInput = {
+  readonly setID: string & Brand.Brand<"RepoSet.ID">
+  readonly name?: string | undefined
+  readonly setup?: boolean | undefined
+}
+export type RepoSetStartOutput = {
+  readonly id: string & Brand.Brand<"RepoSet.TaskID">
+  readonly setID: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{
+    readonly projectID: Project.ID
+    readonly directory: AbsolutePath
+    readonly branch?: string | undefined
+  }>
+  readonly timeCreated: number
+}
+export type RepoSetStartOperation<E = never> = (input: RepoSetStartInput) => Effect.Effect<RepoSetStartOutput, E>
+
+export type RepoSetTaskListOutput = ReadonlyArray<{
+  readonly id: string & Brand.Brand<"RepoSet.TaskID">
+  readonly setID: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{
+    readonly projectID: Project.ID
+    readonly directory: AbsolutePath
+    readonly branch?: string | undefined
+  }>
+  readonly timeCreated: number
+}>
+export type RepoSetTaskListOperation<E = never> = () => Effect.Effect<RepoSetTaskListOutput, E>
+
+export type RepoSetTaskRemoveInput = { readonly taskID: string & Brand.Brand<"RepoSet.TaskID"> }
+export type RepoSetTaskRemoveOutput = void
+export type RepoSetTaskRemoveOperation<E = never> = (
+  input: RepoSetTaskRemoveInput,
+) => Effect.Effect<RepoSetTaskRemoveOutput, E>
+
+export interface RepoSetApi<E = never> {
+  readonly list: RepoSetListOperation<E>
+  readonly create: RepoSetCreateOperation<E>
+  readonly remove: RepoSetRemoveOperation<E>
+  readonly start: RepoSetStartOperation<E>
+  readonly task: { readonly list: RepoSetTaskListOperation<E>; readonly remove: RepoSetTaskRemoveOperation<E> }
 }
 
 export type VcsGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -1550,6 +1820,30 @@ export type WebsearchQueryOperation<E = never> = (input: WebsearchQueryInput) =>
 export interface WebsearchApi<E = never> {
   readonly providers: WebsearchProvidersOperation<E>
   readonly query: WebsearchQueryOperation<E>
+}
+
+export type ReportEnduranceInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly confirm: true
+  readonly server: string
+  readonly board: string
+  readonly key: string
+  readonly title: string
+  readonly expected: string
+  readonly actual: string
+  readonly steps: string
+  readonly evidence: string
+}
+export type ReportEnduranceOutput = {
+  readonly location: Location.PublicRef
+  readonly data: { readonly ref: string; readonly title: string }
+}
+export type ReportEnduranceOperation<E = never> = (
+  input: ReportEnduranceInput,
+) => Effect.Effect<ReportEnduranceOutput, E>
+
+export interface ReportApi<E = never> {
+  readonly endurance: ReportEnduranceOperation<E>
 }
 
 export type ConfigSafeSettingsInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -2075,6 +2369,7 @@ export type ChannelReadOperation<E = never> = (input: ChannelReadInput) => Effec
 export type ChannelPostInput = {
   readonly sessionID: Session.ID
   readonly channelID: string & Brand.Brand<"Channel.ID">
+  readonly id?: (string & Brand.Brand<"Channel.PostID">) | undefined
   readonly text: string
   readonly replyTo?: (string & Brand.Brand<"Channel.PostID">) | undefined
 }
@@ -2115,6 +2410,51 @@ export interface ChannelApi<E = never> {
   readonly post: ChannelPostOperation<E>
   readonly members: ChannelMembersOperation<E>
   readonly delete: ChannelDeleteOperation<E>
+}
+
+export type BrowserStatusOutput = {
+  readonly available: boolean
+  readonly connected: boolean
+  readonly paired: boolean
+  readonly stale: boolean
+  readonly extension?: { readonly version?: string | undefined; readonly browser?: string | undefined } | undefined
+  readonly error?: string | undefined
+}
+export type BrowserStatusOperation<E = never> = () => Effect.Effect<BrowserStatusOutput, E>
+
+export type BrowserPageListInput = { readonly sessionID: Session.ID }
+export type BrowserPageListOutput = ReadonlyArray<{
+  readonly id: number
+  readonly title?: string | undefined
+  readonly url?: string | undefined
+  readonly active: boolean
+  readonly owner?: Session.ID | undefined
+}>
+export type BrowserPageListOperation<E = never> = (
+  input: BrowserPageListInput,
+) => Effect.Effect<BrowserPageListOutput, E>
+
+export type BrowserNavigateInput = {
+  readonly sessionID: Session.ID
+  readonly url: string
+  readonly tabId?: number | undefined
+}
+export type BrowserNavigateOutput = { readonly tabId: number; readonly url: string; readonly loaded: boolean }
+export type BrowserNavigateOperation<E = never> = (
+  input: BrowserNavigateInput,
+) => Effect.Effect<BrowserNavigateOutput, E>
+
+export type BrowserScreenshotInput = { readonly sessionID: Session.ID; readonly tabId?: number | undefined }
+export type BrowserScreenshotOutput = { readonly tabId: number; readonly mime: "image/png"; readonly data: string }
+export type BrowserScreenshotOperation<E = never> = (
+  input: BrowserScreenshotInput,
+) => Effect.Effect<BrowserScreenshotOutput, E>
+
+export interface BrowserApi<E = never> {
+  readonly status: BrowserStatusOperation<E>
+  readonly page: { readonly list: BrowserPageListOperation<E> }
+  readonly navigate: BrowserNavigateOperation<E>
+  readonly screenshot: BrowserScreenshotOperation<E>
 }
 
 export type WorkflowDefinitionListInput = { readonly sessionID: Session.ID }
@@ -2185,6 +2525,161 @@ export type WorkflowStartOutput = {
   readonly time: { readonly created: number; readonly updated: number; readonly completed?: number | undefined }
 }
 export type WorkflowStartOperation<E = never> = (input: WorkflowStartInput) => Effect.Effect<WorkflowStartOutput, E>
+
+export type WorkflowDesignListInput = { readonly sessionID: Session.ID }
+export type WorkflowDesignListOutput = ReadonlyArray<{
+  readonly name: string
+  readonly description?: string | undefined
+  readonly revision: number
+  readonly roles: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly agent?: string | undefined
+    readonly description?: string | undefined
+  }>
+  readonly tasks: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly prompt: string
+    readonly role: string
+    readonly dependsOn: ReadonlyArray<string>
+    readonly gate?:
+      | {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string> | undefined
+          readonly repair?: { readonly task: string; readonly max: number } | undefined
+        }
+      | undefined
+  }>
+  readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+}>
+export type WorkflowDesignListOperation<E = never> = (
+  input: WorkflowDesignListInput,
+) => Effect.Effect<WorkflowDesignListOutput, E>
+
+export type WorkflowDesignSaveInput = {
+  readonly sessionID: Session.ID
+  readonly design: {
+    readonly name: string
+    readonly description?: string | undefined
+    readonly revision: number
+    readonly roles: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly agent?: string | undefined
+      readonly description?: string | undefined
+    }>
+    readonly tasks: ReadonlyArray<{
+      readonly id: string
+      readonly title: string
+      readonly prompt: string
+      readonly role: string
+      readonly dependsOn: ReadonlyArray<string>
+      readonly gate?:
+        | {
+            readonly kind: "review" | "test" | "approval"
+            readonly commands?: ReadonlyArray<string> | undefined
+            readonly repair?: { readonly task: string; readonly max: number } | undefined
+          }
+        | undefined
+    }>
+    readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+  }
+  readonly scope?: "project" | "global" | undefined
+  readonly expectedRevision?: number | undefined
+}
+export type WorkflowDesignSaveOutput = {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly revision: number
+  readonly roles: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly agent?: string | undefined
+    readonly description?: string | undefined
+  }>
+  readonly tasks: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly prompt: string
+    readonly role: string
+    readonly dependsOn: ReadonlyArray<string>
+    readonly gate?:
+      | {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string> | undefined
+          readonly repair?: { readonly task: string; readonly max: number } | undefined
+        }
+      | undefined
+  }>
+  readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+}
+export type WorkflowDesignSaveOperation<E = never> = (
+  input: WorkflowDesignSaveInput,
+) => Effect.Effect<WorkflowDesignSaveOutput, E>
+
+export type WorkflowDesignReviseInput = {
+  readonly sessionID: Session.ID
+  readonly instruction: string
+  readonly design?:
+    | {
+        readonly name: string
+        readonly description?: string | undefined
+        readonly revision: number
+        readonly roles: ReadonlyArray<{
+          readonly id: string
+          readonly name: string
+          readonly agent?: string | undefined
+          readonly description?: string | undefined
+        }>
+        readonly tasks: ReadonlyArray<{
+          readonly id: string
+          readonly title: string
+          readonly prompt: string
+          readonly role: string
+          readonly dependsOn: ReadonlyArray<string>
+          readonly gate?:
+            | {
+                readonly kind: "review" | "test" | "approval"
+                readonly commands?: ReadonlyArray<string> | undefined
+                readonly repair?: { readonly task: string; readonly max: number } | undefined
+              }
+            | undefined
+        }>
+        readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+      }
+    | undefined
+  readonly name?: string | undefined
+}
+export type WorkflowDesignReviseOutput = {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly revision: number
+  readonly roles: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly agent?: string | undefined
+    readonly description?: string | undefined
+  }>
+  readonly tasks: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly prompt: string
+    readonly role: string
+    readonly dependsOn: ReadonlyArray<string>
+    readonly gate?:
+      | {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string> | undefined
+          readonly repair?: { readonly task: string; readonly max: number } | undefined
+        }
+      | undefined
+  }>
+  readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+}
+export type WorkflowDesignReviseOperation<E = never> = (
+  input: WorkflowDesignReviseInput,
+) => Effect.Effect<WorkflowDesignReviseOutput, E>
 
 export type WorkflowInterruptInput = { readonly sessionID: Session.ID }
 export type WorkflowInterruptOutput = ReadonlyArray<{
@@ -2330,6 +2825,11 @@ export interface WorkflowApi<E = never> {
   readonly list: WorkflowListOperation<E>
   readonly recent: WorkflowRecentOperation<E>
   readonly start: WorkflowStartOperation<E>
+  readonly design: {
+    readonly list: WorkflowDesignListOperation<E>
+    readonly save: WorkflowDesignSaveOperation<E>
+    readonly revise: WorkflowDesignReviseOperation<E>
+  }
   readonly interrupt: WorkflowInterruptOperation<E>
   readonly get: WorkflowGetOperation<E>
   readonly pause: WorkflowPauseOperation<E>
@@ -2362,6 +2862,7 @@ export interface AppApi<E = never> {
   readonly message: MessageApi<E>
   readonly model: ModelApi<E>
   readonly generate: GenerateApi<E>
+  readonly theme: ThemeApi<E>
   readonly provider: ProviderApi<E>
   readonly integration: IntegrationApi<E>
   readonly mcp: McpApi<E>
@@ -2370,9 +2871,13 @@ export interface AppApi<E = never> {
   readonly form: FormApi<E>
   readonly permission: PermissionApi<E>
   readonly file: FileApi<E>
+  readonly lsp: LspApi<E>
+  readonly wiki: WikiApi<E>
+  readonly codeview: CodeviewApi<E>
   readonly command: CommandApi<E>
   readonly skill: SkillApi<E>
   readonly watch: WatchApi<E>
+  readonly presentation: PresentationApi<E>
   readonly rpc: RpcApi<E>
   readonly event: EventApi<E>
   readonly pty: PtyApi<E>
@@ -2380,14 +2885,17 @@ export interface AppApi<E = never> {
   readonly shell: ShellApi<E>
   readonly reference: ReferenceApi<E>
   readonly worktree: WorktreeApi<E>
+  readonly repoSet: RepoSetApi<E>
   readonly vcs: VcsApi<E>
   readonly debug: DebugApi<E>
   readonly migration: MigrationApi<E>
   readonly websearch: WebsearchApi<E>
+  readonly report: ReportApi<E>
   readonly config: ConfigApi<E>
   readonly task: TaskApi<E>
   readonly mailbox: MailboxApi<E>
   readonly channel: ChannelApi<E>
+  readonly browser: BrowserApi<E>
   readonly workflow: WorkflowApi<E>
   readonly team: TeamApi<E>
 }

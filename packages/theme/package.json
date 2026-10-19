@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@opentui/core": "catalog:",
+    "@supercode/schema": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

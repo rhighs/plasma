@@ -16,6 +16,7 @@ import { SkillDiscovery } from "../../skill/discovery.js"
 import { SkillFile } from "./skill-file.js"
 
 type Source = Skill.DirectorySource | Skill.UrlSource
+type Scoped = { source: Source; scope: "user" | "project" }
 
 export const Plugin = define({
   id: "supercode.config.skill",
@@ -26,6 +27,7 @@ export const Plugin = define({
     const global = yield* Global.Service
     const location = yield* Location.Service
     const watcher = yield* Watcher.Service
+    const registry = yield* Skill.Service
     const loaded: { entries: Entry[]; layout: ConfigCompat.Layout; skills: Skill.Info[] } = {
       entries: yield* config.entries(),
       layout: ConfigCompat.empty,
@@ -77,25 +79,29 @@ export const Plugin = define({
     })
 
     const sources = () => {
-      const result: Source[] = []
-      const add = (source: Source) => {
-        if (result.some((item) => Skill.Source.equals(item, source))) return
-        result.push(source)
+      const result: Scoped[] = []
+      const add = (source: Source, scope: Scoped["scope"]) => {
+        if (result.some((item) => Skill.Source.equals(item.source, source))) return
+        result.push({ source, scope })
       }
-      const directory = (item: AbsolutePath) => add(Skill.DirectorySource.make({ type: "directory", path: item }))
-      const configured = (entries: Entry[]) => {
+      const directory = (item: AbsolutePath, scope: Scoped["scope"]) =>
+        add(Skill.DirectorySource.make({ type: "directory", path: item }), scope)
+      const configured = (entries: Entry[], scope: Scoped["scope"]) => {
         for (const entry of entries) {
           if (entry.type !== "directory") continue
-          directory(AbsolutePath.make(path.join(entry.path, "skill")))
-          directory(AbsolutePath.make(path.join(entry.path, "skills")))
+          directory(AbsolutePath.make(path.join(entry.path, "skill")), scope)
+          directory(AbsolutePath.make(path.join(entry.path, "skills")), scope)
         }
         for (const item of entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))) {
           if (URL.canParse(item) && /^(https?:)$/.test(new URL(item).protocol)) {
-            add(Skill.UrlSource.make({ type: "url", url: item }))
+            add(Skill.UrlSource.make({ type: "url", url: item }), scope)
             continue
           }
           const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
-          directory(AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)))
+          directory(
+            AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)),
+            scope,
+          )
         }
       }
       // Scope outranks origin: global compat < global config < project compat < project config.
@@ -103,14 +109,14 @@ export const Plugin = define({
         loaded.entries.findLastIndex(
           (entry) => entry.path !== undefined && FSUtil.contains(global.config, entry.path),
         ) + 1
-      loaded.layout.global.skills.forEach(directory)
-      configured(loaded.entries.slice(0, split))
-      loaded.layout.project.skills.forEach(directory)
-      configured(loaded.entries.slice(split))
+      loaded.layout.global.skills.forEach((item) => directory(item, "user"))
+      configured(loaded.entries.slice(0, split), "user")
+      loaded.layout.project.skills.forEach((item) => directory(item, "project"))
+      configured(loaded.entries.slice(split), "project")
       return result
     }
 
-    const load = Effect.fn("ConfigSkillPlugin.load")(function* (source: Source) {
+    const load = Effect.fn("ConfigSkillPlugin.load")(function* ({ source, scope }: Scoped) {
       const directories =
         source.type === "directory"
           ? [source.path]
@@ -124,12 +130,31 @@ export const Plugin = define({
             )
       const roots = (yield* Effect.forEach(directories, watchDirectory)).flat()
       const skills: Skill.Info[] = []
+      const states: Skill.RootStatus[] = []
+      const seen = new Set<string>()
       for (const directory of directories) {
-        const files = yield* fs
-          .scan("{*.md,**/SKILL.md}", { cwd: directory, absolute: true, include: "file", symlink: true, dot: true })
-          .pipe(Effect.orElseSucceed(() => [] as string[]))
+        const exists = yield* fs.realPath(directory).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        )
+        const scanned =
+          exists && (yield* fs.isDir(directory))
+            ? yield* fs
+                .scan("{*.md,**/SKILL.md}", {
+                  cwd: directory,
+                  absolute: true,
+                  include: "file",
+                  symlink: true,
+                  dot: true,
+                })
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined
+        states.push(!exists ? "missing" : scanned ? "loaded" : "unreadable")
+        const files = scanned ?? []
         for (const filepath of files.toSorted()) {
           const resolved = yield* fs.realPath(filepath).pipe(Effect.orElseSucceed(() => filepath))
+          if (seen.has(resolved)) continue
+          seen.add(resolved)
           if (!roots.some((root) => FSUtil.contains(root, resolved))) yield* watch(path.dirname(resolved), "directory")
           const content = yield* fs.readFileStringSafe(filepath).pipe(Effect.orElseSucceed(() => undefined))
           if (!content) continue
@@ -142,7 +167,7 @@ export const Plugin = define({
             })
             continue
           }
-          skills.push(parsed.skill)
+          skills.push({ ...parsed.skill, scope })
         }
       }
       yield* Effect.logDebug("skill source loaded", {
@@ -151,7 +176,15 @@ export const Plugin = define({
         directories,
         skills: skills.map((skill) => skill.id),
       })
-      return skills
+      return {
+        skills,
+        root: Skill.Root.make({
+          source: source.type === "directory" ? source.path : source.url,
+          type: source.type,
+          status: states.find((state) => state === "loaded") ?? states[0] ?? "unavailable",
+          skills: skills.length,
+        }),
+      }
     })
 
     const refresh = Effect.fn("ConfigSkillPlugin.refresh")(
@@ -161,14 +194,18 @@ export const Plugin = define({
         loaded.layout = yield* ConfigCompat.layout(roots, loaded.entries)
         const skills = new Map<Skill.ID, Skill.Info>()
         const current = sources()
+        const reports: Skill.Root[] = []
         for (const source of current) {
-          for (const skill of yield* load(source)) skills.set(skill.id, skill)
+          const result = yield* load(source)
+          reports.push(result.root)
+          for (const skill of result.skills) skills.set(skill.id, skill)
         }
         loaded.skills = Array.from(skills.values())
+        yield* registry.setRoots(reports)
         if (file) {
           yield* Effect.logInfo("skills rescanned", {
             file,
-            sources: current.map(Skill.Source.key),
+            sources: current.map((item) => Skill.Source.key(item.source)),
             skills: loaded.skills.map((skill) => skill.id),
           })
         }

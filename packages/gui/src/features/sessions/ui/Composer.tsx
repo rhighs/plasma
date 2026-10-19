@@ -6,6 +6,7 @@ import {
   CursorMagicSelection,
   FilePlus,
   Globe,
+  PenLine,
   Plus,
   Share,
   Square,
@@ -90,6 +91,7 @@ import { AccessPicker } from "./AccessPicker"
 import { ComposerRunner } from "./ComposerRunner"
 import { ContextMeter } from "./ContextMeter"
 import { AttachmentChip } from "./AttachmentChip"
+import { SketchDialog } from "./SketchDialog"
 import { BranchPicker } from "../../source-control/ui/BranchPicker"
 import { WorktreePicker } from "../../source-control/ui/WorktreePicker"
 import { isWorkspaceModeShortcut, WorkspaceIdentity, WorkspacePicker } from "../../workspace/ui/WorkspacePicker"
@@ -103,6 +105,12 @@ import { NoteMiniCard } from "../../notes/ui/NoteMiniCard"
 import { HandoffMiniCard } from "./HandoffMiniCard"
 import { ModelControlPills, ModelPicker } from "./ModelPicker"
 import { PROVIDER_COMMANDS, providerCommand } from "../model/providerCommands"
+import { GOAL_COMMAND, parseGoalCommand } from "../model/goalCommand"
+import {
+  canInspectHarnessContext,
+  getHarness,
+  inspectHarnessContext,
+} from "../../../integrations/harness/core/registry"
 import { QuestionForm } from "./QuestionForm"
 import { MessageQueue } from "./MessageQueue"
 import { SkillPicker } from "../../skills/ui/SkillPicker"
@@ -144,6 +152,8 @@ import {
 } from "./modeCommands"
 import { BTW_COMMAND, consumeBtwCommand, consumeBtwPrefix, supportsBtwHarness } from "../model/btw"
 import { COMPACT_COMMAND, isCompactCommand } from "../model/compact"
+import { useSessionGoal } from "../model/useSessionGoal"
+import { GoalChip } from "./GoalChip"
 import {
   consumeSessionFolderCommand,
   isSessionFolderCommand,
@@ -170,6 +180,9 @@ import {
 import { useSupercodeMcp } from "../../settings/model/useSupercodeMcp"
 import type { LastTurnRecall } from "../model/editLastTurn"
 import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
+import { outgoingText, splitBySpans, ultracodeBadge, ultracodeHighlight, type UltracodeSpan } from "../model/ultracode"
+import { useSupercodeUltracode } from "../model/supercodeUltracode"
+import { UltracodeControl } from "./UltracodeControl"
 
 type Props = {
   enabled?: boolean
@@ -190,6 +203,7 @@ type Props = {
   cwd?: string
   executionCwd: string
   sessionId?: string
+  providerSessionId?: string
   branch?: string
   recents?: RecentProject[]
   hideProjectPicker?: boolean
@@ -246,7 +260,9 @@ type Props = {
   onCompactContext?: () => boolean
   onPlaceInFolder?: (target: SessionFolderTarget) => void
   onDeleteQueuedMessage?: (messageId: string) => void
-  onEditQueuedMessage?: (messageId: string, text: string) => void
+  onEditQueuedMessage?: (messageId: string, text: string, attachments: Attachment[]) => void
+  onMoveQueuedMessage?: (messageId: string, direction: -1 | 1) => void
+  sendingQueuedMessageId?: string
   onQueuedMessageEditingChange?: (messageId?: string) => void
   onSteerQueuedMessage?: (messageId: string) => void
   onResumeQueue?: () => void
@@ -310,6 +326,7 @@ export function Composer({
   cwd = "~",
   executionCwd,
   sessionId,
+  providerSessionId,
   branch,
   recents = [],
   hideProjectPicker = false,
@@ -363,6 +380,8 @@ export function Composer({
   onPlaceInFolder,
   onDeleteQueuedMessage,
   onEditQueuedMessage,
+  onMoveQueuedMessage,
+  sendingQueuedMessageId,
   onQueuedMessageEditingChange,
   onSteerQueuedMessage,
   onResumeQueue,
@@ -394,6 +413,16 @@ export function Composer({
   const slashRef = useRef<SlashToken | null>(null)
   const mentionRef = useRef<MentionToken | null>(null)
   const [draft, setDraft] = useState(initialDraft ?? "")
+  const [ultracodeIgnored, setUltracodeIgnored] = useState(false)
+  const ultracode = useSupercodeUltracode(harness === "supercode" ? providerSessionId : undefined)
+  const keywordBadge =
+    harness === "supercode"
+      ? ultracodeBadge({ text: draft, sessionOn: ultracode.on, ignored: ultracodeIgnored })
+      : undefined
+  const keywordSpans =
+    harness === "supercode"
+      ? ultracodeHighlight({ text: draft, sessionOn: ultracode.on, ignored: ultracodeIgnored })
+      : []
   // React rewrites a textarea's text node whenever defaultValue changes, and
   // WebKit then resets the field, committing any IME composition. Parents
   // re-render with the latest draft (remote sessions on every poll), so keep
@@ -414,7 +443,9 @@ export function Composer({
   )
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [pasteError, setPasteError] = useState<string | null>(null)
+  const [goalNotice, setGoalNotice] = useState<{ text: string; error: boolean } | null>(null)
   const [plusOpen, setPlusOpen] = useState(false)
+  const [sketching, setSketching] = useState(false)
   const [planSelected, setPlanSelected] = useState(false)
   const [operatorSelected, setOperatorSelected] = useState(false)
   const [orchestrationSelected, setOrchestrationSelected] = useState(false)
@@ -431,6 +462,7 @@ export function Composer({
   const [mcpStatus, setMcpStatus] = useState<Map<string, string>>(new Map())
   const [mcpLoading, setMcpLoading] = useState(false)
   const [mcpError, setMcpError] = useState("")
+  const goal = useSessionGoal(harness, sessionId, goalNotice ?? busy)
   const supercodeMcp = useSupercodeMcp(executionCwd, mcpPickerOpen && harness === "supercode")
   const [selectedMcp, setSelectedMcp] = useState<McpTag[]>(() => (sessionId ? getComposerMcpTags(sessionId) : []))
   const mcpInsertAt = useRef<number | null>(null)
@@ -460,6 +492,10 @@ export function Composer({
 
   const mentionOpen = !remote && mention !== null && (looksLikeProject(cwd) || notesEnabled)
   const navigationEmpty = draft.length === 0 && attachments.length === 0 && !inboxCard && !noteCard && !handoffCard
+  const inspectContext = useCallback(
+    () => (sessionId ? inspectHarnessContext(harness, sessionId) : Promise.reject(new Error("No session"))),
+    [harness, sessionId],
+  )
   const skillPickerOpen = creatingSkill || slash !== null
   const pickerOpen = skillPickerOpen || sessionFolderOpen || mcpPickerOpen
   const skillCatalog = useComposerSkills({
@@ -491,6 +527,7 @@ export function Composer({
         ? [...(remoteFeatures?.plan ? [PLAN_COMMAND] : []), COMPACT_COMMAND]
         : [
             ...PROVIDER_COMMANDS,
+            ...(harness === "supercode" ? [GOAL_COMMAND] : []),
             SESSION_FOLDER_COMMAND,
             MCP_COMMAND,
             OPERATOR_COMMAND,
@@ -505,6 +542,7 @@ export function Composer({
                   OPERATOR_COMMAND.name,
                   "assistant",
                   "supercode",
+                  ...(harness === "supercode" ? [GOAL_COMMAND.name] : []),
                   ...PROVIDER_COMMANDS.map((command) => command.name),
                 ].includes(skill.name) &&
                 (skill.kind === "native" ||
@@ -872,6 +910,9 @@ export function Composer({
     const el = ref.current
     if (!el || !quoteRequest) return
 
+    if (quoteRequest.files?.length && consumedQuoteId.current !== quoteRequest.id) {
+      void attachmentsFromFiles(quoteRequest.files).then(addAttachments)
+    }
     const result = consumeQuoteRequest(el.value, consumedQuoteId.current, quoteRequest)
     consumedQuoteId.current = result.consumedId
     if (result.changed) {
@@ -887,7 +928,7 @@ export function Composer({
       el.focus()
     }
     onQuoteRequestConsumed?.(quoteRequest.id)
-  }, [onQuoteRequestConsumed, quoteRequest, syncHasValue])
+  }, [addAttachments, onQuoteRequestConsumed, quoteRequest, syncHasValue])
 
   // `/btw ` opens the side conversation as soon as it is typed, carrying any
   // text after it over as the unsent side question.
@@ -1148,8 +1189,9 @@ export function Composer({
       if (pasteGenerationRef.current !== generation) return
       pending = pasteFlightRef.current
     }
-    const value = ref.current?.value ?? submittedValue
+    const value = outgoingText(ref.current?.value ?? submittedValue, harness === "supercode" && ultracodeIgnored)
     if (disabled || worktreeRemoved) return
+    if (ultracodeIgnored) setUltracodeIgnored(false)
     const selected = harness === "supercode" ? serverSkillIDs(value, selectedServerSkills, skills) : null
     if (selected?.selected.length) {
       const fresh = await skillCatalog.refresh({ refresh: true })
@@ -1169,6 +1211,24 @@ export function Composer({
       setSlash(null)
       syncHasValue("", attachments)
       setModelRequest({ kind: modelCommand })
+      return
+    }
+    const goalCommand = !remote && harness === "supercode" && sessionId ? parseGoalCommand(value) : undefined
+    if (goalCommand && sessionId) {
+      if (ref.current) {
+        ref.current.value = ""
+        ref.current.style.height = "auto"
+      }
+      setDraft("")
+      onDraftChange?.("")
+      setSlash(null)
+      syncHasValue("", attachments)
+      const run = getHarness("supercode")?.runGoal
+      if (!run) return
+      void run(sessionId, goalCommand).then(
+        (text) => setGoalNotice({ text, error: false }),
+        (err: unknown) => setGoalNotice({ text: err instanceof Error ? err.message : String(err), error: true }),
+      )
       return
     }
     if (isMcpCommand(value)) {
@@ -1576,6 +1636,15 @@ export function Composer({
       onMouseDown={disabled ? undefined : onFocus}
       onKeyDownCapture={disabled ? undefined : onComposerKeyDown}
     >
+      {sketching ? (
+        <SketchDialog
+          onCancel={() => setSketching(false)}
+          onSubmit={async (file) => {
+            addAttachments(await attachmentsFromFiles([file]))
+            setSketching(false)
+          }}
+        />
+      ) : null}
       {question && onQuestionReply ? (
         <QuestionForm prompt={question} onReply={onQuestionReply} onInteraction={onQuestionInteraction} />
       ) : null}
@@ -1593,6 +1662,8 @@ export function Composer({
         status={queueStatus}
         onDelete={onDeleteQueuedMessage}
         onEdit={onEditQueuedMessage}
+        onMove={onMoveQueuedMessage}
+        sendingId={sendingQueuedMessageId}
         onEditingChange={onQueuedMessageEditingChange}
         onSteer={onSteerQueuedMessage}
         onResume={onResumeQueue}
@@ -1832,11 +1903,13 @@ export function Composer({
                   />
                 </>
               )}
-              <div className="ml-auto flex shrink-0 items-center">
+              <div className="ml-auto flex min-w-0 items-center">
+                <GoalChip goal={goal} />
                 <ContextMeter
                   usage={context}
                   onCompact={compactSupported && !worktreeRemoved ? onCompactContext : undefined}
                   compactDisabled={busy}
+                  inspect={sessionId && !remote && canInspectHarnessContext(harness) ? inspectContext : undefined}
                 />
               </div>
             </div>
@@ -1853,6 +1926,15 @@ export function Composer({
           {pasteError ? (
             <p role="alert" className="px-3 pt-2 text-xs text-red-400">
               {pasteError}
+            </p>
+          ) : null}
+
+          {goalNotice ? (
+            <p
+              role={goalNotice.error ? "alert" : "status"}
+              className={`whitespace-pre-wrap px-3 pt-2 text-xs ${goalNotice.error ? "text-red-400" : "text-sky-300/80"}`}
+            >
+              {goalNotice.text}
             </p>
           ) : null}
 
@@ -1877,6 +1959,7 @@ export function Composer({
                 names={skillNames}
                 mentions={mentionIndex.labels}
                 mcpTags={selectedMcp}
+                keywords={keywordSpans}
               />
             </div>
             <textarea
@@ -2009,6 +2092,24 @@ export function Composer({
                           : remote && !remoteFeatures?.attachments
                             ? "Update this machine’s host to attach files"
                             : `${HARNESS_TITLE[harness]} does not support attachments`}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!attachmentsSupported}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setPlusOpen(false)
+                      setSketching(true)
+                    }}
+                    className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <PenLine className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[13px]">Draw sketch</span>
+                      <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+                        Attach a freehand drawing
                       </span>
                     </span>
                   </button>
@@ -2244,6 +2345,14 @@ export function Composer({
                     Retry
                   </button>
                 ) : null}
+                {!compact && harness === "supercode" ? (
+                  <UltracodeControl
+                    state={ultracode}
+                    badge={keywordBadge}
+                    onToggle={(on) => void ultracode.set(on)}
+                    onIgnore={() => setUltracodeIgnored((v) => !v)}
+                  />
+                ) : null}
                 {!compact ? (
                   <AccessPicker
                     value={runtimeMode}
@@ -2310,6 +2419,44 @@ function ComposerHighlight({
   names,
   mentions,
   mcpTags,
+  keywords,
+}: {
+  text: string
+  mode: ModeCommandToken | null
+  names: ReadonlySet<string>
+  mentions: ReadonlyMap<string, ProjectFile>
+  mcpTags: McpTag[]
+  keywords: readonly UltracodeSpan[]
+}) {
+  return (
+    <>
+      {splitBySpans(text, keywords).map((seg, index) =>
+        seg.hit ? (
+          <span key={index} className="text-accent" data-ultracode-keyword>
+            {seg.text}
+          </span>
+        ) : (
+          <HighlightRuns
+            key={index}
+            text={seg.text}
+            mode={index === 0 ? mode : null}
+            names={names}
+            mentions={mentions}
+            mcpTags={mcpTags}
+          />
+        ),
+      )}
+      {text.endsWith("\n") ? "\n" : null}
+    </>
+  )
+}
+
+function HighlightRuns({
+  text,
+  mode,
+  names,
+  mentions,
+  mcpTags,
 }: {
   text: string
   mode: ModeCommandToken | null
@@ -2328,12 +2475,9 @@ function ComposerHighlight({
             {part.text}
           </span>
         ) : (
-          // Skill tokens always end on whitespace, so each remaining run still
-          // starts on a boundary `@mention` matching can rely on.
           <MentionRuns key={index} text={part.text} mentions={mentions} mcpTags={mcpTags} />
         ),
       )}
-      {text.endsWith("\n") ? "\n" : null}
     </>
   )
 }

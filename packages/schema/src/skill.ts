@@ -30,6 +30,8 @@ export const Info = Schema.Struct({
   name: Name,
   description: Schema.String.pipe(optional),
   autoinvoke: Schema.Boolean.pipe(optional),
+  /** Where the skill came from; on an ID collision project outranks user outranks bundled. */
+  scope: Schema.Literals(["bundled", "user", "project"]).pipe(optional),
   path: AbsolutePath,
   content: Schema.String,
 }).annotate({ identifier: "Skill.Info" })
@@ -53,6 +55,20 @@ export const ListEntry = Schema.Struct({
   ...Info.fields,
   usage: Usage,
 }).annotate({ identifier: "Skill.ListEntry" })
+
+export const RootStatus = Schema.Literals(["loaded", "missing", "unreadable", "unavailable"])
+export type RootStatus = typeof RootStatus.Type
+
+export interface Root extends Schema.Schema.Type<typeof Root> {}
+export const Root = Schema.Struct({
+  source: Schema.String,
+  type: Schema.Literals(["directory", "url"]),
+  status: RootStatus.annotate({
+    description:
+      "loaded: scanned. missing: the directory does not exist. unreadable: it exists but cannot be scanned. unavailable: a remote index produced no directories.",
+  }),
+  skills: NonNegativeInt,
+}).annotate({ identifier: "Skill.Root", description: "A skill source the server consulted and what it found there." })
 
 const Updated = ephemeral({ type: "skill.updated", schema: {} })
 export const Event = { Updated, Definitions: inventory(Updated) }

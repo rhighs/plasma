@@ -21,6 +21,7 @@ const pty = vi.hoisted(() => ({
 vi.mock("../../../platform/tauri/pty", () => pty)
 const xterm = vi.hoisted(() => ({
   options: [] as ITerminalOptions[],
+  instances: [] as { options: ITerminalOptions }[],
   loadAddon: vi.fn(),
 }))
 vi.mock("../model/terminalLayout", () => ({
@@ -32,6 +33,7 @@ vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     constructor(options: ITerminalOptions) {
       xterm.options.push(options)
+      xterm.instances.push(this)
     }
     cols = 80
     rows = 24
@@ -61,6 +63,7 @@ import { TerminalView } from "./TerminalView"
 
 afterEach(() => {
   xterm.options.length = 0
+  xterm.instances.length = 0
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
@@ -280,5 +283,41 @@ it("uses the terminal-specific font stack", async () => {
     })
     host.remove()
     document.documentElement.style.removeProperty("--font-terminal")
+  }
+})
+
+it("starts from the saved terminal font and retunes the live terminal when fonts change", async () => {
+  const { host, root } = setup()
+  const style = document.documentElement.style
+  style.setProperty("--font-terminal", '"Hack", monospace')
+  style.setProperty("--terminal-font-size", "15")
+  style.setProperty("--terminal-font-weight", "500")
+  try {
+    await act(async () => {
+      root.render(createElement(TerminalView, { id: "fonts", cwd: "/tmp", active: true }))
+    })
+    expect(xterm.options[0]).toMatchObject({ fontFamily: '"Hack", monospace', fontSize: 15, fontWeight: 500 })
+    style.setProperty("--font-terminal", '"Fira Code", monospace')
+    style.setProperty("--terminal-font-size", "18")
+    style.setProperty("--terminal-font-weight", "700")
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("supercode:fontchange"))
+    })
+    expect(xterm.instances[0].options).toMatchObject({
+      fontFamily: '"Fira Code", monospace',
+      fontSize: 18,
+      fontWeight: 700,
+    })
+    await act(async () => {
+      root.unmount()
+    })
+    style.setProperty("--terminal-font-size", "9")
+    window.dispatchEvent(new CustomEvent("supercode:fontchange"))
+    expect(xterm.instances[0].options).toMatchObject({ fontSize: 18 })
+  } finally {
+    style.removeProperty("--font-terminal")
+    style.removeProperty("--terminal-font-size")
+    style.removeProperty("--terminal-font-weight")
+    host.remove()
   }
 })

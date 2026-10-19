@@ -51,7 +51,6 @@ import { DialogExecute } from "./dialog-execute"
 import { RetryProvider } from "../../component/retry-provider"
 import { DialogSessionContext } from "../../component/dialog-session-context"
 import { SessionGoal } from "@supercode/schema/session-goal"
-import { goalMetadata, goalSet } from "../../util/goal"
 import { mailboxText } from "../../util/mailbox"
 import { channelText } from "../../util/channel"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
@@ -60,6 +59,7 @@ import { useEditorContext } from "../../context/editor"
 import { DialogSheet, useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
+import { DialogAgentSave } from "../../component/dialog-agent-save"
 import { DialogPrompt } from "../../ui/dialog-prompt"
 import { DialogImagePreview } from "../../component/dialog-image-preview"
 import { DialogMessage } from "./dialog-message"
@@ -111,6 +111,7 @@ import { switchLabel } from "../../util/model"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
 import { stringWidth } from "../../util/string-width"
 import { useArgs } from "../../context/args"
+import { hasQueuedPrompt } from "../../util/session"
 import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { useSessionTabs, type ScrollAnchor } from "../../context/session-tabs"
 import { createSingleFlight } from "../../util/single-flight"
@@ -261,7 +262,10 @@ export function Session(props: {
         group: "Session",
         run: () => {
           void client.api.session
-            .interrupt({ sessionID: route.sessionID, resume: false })
+            .interrupt({
+              sessionID: route.sessionID,
+              resume: hasQueuedPrompt(data.session.pending.list(route.sessionID)),
+            })
             .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
         },
       },
@@ -1019,7 +1023,7 @@ export function Session(props: {
     },
   ]
 
-  // `/goal` sets the condition; the leader shortcut deletes it. Nothing else.
+  // `/goal <condition>` sets it, `/goal status` reports it, `/goal clear` or the leader shortcut deletes it.
   const promptGoal = (_sessionID: string, current?: SessionGoal.Info) =>
     dialog.replace(() => (
       <DialogPrompt
@@ -1048,22 +1052,33 @@ export function Session(props: {
   const runGoal = (input?: string) => {
     const info = goalSession()
     if (!info) return
-    const text = input?.trim()
-    if (!text) return promptGoal(info.id, SessionGoal.fromMetadata(info.metadata))
-    const goal = goalSet(text)
+    if (!input?.trim()) return promptGoal(info.id, SessionGoal.fromMetadata(info.metadata))
+    const cmd = SessionGoal.command(input)
+    if (cmd.type === "status")
+      return toast.show({
+        message: SessionGoal.summary(SessionGoal.fromMetadata(info.metadata)),
+        variant: "info",
+        duration: 5000,
+      })
+    if (cmd.type === "clear") return deleteGoal()
     dialog.clear()
     void client.api.session
-      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, goal.goal) })
-      .then(() => client.api.session.synthetic({ sessionID: info.id, ...goal.start, metadata: { goal: "start" } }))
+      .update({
+        sessionID: info.id,
+        metadata: SessionGoal.withGoal(info.metadata, { text: cmd.text, status: "active" }),
+      })
+      .then(() => client.api.session.synthetic({ sessionID: info.id, ...SessionGoal.start(cmd.text) }))
       .then(() => toast.show({ message: "Goal set", variant: "success", duration: 3000 }))
       .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
   }
 
   const deleteGoal = () => {
     const info = goalSession()
-    if (!info || !SessionGoal.fromMetadata(info.metadata)) return
+    if (!info) return
+    if (!SessionGoal.fromMetadata(info.metadata))
+      return toast.show({ message: SessionGoal.summary(undefined), variant: "info", duration: 3000 })
     void client.api.session
-      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, undefined) })
+      .update({ sessionID: info.id, metadata: SessionGoal.withGoal(info.metadata, undefined) })
       .then(() => toast.show({ message: "Goal deleted", variant: "success", duration: 3000 }))
       .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
   }
@@ -1092,6 +1107,19 @@ export function Session(props: {
         ).catch((error) => toast.error(error))
       },
     },
+    ...(["project", "global"] as const).map((scope) => ({
+      title: scope === "project" ? "Save agent to project" : "Save agent globally",
+      id: scope === "project" ? "session.agent.save" : "session.agent.save.global",
+      group: "Session",
+      slash: { name: scope === "project" ? "save-agent" : "save-agent-global", arguments: true as const },
+      run: (input?: string) => {
+        if (!input?.trim()) return DialogAgentSave.show(dialog, route.sessionID, scope, location())
+        void data.location.agent
+          .save({ sessionID: route.sessionID, id: input.trim(), scope }, location())
+          .then((saved) => toast.show({ message: `Saved agent ${saved.id}`, variant: "success" }))
+          .catch((error) => toast.error(error))
+      },
+    })),
     {
       title: "Jump to message",
       id: "session.timeline",
@@ -3851,7 +3879,10 @@ function Question(props: ToolProps) {
   return (
     <Switch>
       <Match when={answers()}>
-        <BlockTool title="# Questions" part={props.part}>
+        <BlockTool
+          title={props.metadata.status === "expired" ? "# Questions (expired)" : "# Questions"}
+          part={props.part}
+        >
           <box gap={1}>
             <For each={questions()}>
               {(q, i) => (

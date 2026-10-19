@@ -17,25 +17,23 @@ import {
   type RankedFile,
 } from "../model/fileIndex"
 import { LAYER } from "../../../shared/lib/layers"
-import { fuzzyMatch, type FuzzyHit } from "../../../shared/lib/fuzzy"
+import { rankPalette, type PaletteCommand, type PaletteItem } from "../model/palette"
+import type { SettingsSectionId } from "../../settings/model/settings"
 import { looksLikeProject } from "../../projects/model/recents"
 import type { OpenFileFn } from "../../search/model/search"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
 import { FileTypeIcon } from "./FileTypeIcon"
 import { MatchText } from "../../../shared/ui/MatchText"
 import { MOD, SHIFT } from "../../../platform/tauri/platform"
-type Action = {
-  id: string
-  label: string
-  hint?: string
-}
-
-type RankedAction = Action & FuzzyHit
+type RankedAction = PaletteItem
 export function reloadActionHint(mod = MOD, shift = SHIFT) {
   return `${mod}${shift}R`
 }
 
-const ACTIONS: Action[] = [{ id: "reload", label: "Reload Supercode", hint: reloadActionHint() }]
+const ACTIONS: PaletteCommand[] = [
+  { id: "reload", label: "Reload Supercode", hint: reloadActionHint() },
+  { id: "import-history", label: "Import CLI History…" },
+]
 
 type Props = {
   open: boolean
@@ -44,10 +42,20 @@ type Props = {
   initialQuery?: string
   onOpenFile: OpenFileFn
   onRunAction: (id: string) => void
+  onOpenSetting?: (section: SettingsSectionId, settingId: string | null) => void
   onClose: () => void
 }
 
-export function FilePicker({ open, cwd, openPaths = [], initialQuery = "", onOpenFile, onRunAction, onClose }: Props) {
+export function FilePicker({
+  open,
+  cwd,
+  openPaths = [],
+  initialQuery = "",
+  onOpenFile,
+  onRunAction,
+  onOpenSetting,
+  onClose,
+}: Props) {
   const peekFiles = () => peekProjectFiles(cwd)
   const search = useRef<HTMLInputElement>(null)
   const onCloseRef = useRef(onClose)
@@ -75,20 +83,10 @@ export function FilePicker({ open, cwd, openPaths = [], initialQuery = "", onOpe
     () => (paletteMode ? [] : rankProjectFiles(files, query, recents)),
     [files, paletteMode, query, recents],
   )
-  const actionResults = useMemo((): RankedAction[] => {
-    if (!paletteMode) return []
-    if (!actionQuery) {
-      return ACTIONS.map((action) => ({
-        ...action,
-        score: 0,
-        positions: [],
-      }))
-    }
-    return ACTIONS.flatMap((action) => {
-      const hit = fuzzyMatch(actionQuery, action.label)
-      return hit ? [{ ...action, ...hit }] : []
-    }).sort((a, b) => b.score - a.score)
-  }, [actionQuery, paletteMode])
+  const actionResults = useMemo(
+    (): RankedAction[] => (paletteMode ? rankPalette(actionQuery, ACTIONS) : []),
+    [actionQuery, paletteMode],
+  )
   const optionCount = paletteMode ? actionResults.length : results.length
 
   useEffect(() => {
@@ -155,7 +153,8 @@ export function FilePicker({ open, cwd, openPaths = [], initialQuery = "", onOpe
     onClose()
   }
   const runAction = (action: RankedAction) => {
-    onRunAction(action.id)
+    if (action.kind === "setting" && action.section) onOpenSetting?.(action.section, action.settingId ?? null)
+    else if (action.command) onRunAction(action.command)
     onClose()
   }
 
@@ -267,7 +266,7 @@ function emptyLabel({
   paletteMode: boolean
   actionCount: number
 }): string | null {
-  if (paletteMode) return actionCount === 0 ? "No matching commands" : null
+  if (paletteMode) return actionCount === 0 ? "No matching commands or settings" : null
   if (error && fileCount === 0) return error
   if (!looksLikeProject(cwd)) return "Open a project to search files"
   if (loading && fileCount === 0) return "Indexing files…"
@@ -309,11 +308,12 @@ function ActionList({
         const highlighted = index === active
         return (
           <button
-            key={action.id}
+            key={action.key}
             ref={highlighted ? activeRef : undefined}
             type="button"
             role="option"
             aria-selected={highlighted}
+            data-kind={action.kind}
             onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => onActive(index)}
             onClick={() => onRun(action)}
@@ -325,6 +325,9 @@ function ActionList({
             <span className="min-w-0 flex-1 truncate">
               <MatchText text={action.label} positions={action.positions} active={Boolean(query)} />
             </span>
+            {action.scope ? (
+              <span className="shrink-0 truncate font-mono text-[11px] text-content/40">Settings / {action.scope}</span>
+            ) : null}
             {action.hint ? (
               <kbd className="ml-auto shrink-0 rounded border border-content/10 bg-content/5 px-1.5 py-0.5 font-mono text-[10px] text-content/50">
                 {action.hint}

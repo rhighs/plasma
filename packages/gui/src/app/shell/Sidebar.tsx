@@ -5,6 +5,7 @@ import {
   useWorktreeFocus,
 } from "../../features/source-control/model/worktreeFocus"
 import { SidebarWorktreeSwitcher } from "../../features/source-control/ui/SidebarWorktreeSwitcher"
+import { SupercodeWorkerTree } from "../../features/orchestration/ui/SupercodeWorkerTree"
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import {
@@ -148,6 +149,7 @@ import { SearchableProjectPicker } from "../../features/projects/ui/SearchablePr
 import { useRailTooltip } from "./RailTooltip"
 import { useProjectMenu } from "./useProjectMenu"
 import { SessionFiltersMenu } from "../../features/sessions/ui/SessionFiltersMenu"
+import { SaveAgentDialog } from "../../features/agents/ui/SaveAgentDialog"
 import { LinkSessionWorkItemDialog } from "../../features/sessions/ui/LinkSessionWorkItemDialog"
 import { sessionReminderPresets } from "../../features/sessions/ui/sessionReminderPresets"
 import { formatReminderTime, reminderTime, type SessionReminder } from "../../features/sessions/model/sessionReminders"
@@ -176,6 +178,7 @@ import {
   useRemoteProjectSessions,
 } from "../../features/connections/model/connections"
 import { parseRemotePath, remotePath, remoteProjectFor } from "../../features/connections/model/remoteProjects"
+import { useVisibleInterval } from "../hooks/useVisibleInterval"
 
 const MIN_WIDTH = 260
 const MAX_WIDTH = 560
@@ -565,6 +568,7 @@ function SidebarComponent({
     sessionId: string
   } | null>(null)
   const [linkingSession, setLinkingSession] = useState<SessionSummary | null>(null)
+  const [savingAgent, setSavingAgent] = useState<SessionSummary | null>(null)
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(() => new Set())
   const contextSelectionRef = useRef(false)
   const selectionAnchorRef = useRef<string | null>(null)
@@ -915,11 +919,7 @@ function SidebarComponent({
     status,
   ])
 
-  useEffect(() => {
-    if (tab !== "sessions") return
-    const id = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(id)
-  }, [tab])
+  useVisibleInterval(() => setNow(Date.now()), 30_000, tab === "sessions")
 
   useEffect(() => {
     if (tab !== "sessions") {
@@ -1066,6 +1066,9 @@ function SidebarComponent({
           },
         ]
       : []),
+    ...(!multipleMenuSessions && menuSessions[0]?.harness === "supercode" && menuSessions[0].providerSessionId
+      ? [{ kind: "item" as const, id: "save-agent", label: "Save as agent…" }]
+      : []),
     ...(!multipleMenuSessions && onSetSessionLinkedWorkItem
       ? [
           {
@@ -1195,6 +1198,10 @@ function SidebarComponent({
           console.error("Failed to copy session ID:", error)
         })
       }
+      return
+    }
+    if (id === "save-agent") {
+      setSavingAgent(menuSessions[0] ?? null)
       return
     }
     if (id === "link-work-item") {
@@ -1931,6 +1938,15 @@ function SidebarComponent({
           filters={sessionFilters}
           onChange={onSessionFiltersChange}
           onClose={() => setFilterMenu(null)}
+        />
+      ) : null}
+      {savingAgent?.providerSessionId ? (
+        <SaveAgentDialog
+          directory={cwd}
+          sessionID={savingAgent.providerSessionId}
+          sessionTitle={sessionDisplayTitle(savingAgent.title, savingAgent.harness)}
+          onSaved={() => setSavingAgent(null)}
+          onClose={() => setSavingAgent(null)}
         />
       ) : null}
       {linkingSession ? (
@@ -3248,6 +3264,12 @@ export const SessionCard = memo(function SessionCard({
           </span>
         </div>
         {orchestrationExpanded ? <OrchestrationSidebarAgents leadId={session.id} summary={orchestration!} /> : null}
+        {session.harness === "supercode" && session.providerSessionId && (isActive || isSelected || busy) ? (
+          <SupercodeWorkerTree
+            rootID={session.providerSessionId}
+            onSelectRoot={() => onSelect(session.id, { shiftKey: false, ctrlKey: false, metaKey: false })}
+          />
+        ) : null}
         <span className="relative mt-1 flex items-center gap-2">
           {project && !gitLabel ? (
             <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-content/45" title={session.cwd}>

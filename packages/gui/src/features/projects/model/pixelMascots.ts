@@ -1,4 +1,4 @@
-import { PROJECT_MASCOTS } from "./projectMascots"
+import { PROJECT_MASCOTS, findMascot } from "./projectMascots"
 
 /**
  * High-fidelity project mascots: the project's original 8×8 front sprites, styled
@@ -33,138 +33,90 @@ type Hsl = readonly [h: number, s: number, l: number]
 const same = (eyes: readonly Cell[]) => ({ rest: eyes, talk: eyes })
 
 const FIGURES: Record<string, Figure> = {
-  invader: {
-    eyes: same([
-      [2, 2],
-      [5, 2],
-    ]),
-  },
-  ghost: {
-    eyes: {
-      rest: [
-        [2, 2],
-        [5, 2],
-      ],
-      talk: [
-        [1, 2],
-        [4, 2],
-      ],
-    },
-    material: (_x, y, base) => (y >= 6 ? tone(base, -0.08) : base),
-  },
-  robot: {
-    eyes: same([
-      [2, 2],
-      [5, 2],
-    ]),
-    material: (_x, y, base) =>
-      y === 0 ? parse("#f0d9b1") : y === 2 || y === 3 ? tone(base, 0.26) : y === 4 ? tone(base, -0.24) : base,
-    details: {
-      rest: [
-        [2.5, 4.25, 0.4, 0.32, "#efcf92"],
-        [3.2, 4.25, 0.7, 0.32, "#82aaa2"],
-      ],
-    },
-  },
-  cat: {
-    eyes: same([
-      [1, 3],
-      [6, 3],
-    ]),
-    material: (x, y, base) =>
-      (x === 2 || x === 5) && y === 1
-        ? parse("#d78f8b")
-        : y <= 1
-          ? tone(base, -0.03)
-          : y === 5 || y === 6
-            ? tone(base, 0.07)
-            : base,
-    details: {
-      rest: [[3.7, 4.75, 0.28, 0.25, "#876451"]],
-      talk: [[3.7, 4.75, 0.28, 0.25, "#876451"]],
-    },
-  },
-  skull: {
-    eyes: same([
-      [2, 2],
-      [5, 2],
-    ]),
-  },
-  crab: {
+  wisp: {
     eyes: same([
       [2, 3],
       [5, 3],
     ]),
-    material: (_x, y, base) => (y <= 1 ? tone(base, 0.05) : base),
+    material: (_x, y, base) => (y >= 6 ? tone(base, -0.08) : base),
   },
-  mushroom: {
-    eyes: {
-      rest: [
-        [2, 3],
-        [5, 3],
-      ],
-      talk: [
-        [2, 4],
-        [5, 4],
-      ],
-    },
-    material: (_x, y, base) => (y >= 5 ? parse("#f1e3be") : base),
-    details: {
-      rest: [
-        [3.0, 0.42, 0.6, 0.35, "rgba(255,248,226,0.66)"],
-        [1.65, 1.4, 0.5, 0.38, "rgba(255,248,226,0.66)"],
-        [5.5, 1.7, 0.35, 0.4, "rgba(255,248,226,0.66)"],
-      ],
-      talk: [
-        [3.0, 1.42, 0.6, 0.35, "rgba(255,248,226,0.66)"],
-        [1.65, 2.4, 0.5, 0.38, "rgba(255,248,226,0.66)"],
-        [5.5, 2.7, 0.35, 0.4, "rgba(255,248,226,0.66)"],
-      ],
-    },
-  },
-  rocket: {
+  prism: {
     eyes: same([
-      [3, 2],
-      [4, 2],
+      [2, 3],
+      [5, 3],
     ]),
-    material: (_x, y, base) => (y >= 6 ? parse("#f9c081") : y === 5 ? tone(base, -0.25) : base),
   },
-  dino: {
-    eyes: same([[5, 1]]),
-    material: (x, y, base) => (y === 2 && x >= 5 ? parse("#ece0ae") : base),
+  node: {
+    eyes: same([
+      [1, 3],
+      [6, 3],
+    ]),
+    material: (_x, y, base) => (y <= 1 ? tone(base, -0.2) : base),
   },
-  frog: {
-    eyes: {
-      rest: [
-        [1, 2],
-        [6, 2],
-      ],
-      talk: [
-        [1, 1],
-        [6, 1],
-      ],
-    },
-    material: (_x, y, base) => (y === 4 ? tone(parse("#f5e7ad"), -0.03) : base),
+  tile: {
+    eyes: same([
+      [1, 2],
+      [6, 2],
+    ]),
+    material: (_x, y, base) => (y === 0 || y === 7 ? tone(base, -0.06) : base),
+  },
+  sprout: {
+    eyes: same([
+      [2, 4],
+      [5, 4],
+    ]),
+    material: (_x, y, base) => (y <= 1 ? tone(base, -0.14) : base),
+  },
+  orbit: {
+    eyes: same([
+      [2, 2],
+      [5, 2],
+    ]),
+    material: (_x, y, base) => (y === 4 ? tone(base, -0.18) : base),
+  },
+  kite: {
+    eyes: same([
+      [3, 3],
+      [4, 3],
+    ]),
+  },
+  pebble: {
+    eyes: same([
+      [2, 4],
+      [5, 4],
+    ]),
+  },
+  cloud: {
+    eyes: same([
+      [1, 4],
+      [6, 4],
+    ]),
+  },
+  lens: {
+    eyes: same([
+      [3, 3],
+      [4, 3],
+    ]),
   },
 }
 
-const SPRITES = Object.fromEntries(PROJECT_MASCOTS.map((mascot) => [mascot.name, mascot]))
+const FALLBACK_MASCOT = PROJECT_MASCOTS[0]
 
 export const PIXEL_MASCOT_NAMES: readonly string[] = PROJECT_MASCOTS.map((mascot) => mascot.name)
 
-/** The 8×8 front rows for a mascot, `#` filled; unknown names get the ghost. */
+/** The 8×8 front rows for a mascot, `#` filled; unknown names get the first mascot. */
 export function pixelSprite(name: string, talking = false): readonly string[] {
-  const mascot = SPRITES[name] ?? SPRITES.ghost
+  const mascot = findMascot(name) ?? FALLBACK_MASCOT
   return talking ? mascot.talk : mascot.rest
 }
 
 function figure(name: string): Figure {
-  return FIGURES[name] ?? FIGURES.ghost
+  return FIGURES[(findMascot(name) ?? FALLBACK_MASCOT).name]
 }
 
 /** Eye cells for a mascot frame, in sprite cells. */
 export function pixelEyes(name: string, talking = false): readonly Cell[] {
-  const { eyes } = figure(SPRITES[name] ? name : "ghost")
+  const { eyes } = figure(name)
   return talking ? eyes.talk : eyes.rest
 }
 
@@ -206,9 +158,6 @@ function pastel([h, s, l]: Hsl): Hsl {
 
 const EYE = "#263331"
 const GLINT = "rgba(255,255,244,0.75)"
-const WINDOW = "#243e51"
-const WINDOW_GLINT = "#87c6d4"
-const WINDOW_SILL = "#acd9d6"
 const TOP_LIGHT = "rgba(255,255,237,0.24)"
 const LEFT_LIGHT = "rgba(255,255,237,0.13)"
 
@@ -247,7 +196,7 @@ export function pixelLayers(name: string, color: string, talking = false): Pixel
   const hit = cache.get(key)
   if (hit) return hit
 
-  const known = SPRITES[name] ? name : "ghost"
+  const known = (findMascot(name) ?? FALLBACK_MASCOT).name
   const rows = pixelSprite(known, talking)
   const fig = figure(known)
   const base = pastel(parse(color))
@@ -278,16 +227,14 @@ export function pixelLayers(name: string, color: string, talking = false): Pixel
     body.push(rect(x, y, w, h, fill))
   }
 
-  const rocket = known === "rocket"
   const open: PixelRect[] = []
   const closed: PixelRect[] = []
   for (const [x, y] of pixelEyes(known, talking)) {
-    open.push(rect(x, y, 1, 1, rocket ? WINDOW : EYE))
-    open.push(rect(x + 0.15, y + 0.15, 0.25, 0.25, rocket ? WINDOW_GLINT : GLINT))
-    if (rocket) open.push(rect(x + 0.13, y + 0.69, 0.56, 0.11, WINDOW_SILL))
+    open.push(rect(x, y, 1, 1, EYE))
+    open.push(rect(x + 0.15, y + 0.15, 0.25, 0.25, GLINT))
     // The lid takes the face's color, with the lash line along the bottom.
     closed.push(rect(x, y, 1, 1, css(material(x, y))))
-    closed.push(rect(x, y + 0.55, 1, 0.25, rocket ? WINDOW : EYE))
+    closed.push(rect(x, y + 0.55, 1, 0.25, EYE))
   }
 
   const layers = { body, open, closed }

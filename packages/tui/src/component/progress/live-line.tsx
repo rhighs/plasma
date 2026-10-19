@@ -3,7 +3,7 @@ import type { ResolvedTheme } from "@supercode/theme/tui"
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 import { tint } from "../../theme/color"
 import { createAnimatable, tween } from "../../ui/animation"
-import { clock, count, SEP } from "./format"
+import { clock, count, formatCost, SEP } from "./format"
 import { accent } from "./pipeline-view"
 import { stringWidth } from "../../util/string-width"
 
@@ -13,7 +13,7 @@ import { stringWidth } from "../../util/string-width"
  * omitted when the clock is not running.
  */
 export function liveMeta(cost?: number, elapsed?: number): string {
-  return [cost ? `$${cost.toFixed(2)}` : "", elapsed === undefined ? "" : clock(elapsed)].filter(Boolean).join(SEP)
+  return [formatCost(cost), elapsed === undefined ? "" : clock(elapsed)].filter(Boolean).join(SEP)
 }
 
 export function InterruptStatus(props: {

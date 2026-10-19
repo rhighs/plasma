@@ -5,6 +5,8 @@
 
 import type {
   AgentInfo,
+  AgentSaveInput,
+  AgentUpdateInput,
   CommandInfo,
   ConfigEntry,
   SessionFormCancelInput,
@@ -1490,6 +1492,8 @@ export function createData(config: CreateDataInput) {
     }
   })
 
+  const agentResource = locationResource("agent", (location) => api().agent.list({ location }))
+
   const result = {
     on: config.event.on,
     listen: config.event.listen,
@@ -2127,7 +2131,23 @@ export function createData(config: CreateDataInput) {
         result.session.form.invalidate("global", location)
       },
       vcs: { info: vcs.list, sync: vcs.sync, invalidate: vcs.invalidate },
-      agent: locationResource("agent", (location) => api().agent.list({ location })),
+      agent: {
+        ...agentResource,
+        async save(input: Omit<AgentSaveInput, "location">, ref?: LocationRef) {
+          const location = ref ?? defaultLocation()
+          const response = await api().agent.save({ ...input, location: locationQuery(location) })
+          agentResource.invalidate(location)
+          await agentResource.sync(location)
+          return response.data
+        },
+        async update(input: Omit<AgentUpdateInput, "location">, ref?: LocationRef) {
+          const location = ref ?? defaultLocation()
+          const response = await api().agent.update({ ...input, location: locationQuery(location) })
+          agentResource.invalidate(location)
+          await agentResource.sync(location)
+          return response.data
+        },
+      },
       command: locationResource("command", (location) => api().command.list({ location })),
       config: locationResource("config", async (location) => ({
         location: { directory: location.directory },

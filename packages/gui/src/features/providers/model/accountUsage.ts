@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
+import { useVisibleInterval } from "../../../app/hooks/useVisibleInterval"
 import { clampUsedPercent, exhaustedWindowResetAt, formatResetDuration, type ProviderRateLimits } from "./rateLimits"
 import { getAllRateLimits, loadRateLimits, subscribeRateLimits } from "./rateLimitsCache"
 import {
@@ -117,10 +118,7 @@ export function useProviderAccountUsage(
   const [inflight, setInflight] = useState(0)
   const [now, setNow] = useState(() => Date.now())
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_MS)
-    return () => window.clearInterval(timer)
-  }, [])
+  useVisibleInterval(() => setNow(Date.now()), CLOCK_MS)
 
   const load = useCallback(async (targets: ProviderAccount[], force = false) => {
     if (targets.length === 0) return

@@ -2,16 +2,19 @@ import { Context } from "effect"
 import { HttpApi, HttpApiGroup, HttpApiMiddleware, OpenApi } from "effect/unstable/httpapi"
 import { SchemaErrorMiddleware } from "./middleware/schema-error.js"
 import { GenerateGroup } from "./groups/generate.js"
+import { ThemeGroup } from "./groups/theme.js"
 import { MessageGroup } from "./groups/message.js"
 import { ModelGroup } from "./groups/model.js"
 import { ProviderGroup } from "./groups/provider.js"
 import { makeSessionGroup } from "./groups/session.js"
 import { makePermissionGroup } from "./groups/permission.js"
+import { CodeViewGroup, LspGroup, WikiGroup } from "./groups/code-intel.js"
 import { FileSystemGroup } from "./groups/fs.js"
 import { makeFormGroup } from "./groups/form.js"
 import { CommandGroup } from "./groups/command.js"
 import { SkillGroup } from "./groups/skill.js"
 import { WatchGroup } from "./groups/watch.js"
+import { PresentationGroup } from "./groups/presentation.js"
 import { RpcGroup } from "./groups/rpc.js"
 import { EventGroup, makeEventGroup } from "./groups/event.js"
 import type { Definition } from "@supercode/schema/event"
@@ -28,12 +31,15 @@ import { makeLocationGroup } from "./groups/location.js"
 import { IntegrationGroup } from "./groups/integration.js"
 import { WebSearchGroup } from "./groups/websearch.js"
 import { McpGroup } from "./groups/mcp.js"
+import { ReportGroup } from "./groups/report.js"
 import { CredentialGroup } from "./groups/credential.js"
 import { ProjectGroup } from "./groups/project.js"
 import { WorktreeGroup } from "./groups/worktree.js"
+import { RepoSetGroup } from "./groups/repo-set.js"
 import { VcsGroup } from "./groups/vcs.js"
 import { MigrationGroup } from "./groups/migration.js"
 import { ConfigGroup } from "./groups/config.js"
+import { BrowserGroup } from "./groups/browser.js"
 import { ChannelGroup, MailboxGroup, TaskGroup, TeamGroup, WorkflowGroup } from "./groups/orchestration.js"
 
 type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
@@ -44,8 +50,12 @@ type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
   | HttpApiGroup.AddMiddleware<typeof IntegrationGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof WebSearchGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof McpGroup, LocationId>
+  | HttpApiGroup.AddMiddleware<typeof ReportGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof ProjectGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof FileSystemGroup, LocationId>
+  | HttpApiGroup.AddMiddleware<typeof LspGroup, LocationId>
+  | HttpApiGroup.AddMiddleware<typeof WikiGroup, LocationId>
+  | HttpApiGroup.AddMiddleware<typeof CodeViewGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof CommandGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof SkillGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof RpcGroup, LocationId>
@@ -92,13 +102,17 @@ type ApiGroups<
   | typeof DebugGroup
   | typeof MigrationGroup
   | typeof WorktreeGroup
+  | typeof RepoSetGroup
   | typeof GenerateGroup
+  | typeof ThemeGroup
   | typeof PersistentPtyGroup
   | typeof WatchGroup
+  | typeof PresentationGroup
   | typeof CredentialGroup
   | typeof TaskGroup
   | typeof MailboxGroup
   | typeof ChannelGroup
+  | typeof BrowserGroup
   | typeof WorkflowGroup
   | typeof TeamGroup
   | LocationGroups<LocationId>
@@ -169,6 +183,7 @@ const makeApiFromGroup = <
     .add(MessageGroup)
     .add(ModelGroup.middleware(locationMiddleware))
     .add(GenerateGroup)
+    .add(ThemeGroup)
     .add(ProviderGroup.middleware(locationMiddleware))
     .add(IntegrationGroup.middleware(locationMiddleware))
     .add(McpGroup.middleware(locationMiddleware))
@@ -177,9 +192,13 @@ const makeApiFromGroup = <
     .add(makeFormGroup(locationMiddleware))
     .add(makePermissionGroup(locationMiddleware, sessionLocationMiddleware))
     .add(FileSystemGroup.middleware(locationMiddleware))
+    .add(LspGroup.middleware(locationMiddleware))
+    .add(WikiGroup.middleware(locationMiddleware))
+    .add(CodeViewGroup.middleware(locationMiddleware))
     .add(CommandGroup.middleware(locationMiddleware))
     .add(SkillGroup.middleware(locationMiddleware))
     .add(WatchGroup)
+    .add(PresentationGroup)
     .add(RpcGroup.middleware(locationMiddleware))
     .add(eventGroup)
     .add(PtyGroup.middleware(locationMiddleware))
@@ -187,14 +206,17 @@ const makeApiFromGroup = <
     .add(ShellGroup.middleware(locationMiddleware))
     .add(ReferenceGroup.middleware(locationMiddleware))
     .add(WorktreeGroup)
+    .add(RepoSetGroup)
     .add(VcsGroup.middleware(locationMiddleware))
     .add(DebugGroup)
     .add(MigrationGroup)
     .add(WebSearchGroup.middleware(locationMiddleware))
+    .add(ReportGroup.middleware(locationMiddleware))
     .add(ConfigGroup.middleware(locationMiddleware))
     .add(TaskGroup)
     .add(MailboxGroup)
     .add(ChannelGroup)
+    .add(BrowserGroup)
     .add(WorkflowGroup)
     .add(TeamGroup)
     .annotateMerge(

@@ -226,6 +226,49 @@ describe("Inbox activity polling", () => {
     expect(githubWorkItem).not.toHaveBeenCalled()
   })
 
+  it("backs off exponentially while GitHub reports errors and resets after recovery", async () => {
+    vi.useFakeTimers()
+    listInboxItems.mockResolvedValue({ items: [remote], errors: { github: "rate limited" } })
+    await mount()
+    expect(listInboxItems).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTimeAsync(239_999))
+    expect(listInboxItems).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(listInboxItems).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(479_999))
+    expect(listInboxItems).toHaveBeenCalledTimes(2)
+    listInboxItems.mockResolvedValue({ items: [], errors: {} })
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(listInboxItems).toHaveBeenCalledTimes(3)
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(listInboxItems).toHaveBeenCalledTimes(4)
+  })
+
+  it("keeps the normal cadence when GitHub errors permanently or other providers share the poll", async () => {
+    vi.useFakeTimers()
+    listInboxItems.mockResolvedValue({ items: [], errors: { github: "GitHub did not return a repository" } })
+    await mount()
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(listInboxItems).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(listInboxItems).toHaveBeenCalledTimes(3)
+    listInboxItems.mockResolvedValue({
+      items: [remote, { ...remote, provider: "linear" } as unknown as InboxItem],
+      errors: { github: "rate limited" },
+    })
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(listInboxItems).toHaveBeenCalledTimes(5)
+  })
+
+  it("caps the backoff when every poll rejects", async () => {
+    vi.useFakeTimers()
+    listInboxItems.mockRejectedValue(new Error("offline"))
+    await mount()
+    await act(async () => vi.advanceTimersByTimeAsync(4 * 60 * 60_000))
+    expect(listInboxItems.mock.calls.length).toBeLessThanOrEqual(12)
+  })
+
   it("slows tray polling and coalesces repeated visibility changes", async () => {
     vi.useFakeTimers()
     listInboxItems.mockResolvedValue({ items: [remote], errors: {} })

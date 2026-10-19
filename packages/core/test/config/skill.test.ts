@@ -54,6 +54,7 @@ const startEntries = Effect.fnUntraced(function* (
   const pluginHost = host({
     skill: {
       list: () => Effect.die("unused skill.list"),
+      roots: () => Effect.die("unused skill.roots"),
       transform: service.transform,
       reload: service.reload,
     },
@@ -345,6 +346,63 @@ describe("ConfigSkillPlugin.Plugin", () => {
     ),
   )
 
+  it.live("reports every configured root, including Codex and profile roots, with its state", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const codex = path.join(tmp.path, ".codex", "skills")
+          const profile = path.join(tmp.path, ".codex-work", "skills")
+          const missing = path.join(tmp.path, "absent")
+          const file = path.join(tmp.path, "not-a-dir")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(codex, "plan"), { recursive: true })
+            await fs.mkdir(path.join(profile, "ship"), { recursive: true })
+            await write(codex, "plan", "Plan")
+            await write(profile, "ship", "Ship")
+            await fs.writeFile(file, "x")
+          })
+
+          const skill = yield* start(["~/.codex/skills", "~/.codex-work/skills", missing, file], tmp.path)
+
+          expect((yield* skill.list()).map((item) => item.id).toSorted()).toEqual([
+            Skill.ID.make("plan"),
+            Skill.ID.make("ship"),
+          ])
+          expect(yield* skill.roots()).toEqual([
+            { source: codex, type: "directory", status: "loaded", skills: 1 },
+            { source: profile, type: "directory", status: "loaded", skills: 1 },
+            { source: missing, type: "directory", status: "missing", skills: 0 },
+            { source: file, type: "directory", status: "unreadable", skills: 0 },
+          ])
+        }),
+      ),
+    ),
+  )
+
+  it.live("terminates on a symlink loop and keeps the root loaded", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const source = path.join(tmp.path, "source")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(source, "bro"), { recursive: true })
+            await write(source, "bro", "Bro")
+            await fs.symlink(
+              source,
+              path.join(source, "bro", "loop"),
+              process.platform === "win32" ? "junction" : undefined,
+            )
+          })
+
+          const skill = yield* start([source], tmp.path)
+
+          expect((yield* skill.list()).map((item) => item.id)).toEqual([Skill.ID.make("bro")])
+          expect(yield* skill.roots()).toEqual([{ source, type: "directory", status: "loaded", skills: 1 }])
+        }),
+      ),
+    ),
+  )
+
   it.live("reloads symlinked sources when their target changes", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>
@@ -474,6 +532,8 @@ describe("ConfigSkillPlugin.Plugin", () => {
               discovered.compatibility,
               global,
             )
+            const scopes = Object.fromEntries((yield* skill.list()).map((item) => [item.id, item.scope]))
+            expect(scopes).toMatchObject({ a: "user", g: "user", b: "project", c: "project", d: "project" })
             const origin = Object.fromEntries((yield* skill.list()).map((item) => [item.id, item.description]))
             expect(origin).toEqual({
               a: path.join(global, "skills"),

@@ -171,4 +171,45 @@ describe("watch tool", () => {
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
     ),
   )
+
+  it.live("asserts the workflow permission and rejects subagent sessions when a workflow is set", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          assertions.length = 0
+          const sessions = yield* Session.Service
+          return yield* withSession(tmp.path, (registry, sessionID) =>
+            Effect.gen(function* () {
+              const started = yield* executeTool(
+                registry,
+                call(sessionID, { action: "start", command: "sleep 5", workflow: "audit" }, "call-watch-wf"),
+              )
+              expect(started.status).toBe("completed")
+              expect(assertions).toMatchObject([
+                { action: "watch", resources: ["sleep 5"], sessionID },
+                { action: "workflow", resources: ["audit"], sessionID },
+              ])
+              yield* executeTool(
+                registry,
+                call(sessionID, { action: "stop", id: String(started.output?.id) }, "call-watch-wf-stop"),
+              )
+
+              const child = yield* sessions.create({ title: "child", parentID: sessionID })
+              assertions.length = 0
+              const denied = yield* executeTool(
+                registry,
+                call(child.id, { action: "start", command: "sleep 5", workflow: "audit" }, "call-watch-wf-child"),
+              )
+              expect(denied).toMatchObject({
+                status: "error",
+                error: { message: expect.stringContaining("Only a top-level session can start a workflow.") },
+              })
+              expect(assertions.some((a) => a.action === "workflow")).toBe(false)
+            }),
+          )
+        }),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
+    ),
+  )
 })
