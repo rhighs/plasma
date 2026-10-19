@@ -6,6 +6,7 @@ import {
   CursorMagicSelection,
   FilePlus,
   Globe,
+  PenLine,
   Plus,
   Share,
   Square,
@@ -90,6 +91,7 @@ import { AccessPicker } from "./AccessPicker"
 import { ComposerRunner } from "./ComposerRunner"
 import { ContextMeter } from "./ContextMeter"
 import { AttachmentChip } from "./AttachmentChip"
+import { SketchDialog } from "./SketchDialog"
 import { BranchPicker } from "../../source-control/ui/BranchPicker"
 import { WorktreePicker } from "../../source-control/ui/WorktreePicker"
 import { isWorkspaceModeShortcut, WorkspaceIdentity, WorkspacePicker } from "../../workspace/ui/WorkspacePicker"
@@ -433,6 +435,7 @@ export function Composer({
   const [pasteError, setPasteError] = useState<string | null>(null)
   const [goalNotice, setGoalNotice] = useState<{ text: string; error: boolean } | null>(null)
   const [plusOpen, setPlusOpen] = useState(false)
+  const [sketching, setSketching] = useState(false)
   const [planSelected, setPlanSelected] = useState(false)
   const [operatorSelected, setOperatorSelected] = useState(false)
   const [orchestrationSelected, setOrchestrationSelected] = useState(false)
@@ -1615,6 +1618,15 @@ export function Composer({
       onMouseDown={disabled ? undefined : onFocus}
       onKeyDownCapture={disabled ? undefined : onComposerKeyDown}
     >
+      {sketching ? (
+        <SketchDialog
+          onCancel={() => setSketching(false)}
+          onSubmit={async (file) => {
+            addAttachments(await attachmentsFromFiles([file]))
+            setSketching(false)
+          }}
+        />
+      ) : null}
       {question && onQuestionReply ? (
         <QuestionForm prompt={question} onReply={onQuestionReply} onInteraction={onQuestionInteraction} />
       ) : null}
@@ -2059,6 +2071,24 @@ export function Composer({
                           : remote && !remoteFeatures?.attachments
                             ? "Update this machine’s host to attach files"
                             : `${HARNESS_TITLE[harness]} does not support attachments`}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!attachmentsSupported}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setPlusOpen(false)
+                      setSketching(true)
+                    }}
+                    className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <PenLine className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[13px]">Draw sketch</span>
+                      <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
+                        Attach a freehand drawing
                       </span>
                     </span>
                   </button>
