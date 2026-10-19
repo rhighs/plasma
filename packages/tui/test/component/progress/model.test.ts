@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionMessageInfo, TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import { agentTree, appendUnlistedSessions, FADE_MS, treeRows } from "../../../src/component/progress/agent-tree"
-import { clock, count } from "../../../src/component/progress/format"
+import { clock, count, formatCost } from "../../../src/component/progress/format"
 import { focus, stages, status, title } from "../../../src/component/progress/pipeline"
 import { activity, changes, outcome, target, verb } from "../../../src/component/progress/verb"
 import { canonicalToolPart } from "../../fixture/tool-part"
@@ -251,5 +251,18 @@ describe("tool phrases", () => {
     } as unknown as SessionMessageInfo
     expect(activity([msg], fmt)).toBe("editing src/auth.ts")
     expect(activity([{ ...msg, time: { created: 0, completed: 1 } } as SessionMessageInfo], fmt)).toBeUndefined()
+  })
+})
+
+describe("formatCost", () => {
+  test("prints only spend that happened", () => {
+    expect(formatCost(undefined)).toBe("")
+    expect(formatCost(0)).toBe("")
+    expect(formatCost(Number.NaN)).toBe("")
+    expect(formatCost(-1)).toBe("")
+    expect(formatCost(0.0001)).toBe("<$0.01")
+    expect(formatCost(0.0049)).toBe("<$0.01")
+    expect(formatCost(0.01)).toBe("$0.01")
+    expect(formatCost(1.234)).toBe("$1.23")
   })
 })
