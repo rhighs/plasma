@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { type Bridge, createBridge } from "../src/bridge.ts"
+import { type Bridge, createBridge, isStaleExtension } from "../src/bridge.ts"
 
 const ORIGIN = "chrome-extension://testextensionid"
 
@@ -217,6 +217,28 @@ describe("bridge", () => {
     const ref = await refRequest
     fake.send({ t: "res", id: ref.id, ok: true, result: { clicked: true } })
     expect(await refPending).toEqual({ clicked: true })
+  })
+
+  test("adds the reload hint to stale-build extension failures", async () => {
+    const bridge = await start({ token: "t" })
+    const fake = await connect(bridge.port)
+    fake.send({ t: "auth", token: "t" })
+    await fake.waitFor((message) => message.t === "auth-ok")
+    fake.send({ t: "hello", capabilities: ["page.text", "page.navigate", "page.pointer.selector"] })
+    await waitForExtension(bridge, (extension) => Array.isArray(extension.capabilities))
+    expect(isStaleExtension(bridge.extension)).toBe(false)
+
+    const request = fake.waitFor((message) => message.t === "req")
+    const pending = bridge.request("page.text")
+    const message = await request
+    fake.send({ t: "res", id: message.id, ok: false, error: "unknown method: page.text" })
+    await expect(pending).rejects.toThrow("reload Supercode Browser Bridge at chrome://extensions")
+  })
+
+  test("reports an extension without the full capability set as stale", () => {
+    expect(isStaleExtension(undefined)).toBe(false)
+    expect(isStaleExtension({ version: "0.2.0" })).toBe(true)
+    expect(isStaleExtension({ capabilities: ["page.text"] })).toBe(true)
   })
 
   test("clears capabilities and rejects retired requests when a socket is replaced", async () => {

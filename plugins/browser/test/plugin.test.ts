@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { EXTENSION_CAPABILITIES } from "../src/bridge.ts"
+import { EXTENSION_ORIGIN } from "../src/config.ts"
 import plugin from "../src/plugin.ts"
 
 type Registered = {
@@ -77,6 +79,49 @@ describe("plugin", () => {
       const pointer = await tool.execute({ operation: "pointer", ref: "e1" }, {})
       expect(pointer.content).toContain("not connected")
     } finally {
+      if (cleanup) await cleanup()
+    }
+  })
+
+  test.each([
+    { name: "omitted capabilities", hello: { t: "hello" }, stale: true },
+    { name: "full capabilities", hello: { t: "hello", capabilities: [...EXTENSION_CAPABILITIES] }, stale: false },
+  ])("status reports stale=$stale for $name", async ({ hello, stale }) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "scb-plugin-"))
+    dirs.push(dir)
+    process.env.SUPERCODE_BROWSER_PORT = "0"
+    process.env.SUPERCODE_BROWSER_STATE_FILE = path.join(dir, "bridge.json")
+    const mock = mockContext()
+    const cleanup = await plugin.setup(mock.context as never)
+    const tool = mock.tools.at(0)
+    if (!tool) throw new Error("browser tool was not registered")
+    const sock = { ref: undefined as WebSocket | undefined }
+    try {
+      const first = await tool.execute({ operation: "status" }, {})
+      const pair = await tool.execute({ operation: "pair" }, {})
+      const ws = new WebSocket(`ws://127.0.0.1:${first.metadata?.port}/ws`, { headers: { origin: EXTENSION_ORIGIN } })
+      sock.ref = ws
+      const authed = new Promise<void>((resolve, reject) => {
+        ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "pair", code: pair.metadata?.code })), {
+          once: true,
+        })
+        ws.addEventListener("message", (ev) => String(ev.data).includes("pair-ok") && resolve())
+        ws.addEventListener("error", () => reject(new Error("socket error")), { once: true })
+      })
+      await authed
+      ws.send(JSON.stringify(hello))
+      const status = await (async () => {
+        for (let i = 0; i < 50; i += 1) {
+          const res = await tool.execute({ operation: "status" }, {})
+          if (res.metadata?.connected === true && res.metadata?.extension !== undefined) return res
+          await Bun.sleep(20)
+        }
+        throw new Error("extension did not connect")
+      })()
+      expect(status.metadata?.stale).toBe(stale)
+      expect(status.content?.includes("extension is stale")).toBe(stale)
+    } finally {
+      sock.ref?.close()
       if (cleanup) await cleanup()
     }
   })

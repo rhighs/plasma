@@ -45,6 +45,9 @@ Then load the extension in Chrome:
 2. **Load unpacked** → pick `extension/`
 3. The extension ID is pinned by `extension/key.pem`'s public key: `moobnapcoklddmjmhbgpmpibpmjfimdd`
    (the private key is gitignored; only needed if we ever package a CRX)
+4. After pulling extension changes, click **Reload** on the extension in `chrome://extensions`; Chrome
+   does not re-read unpacked files. A stale build is reported by `status` and by `text`, `navigate`
+   and selector `pointer` failures, which carry the reload hint.
 
 ## Pairing flow
 
