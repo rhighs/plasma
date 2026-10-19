@@ -3,7 +3,8 @@ import { displayPath } from "../../../shared/lib/paths"
 import { symbolEmptyMessage, type SymbolItem, type SymbolOutcome, type SymbolOp } from "../model/symbolNav"
 
 export type SymbolPanelState =
-  { status: "loading"; op: SymbolOp } | { status: "done"; outcome: Exclude<SymbolOutcome, { kind: "jump" }> }
+  | { status: "loading"; op: SymbolOp }
+  | { status: "done"; outcome: Exclude<SymbolOutcome, { kind: "jump" }> }
 
 export function SymbolResults({
   state,
