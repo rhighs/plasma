@@ -244,4 +244,14 @@ describe("QuestionForm drafts and expiry", () => {
     expect(container.querySelector("[data-question-expiry]")?.textContent).toBe("Expired")
     expect(onReply).not.toHaveBeenCalled()
   })
+
+  it("locks the form after the final submit", () => {
+    const onReply = vi.fn()
+    act(() => root.render(createElement(QuestionForm, { prompt: prompt(), onReply })))
+    act(() => button("Red").click())
+    act(() => button("Continue").click())
+    expect(button("Sending…").disabled).toBe(true)
+    act(() => button("Sending…").click())
+    expect(onReply).toHaveBeenCalledTimes(1)
+  })
 })
