@@ -752,6 +752,85 @@ export interface ThemeApi<E = never> {
   readonly list: ThemeListOperation<E>
 }
 
+export type ExtensionListOutput = ReadonlyArray<{
+  readonly id: string
+  readonly name: string
+  readonly version: string
+  readonly description?: string | undefined
+  readonly status: "active" | "disabled" | "needs-grant" | "corrupt" | "incompatible"
+  readonly enabled: boolean
+  readonly pinned: boolean
+  readonly requested: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+  readonly grants: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+}>
+export type ExtensionListOperation<E = never> = () => Effect.Effect<ExtensionListOutput, E>
+
+export type ExtensionEnabledInput = { readonly id: string; readonly enabled: boolean }
+export type ExtensionEnabledOutput = {
+  readonly id: string
+  readonly name: string
+  readonly version: string
+  readonly description?: string | undefined
+  readonly status: "active" | "disabled" | "needs-grant" | "corrupt" | "incompatible"
+  readonly enabled: boolean
+  readonly pinned: boolean
+  readonly requested: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+  readonly grants: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+}
+export type ExtensionEnabledOperation<E = never> = (
+  input: ExtensionEnabledInput,
+) => Effect.Effect<ExtensionEnabledOutput, E>
+
+export type ExtensionGrantInput = {
+  readonly id: string
+  readonly permissions: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+}
+export type ExtensionGrantOutput = {
+  readonly id: string
+  readonly name: string
+  readonly version: string
+  readonly description?: string | undefined
+  readonly status: "active" | "disabled" | "needs-grant" | "corrupt" | "incompatible"
+  readonly enabled: boolean
+  readonly pinned: boolean
+  readonly requested: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+  readonly grants: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+}
+export type ExtensionGrantOperation<E = never> = (input: ExtensionGrantInput) => Effect.Effect<ExtensionGrantOutput, E>
+
+export type ExtensionRevokeInput = {
+  readonly id: string
+  readonly permissions: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+}
+export type ExtensionRevokeOutput = {
+  readonly id: string
+  readonly name: string
+  readonly version: string
+  readonly description?: string | undefined
+  readonly status: "active" | "disabled" | "needs-grant" | "corrupt" | "incompatible"
+  readonly enabled: boolean
+  readonly pinned: boolean
+  readonly requested: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+  readonly grants: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+}
+export type ExtensionRevokeOperation<E = never> = (
+  input: ExtensionRevokeInput,
+) => Effect.Effect<ExtensionRevokeOutput, E>
+
+export type ExtensionUninstallInput = { readonly id: string }
+export type ExtensionUninstallOutput = { readonly id: string }
+export type ExtensionUninstallOperation<E = never> = (
+  input: ExtensionUninstallInput,
+) => Effect.Effect<ExtensionUninstallOutput, E>
+
+export interface ExtensionApi<E = never> {
+  readonly list: ExtensionListOperation<E>
+  readonly enabled: ExtensionEnabledOperation<E>
+  readonly grant: ExtensionGrantOperation<E>
+  readonly revoke: ExtensionRevokeOperation<E>
+  readonly uninstall: ExtensionUninstallOperation<E>
+}
+
 export type ProviderListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ProviderListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Provider.Info> }
 export type ProviderListOperation<E = never> = (input?: ProviderListInput) => Effect.Effect<ProviderListOutput, E>
@@ -2863,6 +2942,7 @@ export interface AppApi<E = never> {
   readonly model: ModelApi<E>
   readonly generate: GenerateApi<E>
   readonly theme: ThemeApi<E>
+  readonly extension: ExtensionApi<E>
   readonly provider: ProviderApi<E>
   readonly integration: IntegrationApi<E>
   readonly mcp: McpApi<E>

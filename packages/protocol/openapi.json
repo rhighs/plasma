@@ -6155,6 +6155,310 @@
         "summary": "List themes"
       }
     },
+    "/api/extension": {
+      "get": {
+        "tags": ["extension"],
+        "operationId": "extension.list",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ExtensionListResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List installed extensions with their status, requested permissions and granted permissions. Status is derived from integrity, host compatibility, enablement and grants.",
+        "summary": "List extensions"
+      }
+    },
+    "/api/extension/{id}/enabled": {
+      "put": {
+        "tags": ["extension"],
+        "operationId": "extension.enabled",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ExtensionResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Enable or disable an installed extension. An unknown extension is an invalid request.",
+        "summary": "Enable or disable an extension",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Extension.Enabled"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/extension/{id}/grant": {
+      "post": {
+        "tags": ["extension"],
+        "operationId": "extension.grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ExtensionGrantResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionGrantResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Grant permissions the extension's manifest requests. A permission the manifest does not request is rejected.",
+        "summary": "Grant extension permissions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Extension.Permissions"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/extension/{id}/revoke": {
+      "post": {
+        "tags": ["extension"],
+        "operationId": "extension.revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ExtensionRevokeResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionRevokeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Revoke previously granted permissions. The extension reports needs-grant afterwards.",
+        "summary": "Revoke extension permissions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Extension.Permissions"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/extension/{id}": {
+      "delete": {
+        "tags": ["extension"],
+        "operationId": "extension.uninstall",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ExtensionUninstallResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionUninstallResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Remove an installed extension and its stored versions.",
+        "summary": "Uninstall an extension"
+      }
+    },
     "/api/provider": {
       "get": {
         "tags": ["provider"],
@@ -20885,6 +21189,140 @@
           }
         ]
       },
+      "Extension.Enabled": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["enabled"],
+        "additionalProperties": false
+      },
+      "Extension.Entry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "disabled", "needs-grant", "corrupt", "incompatible"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "requested": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["fs.read", "fs.write", "network", "shell", "session"]
+            }
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["fs.read", "fs.write", "network", "shell", "session"]
+            }
+          }
+        },
+        "required": ["id", "name", "version", "status", "enabled", "pinned", "requested", "grants"],
+        "additionalProperties": false
+      },
+      "Extension.Permissions": {
+        "type": "object",
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["fs.read", "fs.write", "network", "shell", "session"]
+            }
+          }
+        },
+        "required": ["permissions"],
+        "additionalProperties": false
+      },
+      "ExtensionGrantResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Extension.Entry"
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
+      "ExtensionListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Extension.Entry"
+            }
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
+      "ExtensionResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Extension.Entry"
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
+      "ExtensionRevokeResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Extension.Entry"
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
+      "ExtensionUninstallResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": ["id"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
       "FileDiff.Info": {
         "type": "object",
         "properties": {
@@ -28158,6 +28596,10 @@
     {
       "name": "theme",
       "description": "Declarative theme routes."
+    },
+    {
+      "name": "extension",
+      "description": "Installed extension management routes."
     },
     {
       "name": "provider",

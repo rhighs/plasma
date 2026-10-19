@@ -1,5 +1,6 @@
 import { Layer } from "effect"
 import { GenerateHandler } from "./handlers/generate"
+import { ExtensionHandler } from "./handlers/extension"
 import { ThemeHandler } from "./handlers/theme"
 import { MessageHandler } from "./handlers/message"
 import { ModelHandler } from "./handlers/model"
@@ -51,6 +52,7 @@ export const handlers = Layer.mergeAll(
   ModelHandler,
   GenerateHandler,
   ThemeHandler,
+  ExtensionHandler,
   ProviderHandler,
   IntegrationHandler,
   WebSearchHandler,

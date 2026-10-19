@@ -128,6 +128,15 @@ import type {
   GenerateTextInput,
   GenerateTextOutput,
   ThemeListOutput,
+  ExtensionListOutput,
+  ExtensionEnabledInput,
+  ExtensionEnabledOutput,
+  ExtensionGrantInput,
+  ExtensionGrantOutput,
+  ExtensionRevokeInput,
+  ExtensionRevokeOutput,
+  ExtensionUninstallInput,
+  ExtensionUninstallOutput,
   ProviderListInput,
   ProviderListOutput,
   ProviderGetInput,
@@ -1029,6 +1038,54 @@ const EndpointThemeList = (raw: RawClient["server.theme"]) => () =>
   )
 
 const adaptGroupTheme = (raw: RawClient["server.theme"]) => ({ list: EndpointThemeList(raw) })
+
+const EndpointExtensionList = (raw: RawClient["server.extension"]) => () =>
+  preserveEffect<ExtensionListOutput>()(
+    raw["extension.list"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionEnabled = (raw: RawClient["server.extension"]) => (input: ExtensionEnabledInput) =>
+  preserveEffect<ExtensionEnabledOutput>()(
+    raw["extension.enabled"]({ params: { id: input["id"] }, payload: { enabled: input["enabled"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionGrant = (raw: RawClient["server.extension"]) => (input: ExtensionGrantInput) =>
+  preserveEffect<ExtensionGrantOutput>()(
+    raw["extension.grant"]({ params: { id: input["id"] }, payload: { permissions: input["permissions"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionRevoke = (raw: RawClient["server.extension"]) => (input: ExtensionRevokeInput) =>
+  preserveEffect<ExtensionRevokeOutput>()(
+    raw["extension.revoke"]({ params: { id: input["id"] }, payload: { permissions: input["permissions"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExtensionUninstall = (raw: RawClient["server.extension"]) => (input: ExtensionUninstallInput) =>
+  preserveEffect<ExtensionUninstallOutput>()(
+    raw["extension.uninstall"]({ params: { id: input["id"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupExtension = (raw: RawClient["server.extension"]) => ({
+  list: EndpointExtensionList(raw),
+  enabled: EndpointExtensionEnabled(raw),
+  grant: EndpointExtensionGrant(raw),
+  revoke: EndpointExtensionRevoke(raw),
+  uninstall: EndpointExtensionUninstall(raw),
+})
 
 const EndpointProviderList = (raw: RawClient["server.provider"]) => (input?: ProviderListInput) =>
   preserveEffect<ProviderListOutput>()(
@@ -2237,6 +2294,7 @@ const adaptClient = (raw: RawClient) => ({
   model: adaptGroupModel(raw["server.model"]),
   generate: adaptGroupGenerate(raw["server.generate"]),
   theme: adaptGroupTheme(raw["server.theme"]),
+  extension: adaptGroupExtension(raw["server.extension"]),
   provider: adaptGroupProvider(raw["server.provider"]),
   integration: adaptGroupIntegration(raw["server.integration"]),
   mcp: adaptGroupMcp(raw["server.mcp"]),

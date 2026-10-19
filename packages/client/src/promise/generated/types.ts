@@ -271,6 +271,20 @@ export type ThemeInvalid = {
   message: string
 }
 
+export type ExtensionEntry = {
+  id: string
+  name: string
+  version: string
+  description?: string | undefined
+  status: "active" | "disabled" | "needs-grant" | "corrupt" | "incompatible"
+  enabled: boolean
+  pinned: boolean
+  requested: Array<"fs.read" | "fs.write" | "network" | "shell" | "session">
+  grants: Array<"fs.read" | "fs.write" | "network" | "shell" | "session">
+}
+
+export type ExtensionUninstallResponse = { data: { id: string } }
+
 export type ProviderProbeModel = { id: string; context?: number | "Infinity" | "-Infinity" | "NaN" }
 
 export type IntegrationCommandMethod = { id: string; type: "command"; label: string; command: Array<string> }
@@ -1827,6 +1841,14 @@ export type ModelCost = {
 }
 
 export type ThemeList = { themes: Array<ThemeEntry>; invalid: Array<ThemeInvalid> }
+
+export type ExtensionListResponse = { data: Array<ExtensionEntry> }
+
+export type ExtensionResponse = { data: ExtensionEntry }
+
+export type ExtensionGrantResponse = { data: ExtensionEntry }
+
+export type ExtensionRevokeResponse = { data: ExtensionEntry }
 
 export type ProviderProbeResult = {
   ok: boolean
@@ -6404,6 +6426,37 @@ export type GenerateTextInput = {
 export type GenerateTextOutput = GenerateTextResponse["data"]
 
 export type ThemeListOutput = ThemeListResponse["data"]
+
+export type ExtensionListOutput = ExtensionListResponse["data"]
+
+export type ExtensionEnabledInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly enabled: { readonly enabled: boolean }["enabled"]
+}
+
+export type ExtensionEnabledOutput = ExtensionResponse["data"]
+
+export type ExtensionGrantInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly permissions: {
+    readonly permissions: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+  }["permissions"]
+}
+
+export type ExtensionGrantOutput = ExtensionGrantResponse["data"]
+
+export type ExtensionRevokeInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly permissions: {
+    readonly permissions: ReadonlyArray<"fs.read" | "fs.write" | "network" | "shell" | "session">
+  }["permissions"]
+}
+
+export type ExtensionRevokeOutput = ExtensionRevokeResponse["data"]
+
+export type ExtensionUninstallInput = { readonly id: { readonly id: string }["id"] }
+
+export type ExtensionUninstallOutput = ExtensionUninstallResponse["data"]
 
 export type ProviderListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

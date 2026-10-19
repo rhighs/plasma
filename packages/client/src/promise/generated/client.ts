@@ -121,6 +121,15 @@ import type {
   GenerateTextInput,
   GenerateTextOutput,
   ThemeListOutput,
+  ExtensionListOutput,
+  ExtensionEnabledInput,
+  ExtensionEnabledOutput,
+  ExtensionGrantInput,
+  ExtensionGrantOutput,
+  ExtensionRevokeInput,
+  ExtensionRevokeOutput,
+  ExtensionUninstallInput,
+  ExtensionUninstallOutput,
   ProviderListInput,
   ProviderListOutput,
   ProviderGetInput,
@@ -1367,6 +1376,60 @@ export function make(options: ClientOptions) {
       list: (requestOptions?: RequestOptions) =>
         request<{ readonly data: ThemeListOutput }>(
           { method: "GET", path: `/api/theme`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
+          requestOptions,
+        ).then((value) => value.data),
+    },
+    extension: {
+      list: (requestOptions?: RequestOptions) =>
+        request<{ readonly data: ExtensionListOutput }>(
+          { method: "GET", path: `/api/extension`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
+          requestOptions,
+        ).then((value) => value.data),
+      enabled: (input: ExtensionEnabledInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: ExtensionEnabledOutput }>(
+          {
+            method: "PUT",
+            path: `/api/extension/${encodeURIComponent(input.id)}/enabled`,
+            body: { enabled: input["enabled"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      grant: (input: ExtensionGrantInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: ExtensionGrantOutput }>(
+          {
+            method: "POST",
+            path: `/api/extension/${encodeURIComponent(input.id)}/grant`,
+            body: { permissions: input["permissions"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      revoke: (input: ExtensionRevokeInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: ExtensionRevokeOutput }>(
+          {
+            method: "POST",
+            path: `/api/extension/${encodeURIComponent(input.id)}/revoke`,
+            body: { permissions: input["permissions"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      uninstall: (input: ExtensionUninstallInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: ExtensionUninstallOutput }>(
+          {
+            method: "DELETE",
+            path: `/api/extension/${encodeURIComponent(input.id)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
           requestOptions,
         ).then((value) => value.data),
     },
