@@ -29,6 +29,7 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     createSession: async () => ({ id: "sc_1" }),
     prompt: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
+    workerSnapshot: vi.fn(async () => null),
     permissions: async () => [],
     reply: vi.fn(async () => undefined),
     follow: async (sessionID, signal, onEvent, onSettled, onReady) => {
