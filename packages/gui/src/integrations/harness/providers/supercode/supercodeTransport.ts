@@ -9,6 +9,9 @@ import type {
   McpServer,
   SessionInfo,
   SessionMessageInfo,
+  WorkflowDefinition,
+  WorkflowDetail,
+  WorkflowRun1,
 } from "@supercode/client"
 import type { HarnessEvent } from "../../core/types"
 import type { WorkerSource } from "../../../../features/orchestration/model/workerTree"
@@ -63,6 +66,8 @@ export type SupercodeConversationsApi = {
   watch(signal: AbortSignal, onEvent: (type: string) => void): Promise<void>
 }
 
+export type SupercodeWorkflowAction = "pause" | "resume" | "retry" | "cancel"
+
 export type SupercodePermission = {
   id: string
   sessionID: string
@@ -89,6 +94,21 @@ export type SupercodeTransport = {
   sessionTranscript(sessionID: string): Promise<{ session: SessionInfo; messages: SessionMessageInfo[] }>
   sessionModel(sessionID: string): Promise<{ id: string; providerID: string; variant?: string } | undefined>
   switchModel(input: { sessionID: string; model: { id: string; providerID: string; variant?: string } }): Promise<void>
+  sessionUltracode(sessionID: string): Promise<boolean>
+  setSessionUltracode(sessionID: string, on: boolean): Promise<void>
+  workflowDefinitions(sessionID: string): Promise<WorkflowDefinition[]>
+  workflowRuns(sessionID: string): Promise<WorkflowRun1[]>
+  recentWorkflowRuns(sessionID?: string, limit?: number): Promise<WorkflowRun1[]>
+  workflowDetail(runID: string): Promise<WorkflowDetail>
+  startWorkflow(input: {
+    sessionID: string
+    workflow: string
+    input?: string
+    script?: string
+    path?: string
+  }): Promise<WorkflowRun1>
+  controlWorkflow(runID: string, action: SupercodeWorkflowAction): Promise<WorkflowRun1>
+  saveWorkflow(input: { runID: string; name?: string; scope?: "project" | "global" }): Promise<WorkflowDefinition>
   createSession(input: {
     title?: string
     directory: string
@@ -312,6 +332,52 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       await ensured.session.switchModel(input)
+    },
+    async sessionUltracode(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.session.get({ sessionID })).metadata?.ultracode === true
+    },
+    async setSessionUltracode(sessionID, on) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const session = await ensured.session.get({ sessionID })
+      await ensured.session.update({ sessionID, metadata: { ...session.metadata, ultracode: on } })
+    },
+    async workflowDefinitions(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.definition.list({ sessionID })
+    },
+    async workflowRuns(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.list({ sessionID })
+    },
+    async recentWorkflowRuns(sessionID, limit) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.recent({ ...(sessionID ? { sessionID } : {}), ...(limit ? { limit } : {}) })
+    },
+    async workflowDetail(runID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.get({ runID })
+    },
+    async startWorkflow(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.start(input)
+    },
+    async controlWorkflow(runID, action) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow[action]({ runID })
+    },
+    async saveWorkflow(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.save(input)
     },
     async createSession(input) {
       const ensured = await ensureClient()

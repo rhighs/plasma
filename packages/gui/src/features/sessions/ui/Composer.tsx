@@ -170,6 +170,9 @@ import {
 import { useSupercodeMcp } from "../../settings/model/useSupercodeMcp"
 import type { LastTurnRecall } from "../model/editLastTurn"
 import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
+import { outgoingText, ultracodeBadge } from "../model/ultracode"
+import { useSupercodeUltracode } from "../model/supercodeUltracode"
+import { UltracodeControl } from "./UltracodeControl"
 
 type Props = {
   enabled?: boolean
@@ -190,6 +193,7 @@ type Props = {
   cwd?: string
   executionCwd: string
   sessionId?: string
+  providerSessionId?: string
   branch?: string
   recents?: RecentProject[]
   hideProjectPicker?: boolean
@@ -312,6 +316,7 @@ export function Composer({
   cwd = "~",
   executionCwd,
   sessionId,
+  providerSessionId,
   branch,
   recents = [],
   hideProjectPicker = false,
@@ -398,6 +403,12 @@ export function Composer({
   const slashRef = useRef<SlashToken | null>(null)
   const mentionRef = useRef<MentionToken | null>(null)
   const [draft, setDraft] = useState(initialDraft ?? "")
+  const [ultracodeIgnored, setUltracodeIgnored] = useState(false)
+  const ultracode = useSupercodeUltracode(harness === "supercode" ? providerSessionId : undefined)
+  const keywordBadge =
+    harness === "supercode"
+      ? ultracodeBadge({ text: draft, sessionOn: ultracode.on, ignored: ultracodeIgnored })
+      : undefined
   // React rewrites a textarea's text node whenever defaultValue changes, and
   // WebKit then resets the field, committing any IME composition. Parents
   // re-render with the latest draft (remote sessions on every poll), so keep
@@ -1152,8 +1163,9 @@ export function Composer({
       if (pasteGenerationRef.current !== generation) return
       pending = pasteFlightRef.current
     }
-    const value = ref.current?.value ?? submittedValue
+    const value = outgoingText(ref.current?.value ?? submittedValue, harness === "supercode" && ultracodeIgnored)
     if (disabled || worktreeRemoved) return
+    if (ultracodeIgnored) setUltracodeIgnored(false)
     const selected = harness === "supercode" ? serverSkillIDs(value, selectedServerSkills, skills) : null
     if (selected?.selected.length) {
       const fresh = await skillCatalog.refresh({ refresh: true })
@@ -2249,6 +2261,14 @@ export function Composer({
                   >
                     Retry
                   </button>
+                ) : null}
+                {!compact && harness === "supercode" ? (
+                  <UltracodeControl
+                    state={ultracode}
+                    badge={keywordBadge}
+                    onToggle={(on) => void ultracode.set(on)}
+                    onIgnore={() => setUltracodeIgnored((v) => !v)}
+                  />
                 ) : null}
                 {!compact ? (
                   <AccessPicker

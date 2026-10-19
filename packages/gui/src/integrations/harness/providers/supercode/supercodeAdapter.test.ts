@@ -28,6 +28,23 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     switchModel: async () => undefined,
     createSession: async () => ({ id: "sc_1" }),
     forkSession: async () => ({ id: "sc_fork" }),
+    sessionUltracode: async () => false,
+    setSessionUltracode: async () => undefined,
+    workflowDefinitions: async () => [],
+    workflowRuns: async () => [],
+    recentWorkflowRuns: async () => [],
+    workflowDetail: async () => {
+      throw new Error("no workflow")
+    },
+    startWorkflow: async () => {
+      throw new Error("no workflow")
+    },
+    controlWorkflow: async () => {
+      throw new Error("no workflow")
+    },
+    saveWorkflow: async () => {
+      throw new Error("no workflow")
+    },
     prompt: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
     workerSnapshot: vi.fn(async () => null),
