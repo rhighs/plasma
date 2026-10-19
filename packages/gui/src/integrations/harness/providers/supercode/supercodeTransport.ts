@@ -5,12 +5,17 @@ import type {
   BrowserScreenshot,
   BrowserStatus,
   ChannelInfo,
+  CodeviewAckInput,
+  CodeviewCommand,
   ChannelPost,
   ChannelSummary,
   ConfigUpdateSafeSettingsInput,
   AgentInfo,
   ConfigSettingsSummary,
   MailboxInfo,
+  LspCapability,
+  LspQueryInput,
+  LspResult,
   McpAddInput,
   McpServer,
   PresentationDescriptor,
@@ -27,6 +32,8 @@ import type {
   WorkflowRun1,
   SessionMetadata,
   SkillRoot,
+  WikiContent,
+  WikiIndex,
 } from "@supercode/client"
 import type { PtySocket } from "../../../../features/terminal/model/ptyStream"
 import type { HarnessEvent } from "../../core/types"
@@ -181,6 +188,12 @@ export type SupercodeTransport = {
     directory: string,
     input: Omit<ReportEnduranceInput, "location">,
   ): Promise<{ ref: string; title: string }>
+  lspCapabilities(directory: string, file: string): Promise<LspCapability>
+  lspQuery(directory: string, input: Omit<LspQueryInput, "location">, signal?: AbortSignal): Promise<LspResult>
+  wikiList(directory: string): Promise<WikiIndex>
+  wikiRead(directory: string, path: string): Promise<WikiContent>
+  codeViewAck(directory: string, ack: CodeviewAckInput): Promise<void>
+  watchCodeView(signal: AbortSignal, onCommand: (command: CodeviewCommand) => void): Promise<void>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
   projects(): Promise<{ id: string; canonical: string; sandboxes: string[]; name?: string; setup?: string }[]>
@@ -524,6 +537,30 @@ export function createSupercodeTransport(options?: {
               ? { status: "pending" as const, ...(server.status.attempt ? { attempt: server.status.attempt } : {}) }
               : server.status,
       }))
+    },
+    async lspCapabilities(directory, file) {
+      return (await (await required()).lsp.capabilities({ file, ...supercodeLocation(directory) })).data
+    },
+    async lspQuery(directory, input, signal) {
+      const ensured = await required()
+      return (await ensured.lsp.query({ ...input, ...supercodeLocation(directory) }, signal ? { signal } : undefined))
+        .data
+    },
+    async wikiList(directory) {
+      return (await (await required()).wiki.list(supercodeLocation(directory))).data
+    },
+    async wikiRead(directory, path) {
+      return (await (await required()).wiki.read({ path, ...supercodeLocation(directory) })).data
+    },
+    async codeViewAck(directory, ack) {
+      await (await required()).codeview.ack({ ...ack, ...supercodeLocation(directory) })
+    },
+    async watchCodeView(signal, onCommand) {
+      const ensured = await required()
+      for await (const item of ensured.event.subscribe({ signal })) {
+        if (signal.aborted) return
+        if (item.type === "codeview.command") onCommand(item)
+      }
     },
     async mcpAct(directory, server, action) {
       const ensured = await ensureClient()

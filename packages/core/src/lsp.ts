@@ -4,6 +4,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { createHash } from "node:crypto"
 import path from "path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { Lsp } from "@supercode/schema/lsp"
 import { makeLocationNode } from "@supercode/util/effect/app-node"
 import { LspClient } from "./lsp/client.js"
 import { Location } from "./location.js"
@@ -25,7 +26,7 @@ export type Editor = {
   remove: (name: string) => void
 }
 
-export const Operation = Schema.Literals(["definition", "references", "symbols"])
+export const Operation = Lsp.Operation
 export type Operation = typeof Operation.Type
 
 export interface Item {
@@ -55,6 +56,7 @@ export interface QueryInput {
   readonly line: number
   readonly character: number
   readonly revision?: string
+  readonly text?: string
 }
 
 export class StaleError extends Schema.TaggedError<StaleError>()("Lsp.StaleError", {
@@ -131,10 +133,12 @@ const layer = Layer.effect(
     })
 
     const query = Effect.fn("Lsp.query")(function* (input: QueryInput) {
-      const text = yield* Effect.tryPromise({
-        try: () => Bun.file(input.file).text(),
-        catch: () => new FileError({ file: input.file, message: `Unable to read ${input.file}` }),
-      })
+      const text =
+        input.text ??
+        (yield* Effect.tryPromise({
+          try: () => Bun.file(input.file).text(),
+          catch: () => new FileError({ file: input.file, message: `Unable to read ${input.file}` }),
+        }))
       const revision = createHash("sha256").update(text).digest("hex").slice(0, 16)
       if (input.revision && input.revision !== revision)
         return yield* new StaleError({ file: input.file, expected: input.revision, actual: revision })

@@ -51,7 +51,7 @@ import {
 } from "../../../platform/tauri/fs"
 import { syncWatchedMtime, watchFile } from "../model/fileWatch"
 import { displayPath } from "../../../shared/lib/paths"
-import type { EditorNavigation } from "../../search/model/search"
+import type { EditorNavigation, OpenFileFn } from "../../search/model/search"
 import { MarkdownDocumentPreview } from "../../sessions/ui/MarkdownDocumentPreview"
 import { editorAutocomplete } from "../editor/editorAutocomplete"
 import { languageForPath, schemeExtensions } from "../editor/editorChrome"
@@ -79,6 +79,10 @@ import { editorCursor, editorVim, vimCommandMode } from "../editor/editorVim"
 import { editorLint } from "../editor/editorLint"
 import { editorSearch } from "../editor/editorSearch"
 import { editorScrollbar } from "../editor/editorScrollbar"
+import { editorSymbols, type SymbolHandlers } from "../editor/editorSymbols"
+import { navHistory, queryServerSymbols, resolveSymbol, type NavPoint, type SymbolItem } from "../model/symbolNav"
+import { Popover } from "../../../shared/ui/Popover"
+import { SymbolResults, type SymbolPanelState } from "./SymbolResults"
 import { FilePreviewSearch } from "./FilePreviewSearch"
 
 type EditorNavigationRequest = EditorNavigation & { token: number }
@@ -101,7 +105,7 @@ type Props = {
   navigation?: EditorNavigationRequest | null
   onDirtyChange: (path: string, dirty: boolean) => void
   onErrorCountChange?: (path: string, count: number) => void
-  onOpenFile?: (path: string) => void
+  onOpenFile?: OpenFileFn
 }
 
 type LoadState = { status: "loading" } | { status: "ready"; content: string } | { status: "error"; message: string }
@@ -433,6 +437,8 @@ export function FileEditor({
                 key={`${path}:${reloadKey}`}
                 path={path}
                 commentPath={relativePath}
+                cwd={cwd}
+                onOpenFile={onOpenFile}
                 value={loadState.content}
                 showDiff={showDiff}
                 gitOriginal={gitOriginal}
@@ -453,6 +459,8 @@ export function FileEditor({
           key={`${path}:${reloadKey}`}
           path={path}
           commentPath={relativePath}
+          cwd={cwd}
+          onOpenFile={onOpenFile}
           value={loadState.content}
           showDiff={showDiff}
           gitOriginal={gitOriginal}
@@ -486,6 +494,8 @@ export function FileEditor({
 export function CodeMirrorEditor({
   path,
   commentPath,
+  cwd,
+  onOpenFile,
   value,
   showDiff,
   gitOriginal,
@@ -501,6 +511,8 @@ export function CodeMirrorEditor({
 }: {
   path: string
   commentPath: string
+  cwd?: string
+  onOpenFile?: OpenFileFn
   value: string
   showDiff: boolean
   gitOriginal: string | null
@@ -540,6 +552,10 @@ export function CodeMirrorEditor({
     deletions: number
   } | null>(null)
   const [selectionTarget, setSelectionTarget] = useState<EditorSelectionTarget | null>(null)
+  const [symbolPanel, setSymbolPanel] = useState<SymbolPanelState | null>(null)
+  const [symbolMenu, setSymbolMenu] = useState<{ x: number; y: number } | null>(null)
+  const symbolAbortRef = useRef<AbortController | null>(null)
+  const symbolRef = useRef<SymbolHandlers>({ request: () => {}, history: () => false, menu: () => {} })
   const gitOptions = {
     onStage: canStage ? (contents: string) => onStageGitRef.current?.(contents) : undefined,
   }
@@ -552,6 +568,47 @@ export function CodeMirrorEditor({
   onDocChangeRef.current = onDocChange
   valueRef.current = value
   gitOriginalRef.current = gitOriginal
+
+  const symbolGoTo = (item: SymbolItem) => {
+    const view = viewRef.current
+    if (view) navHistory.push(symbolPoint(path, view, view.state.selection.main.head))
+    onOpenFile?.(item.path, { line: item.line, column: item.column }, { exact: true })
+  }
+  symbolRef.current = {
+    request: (op, view, pos) => {
+      if (!cwd) return
+      symbolAbortRef.current?.abort()
+      const ctl = new AbortController()
+      symbolAbortRef.current = ctl
+      const doc = view.state.doc
+      const point = symbolPoint(path, view, pos)
+      setSymbolMenu(null)
+      setSymbolPanel({ status: "loading", op })
+      void resolveSymbol(
+        queryServerSymbols(cwd),
+        { op, file: path, line: point.line, column: point.column, text: doc.toString() },
+        ctl.signal,
+      ).then((outcome) => {
+        if (symbolAbortRef.current !== ctl) return
+        if (viewRef.current?.state.doc !== doc) return setSymbolPanel({ status: "done", outcome: { kind: "stale" } })
+        if (outcome.kind !== "jump") return setSymbolPanel({ status: "done", outcome })
+        setSymbolPanel(null)
+        symbolGoTo(outcome.item)
+      })
+    },
+    history: (dir) => {
+      const view = viewRef.current
+      if (!view) return false
+      const cur = symbolPoint(path, view, view.state.selection.main.head)
+      const to = dir === "back" ? navHistory.back(cur) : navHistory.forward(cur)
+      if (to) onOpenFile?.(to.path, { line: to.line, column: to.column }, { exact: true })
+      return true
+    },
+    menu: (view, pos, at) => {
+      view.dispatch({ selection: { anchor: pos } })
+      setSymbolMenu(at)
+    },
+  }
 
   const syncChunkNav = useCallback((view: EditorView, fromScroll = true) => {
     const positions = diffNavigablePositions(view)
@@ -698,6 +755,13 @@ export function CodeMirrorEditor({
         editorLint(path, (count) => onErrorCountChangeRef.current(count)),
         editorScrollbar,
         editorSearch,
+        cwd
+          ? editorSymbols({
+              request: (op, view, pos) => symbolRef.current.request(op, view, pos),
+              history: (dir) => symbolRef.current.history(dir),
+              menu: (view, pos, at) => symbolRef.current.menu(view, pos, at),
+            })
+          : [],
         Prec.high(
           keymap.of([
             ...foldKeymap,
@@ -730,6 +794,7 @@ export function CodeMirrorEditor({
             setSelectionTarget(null)
           }
           if (!update.docChanged) return
+          symbolAbortRef.current?.abort()
           onDocChangeRef.current?.(update.state.doc.toString())
           if (update.transactions.some((tr) => tr.annotation(diskReload))) {
             return
@@ -909,6 +974,45 @@ export function CodeMirrorEditor({
         ) : null}
         <div ref={hostRef} className="min-h-0 flex-1" />
       </div>
+      <SymbolResults
+        state={symbolPanel}
+        cwd={cwd ?? ""}
+        onSelect={symbolGoTo}
+        onClose={() => {
+          symbolAbortRef.current?.abort()
+          setSymbolPanel(null)
+        }}
+      />
+      {symbolMenu ? (
+        <Popover
+          anchor={symbolMenu}
+          side="bottom"
+          align="start"
+          gap={2}
+          constrainHeight={false}
+          onDismiss={() => setSymbolMenu(null)}
+          role="menu"
+          aria-label="Editor symbol actions"
+          className="p-1"
+        >
+          {(["definition", "references"] as const).map((op) => (
+            <button
+              key={op}
+              type="button"
+              role="menuitem"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const view = viewRef.current
+                if (view) symbolRef.current.request(op, view, view.state.selection.main.head)
+              }}
+              className="flex h-7 w-full items-center justify-between gap-6 rounded-lg px-2 font-sans text-[13px] leading-none text-content hover:bg-content/5"
+            >
+              {op === "definition" ? "Go to Definition" : "Find References"}
+              <span className="text-[11px] text-content/40">{op === "definition" ? "F12" : "⇧F12"}</span>
+            </button>
+          ))}
+        </Popover>
+      ) : null}
       <EditorSelectionMenu
         selection={selectionTarget}
         isStale={(anchor) => {
@@ -921,6 +1025,11 @@ export function CodeMirrorEditor({
       />
     </>
   )
+}
+
+function symbolPoint(path: string, view: EditorView, pos: number): NavPoint {
+  const line = view.state.doc.lineAt(pos)
+  return { path, line: line.number, column: pos - line.from + 1 }
 }
 
 function editorSelectionTarget(view: EditorView, path: string): EditorSelectionTarget | null {
@@ -1037,12 +1146,15 @@ function revealNavigation(view: EditorView, target: EditorNavigation) {
   const line = view.state.doc.line(lineNumber)
   const column = Math.max(1, target.column ?? 1)
   const anchor = Math.min(line.from + column - 1, line.to)
+  const head = target.endLine
+    ? view.state.doc.line(Math.min(Math.max(lineNumber, target.endLine), view.state.doc.lines)).to
+    : anchor
   view.dispatch({
-    selection: { anchor },
+    selection: { anchor, head },
     effects: EditorView.scrollIntoView(anchor, { y: "center" }),
     annotations: sourceNavigation.of(true),
   })
-  view.focus()
+  if (!target.background) view.focus()
 }
 
 const diskReload = Annotation.define<boolean>()

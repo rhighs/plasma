@@ -193,6 +193,16 @@ import type {
   FileFindOutput,
   FileWriteInput,
   FileWriteOutput,
+  LspCapabilitiesInput,
+  LspCapabilitiesOutput,
+  LspQueryInput,
+  LspQueryOutput,
+  WikiListInput,
+  WikiListOutput,
+  WikiReadInput,
+  WikiReadOutput,
+  CodeviewAckInput,
+  CodeviewAckOutput,
   CommandListInput,
   CommandListOutput,
   SkillListInput,
@@ -1837,6 +1847,81 @@ export function make(options: ClientOptions) {
             declaredStatuses: [400, 401],
             empty: false,
             binaryBody: true,
+          },
+          requestOptions,
+        ),
+    },
+    lsp: {
+      capabilities: (input: LspCapabilitiesInput, requestOptions?: RequestOptions) =>
+        request<LspCapabilitiesOutput>(
+          {
+            method: "GET",
+            path: `/api/lsp/capabilities`,
+            query: { location: input["location"], file: input["file"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      query: (input: LspQueryInput, requestOptions?: RequestOptions) =>
+        request<LspQueryOutput>(
+          {
+            method: "POST",
+            path: `/api/lsp/query`,
+            query: { location: input["location"] },
+            body: {
+              op: input["op"],
+              file: input["file"],
+              line: input["line"],
+              character: input["character"],
+              revision: input["revision"],
+              text: input["text"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    wiki: {
+      list: (input?: WikiListInput, requestOptions?: RequestOptions) =>
+        request<WikiListOutput>(
+          {
+            method: "GET",
+            path: `/api/wiki`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      read: (input: WikiReadInput, requestOptions?: RequestOptions) =>
+        request<WikiReadOutput>(
+          {
+            method: "GET",
+            path: `/api/wiki/page`,
+            query: { location: input["location"], path: input["path"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    codeview: {
+      ack: (input: CodeviewAckInput, requestOptions?: RequestOptions) =>
+        request<CodeviewAckOutput>(
+          {
+            method: "POST",
+            path: `/api/codeview/ack`,
+            query: { location: input["location"] },
+            body: { commandID: input["commandID"], outcome: input["outcome"], reason: input["reason"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
           },
           requestOptions,
         ),

@@ -53,6 +53,7 @@ import { McpTool } from "./tool/mcp.js"
 import { ReadToolFileSystem } from "./tool/read-filesystem.js"
 import { Tool } from "./tool.js"
 import { ToolOutput } from "./tool-output.js"
+import { Lsp } from "./lsp.js"
 import { Vcs } from "./vcs.js"
 import { TaskRunner } from "./task/runner.js"
 
@@ -91,6 +92,7 @@ const nodes = [
   FileAccess.node,
   FileMutation.node,
   Formatter.node,
+  Lsp.node,
   Mcp.node,
   Permission.node,
   Tool.node,

@@ -343,6 +343,14 @@ export type FileSystemEntry = { path: string; type: "file" | "directory" }
 
 export type FileSystemWrite = { path: string }
 
+export type LspCapability = { definition: boolean; references: boolean; symbols: boolean; server?: string }
+
+export type LspItem = { path: string; line: number; character: number; name?: string; text?: string }
+
+export type WikiPage = { path: string; size: number; modified: number }
+
+export type WikiContent = { path: string; content: string; revision: string; modified: number }
+
 export type CommandInfo = { name: string; description?: string }
 
 export type SkillUsage = { loads: number; lastUsedAt?: number; lastSessionID?: string; lastCaller?: "tool" | "user" }
@@ -389,6 +397,12 @@ export type PresentationOutcome = {
 }
 
 export type RpcOutput = { output?: any }
+
+export type CodeViewAnchor = { path: string; line?: number; endLine?: number; revision: string }
+
+export type CodeViewPlacement = "replace" | "split"
+
+export type CodeViewOutcome = "applied" | "deferred" | "rejected"
 
 export type PermissionReply = "once" | "always" | "reject"
 
@@ -1864,6 +1878,17 @@ export type PermissionAsked = {
   }
 }
 
+export type LspResult = {
+  backend: "lsp" | "text"
+  semantic: boolean
+  server?: string
+  revision: string
+  reason?: string
+  items: Array<LspItem>
+}
+
+export type WikiIndex = { root: string; pages: Array<WikiPage> }
+
 export type SkillListEntry = {
   id: string
   name: string
@@ -1898,6 +1923,20 @@ export type PresentationCard = {
   status: "pending" | "completed" | "failed"
   fallback: string
   files: Array<PresentationFile>
+}
+
+export type CodeViewOp =
+  | { action: "open"; anchor: CodeViewAnchor; placement?: CodeViewPlacement; focus?: boolean }
+  | { action: "close"; path: string }
+  | { action: "restore" }
+
+export type CodeviewAcked = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "codeview.acked"
+  location?: LocationRef
+  data: { commandID: string; outcome: CodeViewOutcome; reason?: string }
 }
 
 export type PermissionReplied = {
@@ -2403,6 +2442,15 @@ export type PresentationDescriptor = {
   card: PresentationCard
   actions: Array<PresentationAction>
   source: { kind: "session"; updated: number }
+}
+
+export type CodeviewCommand = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "codeview.command"
+  location?: LocationRef
+  data: { commandID: string; sessionID: string; ops: Array<CodeViewOp>; reason?: string }
 }
 
 export type FormField1 =
@@ -3043,6 +3091,8 @@ export type V2Event =
   | SessionRevertCommitted
   | FilesystemChanged
   | FilesystemEdited
+  | CodeviewCommand
+  | CodeviewAcked
   | ReferenceUpdated
   | PermissionAsked
   | PermissionReplied
@@ -6786,6 +6836,113 @@ export type FileWriteInput = {
 }
 
 export type FileWriteOutput = { location: LocationPublicRef; data: FileSystemWrite }
+
+export type LspCapabilitiesInput = {
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly file: string
+  }["location"]
+  readonly file: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly file: string
+  }["file"]
+}
+
+export type LspCapabilitiesOutput = { location: LocationPublicRef; data: LspCapability }
+
+export type LspQueryInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly op: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["op"]
+  readonly file: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["file"]
+  readonly line: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["line"]
+  readonly character: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["character"]
+  readonly revision?: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["revision"]
+  readonly text?: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["text"]
+}
+
+export type LspQueryOutput = { location: LocationPublicRef; data: LspResult }
+
+export type WikiListInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type WikiListOutput = { location: LocationPublicRef; data: WikiIndex }
+
+export type WikiReadInput = {
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly path: string
+  }["location"]
+  readonly path: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly path: string
+  }["path"]
+}
+
+export type WikiReadOutput = { location: LocationPublicRef; data: WikiContent }
+
+export type CodeviewAckInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly commandID: {
+    readonly commandID: string
+    readonly outcome: "applied" | "deferred" | "rejected"
+    readonly reason?: string
+  }["commandID"]
+  readonly outcome: {
+    readonly commandID: string
+    readonly outcome: "applied" | "deferred" | "rejected"
+    readonly reason?: string
+  }["outcome"]
+  readonly reason?: {
+    readonly commandID: string
+    readonly outcome: "applied" | "deferred" | "rejected"
+    readonly reason?: string
+  }["reason"]
+}
+
+export type CodeviewAckOutput = { location: LocationPublicRef; data: { commandID: string } }
 
 export type CommandListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
