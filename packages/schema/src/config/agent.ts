@@ -1,6 +1,7 @@
 export * as ConfigAgent from "./agent.js"
 
 import { Schema } from "effect"
+import { Agent } from "../agent.js"
 import { Permission } from "../permission.js"
 import { NonNegativeInt, optional, PositiveInt } from "../schema.js"
 import { ConfigModel } from "./model.js"
@@ -23,4 +24,5 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   }),
   disabled: Schema.Boolean.pipe(optional),
   permissions: Permission.Ruleset.pipe(optional),
+  provenance: Agent.Provenance.pipe(optional),
 }) {}

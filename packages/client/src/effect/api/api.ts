@@ -2,8 +2,8 @@
 import type { Effect, Stream } from "effect"
 import type { Location } from "@supercode/schema/location"
 import type { Agent } from "@supercode/schema/agent"
-import type { Plugin } from "@supercode/schema/plugin"
 import type { Session } from "@supercode/schema/session"
+import type { Plugin } from "@supercode/schema/plugin"
 import type { AbsolutePath } from "@supercode/schema/schema"
 import type { Project } from "@supercode/schema/project"
 import type { RelativePath } from "@supercode/schema/schema"
@@ -75,9 +75,33 @@ export type AgentGetInput = {
 export type AgentGetOutput = { readonly location: Location.PublicRef; readonly data: Agent.Info }
 export type AgentGetOperation<E = never> = (input: AgentGetInput) => Effect.Effect<AgentGetOutput, E>
 
+export type AgentSaveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: Session.ID
+  readonly id: Agent.ID
+  readonly scope: "project" | "global"
+  readonly description?: string
+}
+export type AgentSaveOutput = { readonly location: Location.PublicRef; readonly data: Agent.Info }
+export type AgentSaveOperation<E = never> = (input: AgentSaveInput) => Effect.Effect<AgentSaveOutput, E>
+
+export type AgentUpdateInput = {
+  readonly agentID: Agent.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly description?: string
+  readonly system?: string
+  readonly color?: string
+  readonly steps?: number
+  readonly timeout?: number
+}
+export type AgentUpdateOutput = { readonly location: Location.PublicRef; readonly data: Agent.Info }
+export type AgentUpdateOperation<E = never> = (input: AgentUpdateInput) => Effect.Effect<AgentUpdateOutput, E>
+
 export interface AgentApi<E = never> {
   readonly list: AgentListOperation<E>
   readonly get: AgentGetOperation<E>
+  readonly save: AgentSaveOperation<E>
+  readonly update: AgentUpdateOperation<E>
 }
 
 export type PluginListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }

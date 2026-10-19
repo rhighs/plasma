@@ -9,6 +9,10 @@ export function parse(content: string) {
   }
 }
 
+export function stringify(content: string, data: Record<string, unknown>) {
+  return matter.stringify(content, data)
+}
+
 export function parseOption(content: string) {
   try {
     return parse(content)

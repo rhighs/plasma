@@ -11,7 +11,7 @@ export interface AgentEditor {
   remove(id: string): void
 }
 
-export interface AgentDomain extends AgentApi<unknown> {
+export interface AgentDomain extends Omit<AgentApi<unknown>, "save" | "update"> {
   readonly transform: Transform<AgentEditor>
   readonly reload: () => Effect.Effect<void>
 }

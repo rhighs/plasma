@@ -41,6 +41,7 @@ import { SessionCompaction } from "./session/compaction.js"
 import { SessionSuggestion } from "./session/suggestion.js"
 import { SessionTitle } from "./session/title.js"
 import { SessionContext } from "./session/context.js"
+import { AgentIdentity } from "./agent-identity.js"
 import { Skill } from "./skill.js"
 import { SkillInstructions } from "./skill/instructions.js"
 import { Snapshot } from "./snapshot.js"
@@ -64,6 +65,7 @@ const nodes = [
   Environment.node,
   Config.node,
   Agent.node,
+  AgentIdentity.node,
   Command.node,
   Reference.node,
   Rpc.node,

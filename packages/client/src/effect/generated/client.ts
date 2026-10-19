@@ -14,6 +14,10 @@ import type {
   AgentListOutput,
   AgentGetInput,
   AgentGetOutput,
+  AgentSaveInput,
+  AgentSaveOutput,
+  AgentUpdateInput,
+  AgentUpdateOutput,
   PluginListInput,
   PluginListOutput,
   PluginCheckInput,
@@ -376,9 +380,39 @@ const EndpointAgentGet = (raw: RawClient["server.agent"]) => (input: AgentGetInp
     ),
   )
 
+const EndpointAgentSave = (raw: RawClient["server.agent"]) => (input: AgentSaveInput) =>
+  preserveEffect<AgentSaveOutput>()(
+    raw["agent.save"]({
+      query: { location: input["location"] },
+      payload: {
+        sessionID: input["sessionID"],
+        id: input["id"],
+        scope: input["scope"],
+        description: input["description"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointAgentUpdate = (raw: RawClient["server.agent"]) => (input: AgentUpdateInput) =>
+  preserveEffect<AgentUpdateOutput>()(
+    raw["agent.update"]({
+      params: { agentID: input["agentID"] },
+      query: { location: input["location"] },
+      payload: {
+        description: input["description"],
+        system: input["system"],
+        color: input["color"],
+        steps: input["steps"],
+        timeout: input["timeout"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const adaptGroupAgent = (raw: RawClient["server.agent"]) => ({
   list: EndpointAgentList(raw),
   get: EndpointAgentGet(raw),
+  save: EndpointAgentSave(raw),
+  update: EndpointAgentUpdate(raw),
 })
 
 const EndpointPluginList = (raw: RawClient["server.plugin"]) => (input?: PluginListInput) =>
