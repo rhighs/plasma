@@ -2296,6 +2296,161 @@ export type WorkflowStartOutput = {
 }
 export type WorkflowStartOperation<E = never> = (input: WorkflowStartInput) => Effect.Effect<WorkflowStartOutput, E>
 
+export type WorkflowDesignListInput = { readonly sessionID: Session.ID }
+export type WorkflowDesignListOutput = ReadonlyArray<{
+  readonly name: string
+  readonly description?: string | undefined
+  readonly revision: number
+  readonly roles: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly agent?: string | undefined
+    readonly description?: string | undefined
+  }>
+  readonly tasks: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly prompt: string
+    readonly role: string
+    readonly dependsOn: ReadonlyArray<string>
+    readonly gate?:
+      | {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string> | undefined
+          readonly repair?: { readonly task: string; readonly max: number } | undefined
+        }
+      | undefined
+  }>
+  readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+}>
+export type WorkflowDesignListOperation<E = never> = (
+  input: WorkflowDesignListInput,
+) => Effect.Effect<WorkflowDesignListOutput, E>
+
+export type WorkflowDesignSaveInput = {
+  readonly sessionID: Session.ID
+  readonly design: {
+    readonly name: string
+    readonly description?: string | undefined
+    readonly revision: number
+    readonly roles: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly agent?: string | undefined
+      readonly description?: string | undefined
+    }>
+    readonly tasks: ReadonlyArray<{
+      readonly id: string
+      readonly title: string
+      readonly prompt: string
+      readonly role: string
+      readonly dependsOn: ReadonlyArray<string>
+      readonly gate?:
+        | {
+            readonly kind: "review" | "test" | "approval"
+            readonly commands?: ReadonlyArray<string> | undefined
+            readonly repair?: { readonly task: string; readonly max: number } | undefined
+          }
+        | undefined
+    }>
+    readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+  }
+  readonly scope?: "project" | "global" | undefined
+  readonly expectedRevision?: number | undefined
+}
+export type WorkflowDesignSaveOutput = {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly revision: number
+  readonly roles: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly agent?: string | undefined
+    readonly description?: string | undefined
+  }>
+  readonly tasks: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly prompt: string
+    readonly role: string
+    readonly dependsOn: ReadonlyArray<string>
+    readonly gate?:
+      | {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string> | undefined
+          readonly repair?: { readonly task: string; readonly max: number } | undefined
+        }
+      | undefined
+  }>
+  readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+}
+export type WorkflowDesignSaveOperation<E = never> = (
+  input: WorkflowDesignSaveInput,
+) => Effect.Effect<WorkflowDesignSaveOutput, E>
+
+export type WorkflowDesignReviseInput = {
+  readonly sessionID: Session.ID
+  readonly instruction: string
+  readonly design?:
+    | {
+        readonly name: string
+        readonly description?: string | undefined
+        readonly revision: number
+        readonly roles: ReadonlyArray<{
+          readonly id: string
+          readonly name: string
+          readonly agent?: string | undefined
+          readonly description?: string | undefined
+        }>
+        readonly tasks: ReadonlyArray<{
+          readonly id: string
+          readonly title: string
+          readonly prompt: string
+          readonly role: string
+          readonly dependsOn: ReadonlyArray<string>
+          readonly gate?:
+            | {
+                readonly kind: "review" | "test" | "approval"
+                readonly commands?: ReadonlyArray<string> | undefined
+                readonly repair?: { readonly task: string; readonly max: number } | undefined
+              }
+            | undefined
+        }>
+        readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+      }
+    | undefined
+  readonly name?: string | undefined
+}
+export type WorkflowDesignReviseOutput = {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly revision: number
+  readonly roles: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly agent?: string | undefined
+    readonly description?: string | undefined
+  }>
+  readonly tasks: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly prompt: string
+    readonly role: string
+    readonly dependsOn: ReadonlyArray<string>
+    readonly gate?:
+      | {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string> | undefined
+          readonly repair?: { readonly task: string; readonly max: number } | undefined
+        }
+      | undefined
+  }>
+  readonly source?: "builtin" | "project" | "global" | "dynamic" | undefined
+}
+export type WorkflowDesignReviseOperation<E = never> = (
+  input: WorkflowDesignReviseInput,
+) => Effect.Effect<WorkflowDesignReviseOutput, E>
+
 export type WorkflowInterruptInput = { readonly sessionID: Session.ID }
 export type WorkflowInterruptOutput = ReadonlyArray<{
   readonly id: string & Brand.Brand<"Workflow.RunID">
@@ -2440,6 +2595,11 @@ export interface WorkflowApi<E = never> {
   readonly list: WorkflowListOperation<E>
   readonly recent: WorkflowRecentOperation<E>
   readonly start: WorkflowStartOperation<E>
+  readonly design: {
+    readonly list: WorkflowDesignListOperation<E>
+    readonly save: WorkflowDesignSaveOperation<E>
+    readonly revise: WorkflowDesignReviseOperation<E>
+  }
   readonly interrupt: WorkflowInterruptOperation<E>
   readonly get: WorkflowGetOperation<E>
   readonly pause: WorkflowPauseOperation<E>

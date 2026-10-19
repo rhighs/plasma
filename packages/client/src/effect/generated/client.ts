@@ -323,6 +323,12 @@ import type {
   WorkflowRecentOutput,
   WorkflowStartInput,
   WorkflowStartOutput,
+  WorkflowDesignListInput,
+  WorkflowDesignListOutput,
+  WorkflowDesignSaveInput,
+  WorkflowDesignSaveOutput,
+  WorkflowDesignReviseInput,
+  WorkflowDesignReviseOutput,
   WorkflowInterruptInput,
   WorkflowInterruptOutput,
   WorkflowGetInput,
@@ -1934,6 +1940,30 @@ const EndpointWorkflowStart = (raw: RawClient["server.workflow"]) => (input: Wor
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointWorkflowDesignList = (raw: RawClient["server.workflow"]) => (input: WorkflowDesignListInput) =>
+  preserveEffect<WorkflowDesignListOutput>()(
+    raw["workflow.design.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointWorkflowDesignSave = (raw: RawClient["server.workflow"]) => (input: WorkflowDesignSaveInput) =>
+  preserveEffect<WorkflowDesignSaveOutput>()(
+    raw["workflow.design.save"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { design: input["design"], scope: input["scope"], expectedRevision: input["expectedRevision"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkflowDesignRevise = (raw: RawClient["server.workflow"]) => (input: WorkflowDesignReviseInput) =>
+  preserveEffect<WorkflowDesignReviseOutput>()(
+    raw["workflow.design.revise"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { instruction: input["instruction"], design: input["design"], name: input["name"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointWorkflowInterrupt = (raw: RawClient["server.workflow"]) => (input: WorkflowInterruptInput) =>
   preserveEffect<WorkflowInterruptOutput>()(
     raw["workflow.interrupt"]({ params: { sessionID: input["sessionID"] } }).pipe(
@@ -1980,6 +2010,11 @@ const adaptGroupWorkflow = (raw: RawClient["server.workflow"]) => ({
   list: EndpointWorkflowList(raw),
   recent: EndpointWorkflowRecent(raw),
   start: EndpointWorkflowStart(raw),
+  design: {
+    list: EndpointWorkflowDesignList(raw),
+    save: EndpointWorkflowDesignSave(raw),
+    revise: EndpointWorkflowDesignRevise(raw),
+  },
   interrupt: EndpointWorkflowInterrupt(raw),
   get: EndpointWorkflowGet(raw),
   pause: EndpointWorkflowPause(raw),

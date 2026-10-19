@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest"
-import { outgoingText, stripUltracode, ultracodeBadge, ultracodeSpans } from "./ultracode"
+import {
+  outgoingText,
+  splitBySpans,
+  stripUltracode,
+  ultracodeBadge,
+  ultracodeHighlight,
+  ultracodeSpans,
+} from "./ultracode"
+
+describe("ultracode highlight", () => {
+  it("marks keyword spans only while the session is off and the keyword is not ignored", () => {
+    const text = "please ultracode this"
+    expect(ultracodeHighlight({ text, sessionOn: false, ignored: false })).toEqual([{ start: 7, end: 16 }])
+    expect(ultracodeHighlight({ text, sessionOn: true, ignored: false })).toEqual([])
+    expect(ultracodeHighlight({ text, sessionOn: false, ignored: true })).toEqual([])
+    expect(ultracodeHighlight({ text: "/ultracode x", sessionOn: false, ignored: false })).toEqual([])
+  })
+
+  it("splits text around spans without losing characters", () => {
+    const text = "a ultracode b ULTRACODE"
+    const segs = splitBySpans(text, ultracodeSpans(text))
+    expect(segs.map((s) => s.text).join("")).toBe(text)
+    expect(segs.filter((s) => s.hit).map((s) => s.text)).toEqual(["ultracode", "ULTRACODE"])
+    expect(splitBySpans("plain", [])).toEqual([{ text: "plain", hit: false }])
+  })
+})
 
 describe("ultracode keyword", () => {
   it("finds the keyword as a whole word, case-insensitively", () => {

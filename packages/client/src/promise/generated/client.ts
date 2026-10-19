@@ -320,6 +320,12 @@ import type {
   WorkflowRecentOutput,
   WorkflowStartInput,
   WorkflowStartOutput,
+  WorkflowDesignListInput,
+  WorkflowDesignListOutput,
+  WorkflowDesignSaveInput,
+  WorkflowDesignSaveOutput,
+  WorkflowDesignReviseInput,
+  WorkflowDesignReviseOutput,
   WorkflowInterruptInput,
   WorkflowInterruptOutput,
   WorkflowGetInput,
@@ -2693,6 +2699,43 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      design: {
+        list: (input: WorkflowDesignListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: WorkflowDesignListOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/design`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        save: (input: WorkflowDesignSaveInput, requestOptions?: RequestOptions) =>
+          request<WorkflowDesignSaveOutput>(
+            {
+              method: "PUT",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/design`,
+              body: { design: input["design"], scope: input["scope"], expectedRevision: input["expectedRevision"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        revise: (input: WorkflowDesignReviseInput, requestOptions?: RequestOptions) =>
+          request<WorkflowDesignReviseOutput>(
+            {
+              method: "POST",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/design/revise`,
+              body: { instruction: input["instruction"], design: input["design"], name: input["name"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
       interrupt: (input: WorkflowInterruptInput, requestOptions?: RequestOptions) =>
         request<{ readonly data: WorkflowInterruptOutput }>(
           {

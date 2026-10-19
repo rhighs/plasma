@@ -599,6 +599,10 @@ export type WorkflowRun1 = {
   time: { created: number; updated: number; completed?: number }
 }
 
+export type WorkflowDesignRole = { id: string; name: string; agent?: string; description?: string }
+
+export type WorkflowDesignRepair = { task: string; max: number }
+
 export type WorkflowStep1 = {
   runID: string
   id: string
@@ -2123,6 +2127,12 @@ export type WorkflowDefinition = {
   path?: string
 }
 
+export type WorkflowDesignGate = {
+  kind: "review" | "test" | "approval"
+  commands?: Array<string>
+  repair?: WorkflowDesignRepair
+}
+
 export type WorkflowDetail = { run: WorkflowRun1; steps: Array<WorkflowStep1> }
 
 export type SessionInboxMove = {
@@ -2396,6 +2406,15 @@ export type ReferenceInfo = {
   description?: string
   hidden?: boolean
   source: ReferenceSource
+}
+
+export type WorkflowDesignTask = {
+  id: string
+  title: string
+  prompt: string
+  role: string
+  dependsOn: Array<string>
+  gate?: WorkflowDesignGate
 }
 
 export type ModelInfo = {
@@ -2723,6 +2742,15 @@ export type SessionMessageAssistantTool1 = {
 export type FormFields = [FormField, ...Array<FormField>]
 
 export type FormFields2 = [FormField1, ...Array<FormField1>]
+
+export type WorkflowDesign = {
+  name: string
+  description?: string
+  revision: number
+  roles: Array<WorkflowDesignRole>
+  tasks: Array<WorkflowDesignTask>
+  source?: "builtin" | "project" | "global" | "dynamic"
+}
 
 export type SessionsResponse = { data: Array<SessionInfo>; cursor: { previous?: string | null; next?: string | null } }
 
@@ -9946,6 +9974,190 @@ export type WorkflowStartInput = {
 }
 
 export type WorkflowStartOutput = WorkflowRun1
+
+export type WorkflowDesignListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type WorkflowDesignListOutput = { data: Array<WorkflowDesign> }["data"]
+
+export type WorkflowDesignSaveInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly design: {
+    readonly design: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    }
+    readonly scope?: "project" | "global" | null
+    readonly expectedRevision?: number | null
+  }["design"]
+  readonly scope?: {
+    readonly design: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    }
+    readonly scope?: "project" | "global" | null
+    readonly expectedRevision?: number | null
+  }["scope"]
+  readonly expectedRevision?: {
+    readonly design: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    }
+    readonly scope?: "project" | "global" | null
+    readonly expectedRevision?: number | null
+  }["expectedRevision"]
+}
+
+export type WorkflowDesignSaveOutput = WorkflowDesign
+
+export type WorkflowDesignReviseInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly instruction: {
+    readonly instruction: string
+    readonly design?: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    } | null
+    readonly name?: string | null
+  }["instruction"]
+  readonly design?: {
+    readonly instruction: string
+    readonly design?: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    } | null
+    readonly name?: string | null
+  }["design"]
+  readonly name?: {
+    readonly instruction: string
+    readonly design?: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    } | null
+    readonly name?: string | null
+  }["name"]
+}
+
+export type WorkflowDesignReviseOutput = WorkflowDesign
 
 export type WorkflowInterruptInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 

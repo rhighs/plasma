@@ -16,6 +16,7 @@ import type {
   SessionNativeImportSource,
   SessionMessageInfo,
   WorkflowDefinition,
+  WorkflowDesign,
   WorkflowDetail,
   WorkflowRun1,
   SessionMetadata,
@@ -172,6 +173,19 @@ export type SupercodeTransport = {
   }): Promise<WorkflowRun1>
   controlWorkflow(runID: string, action: SupercodeWorkflowAction): Promise<WorkflowRun1>
   saveWorkflow(input: { runID: string; name?: string; scope?: "project" | "global" }): Promise<WorkflowDefinition>
+  workflowDesigns(sessionID: string): Promise<WorkflowDesign[]>
+  saveWorkflowDesign(input: {
+    sessionID: string
+    design: WorkflowDesign
+    scope?: "project" | "global"
+    expectedRevision?: number
+  }): Promise<WorkflowDesign>
+  reviseWorkflowDesign(input: {
+    sessionID: string
+    instruction: string
+    design?: WorkflowDesign
+    name?: string
+  }): Promise<WorkflowDesign>
   createSession(input: {
     title?: string
     directory: string
@@ -544,6 +558,21 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       return ensured.workflow.save(input)
+    },
+    async workflowDesigns(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.design.list({ sessionID })
+    },
+    async saveWorkflowDesign(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.design.save(input)
+    },
+    async reviseWorkflowDesign(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.workflow.design.revise(input)
     },
     async createSession(input) {
       const ensured = await ensureClient()

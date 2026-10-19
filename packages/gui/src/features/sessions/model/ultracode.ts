@@ -77,3 +77,23 @@ export const ultracodeBadge = (opts: {
 }
 
 export const outgoingText = (text: string, ignored: boolean): string => (ignored ? stripUltracode(text) : text)
+
+export type TextSegment = { text: string; hit: boolean }
+
+export const ultracodeHighlight = (opts: { text: string; sessionOn: boolean; ignored: boolean }): UltracodeSpan[] =>
+  opts.sessionOn || opts.ignored ? [] : ultracodeSpans(opts.text)
+
+export const splitBySpans = (text: string, spans: readonly UltracodeSpan[]): TextSegment[] => {
+  const out = spans.reduce<{ segs: TextSegment[]; cur: number }>(
+    (acc, s) => ({
+      segs: [
+        ...acc.segs,
+        ...(s.start > acc.cur ? [{ text: text.slice(acc.cur, s.start), hit: false }] : []),
+        { text: text.slice(s.start, s.end), hit: true },
+      ],
+      cur: s.end,
+    }),
+    { segs: [], cur: 0 },
+  )
+  return out.cur < text.length ? [...out.segs, { text: text.slice(out.cur), hit: false }] : out.segs
+}

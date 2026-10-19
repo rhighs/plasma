@@ -174,7 +174,7 @@ import {
 import { useSupercodeMcp } from "../../settings/model/useSupercodeMcp"
 import type { LastTurnRecall } from "../model/editLastTurn"
 import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
-import { outgoingText, ultracodeBadge } from "../model/ultracode"
+import { outgoingText, splitBySpans, ultracodeBadge, ultracodeHighlight, type UltracodeSpan } from "../model/ultracode"
 import { useSupercodeUltracode } from "../model/supercodeUltracode"
 import { UltracodeControl } from "./UltracodeControl"
 
@@ -413,6 +413,10 @@ export function Composer({
     harness === "supercode"
       ? ultracodeBadge({ text: draft, sessionOn: ultracode.on, ignored: ultracodeIgnored })
       : undefined
+  const keywordSpans =
+    harness === "supercode"
+      ? ultracodeHighlight({ text: draft, sessionOn: ultracode.on, ignored: ultracodeIgnored })
+      : []
   // React rewrites a textarea's text node whenever defaultValue changes, and
   // WebKit then resets the field, committing any IME composition. Parents
   // re-render with the latest draft (remote sessions on every poll), so keep
@@ -1939,6 +1943,7 @@ export function Composer({
                 names={skillNames}
                 mentions={mentionIndex.labels}
                 mcpTags={selectedMcp}
+                keywords={keywordSpans}
               />
             </div>
             <textarea
@@ -2398,6 +2403,44 @@ function ComposerHighlight({
   names,
   mentions,
   mcpTags,
+  keywords,
+}: {
+  text: string
+  mode: ModeCommandToken | null
+  names: ReadonlySet<string>
+  mentions: ReadonlyMap<string, ProjectFile>
+  mcpTags: McpTag[]
+  keywords: readonly UltracodeSpan[]
+}) {
+  return (
+    <>
+      {splitBySpans(text, keywords).map((seg, index) =>
+        seg.hit ? (
+          <span key={index} className="text-accent" data-ultracode-keyword>
+            {seg.text}
+          </span>
+        ) : (
+          <HighlightRuns
+            key={index}
+            text={seg.text}
+            mode={index === 0 ? mode : null}
+            names={names}
+            mentions={mentions}
+            mcpTags={mcpTags}
+          />
+        ),
+      )}
+      {text.endsWith("\n") ? "\n" : null}
+    </>
+  )
+}
+
+function HighlightRuns({
+  text,
+  mode,
+  names,
+  mentions,
+  mcpTags,
 }: {
   text: string
   mode: ModeCommandToken | null
@@ -2416,12 +2459,9 @@ function ComposerHighlight({
             {part.text}
           </span>
         ) : (
-          // Skill tokens always end on whitespace, so each remaining run still
-          // starts on a boundary `@mention` matching can rely on.
           <MentionRuns key={index} text={part.text} mentions={mentions} mcpTags={mcpTags} />
         ),
       )}
-      {text.endsWith("\n") ? "\n" : null}
     </>
   )
 }
