@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react"
 import { SecondaryButton } from "../../../shared/ui/SecondaryButton"
 import { createSupercodeTransport } from "../../../integrations/harness/providers/supercode/supercodeTransport"
-import { cleanupWorktree, inspectWorktrees, type WorktreeRow, type WorktreeTransport } from "../model/worktreeCleanup"
+import {
+  cleanupWorktree,
+  confirmPhrase,
+  inspectWorktrees,
+  type WorktreeRow,
+  type WorktreeTransport,
+} from "../model/worktreeCleanup"
 
 const label = {
   dirty: "uncommitted changes",
@@ -15,6 +21,7 @@ export function WorktreeCleanup({ directory, transport }: { directory?: string; 
   const [rows, setRows] = useState<WorktreeRow[]>([])
   const [pending, setPending] = useState<WorktreeRow>()
   const [error, setError] = useState("")
+  const [typed, setTyped] = useState("")
 
   const load = useCallback(async () => {
     if (!directory) return
@@ -34,10 +41,11 @@ export function WorktreeCleanup({ directory, transport }: { directory?: string; 
   }, [load])
 
   const remove = async (row: WorktreeRow, confirmed: boolean) => {
+    if (!confirmed) setTyped("")
     if (!projectID) return
     setError("")
     try {
-      const res = await cleanupWorktree(t, projectID, row.directory, confirmed ? row.reasons : [])
+      const res = await cleanupWorktree(t, projectID, row.directory, confirmed ? row.reasons : [], typed)
       setPending(res.kind === "confirm" ? res.row : undefined)
       if (res.kind === "removed") await load()
     } catch (err) {
@@ -76,9 +84,32 @@ export function WorktreeCleanup({ directory, transport }: { directory?: string; 
                   Removing this worktree discards: {pending.reasons.map((r) => label[r]).join(", ")}.
                   {pending.changes?.length ? ` Files: ${pending.changes.join(", ")}.` : ""}
                 </p>
+                <label className="block space-y-1">
+                  <span>
+                    Type <strong>{confirmPhrase(pending.directory)}</strong> to confirm
+                  </span>
+                  <input
+                    aria-label="Confirmation"
+                    className="w-full rounded border border-content/10 bg-transparent px-2 py-1"
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                  />
+                </label>
                 <div className="flex gap-3">
-                  <SecondaryButton onClick={() => void remove(pending, true)}>Remove anyway</SecondaryButton>
-                  <SecondaryButton onClick={() => setPending(undefined)}>Cancel</SecondaryButton>
+                  <SecondaryButton
+                    disabled={typed !== confirmPhrase(pending.directory)}
+                    onClick={() => void remove(pending, true)}
+                  >
+                    Remove anyway
+                  </SecondaryButton>
+                  <SecondaryButton
+                    onClick={() => {
+                      setPending(undefined)
+                      setTyped("")
+                    }}
+                  >
+                    Cancel
+                  </SecondaryButton>
                 </div>
               </div>
             ) : null}

@@ -19,10 +19,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const type = (label: string, value: string) => {
+  const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+}
+
 const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!
 
 describe("WorktreeCleanup", () => {
-  it("requires explicit confirmation before removing uncommitted work, and cancel removes nothing", async () => {
+  it("requires a typed confirmation before removing uncommitted work, and cancel removes nothing", async () => {
     const removed: { directory: string; force: boolean }[] = []
     const t: WorktreeTransport = {
       projects: async () => [{ id: "p1", canonical: "/repo", sandboxes: ["/wt/a"] }],
@@ -43,6 +49,13 @@ describe("WorktreeCleanup", () => {
     expect(host.querySelector('[role="alertdialog"]')).toBeNull()
     expect(removed).toEqual([])
     await act(async () => button("Remove").click())
+    expect(button("Remove anyway").disabled).toBe(true)
+    await act(async () => button("Remove anyway").click())
+    expect(removed).toEqual([])
+    await act(async () => type("Confirmation", "wrong"))
+    expect(button("Remove anyway").disabled).toBe(true)
+    await act(async () => type("Confirmation", "a"))
+    expect(button("Remove anyway").disabled).toBe(false)
     await act(async () => button("Remove anyway").click())
     expect(removed).toEqual([{ directory: "/wt/a", force: true }])
   })

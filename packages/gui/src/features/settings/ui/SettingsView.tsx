@@ -3,6 +3,9 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
 import { SupercodeServerSettings } from "./SupercodeServerSettings"
 import { WorktreeCleanup } from "../../workspace/ui/WorktreeCleanup"
+import { WorktreeCreate } from "../../workspace/ui/WorktreeCreate"
+import { RepoTasks } from "../../workspace/ui/RepoTasks"
+import { ServerTerminals } from "../../terminal/ui/ServerTerminals"
 import { ask } from "@tauri-apps/plugin-dialog"
 import {
   ArrowDownCircle,
@@ -3087,7 +3090,13 @@ function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject
 
       <SupercodeServerSettings directory={project ?? cwd} />
 
+      <WorktreeCreate directory={project ?? cwd} />
+
       <WorktreeCleanup directory={project ?? cwd} />
+
+      <RepoTasks />
+
+      <ServerTerminals directory={project ?? cwd} />
 
       <Group
         title="Model providers"

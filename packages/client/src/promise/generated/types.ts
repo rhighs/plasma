@@ -541,6 +541,10 @@ export type WorktreeDirectory = { directory: string; strategy?: string }
 
 export type WorktreeInfo = { directory: string }
 
+export type RepoSetMember = { projectID: string; branch?: string }
+
+export type RepoSetTaskMember = { projectID: string; directory: string; branch?: string }
+
 export type VcsBranch = { current?: string; default?: string }
 
 export type VcsBase = { name: string; ref: string; source: "reflog" | "default" }
@@ -2107,6 +2111,16 @@ export type ReferenceSource = ReferenceLocalSource | ReferenceGitSource
 
 export type WorktreeList = Array<WorktreeDirectory>
 
+export type RepoSetInfo = { id: string; name: string; members: Array<RepoSetMember>; timeCreated: number }
+
+export type RepoSetTask = {
+  id: string
+  setID: string
+  name: string
+  members: Array<RepoSetTaskMember>
+  timeCreated: number
+}
+
 export type VcsInfo = { provider?: string; branch: VcsBranch }
 
 export type ConfigHooks = {
@@ -3292,6 +3306,24 @@ export type WorktreeError = {
 }
 export const isWorktreeError = (value: unknown): value is WorktreeError =>
   typeof value === "object" && value !== null && "name" in value && value["name"] === "WorktreeError"
+
+export type RepoSetNotFoundError = {
+  readonly _tag: "RepoSetNotFoundError"
+  readonly id: string
+  readonly message: string
+}
+export const isRepoSetNotFoundError = (value: unknown): value is RepoSetNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "RepoSetNotFoundError"
+
+export type RepoSetStartError = {
+  readonly _tag: "RepoSetStartError"
+  readonly projectID: string
+  readonly message: string
+  readonly rolledBack: ReadonlyArray<string>
+  readonly rollbackFailed: ReadonlyArray<string>
+}
+export const isRepoSetStartError = (value: unknown): value is RepoSetStartError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "RepoSetStartError"
 
 export type ConfigInvalidError = {
   readonly _tag: "ConfigInvalidError"
@@ -7179,6 +7211,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["projectID"]
   readonly from?: {
     readonly projectID: string
@@ -7186,6 +7219,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["from"]
   readonly branch?: {
     readonly projectID: string
@@ -7193,6 +7227,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["branch"]
   readonly directory?: {
     readonly projectID: string
@@ -7200,6 +7235,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["directory"]
   readonly name?: {
     readonly projectID: string
@@ -7207,7 +7243,16 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["name"]
+  readonly setup?: {
+    readonly projectID: string
+    readonly from?: string
+    readonly branch?: string
+    readonly directory?: string
+    readonly name?: string
+    readonly setup?: boolean
+  }["setup"]
 }
 
 export type WorktreeCreateOutput = WorktreeInfo
@@ -7223,6 +7268,39 @@ export type WorktreeRemoveOutput = void
 export type WorktreeRefreshInput = { readonly projectID: { readonly projectID: string }["projectID"] }
 
 export type WorktreeRefreshOutput = void
+
+export type RepoSetListOutput = Array<RepoSetInfo>
+
+export type RepoSetCreateInput = {
+  readonly name: {
+    readonly name: string
+    readonly members: ReadonlyArray<{ readonly projectID: string; readonly branch?: string }>
+  }["name"]
+  readonly members: {
+    readonly name: string
+    readonly members: ReadonlyArray<{ readonly projectID: string; readonly branch?: string }>
+  }["members"]
+}
+
+export type RepoSetCreateOutput = RepoSetInfo
+
+export type RepoSetRemoveInput = { readonly setID: { readonly setID: string }["setID"] }
+
+export type RepoSetRemoveOutput = void
+
+export type RepoSetStartInput = {
+  readonly setID: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["setID"]
+  readonly name?: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["name"]
+  readonly setup?: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["setup"]
+}
+
+export type RepoSetStartOutput = RepoSetTask
+
+export type RepoSetTaskListOutput = Array<RepoSetTask>
+
+export type RepoSetTaskRemoveInput = { readonly taskID: { readonly taskID: string }["taskID"] }
+
+export type RepoSetTaskRemoveOutput = void
 
 export type VcsGetInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

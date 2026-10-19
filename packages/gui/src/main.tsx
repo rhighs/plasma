@@ -75,22 +75,35 @@ void listen("quit_aborted", () => {
   abortQuit()
 })
 
-void Promise.all([homeDirPrimed, providerBinaryPathsPrimed, loadBootWorkspace(), appLoaded]).then(
-  ([, , { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
-    performance.mark("supercode:workspace-ready")
-    const installedUpdate = windowTransfer ? null : consumeInstalledUpdate()
+if (new URLSearchParams(window.location.search).has("detached-terminal")) {
+  void import("./features/terminal/ui/DetachedTerminal").then(({ DetachedTerminal, detachedParams }) => {
+    const params = detachedParams(window.location.search)
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         <BootGate>
-          <App
-            windowTransfer={windowTransfer}
-            resumed={resumed}
-            installedUpdate={installedUpdate}
-            history={history}
-            historyCwd={historyCwd}
-          />
+          {params ? <DetachedTerminal params={params} /> : <p role="alert">Invalid terminal link.</p>}
         </BootGate>
       </React.StrictMode>,
     )
-  },
-)
+  })
+} else {
+  void Promise.all([homeDirPrimed, providerBinaryPathsPrimed, loadBootWorkspace(), appLoaded]).then(
+    ([, , { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
+      performance.mark("supercode:workspace-ready")
+      const installedUpdate = windowTransfer ? null : consumeInstalledUpdate()
+      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+        <React.StrictMode>
+          <BootGate>
+            <App
+              windowTransfer={windowTransfer}
+              resumed={resumed}
+              installedUpdate={installedUpdate}
+              history={history}
+              historyCwd={historyCwd}
+            />
+          </BootGate>
+        </React.StrictMode>,
+      )
+    },
+  )
+}

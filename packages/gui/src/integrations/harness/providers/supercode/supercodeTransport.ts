@@ -1,4 +1,4 @@
-import { Supercode, isWorktreeError } from "@supercode/client"
+import { Supercode, isRepoSetStartError, isWorktreeError } from "@supercode/client"
 import type {
   ChannelInfo,
   ChannelPost,
@@ -24,6 +24,7 @@ import type {
   SessionMetadata,
   SkillRoot,
 } from "@supercode/client"
+import type { PtySocket } from "../../../../features/terminal/model/ptyStream"
 import type { HarnessEvent } from "../../core/types"
 import type { WorkerSource } from "../../../../features/orchestration/model/workerTree"
 import {
@@ -64,6 +65,26 @@ export type SupercodeSkill = { id: string; name: string; description: string; pa
 /** The same execution location is used by catalog, skills, MCP and safe settings reads. */
 export function supercodeLocation(directory?: string) {
   return directory ? { location: { directory } } : {}
+}
+
+export type SupercodeRepoSetMember = { projectID: string; branch?: string }
+export type SupercodeRepoSet = { id: string; name: string; members: SupercodeRepoSetMember[] }
+export type SupercodeRepoTask = {
+  id: string
+  setID: string
+  name: string
+  members: { projectID: string; directory: string; branch?: string }[]
+}
+export type SupercodeRepoTaskStart =
+  | { kind: "started"; task: SupercodeRepoTask }
+  | { kind: "failed"; projectID: string; message: string; rolledBack: string[]; rollbackFailed: string[] }
+
+export type SupercodeTerminal = { id: string; sessionID: string; title: string; cwd: string; running: boolean }
+
+export type SupercodeTerminalsApi = {
+  list(sessionID: string): Promise<SupercodeTerminal[]>
+  snapshot(ptyID: string): Promise<{ size: { cols: number; rows: number }; tail: number; checkpoint: string }>
+  attach(input: { ptyID: string; cursor: number; attachmentID: string; takeover: boolean }): Promise<PtySocket>
 }
 
 export type SupercodeMailboxTree = { data: MailboxInfo[]; names: Record<string, string> }
@@ -132,6 +153,7 @@ type FormID = Parameters<ReturnType<typeof Supercode.make>["session"]["form"]["c
  */
 export type SupercodeTransport = {
   status(): SupercodeConnectionStatus
+  terminals: SupercodeTerminalsApi
   /** Resolves the current endpoint, connecting when one is available. */
   connect(): Promise<SupercodeConnectionStatus>
   disconnect(): Promise<void>
@@ -157,11 +179,27 @@ export type SupercodeTransport = {
   ): Promise<{ ref: string; title: string }>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
-  projects(): Promise<{ id: string; canonical: string; sandboxes: string[] }[]>
+  projects(): Promise<{ id: string; canonical: string; sandboxes: string[]; name?: string; setup?: string }[]>
   worktrees(projectID: string): Promise<string[]>
   changes(directory: string): Promise<string[]>
   sessionCount(directory: string): Promise<number>
   removeWorktree(input: { projectID: string; directory: string; force: boolean }): Promise<"removed" | "force-required">
+  branches(directory: string): Promise<string[]>
+  createWorktree(input: {
+    projectID: string
+    from?: string
+    branch?: string
+    directory?: string
+    name?: string
+    setup: boolean
+  }): Promise<string>
+  setSetupCommand(projectID: string, command: string): Promise<void>
+  repoSets(): Promise<SupercodeRepoSet[]>
+  createRepoSet(input: { name: string; members: SupercodeRepoSetMember[] }): Promise<SupercodeRepoSet>
+  removeRepoSet(setID: string): Promise<void>
+  startRepoTask(input: { setID: string; name?: string; setup?: boolean }): Promise<SupercodeRepoTaskStart>
+  repoTasks(): Promise<SupercodeRepoTask[]>
+  removeRepoTask(taskID: string): Promise<void>
   sessionTranscript(sessionID: string): Promise<{ session: SessionInfo; messages: SessionMessageInfo[] }>
   nativePreview(input: { source: SessionNativeImportSource; content: string }): Promise<SessionNativeImportPreview>
   nativeImport(input: {
@@ -232,6 +270,10 @@ export type SupercodeTransport = {
     onReady?: () => void,
     onState?: (state: SupercodeFollowState) => void,
   ): Promise<void>
+}
+
+function withSlash(url: string) {
+  return url.endsWith("/") ? url : `${url}/`
 }
 
 export function createSupercodeTransport(options?: {
@@ -315,8 +357,46 @@ export function createSupercodeTransport(options?: {
     },
   }
 
+  const terminals: SupercodeTerminalsApi = {
+    async list(sessionID) {
+      return (await (await required()).experimental.persistentPty.list({ sessionID })).map((item) => ({
+        id: item.id,
+        sessionID: item.sessionID,
+        title: item.title,
+        cwd: item.cwd,
+        running: item.status === "running",
+      }))
+    },
+    async snapshot(ptyID) {
+      const snap = await (await required()).experimental.persistentPty.snapshot({ ptyID })
+      return { size: snap.info.size, tail: snap.info.output.tail, checkpoint: snap.checkpoint }
+    },
+    async attach(input) {
+      const api = await required()
+      if (!endpoint) throw new Error("No Supercode server is connected")
+      const token = await api.experimental.persistentPty.connectToken({
+        ptyID: input.ptyID,
+        "x-supercode-ticket": "1",
+      })
+      const url = new URL(
+        `api/experimental/persistent-pty/${encodeURIComponent(input.ptyID)}/connect`,
+        withSlash(endpoint.url),
+      )
+      url.searchParams.set("ticket", token.ticket)
+      url.searchParams.set("cursor", String(input.cursor))
+      url.searchParams.set("attachment_id", input.attachmentID)
+      url.searchParams.set("takeover", String(input.takeover))
+      url.searchParams.set("input_protocol", "1")
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+      const socket = new WebSocket(url)
+      socket.binaryType = "arraybuffer"
+      return socket
+    },
+  }
+
   const transport: SupercodeTransport = {
     status: () => status,
+    terminals,
     conversations,
     connect() {
       if (connecting) return connecting
@@ -467,6 +547,8 @@ export function createSupercodeTransport(options?: {
         id: item.id,
         canonical: item.canonical,
         sandboxes: item.sandboxes,
+        ...(item.name ? { name: item.name } : {}),
+        ...(item.commands?.start ? { setup: item.commands.start } : {}),
       }))
     },
     async worktrees(projectID) {
@@ -494,6 +576,64 @@ export function createSupercodeTransport(options?: {
         if (isWorktreeError(err) && err.data.forceRequired) return "force-required"
         throw err
       }
+    },
+    async branches(directory) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.vcs.branch.list(supercodeLocation(directory))).data
+    },
+    async createWorktree(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.worktree.create(input)).directory
+    },
+    async setSetupCommand(projectID, command) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.project.update({ projectID, commands: { start: command } })
+    },
+    async repoSets() {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.repoSet.list()).map((item) => ({ ...item, members: [...item.members] }))
+    },
+    async createRepoSet(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const made = await ensured.repoSet.create(input)
+      return { ...made, members: [...made.members] }
+    },
+    async removeRepoSet(setID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.repoSet.remove({ setID })
+    },
+    async startRepoTask(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      try {
+        const task = await ensured.repoSet.start(input)
+        return { kind: "started", task: { ...task, members: [...task.members] } }
+      } catch (err) {
+        if (!isRepoSetStartError(err)) throw err
+        return {
+          kind: "failed",
+          projectID: err.projectID,
+          message: err.message,
+          rolledBack: [...err.rolledBack],
+          rollbackFailed: [...err.rollbackFailed],
+        }
+      }
+    },
+    async repoTasks() {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.repoSet.task.list()).map((item) => ({ ...item, members: [...item.members] }))
+    },
+    async removeRepoTask(taskID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.repoSet.task.remove({ taskID })
     },
     async sessionTranscript(sessionID) {
       const ensured = await ensureClient()

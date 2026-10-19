@@ -1572,6 +1572,7 @@ export type WorktreeCreateInput = {
   readonly branch?: string | undefined
   readonly directory?: AbsolutePath | undefined
   readonly name?: string | undefined
+  readonly setup?: boolean | undefined
 }
 export type WorktreeCreateOutput = Worktree.Info
 export type WorktreeCreateOperation<E = never> = (input: WorktreeCreateInput) => Effect.Effect<WorktreeCreateOutput, E>
@@ -1595,6 +1596,75 @@ export interface WorktreeApi<E = never> {
   readonly create: WorktreeCreateOperation<E>
   readonly remove: WorktreeRemoveOperation<E>
   readonly refresh: WorktreeRefreshOperation<E>
+}
+
+export type RepoSetListOutput = ReadonlyArray<{
+  readonly id: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{ readonly projectID: Project.ID; readonly branch?: string | undefined }>
+  readonly timeCreated: number
+}>
+export type RepoSetListOperation<E = never> = () => Effect.Effect<RepoSetListOutput, E>
+
+export type RepoSetCreateInput = {
+  readonly name: string
+  readonly members: ReadonlyArray<{ readonly projectID: Project.ID; readonly branch?: string | undefined }>
+}
+export type RepoSetCreateOutput = {
+  readonly id: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{ readonly projectID: Project.ID; readonly branch?: string | undefined }>
+  readonly timeCreated: number
+}
+export type RepoSetCreateOperation<E = never> = (input: RepoSetCreateInput) => Effect.Effect<RepoSetCreateOutput, E>
+
+export type RepoSetRemoveInput = { readonly setID: string & Brand.Brand<"RepoSet.ID"> }
+export type RepoSetRemoveOutput = void
+export type RepoSetRemoveOperation<E = never> = (input: RepoSetRemoveInput) => Effect.Effect<RepoSetRemoveOutput, E>
+
+export type RepoSetStartInput = {
+  readonly setID: string & Brand.Brand<"RepoSet.ID">
+  readonly name?: string | undefined
+  readonly setup?: boolean | undefined
+}
+export type RepoSetStartOutput = {
+  readonly id: string & Brand.Brand<"RepoSet.TaskID">
+  readonly setID: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{
+    readonly projectID: Project.ID
+    readonly directory: AbsolutePath
+    readonly branch?: string | undefined
+  }>
+  readonly timeCreated: number
+}
+export type RepoSetStartOperation<E = never> = (input: RepoSetStartInput) => Effect.Effect<RepoSetStartOutput, E>
+
+export type RepoSetTaskListOutput = ReadonlyArray<{
+  readonly id: string & Brand.Brand<"RepoSet.TaskID">
+  readonly setID: string & Brand.Brand<"RepoSet.ID">
+  readonly name: string
+  readonly members: ReadonlyArray<{
+    readonly projectID: Project.ID
+    readonly directory: AbsolutePath
+    readonly branch?: string | undefined
+  }>
+  readonly timeCreated: number
+}>
+export type RepoSetTaskListOperation<E = never> = () => Effect.Effect<RepoSetTaskListOutput, E>
+
+export type RepoSetTaskRemoveInput = { readonly taskID: string & Brand.Brand<"RepoSet.TaskID"> }
+export type RepoSetTaskRemoveOutput = void
+export type RepoSetTaskRemoveOperation<E = never> = (
+  input: RepoSetTaskRemoveInput,
+) => Effect.Effect<RepoSetTaskRemoveOutput, E>
+
+export interface RepoSetApi<E = never> {
+  readonly list: RepoSetListOperation<E>
+  readonly create: RepoSetCreateOperation<E>
+  readonly remove: RepoSetRemoveOperation<E>
+  readonly start: RepoSetStartOperation<E>
+  readonly task: { readonly list: RepoSetTaskListOperation<E>; readonly remove: RepoSetTaskRemoveOperation<E> }
 }
 
 export type VcsGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -2700,6 +2770,7 @@ export interface AppApi<E = never> {
   readonly shell: ShellApi<E>
   readonly reference: ReferenceApi<E>
   readonly worktree: WorktreeApi<E>
+  readonly repoSet: RepoSetApi<E>
   readonly vcs: VcsApi<E>
   readonly debug: DebugApi<E>
   readonly migration: MigrationApi<E>
