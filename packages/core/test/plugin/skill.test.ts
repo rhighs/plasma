@@ -68,7 +68,12 @@ describe("SkillPlugin.Plugin", () => {
       yield* SkillPlugin.Plugin.effect(
         host({
           app: { name: "test", version: "1.2.3", channel: "beta" },
-          skill: { list: () => Effect.die("unused skill.list"), transform: skill.transform, reload: skill.reload },
+          skill: {
+            list: () => Effect.die("unused skill.list"),
+            roots: () => Effect.die("unused skill.roots"),
+            transform: skill.transform,
+            reload: skill.reload,
+          },
         }),
       ).pipe(Effect.provide(config()))
       expect((yield* skill.get(Skill.ID.make("report")))?.content).toBe("mine")
