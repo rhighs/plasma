@@ -148,7 +148,8 @@ import {
 } from "../features/settings/model/uiScale"
 import { resolveZoomKeybinding } from "../features/settings/model/zoomKeybinding"
 import { resolveAppShortcut } from "../features/settings/model/appShortcuts"
-import { runUpdateFlow } from "./model/updater"
+import { readAppVersion, runUpdateFlow } from "./model/updater"
+import { SelfInspect } from "../features/self-inspect/ui/SelfInspect"
 import { displayAttachments, prepareAttachments } from "../features/sessions/model/attachments"
 import {
   basename,
@@ -2345,6 +2346,27 @@ function Workspace({
     setComposerFocused(true)
     return session.id
   }, [appendTab, sessionDefaults?.runtimeMode, sidebarCwd])
+
+  const [appVersion, setAppVersion] = useState("0.0.0")
+  useEffect(() => {
+    void readAppVersion().then(setAppVersion)
+  }, [])
+
+  const onInvestigateUi = useCallback(
+    (text: string) => {
+      const session = {
+        ...newWorkspaceSession(sidebarCwd, sessionDefaults?.runtimeMode),
+        title: "Investigate GUI issue",
+        blocks: [{ id: crypto.randomUUID(), role: "user" as const, text, draft: true }],
+      }
+      const tab = newTab(session.id)
+      setSessions((prev) => [...prev, session])
+      appendTab(tab, sidebarCwd)
+      setActiveTabId(tab.id)
+      setComposerFocused(true)
+    },
+    [appendTab, sessionDefaults?.runtimeMode, sidebarCwd],
+  )
 
   const onSelectRemoteSession = useCallback(
     (project: string, remoteSessionId: string) => {
@@ -11134,6 +11156,10 @@ function Workspace({
             onRetry={sessionReminders.refresh}
             onOpenSettings={() => openSettings("general", "notifications")}
             onHeightChange={setReminderNoticesHeight}
+          />
+          <SelfInspect
+            build={{ version: appVersion, sha: null, platform: navigator.platform }}
+            onInvestigate={onInvestigateUi}
           />
           {whatsNewVersion ? (
             <WhatsNewDialog version={whatsNewVersion} onClose={() => setWhatsNewVersion(null)} />
