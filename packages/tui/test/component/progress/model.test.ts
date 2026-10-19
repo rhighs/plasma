@@ -121,6 +121,23 @@ describe("pipeline stages", () => {
     expect(list.map((s) => `${s.name}:${s.mark}`)).toEqual(["lint:done", "fix:active"])
     expect(list[1]!.tasks.map((t) => t.id)).toEqual(["t1"])
   })
+
+  test("a finished stage keeps the agents it ran, including those under a wrapper step", () => {
+    const steps = [
+      step("phase#1", "phase", "Explore"),
+      step("wrap", "step", "Explore"),
+      step("wrap/a", "task", "A"),
+      step("wrap/b", "task", "B"),
+      step("phase#2", "phase", "Implement", "running"),
+      step("impl", "task", "Implement", "running"),
+    ]
+    const list = stages(run("running", "custom"), steps, [
+      task("ta", "completed", { workflow: { runID: "wfr_1", stepID: "wrap/a" } }),
+      task("tb", "completed", { workflow: { runID: "wfr_1", stepID: "wrap/b" } }),
+      task("ti", "running", { workflow: { runID: "wfr_1", stepID: "impl" } }),
+    ])
+    expect(list.map((s) => `${s.name}:${s.mark}:${s.tasks.length}`)).toEqual(["explore:done:2", "implement:active:1"])
+  })
 })
 
 describe("agent tree", () => {

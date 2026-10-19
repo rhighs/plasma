@@ -223,11 +223,38 @@ test("a live run is a tree: the run expands into phases, a phase into its steps"
         data: { step: unit },
       })
     }
+    for (const [index, [id, stepID, status]] of (
+      [
+        ["tsk_a", "plan", "completed"],
+        ["tsk_b", "impl", "running"],
+        ["tsk_c", "impl", "running"],
+      ] as const
+    ).entries()) {
+      setup.events.emit({
+        id: `evt_task_${index}`,
+        created: 20 + index,
+        type: "task.updated",
+        data: {
+          task: {
+            id,
+            title: id,
+            parentID: parent.id,
+            status,
+            dependencies: [],
+            background: false,
+            time: { created: 1, updated: 2 },
+            workflow: { runID: run.id, stepID },
+          },
+        },
+      })
+    }
     const tree = await setup.waitForFrame((candidate) => candidate.includes("ultra") && candidate.includes("1 plan"))
     // The run is a node with its own arrow, mark and phase count; phases hang under it.
     expect(tree).toContain("▾ ◐ ultra")
     expect(tree).toContain("▸ ✓ 1 plan")
     expect(tree).toContain("▸ ◐ 2 implement")
+    expect(tree).toContain("1/1")
+    expect(tree).toContain("2 agents")
     // A phase's steps stay out of the way until the phase opens.
     expect(tree).not.toContain("Sketch the tree")
 
