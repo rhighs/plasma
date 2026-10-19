@@ -108,6 +108,7 @@ import type { SessionFolderTarget } from "../model/sessionFolders"
 import { markLinkedSessionUpdateSeen } from "../../inbox/model/linkedSessionSeen"
 import { SupercodeWorkflowPanel } from "../../orchestration/ui/SupercodeWorkflowPanel"
 import { SupercodePresentationCard } from "../../cards/ui/SupercodePresentationCard"
+import { BrowserPane } from "../../browser/ui/BrowserPane"
 import { RemoteSession } from "../../connections/ui/RemoteSession"
 import { isRemoteProjectPath } from "../../projects/model/recents"
 import type { HostSession } from "../../connections/model/protocol"
@@ -918,6 +919,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
               sessionID={session.providerSessionId}
               onNavigate={() => onOpenDiff(undefined, { sessionId: session.id, cwd: workCwd })}
             />
+          ) : null}
+          {session.harness === "supercode" && session.providerSessionId && !remote ? (
+            <BrowserPane sessionID={session.providerSessionId} />
           ) : null}
           {dockComposer ? (
             <div

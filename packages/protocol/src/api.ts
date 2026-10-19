@@ -37,6 +37,7 @@ import { RepoSetGroup } from "./groups/repo-set.js"
 import { VcsGroup } from "./groups/vcs.js"
 import { MigrationGroup } from "./groups/migration.js"
 import { ConfigGroup } from "./groups/config.js"
+import { BrowserGroup } from "./groups/browser.js"
 import { ChannelGroup, MailboxGroup, TaskGroup, TeamGroup, WorkflowGroup } from "./groups/orchestration.js"
 
 type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
@@ -105,6 +106,7 @@ type ApiGroups<
   | typeof TaskGroup
   | typeof MailboxGroup
   | typeof ChannelGroup
+  | typeof BrowserGroup
   | typeof WorkflowGroup
   | typeof TeamGroup
   | LocationGroups<LocationId>
@@ -204,6 +206,7 @@ const makeApiFromGroup = <
     .add(TaskGroup)
     .add(MailboxGroup)
     .add(ChannelGroup)
+    .add(BrowserGroup)
     .add(WorkflowGroup)
     .add(TeamGroup)
     .annotateMerge(

@@ -70,6 +70,7 @@ export const groupNames = {
   "server.task": "task",
   "server.mailbox": "mailbox",
   "server.channel": "channel",
+  "server.browser": "browser",
   "server.workflow": "workflow",
   "server.team": "team",
 } as const

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Supercode Browser Bridge",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Connects this Chrome profile to Supercode's browser plugin so the agent can drive your real tabs and sessions.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1taX1xdbCRa3IeDAqSAl+ljZ+E1u1o5bptuTlSWfPLJ5pHAL/apfNw7fj/vQeDhU+MwWLSEjudVyXT0kEAI1IQLNrCahA8HWEnyY065HuHhr7+7+t3br4zOSm/V8o+nu4DGx1eNW49fEd5lQ5RdvyAA1rfsrLjtWyB1J4ULzcikmj1ECJD2MUYo+PYbU/QMo2Z8GT3MRGbHxb3elRLBPI++T22b4504YQJB5mGuxUSJu7WUDrD9Xos1f74uDtlZswSEnkEmSqASiaLCvuL4VWQniNqkr1eX7lZo5/yfpOV7SWkPmt9riCbZ12ciBNLVzcghak2c/nN3jeJR0KRJx8wIDAQAB",

@@ -39,7 +39,7 @@ function hello() {
     t: "hello",
     version: chrome.runtime.getManifest().version,
     browser: navigator.userAgent,
-    capabilities: ["page.text", "page.navigate", "page.pointer.selector"],
+    capabilities: ["page.text", "page.navigate", "page.pointer.selector", "page.screenshot"],
   })
 }
 
@@ -389,6 +389,13 @@ async function handleRequest(method, params) {
       await chrome.tabs.update(tab.id, { url })
       const loaded = await waitForLoad(tab.id)
       return { tabId: tab.id, url, loaded }
+    }
+    case "page.screenshot": {
+      const tab = await resolveTab(params?.tabId)
+      await waitForLoad(tab.id)
+      await ensureAttached(tab.id)
+      const shot = await cdp(tab.id, "Page.captureScreenshot", { format: "png" })
+      return { tabId: tab.id, data: shot.data }
     }
     default:
       throw new Error(`unknown method: ${method}`)

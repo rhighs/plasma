@@ -326,6 +326,13 @@ import type {
   ChannelMembersOutput,
   ChannelDeleteInput,
   ChannelDeleteOutput,
+  BrowserStatusOutput,
+  BrowserPageListInput,
+  BrowserPageListOutput,
+  BrowserNavigateInput,
+  BrowserNavigateOutput,
+  BrowserScreenshotInput,
+  BrowserScreenshotOutput,
   WorkflowDefinitionListInput,
   WorkflowDefinitionListOutput,
   WorkflowListInput,
@@ -2764,6 +2771,50 @@ export function make(options: ClientOptions) {
             successStatus: 204,
             declaredStatuses: [400, 401, 404],
             empty: true,
+          },
+          requestOptions,
+        ),
+    },
+    browser: {
+      status: (requestOptions?: RequestOptions) =>
+        request<BrowserStatusOutput>(
+          { method: "GET", path: `/api/browser`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
+          requestOptions,
+        ),
+      page: {
+        list: (input: BrowserPageListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: BrowserPageListOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/browser/page`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 404, 409, 503],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+      },
+      navigate: (input: BrowserNavigateInput, requestOptions?: RequestOptions) =>
+        request<BrowserNavigateOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/browser/navigate`,
+            body: { url: input["url"], tabId: input["tabId"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      screenshot: (input: BrowserScreenshotInput, requestOptions?: RequestOptions) =>
+        request<BrowserScreenshotOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/browser/screenshot`,
+            body: { tabId: input["tabId"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 404, 409, 503],
+            empty: false,
           },
           requestOptions,
         ),
