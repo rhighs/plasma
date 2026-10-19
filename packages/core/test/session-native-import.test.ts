@@ -141,6 +141,8 @@ describe("SessionNativeImport", () => {
       expect(first.deduped).toBe(false)
       expect(again.deduped).toBe(true)
       expect(again.session.id).toBe(first.session.id)
+      expect(first.session.model).toBeUndefined()
+      expect((yield* sessions.get(first.session.id)).model).toBeUndefined()
       expect(first.session.metadata).toMatchObject({
         nativeImport: { source: "claude", sourceID: "claude-1", capabilities: { nativeResume: false } },
       })

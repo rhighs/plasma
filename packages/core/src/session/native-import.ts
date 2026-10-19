@@ -136,7 +136,6 @@ const layer = Layer.effect(
               id,
               projectID: project.id,
               agent,
-              model,
               cost: Money.USD.zero,
               tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
               time: { created: DateTime.makeUnsafe(first.time), updated: DateTime.makeUnsafe(last.time) },
