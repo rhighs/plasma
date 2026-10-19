@@ -457,6 +457,26 @@ export type SessionContextBreakdownOutput = {
       | "other"
     readonly tokens: number
   }>
+  readonly items: ReadonlyArray<{
+    readonly category:
+      | "system"
+      | "instructions"
+      | "skills"
+      | "conversation"
+      | "tool_results"
+      | "compaction"
+      | "tools"
+      | "mcp"
+      | "other"
+    readonly label: string
+    readonly source?: string | undefined
+    readonly tokens: number
+  }>
+  readonly omitted: ReadonlyArray<{
+    readonly server: string
+    readonly status: "pending" | "disabled" | "failed" | "needs_auth"
+    readonly error?: string | undefined
+  }>
   readonly compaction?:
     | { readonly messageID: SessionMessage.ID; readonly reason: "auto" | "manual"; readonly time: DateTime.Utc }
     | undefined
@@ -1083,8 +1103,13 @@ export type SkillListInput = { readonly location?: { readonly directory?: string
 export type SkillListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Skill.ListEntry> }
 export type SkillListOperation<E = never> = (input?: SkillListInput) => Effect.Effect<SkillListOutput, E>
 
+export type SkillRootsInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type SkillRootsOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Skill.Root> }
+export type SkillRootsOperation<E = never> = (input?: SkillRootsInput) => Effect.Effect<SkillRootsOutput, E>
+
 export interface SkillApi<E = never> {
   readonly list: SkillListOperation<E>
+  readonly roots: SkillRootsOperation<E>
 }
 
 export type WatchListInput = { readonly sessionID?: Session.ID | undefined }

@@ -11,6 +11,7 @@ import type {
   McpServer,
   PresentationDescriptor,
   PresentationOutcome,
+  SessionContextBreakdownOutput,
   SessionInfo,
   SessionNativeImportPreview,
   SessionNativeImportSource,
@@ -20,6 +21,7 @@ import type {
   WorkflowDetail,
   WorkflowRun1,
   SessionMetadata,
+  SkillRoot,
 } from "@supercode/client"
 import type { HarnessEvent } from "../../core/types"
 import type { WorkerSource } from "../../../../features/orchestration/model/workerTree"
@@ -49,6 +51,10 @@ export type SupercodeCatalog = {
 }
 
 export type WorkerTranscript = { session: SessionInfo; messages: SessionMessageInfo[] }
+
+export type SupercodeContextInspection = Omit<SessionContextBreakdownOutput, "omitted"> & {
+  omitted: { server: string; status: SessionContextBreakdownOutput["omitted"][number]["status"] }[]
+}
 
 export type WorkerSnapshot = { sources: WorkerSource[]; running: string[]; approvals: string[] }
 
@@ -139,6 +145,8 @@ export type SupercodeTransport = {
     description?: string
   }): Promise<AgentInfo>
   updateAgent(input: { directory: string; id: string; description: string }): Promise<AgentInfo>
+  skillRoots(directory?: string): Promise<SkillRoot[]>
+  contextBreakdown(sessionID: string): Promise<SupercodeContextInspection>
   mcp(directory?: string): Promise<McpServer[]>
   mcpAct(directory: string, server: string, action: SupercodeMcpAction): Promise<void>
   mcpAdd(directory: string, server: string, config: McpAddInput["config"]): Promise<void>
@@ -394,6 +402,20 @@ export function createSupercodeTransport(options?: {
           ...supercodeLocation(input.directory),
         })
       ).data
+    },
+    async skillRoots(directory) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.skill.roots(supercodeLocation(directory))).data
+    },
+    async contextBreakdown(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const breakdown = await ensured.session.contextBreakdown({ sessionID })
+      return {
+        ...breakdown,
+        omitted: breakdown.omitted.map((server) => ({ server: server.server, status: server.status })),
+      }
     },
     async mcp(directory) {
       const ensured = await ensureClient()

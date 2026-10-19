@@ -40,6 +40,30 @@ export const Info = Schema.Struct({
     description:
       "Estimated share of `total` per category: characters over four per part, scaled so the categories add up to `total`.",
   }),
+  items: Schema.Array(
+    Schema.Struct({
+      category: Category,
+      label: Schema.String.annotate({
+        description: "What the entry is: an instruction source key, a tool name, or a history message type.",
+      }),
+      source: Schema.String.pipe(optional).annotate({
+        description: "Provenance: the MCP server that supplied a tool definition.",
+      }),
+      tokens: NonNegativeInt,
+    }),
+  ).annotate({
+    description:
+      "What enters the next request, entry by entry, on the same scale as `categories`; history messages are grouped by type.",
+  }),
+  omitted: Schema.Array(
+    Schema.Struct({
+      server: Schema.String,
+      status: Schema.Literals(["pending", "disabled", "failed", "needs_auth"]),
+      error: Schema.String.pipe(optional),
+    }),
+  ).annotate({
+    description: "MCP servers that are not connected, so none of their tools or guidance are in the request.",
+  }),
   compaction: Schema.Struct({
     messageID: SessionMessage.ID,
     reason: Schema.Literals(["auto", "manual"]),

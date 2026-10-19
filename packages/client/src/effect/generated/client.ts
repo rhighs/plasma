@@ -200,6 +200,8 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  SkillRootsInput,
+  SkillRootsOutput,
   WatchListInput,
   WatchListOutput,
   WatchStartInput,
@@ -1321,7 +1323,15 @@ const EndpointSkillList = (raw: RawClient["server.skill"]) => (input?: SkillList
     raw["skill.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
-const adaptGroupSkill = (raw: RawClient["server.skill"]) => ({ list: EndpointSkillList(raw) })
+const EndpointSkillRoots = (raw: RawClient["server.skill"]) => (input?: SkillRootsInput) =>
+  preserveEffect<SkillRootsOutput>()(
+    raw["skill.roots"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupSkill = (raw: RawClient["server.skill"]) => ({
+  list: EndpointSkillList(raw),
+  roots: EndpointSkillRoots(raw),
+})
 
 const EndpointWatchList = (raw: RawClient["server.watch"]) => (input?: WatchListInput) =>
   preserveEffect<WatchListOutput>()(
