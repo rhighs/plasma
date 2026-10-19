@@ -38,6 +38,8 @@ export type SupercodeCatalog = {
   defaultModel?: { id: string; providerID: string; variant?: string }
 }
 
+export type WorkerTranscript = { session: SessionInfo; messages: SessionMessageInfo[] }
+
 export type WorkerSnapshot = { sources: WorkerSource[]; running: string[]; approvals: string[] }
 
 export type SupercodeSkill = { id: string; name: string; description: string; path: string }
@@ -146,6 +148,8 @@ export type SupercodeTransport = {
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
   interrupt(sessionID: string): Promise<void>
   workerSnapshot(rootID: string): Promise<WorkerSnapshot | null>
+  workerTranscript(sessionID: string): Promise<WorkerTranscript | null>
+  markViewed(sessionID: string, idle: number): Promise<void>
   compact(sessionID: string): Promise<void>
   conversations: SupercodeConversationsApi
   sessionMetadata(sessionID: string): Promise<SessionMetadata>
@@ -247,7 +251,7 @@ export function createSupercodeTransport(options?: {
     },
   }
 
-  return {
+  const transport: SupercodeTransport = {
     status: () => status,
     conversations,
     connect() {
@@ -542,6 +546,17 @@ export function createSupercodeTransport(options?: {
         approvals: [...new Set((requests.data ?? []).map((req) => req.sessionID))],
       }
     },
+    async workerTranscript(sessionID) {
+      return transport.sessionTranscript(sessionID).catch((err: unknown) => {
+        if ((err as { _tag?: string } | null)?._tag === "SessionNotFoundError") return null
+        throw err
+      })
+    },
+    async markViewed(sessionID, idle) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.session.view({ sessionID, idle })
+    },
     async compact(sessionID) {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
@@ -680,6 +695,7 @@ export function createSupercodeTransport(options?: {
       }
     },
   }
+  return transport
 }
 
 function toWorkerSource(info: SessionInfo): WorkerSource {

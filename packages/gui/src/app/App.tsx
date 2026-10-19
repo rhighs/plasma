@@ -53,6 +53,7 @@ import {
   withOrchestrationProposal,
   type OrchestrationProposal,
 } from "../features/orchestration/model/orchestrationPlan"
+import { SupercodeWorkerDock } from "../features/orchestration/ui/SupercodeWorkerDock"
 import { discoverOrchestrationSettings } from "../features/orchestration/model/orchestrationCatalog"
 import {
   attachOrchestrationWorkers,
@@ -1578,6 +1579,10 @@ function Workspace({
   const active =
     sessions.find((session) => session.id === activeTab?.focusedId) ??
     sessions.find((session) => activeTab && leafIds(activeTab.layout).includes(session.id))
+  const focusTabSession = (sessionId: string) =>
+    setTabs((prev) =>
+      prev.map((tab) => (tab.id === activeTabId ? { ...tab, focusedId: sessionId, diffFocused: false } : tab)),
+    )
   const assistantViewSession = assistantViewId ? sessions.find((session) => session.id === assistantViewId) : undefined
   const assistantCovers = !!assistantViewId
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : []
@@ -10939,6 +10944,13 @@ function Workspace({
                                 )
                               })}
                           </div>
+                          {!assistantCovers && active?.harness === "supercode" && active.providerSessionId ? (
+                            <SupercodeWorkerDock
+                              key={active.providerSessionId}
+                              rootID={active.providerSessionId}
+                              onFocusRoot={() => focusTabSession(active.id)}
+                            />
+                          ) : null}
                         </div>
                       </div>
                       {[...linkedWorkItemPanels.values()].map((panel) => (

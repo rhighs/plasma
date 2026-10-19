@@ -291,6 +291,12 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     workerSnapshot(rootID) {
       return transport.workerSnapshot(rootID)
     },
+    workerTranscript(sessionID) {
+      return transport.workerTranscript(sessionID)
+    },
+    markWorkerViewed(sessionID, idle) {
+      return transport.markViewed(sessionID, idle)
+    },
     listSkills(directory) {
       return transport.skills(directory)
     },

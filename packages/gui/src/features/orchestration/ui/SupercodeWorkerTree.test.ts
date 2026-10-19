@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { registerHarness } from "../../../integrations/harness/core/registry"
 import { createSupercodeAdapter } from "../../../integrations/harness/providers/supercode/supercodeAdapter"
 import type { SupercodeTransport } from "../../../integrations/harness/providers/supercode/supercodeTransport"
+import { resetWorkerDocks, workerDock } from "../model/workerDockStore"
 import { SupercodeWorkerTree } from "./SupercodeWorkerTree"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -14,6 +15,7 @@ let root: Root
 
 beforeEach(() => {
   localStorage.clear()
+  resetWorkerDocks()
   host = document.createElement("div")
   document.body.append(host)
   root = createRoot(host)
@@ -45,9 +47,11 @@ describe("SupercodeWorkerTree", () => {
     expect(snap).toHaveBeenCalledWith("root")
     expect(host.querySelector("[data-worker='kid']")?.getAttribute("data-status")).toBe("running")
     act(() => (host.querySelector("[data-worker='kid']") as HTMLElement).click())
-    expect(onSelectRoot).not.toHaveBeenCalled()
-    act(() => (host.querySelector("[data-worker='root']") as HTMLElement).click())
     expect(onSelectRoot).toHaveBeenCalledOnce()
+    expect(workerDock("root").get()).toMatchObject({ panes: ["kid"], selected: "kid" })
+    act(() => (host.querySelector("[data-worker='root']") as HTMLElement).click())
+    expect(onSelectRoot).toHaveBeenCalledTimes(2)
+    expect(workerDock("root").get().selected).toBeUndefined()
   })
 
   it("renders nothing for a session without children or an unknown session", async () => {
