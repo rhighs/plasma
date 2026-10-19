@@ -198,6 +198,40 @@ describe("ConversationsPage", () => {
     expect(button("Delete channel")).toBeUndefined()
   })
 
+  it("marks read only at the latest post, shows the unread count and surfaces mark failures", async () => {
+    const server = fakeServer()
+    server.add(1, "first")
+    await mount(server)
+    await until(() => text().includes("first"))
+    const log = host.querySelector<HTMLElement>('[role="log"]')!
+    Object.defineProperties(log, {
+      scrollHeight: { value: 1000, configurable: true },
+      clientHeight: { value: 100, configurable: true },
+      scrollTop: { value: 0, configurable: true, writable: true },
+    })
+    await act(async () => void log.dispatchEvent(new Event("scroll")))
+    server.state.unread = 2
+    server.add(2, "second")
+    server.emit("channel.posted")
+    await until(() => text().includes("2 unread"))
+    await settle(150)
+    expect(server.state.markReads).toBe(0)
+    expect(text()).toContain("2 unread")
+    await click(button("Mark read"))
+    await until(() => server.state.markReads === 1)
+    await until(() => !text().includes("unread"))
+  })
+
+  it("shows a failed mark read instead of swallowing it", async () => {
+    const server = fakeServer({ unread: 1 })
+    server.add(1, "first")
+    server.api.markRead = async () => {
+      throw new Error("mark failed")
+    }
+    await mount(server)
+    await until(() => text().includes("mark failed"))
+  })
+
   it("sends with a durable id, shows the confirmed post and clears the draft", async () => {
     const server = fakeServer()
     const store = memoryStore()

@@ -129,9 +129,13 @@ export function useConversations(opts: { sessionID: string; api: ConversationsAp
     void loadPosts(channelID).catch((err) => setError(errText(err)))
   }, [channelID, loadPosts])
 
-  useEffect(() => {
-    if (channelID && unread > 0) void api.markRead({ sessionID, channelID }).catch(() => undefined)
-  }, [api, sessionID, channelID, unread])
+  const markRead = useCallback(async () => {
+    if (!channelID) return
+    await api
+      .markRead({ sessionID, channelID })
+      .then(load)
+      .catch((err) => setError(errText(err)))
+  }, [api, channelID, load, sessionID])
 
   useEffect(() => {
     const ctl = new AbortController()
@@ -248,5 +252,7 @@ export function useConversations(opts: { sessionID: string; api: ConversationsAp
     remove,
     select,
     reload,
+    unread,
+    markRead,
   }
 }

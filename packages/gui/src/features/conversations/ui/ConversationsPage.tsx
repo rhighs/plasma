@@ -146,19 +146,23 @@ function Conversations({
       setUnseen((n) => unseenAfter(prev, len, false, n))
     }
     prevLen.current = len
-  }, [lines.length, conv.intents.length, sel?.key])
+    if (stick.current && lines.length > 0 && conv.unread > 0) void conv.markRead()
+  }, [lines.length, conv.intents.length, sel?.key, conv.unread])
 
   const onScroll = () => {
     const el = scroll.current
     if (!el) return
     stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4
-    if (stick.current) setUnseen(0)
+    if (!stick.current) return
+    setUnseen(0)
+    if (conv.unread > 0) void conv.markRead()
   }
   const latest = () => {
     stick.current = true
     const el = scroll.current
     if (el) el.scrollTop = el.scrollHeight
     setUnseen(0)
+    if (conv.unread > 0) void conv.markRead()
   }
 
   const submit = (e: FormEvent) => {
@@ -272,6 +276,12 @@ function Conversations({
                   ? `${conv.members.length} member${conv.members.length === 1 ? "" : "s"}`
                   : "Read only: agent messages are observed, not sent from here"}
               </span>
+              {conv.unread > 0 ? (
+                <>
+                  <span className="shrink-0 text-[12px] text-content/70">{conv.unread} unread</span>
+                  <SecondaryButton onClick={() => void conv.markRead()}>Mark read</SecondaryButton>
+                </>
+              ) : null}
               {!conv.live ? <span className="shrink-0 text-[12px] text-content/55">Reconnecting…</span> : null}
               {channel ? (
                 confirming ? (
