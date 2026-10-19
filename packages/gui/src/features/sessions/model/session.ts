@@ -66,6 +66,8 @@ export type EditedResendRejection = {
 }
 export type ComposerTurnOptions = {
   intent?: TurnIntent
+  /** Resolved server skill IDs, never skill bodies; only used by Supercode. */
+  skillIDs?: readonly string[]
   resendEdited?: boolean
   /** Restore an edited prompt when the resend rejects asynchronously. */
   onResendRejected?: (recovery: EditedResendRejection) => void
@@ -250,6 +252,7 @@ export type QueuedMessage = {
   /** User bubble already shown optimistically in an Assistant's conversation. */
   blockId?: string
   text: string
+  skillIDs?: readonly string[]
   attachments: Attachment[]
   noteCard?: NoteComposerCard
   handoffCard?: HandoffComposerCard
@@ -418,6 +421,8 @@ export type Session = {
   harness: HarnessId
   model: string
   modelSettings: Record<string, string>
+  /** In-memory request; the effective model stays unchanged until the server confirms. */
+  pendingModelSwitch?: { model: string; settings: Record<string, string>; status: "pending" | "error"; error?: string }
   runtimeMode: RuntimeMode
   title: string
   /** Project / working directory for this session. */

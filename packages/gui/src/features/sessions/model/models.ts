@@ -113,6 +113,7 @@ const EMPTY_MODELS: AgentModel[] = []
 
 let overlays: Partial<Record<HarnessId, AgentModel[]>> = {}
 let overlayDefaults: Partial<Record<HarnessId, string>> = {}
+let supercodeCatalogFailure: string | undefined
 let catalogVersion = 0
 const listeners = new Set<() => void>()
 
@@ -135,12 +136,25 @@ export function getModelSnapshot(): number {
   return catalogVersion
 }
 
-export function setHarnessModels(harness: HarnessId, models: AgentModel[]) {
+export function setHarnessModels(harness: HarnessId, models: AgentModel[], effectiveDefault?: string) {
+  if (harness === "supercode") supercodeCatalogFailure = undefined
   overlays = { ...overlays, [harness]: models }
   overlayDefaults = {
     ...overlayDefaults,
-    [harness]: pickDefaultId(harness, models),
+    [harness]:
+      effectiveDefault && models.some((model) => model.id === effectiveDefault)
+        ? effectiveDefault
+        : pickDefaultId(harness, models),
   }
+  emit()
+}
+
+export function supercodeCatalogError(): string | undefined {
+  return supercodeCatalogFailure
+}
+
+export function setSupercodeCatalogError(message: string) {
+  supercodeCatalogFailure = message
   emit()
 }
 
@@ -153,6 +167,7 @@ export function hasLiveCatalog(harness: HarnessId): boolean {
 export function resetHarnessModelOverlays() {
   overlays = {}
   overlayDefaults = {}
+  supercodeCatalogFailure = undefined
   emit()
 }
 
@@ -216,9 +231,23 @@ function lookupModel(id: string): AgentModel | undefined {
 
 export function resolveModel(harness: HarnessId, id?: string): AgentModel {
   const available = modelsFor(harness)
+  if (harness === "supercode" && available.length === 0)
+    return {
+      id: id ?? "supercode:default",
+      harness,
+      name: "Server model unavailable",
+      nativeId: "",
+    }
   if (id) {
     const exact = findModel(id)
     if (exact && exact.harness === harness) return exact
+    if (harness === "supercode" && id !== "supercode:default")
+      return {
+        id,
+        harness,
+        name: `Unavailable · ${id.replace(/^supercode:/, "")}`,
+        nativeId: "",
+      }
     const slug = nativeIdFrom(id)
     const byNative = available.find((model) => (model.nativeId ?? nativeIdFrom(model.id)) === slug)
     if (byNative) return byNative
@@ -399,6 +428,7 @@ export function modelEffortLabel(model: AgentModel, values?: Record<string, stri
 /** Last chosen effort/fast/etc., applied to any model that supports those values. */
 export function preferredModelSettings(model: AgentModel, current?: Record<string, string>): Record<string, string> {
   if (modelsFor(model.harness).length === 0) return { ...current }
+  if (model.harness === "supercode") return mergeModelSettings(model, current)
   return mergeModelSettings(model, {
     ...current,
     ...loadLastModelSettings(),
@@ -589,6 +619,7 @@ export function saveDefaultModel(harness: HarnessId, model: string) {
 
 /** User-picked model for a provider, else the catalog default. */
 export function preferredModelId(harness: HarnessId): string {
+  if (harness === "supercode") return defaultModelId(harness)
   const saved = loadDefaultModels()[harness]
   if (saved) return saved
   const last = loadLastModelChoice()

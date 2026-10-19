@@ -12,6 +12,7 @@ type Props = {
   cwd: string
   compact?: boolean
   showCreate?: boolean
+  status?: string | null
   error?: string | null
   busy?: boolean
   onActive: (index: number) => void
@@ -29,6 +30,7 @@ export function SkillPicker({
   cwd,
   compact = false,
   showCreate = true,
+  status,
   error,
   busy,
   onActive,
@@ -57,6 +59,11 @@ export function SkillPicker({
         />
       ) : (
         <>
+          {status ? (
+            <p role="status" className="px-3 py-2 text-[12px] text-content/60">
+              {status}
+            </p>
+          ) : null}
           <SkillList
             skills={skills}
             query={query}
@@ -312,6 +319,7 @@ function ScopeButton({
 }
 
 function scopeLabel(skill: Skill): string {
+  if (skill.kind === "server") return "server"
   if (skill.kind === "native") {
     return skill.origin ? `${skill.source} · ${skill.origin}` : skill.source
   }

@@ -617,6 +617,12 @@ export type V2EventServerConnected = {
   data: {}
 }
 
+export type ModelCatalog = {
+  providers: Array<{ id: string; name: string }>
+  models: Array<{ id: string; providerID: string; name: string; variants: Array<string>; contextWindow: number }>
+  defaultModel?: ModelRef
+}
+
 export type ModelSettings = { compaction?: ProviderCompaction } & { [x: string]: any }
 
 export type ConfigModelSettings = { compaction?: ProviderCompaction } & { [x: string]: JsonValue | null }
@@ -666,6 +672,20 @@ export type SessionMessageModelSelected = {
 }
 
 export type SessionGenerateResponse = { data: { text: string; agent: string; model: ModelRef } }
+
+export type ConfigSettingsSummary = {
+  model?: ModelRef
+  modelSource: "configured" | "default" | "unavailable"
+  globalModel?: ModelRef
+  globalDiffers: boolean
+  tiers: Array<{
+    tier: "fast" | "standard" | "strong"
+    model?: ModelRef
+    globalModel?: ModelRef
+    globalDiffers: boolean
+  }>
+  agents: Array<{ id: string; model: ModelRef; globalModel?: ModelRef; globalDiffers: boolean }>
+}
 
 export type PromptFileAttachment = {
   data: PromptBase64
@@ -6025,6 +6045,12 @@ export type MessageListInput = {
 
 export type MessageListOutput = SessionMessagesResponse
 
+export type ModelSafeCatalogInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type ModelSafeCatalogOutput = { location: LocationPublicRef; data: ModelCatalog }
+
 export type ModelListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
 }
@@ -7014,6 +7040,56 @@ export type WebsearchQueryOutput = {
   location: LocationPublicRef
   data: { providerID: string; results: Array<WebSearchResult> }
 }
+
+export type ConfigSafeSettingsInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type ConfigSafeSettingsOutput = ConfigSettingsSummary
+
+export type ConfigUpdateSafeSettingsInput = {
+  readonly model?: {
+    readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    readonly model_tiers?: {
+      readonly fast?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly standard?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly strong?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    }
+    readonly agents?: {
+      readonly [x: string]: {
+        readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      }
+    }
+  }["model"]
+  readonly model_tiers?: {
+    readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    readonly model_tiers?: {
+      readonly fast?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly standard?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly strong?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    }
+    readonly agents?: {
+      readonly [x: string]: {
+        readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      }
+    }
+  }["model_tiers"]
+  readonly agents?: {
+    readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    readonly model_tiers?: {
+      readonly fast?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly standard?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      readonly strong?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+    }
+    readonly agents?: {
+      readonly [x: string]: {
+        readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string } | null
+      }
+    }
+  }["agents"]
+}
+
+export type ConfigUpdateSafeSettingsOutput = void
 
 export type ConfigGetInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

@@ -33,7 +33,6 @@ export type PickerAssistants = {
   /** The Assistant open in the main area; then no project is the current one. */
   activeId?: string
   onOpen: (assistantId: string) => void
-  onCreate?: () => void
 }
 
 type Props = {
@@ -411,21 +410,8 @@ export function ProjectPickerPopover({
           <p className="px-2.5 py-5 text-center text-[12px] text-content/45">{emptyMessage}</p>
         )}
       </div>
-      {onOpenProject || assistants?.onCreate ? (
+      {onOpenProject ? (
         <div className="shrink-0 border-t border-stroke p-1.5">
-          {assistants?.onCreate ? (
-            <button
-              type="button"
-              onClick={() => {
-                onDismiss()
-                assistants.onCreate?.()
-              }}
-              className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-content/75 hover:bg-content/8 hover:text-content"
-            >
-              <Plus className="size-4 shrink-0" strokeWidth={1.75} />
-              <span>New assistant</span>
-            </button>
-          ) : null}
           {onOpenProject ? (
             <button
               type="button"

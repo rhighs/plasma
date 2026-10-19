@@ -2850,64 +2850,6 @@ html.theme-light .assistant-pill {
   }
 }
 
-/* Assistant intro: the mascots march in and line up, then the user's assistant drops
-   into the spotlight. Every step holds its end state, so reduced motion just
-   skips to the final scene. */
-.assistant-intro-march {
-  animation: assistant-intro-march 700ms var(--delay) cubic-bezier(0.2, 0.8, 0.3, 1)
-    both;
-}
-
-.assistant-intro-march .assistant-intro-hop {
-  animation: assistant-intro-hop 175ms var(--delay) ease-out 4 alternate;
-}
-
-.assistant-intro-drop {
-  transform-origin: bottom center;
-  animation: assistant-intro-drop 650ms 1350ms ease-in both;
-}
-
-@keyframes assistant-intro-march {
-  from {
-    transform: translateX(var(--from));
-  }
-}
-
-@keyframes assistant-intro-hop {
-  to {
-    transform: translateY(-5px);
-  }
-}
-
-@keyframes assistant-intro-drop {
-  0% {
-    transform: translateY(-240px);
-  }
-  55% {
-    transform: translateY(0);
-  }
-  68% {
-    transform: scale(1.16, 0.82);
-    animation-timing-function: ease-out;
-  }
-  84% {
-    transform: translateY(-10px) scale(0.95, 1.06);
-  }
-  100% {
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .assistant-intro * {
-    animation-duration: 1ms !important;
-    animation-delay: 0s !important;
-  }
-  .assistant-intro .assistant-intro-hop {
-    animation: none !important;
-  }
-}
-
 @keyframes shimmer-text {
   from {
     background-position: 100% center;

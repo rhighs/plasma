@@ -5,6 +5,7 @@ import type { PrContent } from "../../../features/source-control/model/gitText"
 import { hasLiveCatalog } from "../../../features/sessions/model/models"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 import type { NativeCommandProvider } from "./nativeCommands"
+import type { SupercodeSkill } from "../providers/supercode/supercodeTransport"
 import type {
   ApprovalDecision,
   CompactContextInput,
@@ -68,10 +69,15 @@ export type HarnessAdapter = {
   forgetSession(sessionId: string): Promise<void>
   /** Seed resume state from a restored Supercode session. */
   bindSession(threadId: string, providerSessionId: string, cwd: string, providerAccountId?: string): void
+  /** Persist an existing server session's model before allowing its next prompt. */
+  switchModel?(threadId: string, model: string, settings: Record<string, string>): Promise<void>
+  readModel?(threadId: string): Promise<{ id: string; providerID: string; variant?: string } | undefined>
   /** Seed provider task state from a restored session's persisted panels. */
   restoreTaskLists?(threadId: string, lists: TaskListMeta[]): void
   /** Refresh the model catalog overlay when supported. */
   refreshCatalog?(directory?: string): Promise<void>
+  /** Location-scoped server skill metadata, not desktop skill files or bodies. */
+  listSkills?(directory: string): Promise<SupercodeSkill[]>
   /** Optional LLM tab title for the first turn. */
   generateTitle?(input: TitleInput): Promise<GeneratedSessionTitle | null>
   /** Optional LLM commit message from staged changes. */

@@ -64,7 +64,13 @@ vi.mock("../../../shared/ui/Popover", () => ({
 }))
 
 import { ModelControlPills, ModelPicker } from "./ModelPicker"
-import { resetHarnessModelOverlays, saveRecentModelChoice, setHarnessModels } from "../model/models"
+import {
+  resetHarnessModelOverlays,
+  resolveModel,
+  saveRecentModelChoice,
+  setHarnessModels,
+  setSupercodeCatalogError,
+} from "../model/models"
 
 let container: HTMLDivElement
 let root: Root
@@ -119,6 +125,76 @@ function inputText(input: HTMLInputElement, value: string) {
 }
 
 describe("model picker", () => {
+  it("shows the server default rather than the first model and keeps a failed catalog visibly failed", () => {
+    setHarnessModels(
+      "supercode",
+      [
+        {
+          id: "supercode:custom/alpha",
+          harness: "supercode",
+          name: "Alpha",
+          provider: { id: "custom", name: "Custom" },
+        },
+        {
+          id: "supercode:custom/omega",
+          harness: "supercode",
+          name: "Omega",
+          provider: { id: "custom", name: "Custom" },
+        },
+      ],
+      "supercode:custom/omega",
+    )
+    act(() =>
+      root.render(
+        createElement(ModelPicker, {
+          harness: "supercode",
+          model: "supercode:default",
+          values: {},
+          hideSettings: true,
+          onChange: vi.fn(),
+          onSettingsChange: vi.fn(),
+        }),
+      ),
+    )
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+    expect(trigger.textContent).toBe("Omega")
+    act(() => trigger.click())
+    expect(container.textContent).toContain("provider credentials are not verified")
+    act(() => setSupercodeCatalogError("Catalog refresh failed"))
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Catalog refresh failed")
+    expect(trigger.textContent).toBe("Omega")
+  })
+
+  it("does not present a fabricated model when the server has no configured models", () => {
+    setHarnessModels("supercode", [])
+    act(() =>
+      root.render(
+        createElement(ModelPicker, {
+          harness: "supercode",
+          model: "supercode:default",
+          values: {},
+          hideSettings: true,
+          onChange: vi.fn(),
+          onSettingsChange: vi.fn(),
+        }),
+      ),
+    )
+    expect(container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.textContent).toContain(
+      "unavailable",
+    )
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.click())
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(0)
+  })
+
+  it("keeps a removed Supercode model visibly unavailable rather than silently choosing another provider", () => {
+    setHarnessModels("supercode", [
+      { id: "supercode:custom/chat", harness: "supercode", name: "Chat", provider: { id: "custom", name: "Custom" } },
+    ])
+    expect(resolveModel("supercode", "supercode:other/deleted")).toMatchObject({
+      id: "supercode:other/deleted",
+      name: "Unavailable · other/deleted",
+    })
+  })
   it("shows the model name and effort in the combined picker", () => {
     setHarnessModels("claude", [
       {

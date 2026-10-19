@@ -5,6 +5,7 @@ import {
   CircleDashed,
   CursorMagicSelection,
   FilePlus,
+  Globe,
   Plus,
   Share,
   Square,
@@ -78,9 +79,11 @@ import {
   hasNativeCommands,
   isNativeCommandPrompt,
   replaceSlashToken,
+  serverSkillIDs,
   skillTextParts,
   slashTokenAt,
   type Skill,
+  type ServerSkill,
   type SlashToken,
 } from "../../skills/model/skills"
 import { AccessPicker } from "./AccessPicker"
@@ -151,7 +154,12 @@ import { loadSessionFolders, type SessionFolderTarget, type SessionFolder } from
 import { SessionFolderPicker } from "./SessionFolderPicker"
 import { MCP_COMMAND, isMcpCommand } from "../model/mcpCommand"
 import { mcpContextText, mcpTagParts, newMcpTag, taggedMcpServers, type McpTag } from "../model/mcpPicker"
-import { getComposerMcpTags, setComposerMcpTags } from "../model/draftCache"
+import {
+  getComposerMcpTags,
+  getComposerSkillSelections,
+  setComposerMcpTags,
+  setComposerSkillSelections,
+} from "../model/draftCache"
 import { type McpConnection } from "../../settings/model/mcp"
 import {
   getCachedMcpSettings,
@@ -159,6 +167,7 @@ import {
   subscribeMcpSettings,
   type McpSettingsSnapshot,
 } from "../../settings/model/mcpSettingsCache"
+import { useSupercodeMcp } from "../../settings/model/useSupercodeMcp"
 import type { LastTurnRecall } from "../model/editLastTurn"
 import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
 
@@ -176,6 +185,7 @@ type Props = {
   harness: HarnessId
   model: string
   modelSettings?: Record<string, string>
+  pendingModelSwitch?: { model: string; settings: Record<string, string>; status: "pending" | "error"; error?: string }
   runtimeMode: RuntimeMode
   cwd?: string
   executionCwd: string
@@ -295,6 +305,7 @@ export function Composer({
   model,
   allowedModelHarnesses,
   modelSettings = {},
+  pendingModelSwitch,
   runtimeMode,
   cwd = "~",
   executionCwd,
@@ -420,6 +431,7 @@ export function Composer({
   const [mcpStatus, setMcpStatus] = useState<Map<string, string>>(new Map())
   const [mcpLoading, setMcpLoading] = useState(false)
   const [mcpError, setMcpError] = useState("")
+  const supercodeMcp = useSupercodeMcp(executionCwd, mcpPickerOpen && harness === "supercode")
   const [selectedMcp, setSelectedMcp] = useState<McpTag[]>(() => (sessionId ? getComposerMcpTags(sessionId) : []))
   const mcpInsertAt = useRef<number | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
@@ -457,6 +469,22 @@ export function Composer({
     pickerOpen: pickerOpen && !remote,
   })
   const skills = skillCatalog.skills
+  const [selectedServerSkills, setSelectedServerSkills] = useState<ServerSkill[]>(() =>
+    sessionId ? getComposerSkillSelections(sessionId) : [],
+  )
+  const serverSelection = harness === "supercode" ? serverSkillIDs(draft, selectedServerSkills, skills) : null
+  useEffect(() => {
+    if (
+      !serverSelection ||
+      (serverSelection.selected.length === selectedServerSkills.length &&
+        serverSelection.selected.every((skill, index) => skill.id === selectedServerSkills[index]?.id))
+    )
+      return
+    setSelectedServerSkills(serverSelection.selected)
+  }, [serverSelection, selectedServerSkills])
+  useEffect(() => {
+    if (harness === "supercode" && sessionId) setComposerSkillSelections(sessionId, serverSelection?.selected ?? [])
+  }, [harness, sessionId, serverSelection?.selected.map((skill) => skill.id).join("\0")])
   const slashItems = useMemo(
     () =>
       remote
@@ -553,7 +581,7 @@ export function Composer({
   }, [])
 
   useEffect(() => {
-    if (!mcpPickerOpen) return
+    if (!mcpPickerOpen || harness === "supercode") return
     const apply = (snapshot: McpSettingsSnapshot) => {
       setMcpConnections(snapshot.servers)
       setMcpStatus(
@@ -934,6 +962,9 @@ export function Composer({
         return
       }
       const next = replaceSlashToken(el.value, token, skill.invocation)
+      if (skill.kind === "server") {
+        setSelectedServerSkills((previous) => [...previous.filter((item) => item.name !== skill.name), skill])
+      }
       el.value = next
       resizeComposer(el)
       let cursor = token.start + skill.invocation.length + 1
@@ -1119,6 +1150,14 @@ export function Composer({
     }
     const value = ref.current?.value ?? submittedValue
     if (disabled || worktreeRemoved) return
+    const selected = harness === "supercode" ? serverSkillIDs(value, selectedServerSkills, skills) : null
+    if (selected?.selected.length) {
+      const fresh = await skillCatalog.refresh({ refresh: true })
+      if (!fresh) return
+      const checked = serverSkillIDs(value, selected.selected, fresh)
+      setSelectedServerSkills(checked.selected)
+      if (checked.broken.length) return
+    }
     const modelCommand = !remote && providerCommand(value)
     if (modelCommand) {
       if (ref.current) {
@@ -1150,7 +1189,10 @@ export function Composer({
       const files = attachmentsRef.current
       const text = draftCommand.text
       if (!text.trim() && files.length === 0) return
-      const accepted = onSaveDraft(mcpContextText(taggedMcpServers(text, selectedMcp), text), files)
+      const accepted = onSaveDraft(
+        harness === "supercode" ? text : mcpContextText(taggedMcpServers(text, selectedMcp), text),
+        files,
+      )
       if (accepted === false || !ref.current) return
       pasteGenerationRef.current += 1
       ref.current.value = ""
@@ -1236,26 +1278,33 @@ export function Composer({
     const resendBorrowedAttachmentIds = new Set(borrowedAttachmentIdsRef.current)
     const resendSelectedMcp = selectedMcp
     onDraftChange?.("")
-    const accepted = onSubmit(mcpContextText(taggedMcpServers(submittedText, selectedMcp), submittedText), files, {
-      intent:
-        planSelected || command.planning
-          ? "plan"
-          : orchestrationSelected || orchestratorCommand.matched
-            ? "orchestrate"
-            : "default",
-      ...(resendEdited
-        ? {
-            resendEdited: true,
-            onResendRejected: ({ providerRewound }) => {
-              if (draftRevisionRef.current !== resendDraftRevision) return
-              restoreDraft(text, files, resendBorrowedAttachmentIds)
-              setSelectedMcp(resendSelectedMcp)
-              setResendEdited(!providerRewound)
-              onEditingLastTurnChange?.(!providerRewound)
-            },
-          }
-        : {}),
-    })
+    const accepted = onSubmit(
+      harness === "supercode"
+        ? submittedText
+        : mcpContextText(taggedMcpServers(submittedText, selectedMcp), submittedText),
+      files,
+      {
+        ...(selected?.ids.length ? { skillIDs: selected.ids } : {}),
+        intent:
+          planSelected || command.planning
+            ? "plan"
+            : orchestrationSelected || orchestratorCommand.matched
+              ? "orchestrate"
+              : "default",
+        ...(resendEdited
+          ? {
+              resendEdited: true,
+              onResendRejected: ({ providerRewound }) => {
+                if (draftRevisionRef.current !== resendDraftRevision) return
+                restoreDraft(text, files, resendBorrowedAttachmentIds)
+                setSelectedMcp(resendSelectedMcp)
+                setResendEdited(!providerRewound)
+                onEditingLastTurnChange?.(!providerRewound)
+              },
+            }
+          : {}),
+      },
+    )
     // The app can reject a turn before it is recorded (for example while an
     // orchestration is paused). Keep the user's text, files and selected mode
     // intact so resolving the blocker never destroys their work.
@@ -1552,12 +1601,15 @@ export function Composer({
         {mcpPickerOpen ? (
           <div className="absolute inset-x-0 bottom-full z-30 mb-1">
             <McpServerPicker
-              connections={mcpConnections}
+              connections={harness === "supercode" ? [] : mcpConnections}
               harness={harness}
               claudeStatus={mcpStatus}
-              loading={mcpLoading}
-              error={mcpError}
+              loading={harness === "supercode" ? supercodeMcp.loading : mcpLoading}
+              error={harness === "supercode" ? supercodeMcp.error : mcpError}
+              supercodeServers={supercodeMcp.servers}
+              onRefresh={() => void supercodeMcp.refresh()}
               onPick={(server) => {
+                if (harness === "supercode") return
                 const el = ref.current
                 if (!el) return
                 const previous = selectedMcp.find(
@@ -1639,6 +1691,16 @@ export function Composer({
               cwd={executionCwd}
               error={createError}
               busy={createBusy}
+              showCreate={harness !== "supercode"}
+              status={
+                harness === "supercode"
+                  ? skillCatalog.error
+                    ? `Server skills unavailable: ${skillCatalog.error}`
+                    : skillCatalog.loading
+                      ? "Loading server skills…"
+                      : null
+                  : null
+              }
               onActive={setSkillActive}
               onPick={pickSkill}
               onStartCreate={() => {
@@ -1870,6 +1932,41 @@ export function Composer({
               }}
             />
           </div>
+          {serverSelection?.broken.map((skill) => (
+            <div key={skill.id} role="alert" className="flex items-center gap-2 px-3 py-1 text-[11px] text-red-400">
+              <span>/{skill.name} is no longer available on this server location.</span>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  const el = ref.current
+                  if (!el) return
+                  const start = el.value.indexOf(`/${skill.name}`)
+                  if (start < 0) return
+                  setSlash({ start, end: start + skill.name.length + 1, query: "" })
+                  el.focus()
+                }}
+              >
+                Reselect
+              </button>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  const el = ref.current
+                  if (!el) return
+                  const next = el.value.replace(`/${skill.name}`, "").trimStart()
+                  el.value = next
+                  setDraft(next)
+                  onDraftChange?.(next)
+                  setSelectedServerSkills((current) => current.filter((item) => item.id !== skill.id))
+                  syncHasValue(next, attachmentsRef.current)
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
 
           <div className="flex items-center gap-1 px-2 pb-2">
             <div ref={plusRef} className={compact ? "hidden" : "relative shrink-0"}>
@@ -2031,6 +2128,19 @@ export function Composer({
                 </Popover>
               ) : null}
             </div>
+            {harness === "supercode" && !remote ? (
+              <ToolButton
+                label="Inspect MCP servers"
+                active={mcpPickerOpen}
+                onClick={() => {
+                  mcpInsertAt.current = null
+                  setPlusOpen(false)
+                  setMcpPickerOpen((open) => !open)
+                }}
+              >
+                <Globe className="size-3.5" strokeWidth={1.5} />
+              </ToolButton>
+            ) : null}
             {!compact && operatorActive ? (
               <ModeCommandPill
                 name={OPERATOR_COMMAND.name}
@@ -2110,6 +2220,30 @@ export function Composer({
                     onClose={() => ref.current?.focus()}
                   />
                 ) : null}
+                {pendingModelSwitch ? (
+                  <span
+                    role="status"
+                    className="max-w-56 truncate text-[11px] text-content/65"
+                    title={pendingModelSwitch.error}
+                  >
+                    {pendingModelSwitch.status === "pending"
+                      ? `Switching to ${pendingModelSwitch.model}…`
+                      : `Switch failed: ${pendingModelSwitch.error ?? "Server rejected selection"}`}
+                  </span>
+                ) : null}
+                {pendingModelSwitch?.status === "error" ? (
+                  <button
+                    type="button"
+                    className="text-[11px] underline"
+                    onClick={() =>
+                      pendingModelSwitch.model === model
+                        ? onModelSettingsChange?.(pendingModelSwitch.settings)
+                        : onModelChange("supercode", pendingModelSwitch.model)
+                    }
+                  >
+                    Retry
+                  </button>
+                ) : null}
                 {!compact ? (
                   <AccessPicker
                     value={runtimeMode}
@@ -2138,7 +2272,16 @@ export function Composer({
               <ComposerAction
                 busy={busy}
                 disabled={disabled}
-                hasValue={hasValue && !worktreeRemoved}
+                hasValue={
+                  hasValue &&
+                  !worktreeRemoved &&
+                  !serverSelection?.broken.length &&
+                  !(
+                    harness === "supercode" &&
+                    selectedServerSkills.length > 0 &&
+                    (skillCatalog.loading || !!skillCatalog.error)
+                  )
+                }
                 allowBusySubmit={allowBusySubmit}
                 label={draftActive ? "Save draft" : "Send"}
                 onSend={() => submit(ref.current?.value ?? "")}

@@ -639,6 +639,12 @@ export interface MessageApi<E = never> {
   readonly list: MessageListOperation<E>
 }
 
+export type ModelSafeCatalogInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type ModelSafeCatalogOutput = { readonly location: Location.PublicRef; readonly data: Model.Catalog }
+export type ModelSafeCatalogOperation<E = never> = (
+  input?: ModelSafeCatalogInput,
+) => Effect.Effect<ModelSafeCatalogOutput, E>
+
 export type ModelListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ModelListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Model.Info> }
 export type ModelListOperation<E = never> = (input?: ModelListInput) => Effect.Effect<ModelListOutput, E>
@@ -648,6 +654,7 @@ export type ModelDefaultOutput = { readonly location: Location.PublicRef; readon
 export type ModelDefaultOperation<E = never> = (input?: ModelDefaultInput) => Effect.Effect<ModelDefaultOutput, E>
 
 export interface ModelApi<E = never> {
+  readonly safeCatalog: ModelSafeCatalogOperation<E>
   readonly list: ModelListOperation<E>
   readonly default: ModelDefaultOperation<E>
 }
@@ -1545,6 +1552,45 @@ export interface WebsearchApi<E = never> {
   readonly query: WebsearchQueryOperation<E>
 }
 
+export type ConfigSafeSettingsInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type ConfigSafeSettingsOutput = {
+  readonly model?: Model.Ref | undefined
+  readonly modelSource: "configured" | "default" | "unavailable"
+  readonly globalModel?: Model.Ref | undefined
+  readonly globalDiffers: boolean
+  readonly tiers: ReadonlyArray<{
+    readonly tier: "fast" | "standard" | "strong"
+    readonly model?: Model.Ref | undefined
+    readonly globalModel?: Model.Ref | undefined
+    readonly globalDiffers: boolean
+  }>
+  readonly agents: ReadonlyArray<{
+    readonly id: string
+    readonly model: Model.Ref
+    readonly globalModel?: Model.Ref | undefined
+    readonly globalDiffers: boolean
+  }>
+}
+export type ConfigSafeSettingsOperation<E = never> = (
+  input?: ConfigSafeSettingsInput,
+) => Effect.Effect<ConfigSafeSettingsOutput, E>
+
+export type ConfigUpdateSafeSettingsInput = {
+  readonly model?: Model.Ref | null | undefined
+  readonly model_tiers?:
+    | {
+        readonly fast?: Model.Ref | null | undefined
+        readonly standard?: Model.Ref | null | undefined
+        readonly strong?: Model.Ref | null | undefined
+      }
+    | undefined
+  readonly agents?: { readonly [x: string]: { readonly model: Model.Ref | null } } | undefined
+}
+export type ConfigUpdateSafeSettingsOutput = void
+export type ConfigUpdateSafeSettingsOperation<E = never> = (
+  input?: ConfigUpdateSafeSettingsInput,
+) => Effect.Effect<ConfigUpdateSafeSettingsOutput, E>
+
 export type ConfigGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ConfigGetOutput = ReadonlyArray<Config.Entry>
 export type ConfigGetOperation<E = never> = (input?: ConfigGetInput) => Effect.Effect<ConfigGetOutput, E>
@@ -1765,6 +1811,8 @@ export type ConfigGlobalOutput = { readonly [x: string]: Schema.Json }
 export type ConfigGlobalOperation<E = never> = () => Effect.Effect<ConfigGlobalOutput, E>
 
 export interface ConfigApi<E = never> {
+  readonly safeSettings: ConfigSafeSettingsOperation<E>
+  readonly updateSafeSettings: ConfigUpdateSafeSettingsOperation<E>
   readonly get: ConfigGetOperation<E>
   readonly shells: ConfigShellsOperation<E>
   readonly update: ConfigUpdateOperation<E>

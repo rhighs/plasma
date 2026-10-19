@@ -5,6 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { McpSettings } from "./McpSettings"
 import { clearMcpSettingsCache } from "../model/mcpSettingsCache"
 
+const serverMcpList = vi.hoisted(() => vi.fn())
+vi.mock("../model/supercodeMcp", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../model/supercodeMcp")>()),
+  listSupercodeMcp: serverMcpList,
+}))
+
 const invoke = vi.fn()
 const ask = vi.fn(async () => true)
 vi.mock("@tauri-apps/api/core", () => ({
@@ -30,6 +36,8 @@ beforeEach(() => {
   document.body.append(container)
   root = createRoot(container)
   invoke.mockReset()
+  serverMcpList.mockReset()
+  serverMcpList.mockResolvedValue([])
   invoke.mockImplementation(async (command: string) =>
     command === "mcp_discover"
       ? [
@@ -233,7 +241,7 @@ it("reuses the loaded list when returning to the page and reloads on Refresh", a
   await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
   expect(invoke).toHaveBeenCalledTimes(2)
   await act(async () => root.render(null))
-  await act(() => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
   expect(container.textContent).toContain("sentry")
   expect(container.textContent).not.toContain("Checking servers…")
   expect(invoke).toHaveBeenCalledTimes(2)
@@ -258,7 +266,7 @@ it("reuses the loaded list when returning to the page and reloads on Refresh", a
   expect(container.textContent).not.toContain("sentry")
 
   await act(async () => root.render(null))
-  await act(() => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
   expect(container.textContent).toContain("updated")
   expect(container.textContent).not.toContain("Checking servers…")
   expect(invoke).toHaveBeenCalledTimes(4)
@@ -297,7 +305,7 @@ it("caches an empty list until manually refreshed", async () => {
   invoke.mockImplementation(async (command: string) => (command === "mcp_discover" ? [] : ""))
   await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
   await act(async () => root.render(null))
-  await act(() => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
   expect(container.textContent).toContain("No MCP servers configured")
   expect(container.textContent).not.toContain("Checking servers…")
   expect(invoke).toHaveBeenCalledTimes(2)
@@ -307,7 +315,7 @@ it("caches discovery failures and lets Refresh retry", async () => {
   invoke.mockRejectedValueOnce(new Error("Discovery failed"))
   await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
   await act(async () => root.render(null))
-  await act(() => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
   expect(container.textContent).toContain("Discovery failed")
   expect(invoke).toHaveBeenCalledTimes(1)
   const refresh = [...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh")!
@@ -355,4 +363,63 @@ it("uses the shared project picker and caches each project's list", async () => 
   await act(async () => refresh.click())
   expect(invoke).toHaveBeenCalledTimes(6)
   expect(invoke).toHaveBeenLastCalledWith("claude_mcp_list", { cwd: "/other" })
+})
+
+it("shows server MCP scope and status separately from local providers, without credential prefill or mutation", async () => {
+  serverMcpList.mockResolvedValue([
+    { name: "remote-docs", scope: "global", status: { status: "connected" } },
+    { name: "project-auth", scope: "project", status: { status: "needs_auth", error: "PRIVATE_TOKEN" } },
+    { name: "project-failed", status: { status: "failed", error: "SECRET_HEADER" } },
+  ])
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  expect(serverMcpList).toHaveBeenCalledWith("/repo")
+  const section = container.querySelector<HTMLElement>('[aria-label="Supercode MCP servers"]')!
+  expect(section.textContent).toContain("remote-docs")
+  expect(section.textContent).toContain("global")
+  expect(section.textContent).toContain("Needs authentication")
+  await act(async () => section.querySelectorAll("summary")[1].click())
+  expect(section.textContent).toContain("Execution machine unknown")
+  expect(section.textContent).not.toContain("PRIVATE_TOKEN")
+  expect(section.textContent).not.toContain("SECRET_HEADER")
+  expect(section.textContent).toContain("supercode mcp auth")
+  expect(section.querySelector("input, textarea")).toBeNull()
+  expect(invoke).not.toHaveBeenCalledWith("mcp_add", expect.anything())
+  expect(invoke).not.toHaveBeenCalledWith("mcp_provider_login", expect.anything())
+})
+
+it("refreshes Supercode after a server switch and keeps connection failure distinct from empty results", async () => {
+  serverMcpList.mockResolvedValueOnce([{ name: "old", status: { status: "connected" } }])
+  serverMcpList.mockRejectedValueOnce(new Error("PRIVATE_ENDPOINT"))
+  serverMcpList.mockResolvedValueOnce([{ name: "new", status: { status: "disabled" } }])
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  const section = container.querySelector<HTMLElement>('[aria-label="Supercode MCP servers"]')!
+  expect(section.textContent).toContain("old")
+  await act(async () => window.dispatchEvent(new Event("supercode:server-connection-change")))
+  expect(section.textContent).not.toContain("old")
+  expect(section.textContent).not.toContain("PRIVATE_ENDPOINT")
+  expect(section.textContent).toContain("status unavailable")
+  await act(async () =>
+    [...section.querySelectorAll("button")]
+      .find((button) => button.textContent?.includes("Refresh Supercode"))!
+      .click(),
+  )
+  expect(section.textContent).toContain("new")
+  expect(section.textContent).not.toContain("No Supercode MCP servers configured")
+})
+
+it("does not show an old Supercode response after changing projects", async () => {
+  let finishOld!: (value: unknown[]) => void
+  serverMcpList.mockImplementation((cwd: string) =>
+    cwd === "/old"
+      ? new Promise((resolve) => {
+          finishOld = resolve
+        })
+      : Promise.resolve([{ name: "new-location", scope: "project", status: { status: "connected" } }]),
+  )
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/old" })))
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/new" })))
+  const section = container.querySelector<HTMLElement>('[aria-label="Supercode MCP servers"]')!
+  expect(section.textContent).toContain("new-location")
+  await act(async () => finishOld([{ name: "old-location", status: { status: "connected" } }]))
+  expect(section.textContent).not.toContain("old-location")
 })

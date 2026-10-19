@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { loadProjectProviderSettings } from "../../sessions/model/projectProviders"
 import { invoke } from "@tauri-apps/api/core"
-import { ask } from "@tauri-apps/plugin-dialog"
+import { ask, save } from "@tauri-apps/plugin-dialog"
 import { SettingsView } from "./SettingsView"
 import { rememberNotificationProjects } from "../../notifications/model/notificationProjects"
 import { SETTINGS_INDEX, SETTINGS_SECTIONS, type SettingsSectionId } from "../model/settings"
@@ -25,7 +25,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }))
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true), save: vi.fn() }))
 vi.mock("../../../integrations/harness/core/availability", () => ({
   isHarnessAvailable: (id: string) => id === "claude" || id === "cursor",
   hasProbedHarnessAvailability: () => true,
@@ -84,6 +84,7 @@ beforeEach(() => {
   root = createRoot(container)
   onSelectSection = vi.fn()
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined)
+  vi.mocked(save).mockReset().mockResolvedValue(null)
 })
 
 afterEach(async () => {
@@ -97,6 +98,27 @@ afterEach(async () => {
 })
 
 describe("settings pages", () => {
+  it("labels existing assistants local and only exports after an explicit save path", async () => {
+    createAssistant()
+    await render("assistants")
+    expect(container.textContent).toContain("Legacy local assistants are stored on this computer")
+    expect(container.textContent).toContain("Does not include conversation transcripts")
+    const exportButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Export local assistants…",
+    )!
+    vi.mocked(invoke).mockClear()
+    await act(async () => exportButton.click())
+    expect(save).toHaveBeenCalledOnce()
+    expect(invoke).not.toHaveBeenCalledWith("assistant_load", expect.anything())
+    expect(invoke).not.toHaveBeenCalledWith("assistant_export", expect.anything())
+
+    vi.mocked(save).mockResolvedValue("/chosen/backup.json")
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("read failed"))
+    await act(async () => exportButton.click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not export local assistant data")
+    expect(invoke).not.toHaveBeenCalledWith("assistant_export", expect.anything())
+  })
+
   it("saves each Assistant's session visibility and restores it when settings reopen", async () => {
     const assistant = createAssistant()
     const other = createAssistant()
@@ -323,6 +345,10 @@ describe("settings pages", () => {
       path: "/auto/codex",
     })
 
+    const alerts = () =>
+      Array.from(document.querySelectorAll('[role="alert"]'))
+        .map((alert) => alert.textContent)
+        .join(" ")
     const save = async (provider: "Codex", path: string) => {
       const id = `${provider.toLowerCase()}-binary-path`
       if (!document.querySelector(`#${id}`)) {
@@ -352,7 +378,7 @@ describe("settings pages", () => {
     expect(document.body.textContent).toContain("codex-cli 0.156.1")
     expect(document.body.textContent).toContain("Restart required")
     await save("Codex", "/bad/codex")
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Codex failed to start")
+    expect(alerts()).toContain("Codex failed to start")
     expect(container.textContent).not.toContain("/opt/codex/bin/codex")
     expect(JSON.parse(localStorage.getItem("supercode.providerBinaryPaths.v1") ?? "{}").codex).toBe(
       "/opt/codex/bin/codex",
@@ -366,7 +392,7 @@ describe("settings pages", () => {
 
     failAutoCodex = true
     await save("Codex", "")
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Codex auto-detection failed")
+    expect(alerts()).toContain("Codex auto-detection failed")
     expect(JSON.parse(localStorage.getItem("supercode.providerBinaryPaths.v1") ?? "{}").codex).toBe(
       "/opt/codex/bin/codex",
     )

@@ -327,3 +327,15 @@ This pass supersedes the earlier statements that upstream naming, README, workfl
 | Attribution | Original MIT copyright/license preserved; NOTICE identifies third-party software; upstream names remain in provenance records only | source branding scan |
 
 Local validation: repository `bun run check`; complete native release suite on Windows (520 passed, 1 existing ignored SSH-fixture test). Platform build results are recorded by the root GUI release workflow, not inferred from the Windows build.
+
+## Divergence ledger — GUI parity U6 (2026-10-19)
+
+This unit only removes the named promotions and local assistant creation entry points. See [trim-candidates.md](docs/trim-candidates.md) for component evidence and follow-up dependencies.
+
+| Area | Change | Reason | Verification |
+| --- | --- | --- | --- |
+| Intro and creation | Removed `AssistantIntro`, its animation and local creation from the full rail, compact project picker, App callback and floating chat; kept a neutral empty section, existing local roster and conversations | avoid promotional detours and new GUI-owned assistants before server ownership exists | `AssistantRailSection.test.ts`, `FloatingAssistantChat.test.ts`, `floatingAssistant.test.ts`, `SidebarRename.test.ts` |
+| GitHub promotion | Removed `GithubStarPrompt` in both rail footers, its stale dismissal state and promo-only TS/native star calls; GitHub authentication, issues/PR linking and work-item integration retained | star solicitation is not part of ordinary work | `SidebarRename.test.ts` tests both layouts and existing GitHub link interactions |
+| Local assistant backup | Added explicit Settings > Assistants export: roster, SOUL.md, MEMORY.md, habits.json, topic notes and archived memory only. Save dialog cancellation reads nothing; native `assistant_export` uses the existing atomic writer (0600 on Unix; Windows uses the chosen directory's ACL) and never calls a server API. No transcript export yet | preserve existing local data and a safe opt-in file export while labeling ownership honestly | `assistantExport.test.ts` (cancel, full export, read failure); native `assistant::tests::local_export_uses_owner_only_permissions_and_does_not_touch_source` |
+
+U6 validation on macOS: focused `bun run test -- …` (6 files, 138 tests), `bun typecheck`, `bun run build`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --lib` (596 passed, 1 pre-existing ignored SSH fixture) all pass. Root `bun run check:biome` reports existing warnings only, no errors; it is not a claim that the full root gate or a live native app smoke test ran.

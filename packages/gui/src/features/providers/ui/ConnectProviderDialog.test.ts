@@ -63,12 +63,23 @@ beforeEach(async () => {
           ? { status: 200, data: { location, data: integrations } }
           : url.pathname === "/api/provider"
             ? { status: 200, data: { location, data: [{ id: "openai", name: "OpenAI" }] } }
-            : url.pathname === "/api/model"
+            : url.pathname === "/api/model/catalog"
               ? {
                   status: 200,
                   data: {
                     location,
-                    data: [{ id: "configured-alias", modelID: "example", providerID: "openai", name: "Example model" }],
+                    data: {
+                      providers: [{ id: "openai", name: "OpenAI" }],
+                      models: [
+                        {
+                          id: "configured-alias",
+                          providerID: "openai",
+                          name: "Example model",
+                          variants: [],
+                          contextWindow: 1000,
+                        },
+                      ],
+                    },
                   },
                 }
               : url.pathname === "/api/experimental/config/global"
@@ -161,7 +172,7 @@ describe("connect provider", () => {
     expect(request.url.searchParams.get("location[directory]")).toBe("/workspace")
     expect(modelsFor("supercode").map((model) => model.id)).toEqual(["supercode:openai/configured-alias"])
     expect(
-      requests.find((item) => item.url.pathname === "/api/model")?.url.searchParams.get("location[directory]"),
+      requests.find((item) => item.url.pathname === "/api/model/catalog")?.url.searchParams.get("location[directory]"),
     ).toBe("/workspace")
     expect(localStorage.length).toBe(0)
   })
@@ -185,7 +196,8 @@ describe("connect provider", () => {
         }
       if (url.pathname.endsWith("/oauth/con_1") && method === "GET")
         return { status: 200, data: { location, data: { status: "complete", time } } }
-      if (url.pathname === "/api/model") return { status: 200, data: { location, data: [] } }
+      if (url.pathname === "/api/model/catalog")
+        return { status: 200, data: { location, data: { providers: [], models: [] } } }
     }
     const connected = await render()
     await selectOpenAI("Sign in with ChatGPT")

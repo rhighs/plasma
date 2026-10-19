@@ -99,6 +99,147 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
   }),
 )
 
+it.live(
+  "returns only catalog-verified settings, never resolved credentials, private instructions or raw references",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("supercode-safe-settings-")))
+      const global = path.join(tmp.path, "global")
+      const project = path.join(tmp.path, "project")
+      yield* Effect.promise(() => Promise.all([fs.mkdir(global), fs.mkdir(project)]))
+      yield* Effect.promise(() => fs.writeFile(path.join(global, "credential.txt"), "private-test-credential"))
+      yield* Effect.promise(() =>
+        fs.writeFile(
+          path.join(global, "supercode.json"),
+          JSON.stringify({
+            model: "custom/chat",
+            model_tiers: { strong: "custom/chat" },
+            providers: {
+              custom: {
+                package: "aisdk:@ai-sdk/openai-compatible",
+                settings: {
+                  apiKey: "{file:credential.txt}",
+                },
+                models: { chat: {} },
+              },
+            },
+            agents: { helper: { model: "custom/chat", system: "private standing instruction" } },
+            instructions: ["{file:credential.txt}"],
+          }),
+        ),
+      )
+      yield* Effect.promise(() =>
+        fs.writeFile(
+          path.join(project, "supercode.json"),
+          JSON.stringify({
+            username: "{file:../global/credential.txt}",
+          }),
+        ),
+      )
+      const server = yield* startServer(global)
+      const url = new URL("/api/config/settings", server.base)
+      url.searchParams.set("location[directory]", project)
+      const response = yield* Effect.promise(() => fetch(url, { headers: server.headers }))
+      expect(response.status).toBe(200)
+      const body: unknown = yield* Effect.promise(() => response.json())
+      expect(body).toMatchObject({
+        model: { providerID: "custom", id: "chat" },
+        modelSource: "configured",
+        tiers: [
+          { tier: "fast" },
+          { tier: "standard" },
+          { tier: "strong", model: { providerID: "custom", id: "chat" } },
+        ],
+        agents: [{ id: "helper", model: { providerID: "custom", id: "chat" } }],
+      })
+      const json = JSON.stringify(body)
+      for (const secret of [
+        "private-test-credential",
+        "private standing instruction",
+        "{file:",
+        "apiKey",
+        "instructions",
+        "username",
+      ])
+        expect(json).not.toContain(secret)
+    }),
+)
+
+it.live("only safe catalog-backed global patches persist; project overrides and secret references remain intact", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("supercode-safe-settings-patch-")))
+    const global = path.join(tmp.path, "global")
+    const project = path.join(tmp.path, "project")
+    yield* Effect.promise(() => Promise.all([fs.mkdir(global), fs.mkdir(project)]))
+    const globalFile = path.join(global, "supercode.json")
+    const projectFile = path.join(project, "supercode.json")
+    yield* Effect.promise(() => fs.writeFile(path.join(global, "token.txt"), "private-token"))
+    yield* Effect.promise(() =>
+      fs.writeFile(
+        globalFile,
+        JSON.stringify({
+          model: "custom/chat",
+          providers: {
+            custom: {
+              package: "aisdk:@ai-sdk/openai-compatible",
+              settings: { apiKey: "{file:token.txt}" },
+              models: { chat: {}, fast: {} },
+            },
+          },
+        }),
+      ),
+    )
+    yield* Effect.promise(() => fs.writeFile(projectFile, JSON.stringify({ model: "custom/chat", shell: "/bin/sh" })))
+    const server = yield* startServer(global)
+    const url = new URL("/api/config/settings", server.base)
+    const patch = (body: unknown) =>
+      fetch(url, {
+        method: "PATCH",
+        headers: { ...server.headers, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    const invalid = yield* Effect.promise(() => patch({ model: { providerID: "custom", id: "not-installed" } }))
+    expect(invalid.status).toBe(400)
+    const variant = yield* Effect.promise(() =>
+      patch({ model: { providerID: "custom", id: "chat", variant: "missing" } }),
+    )
+    expect(variant.status).toBe(400)
+    const beforeUnsafe = yield* Effect.promise(() => fs.readFile(globalFile, "utf8"))
+    const unsafe = yield* Effect.promise(() => patch({ providers: { custom: { settings: { apiKey: "plaintext" } } } }))
+    // HttpApi ignores unknown payload fields; the narrow handler still cannot persist one.
+    expect(unsafe.status).toBe(204)
+    expect(yield* Effect.promise(() => fs.readFile(globalFile, "utf8"))).toBe(beforeUnsafe)
+    const valid = yield* Effect.promise(() =>
+      patch({
+        model: { providerID: "custom", id: "fast" },
+        model_tiers: { fast: { providerID: "custom", id: "fast" }, strong: { providerID: "custom", id: "chat" } },
+      }),
+    )
+    expect(valid.status).toBe(204)
+    const globalText = yield* Effect.promise(() => fs.readFile(globalFile, "utf8"))
+    expect(globalText).toContain('"model": "custom/fast"')
+    expect(globalText).toContain("{file:token.txt}")
+    expect(yield* Effect.promise(() => fs.readFile(projectFile, "utf8"))).toBe(
+      JSON.stringify({
+        model: "custom/chat",
+        shell: "/bin/sh",
+      }),
+    )
+    url.searchParams.set("location[directory]", project)
+    const view = yield* Effect.promise(() => fetch(url, { headers: server.headers }))
+    expect(yield* Effect.promise(() => view.json())).toMatchObject({
+      model: { providerID: "custom", id: "chat" },
+      globalModel: { providerID: "custom", id: "fast" },
+      globalDiffers: true,
+      tiers: [
+        { tier: "fast", model: { providerID: "custom", id: "fast" } },
+        { tier: "standard" },
+        { tier: "strong", globalModel: { providerID: "custom", id: "chat" } },
+      ],
+    })
+  }),
+)
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }

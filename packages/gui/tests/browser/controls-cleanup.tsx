@@ -2,6 +2,7 @@ import type { FormAnswer, FormField, FormValue } from "@supercode/client"
 import { StrictMode, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { ProviderFields } from "../../src/features/providers/ui/ProviderFields"
+import { McpServerPicker } from "../../src/features/sessions/ui/McpServerPicker"
 import { SearchableSelect } from "../../src/shared/ui/SearchableSelect"
 import "../../src/styles/index.css"
 
@@ -16,6 +17,7 @@ function Fixture() {
   const [value, setValue] = useState("alpha")
   const [dark, setDark] = useState(false)
   const [submitted, setSubmitted] = useState(0)
+  const [mcpOpen, setMcpOpen] = useState(false)
   const [answer, setAnswer] = useState<FormAnswer>({
     region: "person@example.com",
     tags: ["stable", "private"],
@@ -134,6 +136,42 @@ function Fixture() {
             <span>Titlebar action</span>
           </button>
         </header>
+        <div className="relative rounded-lg border border-content/10 p-3">
+          <label className="block text-xs text-content/65" htmlFor="mcp-fixture-draft">
+            Message draft
+          </label>
+          <textarea
+            id="mcp-fixture-draft"
+            className="mt-1 w-full rounded-md border border-stroke bg-background-base p-2"
+            defaultValue="Unsent draft"
+          />
+          <button
+            type="button"
+            aria-label="Inspect MCP servers"
+            onClick={() => setMcpOpen(!mcpOpen)}
+            className="mt-2 rounded-md bg-selection px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            MCP servers
+          </button>
+          {mcpOpen ? (
+            <McpServerPicker
+              connections={[]}
+              harness="supercode"
+              claudeStatus={new Map()}
+              loading={false}
+              error=""
+              supercodeServers={[
+                { name: "docs", scope: "global", status: { status: "connected" } },
+                { name: "issues", scope: "project", status: { status: "needs_auth", error: "private" } },
+                { name: "archive", scope: "project", status: { status: "disabled" } },
+              ]}
+              onPick={() => {}}
+              onRefresh={() => {}}
+              onManage={() => setMcpOpen(false)}
+              onDismiss={() => setMcpOpen(false)}
+            />
+          ) : null}
+        </div>
       </div>
     </main>
   )

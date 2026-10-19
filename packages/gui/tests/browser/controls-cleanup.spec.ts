@@ -127,3 +127,28 @@ test("custom selects retain native keyboard, validation, and control semantics",
   })
   await page.screenshot({ path: testInfo.outputPath("dark-menu.png") })
 })
+
+test("Supercode MCP inspector works with keyboard and mouse without changing the draft", async ({ page }, testInfo) => {
+  await page.goto("/tests/browser/controls-cleanup.html")
+  const draft = page.getByLabel("Message draft")
+  await page.getByRole("button", { name: "Inspect MCP servers" }).click()
+  const picker = page.getByRole("dialog", { name: "Inspect Supercode MCP servers" })
+  const search = picker.getByRole("combobox", { name: "Search MCP servers" })
+  await expect(search).toBeFocused()
+  await search.press("ArrowDown")
+  await search.press("Enter")
+  await expect(picker.getByRole("region", { name: "MCP details for issues" })).toContainText(
+    "Authentication is required",
+  )
+  await expect(picker).not.toContainText("private")
+  await expect(draft).toHaveValue("Unsent draft")
+  await picker.screenshot({ path: testInfo.outputPath("mcp-light.png") })
+  await page.getByRole("button", { name: "Toggle theme" }).click()
+  await page.getByRole("button", { name: "Inspect MCP servers" }).click()
+  await picker.getByRole("option", { name: /docs global Connected/ }).click()
+  await expect(picker.getByRole("region", { name: "MCP details for docs" })).toContainText("Execution machine unknown")
+  await picker.screenshot({ path: testInfo.outputPath("mcp-dark.png") })
+  await search.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(draft).toHaveValue("Unsent draft")
+})

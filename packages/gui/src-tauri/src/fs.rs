@@ -946,16 +946,6 @@ pub struct GitHubStatus {
     pub authenticated: bool,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum GitHubStarStatus {
-    Starred,
-    NotStarred,
-    Unavailable,
-}
-
-const SUPERCODE_STAR_ENDPOINT: &str = "/user/starred/superaligned-to/supercode";
-
 /// Whether the GitHub CLI is installed and has an active authenticated account.
 #[tauri::command]
 pub async fn git_github_status() -> Result<GitHubStatus, String> {
@@ -989,52 +979,6 @@ fn git_github_status_for() -> GitHubStatus {
         installed: true,
         authenticated,
     }
-}
-
-/// Whether the active GitHub CLI account has starred the Supercode repository.
-#[tauri::command]
-pub async fn github_supercode_star_status() -> Result<GitHubStarStatus, String> {
-    tauri::async_runtime::spawn_blocking(github_supercode_star_status_for)
-        .await
-        .map_err(|error| error.to_string())
-}
-
-fn github_supercode_star_status_for() -> GitHubStarStatus {
-    let result = gh_run(
-        Path::new("."),
-        &["api", "--silent", SUPERCODE_STAR_ENDPOINT],
-        true,
-    );
-    github_star_status_from_result(result)
-}
-
-fn github_star_status_from_result(result: Result<String, String>) -> GitHubStarStatus {
-    match result {
-        Ok(_) => GitHubStarStatus::Starred,
-        Err(error) if error.contains("HTTP 404") => GitHubStarStatus::NotStarred,
-        Err(_) => GitHubStarStatus::Unavailable,
-    }
-}
-
-/// Star the Supercode repository for the active GitHub CLI account.
-#[tauri::command]
-pub async fn github_star_supercode() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        gh_run(
-            Path::new("."),
-            &[
-                "api",
-                "--silent",
-                "--method",
-                "PUT",
-                SUPERCODE_STAR_ENDPOINT,
-            ],
-            true,
-        )
-        .map(|_| ())
-    })
-    .await
-    .map_err(|error| error.to_string())?
 }
 
 /// `owner/repo` for the GitHub remote of this working copy, via `gh`.
@@ -6110,21 +6054,6 @@ mod tests {
         assert!(!is_png(&[]));
     }
 
-    #[test]
-    fn github_star_status_distinguishes_a_missing_star_from_an_unavailable_check() {
-        assert_eq!(
-            github_star_status_from_result(Ok(String::new())),
-            GitHubStarStatus::Starred
-        );
-        assert_eq!(
-            github_star_status_from_result(Err("gh: Not Found (HTTP 404)".into())),
-            GitHubStarStatus::NotStarred
-        );
-        assert_eq!(
-            github_star_status_from_result(Err("GitHub CLI is not installed".into())),
-            GitHubStarStatus::Unavailable
-        );
-    }
     #[test]
     fn stat_files_returns_mtime_for_existing_files_only() {
         let dir = tmp("stat-files");

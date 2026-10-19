@@ -111,6 +111,8 @@ import type {
   SessionViewOutput,
   MessageListInput,
   MessageListOutput,
+  ModelSafeCatalogInput,
+  ModelSafeCatalogOutput,
   ModelListInput,
   ModelListOutput,
   ModelDefaultInput,
@@ -267,6 +269,10 @@ import type {
   WebsearchProvidersOutput,
   WebsearchQueryInput,
   WebsearchQueryOutput,
+  ConfigSafeSettingsInput,
+  ConfigSafeSettingsOutput,
+  ConfigUpdateSafeSettingsInput,
+  ConfigUpdateSafeSettingsOutput,
   ConfigGetInput,
   ConfigGetOutput,
   ConfigShellsOutput,
@@ -883,6 +889,11 @@ const EndpointMessageList = (raw: RawClient["server.message"]) => (input: Messag
 
 const adaptGroupMessage = (raw: RawClient["server.message"]) => ({ list: EndpointMessageList(raw) })
 
+const EndpointModelSafeCatalog = (raw: RawClient["server.model"]) => (input?: ModelSafeCatalogInput) =>
+  preserveEffect<ModelSafeCatalogOutput>()(
+    raw["model.safeCatalog"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointModelList = (raw: RawClient["server.model"]) => (input?: ModelListInput) =>
   preserveEffect<ModelListOutput>()(
     raw["model.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -894,6 +905,7 @@ const EndpointModelDefault = (raw: RawClient["server.model"]) => (input?: ModelD
   )
 
 const adaptGroupModel = (raw: RawClient["server.model"]) => ({
+  safeCatalog: EndpointModelSafeCatalog(raw),
   list: EndpointModelList(raw),
   default: EndpointModelDefault(raw),
 })
@@ -1634,6 +1646,18 @@ const adaptGroupWebsearch = (raw: RawClient["server.websearch"]) => ({
   query: EndpointWebsearchQuery(raw),
 })
 
+const EndpointConfigSafeSettings = (raw: RawClient["server.config"]) => (input?: ConfigSafeSettingsInput) =>
+  preserveEffect<ConfigSafeSettingsOutput>()(
+    raw["config.safeSettings"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointConfigUpdateSafeSettings = (raw: RawClient["server.config"]) => (input?: ConfigUpdateSafeSettingsInput) =>
+  preserveEffect<ConfigUpdateSafeSettingsOutput>()(
+    raw["config.updateSafeSettings"]({
+      payload: { model: input?.["model"], model_tiers: input?.["model_tiers"], agents: input?.["agents"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointConfigGet = (raw: RawClient["server.config"]) => (input?: ConfigGetInput) =>
   preserveEffect<ConfigGetOutput>()(
     raw["config.get"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1666,6 +1690,8 @@ const EndpointConfigGlobal = (raw: RawClient["server.config"]) => () =>
   preserveEffect<ConfigGlobalOutput>()(raw["config.global"]({}).pipe(Effect.mapError(mapClientError)))
 
 const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
+  safeSettings: EndpointConfigSafeSettings(raw),
+  updateSafeSettings: EndpointConfigUpdateSafeSettings(raw),
   get: EndpointConfigGet(raw),
   shells: EndpointConfigShells(raw),
   update: EndpointConfigUpdate(raw),

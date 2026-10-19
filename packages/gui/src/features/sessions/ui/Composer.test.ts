@@ -5,6 +5,11 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mcpInvoke = vi.hoisted(() => vi.fn())
+const serverMcpList = vi.hoisted(() => vi.fn())
+vi.mock("../../settings/model/supercodeMcp", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../settings/model/supercodeMcp")>()),
+  listSupercodeMcp: serverMcpList,
+}))
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   const original = await importOriginal<typeof import("@tauri-apps/api/core")>()
   return {
@@ -37,6 +42,8 @@ import { Composer, ComposerAction } from "./Composer"
 import { clearMcpSettingsCache, loadMcpSettings } from "../../settings/model/mcpSettingsCache"
 import type { ComposerTurnOptions, Attachment } from "../model/session"
 import { clearComposerDraft, getComposerDraft, setComposerDraft } from "../model/draftCache"
+import { registerHarness, type HarnessAdapter } from "../../../integrations/harness/core/registry"
+import { invalidateSkills, SKILLS_CHANGE_EVENT } from "../../skills/model/skills"
 import type { UserQuestionPrompt } from "../model/userQuestion"
 
 function renderAction(busy: boolean, hasValue: boolean, allowBusySubmit = true) {
@@ -78,6 +85,8 @@ describe("Composer question focus", () => {
   beforeEach(() => {
     clearMcpSettingsCache()
     mcpInvoke.mockReset()
+    serverMcpList.mockReset()
+    serverMcpList.mockResolvedValue([])
     mcpInvoke.mockImplementation(async (command: string) =>
       command === "mcp_discover"
         ? [
@@ -134,7 +143,7 @@ describe("Composer question focus", () => {
     onBtwCommand?: (text: string, options?: { draft?: boolean }) => boolean | void,
     onSubmit: (text: string, attachments: Attachment[]) => void = () => {},
     sessionId?: string,
-    harness: "claude" | "codex" = "claude",
+    harness: "claude" | "codex" | "supercode" = "claude",
   ) {
     await act(async () =>
       root.render(
@@ -164,6 +173,64 @@ describe("Composer question focus", () => {
       ),
     )
   }
+
+  it("sends server skill IDs, then blocks a stale draft until the skill is removed or reselected", async () => {
+    const listSkills = vi.fn(async () => [
+      { id: "review-v1", name: "review", description: "Server skill", path: "/repo/review" },
+    ])
+    registerHarness({ id: "supercode", live: true, listSkills } as HarnessAdapter)
+    invalidateSkills()
+    const onSubmit = vi.fn(() => true)
+    await renderComposer(
+      undefined,
+      vi.fn(),
+      false,
+      0,
+      "/review inspect",
+      undefined,
+      onSubmit,
+      "server-draft",
+      "supercode",
+    )
+    expect(listSkills).toHaveBeenCalledWith("/repo")
+    const send = container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!
+    await act(async () => send.click())
+    expect(onSubmit).toHaveBeenCalledWith("/review inspect", [], expect.objectContaining({ skillIDs: ["review-v1"] }))
+
+    await renderComposer(
+      undefined,
+      vi.fn(),
+      false,
+      0,
+      "/review inspect",
+      undefined,
+      onSubmit,
+      "other-draft",
+      "supercode",
+    )
+    listSkills.mockResolvedValue([])
+    await act(async () => window.dispatchEvent(new Event(SKILLS_CHANGE_EVENT)))
+    expect(container.textContent).toContain("/review is no longer available")
+    await act(async () => root.render(null))
+    await renderComposer(
+      undefined,
+      vi.fn(),
+      false,
+      0,
+      "/review inspect",
+      undefined,
+      onSubmit,
+      "other-draft",
+      "supercode",
+    )
+    expect(container.textContent).toContain("/review is no longer available")
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Send"]')?.disabled).toBe(true)
+    const remove = [...container.querySelectorAll("button")].find((button) => button.textContent === "Remove")
+    expect(remove).toBeDefined()
+    await act(async () => remove!.click())
+    expect(container.textContent).not.toContain("is no longer available")
+    expect(container.querySelector("textarea")?.value).toBe("inspect")
+  })
 
   it.each([
     ["/btw", ""],
@@ -284,6 +351,52 @@ describe("Composer question focus", () => {
     } finally {
       window.removeEventListener("supercode:open-mcp-settings", onOpen)
     }
+  })
+
+  it("keeps the Supercode MCP action visible and inspects server rows without altering draft or permissions", async () => {
+    serverMcpList.mockResolvedValue([
+      { name: "docs", scope: "global", status: { status: "connected" } },
+      { name: "private", scope: "project", status: { status: "needs_auth", error: "PRIVATE_TOKEN" } },
+    ])
+    const onSubmit = vi.fn(() => true)
+    await renderComposer(
+      undefined,
+      vi.fn(),
+      false,
+      0,
+      "A private draft",
+      undefined,
+      onSubmit,
+      "mcp-supercode",
+      "supercode",
+    )
+    const textarea = container.querySelector("textarea")!
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Inspect MCP servers"]')!.click())
+    expect(serverMcpList).toHaveBeenCalledWith("/repo")
+    expect(mcpInvoke).not.toHaveBeenCalled()
+    expect(container.querySelectorAll('[data-mcp-picker] [role="option"]')).toHaveLength(2)
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('[data-mcp-picker] [role="option"]')[1].click())
+    expect(container.textContent).toContain("Authentication is required")
+    expect(container.textContent).not.toContain("PRIVATE_TOKEN")
+    expect(textarea.value).toBe("A private draft")
+    expect(container.querySelector("[data-mcp-tag]")).toBeNull()
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('[data-mcp-picker] [role="option"]')[0].click())
+    expect(textarea.value).toBe("A private draft")
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click())
+    expect(onSubmit).toHaveBeenCalledWith("A private draft", [], expect.any(Object))
+    expect(mcpInvoke).not.toHaveBeenCalled()
+  })
+
+  it("keeps the Supercode draft on server failure and retries on reconnect", async () => {
+    serverMcpList.mockRejectedValueOnce(new Error("PRIVATE_PATH"))
+    serverMcpList.mockResolvedValueOnce([{ name: "restored", status: { status: "pending" } }])
+    await renderComposer(undefined, vi.fn(), false, 0, "Unsent", undefined, vi.fn(), "mcp-offline", "supercode")
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Inspect MCP servers"]')!.click())
+    expect(container.textContent).toContain("status unavailable")
+    expect(container.textContent).not.toContain("PRIVATE_PATH")
+    await act(async () => window.dispatchEvent(new Event("supercode:server-connection-change")))
+    expect(container.textContent).toContain("restored")
+    expect(container.querySelector("textarea")?.value).toBe("Unsent")
   })
 
   it("reuses MCP discovery on reopen and applies shared settings refreshes", async () => {

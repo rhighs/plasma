@@ -1,5 +1,6 @@
 import type { HarnessId } from "./session"
 import { MCP_PROVIDER_LABELS, type McpConnection } from "../../settings/model/mcp"
+import { supercodeMcpStatus, type SupercodeMcpServer } from "../../settings/model/supercodeMcp"
 
 export type McpPickerServer = McpConnection & {
   availability: "available" | "authentication" | "unavailable"
@@ -7,6 +8,14 @@ export type McpPickerServer = McpConnection & {
 }
 
 export type McpTag = { server: McpConnection; token: string }
+
+/** Supercode rows are inspection targets, never draft tags or permission switches. */
+export function supercodeMcpPickerServers(servers: SupercodeMcpServer[], query: string) {
+  const search = query.trim().toLowerCase()
+  return servers.filter((server) =>
+    `${server.name} ${server.scope ?? ""} ${supercodeMcpStatus(server)}`.toLowerCase().includes(search),
+  )
+}
 
 export function newMcpTag(server: McpConnection, existing: McpTag[]): McpTag {
   const used = new Set(existing.map((tag) => tag.token))

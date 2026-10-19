@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest"
-import { createSupercodeAdapter } from "./supercodeAdapter"
+import { createSupercodeAdapter, modelRef } from "./supercodeAdapter"
 import type { SupercodeTransport } from "./supercodeTransport"
-import { modelsFromCatalog } from "./supercodeCatalog"
+import { modelsFromCatalog, refreshSupercodeCatalog } from "./supercodeCatalog"
+import {
+  defaultModelId,
+  preferredModelSettings,
+  resetHarnessModelOverlays,
+  supercodeCatalogError,
+} from "../../../../features/sessions/model/models"
+import { supercodeLocation } from "./supercodeTransport"
 import { sameSupercodeEndpoint, supercodeAuthorization } from "./supercodeEndpoint"
 import type { HarnessEvent } from "../../core/types"
 
@@ -14,14 +21,20 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     connect: async () => "connected",
     disconnect: async () => undefined,
     catalog: async () => ({ providers: [], models: [] }),
+    skills: async () => [],
+    settings: async () => ({ modelSource: "unavailable", globalDiffers: false, tiers: [], agents: [] }),
+    updateSettings: async () => undefined,
+    sessionModel: async () => undefined,
+    switchModel: async () => undefined,
     createSession: async () => ({ id: "sc_1" }),
     prompt: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
     permissions: async () => [],
     reply: vi.fn(async () => undefined),
-    follow: async (sessionID, signal, onEvent, onSettled) => {
+    follow: async (sessionID, signal, onEvent, onSettled, onReady) => {
       events.set(sessionID, onEvent)
       settle.set(sessionID, onSettled)
+      onReady?.()
       await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
     },
   }
@@ -58,7 +71,7 @@ describe("supercode adapter", () => {
       directory: "/repo",
       model: undefined,
     })
-    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_1", text: "hello", id: undefined })
+    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_1", text: "hello", id: undefined, skills: undefined })
     expect(onAccepted).toHaveBeenCalledOnce()
     // The turn is still pending: the server owns execution until it settles.
     ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
@@ -75,9 +88,94 @@ describe("supercode adapter", () => {
     await vi.waitFor(() => expect(prompt).toHaveBeenCalled())
 
     expect(createSession).not.toHaveBeenCalled()
-    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_existing", text: "again", id: undefined })
+    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_existing", text: "again", id: undefined, skills: undefined })
     ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_existing")
     await sending
+  })
+
+  it("lists location-scoped server skills and sends IDs as typed attachments", async () => {
+    const skills = vi.fn(async () => [
+      { id: "server-only", name: "review", description: "Review", path: "/remote/review" },
+    ])
+    const prompt = vi.fn(async () => undefined)
+    const transport = stubTransport({ skills, prompt })
+    const adapter = createSupercodeAdapter(transport)
+    expect(await adapter.listSkills?.("/remote")).toEqual([
+      { id: "server-only", name: "review", description: "Review", path: "/remote/review" },
+    ])
+    expect(skills).toHaveBeenCalledWith("/remote")
+    adapter.bindSession("thread-1", "sc_existing", "/remote")
+    const sending = adapter.sendTurn({
+      ...turn("/review inspect", () => undefined),
+      cwd: "/remote",
+      skillIDs: ["server-only"],
+    })
+    await vi.waitFor(() =>
+      expect(prompt).toHaveBeenCalledWith({
+        sessionID: "sc_existing",
+        text: "/review inspect",
+        id: undefined,
+        skills: ["server-only"],
+      }),
+    )
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_existing")
+    await sending
+    await adapter.steerTurn({
+      sessionId: "thread-1",
+      cwd: "/remote",
+      model: "supercode:default",
+      text: "/review next",
+      skillIDs: ["server-only"],
+    })
+    expect(prompt).toHaveBeenLastCalledWith({ sessionID: "sc_existing", text: "/review next", skills: ["server-only"] })
+  })
+
+  it("creates new sessions with exact custom provider, model, and variant", async () => {
+    const createSession = vi.fn(async () => ({ id: "sc_variant" }))
+    const transport = stubTransport({ createSession })
+    const sending = createSupercodeAdapter(transport).sendTurn({
+      ...turn("variant", () => undefined),
+      model: "supercode:custom/chat",
+      modelSettings: { variant: "deep" },
+    })
+    await vi.waitFor(() =>
+      expect(createSession).toHaveBeenCalledWith({
+        title: "variant",
+        directory: "/repo",
+        model: { providerID: "custom", id: "chat", variant: "deep" },
+      }),
+    )
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_variant")
+    await sending
+  })
+
+  it("switches an existing server session and checks the confirmed model", async () => {
+    const switchModel = vi.fn(async () => undefined)
+    const adapter = createSupercodeAdapter(
+      stubTransport({ switchModel, sessionModel: async () => ({ providerID: "custom", id: "chat", variant: "deep" }) }),
+    )
+    adapter.bindSession("thread-1", "sc_existing", "/repo")
+    expect(await adapter.readModel?.("thread-1")).toEqual({ providerID: "custom", id: "chat", variant: "deep" })
+    await adapter.switchModel?.("thread-1", "supercode:custom/chat", { variant: "deep" })
+    expect(switchModel).toHaveBeenCalledWith({
+      sessionID: "sc_existing",
+      model: { providerID: "custom", id: "chat", variant: "deep" },
+    })
+  })
+
+  it("rejects a model switch the server did not confirm, without silently changing the draft", async () => {
+    const adapter = createSupercodeAdapter(
+      stubTransport({
+        sessionModel: async () => ({ providerID: "custom", id: "old" }),
+      }),
+    )
+    adapter.bindSession("thread-1", "sc_existing", "/repo")
+    await expect(adapter.switchModel?.("thread-1", "supercode:custom/new", {})).rejects.toThrow("did not confirm")
+    expect(modelRef("supercode:custom/new", { variant: "deep" })).toEqual({
+      providerID: "custom",
+      id: "new",
+      variant: "deep",
+    })
   })
 
   it("refuses to fabricate work when no server is connected", async () => {
@@ -85,6 +183,21 @@ describe("supercode adapter", () => {
       stubTransport({ connect: async () => "unavailable", prompt: vi.fn(async () => undefined) }),
     )
     await expect(adapter.sendTurn(turn("hello", () => undefined))).rejects.toThrow("No Supercode server is connected")
+  })
+
+  it("does not admit a prompt when the live log cannot establish its replay boundary", async () => {
+    const prompt = vi.fn(async () => undefined)
+    const adapter = createSupercodeAdapter(
+      stubTransport({
+        prompt,
+        follow: async () => {
+          throw new Error("Log unavailable")
+        },
+      }),
+    )
+    adapter.bindSession("thread-1", "sc_existing", "/repo")
+    await expect(adapter.sendTurn(turn("next", () => undefined))).rejects.toThrow("Log unavailable")
+    expect(prompt).not.toHaveBeenCalled()
   })
 
   it("maps approvals onto server replay decisions and stops through interrupt", async () => {
@@ -172,7 +285,7 @@ describe("supercode catalog", () => {
   it("maps the server's providers and models into the UI catalog", () => {
     const models = modelsFromCatalog({
       providers: [{ id: "anthropic", name: "Anthropic", models: ["sonnet"] }],
-      models: [{ id: "sonnet", name: "Sonnet", providerID: "anthropic" }],
+      models: [{ id: "sonnet", name: "Sonnet", providerID: "anthropic", variants: [], contextWindow: 200_000 }],
     })
     expect(models).toEqual([
       {
@@ -181,8 +294,62 @@ describe("supercode catalog", () => {
         name: "Sonnet",
         nativeId: "sonnet",
         provider: { id: "anthropic", name: "Anthropic" },
+        settings: undefined,
+        contextWindow: 200_000,
       },
     ])
+  })
+
+  it("uses the server default rather than the first catalog entry and exposes variants", async () => {
+    const transport = stubTransport({
+      catalog: async () => ({
+        providers: [{ id: "custom", name: "Custom", models: ["alpha", "omega"] }],
+        models: [
+          { id: "alpha", name: "Alpha", providerID: "custom", variants: [] },
+          { id: "omega", name: "Omega", providerID: "custom", variants: ["deep"] },
+        ],
+        defaultModel: { providerID: "custom", id: "omega", variant: "deep" },
+      }),
+    })
+    await refreshSupercodeCatalog(transport, "/repo")
+    expect(defaultModelId("supercode")).toBe("supercode:custom/omega")
+    expect(modelsFromCatalog(await transport.catalog("/repo"))[1].settings?.[0]?.options).toEqual([
+      { value: "", label: "Default" },
+      { value: "deep", label: "deep" },
+    ])
+    expect(preferredModelSettings(modelsFromCatalog(await transport.catalog("/repo"))[1])).toEqual({ variant: "deep" })
+    resetHarnessModelOverlays()
+  })
+
+  it("reports catalog refresh errors without replacing an already selected server model", async () => {
+    await refreshSupercodeCatalog(
+      stubTransport({
+        catalog: async () => ({
+          providers: [{ id: "custom", name: "Custom", models: ["chat"] }],
+          models: [{ id: "chat", name: "Chat", providerID: "custom", variants: [] }],
+          defaultModel: { providerID: "custom", id: "chat" },
+        }),
+      }),
+      "/repo",
+    )
+    await expect(
+      refreshSupercodeCatalog(
+        stubTransport({
+          catalog: async () => {
+            throw new Error("Catalog offline")
+          },
+        }),
+        "/repo",
+      ),
+    ).rejects.toThrow("Catalog offline")
+    expect(defaultModelId("supercode")).toBe("supercode:custom/chat")
+    expect(supercodeCatalogError()).toBe("Catalog offline")
+    resetHarnessModelOverlays()
+  })
+
+  it("selects the same location for catalog, skills, MCP and settings consumers", () => {
+    expect(supercodeLocation("/repo/project")).toEqual({ location: { directory: "/repo/project" } })
+    expect(supercodeLocation()).toEqual({})
   })
 })
 

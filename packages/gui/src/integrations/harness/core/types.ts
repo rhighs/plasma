@@ -183,6 +183,7 @@ export type HarnessSessionInput = {
 
 export type SendTurnInput = HarnessSessionInput & {
   text: string
+  skillIDs?: readonly string[]
   attachments?: Attachment[]
   /** Called once the provider has accepted the user turn. */
   onAccepted?: () => void
@@ -196,6 +197,7 @@ export type SteerTurnInput = {
   model: string
   modelSettings?: Record<string, string>
   text: string
+  skillIDs?: readonly string[]
   attachments?: Attachment[]
 }
 

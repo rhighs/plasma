@@ -37,6 +37,11 @@ import {
   type ControlOutcome,
 } from "../features/orchestration/model/orchestration"
 import { modelsFor } from "../features/sessions/model/models"
+import {
+  pendingSupercodeSwitch,
+  confirmedSupercodeSwitch,
+  rejectedSupercodeSwitch,
+} from "../features/sessions/model/supercodeSwitch"
 import { isHarnessAvailable } from "../integrations/harness/core/availability"
 import {
   completeOrchestrationProposal,
@@ -253,6 +258,7 @@ import {
   compactHarnessContext,
   rewindHarnessLastTurn,
   forgetHarnessSession,
+  getHarness,
   generateHarnessTitle,
   generateHarnessBranchName,
   migrateAssistantCodexSession,
@@ -329,6 +335,7 @@ import { notifyDirsChanged } from "../features/files/model/fileTree"
 import { invalidateWatchedFiles, nudgeWatchedFiles } from "../features/files/model/fileWatch"
 import { type EditorNavigationTarget, type OpenFileFn } from "../features/search/model/search"
 import {
+  findModel,
   mergeModelSettings,
   nativeModelId,
   preferredModelSettings,
@@ -503,7 +510,6 @@ import {
 import { preparePrompt } from "../features/sessions/model/promptPreparation"
 import { consumeOperatorCommand, operatorEnabledInThread } from "../features/sessions/model/operatorCommand"
 import {
-  createAssistant,
   findAssistant,
   isAssistantSession,
   listAssistants,
@@ -3756,6 +3762,27 @@ function Workspace({
         sessionsRef.current = next
         setSessions(next)
       }
+      if (restored.harness === "supercode" && restored.providerSessionId) {
+        void getHarness("supercode")
+          ?.readModel?.(restored.id)
+          .then((effective) => {
+            if (!effective) return
+            setSessions((prev) =>
+              prev.map((session) =>
+                session.id === restored.id &&
+                session.providerSessionId === restored.providerSessionId &&
+                !session.pendingModelSwitch
+                  ? {
+                      ...session,
+                      model: `supercode:${effective.providerID}/${effective.id}`,
+                      modelSettings: { ...session.modelSettings, variant: effective.variant ?? "" },
+                    }
+                  : session,
+              ),
+            )
+          })
+          .catch(() => undefined)
+      }
       return restored
     },
     [loadStoredSession, refreshHistory, sidebarCwd],
@@ -3994,13 +4021,6 @@ function Workspace({
     const assistantId = (last && findAssistant(last) ? last : undefined) ?? listAssistants()[0]?.id
     if (assistantId) void onOpenAssistant(assistantId)
   }, [closeAssistantView, assistantsEnabled, onOpenAssistant])
-
-  /** A new Assistant opens straight away, ready to be told what it works on. */
-  const onCreateAssistant = useCallback(() => {
-    const assistantId = createAssistant().id
-    setAssistantSettingsFor(assistantId)
-    void onOpenAssistant(assistantId)
-  }, [onOpenAssistant])
 
   const onResetAssistant = useCallback(
     async (sessionId: string): Promise<void> => {
@@ -5542,55 +5562,105 @@ function Workspace({
     setComposerFocused(false)
   }, [])
 
-  const onModelChange = useCallback((sessionId: string, harness: HarnessId, model: string) => {
-    const current = sessionsRef.current.find((s) => s.id === sessionId)
-    if (!current) return
-    if (isPreparingHandoff(current)) return
-    const resolved = resolveModel(harness, model)
-    saveRecentModelChoice(resolved.harness, resolved.id)
-    if (current.modelSettings) {
-      saveLastModelSettings(current.modelSettings, "fill")
-    }
-    const modelSettings = preferredModelSettings(resolved, current.modelSettings)
-    const plan = planComposerSwitch(current, harness)
-    const recoverLimit =
-      !current.busy && !!current.usageLimit && (current.harness !== harness || current.model !== resolved.id)
-    if (plan.kind === "empty") {
-      void forgetHarnessSession(plan.forget, sessionId)
-    }
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== sessionId) return s
-        let next = withHarnessChoice(s, harness, resolved.id, modelSettings)
-        if (plan.kind === "arm") {
-          next = { ...next, pendingSwitch: plan.pending }
-        } else if (plan.kind === "revert") {
-          next = {
-            ...next,
-            pendingSwitch: undefined,
-            ...(plan.restoreProviderSessionId
-              ? { providerSessionId: plan.restoreProviderSessionId }
-              : { providerSessionId: undefined }),
-            ...(plan.restoreProviderAccountId
-              ? { providerAccountId: plan.restoreProviderAccountId }
-              : { providerAccountId: undefined }),
-          }
-        } else if (plan.kind === "empty") {
-          next = { ...next, pendingSwitch: undefined }
-        }
-        return recoverLimit
-          ? isAssistantSession(sessionId)
-            ? resumeAssistantUsageLimit(next)
-            : resumeUsageLimitedSession(next)
-          : next
-      }),
-    )
-  }, [])
+  const switchingSupercodeModels = useRef(new Set<string>())
+  const switchExistingSupercodeModel = useCallback(
+    (sessionId: string, model: string, settings: Record<string, string>) => {
+      if (switchingSupercodeModels.current.has(sessionId)) return
+      const switcher = getHarness("supercode")?.switchModel
+      if (!switcher) return
+      switchingSupercodeModels.current.add(sessionId)
+      setSessions((prev) =>
+        prev.map((session) => (session.id === sessionId ? pendingSupercodeSwitch(session, model, settings) : session)),
+      )
+      void switcher(sessionId, model, settings)
+        .then(() => {
+          saveLastModelSettings(settings)
+          setSessions((prev) =>
+            prev.map((session) =>
+              session.id === sessionId ? confirmedSupercodeSwitch(session, model, settings) : session,
+            ),
+          )
+        })
+        .catch((error: unknown) => {
+          setSessions((prev) =>
+            prev.map((session) =>
+              session.id === sessionId ? rejectedSupercodeSwitch(session, model, settings, error) : session,
+            ),
+          )
+        })
+        .finally(() => switchingSupercodeModels.current.delete(sessionId))
+    },
+    [],
+  )
 
-  const onModelSettingsChange = useCallback((sessionId: string, modelSettings: Record<string, string>) => {
-    saveLastModelSettings(modelSettings)
-    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, modelSettings } : s)))
-  }, [])
+  const onModelChange = useCallback(
+    (sessionId: string, harness: HarnessId, model: string) => {
+      const current = sessionsRef.current.find((s) => s.id === sessionId)
+      if (!current) return
+      if (isPreparingHandoff(current)) return
+      const resolved = resolveModel(harness, model)
+      saveRecentModelChoice(resolved.harness, resolved.id)
+      if (current.modelSettings) {
+        saveLastModelSettings(current.modelSettings, "fill")
+      }
+      const modelSettings = preferredModelSettings(resolved, current.modelSettings)
+      if (current.harness === "supercode" && harness === "supercode" && current.providerSessionId) {
+        switchExistingSupercodeModel(sessionId, resolved.id, modelSettings)
+        return
+      }
+      const plan = planComposerSwitch(current, harness)
+      const recoverLimit =
+        !current.busy && !!current.usageLimit && (current.harness !== harness || current.model !== resolved.id)
+      if (plan.kind === "empty") {
+        void forgetHarnessSession(plan.forget, sessionId)
+      }
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== sessionId) return s
+          let next = withHarnessChoice(s, harness, resolved.id, modelSettings)
+          if (plan.kind === "arm") {
+            next = { ...next, pendingSwitch: plan.pending }
+          } else if (plan.kind === "revert") {
+            next = {
+              ...next,
+              pendingSwitch: undefined,
+              ...(plan.restoreProviderSessionId
+                ? { providerSessionId: plan.restoreProviderSessionId }
+                : { providerSessionId: undefined }),
+              ...(plan.restoreProviderAccountId
+                ? { providerAccountId: plan.restoreProviderAccountId }
+                : { providerAccountId: undefined }),
+            }
+          } else if (plan.kind === "empty") {
+            next = { ...next, pendingSwitch: undefined }
+          }
+          return recoverLimit
+            ? isAssistantSession(sessionId)
+              ? resumeAssistantUsageLimit(next)
+              : resumeUsageLimitedSession(next)
+            : next
+        }),
+      )
+    },
+    [switchExistingSupercodeModel],
+  )
+
+  const onModelSettingsChange = useCallback(
+    (sessionId: string, modelSettings: Record<string, string>) => {
+      const current = sessionsRef.current.find((session) => session.id === sessionId)
+      if (
+        current?.harness === "supercode" &&
+        current.providerSessionId &&
+        current.modelSettings.variant !== modelSettings.variant
+      ) {
+        switchExistingSupercodeModel(sessionId, current.model, modelSettings)
+        return
+      }
+      saveLastModelSettings(modelSettings)
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, modelSettings } : s)))
+    },
+    [switchExistingSupercodeModel],
+  )
 
   const onRuntimeModeChange = useCallback((sessionId: string, runtimeMode: RuntimeMode) => {
     setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, runtimeMode } : s)))
@@ -5710,6 +5780,14 @@ function Workspace({
       )
         return false
       const storedCurrent = sessionsRef.current.find((s) => s.id === sessionId)
+      if (switchingSupercodeModels.current.has(sessionId) || storedCurrent?.pendingModelSwitch?.status === "pending")
+        return false
+      if (
+        storedCurrent?.harness === "supercode" &&
+        storedCurrent.model !== "supercode:default" &&
+        !findModel(storedCurrent.model)
+      )
+        return false
       if (options?.appRequestId && storedCurrent?.busy) return false
       if (
         options?.ciRepair &&
@@ -5837,6 +5915,7 @@ function Workspace({
                 {
                   id: crypto.randomUUID(),
                   text,
+                  skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
                   attachments,
                   noteCard,
                   handoffCard,
@@ -5886,6 +5965,7 @@ function Workspace({
               model: current.model,
               modelSettings: current.modelSettings,
               text: inboxAskPrompt(rawCommand ? undefined : current.inboxAsk, prepared.text),
+              skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
               attachments: prepared.attachments,
             }),
           delivered: () => {
@@ -5950,6 +6030,7 @@ function Workspace({
                       {
                         id: crypto.randomUUID(),
                         text,
+                        skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
                         attachments,
                         noteCard,
                         handoffCard,
@@ -6007,6 +6088,7 @@ function Workspace({
               model: current.model,
               modelSettings: current.modelSettings,
               text: inboxAskPrompt(rawCommand ? undefined : current.inboxAsk, prompt),
+              skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
               attachments: prepared,
             })
           } catch (error: unknown) {
@@ -6590,6 +6672,7 @@ function Workspace({
               controlsAgents: operatorAccess || orchestrator.run(sessionId)?.status === "active",
               appAccess: operatorAccess,
               text,
+              skillIDs: current.harness === "supercode" ? options?.skillIDs : undefined,
               attachments: turnAttachments,
               ...(editedResend ? { onAccepted: acceptEditedResend } : {}),
               onEvent: routeTurnEvent,
@@ -7404,6 +7487,7 @@ function Workspace({
           try {
             const accepted = await submitSession(session.id, head.text, head.attachments, {
               queuedMessageId: head.id,
+              skillIDs: head.skillIDs,
               followUpBehavior: steering ? "steer" : undefined,
               noteCard: head.noteCard,
               handoffCard: head.handoffCard,
@@ -7525,6 +7609,7 @@ function Workspace({
       onSubmit(sessionId, message.text, message.attachments, {
         followUpBehavior: "steer",
         queuedMessageId: message.id,
+        skillIDs: message.skillIDs,
         noteCard: message.noteCard,
         handoffCard: message.handoffCard,
         intent: message.intent,
@@ -10219,7 +10304,6 @@ function Workspace({
     },
     openFile: onOpenFile,
     resume: onUsageLimitResume,
-    create: () => createAssistant().id,
   })
 
   const sessionPaneProps = {
@@ -10493,18 +10577,10 @@ function Workspace({
             states: assistantRail.states,
             unseenCounts: assistantRail.unseen,
             onOpen: onOpenRailAssistant,
-            onCreate: onCreateAssistant,
             onDelete: onDeleteRailAssistant,
           }
         : undefined,
-    [
-      assistantsEnabled,
-      assistantViewAssistant?.id,
-      assistantRail,
-      onOpenRailAssistant,
-      onCreateAssistant,
-      onDeleteRailAssistant,
-    ],
+    [assistantsEnabled, assistantViewAssistant?.id, assistantRail, onOpenRailAssistant, onDeleteRailAssistant],
   )
   const onDismissUpdate = useCallback(() => setUpdateNotice(null), [])
 

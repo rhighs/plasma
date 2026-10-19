@@ -22,6 +22,7 @@ import {
   showProviderInModelPicker,
   subscribeModels,
   subscribePickerVisibility,
+  supercodeCatalogError,
   type AgentModel,
   type ModelPickerTab,
   type ModelSetting,
@@ -384,6 +385,7 @@ export function ModelPicker({
       : pool
     return inProviderOrder(visibleTab, matches)
   }, [source, catalogVersion, favorites, providerKey, query, visibleTab])
+  const catalogError = visibleTab === "supercode" ? supercodeCatalogError() : undefined
 
   const dismiss = (restore: boolean) => {
     setOpen(false)
@@ -733,6 +735,8 @@ export function ModelPicker({
           harnesses={pickerHarnesses}
           tab={visibleTab}
           models={visibleModels}
+          catalogError={catalogError}
+          catalogHarness={visibleTab}
           currentId={current.id}
           active={activeModel}
           query={query}
@@ -908,6 +912,8 @@ export function ModelPicker({
               harnesses={pickerHarnesses}
               tab={visibleTab}
               models={visibleModels}
+              catalogError={catalogError}
+              catalogHarness={visibleTab}
               currentId={current.id}
               active={activeModel}
               query={query}
@@ -1312,6 +1318,8 @@ function ModelFlyout({
   harnesses,
   tab,
   models,
+  catalogError,
+  catalogHarness,
   currentId,
   active,
   query,
@@ -1331,6 +1339,8 @@ function ModelFlyout({
   harnesses: HarnessId[]
   tab: ModelPickerTab
   models: AgentModel[]
+  catalogError?: string
+  catalogHarness: ModelPickerTab
   currentId: string
   active: number
   query: string
@@ -1453,6 +1463,16 @@ function ModelFlyout({
       </nav>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {catalogError ? (
+          <p role="alert" className="px-2 py-1 text-[11px] text-red-400">
+            {catalogError}
+          </p>
+        ) : null}
+        {catalogHarness === "supercode" ? (
+          <p className="px-2 py-1 text-[11px] text-content/55">
+            Server catalog · provider credentials are not verified by this list
+          </p>
+        ) : null}
         <label className="flex shrink-0 items-center gap-2 border-b border-stroke px-3 py-2.5 text-content/50">
           <Search className="size-3.5 shrink-0" strokeWidth={1.75} />
           <input

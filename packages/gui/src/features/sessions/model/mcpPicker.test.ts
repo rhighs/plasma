@@ -1,5 +1,12 @@
 import { expect, it } from "vitest"
-import { mcpContextText, mcpPickerServers, mcpTagParts, newMcpTag, taggedMcpServers } from "./mcpPicker"
+import {
+  mcpContextText,
+  mcpPickerServers,
+  mcpTagParts,
+  newMcpTag,
+  taggedMcpServers,
+  supercodeMcpPickerServers,
+} from "./mcpPicker"
 import type { McpConnection } from "../../settings/model/mcp"
 
 const servers: McpConnection[] = [
@@ -64,4 +71,16 @@ it("keeps MCP references inline and only uses tags still in the draft", () => {
   expect(taggedMcpServers(text, [docs, anotherDocs])).toHaveLength(2)
   expect(taggedMcpServers(`Ask ${docs.token}2 about this`, [docs])).toEqual([])
   expect(taggedMcpServers("Ask about this", [docs])).toEqual([])
+})
+
+it("searches Supercode status and scope without turning server rows into tags", () => {
+  const rows = [
+    { name: "docs", scope: "global" as const, status: { status: "connected" as const } },
+    { name: "private", scope: "project" as const, status: { status: "needs_auth" as const, error: "secret" } },
+    { name: "waiting", status: { status: "pending" as const } },
+  ]
+  expect(supercodeMcpPickerServers(rows, "global")).toEqual([rows[0]])
+  expect(supercodeMcpPickerServers(rows, "authentication")).toEqual([rows[1]])
+  expect(supercodeMcpPickerServers(rows, "waiting")).toEqual([rows[2]])
+  expect(supercodeMcpPickerServers(rows, "")).toEqual(rows)
 })

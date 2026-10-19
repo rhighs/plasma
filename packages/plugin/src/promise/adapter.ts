@@ -366,6 +366,7 @@ export function fromPromise(plugin: Plugin) {
           },
           model: {
             list: adaptApiMethod(ModelEndpoints["model.list"], host.model.list),
+            safeCatalog: adaptApiMethod(ModelEndpoints["model.safeCatalog"], host.model.safeCatalog),
             default: adaptApiMethod(ModelEndpoints["model.default"], host.model.default),
             transform: transform(host.model),
             reload: () => run(host.model.reload()),

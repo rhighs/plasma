@@ -324,6 +324,15 @@ pub async fn assistant_read(
     .map_err(|e| e.to_string())?
 }
 
+/// An operator-requested local backup. The existing atomic writer sets mode 0600
+/// on Unix; on Windows the chosen directory's ACL governs the new file.
+#[tauri::command]
+pub async fn assistant_export(path: String, content: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || write_atomic(Path::new(&path), &content))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn assistant_save(
     app: AppHandle,
@@ -452,6 +461,42 @@ mod tests {
             0o600
         );
         assert!(!temp.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_export_uses_owner_only_permissions_and_does_not_touch_source() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_root();
+        let source = root.join("SOUL.md");
+        let export = root.join("backup.json");
+        std::fs::write(&source, "standing instructions").unwrap();
+        write_atomic(&export, r#"{"files":{"SOUL.md":"standing instructions"}}"#).unwrap();
+
+        assert_eq!(
+            std::fs::metadata(&export).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::read_to_string(&source).unwrap(),
+            "standing instructions"
+        );
+        assert!(std::fs::read_to_string(&export)
+            .unwrap()
+            .contains("standing instructions"));
+
+        std::fs::set_permissions(&export, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic(&export, "replacement private backup").unwrap();
+        assert_eq!(
+            std::fs::metadata(&export).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::read_to_string(&export).unwrap(),
+            "replacement private backup"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

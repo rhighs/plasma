@@ -9,6 +9,39 @@ import { SESSION_FOLDER_COMMAND } from "../../sessions/model/sessionFolderComman
 import type { Skill } from "../model/skills"
 
 describe("native command picker", () => {
+  it("renders server skills without offering local creation and reports catalog failures", () => {
+    const html = renderToStaticMarkup(
+      createElement(SkillPicker, {
+        skills: [
+          {
+            kind: "server",
+            id: "remote-id",
+            name: "review",
+            invocation: "review",
+            source: "supercode",
+            path: "/remote/review",
+            description: "Review code",
+            scope: "server",
+          },
+        ],
+        query: "",
+        active: 0,
+        creating: false,
+        cwd: "/remote",
+        showCreate: false,
+        status: "Server skills unavailable",
+        onActive: vi.fn(),
+        onPick: vi.fn(),
+        onStartCreate: vi.fn(),
+        onCancelCreate: vi.fn(),
+        onCreate: vi.fn(),
+      }),
+    )
+    expect(html).toContain("/review")
+    expect(html).toContain(">server</span>")
+    expect(html).toContain("Server skills unavailable")
+    expect(html).not.toContain("New skill")
+  })
   it("renders native commands and argument hints alongside Supercode shortcuts", () => {
     // The native catalog comes from whichever harness adapter exposes a
     // command provider; the picker only sees the parsed NativeCommands.

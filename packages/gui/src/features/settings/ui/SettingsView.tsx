@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
+import { SupercodeServerSettings } from "./SupercodeServerSettings"
 import { ask } from "@tauri-apps/plugin-dialog"
 import {
   ArrowDownCircle,
@@ -265,6 +266,7 @@ import {
   type Assistant,
 } from "../../assistants/model/assistant"
 import { resetAssistantDefaults } from "../../assistants/model/assistantFiles"
+import { exportLocalAssistants } from "../../assistants/model/assistantExport"
 import { ConfirmReset } from "../../assistants/ui/ConfirmReset"
 import {
   filterKeybindings,
@@ -2868,6 +2870,8 @@ function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject
     <>
       <ProviderAccountsSettings />
 
+      <SupercodeServerSettings directory={project ?? cwd} />
+
       <Group
         title="Model providers"
         description="Connect providers and custom endpoints to the Supercode server. Connections are shared with the TUI."
@@ -3499,6 +3503,8 @@ function AssistantsPage() {
   const railPinned = useRailAssistantsPinned()
   const snapshot = useSyncExternalStore(subscribeAssistants, assistantsSnapshot)
   const assistants = useMemo(() => listAssistants(), [snapshot])
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string>()
 
   return (
     <>
@@ -3506,7 +3512,7 @@ function AssistantsPage() {
         <Row
           id="assistants-enabled"
           label="Show assistants"
-          description="Agents of your own on the project rail. Each works on the projects you give it, remembers what matters and picks up habits it runs on its own. Turn this off to hide them."
+          description="Show assistants on this computer. Existing local assistants remain in local app data when hidden."
         >
           <Toggle label="Show assistants" on={enabled} onChange={saveAssistantsEnabled} />
         </Row>
@@ -3535,13 +3541,40 @@ function AssistantsPage() {
       <Group
         id="assistant-list"
         title="Your assistants"
-        description="Choose whether new sessions started by each Assistant appear in the sidebar. Hidden sessions remain saved and can be opened from the Assistant's chat. Add an Assistant with the plus on the rail and choose its projects from its details."
+        description="Legacy local assistants are stored on this computer, not hosted by the Supercode server. Hidden sessions remain saved and can be opened from an assistant's chat."
       >
         {assistants.length ? (
           assistants.map((assistant) => <AssistantRow key={assistant.id} assistant={assistant} />)
         ) : (
-          <p className="px-4 py-3.5 text-[12px] text-content/45">No assistants yet.</p>
+          <p className="px-4 py-3.5 text-[12px] text-content/45">No local assistants on this computer.</p>
         )}
+        {assistants.length > 0 ? (
+          <div className="px-4 py-3.5">
+            <SecondaryButton
+              disabled={exporting}
+              onClick={() => {
+                setExportError(undefined)
+                setExporting(true)
+                void exportLocalAssistants()
+                  .catch(() =>
+                    setExportError("Could not export local assistant data. Your original files are unchanged."),
+                  )
+                  .finally(() => setExporting(false))
+              }}
+            >
+              {exporting ? "Exporting…" : "Export local assistants…"}
+            </SecondaryButton>
+            <p className="mt-2 text-[11px] text-content/50">
+              Saves the local roster, standing instructions, memory, topic notes and habits to a file you choose. Does
+              not include conversation transcripts. Keep this private backup safe.
+            </p>
+            {exportError ? (
+              <p role="alert" className="mt-2 text-[11px] text-red-400">
+                {exportError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </Group>
     </>
   )

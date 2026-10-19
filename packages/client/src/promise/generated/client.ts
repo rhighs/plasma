@@ -104,6 +104,8 @@ import type {
   SessionViewOutput,
   MessageListInput,
   MessageListOutput,
+  ModelSafeCatalogInput,
+  ModelSafeCatalogOutput,
   ModelListInput,
   ModelListOutput,
   ModelDefaultInput,
@@ -264,6 +266,10 @@ import type {
   WebsearchProvidersOutput,
   WebsearchQueryInput,
   WebsearchQueryOutput,
+  ConfigSafeSettingsInput,
+  ConfigSafeSettingsOutput,
+  ConfigUpdateSafeSettingsInput,
+  ConfigUpdateSafeSettingsOutput,
   ConfigGetInput,
   ConfigGetOutput,
   ConfigShellsOutput,
@@ -1195,6 +1201,18 @@ export function make(options: ClientOptions) {
         ),
     },
     model: {
+      safeCatalog: (input?: ModelSafeCatalogInput, requestOptions?: RequestOptions) =>
+        request<ModelSafeCatalogOutput>(
+          {
+            method: "GET",
+            path: `/api/model/catalog`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
       list: (input?: ModelListInput, requestOptions?: RequestOptions) =>
         request<ModelListOutput>(
           {
@@ -2299,6 +2317,30 @@ export function make(options: ClientOptions) {
         ),
     },
     config: {
+      safeSettings: (input?: ConfigSafeSettingsInput, requestOptions?: RequestOptions) =>
+        request<ConfigSafeSettingsOutput>(
+          {
+            method: "GET",
+            path: `/api/config/settings`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      updateSafeSettings: (input?: ConfigUpdateSafeSettingsInput, requestOptions?: RequestOptions) =>
+        request<ConfigUpdateSafeSettingsOutput>(
+          {
+            method: "PATCH",
+            path: `/api/config/settings`,
+            body: { model: input?.["model"], model_tiers: input?.["model_tiers"], agents: input?.["agents"] },
+            successStatus: 204,
+            declaredStatuses: [400, 401, 409, 503],
+            empty: true,
+          },
+          requestOptions,
+        ),
       get: (input?: ConfigGetInput, requestOptions?: RequestOptions) =>
         request<ConfigGetOutput>(
           {

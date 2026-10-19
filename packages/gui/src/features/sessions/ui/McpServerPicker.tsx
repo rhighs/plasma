@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import { ChevronDown, Search, Settings } from "../../../shared/ui/icons"
+import { ChevronDown, RefreshCw, Search, Settings } from "../../../shared/ui/icons"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
 import { HarnessIcon } from "./HarnessIcon"
 import { MCP_PROVIDER_LABELS, type McpConnection } from "../../settings/model/mcp"
-import { mcpPickerServers } from "../model/mcpPicker"
+import { mcpPickerServers, supercodeMcpPickerServers } from "../model/mcpPicker"
+import { supercodeMcpDetail, supercodeMcpStatus, type SupercodeMcpServer } from "../../settings/model/supercodeMcp"
 import type { HarnessId } from "../model/session"
 
 export function McpServerPicker({
@@ -12,6 +13,8 @@ export function McpServerPicker({
   claudeStatus,
   loading,
   error,
+  supercodeServers = [],
+  onRefresh,
   onPick,
   onManage,
   onDismiss,
@@ -21,29 +24,36 @@ export function McpServerPicker({
   claudeStatus: ReadonlyMap<string, string>
   loading: boolean
   error: string
+  supercodeServers?: SupercodeMcpServer[]
+  onRefresh?: () => void
   onPick: (server: McpConnection) => void
   onManage: () => void
   onDismiss: (reason: "escape" | "outside") => void
 }) {
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
+  const [inspected, setInspected] = useState<string | null>(null)
   const listboxId = `mcp-server-picker-${useId()}`
   const search = useRef<HTMLInputElement>(null)
   const picker = useRef<HTMLDivElement>(null)
   const activeOption = useRef<HTMLButtonElement>(null)
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   const servers = useMemo(
-    () => mcpPickerServers(connections, harness, claudeStatus, query),
+    () => (harness === "supercode" ? [] : mcpPickerServers(connections, harness, claudeStatus, query)),
     [connections, harness, claudeStatus, query],
   )
-  const selectable = servers.flatMap((server, index) => (server.availability === "available" ? [index] : []))
+  const visibleSupercode = supercodeMcpPickerServers(supercodeServers, query)
+  const selectable =
+    harness === "supercode"
+      ? visibleSupercode.map((_, index) => index)
+      : servers.flatMap((server, index) => (server.availability === "available" ? [index] : []))
 
   useEffect(() => {
     search.current?.focus()
   }, [])
   useEffect(() => {
     setActive(selectable[0] ?? 0)
-  }, [query, connections, harness, claudeStatus])
+  }, [query, connections, harness, claudeStatus, supercodeServers])
   useEffect(() => {
     activeOption.current?.scrollIntoView?.({ block: "nearest" })
   }, [active])
@@ -62,7 +72,7 @@ export function McpServerPicker({
       ref={picker}
       data-mcp-picker
       role="dialog"
-      aria-label="Choose an MCP server"
+      aria-label={harness === "supercode" ? "Inspect Supercode MCP servers" : "Choose an MCP server"}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return
         if (event.key === "Escape") {
@@ -80,9 +90,7 @@ export function McpServerPicker({
           role="combobox"
           aria-controls={listboxId}
           aria-expanded="true"
-          aria-activedescendant={
-            servers[active]?.availability === "available" ? `${listboxId}-option-${active}` : undefined
-          }
+          aria-activedescendant={selectable.includes(active) ? `${listboxId}-option-${active}` : undefined}
           aria-label="Search MCP servers"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -98,7 +106,9 @@ export function McpServerPicker({
             if (event.key === "Enter") {
               event.preventDefault()
               const server = servers[active]
-              if (server?.availability === "available") onPick(server)
+              if (harness === "supercode") {
+                if (visibleSupercode[active]) setInspected(visibleSupercode[active].name)
+              } else if (server?.availability === "available") onPick(server)
             }
           }}
           className="min-w-0 flex-1 bg-transparent text-[13px] text-content outline-none placeholder:text-content/40"
@@ -127,6 +137,32 @@ export function McpServerPicker({
           <p role="alert" className="px-2 py-2 text-[12px] text-red-400">
             {error}
           </p>
+        ) : harness === "supercode" && visibleSupercode.length === 0 ? (
+          <p className="px-2 py-2 text-[12px] text-content/50">
+            {query ? "No matching MCP servers" : "No Supercode MCP servers configured here"}
+          </p>
+        ) : harness === "supercode" ? (
+          visibleSupercode.map((server, index) => (
+            <button
+              key={server.name}
+              id={`${listboxId}-option-${index}`}
+              ref={active === index ? activeOption : undefined}
+              type="button"
+              role="option"
+              aria-selected={inspected === server.name}
+              onFocus={() => setActive(index)}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => setInspected(server.name)}
+              className={`flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${active === index ? "bg-selection text-content" : "text-content hover:bg-content/5"}`}
+            >
+              <HarnessIcon harness="supercode" className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px]">{server.name}</span>
+                <span className="block text-[11px] text-content/45">{server.scope ?? "Scope unknown"}</span>
+              </span>
+              <span className="text-[11px] text-content/65">{supercodeMcpStatus(server)}</span>
+            </button>
+          ))
         ) : servers.length === 0 ? (
           <p className="px-2 py-2 text-[12px] text-content/50">
             {query ? "No matching MCP servers" : "No MCP servers found"}
@@ -177,6 +213,28 @@ export function McpServerPicker({
           })
         )}
       </div>
+      {harness === "supercode" ? (
+        <div className="border-t border-content/10 px-3 py-2 text-[11px] leading-relaxed text-content/60">
+          {supercodeServers.find((server) => server.name === inspected) ? (
+            <section role="region" aria-label={`MCP details for ${inspected}`}>
+              {supercodeMcpDetail(supercodeServers.find((server) => server.name === inspected)!)}
+              <span className="block">
+                Execution machine unknown. Inspecting does not change permissions or availability.
+              </span>
+            </section>
+          ) : (
+            "Inspect a server for status. This does not add anything to your message."
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={loading}
+            className="mt-2 flex items-center gap-1 rounded-md text-content/70 hover:text-content focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+          >
+            <RefreshCw className="size-3" /> Refresh status
+          </button>
+        </div>
+      ) : null}
       <button
         type="button"
         onClick={onManage}

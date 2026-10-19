@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { ImagePlus, MoreHorizontal, Plus, Trash2 } from "../../shared/ui/icons"
+import { ImagePlus, MoreHorizontal, Trash2 } from "../../shared/ui/icons"
 import { Popover, type PopoverAnchor } from "../../shared/ui/Popover"
 import { Shimmer } from "../../shared/ui/Shimmer"
 import { useAnimatedReorder } from "../../shared/hooks/useAnimatedReorder"
 import { AssistantRailMascot } from "../../features/assistants/ui/AssistantRailMascot"
-import { AssistantIntroCard } from "../../features/assistants/ui/AssistantIntro"
-import { saveAssistantsEnabled } from "../../features/settings/model/settings"
 import { ProjectBackgroundDialog } from "../../features/projects/ui/ProjectBackgroundDialog"
 import { assistantBackgroundKey } from "../../features/assistants/model/assistantBackground"
 import { ColorPicker, MascotPicker } from "../../features/assistants/ui/assistantPanelParts"
@@ -14,7 +12,6 @@ import {
   findAssistant,
   listAssistants,
   ASSISTANT_STATUS_LABEL,
-  nextAssistantLook,
   assistantLook,
   assistantProjectsPhrase,
   assistantsSnapshot,
@@ -34,7 +31,6 @@ export type AssistantRailProps = {
   /** Replies each Assistant has that the user has not looked at yet, by Assistant id. */
   unseenCounts?: ReadonlyMap<string, number>
   onOpen: (assistantId: string) => void
-  onCreate: () => void
   onDelete: (assistantId: string) => void
 }
 
@@ -54,14 +50,7 @@ export function unreadLabel(count: number): string {
  * into its conversation; none belongs to a project, so they get a section of
  * their own and the shaded mascot rather than a project's flat one.
  */
-export function AssistantRailSection({
-  activeId,
-  states,
-  unseenCounts,
-  onOpen,
-  onCreate,
-  onDelete,
-}: AssistantRailProps) {
+export function AssistantRailSection({ activeId, states, unseenCounts, onOpen, onDelete }: AssistantRailProps) {
   const snapshot = useSyncExternalStore(subscribeAssistants, assistantsSnapshot)
   const assistants = useMemo(() => listAssistants(), [snapshot])
   const ids = assistants.map((assistant) => assistant.id)
@@ -70,32 +59,20 @@ export function AssistantRailSection({
   const [background, setBackground] = useState<string>()
   const backgroundAssistant = background ? findAssistant(background) : undefined
 
-  // With no Assistant yet, the card stands in for the section.
-  if (assistants.length === 0)
-    return (
-      <div className="mb-2 shrink-0" data-assistant-rail>
-        <AssistantIntroCard
-          look={nextAssistantLook(assistants)}
-          onCreate={onCreate}
-          onHide={() => saveAssistantsEnabled(false)}
-        />
-      </div>
-    )
-
   return (
     <div className="mb-2 shrink-0" data-assistant-rail>
       <div className="flex items-center gap-1 px-3 pb-1.5 pt-1">
         <span className="min-w-0 flex-1 truncate px-1 text-xs leading-5 text-content/50">Assistants</span>
-        <button
-          type="button"
-          title="New assistant"
-          aria-label="New assistant"
-          onClick={onCreate}
-          className="grid size-5 shrink-0 place-items-center rounded-md text-content/50 hover:bg-content/8 hover:text-content"
-        >
-          <Plus className="size-3.5" strokeWidth={1.75} />
-        </button>
       </div>
+      {assistants.length === 0 ? (
+        <p className="px-4 pb-1 text-[11px] leading-snug text-content/50">
+          No assistants here yet. Open a project to start a session.
+        </p>
+      ) : (
+        <p className="px-4 pb-1 text-[11px] leading-snug text-content/50">
+          Legacy local assistants · not server-scheduled · export in Settings
+        </p>
+      )}
       <div className="flex flex-col gap-px px-2">
         {assistants.map((assistant) => {
           const look = assistantLook(assistant)
@@ -133,8 +110,14 @@ export function AssistantRailSection({
             >
               <button
                 type="button"
-                title={[look.name, projects, status].filter(Boolean).join("\n")}
-                aria-label={[look.name, status ?? "idle", unseen ? unreadLabel(unseen) : undefined, projects]
+                title={[look.name, "Legacy local desktop data", projects, status].filter(Boolean).join("\n")}
+                aria-label={[
+                  look.name,
+                  "legacy local",
+                  status ?? "idle",
+                  unseen ? unreadLabel(unseen) : undefined,
+                  projects,
+                ]
                   .filter(Boolean)
                   .join(", ")}
                 aria-current={selected ? "true" : undefined}

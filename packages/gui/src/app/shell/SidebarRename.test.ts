@@ -175,6 +175,58 @@ it("omits hidden Assistant launches from history, open sessions and folders", ()
 })
 
 describe("project rail visibility", () => {
+  it("keeps project opening available with no projects and no local assistants", async () => {
+    props = {
+      ...props,
+      cwd: "~",
+      recents: [],
+      sessions: [],
+      projectRailOpen: true,
+      onSelectProject: vi.fn(),
+      onOpenProject: vi.fn(),
+      assistants: { states: new Map(), onOpen: vi.fn(), onDelete: vi.fn() },
+    }
+    await act(async () => render())
+    const rail = container.querySelector('nav[aria-label="Projects"]')!
+    expect(rail.textContent).toContain("No assistants here yet")
+    expect(rail.textContent).toContain("No projects yet")
+    expect(rail.querySelector('[aria-label="Open project"]')).not.toBeNull()
+    expect(rail.querySelector('[aria-label="New assistant"]')).toBeNull()
+  })
+
+  it("keeps the session failure state when the session list is unavailable", () => {
+    props = { ...props, sessions: [], status: "error" }
+    act(() => render())
+    expect(container.textContent).toContain("Couldn’t load sessions")
+    expect(container.querySelector("[data-github-star-prompt]")).toBeNull()
+  })
+
+  it("omits the star promotion from the full rail while retaining project and settings actions", async () => {
+    props = {
+      ...props,
+      recents: [{ path: "/workspace/project", openedAt: Date.now() }],
+      projectRailOpen: true,
+      onSelectProject: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenSettings: vi.fn(),
+    }
+    await act(async () => render())
+    const rail = container.querySelector('nav[aria-label="Projects"]')!
+    expect(rail.querySelector("[data-github-star-prompt]")).toBeNull()
+    expect(rail.textContent).not.toContain("Star on GitHub")
+    expect(rail.querySelector('[aria-label^="Settings ("]')).not.toBeNull()
+    expect(rail.textContent).toContain("Projects")
+  })
+
+  it("omits the star promotion from the collapsed rail without removing the session list", async () => {
+    props = { ...props, projectRailOpen: false, compactProjectRail: false, onOpenSettings: vi.fn() }
+    await act(async () => render())
+    expect(container.querySelector("[data-github-star-prompt]")).toBeNull()
+    expect(container.textContent).not.toContain("Star on GitHub")
+    expect(container.querySelector('[data-session-card="session-1"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label^="Settings ("]')).not.toBeNull()
+  })
+
   it("keeps the mounted rail and its scroll state when collapsed", async () => {
     props = {
       ...props,

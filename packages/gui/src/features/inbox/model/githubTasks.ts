@@ -165,8 +165,6 @@ export type GithubStatus = {
   authenticated: boolean
 }
 
-export type GithubStarStatus = "starred" | "notStarred" | "unavailable"
-
 export type InboxListResult = {
   items: InboxItem[]
   errors: InboxProviderErrors
@@ -257,16 +255,6 @@ export function inboxListIsFresh(projects: readonly { path: string }[], query: I
 
 export function githubStatus(): Promise<GithubStatus> {
   return invoke<GithubStatus>("git_github_status")
-}
-
-/** Whether the active GitHub CLI account has starred Supercode. */
-export function githubSupercodeStarStatus(): Promise<GithubStarStatus> {
-  return invoke<GithubStarStatus>("github_supercode_star_status")
-}
-
-/** Star Supercode for the active GitHub CLI account. */
-export function starSupercodeOnGithub(): Promise<void> {
-  return invoke<void>("github_star_supercode")
 }
 
 export async function githubRepo(cwd: string): Promise<string> {

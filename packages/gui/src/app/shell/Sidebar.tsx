@@ -154,7 +154,6 @@ import { formatReminderTime, reminderTime, type SessionReminder } from "../../fe
 import { SessionsEmpty } from "../../features/sessions/ui/SessionsEmpty"
 import { SidebarUpdateFooter } from "./SidebarUpdate"
 import { SourceControl } from "../../features/source-control/ui/SourceControl"
-import { GithubStarPrompt } from "./GithubStarPrompt"
 import {
   isAssistantSession,
   listAssistants,
@@ -1882,7 +1881,6 @@ function SidebarComponent({
               onDismissUpdate={onDismissUpdate}
             />
             <div className="flex shrink-0 flex-col gap-px p-2 empty:hidden">
-              <GithubStarPrompt />
               {!compactProjectRail ? (
                 <RailAction
                   label="Settings"
@@ -2269,11 +2267,10 @@ function CompactProjectRail({
   const pickerAssistants = useMemo((): PickerAssistants | undefined => {
     if (!assistants) return undefined
     return {
-      // Pinned Assistants have their own buttons; the picker keeps "New assistant".
+      // Pinned assistants have their own buttons; others remain in the picker.
       items: assistantsPinned ? [] : assistantItems,
       activeId: assistants.activeId,
       onOpen: assistants.onOpen,
-      onCreate: assistants.onCreate,
     }
   }, [assistants, assistantItems, assistantsPinned])
   const [inboxMenu, setInboxMenu] = useState<{ x: number; y: number } | null>(null)

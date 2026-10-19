@@ -18,9 +18,11 @@
  * too).
  */
 import type { McpTag } from "./mcpPicker"
+import type { ServerSkill } from "../../skills/model/skills"
 
 const drafts = new Map<string, string>()
 const mcpTags = new Map<string, McpTag[]>()
+const skillSelections = new Map<string, ServerSkill[]>()
 
 export function getComposerDraft(sessionId: string): string | undefined {
   return drafts.get(sessionId)
@@ -32,11 +34,21 @@ export function setComposerDraft(sessionId: string, text: string): void {
   } else {
     drafts.delete(sessionId)
     mcpTags.delete(sessionId)
+    skillSelections.delete(sessionId)
   }
 }
 
 export function getComposerMcpTags(sessionId: string): McpTag[] {
   return mcpTags.get(sessionId) ?? []
+}
+
+export function getComposerSkillSelections(sessionId: string): ServerSkill[] {
+  return skillSelections.get(sessionId) ?? []
+}
+
+export function setComposerSkillSelections(sessionId: string, skills: ServerSkill[]): void {
+  if (skills.length) skillSelections.set(sessionId, skills)
+  else skillSelections.delete(sessionId)
 }
 
 export function setComposerMcpTags(sessionId: string, tags: McpTag[]): void {
@@ -50,4 +62,5 @@ export function setComposerMcpTags(sessionId: string, tags: McpTag[]): void {
 export function clearComposerDraft(sessionId: string): void {
   drafts.delete(sessionId)
   mcpTags.delete(sessionId)
+  skillSelections.delete(sessionId)
 }

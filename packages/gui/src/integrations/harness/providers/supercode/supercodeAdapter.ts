@@ -36,7 +36,7 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     const created = await transport.createSession({
       title: input.text.slice(0, 60),
       directory: input.cwd,
-      model: modelRef(input.model),
+      model: modelRef(input.model, input.modelSettings),
     })
     bound.sessionId = created.id
     // The GUI persists provider session ids from this event; without it a
@@ -52,9 +52,12 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     onSettled?: () => void,
   ) => {
     const bound = binding(threadId)
+    bound.abort?.abort()
     const abort = new AbortController()
     bound.abort = abort
-    void transport.follow(sessionID, abort.signal, onEvent, onSettled).catch(() => undefined)
+    return new Promise<void>((resolve, reject) => {
+      void transport.follow(sessionID, abort.signal, onEvent, onSettled, resolve).catch(reject)
+    })
   }
 
   return {
@@ -79,19 +82,22 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
         }
         bound.settled = finish
       })
-      forward(input.sessionId, sessionID, input.onEvent, () => bound.settled?.())
+      const ready = forward(input.sessionId, sessionID, input.onEvent, () => bound.settled?.())
       try {
-        await transport.prompt({ sessionID, text: input.text, id: undefined })
+        await ready
+        await transport.prompt({ sessionID, text: input.text, id: undefined, skills: input.skillIDs })
         input.onAccepted?.()
         await settled
       } finally {
+        bound.abort?.abort()
+        bound.abort = null
         bound.settled = null
       }
     },
     async steerTurn(input: SteerTurnInput) {
       const bound = binding(input.sessionId)
       if (!bound.sessionId) return
-      await transport.prompt({ sessionID: bound.sessionId, text: input.text })
+      await transport.prompt({ sessionID: bound.sessionId, text: input.text, skills: input.skillIDs })
     },
     /** The user asked to stop the turn; the server owns when that lands. */
     async cancelTurn(threadId: string) {
@@ -122,6 +128,26 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       bound.sessionId = providerSessionId
       bound.cwd = cwd
     },
+    async switchModel(threadId, model, settings) {
+      const bound = sessions.get(threadId)
+      if (!bound?.sessionId) throw new Error("No Supercode session is bound")
+      const ref = modelRef(model, settings)
+      if (!ref) throw new Error("Select a configured model before switching")
+      await transport.switchModel({ sessionID: bound.sessionId, model: ref })
+      const confirmed = await transport.sessionModel(bound.sessionId)
+      if (
+        !confirmed ||
+        confirmed.providerID !== ref.providerID ||
+        confirmed.id !== ref.id ||
+        confirmed.variant !== ref.variant
+      )
+        throw new Error("The server did not confirm the selected model")
+    },
+    async readModel(threadId) {
+      const bound = sessions.get(threadId)
+      if (!bound?.sessionId) throw new Error("No Supercode session is bound")
+      return transport.sessionModel(bound.sessionId)
+    },
     respondApproval(sessionId: string, requestId: number, decision: ApprovalDecision) {
       const bound = sessions.get(sessionId)
       if (!bound?.sessionId) return
@@ -132,6 +158,9 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     },
     async refreshCatalog(directory) {
       await refreshSupercodeCatalog(transport, directory)
+    },
+    listSkills(directory) {
+      return transport.skills(directory)
     },
     async compactContext(input) {
       const bound = binding(input.sessionId)
@@ -153,7 +182,7 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
               await transport.createSession({
                 title: input.prompt.slice(0, 60),
                 directory: input.cwd,
-                model: modelRef(input.model),
+                model: modelRef(input.model, input.modelSettings),
               })
             ).id
       if (!input.threadId) input.onThreadId?.(sessionID)
@@ -172,6 +201,12 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
           resolve()
         }
       })
+      let onReady: () => void = () => undefined
+      let onReadyError: (error: unknown) => void = () => undefined
+      const ready = new Promise<void>((resolve, reject) => {
+        onReady = resolve
+        onReadyError = reject
+      })
       const follower = transport
         .follow(
           sessionID,
@@ -181,10 +216,15 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
             input.onEvent?.(event)
           },
           settle,
+          onReady,
         )
-        .catch(() => undefined)
+        .catch((error: unknown) => {
+          onReadyError(error)
+          settle()
+        })
 
       try {
+        await ready
         await transport.prompt({ sessionID, text: input.prompt })
         await (input.timeoutMs === undefined
           ? settled
@@ -200,13 +240,20 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
 }
 
 /** `supercode:provider/model` (or the fallback id) → the server's model ref. */
-export function modelRef(model: string | undefined): { id: string; providerID: string } | undefined {
+export function modelRef(
+  model: string | undefined,
+  settings?: Record<string, string>,
+): { id: string; providerID: string; variant?: string } | undefined {
   if (!model) return undefined
   const value = model.startsWith("supercode:") ? model.slice("supercode:".length) : model
   if (value === "default" || value.length === 0) return undefined
   const slash = value.indexOf("/")
-  if (slash < 0) return { id: value, providerID: "" }
-  return { id: value.slice(slash + 1), providerID: value.slice(0, slash) }
+  if (slash < 0) return undefined
+  return {
+    id: value.slice(slash + 1),
+    providerID: value.slice(0, slash),
+    ...(settings?.variant ? { variant: settings.variant } : {}),
+  }
 }
 
 export const defaultSupercodeAdapter = () => createSupercodeAdapter(createSupercodeTransport())

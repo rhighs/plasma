@@ -14,10 +14,103 @@ import {
   loadDisabledSkillPaths,
   saveDisabledSkillPaths,
   SKILLS_CHANGE_EVENT,
+  loadSkills,
+  type ServerSkill,
 } from "../model/skills"
+import { SUPERCODE_CONNECTION_CHANGE_EVENT } from "../../../integrations/harness/providers/supercode/supercodeTransport"
 
-/** Inspect and manage file skills without modifying provider-owned catalogs. */
+/** Supercode skills are execution-location scoped. Local preferences cannot disable server skills. */
 export function SkillsPage({ cwd, header }: { cwd: string; header?: ReactNode }): ReactNode {
+  const [local, setLocal] = useState(false)
+  return local ? (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <button
+        type="button"
+        onClick={() => setLocal(false)}
+        className="self-start px-8 pt-4 text-[12px] text-content/70 underline"
+      >
+        Back to server skills
+      </button>
+      <LocalSkillsPage cwd={cwd} header={header} />
+    </div>
+  ) : (
+    <ServerSkillsPage cwd={cwd} header={header} onLocal={() => setLocal(true)} />
+  )
+}
+
+function ServerSkillsPage({ cwd, header, onLocal }: { cwd: string; header?: ReactNode; onLocal: () => void }) {
+  const [result, setResult] = useState<{ cwd: string; skills: ServerSkill[] } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    const onConnection = () => setReload((value) => value + 1)
+    window.addEventListener(SUPERCODE_CONNECTION_CHANGE_EVENT, onConnection)
+    window.addEventListener("online", onConnection)
+    return () => {
+      window.removeEventListener(SUPERCODE_CONNECTION_CHANGE_EVENT, onConnection)
+      window.removeEventListener("online", onConnection)
+    }
+  }, [])
+  useEffect(() => {
+    let current = true
+    setResult(null)
+    setError(null)
+    void loadSkills({ harness: "supercode", cwd }, { refresh: true }).then(
+      (skills) => {
+        if (current) setResult({ cwd, skills: skills.filter((skill): skill is ServerSkill => skill.kind === "server") })
+      },
+      (cause: unknown) => {
+        if (current) setError(cause instanceof Error ? cause.message : String(cause))
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [cwd, reload])
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-8 py-8 text-content">
+      {header}
+      <p className="mb-4 text-[12px] text-content/60">
+        Installed on the connected Supercode server for this execution location. Manage server skills with the Supercode
+        CLI; this view cannot create, disable, or edit them.
+      </p>
+      <div className="mb-4 flex gap-3">
+        <button type="button" onClick={() => setReload((n) => n + 1)} className="text-[12px] text-content/80 underline">
+          Refresh server skills
+        </button>
+        <button type="button" onClick={onLocal} className="text-[12px] text-content/80 underline">
+          Claude/Codex local skill files
+        </button>
+      </div>
+      {error ? (
+        <p role="alert" className="text-[12px] text-red-400">
+          Could not load server skills: {error}
+        </p>
+      ) : result?.cwd !== cwd ? (
+        <p role="status" className="text-[12px] text-content/60">
+          Loading server skills…
+        </p>
+      ) : result.skills.length === 0 ? (
+        <p className="text-[12px] text-content/60">No skills installed at this server location.</p>
+      ) : (
+        <ul className="divide-y divide-stroke rounded-lg border border-stroke">
+          {result.skills.map((skill) => (
+            <li key={skill.id} className="px-3 py-2 text-[12px]">
+              <span className="font-medium">/{skill.name}</span>
+              <span className="ml-2 text-content/50">{skill.description}</span>
+              <p className="truncate text-[11px] text-content/40" title={skill.path}>
+                {skill.path}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** Inspect local secondary-harness files without modifying provider-owned catalogs. */
+function LocalSkillsPage({ cwd, header }: { cwd: string; header?: ReactNode }): ReactNode {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   const previewId = useId()
   const previewOpener = useRef<string | null>(null)
@@ -301,7 +394,7 @@ export function SkillsPage({ cwd, header }: { cwd: string; header?: ReactNode })
                           <button
                             type="button"
                             role="switch"
-                            aria-label={`Include ${skill.name} in Supercode catalog`}
+                            aria-label={`Include ${skill.name} in local Claude/Codex catalog`}
                             aria-checked={!disabled}
                             onClick={() => onToggle(skill.path, disabled)}
                             className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${disabled ? "bg-content/20" : "bg-accent"}`}
@@ -362,10 +455,11 @@ export function SkillsPage({ cwd, header }: { cwd: string; header?: ReactNode })
             )}
 
             <p className="pt-3 text-[12px] text-content/40">
-              Hidden skills stay on disk and are excluded from Supercode's file-skill catalog. Provider-managed skills
-              and native commands are unaffected. Skills live in <span className="font-sans">.agents/skills</span> for
-              this project and <span className="font-sans">~/.agents/skills</span> for you personally; harness folders
-              are also picked up.
+              Hidden skills stay on disk and are excluded from the desktop's local file-skill catalog. Provider-managed
+              skills and native commands are unaffected. Skills live in{" "}
+              <span className="font-sans">.agents/skills</span> for this project and{" "}
+              <span className="font-sans">~/.agents/skills</span> for you personally; harness folders are also picked
+              up.
             </p>
           </div>
         </div>

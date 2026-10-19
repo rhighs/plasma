@@ -19,13 +19,15 @@ export async function connectProviderClient(): Promise<ProviderClient> {
 
 export async function refreshProviderModels(client: ProviderClient, directory?: string) {
   const location = directory ? { directory } : undefined
-  const [providers, models] = await Promise.all([client.provider.list({ location }), client.model.list({ location })])
+  const catalog = (await client.model.safeCatalog({ location })).data
   setHarnessModels(
     "supercode",
     modelsFromCatalog({
-      providers: providers.data.map((provider) => ({ id: provider.id, name: provider.name, models: [] })),
-      models: models.data.map((model) => ({ id: model.id, providerID: model.providerID, name: model.name })),
+      providers: catalog.providers.map((provider) => ({ id: provider.id, name: provider.name, models: [] })),
+      models: catalog.models,
+      ...(catalog.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
     }),
+    catalog.defaultModel ? `supercode:${catalog.defaultModel.providerID}/${catalog.defaultModel.id}` : undefined,
   )
 }
 

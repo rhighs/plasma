@@ -62,6 +62,7 @@ async function click(label: string) {
 
 async function render() {
   await act(async () => root.render(createElement(SkillsPage, { cwd: "D:/repo" })))
+  await click("Claude/Codex local skill files")
 }
 
 function deferred<T>() {
@@ -119,6 +120,7 @@ describe("Settings skill preview", () => {
           ),
         ),
       )
+      await click("Claude/Codex local skill files")
       if (previousState === "document") {
         vi.mocked(invoke).mockResolvedValueOnce("# Previous document")
       } else {
@@ -187,6 +189,7 @@ describe("Settings skill preview", () => {
           }),
         ),
       )
+      await click("Claude/Codex local skill files")
       if (preview) await click("Project guide")
       const previewPanel = container.querySelector('[aria-label="Skill preview"]')
       await click("Add skill")
@@ -286,6 +289,7 @@ describe("Settings skill preview", () => {
         }),
       ),
     )
+    await click("Claude/Codex local skill files")
     await click("Project guide")
     if (focus === "page background") {
       act(() => (document.activeElement as HTMLElement).blur())
@@ -437,7 +441,7 @@ describe("Settings skill preview", () => {
     expect(loadDisabledSkillPaths()).toEqual([skills[1].path])
     expect(
       container
-        .querySelector('[aria-label="Include Personal guide in Supercode catalog"]')
+        .querySelector('[aria-label="Include Personal guide in local Claude/Codex catalog"]')
         ?.getAttribute("aria-checked"),
     ).toBe("false")
     expect(button("Copy path of Personal guide")).toBeDefined()

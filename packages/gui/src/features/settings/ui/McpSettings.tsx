@@ -11,6 +11,8 @@ import { SearchableSelect } from "../../../shared/ui/SearchableSelect"
 import { LAYER } from "../../../shared/lib/layers"
 import { Globe, Plus, RefreshCw, ChevronDown, ListFilter, Check } from "../../../shared/ui/icons"
 import { MCP_PROVIDER_LABELS, type McpConnection } from "../model/mcp"
+import { useSupercodeMcp } from "../model/useSupercodeMcp"
+import { supercodeMcpDetail, supercodeMcpStatus } from "../model/supercodeMcp"
 import {
   getCachedMcpSettings,
   loadMcpSettings,
@@ -411,6 +413,13 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
           </button>
         </div>
       </div>
+      <SupercodeMcpSection cwd={cwd} />
+      <div className="border-t border-content/10 pt-5">
+        <h3 className="text-[13px] font-medium">Claude and Codex MCPs</h3>
+        <p className="mt-1 text-xs text-content/55">
+          Managed in their local harness configurations, not on the Supercode server.
+        </p>
+      </div>
       <div
         role="group"
         className="inline-flex max-w-full flex-wrap gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]"
@@ -535,5 +544,65 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
         />
       ) : null}
     </div>
+  )
+}
+
+function SupercodeMcpSection({ cwd }: { cwd: string }) {
+  const { servers, loading, error, refresh } = useSupercodeMcp(cwd)
+  return (
+    <section aria-label="Supercode MCP servers" className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h3 className="text-[13px] font-medium">Supercode server</h3>
+          <p className="mt-1 text-xs text-content/55">Effective MCPs at this project’s execution location.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={loading}
+          className="flex items-center gap-1.5 rounded-md border border-stroke px-2 py-1 text-xs hover:bg-content/5 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+        >
+          <RefreshCw className="size-3.5" />
+          Refresh Supercode
+        </button>
+      </div>
+      {loading ? (
+        <p role="status" className="text-xs text-content/55">
+          Checking Supercode server…
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-xs text-red-400">
+          {error}
+        </p>
+      ) : null}
+      {!loading && !error && servers.length === 0 ? (
+        <p className="text-xs text-content/55">No Supercode MCP servers configured here.</p>
+      ) : null}
+      {!loading && !error && servers.length ? (
+        <div className="overflow-hidden rounded-xl border border-content/10 bg-content/3">
+          {servers.map((server) => (
+            <details key={server.name} className="group border-b border-content/5 last:border-b-0">
+              <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 text-[13px] focus-visible:outline-2 focus-visible:outline-accent">
+                <span className="min-w-0 flex-1 truncate font-medium">{server.name}</span>
+                <span className="text-[11px] text-content/55">{server.scope ?? "Scope unknown"}</span>
+                <span className="text-[11px] text-content/65">{supercodeMcpStatus(server)}</span>
+                <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" />
+              </summary>
+              <p className="px-4 pb-3 text-xs leading-relaxed text-content/60">
+                {supercodeMcpDetail(server)} Execution machine unknown (the server does not report a machine ID).
+              </p>
+            </details>
+          ))}
+        </div>
+      ) : null}
+      <p className="text-xs leading-relaxed text-content/55">
+        To manage MCPs, use <code>supercode mcp list</code>, <code>supercode mcp add</code> (use <code>--global</code>{" "}
+        for shared entries), or <code>supercode mcp auth</code> in the server environment. Project edits, removal, logs
+        and credential setup are not available in this GUI. Runtime connect/disconnect is temporary; global connections
+        are shared across locations. GUI management remains follow-up work. No credentials or resolved config are
+        displayed here.
+      </p>
+    </section>
   )
 }

@@ -22,15 +22,15 @@ function host(): FloatingAssistantHost {
 }
 
 describe("floating Assistant delivery", () => {
-  it("asks the workspace to add an Assistant for the chat that requested it", async () => {
+  it("refuses a stale create request from an older floating chat without mutating the roster", async () => {
     const runtime = host()
-    runtime.create = vi.fn().mockResolvedValue(undefined)
-    await deliverFloatingAssistantRequest(
-      { id: 1, assistantId: "assistant", action: { kind: "create" } },
-      runtime,
-      async () => true,
-    )
-    expect(runtime.create).toHaveBeenCalledWith("assistant")
+    await expect(
+      deliverFloatingAssistantRequest(
+        { id: 1, assistantId: "assistant", action: { kind: "create" } as never },
+        runtime,
+        async () => true,
+      ),
+    ).rejects.toThrow("Unknown chat action")
   })
   it("opens the selected document in the main Assistant conversation", async () => {
     const runtime = host()
