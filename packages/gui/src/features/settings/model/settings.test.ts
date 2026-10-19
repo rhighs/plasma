@@ -581,6 +581,7 @@ describe("settings navigation", () => {
       "providers",
       "mcp",
       "skills",
+      "agents",
       "conversations",
       "assistants",
       "inbox",

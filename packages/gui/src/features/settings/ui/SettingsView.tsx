@@ -379,6 +379,7 @@ import {
   type UpdaterSnapshot,
 } from "../../../app/model/updater"
 
+import { AgentsPage } from "../../agents/ui/AgentsPage"
 import { SkillsPage } from "../../skills/ui/SkillsPage"
 import { ConversationsPage } from "../../conversations/ui/ConversationsPage"
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings"
@@ -552,6 +553,7 @@ export function SettingsView({
               {section === "conversations" ? (
                 <ConversationsPage cwd={cwd} links={serverSessionLinks(liveSessions)} onOpenSession={onOpenSession} />
               ) : null}
+              {section === "agents" ? <AgentsPage cwd={cwd} /> : null}
               {section === "mcp" ? <McpSettings cwd={cwd} recents={recents} /> : null}
               {section === "providers" ? <ProvidersPage cwd={cwd} recents={recents} /> : null}
               {section === "worktrees" ? (

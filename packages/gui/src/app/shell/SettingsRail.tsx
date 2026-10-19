@@ -1,4 +1,5 @@
 import {
+  AiIdea,
   Archive,
   ArrowLeft,
   Bot,
@@ -27,6 +28,7 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   providers: Bot,
   mcp: Globe,
   skills: Sparkles,
+  agents: AiIdea,
   conversations: Share,
   assistants: Ghost,
   inbox: Inbox,

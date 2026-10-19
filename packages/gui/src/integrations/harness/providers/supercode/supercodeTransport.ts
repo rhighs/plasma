@@ -4,6 +4,7 @@ import type {
   ChannelPost,
   ChannelSummary,
   ConfigUpdateSafeSettingsInput,
+  AgentInfo,
   ConfigSettingsSummary,
   MailboxInfo,
   McpAddInput,
@@ -109,6 +110,15 @@ export type SupercodeTransport = {
   disconnect(): Promise<void>
   catalog(directory?: string): Promise<SupercodeCatalog>
   skills(directory?: string): Promise<SupercodeSkill[]>
+  agents(directory?: string): Promise<AgentInfo[]>
+  saveAgent(input: {
+    directory: string
+    sessionID: string
+    id: string
+    scope: "project" | "global"
+    description?: string
+  }): Promise<AgentInfo>
+  updateAgent(input: { directory: string; id: string; description: string }): Promise<AgentInfo>
   mcp(directory?: string): Promise<McpServer[]>
   mcpAct(directory: string, server: string, action: SupercodeMcpAction): Promise<void>
   mcpAdd(directory: string, server: string, config: McpAddInput["config"]): Promise<void>
@@ -141,6 +151,7 @@ export type SupercodeTransport = {
     title?: string
     directory: string
     model?: { id: string; providerID: string; variant?: string }
+    agent?: string
   }): Promise<{ id: string }>
   forkSession(input: { sessionID: string; before: string }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
@@ -311,6 +322,35 @@ export function createSupercodeTransport(options?: {
         path: skill.path,
       }))
     },
+    async agents(directory) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.agent.list(supercodeLocation(directory))).data
+    },
+    async saveAgent(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (
+        await ensured.agent.save({
+          sessionID: input.sessionID,
+          id: input.id,
+          scope: input.scope,
+          ...(input.description ? { description: input.description } : {}),
+          ...supercodeLocation(input.directory),
+        })
+      ).data
+    },
+    async updateAgent(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (
+        await ensured.agent.update({
+          agentID: input.id,
+          description: input.description,
+          ...supercodeLocation(input.directory),
+        })
+      ).data
+    },
     async mcp(directory) {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
@@ -468,6 +508,7 @@ export function createSupercodeTransport(options?: {
         title: input.title,
         location: { directory: input.directory },
         model: input.model ?? null,
+        ...(input.agent ? { agent: input.agent } : {}),
       })
       return { id: session.id }
     },
