@@ -522,16 +522,6 @@ export function SettingsView({
           <span className="min-w-0 truncate text-content">{settingsSectionLabel(section)}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 pr-2" data-tauri-drag-region="false">
-          {section === "appearance" ? (
-            <button
-              type="button"
-              onClick={appearance.restoreDefaults}
-              className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-content/50 hover:bg-content/10 hover:text-content"
-            >
-              <RotateCcw className="size-3.5" strokeWidth={1.75} />
-              Restore defaults
-            </button>
-          ) : null}
           <SettingsSearch onReveal={onReveal} />
         </div>
         {IS_MAC ? null : <WindowControls />}
@@ -549,7 +539,11 @@ export function SettingsView({
         <RevealedSetting.Provider value={revealed}>
           <div ref={lockOverscroll} className="@container/settings min-h-0 flex-1 overflow-y-auto overscroll-none">
             <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-16 @min-[560px]/settings:px-8 @min-[560px]/settings:py-8">
-              <PageHeader title={settingsSectionLabel(section)} description={settingsSectionDescription(section)} />
+              <PageHeader
+                title={settingsSectionLabel(section)}
+                description={settingsSectionDescription(section)}
+                action={section === "appearance" ? <RestoreAppearance appearance={appearance} /> : undefined}
+              />
               {section === "general" ? <GeneralPage onOpenWhatsNew={onOpenWhatsNew} /> : null}
               {section === "connections" ? <ConnectionsSettings /> : null}
               {section === "appearance" ? <AppearancePage appearance={appearance} /> : null}
@@ -846,7 +840,11 @@ function GeneralPage({ onOpenWhatsNew }: { onOpenWhatsNew: (version: string) => 
             label="Quick composer"
             description={`Press ${quickComposerShortcutLabel(loadQuickComposerShortcut())} in any app to float a prompt over it and start a session without switching to Supercode. Change the shortcut in Keybindings. Return starts it in the background; ⌘Return starts it and brings the session forward.`}
           >
-            {quickComposerError ? <span className="text-[12px] text-content/45">{quickComposerError}</span> : null}
+            {quickComposerError ? (
+              <span role="alert" className="text-[12px] text-red-400">
+                {quickComposerError}
+              </span>
+            ) : null}
             <Toggle label="Quick composer" on={quickComposerEnabled} onChange={onQuickComposerEnabled} />
           </Row>
         )}
@@ -1944,7 +1942,51 @@ function useAppearanceSettings(
     onUiScale,
     onCollapsedProjectRailMode,
     restoreDefaults,
+    modified:
+      themePreference !== THEME_PREFERENCE_DEFAULT ||
+      accentColor !== ACCENT_COLOR_DEFAULT ||
+      Math.round(opacity * 100) !== Math.round(SIDEBAR_OPACITY_DEFAULT * 100) ||
+      blur !== SIDEBAR_BLUR_DEFAULT ||
+      themeHue !== THEME_HUE_DEFAULT ||
+      themeSaturation !== THEME_SATURATION_DEFAULT ||
+      themeDarkLightness !== THEME_DARK_LIGHTNESS_DEFAULT ||
+      bodyGlass !== BODY_GLASS_DEFAULT ||
+      showExcludedFiles !== SHOW_EXCLUDED_FILES_DEFAULT ||
+      chatBackgroundPath != null ||
+      Math.round(chatBackgroundEmptyOpacity * 100) !== Math.round(CHAT_BACKGROUND_EMPTY_OPACITY_DEFAULT * 100) ||
+      Math.round(chatBackgroundSessionOpacity * 100) !== Math.round(CHAT_BACKGROUND_SESSION_OPACITY_DEFAULT * 100) ||
+      chatBackgroundScope !== CHAT_BACKGROUND_SCOPE_DEFAULT ||
+      diffPalette !== DIFF_PALETTE_DEFAULT ||
+      newThreadBackgroundEffect !== NEW_THREAD_BACKGROUND_EFFECT_DEFAULT ||
+      Math.round(uiScale * 100) !== Math.round(UI_SCALE_DEFAULT * 100) ||
+      collapsedProjectRailMode !== COLLAPSED_PROJECT_RAIL_MODE_DEFAULT,
   }
+}
+
+function RestoreAppearance({ appearance }: { appearance: AppearanceSettings }) {
+  return (
+    <ConfirmReset
+      label="Reset appearance"
+      title="Reset appearance to defaults?"
+      body="Theme, accent, tint, translucency, chat background, UI scale and the other appearance settings go back to their defaults."
+      kept="Fonts, keybindings and non-appearance settings are kept."
+      failure="Could not reset appearance."
+      onConfirm={async () => appearance.restoreDefaults()}
+    >
+      {(open, ref) => (
+        <button
+          ref={ref}
+          type="button"
+          disabled={!appearance.modified}
+          onClick={open}
+          className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-content/50 enabled:hover:bg-content/10 enabled:hover:text-content disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <RotateCcw className="size-3.5" strokeWidth={1.75} />
+          Reset appearance to defaults
+        </button>
+      )}
+    </ConfirmReset>
+  )
 }
 
 function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
@@ -1954,7 +1996,14 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
   return (
     <>
       <Group title="Theme" description="Dark and light share the same tint, so the color settings below apply to both.">
-        <Row id="theme" label="Theme" description="System follows the OS appearance.">
+        <Row
+          id="theme"
+          label="Theme"
+          description="System follows the OS appearance."
+          scope="device"
+          modified={appearance.themePreference !== THEME_PREFERENCE_DEFAULT}
+          onReset={() => appearance.onThemePreference(THEME_PREFERENCE_DEFAULT)}
+        >
           <Segmented
             label="Theme"
             value={appearance.themePreference}
@@ -1982,6 +2031,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
         <Row
           id="diff-colors"
+          modified={appearance.diffPalette !== DIFF_PALETTE_DEFAULT}
+          onReset={() => appearance.onDiffPalette(DIFF_PALETTE_DEFAULT)}
           label="Diff colors"
           description="Colors for added and removed lines. Colorblind and High contrast use blue and orange instead of green and red; High contrast adds stronger tints and text."
         >
@@ -1999,7 +2050,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
       </Group>
 
       <Group title="Color" description="Hue and saturation tint every surface. Lightness only moves the dark theme.">
-        <Row id="hue" label="Hue" description="Base hue for accents and tinted surfaces.">
+        <Row
+          id="hue"
+          label="Hue"
+          description="Base hue for accents and tinted surfaces."
+          modified={appearance.themeHue !== THEME_HUE_DEFAULT}
+          onReset={() => appearance.onTint(THEME_HUE_DEFAULT, appearance.themeSaturation)}
+        >
           <Slider
             label="Hue"
             value={appearance.themeHue}
@@ -2011,6 +2068,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
         <Row
           id="saturation"
+          modified={appearance.themeSaturation !== THEME_SATURATION_DEFAULT}
+          onReset={() => appearance.onTint(appearance.themeHue, THEME_SATURATION_DEFAULT)}
           label="Saturation"
           description="How strongly the hue tints the interface. Zero keeps it neutral."
         >
@@ -2025,6 +2084,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
         <Row
           id="dark-lightness"
+          modified={appearance.themeDarkLightness !== THEME_DARK_LIGHTNESS_DEFAULT}
+          onReset={() => appearance.onDarkLightness(THEME_DARK_LIGHTNESS_DEFAULT)}
           label="Dark-mode lightness"
           description={
             glassDisabled
@@ -2054,6 +2115,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
       >
         <Row
           id="sidebar-opacity"
+          modified={percent !== Math.round(SIDEBAR_OPACITY_DEFAULT * 100)}
+          onReset={() => appearance.onOpacity(Math.round(SIDEBAR_OPACITY_DEFAULT * 100))}
           label="Sidebar opacity"
           description="Applies to the project rail and the other glass panes."
         >
@@ -2067,7 +2130,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             disabled={glassDisabled}
           />
         </Row>
-        <Row id="blur" label="Blur radius" description="Background blur behind the window.">
+        <Row
+          id="blur"
+          label="Blur radius"
+          description="Background blur behind the window."
+          modified={appearance.blur !== SIDEBAR_BLUR_DEFAULT}
+          onReset={() => appearance.onBlur(SIDEBAR_BLUR_DEFAULT)}
+        >
           <Slider
             label="Blur radius"
             value={appearance.blur}
@@ -3866,13 +3935,16 @@ function AssistantRow({ assistant }: { assistant: Assistant }) {
   )
 }
 
-function PageHeader({ title, description }: { title: string; description: string }) {
+function PageHeader({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return (
-    <header className="pb-4">
-      <h1 className="text-[20px] font-semibold leading-tight text-content">{title}</h1>
-      {description ? (
-        <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-content/45">{description}</p>
-      ) : null}
+    <header className="flex items-start justify-between gap-4 pb-4">
+      <div className="min-w-0">
+        <h1 className="text-[20px] font-semibold leading-tight text-content">{title}</h1>
+        {description ? (
+          <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-content/45">{description}</p>
+        ) : null}
+      </div>
+      {action}
     </header>
   )
 }
@@ -3922,12 +3994,18 @@ function Row({
   id,
   label,
   description,
+  modified = false,
+  onReset,
+  scope,
   children,
 }: {
   /** Matches a `SETTINGS_INDEX` id so search can scroll here. */
   id?: string
   label: ReactNode
   description?: string
+  modified?: boolean
+  onReset?: () => void
+  scope?: "device" | "user" | "project"
   children?: ReactNode
 }) {
   const revealed = useContext(RevealedSetting)
@@ -3942,10 +4020,28 @@ function Row({
       }`}
     >
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-content">{label}</div>
+        <div className="flex items-center gap-2 text-[13px] font-medium text-content">
+          {label}
+          {scope ? (
+            <span className="rounded border border-content/10 px-1 text-[10px] font-normal uppercase tracking-wide text-content/45">
+              {scope}
+            </span>
+          ) : null}
+        </div>
         {description ? <p className="mt-1 text-[12px] leading-relaxed text-content/45">{description}</p> : null}
       </div>
       <div className="settings-row-control flex min-w-0 max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-2">
+        {modified && onReset ? (
+          <button
+            type="button"
+            title="Reset to default"
+            aria-label={`Reset ${typeof label === "string" ? label : (id ?? "setting")}`}
+            onClick={onReset}
+            className="grid size-6 place-items-center rounded-md text-content/40 hover:bg-content/10 hover:text-content focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <RotateCcw className="size-3.5" strokeWidth={1.75} />
+          </button>
+        ) : null}
         {children}
       </div>
     </div>
@@ -3965,24 +4061,39 @@ function Segmented<T extends string>({
   onChange: (value: T) => void
   optionIdPrefix?: string
 }) {
+  const checkedIdx = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  )
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step =
+      e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    const next = options[(checkedIdx + step + options.length) % options.length]
+    onChange(next.value)
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[options.indexOf(next)]?.focus()
+  }
   return (
     <div
       role="radiogroup"
       aria-label={label}
+      onKeyDown={onKeyDown}
       className="inline-grid max-w-full shrink-0 gap-0.5 rounded-md border border-content/10 p-0.5 text-[12px]"
       style={{
         gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
       }}
     >
-      {options.map((option) => (
+      {options.map((option, i) => (
         <button
+          tabIndex={i === checkedIdx ? 0 : -1}
           id={optionIdPrefix ? `${optionIdPrefix}-${option.value.toLowerCase()}` : undefined}
           key={option.value}
           type="button"
           role="radio"
           aria-checked={value === option.value}
           onClick={() => onChange(option.value)}
-          className={`min-w-0 rounded-[5px] px-2.5 py-1 ${
+          className={`min-w-0 rounded-[5px] px-2.5 py-1 focus-visible:outline-2 focus-visible:outline-accent ${
             value === option.value ? "bg-selection text-content" : "text-content/50 hover:text-content"
           }`}
         >
@@ -4113,7 +4224,7 @@ function Toggle({
         onChange(!on)
         playCue("switch")
       }}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${
         on ? "bg-accent" : "bg-content/20"
       }`}
     >

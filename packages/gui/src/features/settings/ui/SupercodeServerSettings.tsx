@@ -89,7 +89,7 @@ export function SupercodeServerSettings({
         label: `${model.name} · ${variant}`,
       })),
     ]) ?? []
-  const options = [{ value: "", label: "Inherit server default" }, ...choices]
+  const options = [{ value: "", label: "Not set (use server default)" }, ...choices]
   const save = async () => {
     if (!draft || !original) return
     setStatus("saving")
@@ -146,14 +146,15 @@ export function SupercodeServerSettings({
         <>
           <p>
             Effective model: {key(summary.model) || "No configured model"} ({summary.modelSource})
-            {summary.globalDiffers ? " · A higher-priority location setting differs from the global preference" : ""}
+            {summary.globalDiffers ? " · A project override takes priority over the global preference" : ""}
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {(["model", "fast", "standard", "strong"] as const).map((field) => (
               <label key={field} className="flex flex-col gap-1 text-content/70">
-                {field === "model"
-                  ? "Global default model"
-                  : `${field} tier (global)${summary.tiers.find((item) => item.tier === field)?.globalDiffers ? " · location override: " + key(summary.tiers.find((item) => item.tier === field)?.model) : ""}`}
+                {field === "model" ? "Default model" : `${field[0].toUpperCase()}${field.slice(1)} model`}
+                {field !== "model" && summary.tiers.find((item) => item.tier === field)?.globalDiffers
+                  ? ` · Effective: ${key(summary.tiers.find((item) => item.tier === field)?.model)} (project override)`
+                  : ""}
                 <select
                   aria-label={field === "model" ? "Global default model" : `${field} tier`}
                   value={draft[field]}
@@ -171,8 +172,8 @@ export function SupercodeServerSettings({
             ))}
             {summary.agents.map((agent) => (
               <label key={agent.id} className="flex flex-col gap-1 text-content/70">
-                {agent.id} agent model (global preference)
-                {agent.globalDiffers ? ` · location override: ${key(agent.model)}` : ""}
+                {`${agent.id[0].toUpperCase()}${agent.id.slice(1)} agent`}
+                {agent.globalDiffers ? ` · Effective: ${key(agent.model)} (project override)` : ""}
                 <select
                   aria-label={`${agent.id} agent model`}
                   value={draft.agents[agent.id] ?? ""}

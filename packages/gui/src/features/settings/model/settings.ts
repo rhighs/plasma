@@ -87,14 +87,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     group: "agents",
     label: "Providers",
     description: "Provider accounts, agent CLIs Supercode can drive, and the model new sessions start with.",
-    keywords: "account sign in login model harness claude codex gemini cli default hooks",
+    keywords: "account sign in login model harness provider cli default hooks",
   },
   {
     id: "mcp",
     group: "agents",
     label: "MCP",
     description: "Find MCP servers across providers and manage their connections.",
-    keywords: "tools servers connections oauth authenticate login claude codex cursor opencode",
+    keywords: "tools servers connections oauth authenticate login provider",
   },
   {
     id: "skills",
@@ -187,7 +187,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "mcp-servers",
     section: "mcp",
     label: "MCP servers",
-    keywords: "claude tools connections oauth authenticate login add remove",
+    keywords: "provider tools connections oauth authenticate login add remove",
   },
   {
     id: "assistants-enabled",
@@ -521,16 +521,23 @@ export type SettingsSearchResult = {
 
 /** Ranks a label/keyword pair against a lowercased needle; `null` means no match. */
 function matchScore(needle: string, label: string, keywords?: string): number | null {
-  const lower = label.toLowerCase()
+  const lower = normalizeSearch(label)
   if (lower.startsWith(needle)) return 0
   if (lower.includes(needle)) return 1
-  if (keywords?.toLowerCase().includes(needle)) return 2
+  const tokens = needle.split(" ")
+  if (tokens.every((t) => lower.includes(t))) return 1.5
+  const hay = `${lower} ${normalizeSearch(keywords ?? "")}`
+  if (tokens.every((t) => hay.includes(t))) return 2
   return null
 }
 
+function normalizeSearch(text: string): string {
+  return text.toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim()
+}
+
 /** Individual settings first, then whole sections, so a row wins its own name. */
-export function searchSettings(query: string, limit = 8): SettingsSearchResult[] {
-  const needle = query.trim().toLowerCase()
+export function searchSettings(query: string, limit = 12): SettingsSearchResult[] {
+  const needle = normalizeSearch(query)
   if (!needle) return []
   const scored: { score: number; result: SettingsSearchResult }[] = []
 

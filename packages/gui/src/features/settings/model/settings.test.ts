@@ -639,6 +639,11 @@ describe("settings search", () => {
     ])
   })
 
+  it("matches every word regardless of hyphens", () => {
+    expect(searchSettings("dark mode").map((result) => result.label)).toContain("Dark-mode lightness")
+    expect(searchSettings("file tab").map((result) => result.label)).toContain("File tabs")
+  })
+
   it("caps the result list", () => {
     expect(searchSettings("e", 4)).toHaveLength(4)
   })
