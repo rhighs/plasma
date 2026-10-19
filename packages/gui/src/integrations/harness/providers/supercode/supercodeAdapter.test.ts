@@ -51,6 +51,9 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     compact: vi.fn(async () => undefined),
     permissions: async () => [],
     reply: vi.fn(async () => undefined),
+    forms: async () => [],
+    replyForm: vi.fn(async () => undefined),
+    cancelForm: vi.fn(async () => undefined),
     follow: async (sessionID, signal, onEvent, onSettled, onReady) => {
       events.set(sessionID, onEvent)
       settle.set(sessionID, onSettled)
@@ -75,6 +78,134 @@ function turn(text: string, onEvent: (event: HarnessEvent) => void) {
     onEvent,
   }
 }
+
+const questionForm = {
+  id: "frm_1",
+  title: "Questions",
+  metadata: { kind: "question" },
+  fields: [
+    {
+      key: "q0",
+      type: "string",
+      title: "Mode",
+      description: "Which mode?",
+      custom: true,
+      options: [
+        { value: "Build", label: "Build" },
+        { value: "Plan", label: "Plan" },
+      ],
+    },
+    {
+      key: "q1",
+      type: "multiselect",
+      title: "Parts",
+      description: "Which parts?",
+      custom: true,
+      options: [
+        { value: "Api", label: "Api" },
+        { value: "Ui", label: "Ui" },
+      ],
+    },
+  ],
+}
+
+async function askedTurn(overrides: Partial<SupercodeTransport>) {
+  const transport = stubTransport(overrides)
+  const adapter = createSupercodeAdapter(transport)
+  const events: HarnessEvent[] = []
+  const sending = adapter.sendTurn(turn("go", (event) => events.push(event)))
+  await vi.waitFor(() => expect(events.find((event) => event.type === "question.asked")).toBeDefined(), {
+    timeout: 3000,
+  })
+  const asked = events.find((event) => event.type === "question.asked")!
+  const finish = async () => {
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
+    await sending
+  }
+  return { adapter, events, asked, finish }
+}
+
+describe("supercode questions", () => {
+  it("carries the required flag from the form to the question", async () => {
+    const form = {
+      ...questionForm,
+      fields: [{ ...questionForm.fields[0]!, required: true }, questionForm.fields[1]!],
+    }
+    const { asked, finish } = await askedTurn({ forms: async () => [form] })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    expect(asked.questions.map((q) => q.required)).toEqual([true, undefined])
+    await finish()
+  })
+
+  it("surfaces a batched question form and submits all answers in one reply", async () => {
+    const replyForm = vi.fn(async () => undefined)
+    const { adapter, events, asked, finish } = await askedTurn({ forms: async () => [questionForm], replyForm })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    expect(asked.questions.map((q) => [q.id, q.multiSelect, q.allowCustom])).toEqual([
+      ["q0", false, true],
+      ["q1", true, true],
+    ])
+    adapter.respondQuestion?.("thread-1", asked.requestId, {
+      kind: "answered",
+      answers: { q0: ["Plan"], q1: ["Api", "__custom__"] },
+      custom: { q1: "Docs" },
+    })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "question.resolved")).toBe(true))
+    expect(replyForm).toHaveBeenCalledOnce()
+    expect(replyForm).toHaveBeenCalledWith({
+      sessionID: "sc_1",
+      formID: "frm_1",
+      answer: { q0: "Plan", q1: ["Api", "Docs"] },
+    })
+    expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "answered" })
+    await finish()
+  })
+
+  it("cancels the form when the user skips", async () => {
+    const cancelForm = vi.fn(async () => undefined)
+    const replyForm = vi.fn(async () => undefined)
+    const { adapter, events, asked, finish } = await askedTurn({
+      forms: async () => [questionForm],
+      cancelForm,
+      replyForm,
+    })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "skipped" })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "question.resolved")).toBe(true))
+    expect(cancelForm).toHaveBeenCalledWith({ sessionID: "sc_1", formID: "frm_1" })
+    expect(replyForm).not.toHaveBeenCalled()
+    expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "skipped" })
+    await finish()
+  })
+
+  it("keeps the question open when the server rejects the answer", async () => {
+    const replyForm = vi.fn(async () => {
+      throw new Error("Form already settled")
+    })
+    const { adapter, events, asked, finish } = await askedTurn({ forms: async () => [questionForm], replyForm })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "answered", answers: { q0: ["Build"] } })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "status")).toBe(true))
+    expect(events.some((event) => event.type === "question.resolved")).toBe(false)
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "answered", answers: { q0: ["Build"] } })
+    expect(replyForm).toHaveBeenCalledTimes(2)
+    await finish()
+  })
+
+  it("resolves a question another client settled and ignores non-question forms", async () => {
+    let pending = [questionForm, { ...questionForm, id: "frm_2", metadata: { kind: "auth" } }]
+    const { events, finish } = await askedTurn({ forms: async () => pending })
+    expect(events.filter((event) => event.type === "question.asked")).toHaveLength(1)
+    pending = []
+    await vi.waitFor(
+      () => expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "cancelled" }),
+      {
+        timeout: 3000,
+      },
+    )
+    await finish()
+  })
+})
 
 describe("supercode adapter", () => {
   it("creates a server session on the first turn and prompts it", async () => {

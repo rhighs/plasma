@@ -1,6 +1,8 @@
 import { registerHarness, type HarnessAdapter, type TextPromptInput } from "../../core/registry"
 import type { ApprovalDecision, HarnessEvent, SendTurnInput, SteerTurnInput } from "../../core/types"
 import { refreshSupercodeCatalog } from "./supercodeCatalog"
+import type { UserQuestion, UserQuestionReply } from "../../../../features/sessions/model/userQuestion"
+import { answerFromReply, isQuestionForm, questionsFromForm } from "./supercodeQuestions"
 import { createSupercodeTransport, type SupercodeTransport } from "./supercodeTransport"
 
 type BoundSession = {
@@ -11,7 +13,12 @@ type BoundSession = {
   abort: AbortController | null
   /** Callback that releases a pending `sendTurn` when the turn settles. */
   settled: (() => void) | null
+  onEvent: ((event: HarnessEvent) => void) | null
+  questions: Map<number, { formID: string; questions: UserQuestion[] }>
+  nextRequest: number
 }
+
+const FORM_POLL_MS = 1000
 
 /**
  * The Supercode adapter: the GUI's agent surface. The server owns sessions,
@@ -24,7 +31,15 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
   const binding = (threadId: string): BoundSession => {
     const current = sessions.get(threadId)
     if (current) return current
-    const created: BoundSession = { sessionId: "", cwd: "~", abort: null, settled: null }
+    const created: BoundSession = {
+      sessionId: "",
+      cwd: "~",
+      abort: null,
+      settled: null,
+      onEvent: null,
+      questions: new Map(),
+      nextRequest: 1,
+    }
     sessions.set(threadId, created)
     return created
   }
@@ -92,6 +107,28 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     })
   }
 
+  const pollForms = async (bound: BoundSession) => {
+    const sessionID = bound.sessionId
+    const onEvent = bound.onEvent
+    if (!sessionID || !onEvent) return
+    const pending = (await transport.forms(sessionID)).filter(isQuestionForm)
+    const live = new Set(pending.map((form) => form.id))
+    for (const [requestId, entry] of bound.questions) {
+      if (live.has(entry.formID)) continue
+      bound.questions.delete(requestId)
+      onEvent({ type: "question.resolved", requestId, decision: "cancelled" })
+    }
+    const known = new Set([...bound.questions.values()].map((entry) => entry.formID))
+    for (const form of pending) {
+      if (known.has(form.id)) continue
+      const questions = questionsFromForm(form)
+      if (questions.length === 0) continue
+      const requestId = bound.nextRequest++
+      bound.questions.set(requestId, { formID: form.id, questions })
+      onEvent({ type: "question.asked", requestId, title: form.title, questions })
+    }
+  }
+
   return {
     id: "supercode",
     live: true,
@@ -114,17 +151,51 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
         }
         bound.settled = finish
       })
+      bound.onEvent = input.onEvent
       const ready = forward(input.sessionId, sessionID, input.onEvent, () => bound.settled?.())
+      let timer: ReturnType<typeof setInterval> | undefined
       try {
         await ready
+        const tick = () => void pollForms(bound).catch(() => undefined)
+        timer = setInterval(tick, FORM_POLL_MS)
+        tick()
         await admitPrompt({ sessionID, text: input.text, skills: input.skillIDs })
         input.onAccepted?.()
         await settled
       } finally {
+        clearInterval(timer)
         bound.abort?.abort()
         bound.abort = null
         bound.settled = null
+        bound.onEvent = null
+        bound.questions.clear()
       }
+    },
+    respondQuestion(threadId: string, requestId: number, reply: UserQuestionReply) {
+      const bound = sessions.get(threadId)
+      const entry = bound?.questions.get(requestId)
+      if (!bound || !entry || !bound.sessionId) return
+      const sessionID = bound.sessionId
+      const resolve = (decision: "answered" | "skipped" | "cancelled") => {
+        bound.questions.delete(requestId)
+        bound.onEvent?.({ type: "question.resolved", requestId, decision })
+      }
+      if (reply.kind === "skipped") {
+        void transport
+          .cancelForm({ sessionID, formID: entry.formID })
+          .then(() => resolve("skipped"))
+          .catch(() => undefined)
+        return
+      }
+      void transport
+        .replyForm({ sessionID, formID: entry.formID, answer: answerFromReply(entry.questions, reply) })
+        .then(() => resolve("answered"))
+        .catch((err: unknown) =>
+          bound.onEvent?.({
+            type: "status",
+            text: `Could not send your answer: ${err instanceof Error ? err.message : String(err)}`,
+          }),
+        )
     },
     async steerTurn(input: SteerTurnInput) {
       const bound = binding(input.sessionId)

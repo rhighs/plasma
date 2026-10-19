@@ -14,6 +14,7 @@ export type UserQuestion = {
   prompt: string
   multiSelect: boolean
   allowCustom: boolean
+  required?: boolean
   options: UserQuestionOption[]
 }
 

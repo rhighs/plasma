@@ -181,4 +181,22 @@ describe("QuestionForm steps", () => {
       answers: { colour: ["green"], size: ["large"] },
     })
   })
+
+  it("hides Skip for a required question and blocks Continue until answered", () => {
+    const onReply = vi.fn()
+    const req = twoQuestions()
+    req.questions[0]!.required = true
+    act(() => root.render(createElement(QuestionForm, { prompt: req, onReply })))
+    expect(container.textContent).toContain("Required")
+    expect(Array.from(container.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Skip")).toBe(false)
+    expect(button("Continue").disabled).toBe(true)
+
+    act(() => button("Red").click())
+    expect(button("Continue").disabled).toBe(false)
+    act(() => button("Continue").click())
+    expect(container.textContent).toContain("Skip")
+    act(() => button("Skip").click())
+
+    expect(onReply).toHaveBeenCalledWith(9, { kind: "answered", answers: { colour: ["red"] } })
+  })
 })

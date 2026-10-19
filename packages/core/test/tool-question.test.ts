@@ -209,6 +209,43 @@ describe("QuestionTool", () => {
     }),
   )
 
+  it.effect("maps required and closed questions so an incomplete group is rejected", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      const registry = yield* Tool.Service
+      yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-question-required",
+          name: "question",
+          input: {
+            questions: [
+              {
+                question: "Mode?",
+                header: "Mode",
+                options: [{ label: "A", description: "a" }],
+                required: true,
+                custom: false,
+              },
+              { question: "Notes?", header: "Notes", options: [] },
+            ],
+          },
+        },
+      })
+      const fields = capturedInput()!.fields
+      expect(fields[0]).toMatchObject({ key: "q0", required: true, custom: false })
+      expect(fields[1]).toMatchObject({ key: "q1", custom: true })
+      expect(fields[1]).not.toHaveProperty("required")
+      expect(Form.validateAnswer(fields, { q1: "x" })).toBe("Missing required form field: q0")
+      expect(Form.validateAnswer(fields, { q0: "B" })).toBe("Invalid option for form field: q0")
+      expect(Form.validateAnswer(fields, { q0: "A" })).toBeUndefined()
+    }),
+  )
+
   it.effect("does not invent tool ownership metadata without a durable registry source", () =>
     Effect.gen(function* () {
       captured = undefined
