@@ -35,7 +35,12 @@ function send(payload) {
 }
 
 function hello() {
-  send({ t: "hello", version: chrome.runtime.getManifest().version, browser: navigator.userAgent })
+  send({
+    t: "hello",
+    version: chrome.runtime.getManifest().version,
+    browser: navigator.userAgent,
+    capabilities: ["page.text", "page.navigate", "page.pointer.selector"],
+  })
 }
 
 async function connect() {
