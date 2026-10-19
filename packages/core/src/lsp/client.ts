@@ -51,7 +51,7 @@ export interface Opts {
 type Json = Record<string, unknown>
 type Pending = { resolve: (val: unknown) => void; reject: (err: Error) => void }
 
-const decodeJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 
 const isObj = (val: unknown): val is Json => typeof val === "object" && val !== null
 
