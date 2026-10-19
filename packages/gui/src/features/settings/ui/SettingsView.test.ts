@@ -98,6 +98,39 @@ afterEach(async () => {
 })
 
 describe("settings pages", () => {
+  it("resets a modified appearance row and gates the page reset behind a confirmation", async () => {
+    await render("appearance")
+    const find = (label: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent === label || b.getAttribute("aria-label") === label,
+      )
+    expect(find("Reset Blur radius")).toBeUndefined()
+    const pageReset = find("Reset appearance to defaults") as HTMLButtonElement
+    expect(pageReset.disabled).toBe(true)
+    const colorblind = Array.from(container.querySelectorAll<HTMLElement>('[role="radio"]')).find(
+      (b) => b.textContent === "Colorblind",
+    )!
+    await act(async () => colorblind.click())
+    expect(colorblind.getAttribute("aria-checked")).toBe("true")
+    expect(pageReset.disabled).toBe(false)
+    await act(async () => find("Reset Diff colors")!.click())
+    expect(colorblind.getAttribute("aria-checked")).toBe("false")
+    expect(find("Reset Diff colors")).toBeUndefined()
+  })
+
+  it("moves segmented selection with arrow keys and keeps one tab stop", async () => {
+    await render("appearance")
+    const radios = () =>
+      Array.from(container.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Theme"] [role="radio"]'))
+    expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1)
+    const group = container.querySelector('[role="radiogroup"][aria-label="Theme"]')!
+    await act(async () => {
+      group.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(radios().filter((r) => r.getAttribute("aria-checked") === "true")).toHaveLength(1)
+    expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1)
+  })
+
   it("labels existing assistants local and only exports after an explicit save path", async () => {
     createAssistant()
     await render("assistants")
