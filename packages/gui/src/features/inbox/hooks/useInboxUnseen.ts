@@ -152,7 +152,9 @@ export function useInboxActivity(
       try {
         const listed = await listInboxItems(projects, query, { force })
         if (cancelled) return
-        failures.current = listed.errors.github ? failures.current + 1 : 0
+        const throttled =
+          listed.errors.github && listed.items.length > 0 && listed.items.every((item) => item.provider === "github")
+        failures.current = throttled ? failures.current + 1 : 0
         const visible = applyInboxFilters(listed.items, filters, "")
         rememberNotificationProjects(listed.items.map(inboxNotificationProject))
         const observed = notifications.current.observe(

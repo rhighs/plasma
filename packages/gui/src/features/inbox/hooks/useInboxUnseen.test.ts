@@ -228,7 +228,7 @@ describe("Inbox activity polling", () => {
 
   it("backs off exponentially while GitHub reports errors and resets after recovery", async () => {
     vi.useFakeTimers()
-    listInboxItems.mockResolvedValue({ items: [], errors: { github: "rate limited" } })
+    listInboxItems.mockResolvedValue({ items: [remote], errors: { github: "rate limited" } })
     await mount()
     expect(listInboxItems).toHaveBeenCalledTimes(1)
     await act(async () => vi.advanceTimersByTimeAsync(239_999))
@@ -242,6 +242,23 @@ describe("Inbox activity polling", () => {
     expect(listInboxItems).toHaveBeenCalledTimes(3)
     await act(async () => vi.advanceTimersByTimeAsync(120_000))
     expect(listInboxItems).toHaveBeenCalledTimes(4)
+  })
+
+  it("keeps the normal cadence when GitHub errors permanently or other providers share the poll", async () => {
+    vi.useFakeTimers()
+    listInboxItems.mockResolvedValue({ items: [], errors: { github: "GitHub did not return a repository" } })
+    await mount()
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(listInboxItems).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(listInboxItems).toHaveBeenCalledTimes(3)
+    listInboxItems.mockResolvedValue({
+      items: [remote, { ...remote, provider: "linear" } as unknown as InboxItem],
+      errors: { github: "rate limited" },
+    })
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(listInboxItems).toHaveBeenCalledTimes(5)
   })
 
   it("caps the backoff when every poll rejects", async () => {
