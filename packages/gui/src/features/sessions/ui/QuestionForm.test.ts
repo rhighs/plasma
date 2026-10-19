@@ -3,6 +3,7 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QuestionForm } from "./QuestionForm"
+import { clearQuestionDraft } from "../model/questionDraft"
 import type { UserQuestionPrompt, UserQuestionReply } from "../model/userQuestion"
 
 let container: HTMLDivElement
@@ -198,5 +199,49 @@ describe("QuestionForm steps", () => {
     act(() => button("Skip").click())
 
     expect(onReply).toHaveBeenCalledWith(9, { kind: "answered", answers: { colour: ["red"] } })
+  })
+})
+
+describe("QuestionForm drafts and expiry", () => {
+  const keyed = (extra: Partial<UserQuestionPrompt> = {}): UserQuestionPrompt => ({
+    ...prompt(),
+    draftKey: "form:test-draft",
+    ...extra,
+  })
+  const mount = (p: UserQuestionPrompt, onReply = vi.fn()) =>
+    act(() => root.render(createElement(QuestionForm, { prompt: p, onReply })))
+
+  afterEach(() => clearQuestionDraft("form:test-draft"))
+
+  it("restores an unsent selection after the form unmounts and returns", () => {
+    mount(keyed())
+    const options = Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))
+    act(() => options[2].click())
+    act(() => root.unmount())
+    root = createRoot(container)
+    mount(keyed({ requestId: 8 }))
+    const restored = Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))
+    expect(restored[2].getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("does not restore a draft cleared by resolution", () => {
+    mount(keyed())
+    act(() => Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))[1].click())
+    act(() => root.unmount())
+    clearQuestionDraft("form:test-draft")
+    root = createRoot(container)
+    mount(keyed({ requestId: 9 }))
+    const fresh = Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))
+    expect(fresh.every((button) => button.getAttribute("aria-pressed") === "false")).toBe(true)
+  })
+
+  it("blocks submission once the deadline passed", () => {
+    const onReply = vi.fn()
+    mount(keyed({ expiresAt: Date.now() - 1000 }), onReply)
+    act(() => Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))[0].click())
+    const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    expect(submit.disabled).toBe(true)
+    expect(container.querySelector("[data-question-expiry]")?.textContent).toBe("Expired")
+    expect(onReply).not.toHaveBeenCalled()
   })
 })

@@ -10,6 +10,7 @@ import {
 } from "../../../../features/sessions/model/models"
 import { supercodeLocation } from "./supercodeTransport"
 import { sameSupercodeEndpoint, supercodeAuthorization } from "./supercodeEndpoint"
+import { loadQuestionDraft, saveQuestionDraft } from "../../../../features/sessions/model/questionDraft"
 import type { HarnessEvent } from "../../core/types"
 
 /** A stub transport: the adapter is exercised without a live server. */
@@ -192,6 +193,36 @@ describe("supercode questions", () => {
     expect(events.some((event) => event.type === "question.resolved")).toBe(false)
     adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "answered", answers: { q0: ["Build"] } })
     expect(replyForm).toHaveBeenCalledTimes(2)
+    await finish()
+  })
+
+  it("keys the draft to the form and expires a form that vanished past its deadline", async () => {
+    let pending = [{ ...questionForm, metadata: { kind: "question", expiresAt: Date.now() - 1 } }]
+    const { events, asked, finish } = await askedTurn({ forms: async () => pending })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    expect(asked.draftKey).toBe("form:frm_1")
+    expect(asked.expiresAt).toBeTypeOf("number")
+    saveQuestionDraft(asked.draftKey, { step: 1, answers: { q0: ["Plan"] }, custom: {} })
+    pending = []
+    await vi.waitFor(
+      () => expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "expired" }),
+      { timeout: 3000 },
+    )
+    expect(loadQuestionDraft("form:frm_1")).toBeUndefined()
+    await finish()
+  })
+
+  it("passes the submitted reply with the resolution and clears the draft", async () => {
+    const { adapter, events, asked, finish } = await askedTurn({ forms: async () => [questionForm] })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    saveQuestionDraft(asked.draftKey, { step: 0, answers: { q0: ["Plan"] }, custom: {} })
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "answered", answers: { q0: ["Plan"] } })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "question.resolved")).toBe(true))
+    expect(events.find((event) => event.type === "question.resolved")).toMatchObject({
+      decision: "answered",
+      reply: { kind: "answered", answers: { q0: ["Plan"] } },
+    })
+    expect(loadQuestionDraft("form:frm_1")).toBeUndefined()
     await finish()
   })
 

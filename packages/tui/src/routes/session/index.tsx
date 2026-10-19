@@ -3869,7 +3869,10 @@ function Question(props: ToolProps) {
   return (
     <Switch>
       <Match when={answers()}>
-        <BlockTool title="# Questions" part={props.part}>
+        <BlockTool
+          title={props.metadata.status === "expired" ? "# Questions (expired)" : "# Questions"}
+          part={props.part}
+        >
           <box gap={1}>
             <For each={questions()}>
               {(q, i) => (
