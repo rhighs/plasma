@@ -31,6 +31,7 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     prompt: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
     workerSnapshot: vi.fn(async () => null),
+    compact: vi.fn(async () => undefined),
     permissions: async () => [],
     reply: vi.fn(async () => undefined),
     follow: async (sessionID, signal, onEvent, onSettled, onReady) => {
@@ -385,6 +386,33 @@ describe("supercode catalog", () => {
   it("selects the same location for catalog, skills, MCP and settings consumers", () => {
     expect(supercodeLocation("/repo/project")).toEqual({ location: { directory: "/repo/project" } })
     expect(supercodeLocation()).toEqual({})
+  })
+})
+
+describe("supercode compaction", () => {
+  it("compacts the bound server session through the server, never as chat text", async () => {
+    const compact = vi.fn(async () => undefined)
+    const prompt = vi.fn(async () => undefined)
+    const adapter = createSupercodeAdapter(stubTransport({ compact, prompt }))
+    adapter.bindSession("thread-1", "sc_9", "/repo")
+    await adapter.compactContext?.({ sessionId: "thread-1", cwd: "/repo", model: "supercode:default" })
+    expect(compact).toHaveBeenCalledWith("sc_9")
+    expect(prompt).not.toHaveBeenCalled()
+  })
+
+  it("rejects when no server session is bound and surfaces server rejection", async () => {
+    const compact = vi.fn(async () => {
+      throw new Error("session busy")
+    })
+    const adapter = createSupercodeAdapter(stubTransport({ compact }))
+    await expect(
+      adapter.compactContext?.({ sessionId: "thread-2", cwd: "/repo", model: "supercode:default" }),
+    ).rejects.toThrow("No Supercode session is bound")
+    expect(compact).not.toHaveBeenCalled()
+    adapter.bindSession("thread-2", "sc_2", "/repo")
+    await expect(
+      adapter.compactContext?.({ sessionId: "thread-2", cwd: "/repo", model: "supercode:default" }),
+    ).rejects.toThrow("session busy")
   })
 })
 
