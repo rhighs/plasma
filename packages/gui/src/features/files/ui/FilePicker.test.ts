@@ -157,6 +157,27 @@ describe("file picker command mode", () => {
     expect(dialog.textContent).not.toContain("No matching files")
   })
 
+  it("exposes the highlighted command through combobox semantics", () => {
+    renderPicker(">")
+    const input = document.querySelector<HTMLInputElement>("[data-file-picker] input")!
+    expect(input.getAttribute("role")).toBe("combobox")
+    const opt = document.querySelector('[role="option"][aria-selected="true"]')!
+    expect(input.getAttribute("aria-activedescendant")).toBe(opt.id)
+    press(input, "ArrowDown")
+    const next = document.querySelector('[role="option"][aria-selected="true"]')!
+    expect(input.getAttribute("aria-activedescendant")).toBe(next.id)
+    expect(next.id).not.toBe(opt.id)
+  })
+
+  it("offers settings and workspace commands and runs them", () => {
+    const callbacks = renderPicker("> settings")
+    const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!
+    const input = dialog.querySelector<HTMLInputElement>("input")!
+    expect(dialog.textContent).toContain("Open Settings")
+    press(input, "Enter")
+    expect(callbacks.onRunAction).toHaveBeenCalledExactlyOnceWith("open-settings")
+  })
+
   it.each(["click", "Enter"] as const)("runs the selected command and closes on %s", (method) => {
     const callbacks = renderPicker(">")
     const dialog = document.querySelector<HTMLElement>("[data-file-picker]")!

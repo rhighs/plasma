@@ -30,12 +30,26 @@ type Action = {
   hint?: string
 }
 
+const LIST_ID = "file-picker-list"
+
 type RankedAction = Action & FuzzyHit
 export function reloadActionHint(mod = MOD, shift = SHIFT) {
   return `${mod}${shift}R`
 }
 
-const ACTIONS: Action[] = [{ id: "reload", label: "Reload Supercode", hint: reloadActionHint() }]
+const ACTIONS: Action[] = [
+  { id: "reload", label: "Reload Supercode", hint: reloadActionHint() },
+  { id: "open-settings", label: "Open Settings" },
+  { id: "new-session", label: "New Session" },
+  { id: "new-terminal", label: "New Terminal" },
+  { id: "toggle-sidebar", label: "Toggle Sidebar" },
+  { id: "toggle-session-sidebar", label: "Toggle Session Sidebar" },
+  { id: "switch-project", label: "Switch Project" },
+  { id: "search", label: "Search" },
+  { id: "open-inbox", label: "Open Inbox" },
+  { id: "open-notes", label: "Open Notes" },
+  { id: "close-tab", label: "Close Tab" },
+]
 
 type Props = {
   open: boolean
@@ -90,6 +104,14 @@ export function FilePicker({ open, cwd, openPaths = [], initialQuery = "", onOpe
     }).sort((a, b) => b.score - a.score)
   }, [actionQuery, paletteMode])
   const optionCount = paletteMode ? actionResults.length : results.length
+
+  useEffect(() => {
+    if (!open) return
+    const prev = document.activeElement
+    return () => {
+      if (prev instanceof HTMLElement && prev.isConnected) prev.focus()
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -216,6 +238,10 @@ export function FilePicker({ open, cwd, openPaths = [], initialQuery = "", onOpe
               value={query}
               placeholder="Go to File (type > for commands)"
               aria-label={paletteMode ? "Command Palette" : "Go to File"}
+              role="combobox"
+              aria-expanded={!empty}
+              aria-controls={LIST_ID}
+              aria-activedescendant={!empty && optionCount > 0 ? `${LIST_ID}-${active}` : undefined}
               spellCheck={false}
               autoComplete="off"
               autoCorrect="off"
@@ -301,6 +327,7 @@ function ActionList({
   return (
     <div
       ref={lockOverscroll}
+      id={LIST_ID}
       role="listbox"
       aria-label="Commands"
       className="max-h-[min(380px,50vh)] overflow-y-auto overscroll-none px-1.5 pb-1.5"
@@ -312,6 +339,7 @@ function ActionList({
             key={action.id}
             ref={highlighted ? activeRef : undefined}
             type="button"
+            id={`${LIST_ID}-${index}`}
             role="option"
             aria-selected={highlighted}
             onMouseDown={(e) => e.preventDefault()}
@@ -383,6 +411,7 @@ function FileList({
   return (
     <div
       ref={lockOverscroll}
+      id={LIST_ID}
       role="listbox"
       aria-label="Files"
       onMouseMove={onListMouseMove}
@@ -398,6 +427,7 @@ function FileList({
             key={file.path}
             ref={highlighted ? activeRef : undefined}
             type="button"
+            id={`${LIST_ID}-${index}`}
             role="option"
             aria-selected={highlighted}
             onMouseDown={(e) => e.preventDefault()}
