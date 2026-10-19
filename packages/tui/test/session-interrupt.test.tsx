@@ -25,7 +25,14 @@ const otherChild = session("ses_other_child", "Other child", other.id)
 /** The roster line mentioning `text`; cursor assertions stay valid as the roster columns change. */
 const rosterLine = (frame: string, text: string) => frame.split("\n").find((line) => line.includes(text)) ?? ""
 
-async function renderSession(sessionID: string, running: string[], blocked?: "form", width = 100, families = false) {
+async function renderSession(
+  sessionID: string,
+  running: string[],
+  blocked?: "form",
+  width = 100,
+  families = false,
+  queued = false,
+) {
   const state = await tmpdir()
   if (families) {
     await mkdir(path.join(state.path, "test", "tui"), { recursive: true })
@@ -57,7 +64,22 @@ async function renderSession(sessionID: string, running: string[], blocked?: "fo
         messages.push(found.id)
         return json({ data: [], cursor: {} })
       }
-      if (id[2] === "/inbox") return json({ data: [] })
+      if (id[2] === "/inbox")
+        return json({
+          data:
+            queued && found.id === sessionID
+              ? [
+                  {
+                    id: "msg_queued",
+                    sessionID: found.id,
+                    time: { created: 2 },
+                    type: "user",
+                    payload: { text: "Queued follow-up" },
+                    delivery: "queue",
+                  },
+                ]
+              : [],
+        })
       if (id[2] === "/form")
         return json({
           data:
@@ -276,4 +298,13 @@ test("Ctrl+C interrupts a running session while its form replaces the composer",
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitFor(() => view.interrupts.length === 1)
   expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "false" }])
+}, 15_000)
+
+test("Ctrl+C through a form requests continuation when a prompt is queued", async () => {
+  await using view = await renderSession(parent.id, [parent.id], "form", 100, false, true)
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("which color?"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "true" }])
 }, 15_000)
