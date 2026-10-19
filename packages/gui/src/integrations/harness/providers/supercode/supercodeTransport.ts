@@ -2,6 +2,7 @@ import { Supercode } from "@supercode/client"
 import type {
   ConfigUpdateSafeSettingsInput,
   ConfigSettingsSummary,
+  McpAddInput,
   McpServer,
   SessionInfo,
   SessionMessageInfo,
@@ -34,6 +35,8 @@ export function supercodeLocation(directory?: string) {
   return directory ? { location: { directory } } : {}
 }
 
+export type SupercodeMcpAction = "connect" | "disconnect" | "remove"
+
 export type SupercodePermission = {
   id: string
   sessionID: string
@@ -55,6 +58,8 @@ export type SupercodeTransport = {
   catalog(directory?: string): Promise<SupercodeCatalog>
   skills(directory?: string): Promise<SupercodeSkill[]>
   mcp(directory?: string): Promise<McpServer[]>
+  mcpAct(directory: string, server: string, action: SupercodeMcpAction): Promise<void>
+  mcpAdd(directory: string, server: string, config: McpAddInput["config"]): Promise<void>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
   sessionTranscript(sessionID: string): Promise<{ session: SessionInfo; messages: SessionMessageInfo[] }>
@@ -190,6 +195,19 @@ export function createSupercodeTransport(options?: {
               ? { status: "pending" as const, ...(server.status.attempt ? { attempt: server.status.attempt } : {}) }
               : server.status,
       }))
+    },
+    async mcpAct(directory, server, action) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const req = { server, ...supercodeLocation(directory) }
+      if (action === "connect") return ensured.mcp.connect(req)
+      if (action === "disconnect") return ensured.mcp.disconnect(req)
+      return ensured.mcp.remove(req)
+    },
+    async mcpAdd(directory, server, config) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.mcp.add({ server, config, ...supercodeLocation(directory) })
     },
     async updateSettings(patch) {
       const ensured = await ensureClient()

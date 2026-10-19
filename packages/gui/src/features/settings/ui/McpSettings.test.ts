@@ -6,9 +6,13 @@ import { McpSettings } from "./McpSettings"
 import { clearMcpSettingsCache } from "../model/mcpSettingsCache"
 
 const serverMcpList = vi.hoisted(() => vi.fn())
+const serverMcpAct = vi.hoisted(() => vi.fn())
+const serverMcpAdd = vi.hoisted(() => vi.fn())
 vi.mock("../model/supercodeMcp", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../model/supercodeMcp")>()),
   listSupercodeMcp: serverMcpList,
+  actSupercodeMcp: serverMcpAct,
+  addSupercodeMcp: serverMcpAdd,
 }))
 
 const invoke = vi.fn()
@@ -38,6 +42,10 @@ beforeEach(() => {
   invoke.mockReset()
   serverMcpList.mockReset()
   serverMcpList.mockResolvedValue([])
+  serverMcpAct.mockReset()
+  serverMcpAct.mockResolvedValue(undefined)
+  serverMcpAdd.mockReset()
+  serverMcpAdd.mockResolvedValue(undefined)
   invoke.mockImplementation(async (command: string) =>
     command === "mcp_discover"
       ? [
@@ -140,14 +148,16 @@ it("adds a standard mcpServers entry at project scope", async () => {
     (button) => button.textContent === "Project",
   )!
   await act(async () => project.click())
-  const config = document.body.querySelector<HTMLTextAreaElement>("textarea")!
+  const config = document.body.querySelector<HTMLTextAreaElement>("[role=dialog] textarea")!
   const json = '{"mcpServers":{"new-server":{"command":"npx","args":["example"]}}}'
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(config, json)
     config.dispatchEvent(new Event("input", { bubbles: true }))
   })
   await act(async () =>
-    document.body.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    document.body
+      .querySelector("[role=dialog] form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   )
   expect(invoke).toHaveBeenCalledWith("mcp_add", {
     cwd: "/other",
@@ -382,7 +392,6 @@ it("shows server MCP scope and status separately from local providers, without c
   expect(section.textContent).not.toContain("PRIVATE_TOKEN")
   expect(section.textContent).not.toContain("SECRET_HEADER")
   expect(section.textContent).toContain("supercode mcp auth")
-  expect(section.querySelector("input, textarea")).toBeNull()
   expect(invoke).not.toHaveBeenCalledWith("mcp_add", expect.anything())
   expect(invoke).not.toHaveBeenCalledWith("mcp_provider_login", expect.anything())
 })
@@ -422,4 +431,71 @@ it("does not show an old Supercode response after changing projects", async () =
   expect(section.textContent).toContain("new-location")
   await act(async () => finishOld([{ name: "old-location", status: { status: "connected" } }]))
   expect(section.textContent).not.toContain("old-location")
+})
+
+function serverButton(section: HTMLElement, label: string) {
+  return [...section.querySelectorAll("button")].find((button) => button.textContent?.trim() === label)!
+}
+
+it("connects, disconnects and refreshes server MCPs according to status", async () => {
+  serverMcpList
+    .mockResolvedValueOnce([{ name: "docs", scope: "global", status: { status: "disabled" } }])
+    .mockResolvedValueOnce([{ name: "docs", scope: "global", status: { status: "connected" } }])
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  const section = container.querySelector<HTMLElement>('[aria-label="Supercode MCP servers"]')!
+  expect(serverButton(section, "disconnect")).toBeUndefined()
+  await act(async () => serverButton(section, "connect").click())
+  expect(serverMcpAct).toHaveBeenCalledWith("/repo", "docs", "connect")
+  expect(section.textContent).toContain("Connected")
+  expect(serverButton(section, "connect")).toBeUndefined()
+  await act(async () => serverButton(section, "disconnect").click())
+  expect(serverMcpAct).toHaveBeenLastCalledWith("/repo", "docs", "disconnect")
+})
+
+it("confirms removal, warns about global scope and keeps the row when declined", async () => {
+  serverMcpList.mockResolvedValue([{ name: "shared", scope: "global", status: { status: "connected" } }])
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  const section = container.querySelector<HTMLElement>('[aria-label="Supercode MCP servers"]')!
+  ask.mockResolvedValueOnce(false)
+  await act(async () => serverButton(section, "remove").click())
+  expect(ask).toHaveBeenCalledWith(expect.stringContaining("shared across locations"), expect.anything())
+  expect(serverMcpAct).not.toHaveBeenCalled()
+  await act(async () => serverButton(section, "remove").click())
+  expect(serverMcpAct).toHaveBeenCalledWith("/repo", "shared", "remove")
+})
+
+it("reports a rejected or stale action with a fixed message and reloads the list", async () => {
+  serverMcpList
+    .mockResolvedValueOnce([{ name: "gone", status: { status: "failed", error: "SECRET" } }])
+    .mockResolvedValueOnce([])
+  serverMcpAct.mockRejectedValueOnce(new Error("SECRET body"))
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  const section = container.querySelector<HTMLElement>('[aria-label="Supercode MCP servers"]')!
+  await act(async () => serverButton(section, "connect").click())
+  expect(section.textContent).toContain("Could not update gone")
+  expect(section.textContent).not.toContain("SECRET")
+  expect(section.textContent).toContain("No Supercode MCP servers configured")
+})
+
+it("adds a server through the runtime API and rejects invalid configuration locally", async () => {
+  serverMcpList.mockResolvedValue([])
+  await act(async () => root.render(createElement(McpSettings, { cwd: "/repo" })))
+  const section = container.querySelector<HTMLElement>('[aria-label="Supercode MCP servers"]')!
+  const name = section.querySelector<HTMLInputElement>("input")!
+  const text = section.querySelector<HTMLTextAreaElement>("textarea")!
+  const setValue = (el: HTMLInputElement | HTMLTextAreaElement, val: string) => {
+    const proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, val)
+    el.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  await act(async () => {
+    setValue(name, "docs")
+    setValue(text, "{not json")
+  })
+  await act(async () => serverButton(section, "Add to Supercode server").click())
+  expect(section.textContent).toContain("not valid JSON")
+  expect(serverMcpAdd).not.toHaveBeenCalled()
+  await act(async () => setValue(text, '{"type":"remote","url":"https://example.com/mcp"}'))
+  await act(async () => serverButton(section, "Add to Supercode server").click())
+  expect(serverMcpAdd).toHaveBeenCalledWith("/repo", "docs", '{"type":"remote","url":"https://example.com/mcp"}')
 })
