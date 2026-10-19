@@ -29,6 +29,13 @@ const fixture = (cfg: ReturnType<typeof Config.testLayer>) =>
 const bare = Config.testLayer([])
 const it = testEffect(fixture(Config.testLayer([user, project])))
 const itBare = testEffect(Layer.merge(fixture(bare), bare))
+const inline = new Document({ type: "document", info: new Info({ prompt_suggestion: false }) })
+const projectOn = new Document({
+  type: "document",
+  path: AbsolutePath.make("/project/supercode.json"),
+  info: new Info({ prompt_suggestion: true }),
+})
+const itLast = testEffect(fixture(Config.testLayer([projectOn, inline])))
 const a = SessionID.make("ses_settings_a")
 const b = SessionID.make("ses_settings_b")
 
@@ -40,6 +47,15 @@ it.effect("reports effective value with the layer it came from", () =>
     const view = yield* settings.read(a)
     expect(pref(view)).toMatchObject({ value: false, scope: "project", layers: { user: true, project: false } })
     expect(view.settings.find((item) => item.key === "model")).toMatchObject({ writable: false, scope: "default" })
+  }),
+)
+
+itLast.effect("last config entry wins regardless of path", () =>
+  Effect.gen(function* () {
+    const settings = yield* AgentSettings.Service
+    const view = yield* settings.read(a)
+    expect(pref(view)).toMatchObject({ value: false, scope: "user", layers: { project: true, user: false } })
+    expect(yield* settings.value(a, "prompt_suggestion")).toBe(false)
   }),
 )
 

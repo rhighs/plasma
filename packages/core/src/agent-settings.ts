@@ -114,6 +114,7 @@ const layer = Layer.effect(
     const configLayers = Effect.fn("AgentSettings.configLayers")(function* () {
       const entries = yield* config.entries()
       const out: Record<string, { user?: Json; project?: Json }> = {}
+      const top: Record<string, "user" | "project"> = {}
       for (const doc of entries) {
         if (doc.type !== "document") continue
         const scope = doc.path && !FSUtil.contains(global.config, doc.path) ? "project" : "user"
@@ -123,23 +124,24 @@ const layer = Layer.effect(
           const decoded = Schema.decodeUnknownOption(Schema.Json)(val)
           if (Option.isNone(decoded)) continue
           out[item.key] = { ...out[item.key], [scope]: decoded.value }
+          top[item.key] = scope
         }
       }
-      const snapshot = JSON.stringify(out)
+      const snapshot = JSON.stringify({ out, top })
       if (snapshot !== state.snapshot) {
         state.snapshot = snapshot
         state.configRev += 1
       }
-      return out
+      return { out, top }
     })
 
     const view = Effect.fn("AgentSettings.view")(function* (sessionID: SessionID) {
       const cfg = yield* configLayers()
       const s = sess(sessionID)
       const settings = catalog.map((item): Setting => {
-        const layers: Record<string, Json> = { ...cfg[item.key] }
+        const layers: Record<string, Json> = { ...cfg.out[item.key] }
         if (item.key in s.values) layers.session = s.values[item.key]
-        const scope = (["session", "project", "user"] as const).find((name) => name in layers)
+        const scope = item.key in s.values ? "session" : cfg.top[item.key]
         return {
           key: item.key,
           description: item.description,
