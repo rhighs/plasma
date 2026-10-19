@@ -86,7 +86,11 @@ describe("EnduranceReport", () => {
     let n = 0
     const { mcp, calls } = fake((call) => {
       if (call.name === "ticket_create" && n++ === 0)
-        return new Mcp.ToolCallError({ server: Mcp.ServerName.make("endurance"), tool: "ticket_create", message: "timeout" })
+        return new Mcp.ToolCallError({
+          server: Mcp.ServerName.make("endurance"),
+          tool: "ticket_create",
+          message: "timeout",
+        })
       return okay(call)
     })
     const first = await Effect.runPromiseExit(EnduranceReport.file(mcp, input()))
