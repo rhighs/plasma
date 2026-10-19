@@ -9,7 +9,6 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Accounts, layer as accountsLayer } from "./accounts.js"
 import { Audit, layer as auditLayer } from "./audit/audit.js"
 import { ControlConfig, googleCallbackPath } from "./config.js"
-import { layer as dagLayer } from "./dag.js"
 import { Database } from "./db.js"
 import { Google, layer as googleLayer } from "./google.js"
 import { forwardedAddress, handlers, RuntimeInfo } from "./handlers.js"
@@ -101,7 +100,6 @@ export function makeAppLayer(settings: ControlConfig.Info, dependencies: AppDepe
     accounts,
     google,
     registryLayer.pipe(Layer.provide(database)),
-    dagLayer.pipe(Layer.provide(database)),
     sockets,
     clientLayer,
     // The relay sends on the machine side. The client side is handed to it at

@@ -7,7 +7,7 @@ import { makeAppLayer } from "@supercode/control/server"
 import { RemoteAccount } from "@supercode/schema/remote-account"
 import { RemoteMachine } from "@supercode/schema/remote-machine"
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { generateKeyPairSync } from "node:crypto"
 import { accountEmail, databaseUrl, settings } from "./support"
 
@@ -19,7 +19,7 @@ const run = <A, E>(use: Effect.Effect<A, E, Services>) =>
       const db = yield* Database.Service
       yield* db.migrate
       return yield* use
-    }).pipe(Effect.provide(makeAppLayer(settings))),
+    }).pipe(Effect.provide(Layer.provideMerge(Dag.layer, makeAppLayer(settings)))),
   )
 
 let counter = 0
