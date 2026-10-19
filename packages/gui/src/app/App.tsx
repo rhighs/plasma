@@ -269,7 +269,6 @@ import {
   nativeHistoryApi,
   generateHarnessTitle,
   generateHarnessBranchName,
-  migrateAssistantCodexSession,
   isLiveHarness,
   latestTurnNeedsHarnessLogin,
   probeHarnessAvailability,
@@ -935,7 +934,7 @@ function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
 }
 
 // Register capabilities before composer hooks choose their discovery strategy.
-registerBuiltinHarnesses()
+void registerBuiltinHarnesses()
 
 type AppProps = {
   windowTransfer?: WindowTransferPayload | null
@@ -1555,6 +1554,7 @@ function Workspace({
           }
           for (const threadId of threadIds) {
             if (cancelled) return
+            const { migrateAssistantCodexSession } = await import("../integrations/harness/providers/codex/codex")
             await migrateAssistantCodexSession({
               sessionId: session.id,
               threadId,
@@ -6745,6 +6745,7 @@ function Workspace({
           )
           if (assistantRotation) {
             if (current.harness === "codex" && current.providerSessionId) {
+              const { migrateAssistantCodexSession } = await import("../integrations/harness/providers/codex/codex")
               await migrateAssistantCodexSession({
                 sessionId,
                 threadId: current.providerSessionId,

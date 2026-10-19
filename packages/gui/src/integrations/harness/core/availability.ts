@@ -1,6 +1,7 @@
 import type { HarnessId } from "../../../features/sessions/model/session"
 import { HARNESSES } from "../../../features/sessions/model/session"
 import { resolveClaudeBinary, resolveCodexBinary } from "./child"
+import { createSupercodeTransport } from "../providers/supercode/supercodeTransport"
 import { isLiveHarness } from "./registry"
 import {
   emitHarnessAvailability,
@@ -32,7 +33,10 @@ let inflight: Promise<void> | null = null
 
 /** Each adapter's own binary resolver; the probe only checks that it exists. */
 const RESOLVERS: Record<HarnessId, () => Promise<unknown>> = {
-  supercode: async () => undefined,
+  supercode: async () => {
+    if ((await createSupercodeTransport().connect()) !== "connected")
+      throw new Error("No Supercode server is connected")
+  },
   claude: resolveClaudeBinary,
   codex: resolveCodexBinary,
 }
