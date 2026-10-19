@@ -18,6 +18,8 @@ export type Name = Agent.Name
 export const defaultID = ID.make("build")
 
 export const Color = Agent.Color
+export const Provenance = Agent.Provenance
+export type Provenance = Agent.Provenance
 
 export const Info = Agent.Info
 export type Info = Agent.Info

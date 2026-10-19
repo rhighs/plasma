@@ -16,6 +16,14 @@ export type AgentColor = string
 
 export type PermissionEffect = "allow" | "deny" | "ask"
 
+export type AgentProvenance = {
+  sessionID: string
+  title?: string
+  date: string
+  agent: string
+  parent?: { sessionID: string; agent?: string }
+}
+
 export type PluginSource =
   | { type: "builtin" }
   | { type: "package"; target: string; version?: string; outdated?: true; updating?: true }
@@ -2373,6 +2381,7 @@ export type AgentInfo = {
   steps?: number
   timeout?: number
   permissions: PermissionRuleset
+  provenance?: AgentProvenance
 }
 
 export type SessionPermissions = {
@@ -2460,6 +2469,7 @@ export type ConfigEntry =
             timeout?: number
             disabled?: boolean
             permissions?: PermissionRuleset
+            provenance?: AgentProvenance
           }
         }
         snapshots?: boolean
@@ -2995,10 +3005,6 @@ export type AgentNotFoundError = {
 export const isAgentNotFoundError = (value: unknown): value is AgentNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "AgentNotFoundError"
 
-export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
-export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
-
 export type SessionNotFoundError = {
   readonly _tag: "SessionNotFoundError"
   readonly sessionID: string
@@ -3014,6 +3020,10 @@ export type ConflictError = {
 }
 export const isConflictError = (value: unknown): value is ConflictError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
+
+export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
+export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
 
 export type UnknownError = {
   readonly _tag: "UnknownError"
@@ -3257,6 +3267,78 @@ export type AgentGetInput = {
 }
 
 export type AgentGetOutput = { location: LocationPublicRef; data: AgentInfo }
+
+export type AgentSaveInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly sessionID: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["sessionID"]
+  readonly id: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["id"]
+  readonly scope: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["scope"]
+  readonly description?: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["description"]
+}
+
+export type AgentSaveOutput = { location: LocationPublicRef; data: AgentInfo }
+
+export type AgentUpdateInput = {
+  readonly agentID: { readonly agentID: string }["agentID"]
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly description?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["description"]
+  readonly system?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["system"]
+  readonly color?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["color"]
+  readonly steps?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["steps"]
+  readonly timeout?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["timeout"]
+}
+
+export type AgentUpdateOutput = { location: LocationPublicRef; data: AgentInfo }
 
 export type PluginListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

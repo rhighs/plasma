@@ -60,6 +60,7 @@ import { useEditorContext } from "../../context/editor"
 import { DialogSheet, useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
+import { DialogAgentSave } from "../../component/dialog-agent-save"
 import { DialogPrompt } from "../../ui/dialog-prompt"
 import { DialogImagePreview } from "../../component/dialog-image-preview"
 import { DialogMessage } from "./dialog-message"
@@ -1096,6 +1097,19 @@ export function Session(props: {
         ).catch((error) => toast.error(error))
       },
     },
+    ...(["project", "global"] as const).map((scope) => ({
+      title: scope === "project" ? "Save agent to project" : "Save agent globally",
+      id: scope === "project" ? "session.agent.save" : "session.agent.save.global",
+      group: "Session",
+      slash: { name: scope === "project" ? "save-agent" : "save-agent-global", arguments: true as const },
+      run: (input?: string) => {
+        if (!input?.trim()) return DialogAgentSave.show(dialog, route.sessionID, scope, location())
+        void data.location.agent
+          .save({ sessionID: route.sessionID, id: input.trim(), scope }, location())
+          .then((saved) => toast.show({ message: `Saved agent ${saved.id}`, variant: "success" }))
+          .catch((error) => toast.error(error))
+      },
+    })),
     {
       title: "Jump to message",
       id: "session.timeline",
