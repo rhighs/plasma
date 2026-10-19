@@ -7,7 +7,7 @@ import type { RemoteMachine } from "@supercode/schema/remote-machine"
 import { controlPlaneURL } from "./config.js"
 import * as credentials from "./credentials.js"
 import { createLifecycleAdapter } from "./lifecycle.js"
-import { nativeControlPlaneFetch } from "./origin.js"
+import { nativeControlPlaneFetch, nativeControlPlaneSocket } from "./origin.js"
 import { anchorStorage } from "./storage.js"
 
 /**
@@ -81,6 +81,7 @@ export function ClientProvider(props: { readonly children: ReactNode }) {
     }
     const socket = Connection.open({
       url: controlPlaneURL,
+      open: Platform.OS === "web" ? undefined : nativeControlPlaneSocket(controlPlaneURL),
       ticket: () => http.client.ticket({ payload: { label: "supercode remote app" } }).then((result) => result.ticket),
       anchors,
       lifecycle,

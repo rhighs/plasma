@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { nativeControlPlaneFetch, nativeControlPlaneOrigin } from "../src/client/origin.js"
+import { Connection } from "@supercode/remote-client"
+import { nativeControlPlaneFetch, nativeControlPlaneOrigin, nativeControlPlaneSocket } from "../src/client/origin.js"
 
 test("native control-plane origin accepts only a canonical phone-reachable HTTPS origin", () => {
   expect(nativeControlPlaneOrigin("https://REMOTE.example.test:443/")).toBe("https://remote.example.test")
@@ -40,4 +41,44 @@ test("native bearer fetch cannot cross the configured origin or follow redirects
     },
   ])
   expect(() => secureFetch("https://other.example.test/api/remote/account/me")).toThrow("crossed the configured origin")
+})
+
+test("native socket opener refuses off-origin and cleartext URLs before the platform sees the ticket", () => {
+  const opened: string[] = []
+  const open = nativeControlPlaneSocket("https://remote.example.test/", (url) => {
+    opened.push(url)
+    return { send: () => undefined, close: () => undefined, addEventListener: () => undefined }
+  })
+
+  open("wss://remote.example.test/api/remote/client?ticket=t1")
+  expect(opened).toEqual(["wss://remote.example.test/api/remote/client?ticket=t1"])
+
+  for (const url of [
+    "wss://other.example.test/api/remote/client?ticket=t2",
+    "ws://remote.example.test/api/remote/client?ticket=t3",
+    "wss://remote.example.test:8443/api/remote/client?ticket=t4",
+  ])
+    expect(() => open(url)).toThrow("crossed the configured origin")
+  expect(opened).toHaveLength(1)
+})
+
+test("a refused native socket reaches the connection as a reconnecting error without opening", async () => {
+  const opened: string[] = []
+  const statuses: string[] = []
+  const connection = Connection.open({
+    url: "https://other.example.test",
+    ticket: async () => "t",
+    onFrame: () => undefined,
+    onStatus: (status, _attempt, err) => statuses.push(`${status}:${err ?? ""}`),
+    reconnectDelay: 5,
+    open: nativeControlPlaneSocket("https://remote.example.test", (url) => {
+      opened.push(url)
+      throw new Error("must not open")
+    }),
+  })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  connection.dispose()
+
+  expect(opened).toEqual([])
+  expect(statuses).toContain("reconnecting:Control-plane socket crossed the configured origin")
 })
