@@ -86,6 +86,18 @@ it.live(
 
       const missing = yield* query({ op: "definition", file: "gone.ts", line: 1, character: 1 })
       expect(missing.status).toBe(404)
+
+      const outside = path.join(tmp.path, "outside.ts")
+      yield* Effect.promise(() => fs.writeFile(outside, "const secret = 1\n"))
+      const external = yield* query({ op: "symbols", file: outside, line: 1, character: 1 })
+      expect(external.status).toBe(404)
+      expect(JSON.stringify(external.body)).not.toContain("secret = 1")
+      const traversal = yield* query({ op: "symbols", file: "../outside.ts", line: 1, character: 1 })
+      expect(traversal.status).toBe(404)
+      const extCaps = yield* Effect.promise(() =>
+        call(server, project, "/api/lsp/capabilities", { query: { file: outside } }),
+      )
+      expect(extCaps.body.data).toEqual({ definition: false, references: false, symbols: false })
     }),
   15_000,
 )

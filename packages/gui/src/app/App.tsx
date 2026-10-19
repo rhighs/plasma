@@ -5482,6 +5482,7 @@ function Workspace({
                 created,
                 (tabs, tab) => insertBesideActive(tabs, tab, fileProjectCwd),
                 pin,
+                options?.beside ? tab.id : undefined,
               )
               target = result
               return result.tabs
@@ -5513,6 +5514,7 @@ function Workspace({
             return openEditorTab(entry, file, {
               split: focusedSession?.blocks.length === 0 ? "left" : "right",
               pin,
+              ...(options?.beside ? { beside: true } : {}),
             })
           }),
         )
@@ -5563,7 +5565,12 @@ function Workspace({
           column: 1,
           ...(op.anchor.line && op.anchor.endLine ? { endLine: op.anchor.endLine } : {}),
         },
-        { exact: true, pin: op.placement === "split", background: !focus },
+        {
+          exact: true,
+          pin: op.placement === "split",
+          ...(op.placement === "split" ? { beside: true } : {}),
+          background: !focus,
+        },
       ),
     activate: (path) => onOpenFile(path, undefined, { exact: true, background: true }),
     close: (paths) =>

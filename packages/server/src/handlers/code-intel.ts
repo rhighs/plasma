@@ -19,6 +19,7 @@ export const LspHandler = HttpApiBuilder.group(Api, "server.lsp", (handlers) =>
             const access = yield* FileAccess.Service
             const lsp = yield* Lsp.Service
             const target = yield* access.resolve({ path: ctx.query.file, kind: "file" }).pipe(Effect.orDie)
+            if (target.externalDirectory) return { definition: false, references: false, symbols: false }
             return yield* lsp.capabilities(target.absolute)
           }),
         ),
@@ -30,6 +31,11 @@ export const LspHandler = HttpApiBuilder.group(Api, "server.lsp", (handlers) =>
             const access = yield* FileAccess.Service
             const lsp = yield* Lsp.Service
             const target = yield* access.resolve({ path: ctx.payload.file, kind: "file" }).pipe(Effect.orDie)
+            if (target.externalDirectory)
+              return yield* new FileNotFoundError({
+                path: ctx.payload.file,
+                message: "Path is outside the workspace",
+              })
             return yield* lsp.query({ ...ctx.payload, file: target.absolute }).pipe(
               Effect.catchTags({
                 "Lsp.StaleError": (err) => new ConflictError({ message: err.message, resource: err.file }),

@@ -25,7 +25,7 @@ export type CodeViewState = {
   shown?: string
 }
 
-type Entry = { before: CodeViewLayout; opened: string[] }
+type Entry = { before: CodeViewLayout; opened: string[]; closed: string[] }
 
 type Cmd = CodeviewCommand["data"]
 
@@ -73,14 +73,18 @@ export function createCodeViewController(deps: CodeViewDeps) {
   const apply = (cmd: Cmd, visible: boolean) => {
     const before = deps.layout()
     const opened: string[] = []
+    const closed: string[] = []
     cmd.ops.forEach((op) => {
       if (op.action === "restore") return void restore()
-      if (op.action === "close") return deps.close([op.path])
+      if (op.action === "close") {
+        if (before.paths.includes(op.path)) closed.push(op.path)
+        return deps.close([op.path])
+      }
       if (!visible && isReplace(op)) return
       if (!before.paths.includes(op.anchor.path)) opened.push(op.anchor.path)
       deps.open(op, !!op.focus && !deps.isTyping())
     })
-    if (opened.length > 0 || cmd.ops.some((op) => op.action === "close")) stack.push({ before, opened })
+    if (opened.length > 0 || closed.length > 0) stack.push({ before, opened, closed })
     reason = cmd.reason
     shown = cmd.ops.filter((op): op is OpenOp => op.action === "open").at(-1)?.anchor.path ?? shown
     publish()
@@ -104,6 +108,7 @@ export function createCodeViewController(deps: CodeViewDeps) {
     if (!entry) return false
     const keep = new Set(entry.before.paths)
     deps.close(entry.opened.filter((path) => !keep.has(path) && !deps.isDirty(path)))
+    entry.closed.forEach((path) => deps.activate(path))
     if (entry.before.active) deps.activate(entry.before.active)
     reason = undefined
     shown = undefined

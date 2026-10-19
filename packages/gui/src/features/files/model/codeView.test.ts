@@ -37,7 +37,10 @@ function workspace(initial: CodeViewLayout = { paths: ["/p/user.ts"], active: "/
       if (!state.paths.includes(op.anchor.path)) state.paths.push(op.anchor.path)
       state.active = op.anchor.path
     },
-    activate: (path) => void (state.active = path),
+    activate: (path) => {
+      if (!state.paths.includes(path)) state.paths.push(path)
+      state.active = path
+    },
     close: (paths) => {
       state.paths = state.paths.filter((path) => !paths.includes(path))
       if (state.active && !state.paths.includes(state.active)) state.active = state.paths.at(-1)
@@ -108,6 +111,17 @@ describe("code view controller", () => {
       ["c2", "deferred"],
     ])
     expect(w.state.paths).toEqual(["/p/a.ts"])
+  })
+
+  it("restores a file the agent closed", async () => {
+    const w = workspace({ paths: ["/p/user.ts", "/p/a.ts"], active: "/p/a.ts" })
+    w.ctl.handle(cmd("c1", [{ action: "close", path: "/p/a.ts" }]))
+    await w.ctl.flush()
+    expect(w.state.paths).toEqual(["/p/user.ts"])
+    expect(w.ctl.getState().canRestore).toBe(true)
+    expect(w.ctl.restore()).toBe(true)
+    expect(w.state).toMatchObject({ paths: ["/p/user.ts", "/p/a.ts"], active: "/p/a.ts" })
+    expect(w.ctl.restore()).toBe(false)
   })
 
   it("does not ask for focus while the user is typing and restore keeps edited files", async () => {

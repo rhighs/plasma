@@ -48,6 +48,8 @@ export type FileOpenOptions = {
   pin?: boolean
   /** Show the file without taking keyboard focus from what the user is doing. */
   background?: boolean
+  /** Open in a new editor pane beside the current one. */
+  beside?: boolean
 }
 
 export type OpenFileFn = (path: string, navigation?: EditorNavigation, options?: FileOpenOptions) => void
