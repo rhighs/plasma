@@ -547,6 +547,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
     },
     skill: {
       list: () => response(skill.list().pipe(Effect.flatMap((skills) => skillUsage.list(skills)))),
+      roots: () => response(skill.roots()),
       reload: skill.reload,
       transform: (callback) =>
         skill.transform((editor) => {

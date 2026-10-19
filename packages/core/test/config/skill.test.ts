@@ -54,6 +54,7 @@ const startEntries = Effect.fnUntraced(function* (
   const pluginHost = host({
     skill: {
       list: () => Effect.die("unused skill.list"),
+      roots: () => Effect.die("unused skill.roots"),
       transform: service.transform,
       reload: service.reload,
     },
