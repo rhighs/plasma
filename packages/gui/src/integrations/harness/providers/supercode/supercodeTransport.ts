@@ -1,4 +1,4 @@
-import { Supercode } from "@supercode/client"
+import { Supercode, isWorktreeError } from "@supercode/client"
 import type {
   ChannelInfo,
   ChannelPost,
@@ -96,6 +96,11 @@ export type SupercodeTransport = {
   mcpAdd(directory: string, server: string, config: McpAddInput["config"]): Promise<void>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
+  projects(): Promise<{ id: string; canonical: string; sandboxes: string[] }[]>
+  worktrees(projectID: string): Promise<string[]>
+  changes(directory: string): Promise<string[]>
+  sessionCount(directory: string): Promise<number>
+  removeWorktree(input: { projectID: string; directory: string; force: boolean }): Promise<"removed" | "force-required">
   sessionTranscript(sessionID: string): Promise<{ session: SessionInfo; messages: SessionMessageInfo[] }>
   sessionModel(sessionID: string): Promise<{ id: string; providerID: string; variant?: string } | undefined>
   switchModel(input: { sessionID: string; model: { id: string; providerID: string; variant?: string } }): Promise<void>
@@ -314,6 +319,41 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       await ensured.config.updateSafeSettings(patch)
+    },
+    async projects() {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.project.list()).map((item) => ({
+        id: item.id,
+        canonical: item.canonical,
+        sandboxes: item.sandboxes,
+      }))
+    },
+    async worktrees(projectID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.worktree.list({ projectID })).map((item) => item.directory)
+    },
+    async changes(directory) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.vcs.status(supercodeLocation(directory))).data.map((item) => item.file)
+    },
+    async sessionCount(directory) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.session.list({ directory, limit: 200 })).data.filter((item) => !item.time.archived).length
+    },
+    async removeWorktree(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      try {
+        await ensured.worktree.remove(input)
+        return "removed"
+      } catch (err) {
+        if (isWorktreeError(err) && err.data.forceRequired) return "force-required"
+        throw err
+      }
     },
     async sessionTranscript(sessionID) {
       const ensured = await ensureClient()
