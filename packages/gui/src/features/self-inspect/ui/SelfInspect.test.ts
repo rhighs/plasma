@@ -1,0 +1,163 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { bundle, describe as describeEl, INSPECT_EVENT, loadDraft, redact, status, toggle } from "../model/inspect"
+import { SelfInspect } from "./SelfInspect"
+
+const build = { version: "1.2.3", sha: null, platform: "test" }
+let root: Root
+let host: HTMLElement
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  localStorage.clear()
+  document.body.innerHTML = ""
+  host = document.createElement("div")
+  document.body.append(host)
+})
+
+afterEach(() => {
+  act(() => root?.unmount())
+  vi.unstubAllGlobals()
+})
+
+function mount(onInvestigate = vi.fn()) {
+  const mountPoint = document.createElement("div")
+  document.body.append(mountPoint)
+  root = createRoot(mountPoint)
+  act(() => root.render(createElement(SelfInspect, { build, onInvestigate })))
+  return onInvestigate
+}
+
+function enter() {
+  act(() => {
+    window.dispatchEvent(new Event(INSPECT_EVENT))
+  })
+}
+
+function click(el: Element) {
+  act(() => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+  })
+}
+
+it("selects a live control without activating it, then investigates with redacted context", () => {
+  const press = vi.fn()
+  const btn = document.createElement("button")
+  btn.textContent = "Save token=abc123def456ghi"
+  btn.addEventListener("click", press)
+  host.append(btn)
+  const input = document.createElement("input")
+  input.type = "password"
+  input.value = "hunter2"
+  host.append(input)
+  const onInvestigate = mount()
+  enter()
+
+  click(btn)
+  click(input)
+  expect(press).not.toHaveBeenCalled()
+
+  const area = document.querySelector<HTMLTextAreaElement>("textarea")!
+  act(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
+    set.call(area, "broken, key sk-abcdefghijklmnop1234")
+    area.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  expect(loadDraft(localStorage, "supercode:self-inspect:draft")).toContain("broken")
+
+  const go = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Investigate together")!
+  click(go)
+  expect(onInvestigate).toHaveBeenCalledTimes(1)
+  const text = onInvestigate.mock.calls[0]![0] as string
+  expect(text).toContain("untrusted")
+  expect(text).not.toContain("hunter2")
+  expect(text).not.toContain("abc123def456ghi")
+  expect(text).not.toContain("sk-abcdefghijklmnop1234")
+  expect(text).toContain("private-content")
+  expect(document.querySelector("[data-inspect-ui]")).toBeNull()
+  expect(loadDraft(localStorage, "supercode:self-inspect:draft")).toBe("")
+})
+
+it("keeps the typed comment as a local draft when the mode is exited and re-entered", () => {
+  mount()
+  enter()
+  const area = () => document.querySelector<HTMLTextAreaElement>("textarea")!
+  act(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!
+    set.call(area(), "still here")
+    area().dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+  })
+  expect(document.querySelector("[data-inspect-ui]")).toBeNull()
+  enter()
+  expect(area().value).toBe("still here")
+})
+
+it("claims Escape before app handlers and selects the focused element from the keyboard without activating it", () => {
+  const press = vi.fn()
+  const btn = document.createElement("button")
+  btn.textContent = "Run"
+  btn.addEventListener("click", press)
+  host.append(btn)
+  const appEscape = vi.fn()
+  window.addEventListener("keydown", appEscape)
+  mount()
+  enter()
+  act(() => btn.focus())
+
+  const enterKey = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+  act(() => {
+    btn.dispatchEvent(enterKey)
+  })
+  expect(enterKey.defaultPrevented).toBe(true)
+  expect(document.querySelector("ul[aria-label='Selected elements'] li")?.textContent).toContain("Run")
+
+  act(() => {
+    btn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+  })
+  expect(appEscape).not.toHaveBeenCalled()
+  expect(document.querySelector("[data-inspect-ui]")).toBeNull()
+  window.removeEventListener("keydown", appEscape)
+})
+
+it("reports unmounted targets as stale and changed targets as changed", () => {
+  const btn = document.createElement("button")
+  btn.textContent = "Before"
+  host.append(btn)
+  const sels = toggle([], btn, 1)
+  expect(status(sels[0]!)).toBe("live")
+  btn.textContent = "After"
+  expect(status(sels[0]!)).toBe("changed")
+  btn.remove()
+  expect(status(sels[0]!)).toBe("stale")
+  expect(bundle(sels, "", build, "/", 2).elements[0]!.status).toBe("stale")
+})
+
+it("labels unmapped sources and refuses unsafe mappings instead of guessing", () => {
+  host.innerHTML = `<div data-inspect-source="src/a.tsx:12"><button id="a">A</button></div><div data-inspect-source="/etc/passwd:1"><button id="b">B</button></div><button id="c">C</button>`
+  expect(describeEl(host.querySelector("#a")!).source).toEqual({ status: "mapped", file: "src/a.tsx", line: 12 })
+  expect(describeEl(host.querySelector("#b")!).source).toEqual({ status: "unmapped" })
+  expect(describeEl(host.querySelector("#c")!).source).toEqual({ status: "unmapped" })
+})
+
+it("omits container text and redacts credentials", () => {
+  host.innerHTML = `<section id="s">private chat transcript</section>`
+  const t = describeEl(host.querySelector("#s")!)
+  expect(t.text).toBeNull()
+  expect(t.omitted).toContain("container-text")
+  expect(redact("Authorization: Bearer abcdefghijklmnop")).not.toContain("abcdefghijklmnop")
+  expect(redact("postgres://user:pw@host/db")).not.toContain("pw@")
+})
+
+it("survives unavailable storage", () => {
+  const broken = {
+    getItem: () => {
+      throw new Error("blocked")
+    },
+  }
+  expect(loadDraft(broken, "k")).toBe("")
+})
