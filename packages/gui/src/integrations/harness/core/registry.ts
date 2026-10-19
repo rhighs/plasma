@@ -5,7 +5,7 @@ import type { PrContent } from "../../../features/source-control/model/gitText"
 import { hasLiveCatalog } from "../../../features/sessions/model/models"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 import type { NativeCommandProvider } from "./nativeCommands"
-import type { SupercodeSkill } from "../providers/supercode/supercodeTransport"
+import type { SupercodeSkill, WorkerSnapshot } from "../providers/supercode/supercodeTransport"
 import type {
   ApprovalDecision,
   CompactContextInput,
@@ -76,6 +76,7 @@ export type HarnessAdapter = {
   restoreTaskLists?(threadId: string, lists: TaskListMeta[]): void
   /** Refresh the model catalog overlay when supported. */
   refreshCatalog?(directory?: string): Promise<void>
+  workerSnapshot?(rootID: string): Promise<WorkerSnapshot | null>
   /** Location-scoped server skill metadata, not desktop skill files or bodies. */
   listSkills?(directory: string): Promise<SupercodeSkill[]>
   /** Optional LLM tab title for the first turn. */

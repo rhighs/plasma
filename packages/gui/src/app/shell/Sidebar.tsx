@@ -5,6 +5,7 @@ import {
   useWorktreeFocus,
 } from "../../features/source-control/model/worktreeFocus"
 import { SidebarWorktreeSwitcher } from "../../features/source-control/ui/SidebarWorktreeSwitcher"
+import { SupercodeWorkerTree } from "../../features/orchestration/ui/SupercodeWorkerTree"
 import { OrchestrationSidebarAgents } from "../../features/orchestration/ui/OrchestrationSidebarAgents"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import {
@@ -3248,6 +3249,12 @@ export const SessionCard = memo(function SessionCard({
           </span>
         </div>
         {orchestrationExpanded ? <OrchestrationSidebarAgents leadId={session.id} summary={orchestration!} /> : null}
+        {session.harness === "supercode" && session.providerSessionId && (isActive || isSelected || busy) ? (
+          <SupercodeWorkerTree
+            rootID={session.providerSessionId}
+            onSelectRoot={() => onSelect(session.id, { shiftKey: false, ctrlKey: false, metaKey: false })}
+          />
+        ) : null}
         <span className="relative mt-1 flex items-center gap-2">
           {project && !gitLabel ? (
             <span className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-content/45" title={session.cwd}>
