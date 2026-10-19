@@ -267,9 +267,11 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
                         <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
                           {`${index() + 1} ${stage.name}`}
                         </text>
-                        <Show when={stage.total >= 1}>
+                        <Show when={stage.total >= 1 || stage.tasks.length > 0}>
                           <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                            {`${stage.done}/${stage.total}`}
+                            {stage.tasks.length > stage.total
+                              ? `${stage.tasks.length} agents`
+                              : `${stage.done}/${stage.total}`}
                           </text>
                         </Show>
                       </box>
