@@ -215,6 +215,7 @@ export function clearInboxCache() {
   repoByPath.clear()
   repositoriesInflightByPath.clear()
   repositoriesByPath.clear()
+  repoWatches.clear()
   workItemByKey.clear()
   workItemInflight.clear()
   detailsByKey.clear()
@@ -675,6 +676,70 @@ export async function listInboxItems(
   return promise
 }
 
+type RepoProbe = "changed" | "unchanged" | "backoff" | "error"
+
+type RepoWatch = {
+  etag?: string
+  pendingEtag?: string
+  items: Map<string, GithubWorkItem[]>
+  failures: number
+  retryAt: number
+}
+
+const repoWatches = new Map<string, RepoWatch>()
+const PROBE_BACKOFF_MS = 30_000
+const PROBE_BACKOFF_MAX_MS = 15 * 60_000
+
+function repoWatch(repo: string): RepoWatch {
+  const key = repo.trim().toLowerCase()
+  const cur = repoWatches.get(key)
+  if (cur) return cur
+  const watch: RepoWatch = { items: new Map(), failures: 0, retryAt: 0 }
+  repoWatches.set(key, watch)
+  return watch
+}
+
+async function probeRepo(cwd: string, repo: string): Promise<RepoProbe> {
+  const watch = repoWatch(repo)
+  if (Date.now() < watch.retryAt) return "backoff"
+  try {
+    const res = await invoke<{ changed: boolean; etag?: string | null }>("git_github_repo_probe", {
+      cwd,
+      repo,
+      etag: watch.etag ?? null,
+    })
+    watch.failures = 0
+    if (res.changed === false) return "unchanged"
+    watch.items.clear()
+    watch.pendingEtag = res.etag ?? undefined
+    return "changed"
+  } catch {
+    watch.failures += 1
+    watch.retryAt = Date.now() + Math.min(PROBE_BACKOFF_MS * 2 ** (watch.failures - 1), PROBE_BACKOFF_MAX_MS)
+    return "error"
+  }
+}
+
+async function listRepoWorkItems(
+  project: { path: string; repo: string },
+  kind: GithubTaskKind,
+  query: InboxQuery,
+  probes: Map<string, Promise<RepoProbe>>,
+): Promise<GithubWorkItem[]> {
+  const key = project.repo.trim().toLowerCase()
+  const watch = repoWatch(project.repo)
+  const probe = probes.get(key) ?? probeRepo(project.path, project.repo)
+  probes.set(key, probe)
+  const state = await probe
+  const qkey = `${kind}|${query.assignedToMe}|${query.state}|${query.search.trim()}`
+  const cached = watch.items.get(qkey)
+  if (cached && state !== "changed") return cached
+  const items = await listGithubWorkItems(project.path, project.repo, { ...query, kind })
+  watch.items.set(qkey, items)
+  if (state === "changed" && watch.pendingEtag) watch.etag = watch.pendingEtag
+  return items
+}
+
 async function fetchInboxItems(projects: readonly { path: string }[], query: InboxQuery): Promise<InboxListResult> {
   const unique = uniqueInboxProjects(projects)
   const preferredPaths = unique.map((project) => project.path)
@@ -683,12 +748,10 @@ async function fetchInboxItems(projects: readonly { path: string }[], query: Inb
     result.status === "fulfilled" ? result.value.map((repo) => ({ path: unique[index]!.path, repo })) : [],
   )
   const grouped = groupProjectsByRepo(resolved)
+  const probes = new Map<string, Promise<RepoProbe>>()
   const githubJobs = grouped.flatMap((project) =>
     (["issue", "pr"] as const).map(async (kind) => {
-      const items = await listGithubWorkItems(project.path, project.repo, {
-        ...query,
-        kind,
-      })
+      const items = await listRepoWorkItems(project, kind, query, probes)
       return items.map((item) => ({
         ...item,
         projectPath: project.path,

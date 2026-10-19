@@ -178,6 +178,7 @@ import {
   useRemoteProjectSessions,
 } from "../../features/connections/model/connections"
 import { parseRemotePath, remotePath, remoteProjectFor } from "../../features/connections/model/remoteProjects"
+import { useVisibleInterval } from "../hooks/useVisibleInterval"
 
 const MIN_WIDTH = 260
 const MAX_WIDTH = 560
@@ -918,11 +919,7 @@ function SidebarComponent({
     status,
   ])
 
-  useEffect(() => {
-    if (tab !== "sessions") return
-    const id = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(id)
-  }, [tab])
+  useVisibleInterval(() => setNow(Date.now()), 30_000, tab === "sessions")
 
   useEffect(() => {
     if (tab !== "sessions") {

@@ -30,6 +30,7 @@ import {
   subscribeProviderAccounts,
   type ProviderAccountProvider,
 } from "../../features/providers/model/providerAccounts"
+import { useVisibleInterval } from "../hooks/useVisibleInterval"
 
 const CLOCK_MS = 30_000
 
@@ -200,10 +201,7 @@ export function UsageChips({
     return run
   }, [claudeAccountAvailable, claudeAccountId, codexAccountAvailable, codexAccountId, wantClaude, wantCodex])
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_MS)
-    return () => window.clearInterval(timer)
-  }, [])
+  useVisibleInterval(() => setNow(Date.now()), CLOCK_MS)
 
   const consumeCodexReset = useCallback(
     async (creditId?: string) => {

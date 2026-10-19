@@ -335,3 +335,83 @@ describe("Inbox GitHub fan-out", () => {
     expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === "git_github_work_items")).toHaveLength(2)
   })
 })
+
+describe("GitHub repo revalidation", () => {
+  const query = { assignedToMe: false, state: "open", search: "" } as const
+  const projects = [{ path: "/tmp/a" }, { path: "/tmp/b" }]
+
+  function backend(opts: { probeFails?: () => boolean } = {}) {
+    const etags: Record<string, string> = { "acme/a": "e1", "acme/b": "e1" }
+    const calls = { probe: [] as string[], list: [] as string[] }
+    vi.mocked(invoke).mockImplementation((async (command: string, args: Record<string, unknown>) => {
+      if (command === "git_github_repositories") return [args.cwd === "/tmp/a" ? "acme/a" : "acme/b"]
+      if (command === "git_github_repo_probe") {
+        calls.probe.push(String(args.repo))
+        if (opts.probeFails?.()) throw new Error("HTTP 403: API rate limit exceeded")
+        const etag = etags[String(args.repo)]!
+        return { changed: args.etag !== etag, etag }
+      }
+      if (command === "git_github_work_items") {
+        calls.list.push(`${args.repo}:${args.kind}`)
+        return [workItem(String(args.repo), args.kind as "issue" | "pr")]
+      }
+      return { connected: false }
+    }) as never)
+    return { etags, calls }
+  }
+
+  it("lists each repo once, then serves unchanged repos from cache and refetches only the moved one", async () => {
+    const { etags, calls } = backend()
+    await listInboxItems(projects, query, { force: true })
+    expect(calls.list).toHaveLength(4)
+    calls.list.length = 0
+    const again = await listInboxItems(projects, query, { force: true })
+    expect(calls.list).toEqual([])
+    expect(again.items).toHaveLength(4)
+    expect(calls.probe.filter((r) => r === "acme/a")).toHaveLength(2)
+    etags["acme/b"] = "e2"
+    await listInboxItems(projects, query, { force: true })
+    expect(calls.list.sort()).toEqual(["acme/b:issue", "acme/b:pr"])
+  })
+
+  it("does not trust an etag until the item fetch succeeded", async () => {
+    const { calls } = backend()
+    let failList = true
+    const inner = vi.mocked(invoke).getMockImplementation()!
+    vi.mocked(invoke).mockImplementation((async (command: string, args: Record<string, unknown>) => {
+      if (command === "git_github_work_items" && failList) throw new Error("boom")
+      return inner(command, args as never)
+    }) as never)
+    const first = await listInboxItems([projects[0]!], query, { force: true })
+    expect(first.errors.github).toBe("boom")
+    failList = false
+    const second = await listInboxItems([projects[0]!], query, { force: true })
+    expect(second.items).toHaveLength(2)
+    expect(calls.list.filter((c) => c.startsWith("acme/a"))).toHaveLength(2)
+  })
+
+  it("backs off probes after errors, serving the cached list, and recovers", async () => {
+    vi.useFakeTimers()
+    try {
+      let fail = false
+      const { calls } = backend({ probeFails: () => fail })
+      await listInboxItems([projects[0]!], query, { force: true })
+      fail = true
+      await listInboxItems([projects[0]!], query, { force: true })
+      const probesAfterFailure = calls.probe.length
+      calls.list.length = 0
+      for (let i = 0; i < 5; i++) {
+        const res = await listInboxItems([projects[0]!], query, { force: true })
+        expect(res.items).toHaveLength(2)
+      }
+      expect(calls.probe).toHaveLength(probesAfterFailure)
+      expect(calls.list).toEqual([])
+      fail = false
+      vi.advanceTimersByTime(30_001)
+      await listInboxItems([projects[0]!], query, { force: true })
+      expect(calls.probe).toHaveLength(probesAfterFailure + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

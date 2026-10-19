@@ -1023,6 +1023,64 @@ pub async fn git_github_work_items(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRepoProbe {
+    pub changed: bool,
+    pub etag: Option<String>,
+}
+
+/// Conditional check of a repository's newest issue or pull request update.
+/// A 304 answer is not charged to the rate limit, so polling can ask this
+/// first and list items only when the ETag moved.
+#[tauri::command]
+pub async fn git_github_repo_probe(
+    cwd: String,
+    repo: String,
+    etag: Option<String>,
+) -> Result<GitHubRepoProbe, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (owner, name) = split_github_repo(&repo)?;
+        let path =
+            format!("repos/{owner}/{name}/issues?state=all&sort=updated&direction=desc&per_page=1");
+        let header = etag.as_ref().map(|etag| format!("If-None-Match: {etag}"));
+        let mut args = vec!["api", "-i"];
+        if let Some(header) = header.as_deref() {
+            args.extend(["-H", header]);
+        }
+        args.push(&path);
+        let result = gh_checked(&expand_home(&cwd), &args);
+        parse_github_repo_probe(result, etag)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn parse_github_repo_probe(
+    result: Result<String, String>,
+    prev: Option<String>,
+) -> Result<GitHubRepoProbe, String> {
+    match result {
+        Ok(text) => {
+            let etag = text.lines().find_map(|line| {
+                let (key, val) = line.split_once(':')?;
+                key.trim()
+                    .eq_ignore_ascii_case("etag")
+                    .then(|| val.trim().to_string())
+            });
+            Ok(GitHubRepoProbe {
+                changed: etag.is_none() || etag != prev,
+                etag,
+            })
+        }
+        Err(err) if prev.is_some() && err.contains("304") => Ok(GitHubRepoProbe {
+            changed: false,
+            etag: prev,
+        }),
+        Err(err) => Err(err),
+    }
+}
+
 /// One issue or pull request by number, used when session navigation misses
 /// the existing Inbox cache.
 #[tauri::command]
@@ -7996,6 +8054,27 @@ mod tests {
         assert_eq!(details.base_ref_name, "main");
         assert_eq!(details.head_ref_name, "agent-terminal");
         assert_eq!(details.review_decision, "REVIEW_REQUIRED");
+    }
+
+    #[test]
+    fn github_repo_probe_reads_etag_and_treats_304_as_unchanged() {
+        let ok = "HTTP/2.0 200 OK\nEtag: W/\"abc\"\nContent-Type: application/json\n\n[]";
+        let first = parse_github_repo_probe(Ok(ok.into()), None).unwrap();
+        assert!(first.changed);
+        assert_eq!(first.etag.as_deref(), Some("W/\"abc\""));
+        let same = parse_github_repo_probe(Ok(ok.into()), first.etag.clone()).unwrap();
+        assert!(!same.changed);
+        let moved = parse_github_repo_probe(Ok(ok.into()), Some("W/\"old\"".into())).unwrap();
+        assert!(moved.changed);
+        let unchanged = parse_github_repo_probe(
+            Err("gh: HTTP 304".into()),
+            Some("W/\"abc\"".into()),
+        )
+        .unwrap();
+        assert!(!unchanged.changed);
+        assert_eq!(unchanged.etag.as_deref(), Some("W/\"abc\""));
+        assert!(parse_github_repo_probe(Err("gh: HTTP 304".into()), None).is_err());
+        assert!(parse_github_repo_probe(Err("HTTP 403: rate limit".into()), None).is_err());
     }
 
     #[test]
