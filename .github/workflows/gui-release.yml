@@ -157,12 +157,15 @@ jobs:
           pattern: gui-*
           merge-multiple: true
           path: release-artifacts
+      - uses: ./.github/actions/setup-bun
       - name: Include license and checksums
         run: |
           cp packages/gui/LICENSE release-artifacts/LICENSE.txt
           cp packages/gui/NOTICE release-artifacts/NOTICE.txt
           cd release-artifacts
           sha256sum * > SHA256SUMS
+      - name: Verify the release set and checksums
+        run: bun run --cwd packages/gui release:verify "$GITHUB_WORKSPACE/release-artifacts"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
