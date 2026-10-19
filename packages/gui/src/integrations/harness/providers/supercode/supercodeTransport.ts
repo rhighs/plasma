@@ -97,12 +97,9 @@ export type SupercodeTransport = {
   forkSession(input: { sessionID: string; before: string }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
   interrupt(sessionID: string): Promise<void>
-<<<<<<< HEAD
   workerSnapshot(rootID: string): Promise<WorkerSnapshot | null>
   compact(sessionID: string): Promise<void>
-=======
   conversations: SupercodeConversationsApi
->>>>>>> conversations
   permissions(sessionID: string): Promise<SupercodePermission[]>
   reply(input: { sessionID: string; requestID: string; decision: "once" | "always" | "reject" }): Promise<void>
   /** Durable, replayable activity for one session. `onSettled` fires when a turn ends. */
