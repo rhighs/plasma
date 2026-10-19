@@ -4,6 +4,7 @@ import type { GeneratedSessionTitle } from "../../../features/sessions/model/ses
 import type { PrContent } from "../../../features/source-control/model/gitText"
 import { hasLiveCatalog } from "../../../features/sessions/model/models"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
+import type { GoalCommand } from "../../../features/sessions/model/goalCommand"
 import type { NativeCommandProvider } from "./nativeCommands"
 import type { SupercodeSkill } from "../providers/supercode/supercodeTransport"
 import type {
@@ -76,6 +77,8 @@ export type HarnessAdapter = {
   restoreTaskLists?(threadId: string, lists: TaskListMeta[]): void
   /** Refresh the model catalog overlay when supported. */
   refreshCatalog?(directory?: string): Promise<void>
+  /** Apply a /goal command to the server-owned session goal; resolves to the message to show. */
+  runGoal?(threadId: string, command: GoalCommand): Promise<string>
   /** Location-scoped server skill metadata, not desktop skill files or bodies. */
   listSkills?(directory: string): Promise<SupercodeSkill[]>
   /** Optional LLM tab title for the first turn. */

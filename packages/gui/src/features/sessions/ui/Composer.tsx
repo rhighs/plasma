@@ -103,6 +103,8 @@ import { NoteMiniCard } from "../../notes/ui/NoteMiniCard"
 import { HandoffMiniCard } from "./HandoffMiniCard"
 import { ModelControlPills, ModelPicker } from "./ModelPicker"
 import { PROVIDER_COMMANDS, providerCommand } from "../model/providerCommands"
+import { GOAL_COMMAND, parseGoalCommand } from "../model/goalCommand"
+import { getHarness } from "../../../integrations/harness/core/registry"
 import { QuestionForm } from "./QuestionForm"
 import { MessageQueue } from "./MessageQueue"
 import { SkillPicker } from "../../skills/ui/SkillPicker"
@@ -414,6 +416,7 @@ export function Composer({
   )
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [pasteError, setPasteError] = useState<string | null>(null)
+  const [goalNotice, setGoalNotice] = useState<{ text: string; error: boolean } | null>(null)
   const [plusOpen, setPlusOpen] = useState(false)
   const [planSelected, setPlanSelected] = useState(false)
   const [operatorSelected, setOperatorSelected] = useState(false)
@@ -491,6 +494,7 @@ export function Composer({
         ? [...(remoteFeatures?.plan ? [PLAN_COMMAND] : []), COMPACT_COMMAND]
         : [
             ...PROVIDER_COMMANDS,
+            ...(harness === "supercode" ? [GOAL_COMMAND] : []),
             SESSION_FOLDER_COMMAND,
             MCP_COMMAND,
             OPERATOR_COMMAND,
@@ -505,6 +509,7 @@ export function Composer({
                   OPERATOR_COMMAND.name,
                   "assistant",
                   "supercode",
+                  ...(harness === "supercode" ? [GOAL_COMMAND.name] : []),
                   ...PROVIDER_COMMANDS.map((command) => command.name),
                 ].includes(skill.name) &&
                 (skill.kind === "native" ||
@@ -1169,6 +1174,24 @@ export function Composer({
       setSlash(null)
       syncHasValue("", attachments)
       setModelRequest({ kind: modelCommand })
+      return
+    }
+    const goalCommand = !remote && harness === "supercode" && sessionId ? parseGoalCommand(value) : undefined
+    if (goalCommand && sessionId) {
+      if (ref.current) {
+        ref.current.value = ""
+        ref.current.style.height = "auto"
+      }
+      setDraft("")
+      onDraftChange?.("")
+      setSlash(null)
+      syncHasValue("", attachments)
+      const run = getHarness("supercode")?.runGoal
+      if (!run) return
+      void run(sessionId, goalCommand).then(
+        (text) => setGoalNotice({ text, error: false }),
+        (err: unknown) => setGoalNotice({ text: err instanceof Error ? err.message : String(err), error: true }),
+      )
       return
     }
     if (isMcpCommand(value)) {
@@ -1853,6 +1876,15 @@ export function Composer({
           {pasteError ? (
             <p role="alert" className="px-3 pt-2 text-xs text-red-400">
               {pasteError}
+            </p>
+          ) : null}
+
+          {goalNotice ? (
+            <p
+              role={goalNotice.error ? "alert" : "status"}
+              className={`whitespace-pre-wrap px-3 pt-2 text-xs ${goalNotice.error ? "text-red-400" : "text-sky-300/80"}`}
+            >
+              {goalNotice.text}
             </p>
           ) : null}
 
