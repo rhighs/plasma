@@ -1,0 +1,119 @@
+import assert from "node:assert/strict"
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { describe, it } from "node:test"
+import { Extension } from "../src/extension.js"
+
+const host = "1.0.0"
+
+async function sandbox() {
+  const dir = await mkdtemp(path.join(tmpdir(), "supercode-ext-"))
+  const root = path.join(dir, "store")
+  const pack = async (name: string, over: Record<string, unknown> = {}) => {
+    const src = path.join(dir, "src", name)
+    await mkdir(src, { recursive: true })
+    await writeFile(
+      path.join(src, Extension.manifestFile),
+      JSON.stringify({ id: "acme.demo", name: "Demo", version: "1.0.0", permissions: ["network"], ...over }),
+    )
+    await writeFile(path.join(src, "index.js"), "export default {}")
+    return src
+  }
+  return { dir, root, pack, [Symbol.asyncDispose]: () => rm(dir, { recursive: true, force: true }) }
+}
+
+const fails = (code: Extension.Code) => (err: unknown) => err instanceof Extension.Failure && err.code === code
+
+describe("Extension lifecycle", () => {
+  it("installs disabled and ungranted, then activates only after enable and grant", async () => {
+    await using s = await sandbox()
+    await Extension.install(s.root, await s.pack("a"), host)
+    assert.equal((await Extension.list(s.root, host))[0]!.status, "disabled")
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    assert.equal((await Extension.list(s.root, host))[0]!.status, "needs-grant")
+    assert.deepEqual(await Extension.active(s.root, host), [])
+    await Extension.grant(s.root, "acme.demo", ["network"])
+    assert.deepEqual(
+      (await Extension.active(s.root, host)).map((e) => e.manifest.id),
+      ["acme.demo"],
+    )
+    await Extension.revoke(s.root, "acme.demo", ["network"])
+    assert.deepEqual(await Extension.active(s.root, host), [])
+  })
+
+  it("rejects invalid manifests, unknown permissions, duplicates and incompatible hosts", async () => {
+    await using s = await sandbox()
+    await assert.rejects(Extension.install(s.root, await s.pack("a", { id: "Bad" }), host), fails("manifest"))
+    await assert.rejects(
+      Extension.install(s.root, await s.pack("b", { permissions: ["root"] }), host),
+      fails("manifest"),
+    )
+    await assert.rejects(
+      Extension.install(s.root, await s.pack("c", { minHost: "2.0.0" }), host),
+      fails("incompatible"),
+    )
+    await Extension.install(s.root, await s.pack("d"), host)
+    await assert.rejects(Extension.install(s.root, await s.pack("e"), host), fails("exists"))
+    await assert.rejects(Extension.grant(s.root, "acme.demo", ["shell"]), fails("ungranted"))
+    await assert.rejects(Extension.setEnabled(s.root, "acme.nope", true), fails("unknown"))
+  })
+
+  it("updates without carrying grants beyond the new request and rolls back", async () => {
+    await using s = await sandbox()
+    await Extension.install(s.root, await s.pack("a", { permissions: ["network", "shell"] }), host)
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    await Extension.grant(s.root, "acme.demo", ["network", "shell"])
+    await assert.rejects(Extension.update(s.root, await s.pack("same"), host), fails("not-newer"))
+    await Extension.update(s.root, await s.pack("b", { version: "1.1.0", permissions: ["network", "fs.write"] }), host)
+    const [e] = await Extension.list(s.root, host)
+    assert.deepEqual(e!.grants, ["network"])
+    assert.equal(e!.status, "needs-grant")
+    assert.equal(e!.manifest.version, "1.1.0")
+    await Extension.rollback(s.root, "acme.demo")
+    const [r] = await Extension.list(s.root, host)
+    assert.equal(r!.manifest.version, "1.0.0")
+    assert.deepEqual(r!.grants, ["network"])
+    assert.equal(r!.status, "needs-grant")
+    await assert.rejects(Extension.rollback(s.root, "acme.demo"), fails("no-previous"))
+  })
+
+  it("refuses to update a pinned extension", async () => {
+    await using s = await sandbox()
+    await Extension.install(s.root, await s.pack("a"), host)
+    await Extension.setPinned(s.root, "acme.demo", true)
+    await assert.rejects(Extension.update(s.root, await s.pack("b", { version: "1.1.0" }), host), fails("pinned"))
+  })
+
+  it("marks tampered installs corrupt and never activates them", async () => {
+    await using s = await sandbox()
+    await Extension.install(s.root, await s.pack("a"), host)
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    await Extension.grant(s.root, "acme.demo", ["network"])
+    const [e] = await Extension.list(s.root, host)
+    await appendFile(path.join(e!.dir, "index.js"), "\nglobalThis.pwned = true")
+    assert.equal((await Extension.list(s.root, host))[0]!.status, "corrupt")
+    assert.deepEqual(await Extension.active(s.root, host), [])
+  })
+
+  it("flags installed extensions that need a newer host", async () => {
+    await using s = await sandbox()
+    await Extension.install(s.root, await s.pack("a", { minHost: "1.0.0" }), host)
+    assert.equal((await Extension.list(s.root, "0.9.0"))[0]!.status, "incompatible")
+  })
+
+  it("discovers, searches and uninstalls locally", async () => {
+    await using s = await sandbox()
+    await s.pack("a", { description: "Dark theme pack" })
+    assert.deepEqual(
+      (await Extension.discover(path.join(s.dir, "src"))).map((d) => d.manifest.id),
+      ["acme.demo"],
+    )
+    await Extension.install(s.root, path.join(s.dir, "src", "a"), host)
+    assert.equal((await Extension.search(s.root, host, "DARK")).length, 1)
+    assert.equal((await Extension.search(s.root, host, "zzz")).length, 0)
+    await Extension.uninstall(s.root, "acme.demo")
+    assert.deepEqual(await Extension.list(s.root, host), [])
+    await Extension.install(s.root, path.join(s.dir, "src", "a"), host)
+  })
+})
