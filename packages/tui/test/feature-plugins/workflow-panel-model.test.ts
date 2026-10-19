@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test"
 import type { TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import {
+  agentCounts,
   elapsed,
   freshnessLabel,
   latestWrite,
   panelCounts,
   panelRows,
+  phaseWord,
   quiet,
   rowMeta,
 } from "../../src/feature-plugins/orchestration/panel-model"
@@ -212,4 +214,34 @@ test("latestWrite takes the newest run, step or same-run task write", () => {
   ]
   expect(latestWrite(run(), steps, tasks)).toBe(NOW - 1_000)
   expect(latestWrite(run(), [], [])).toBe(NOW - 2_000)
+})
+
+test("phase words follow the units under each phase and agent counts only count task-backed rows", () => {
+  const rows = panelRows(
+    [
+      step("phase#1", "phase", "completed"),
+      step("a", "task", "completed", { taskID: "tsk_a" }),
+      step("phase#2", "phase", "running"),
+      step("b", "task", "completed", { taskID: "tsk_b" }),
+      step("c", "task", "running", { taskID: "tsk_c" }),
+      step("phase#3", "phase", "failed"),
+      step("d", "task", "failed", { taskID: "tsk_d" }),
+      step("phase#4", "phase", "pending"),
+      step("phase#5", "phase", "pending"),
+      step("e", "task", "pending"),
+      step("phase#6", "phase", "waiting"),
+      step("f", "task", "waiting"),
+      step("g", "verify", "completed"),
+    ],
+    [
+      task("tsk_a", "completed", { time: { created: 0, updated: 100 } }),
+      task("tsk_b", "completed", { time: { created: 0, updated: 100 } }),
+      task("tsk_c", "running", { time: { created: 0, updated: 100 } }),
+      task("tsk_d", "failed", { time: { created: 0, updated: 100 } }),
+    ],
+    new Set(),
+  )
+  const phases = rows.flatMap((row, idx) => (row.kind === "phase" ? [phaseWord(rows, idx)] : []))
+  expect(phases).toEqual(["done", "running", "failed", "pending", "pending", "waiting"])
+  expect(agentCounts(rows)).toEqual({ total: 4, done: 2, running: 1 })
 })
