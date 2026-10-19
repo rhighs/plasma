@@ -50,7 +50,12 @@ export function stages(run: WorkflowRun, steps: readonly WorkflowStep[], tasks: 
     const units = b.steps.filter(unit)
     const ids = new Set(units.map((s) => s.id))
     const taskIDs = new Set(units.flatMap((s) => (s.taskID ? [s.taskID] : [])))
-    const owned = tasks.filter((t) => taskIDs.has(t.id) || (t.workflow?.runID === run.id && ids.has(t.workflow.stepID)))
+    const allIDs = new Set(b.steps.map((s) => s.id))
+    const owned = tasks.filter(
+      (t) =>
+        taskIDs.has(t.id) ||
+        (t.workflow?.runID === run.id && (ids.has(t.workflow.stepID) || allIDs.has(t.workflow.stepID))),
+    )
     const done = units.filter((s) => s.state === "completed").length
     const mark: Mark = (() => {
       if (units.some((s) => BUSY.has(s.state))) return "active"

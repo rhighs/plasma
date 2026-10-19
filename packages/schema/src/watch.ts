@@ -39,6 +39,12 @@ export const Info = Schema.Struct({
   restarts: NonNegativeInt,
   /** Items queued into the Session. */
   injections: NonNegativeInt,
+  /** Injections after which the watcher stops. Zero means no limit. */
+  maxInjections: NonNegativeInt,
+  /** Named workflow started with each injected batch as its input; absent means none. */
+  workflow: optional(Schema.String),
+  /** Workflow runs started by injected batches. */
+  workflowRuns: NonNegativeInt,
   /** Matching lines the watched command has emitted. */
   matched: NonNegativeInt,
   /** Matching lines dropped by the lines-per-minute budget. */
@@ -56,5 +62,7 @@ export const StartInput = Schema.Struct({
   pattern: optional(Schema.String),
   idleTimeoutMs: optional(NonNegativeInt),
   maxRuntimeMs: optional(NonNegativeInt),
+  maxInjections: optional(NonNegativeInt),
+  workflow: optional(Schema.String),
 })
 export interface StartInput extends Schema.Schema.Type<typeof StartInput> {}

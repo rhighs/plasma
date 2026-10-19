@@ -8,7 +8,7 @@ Lives in the Supercode monorepo at `plugins/browser` and is symlinked into
 
 Status: M2 in progress. Connection management (pairing, auth, heartbeat, reconnect) and the core
 loop — `tabs`, `open`, `group`, `snapshot`, `pointer` (move/click/type), `text`, `navigate` — run
-against real Chrome. `screenshot`, `press`, `scroll`, `wait`, `close`, consent forms and the
+against real Chrome. `press`, `scroll`, `wait`, `close`, consent forms and the
 permission surface arrive in later milestones; see `docs/plan.md` for the full architecture and
 roadmap.
 
@@ -45,6 +45,9 @@ Then load the extension in Chrome:
 2. **Load unpacked** → pick `extension/`
 3. The extension ID is pinned by `extension/key.pem`'s public key: `moobnapcoklddmjmhbgpmpibpmjfimdd`
    (the private key is gitignored; only needed if we ever package a CRX)
+4. After pulling extension changes, click **Reload** on the extension in `chrome://extensions`; Chrome
+   does not re-read unpacked files. A stale build is reported by `status` and by `text`, `navigate`
+   and selector `pointer` failures, which carry the reload hint.
 
 ## Pairing flow
 
@@ -75,6 +78,10 @@ Formatting and linting are Biome, scoped to `plugins/**` from the repo-root conf
 bun run check:plugins    # from the supercode repo root
 bun run fix:plugins      # write formatting and safe fixes
 ```
+
+The Supercode server reads the owner record and drives the same bridge for the GUI browser pane
+(`/api/session/:sessionID/browser/*`: page list, navigate, screenshot), gated by the `browser` permission and
+session tab ownership. The extension's `page.screenshot` capability backs it; a build without it is reported stale.
 
 Bridge port defaults to 47389 (`SUPERCODE_BROWSER_PORT` overrides; `0` = ephemeral, used by tests).
 `SUPERCODE_BROWSER_STATE_FILE` overrides the owner record path (used by tests).

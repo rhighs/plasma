@@ -27,6 +27,7 @@ import { Task } from "./task.js"
 import { TaskRunner } from "./task/runner.js"
 // ast-grep-ignore: no-star-import
 import type * as Api from "./workflow/api.js"
+import { WorkflowDesign } from "./workflow/design.js"
 import { WorkflowLoader } from "./workflow/loader.js"
 import { WorkflowRunTable, WorkflowStepTable } from "./workflow/sql.js"
 import { WorkflowStore } from "./workflow/store.js"
@@ -92,6 +93,14 @@ export interface SaveInput {
   readonly scope: "project" | "global"
 }
 
+export interface SaveDesignInput {
+  readonly sessionID: SessionSchema.ID
+  readonly design: Workflow.Design
+  readonly scope: "project" | "global"
+  /** The revision the editor started from; a mismatch means another client saved first. */
+  readonly expectedRevision?: number
+}
+
 export interface ListInput {
   readonly sessionID?: SessionSchema.ID
   readonly active?: boolean
@@ -116,6 +125,11 @@ export interface Interface {
   readonly resumeRestarted: Effect.Effect<void>
   /** Copies a run's script into the project or global workflows directory so it can be run by name. */
   readonly save: (input: SaveInput) => Effect.Effect<Definition, NotFoundError | StartError>
+  readonly designs: (sessionID: SessionSchema.ID) => Effect.Effect<Workflow.Design[], Session.NotFoundError>
+  /** Validates and writes a design as `<name>.design.json`, bumping its revision; runs it by name like any workflow. */
+  readonly saveDesign: (
+    input: SaveDesignInput,
+  ) => Effect.Effect<Workflow.Design, Session.NotFoundError | StartError | StateError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Workflow") {}
@@ -1008,7 +1022,10 @@ const layer = Layer.effect(
         input.scope === "global"
           ? path.join(global.config, "workflows")
           : path.join(WorkflowLoader.roots(session, global.config).project[0]!, ".supercode", "workflows")
-      const target = path.join(directory, `${name}.ts`)
+      const target = path.join(
+        directory,
+        `${name}${run.path.endsWith(WorkflowDesign.SUFFIX) ? WorkflowDesign.SUFFIX : ".ts"}`,
+      )
       const source = yield* Effect.tryPromise({
         try: () => Bun.file(run.path!).text(),
         catch: (cause) => new StartError({ message: `Could not read ${run.path}: ${message(cause)}` }),
@@ -1018,6 +1035,39 @@ const layer = Layer.effect(
         writeFileSync(target, source)
       })
       return { name, source: input.scope === "global" ? "global" : "project", path: target }
+    })
+
+    const designDirs = (session: SessionSchema.Info) => [
+      { dir: path.join(global.config, "workflows"), source: "global" as const },
+      ...WorkflowLoader.roots(session, global.config).project.map((root) => ({
+        dir: path.join(root, ".supercode", "workflows"),
+        source: "project" as const,
+      })),
+    ]
+
+    const designs: Interface["designs"] = Effect.fn("Workflow.designs")(function* (sessionID) {
+      const session = yield* sessions.get(sessionID)
+      return WorkflowDesign.list(designDirs(session))
+    })
+
+    const saveDesign: Interface["saveDesign"] = Effect.fn("Workflow.saveDesign")(function* (input) {
+      const session = yield* sessions.get(input.sessionID)
+      const issues = WorkflowDesign.validate(input.design)
+      if (issues.length) return yield* new StartError({ message: issues.join("; ") })
+      const dirs = designDirs(session)
+      const dir = input.scope === "global" ? dirs[0]!.dir : dirs[1]!.dir
+      const prev = WorkflowDesign.list(dirs).find((item) => item.name === input.design.name)
+      if (input.expectedRevision !== undefined && (prev?.revision ?? 0) !== input.expectedRevision)
+        return yield* new StateError({
+          message: `Workflow ${input.design.name} is at revision ${prev?.revision ?? 0}, not ${input.expectedRevision}; reload before saving`,
+        })
+      const saved: Workflow.Design = {
+        ...input.design,
+        revision: (prev?.revision ?? 0) + 1,
+        source: input.scope,
+      }
+      yield* Effect.sync(() => WorkflowDesign.write(dir, saved))
+      return saved
     })
 
     const get: Interface["get"] = Effect.fn("Workflow.get")(function* (id) {
@@ -1153,6 +1203,8 @@ const layer = Layer.effect(
       interrupt,
       resumeRestarted,
       save,
+      designs,
+      saveDesign,
     })
   }),
 )

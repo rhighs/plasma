@@ -254,6 +254,7 @@ export function openWorkspaceFile(
   created: WorkspaceTab,
   insert: (tabs: WorkspaceTab[], tab: WorkspaceTab) => WorkspaceTab[],
   pin = false,
+  besideTabId?: string,
 ): { tabs: WorkspaceTab[]; tabId: string; paneId?: string } {
   const key = editorTabKey(file)
   const project = pathKey(file.projectCwd ?? file.cwd)
@@ -262,12 +263,17 @@ export function openWorkspaceFile(
     .find(({ pane }) => pane.files.some((open) => editorTabKey(open) === key))
   const hit =
     existing?.tab ??
-    (pin
+    (pin || besideTabId
       ? undefined
       : tabs.find((tab) => {
           const open = previewWorkspaceFile(tab)
           return !!open && pathKey(open.projectCwd ?? open.cwd) === project
         }))
+  if (!hit && besideTabId && tabs.some((tab) => tab.id === besideTabId))
+    return {
+      tabs: tabs.map((tab) => (tab.id === besideTabId ? openEditorTab(tab, file, { pin: true, beside: true }) : tab)),
+      tabId: besideTabId,
+    }
   if (!hit) return { tabs: insert(tabs, created), tabId: created.id }
   return {
     tabs: tabs.map((tab) => (tab === hit ? openEditorTab(tab, file, { pin }) : tab)),
@@ -468,6 +474,8 @@ export type OpenEditorTabOptions = {
   split?: "left" | "right"
   /** Open (or promote an existing tab) as permanent instead of preview. */
   pin?: boolean
+  /** Open in a new editor pane next to the focused one instead of its tab strip. */
+  beside?: boolean
 }
 
 /** Tabs opened by browsing lists: files, per-file diffs, commits, session diffs. */
@@ -537,6 +545,16 @@ export function openEditorTab(tab: WorkspaceTab, file: FilePaneTab, options: Ope
   file = isPreviewableTab(file) && !options.pin ? { ...file, preview: true } : withoutPreview(file)
   const focusedPane = tab.editorPanes.find((pane) => pane.id === tab.focusedId)
   const targetPane = focusedPane ?? tab.editorPanes[0]
+  if (options.beside && targetPane) {
+    const editorPane = newEditorPane(file)
+    return {
+      ...tab,
+      layout: splitPaneRelative(tab.layout, targetPane.id, "right", editorPane.id, false),
+      focusedId: editorPane.id,
+      diffFocused: false,
+      editorPanes: [...tab.editorPanes, editorPane],
+    }
+  }
   if (targetPane) {
     const previewIndex = file.preview ? targetPane.files.findIndex((entry) => entry.preview) : -1
     const files =

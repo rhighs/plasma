@@ -7,6 +7,7 @@ import { isOscColorQuery, oscColorReply } from "../model/terminalChrome"
 import { isMacTerminalClearShortcut, macTerminalShortcutData } from "../model/terminalKeys"
 import { defaultTerminalTitle, scanOscCwd, type TerminalMetaPatch } from "../model/terminalTab"
 import { isLightScheme, SCHEME_CHANGE_EVENT } from "../../settings/model/appearance"
+import { FONT_CHANGE_EVENT } from "../../settings/model/fontPrefs"
 import { applyTerminalChrome, fitTerminal, resetGridStretch, type TerminalFitMode } from "../model/terminalLayout"
 import { IS_MAC } from "../../../platform/tauri/platform"
 import "@xterm/xterm/css/xterm.css"
@@ -102,6 +103,19 @@ function terminalFont(): string {
   return fromCss || "ui-monospace, SFMono-Regular, Menlo, Monaco, monospace"
 }
 
+function terminalFontSize(): number {
+  const fromCss = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--terminal-font-size"))
+  return Number.isFinite(fromCss) ? fromCss : 13
+}
+
+function terminalFontWeight(): number {
+  const fromCss = Number.parseInt(
+    getComputedStyle(document.documentElement).getPropertyValue("--terminal-font-weight"),
+    10,
+  )
+  return Number.isFinite(fromCss) ? fromCss : 400
+}
+
 /**
  * Teardown still in flight per PTY id. A view that mounts with an id another
  * view (or a StrictMode replay of itself) is still stopping must wait, or the
@@ -146,7 +160,8 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
       cursorBlink: true,
       cursorStyle: "bar",
       fontFamily: terminalFont(),
-      fontSize: 13,
+      fontSize: terminalFontSize(),
+      fontWeight: terminalFontWeight(),
       lineHeight: 1,
       letterSpacing: 0,
       scrollback: 5000,
@@ -339,9 +354,19 @@ export function TerminalView({ id, cwd, active, onMetaChange }: Props) {
     const frame = requestAnimationFrame(applySize)
     const observer = new ResizeObserver(schedule)
     observer.observe(host)
+    const onFontChange = () => {
+      term.options.fontFamily = terminalFont()
+      term.options.fontSize = terminalFontSize()
+      term.options.fontWeight = terminalFontWeight()
+      lastCols = 0
+      lastRows = 0
+      schedule()
+    }
+    window.addEventListener(FONT_CHANGE_EVENT, onFontChange)
 
     return () => {
       closed = true
+      window.removeEventListener(FONT_CHANGE_EVENT, onFontChange)
       cancelAnimationFrame(frame)
       if (raf) cancelAnimationFrame(raf)
       observer.disconnect()

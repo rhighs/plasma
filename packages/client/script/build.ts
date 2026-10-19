@@ -2,6 +2,7 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { compile, emitEffectImported, emitEffectShape, emitPromise, write } from "@supercode/httpapi-codegen"
 import { ClientApi, effectOmitEndpoints, groupNames, promiseOmitEndpoints } from "@supercode/protocol/client"
 import { Agent } from "@supercode/schema/agent"
+import { CodeView } from "@supercode/schema/code-view"
 import { Command } from "@supercode/schema/command"
 import { Config } from "@supercode/schema/config"
 import { Credential } from "@supercode/schema/credential"
@@ -13,6 +14,7 @@ import { Form } from "@supercode/schema/form"
 import { InstructionEntry } from "@supercode/schema/instruction-entry"
 import { Integration } from "@supercode/schema/integration"
 import { Location } from "@supercode/schema/location"
+import { Lsp } from "@supercode/schema/lsp"
 import { Mcp } from "@supercode/schema/mcp"
 import { Model } from "@supercode/schema/model"
 import { Permission } from "@supercode/schema/permission"
@@ -33,8 +35,10 @@ import { SessionMessage } from "@supercode/schema/session-message"
 import { SessionInbox } from "@supercode/schema/session-inbox"
 import { Shell } from "@supercode/schema/shell"
 import { Skill } from "@supercode/schema/skill"
+import { Theme } from "@supercode/schema/theme"
 import { Vcs } from "@supercode/schema/vcs"
 import { WebSearch } from "@supercode/schema/websearch"
+import { Wiki } from "@supercode/schema/wiki"
 import { Effect, Schema } from "effect"
 import { fileURLToPath } from "url"
 
@@ -42,6 +46,7 @@ const promiseContract = compile(ClientApi, { groupNames, omitEndpoints: promiseO
 const effectContract = compile(ClientApi, { groupNames, omitEndpoints: effectOmitEndpoints })
 const effectTypeReferences = [
   ...namespaceTypes("Agent", "@supercode/schema/agent", Agent),
+  ...namespaceTypes("CodeView", "@supercode/schema/code-view", CodeView),
   ...namespaceTypes("Command", "@supercode/schema/command", Command),
   ...namespaceTypes("Config", "@supercode/schema/config", Config),
   ...namespaceTypes("Credential", "@supercode/schema/credential", Credential),
@@ -54,6 +59,7 @@ const effectTypeReferences = [
   ...namespaceTypes("Integration", "@supercode/schema/integration", Integration),
   typeReference("Location.PublicRef", "@supercode/schema/location", Location.PublicRef),
   typeReference("Location.PublicInfo", "@supercode/schema/location", Location.PublicInfo),
+  ...namespaceTypes("Lsp", "@supercode/schema/lsp", Lsp),
   ...namespaceTypes("Mcp", "@supercode/schema/mcp", Mcp),
   ...namespaceTypes("Model", "@supercode/schema/model", Model),
   ...namespaceTypes("Permission", "@supercode/schema/permission", Permission),
@@ -72,8 +78,12 @@ const effectTypeReferences = [
   ...namespaceTypes("SessionInbox", "@supercode/schema/session-inbox", SessionInbox),
   ...namespaceTypes("Shell", "@supercode/schema/shell", Shell),
   ...namespaceTypes("Skill", "@supercode/schema/skill", Skill),
+  typeReference("Theme.Entry", "@supercode/schema/theme", Theme.Entry),
+  typeReference("Theme.Invalid", "@supercode/schema/theme", Theme.Invalid),
+  typeReference("Theme.List", "@supercode/schema/theme", Theme.List),
   ...namespaceTypes("Vcs", "@supercode/schema/vcs", Vcs),
   ...namespaceTypes("WebSearch", "@supercode/schema/websearch", WebSearch),
+  ...namespaceTypes("Wiki", "@supercode/schema/wiki", Wiki),
   typeReference("Prompt", "@supercode/schema/prompt", Prompt),
   typeReference("PromptMention", "@supercode/schema/prompt", PromptMention),
   typeReference("FileAttachment", "@supercode/schema/prompt", FileAttachment),

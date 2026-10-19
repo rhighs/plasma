@@ -16,6 +16,14 @@ export type AgentColor = string
 
 export type PermissionEffect = "allow" | "deny" | "ask"
 
+export type AgentProvenance = {
+  sessionID: string
+  title?: string
+  date: string
+  agent: string
+  parent?: { sessionID: string; agent?: string }
+}
+
 export type PluginSource =
   | { type: "builtin" }
   | { type: "package"; target: string; version?: string; outdated?: true; updating?: true }
@@ -64,6 +72,10 @@ export type SessionStatsToolUsage = {
 }
 
 export type SessionStatsActivity = { date: string; steps: number }
+
+export type SessionNativeImportSource = "claude" | "codex"
+
+export type SessionNativeImportCapabilities = { nativeResume: false; contextHandoff: true }
 
 export type SessionMessageAgentSelected = {
   id: string
@@ -243,6 +255,22 @@ export type MoneyUSDPerMillionTokens = number
 
 export type GenerateTextResponse = { data: { text: string } }
 
+export type ThemeEntry = {
+  id: string
+  source: "config" | "extension"
+  extension?: string | undefined
+  modes: Array<"light" | "dark">
+  colors: { light?: { [x: string]: string } | undefined; dark?: { [x: string]: string } | undefined }
+  issues: Array<string>
+}
+
+export type ThemeInvalid = {
+  id: string
+  source: "config" | "extension"
+  extension?: string | undefined
+  message: string
+}
+
 export type ProviderProbeModel = { id: string; context?: number | "Infinity" | "-Infinity" | "NaN" }
 
 export type IntegrationCommandMethod = { id: string; type: "command"; label: string; command: Array<string> }
@@ -331,9 +359,24 @@ export type FileSystemEntry = { path: string; type: "file" | "directory" }
 
 export type FileSystemWrite = { path: string }
 
+export type LspCapability = { definition: boolean; references: boolean; symbols: boolean; server?: string }
+
+export type LspItem = { path: string; line: number; character: number; name?: string; text?: string }
+
+export type WikiPage = { path: string; size: number; modified: number }
+
+export type WikiContent = { path: string; content: string; revision: string; modified: number }
+
 export type CommandInfo = { name: string; description?: string }
 
 export type SkillUsage = { loads: number; lastUsedAt?: number; lastSessionID?: string; lastCaller?: "tool" | "user" }
+
+export type SkillRoot = {
+  source: string
+  type: "directory" | "url"
+  status: "loaded" | "missing" | "unreadable" | "unavailable"
+  skills: number
+}
 
 export type WatchInfo = {
   id: string
@@ -347,6 +390,9 @@ export type WatchInfo = {
   maxRuntimeMs: number
   restarts: number
   injections: number
+  maxInjections: number
+  workflow?: string
+  workflowRuns: number
   matched: number
   suppressed: number
   lastLine?: string
@@ -354,7 +400,25 @@ export type WatchInfo = {
   started: number
 }
 
+export type PresentationFile = { path: string; added: number; removed: number }
+
+export type PresentationAction = { id: "open_diff"; label: string }
+
+export type PresentationOutcome = {
+  status: "completed" | "rejected"
+  reason?: "stale" | "unknown_descriptor" | "unsupported_version" | "unknown_action"
+  revision: number
+  duplicate: boolean
+  navigation?: { type: "diff"; sessionID: string }
+}
+
 export type RpcOutput = { output?: any }
+
+export type CodeViewAnchor = { path: string; line?: number; endLine?: number; revision: string }
+
+export type CodeViewPlacement = "replace" | "split"
+
+export type CodeViewOutcome = "applied" | "deferred" | "rejected"
 
 export type PermissionReply = "once" | "always" | "reject"
 
@@ -507,6 +571,10 @@ export type WorktreeDirectory = { directory: string; strategy?: string }
 
 export type WorktreeInfo = { directory: string }
 
+export type RepoSetMember = { projectID: string; branch?: string }
+
+export type RepoSetTaskMember = { projectID: string; directory: string; branch?: string }
+
 export type VcsBranch = { current?: string; default?: string }
 
 export type VcsBase = { name: string; ref: string; source: "reflog" | "default" }
@@ -555,6 +623,14 @@ export type MailboxInfo1 = {
   time: { created: number; read?: number }
 }
 
+export type BrowserExtension = { version?: string; browser?: string }
+
+export type BrowserPage = { id: number; title?: string; url?: string; active: boolean; owner?: string }
+
+export type BrowserNavigated = { tabId: number; url: string; loaded: boolean }
+
+export type BrowserScreenshot = { tabId: number; mime: "image/png"; data: string }
+
 export type WorkflowPhase = { title: string; detail?: string }
 
 export type WorkflowRun1 = {
@@ -571,6 +647,10 @@ export type WorkflowRun1 = {
   error?: string
   time: { created: number; updated: number; completed?: number }
 }
+
+export type WorkflowDesignRole = { id: string; name: string; agent?: string; description?: string }
+
+export type WorkflowDesignRepair = { task: string; max: number }
 
 export type WorkflowStep1 = {
   runID: string
@@ -687,6 +767,20 @@ export type ConfigSettingsSummary = {
   agents: Array<{ id: string; model: ModelRef; globalModel?: ModelRef; globalDiffers: boolean }>
 }
 
+export type SessionNativeImportPreview = {
+  source: SessionNativeImportSource
+  sourceID: string
+  title?: string
+  directory?: string
+  messages: number
+  bytes: number
+  created?: number
+  updated?: number
+  omitted: { tools: number; attachments: number }
+  capabilities: SessionNativeImportCapabilities
+  sessionID?: string
+}
+
 export type PromptFileAttachment = {
   data: PromptBase64
   mime: string
@@ -752,6 +846,8 @@ export type SessionContextBreakdownInfo = {
   total: number
   estimated: boolean
   categories: Array<{ category: SessionContextBreakdownCategory; tokens: number }>
+  items: Array<{ category: SessionContextBreakdownCategory; label: string; source?: string; tokens: number }>
+  omitted: Array<{ server: string; status: "pending" | "disabled" | "failed" | "needs_auth"; error?: string }>
   compaction?: { messageID: string; reason: "auto" | "manual"; time: number }
 }
 
@@ -1260,6 +1356,15 @@ export type SkillUpdated = {
   data: {}
 }
 
+export type SettingsUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "settings.updated"
+  location?: LocationRef
+  data: { sessionID: string; revision: number; keys: Array<string>; cause: "patch" | "rollback" }
+}
+
 export type PtyExited = {
   id: string
   created: number
@@ -1721,6 +1826,8 @@ export type ModelCost = {
   cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens }
 }
 
+export type ThemeList = { themes: Array<ThemeEntry>; invalid: Array<ThemeInvalid> }
+
 export type ProviderProbeResult = {
   ok: boolean
   status?: number | "Infinity" | "-Infinity" | "NaN"
@@ -1798,11 +1905,23 @@ export type PermissionAsked = {
   }
 }
 
+export type LspResult = {
+  backend: "lsp" | "text"
+  semantic: boolean
+  server?: string
+  revision: string
+  reason?: string
+  items: Array<LspItem>
+}
+
+export type WikiIndex = { root: string; pages: Array<WikiPage> }
+
 export type SkillListEntry = {
   id: string
   name: string
   description?: string
   autoinvoke?: boolean
+  scope?: "bundled" | "user" | "project"
   path: string
   content: string
   usage: SkillUsage
@@ -1824,6 +1943,28 @@ export type SessionWatchUpdated = {
   type: "session.watch.updated"
   location?: LocationRef
   data: { sessionID: string; watch: WatchInfo }
+}
+
+export type PresentationCard = {
+  kind: "execution"
+  title: string
+  status: "pending" | "completed" | "failed"
+  fallback: string
+  files: Array<PresentationFile>
+}
+
+export type CodeViewOp =
+  | { action: "open"; anchor: CodeViewAnchor; placement?: CodeViewPlacement; focus?: boolean }
+  | { action: "close"; path: string }
+  | { action: "restore" }
+
+export type CodeviewAcked = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "codeview.acked"
+  location?: LocationRef
+  data: { commandID: string; outcome: CodeViewOutcome; reason?: string }
 }
 
 export type PermissionReplied = {
@@ -2045,6 +2186,16 @@ export type ReferenceSource = ReferenceLocalSource | ReferenceGitSource
 
 export type WorktreeList = Array<WorktreeDirectory>
 
+export type RepoSetInfo = { id: string; name: string; members: Array<RepoSetMember>; timeCreated: number }
+
+export type RepoSetTask = {
+  id: string
+  setID: string
+  name: string
+  members: Array<RepoSetTaskMember>
+  timeCreated: number
+}
+
 export type VcsInfo = { provider?: string; branch: VcsBranch }
 
 export type ConfigHooks = {
@@ -2066,12 +2217,27 @@ export type ConfigHooks = {
 
 export type ConfigCompat = { claude?: ConfigCompatClaude }
 
+export type BrowserStatus = {
+  available: boolean
+  connected: boolean
+  paired: boolean
+  stale: boolean
+  extension?: BrowserExtension
+  error?: string
+}
+
 export type WorkflowDefinition = {
   name: string
   description?: string
   phases?: Array<WorkflowPhase>
   source: "builtin" | "project" | "global" | "dynamic"
   path?: string
+}
+
+export type WorkflowDesignGate = {
+  kind: "review" | "test" | "approval"
+  commands?: Array<string>
+  repair?: WorkflowDesignRepair
 }
 
 export type WorkflowDetail = { run: WorkflowRun1; steps: Array<WorkflowStep1> }
@@ -2296,6 +2462,27 @@ export type FormField =
 
 export type FormState = { status: "pending" } | { status: "answered"; answer: FormAnswer } | { status: "cancelled" }
 
+export type ThemeListResponse = { data: ThemeList }
+
+export type PresentationDescriptor = {
+  id: string
+  version: 1
+  sessionID: string
+  revision: number
+  card: PresentationCard
+  actions: Array<PresentationAction>
+  source: { kind: "session"; updated: number }
+}
+
+export type CodeviewCommand = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "codeview.command"
+  location?: LocationRef
+  data: { commandID: string; sessionID: string; ops: Array<CodeViewOp>; reason?: string }
+}
+
 export type FormField1 =
   | FormStringField1
   | FormNumberField1
@@ -2339,6 +2526,15 @@ export type ReferenceInfo = {
   source: ReferenceSource
 }
 
+export type WorkflowDesignTask = {
+  id: string
+  title: string
+  prompt: string
+  role: string
+  dependsOn: Array<string>
+  gate?: WorkflowDesignGate
+}
+
 export type ModelInfo = {
   id: string
   modelID: string
@@ -2373,6 +2569,7 @@ export type AgentInfo = {
   steps?: number
   timeout?: number
   permissions: PermissionRuleset
+  provenance?: AgentProvenance
 }
 
 export type SessionPermissions = {
@@ -2460,6 +2657,7 @@ export type ConfigEntry =
             timeout?: number
             disabled?: boolean
             permissions?: PermissionRuleset
+            provenance?: AgentProvenance
           }
         }
         snapshots?: boolean
@@ -2662,6 +2860,15 @@ export type SessionMessageAssistantTool1 = {
 export type FormFields = [FormField, ...Array<FormField>]
 
 export type FormFields2 = [FormField1, ...Array<FormField1>]
+
+export type WorkflowDesign = {
+  name: string
+  description?: string
+  revision: number
+  roles: Array<WorkflowDesignRole>
+  tasks: Array<WorkflowDesignTask>
+  source?: "builtin" | "project" | "global" | "dynamic"
+}
 
 export type SessionsResponse = { data: Array<SessionInfo>; cursor: { previous?: string | null; next?: string | null } }
 
@@ -2914,6 +3121,8 @@ export type V2Event =
   | SessionRevertCommitted
   | FilesystemChanged
   | FilesystemEdited
+  | CodeviewCommand
+  | CodeviewAcked
   | ReferenceUpdated
   | PermissionAsked
   | PermissionReplied
@@ -2924,6 +3133,7 @@ export type V2Event =
   | CommandUpdated
   | ConfigUpdated
   | SkillUpdated
+  | SettingsUpdated
   | PtyCreated
   | PtyUpdated
   | PtyExited
@@ -2995,10 +3205,6 @@ export type AgentNotFoundError = {
 export const isAgentNotFoundError = (value: unknown): value is AgentNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "AgentNotFoundError"
 
-export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
-export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
-
 export type SessionNotFoundError = {
   readonly _tag: "SessionNotFoundError"
   readonly sessionID: string
@@ -3014,6 +3220,10 @@ export type ConflictError = {
 }
 export const isConflictError = (value: unknown): value is ConflictError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
+
+export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
+export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
 
 export type UnknownError = {
   readonly _tag: "UnknownError"
@@ -3195,6 +3405,24 @@ export type WorktreeError = {
 export const isWorktreeError = (value: unknown): value is WorktreeError =>
   typeof value === "object" && value !== null && "name" in value && value["name"] === "WorktreeError"
 
+export type RepoSetNotFoundError = {
+  readonly _tag: "RepoSetNotFoundError"
+  readonly id: string
+  readonly message: string
+}
+export const isRepoSetNotFoundError = (value: unknown): value is RepoSetNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "RepoSetNotFoundError"
+
+export type RepoSetStartError = {
+  readonly _tag: "RepoSetStartError"
+  readonly projectID: string
+  readonly message: string
+  readonly rolledBack: ReadonlyArray<string>
+  readonly rollbackFailed: ReadonlyArray<string>
+}
+export const isRepoSetStartError = (value: unknown): value is RepoSetStartError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "RepoSetStartError"
+
 export type ConfigInvalidError = {
   readonly _tag: "ConfigInvalidError"
   readonly path: string
@@ -3257,6 +3485,78 @@ export type AgentGetInput = {
 }
 
 export type AgentGetOutput = { location: LocationPublicRef; data: AgentInfo }
+
+export type AgentSaveInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly sessionID: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["sessionID"]
+  readonly id: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["id"]
+  readonly scope: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["scope"]
+  readonly description?: {
+    readonly sessionID: string
+    readonly id: string
+    readonly scope: "project" | "global"
+    readonly description?: string
+  }["description"]
+}
+
+export type AgentSaveOutput = { location: LocationPublicRef; data: AgentInfo }
+
+export type AgentUpdateInput = {
+  readonly agentID: { readonly agentID: string }["agentID"]
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly description?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["description"]
+  readonly system?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["system"]
+  readonly color?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["color"]
+  readonly steps?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["steps"]
+  readonly timeout?: {
+    readonly description?: string
+    readonly system?: string
+    readonly color?: string
+    readonly steps?: number
+    readonly timeout?: number
+  }["timeout"]
+}
+
+export type AgentUpdateOutput = { location: LocationPublicRef; data: AgentInfo }
 
 export type PluginListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
@@ -4475,6 +4775,33 @@ export type SessionImportInput = {
 }
 
 export type SessionImportOutput = { data: SessionInfo }["data"]
+
+export type SessionNativePreviewInput = {
+  readonly source: { readonly source: "claude" | "codex"; readonly content: string }["source"]
+  readonly content: { readonly source: "claude" | "codex"; readonly content: string }["content"]
+}
+
+export type SessionNativePreviewOutput = { data: SessionNativeImportPreview }["data"]
+
+export type SessionNativeImportInput = {
+  readonly source: {
+    readonly source: "claude" | "codex"
+    readonly content: string
+    readonly location?: { readonly directory: string } | undefined
+  }["source"]
+  readonly content: {
+    readonly source: "claude" | "codex"
+    readonly content: string
+    readonly location?: { readonly directory: string } | undefined
+  }["content"]
+  readonly location?: {
+    readonly source: "claude" | "codex"
+    readonly content: string
+    readonly location?: { readonly directory: string } | undefined
+  }["location"]
+}
+
+export type SessionNativeImportOutput = { data: { session: SessionInfo; deduped: boolean } }["data"]
 
 export type SessionExportInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
@@ -6076,6 +6403,8 @@ export type GenerateTextInput = {
 
 export type GenerateTextOutput = GenerateTextResponse["data"]
 
+export type ThemeListOutput = ThemeListResponse["data"]
+
 export type ProviderListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
 }
@@ -6541,6 +6870,113 @@ export type FileWriteInput = {
 
 export type FileWriteOutput = { location: LocationPublicRef; data: FileSystemWrite }
 
+export type LspCapabilitiesInput = {
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly file: string
+  }["location"]
+  readonly file: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly file: string
+  }["file"]
+}
+
+export type LspCapabilitiesOutput = { location: LocationPublicRef; data: LspCapability }
+
+export type LspQueryInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly op: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["op"]
+  readonly file: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["file"]
+  readonly line: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["line"]
+  readonly character: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["character"]
+  readonly revision?: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["revision"]
+  readonly text?: {
+    readonly op: "definition" | "references" | "symbols"
+    readonly file: string
+    readonly line: number
+    readonly character: number
+    readonly revision?: string
+    readonly text?: string
+  }["text"]
+}
+
+export type LspQueryOutput = { location: LocationPublicRef; data: LspResult }
+
+export type WikiListInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type WikiListOutput = { location: LocationPublicRef; data: WikiIndex }
+
+export type WikiReadInput = {
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly path: string
+  }["location"]
+  readonly path: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly path: string
+  }["path"]
+}
+
+export type WikiReadOutput = { location: LocationPublicRef; data: WikiContent }
+
+export type CodeviewAckInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly commandID: {
+    readonly commandID: string
+    readonly outcome: "applied" | "deferred" | "rejected"
+    readonly reason?: string
+  }["commandID"]
+  readonly outcome: {
+    readonly commandID: string
+    readonly outcome: "applied" | "deferred" | "rejected"
+    readonly reason?: string
+  }["outcome"]
+  readonly reason?: {
+    readonly commandID: string
+    readonly outcome: "applied" | "deferred" | "rejected"
+    readonly reason?: string
+  }["reason"]
+}
+
+export type CodeviewAckOutput = { location: LocationPublicRef; data: { commandID: string } }
+
 export type CommandListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
 }
@@ -6552,6 +6988,12 @@ export type SkillListInput = {
 }
 
 export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillListEntry> }
+
+export type SkillRootsInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type SkillRootsOutput = { location: LocationPublicRef; data: Array<SkillRoot> }
 
 export type WatchListInput = { readonly sessionID?: { readonly sessionID?: string | undefined }["sessionID"] }
 
@@ -6565,6 +7007,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["sessionID"]
   readonly command: {
     readonly sessionID: string
@@ -6573,6 +7017,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["command"]
   readonly cwd?: {
     readonly sessionID: string
@@ -6581,6 +7027,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["cwd"]
   readonly pattern?: {
     readonly sessionID: string
@@ -6589,6 +7037,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["pattern"]
   readonly idleTimeoutMs?: {
     readonly sessionID: string
@@ -6597,6 +7047,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["idleTimeoutMs"]
   readonly maxRuntimeMs?: {
     readonly sessionID: string
@@ -6605,7 +7057,29 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["maxRuntimeMs"]
+  readonly maxInjections?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
+  }["maxInjections"]
+  readonly workflow?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
+  }["workflow"]
 }
 
 export type WatchStartOutput = { data: WatchInfo }["data"]
@@ -6613,6 +7087,51 @@ export type WatchStartOutput = { data: WatchInfo }["data"]
 export type WatchStopInput = { readonly watchID: { readonly watchID: string }["watchID"] }
 
 export type WatchStopOutput = { data: WatchInfo | null }["data"]
+
+export type PresentationGetInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type PresentationGetOutput = { data: PresentationDescriptor }["data"]
+
+export type PresentationActInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly descriptorID: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["descriptorID"]
+  readonly version: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["version"]
+  readonly revision: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["revision"]
+  readonly actionID: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["actionID"]
+  readonly clientKey: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["clientKey"]
+}
+
+export type PresentationActOutput = { data: PresentationOutcome }["data"]
 
 export type RpcCallInput = {
   readonly rpcID: { readonly rpcID: string; readonly method: string }["rpcID"]
@@ -6899,6 +7418,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["projectID"]
   readonly from?: {
     readonly projectID: string
@@ -6906,6 +7426,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["from"]
   readonly branch?: {
     readonly projectID: string
@@ -6913,6 +7434,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["branch"]
   readonly directory?: {
     readonly projectID: string
@@ -6920,6 +7442,7 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["directory"]
   readonly name?: {
     readonly projectID: string
@@ -6927,7 +7450,16 @@ export type WorktreeCreateInput = {
     readonly branch?: string
     readonly directory?: string
     readonly name?: string
+    readonly setup?: boolean
   }["name"]
+  readonly setup?: {
+    readonly projectID: string
+    readonly from?: string
+    readonly branch?: string
+    readonly directory?: string
+    readonly name?: string
+    readonly setup?: boolean
+  }["setup"]
 }
 
 export type WorktreeCreateOutput = WorktreeInfo
@@ -6943,6 +7475,39 @@ export type WorktreeRemoveOutput = void
 export type WorktreeRefreshInput = { readonly projectID: { readonly projectID: string }["projectID"] }
 
 export type WorktreeRefreshOutput = void
+
+export type RepoSetListOutput = Array<RepoSetInfo>
+
+export type RepoSetCreateInput = {
+  readonly name: {
+    readonly name: string
+    readonly members: ReadonlyArray<{ readonly projectID: string; readonly branch?: string }>
+  }["name"]
+  readonly members: {
+    readonly name: string
+    readonly members: ReadonlyArray<{ readonly projectID: string; readonly branch?: string }>
+  }["members"]
+}
+
+export type RepoSetCreateOutput = RepoSetInfo
+
+export type RepoSetRemoveInput = { readonly setID: { readonly setID: string }["setID"] }
+
+export type RepoSetRemoveOutput = void
+
+export type RepoSetStartInput = {
+  readonly setID: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["setID"]
+  readonly name?: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["name"]
+  readonly setup?: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["setup"]
+}
+
+export type RepoSetStartOutput = RepoSetTask
+
+export type RepoSetTaskListOutput = Array<RepoSetTask>
+
+export type RepoSetTaskRemoveInput = { readonly taskID: { readonly taskID: string }["taskID"] }
+
+export type RepoSetTaskRemoveOutput = void
 
 export type VcsGetInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
@@ -7040,6 +7605,111 @@ export type WebsearchQueryOutput = {
   location: LocationPublicRef
   data: { providerID: string; results: Array<WebSearchResult> }
 }
+
+export type ReportEnduranceInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly confirm: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["confirm"]
+  readonly server: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["server"]
+  readonly board: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["board"]
+  readonly key: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["key"]
+  readonly title: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["title"]
+  readonly expected: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["expected"]
+  readonly actual: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["actual"]
+  readonly steps: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["steps"]
+  readonly evidence: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["evidence"]
+}
+
+export type ReportEnduranceOutput = { location: LocationPublicRef; data: { ref: string; title: string } }
 
 export type ConfigSafeSettingsInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
@@ -9636,8 +10306,17 @@ export type ChannelReadOutput = { data: Array<ChannelPost> }["data"]
 export type ChannelPostInput = {
   readonly sessionID: { readonly sessionID: string; readonly channelID: string }["sessionID"]
   readonly channelID: { readonly sessionID: string; readonly channelID: string }["channelID"]
-  readonly text: { readonly text: string; readonly replyTo?: string | undefined }["text"]
-  readonly replyTo?: { readonly text: string; readonly replyTo?: string | undefined }["replyTo"]
+  readonly id?: { readonly id?: string | undefined; readonly text: string; readonly replyTo?: string | undefined }["id"]
+  readonly text: {
+    readonly id?: string | undefined
+    readonly text: string
+    readonly replyTo?: string | undefined
+  }["text"]
+  readonly replyTo?: {
+    readonly id?: string | undefined
+    readonly text: string
+    readonly replyTo?: string | undefined
+  }["replyTo"]
 }
 
 export type ChannelPostOutput = { post: ChannelPost; pushed: number }
@@ -9655,6 +10334,27 @@ export type ChannelDeleteInput = {
 }
 
 export type ChannelDeleteOutput = void
+
+export type BrowserStatusOutput = BrowserStatus
+
+export type BrowserPageListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type BrowserPageListOutput = { data: Array<BrowserPage> }["data"]
+
+export type BrowserNavigateInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly url: { readonly url: string; readonly tabId?: number }["url"]
+  readonly tabId?: { readonly url: string; readonly tabId?: number }["tabId"]
+}
+
+export type BrowserNavigateOutput = BrowserNavigated
+
+export type BrowserScreenshotInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly tabId?: { readonly tabId?: number }["tabId"]
+}
+
+export type BrowserScreenshotOutput = BrowserScreenshot
 
 export type WorkflowDefinitionListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
@@ -9700,6 +10400,190 @@ export type WorkflowStartInput = {
 }
 
 export type WorkflowStartOutput = WorkflowRun1
+
+export type WorkflowDesignListInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type WorkflowDesignListOutput = { data: Array<WorkflowDesign> }["data"]
+
+export type WorkflowDesignSaveInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly design: {
+    readonly design: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    }
+    readonly scope?: "project" | "global" | null
+    readonly expectedRevision?: number | null
+  }["design"]
+  readonly scope?: {
+    readonly design: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    }
+    readonly scope?: "project" | "global" | null
+    readonly expectedRevision?: number | null
+  }["scope"]
+  readonly expectedRevision?: {
+    readonly design: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    }
+    readonly scope?: "project" | "global" | null
+    readonly expectedRevision?: number | null
+  }["expectedRevision"]
+}
+
+export type WorkflowDesignSaveOutput = WorkflowDesign
+
+export type WorkflowDesignReviseInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly instruction: {
+    readonly instruction: string
+    readonly design?: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    } | null
+    readonly name?: string | null
+  }["instruction"]
+  readonly design?: {
+    readonly instruction: string
+    readonly design?: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    } | null
+    readonly name?: string | null
+  }["design"]
+  readonly name?: {
+    readonly instruction: string
+    readonly design?: {
+      readonly name: string
+      readonly description?: string
+      readonly revision: number
+      readonly roles: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly agent?: string
+        readonly description?: string
+      }>
+      readonly tasks: ReadonlyArray<{
+        readonly id: string
+        readonly title: string
+        readonly prompt: string
+        readonly role: string
+        readonly dependsOn: ReadonlyArray<string>
+        readonly gate?: {
+          readonly kind: "review" | "test" | "approval"
+          readonly commands?: ReadonlyArray<string>
+          readonly repair?: { readonly task: string; readonly max: number }
+        }
+      }>
+      readonly source?: "builtin" | "project" | "global" | "dynamic"
+    } | null
+    readonly name?: string | null
+  }["name"]
+}
+
+export type WorkflowDesignReviseOutput = WorkflowDesign
 
 export type WorkflowInterruptInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 

@@ -12,7 +12,12 @@ import { LAYER } from "../../../shared/lib/layers"
 import { Globe, Plus, RefreshCw, ChevronDown, ListFilter, Check } from "../../../shared/ui/icons"
 import { MCP_PROVIDER_LABELS, type McpConnection } from "../model/mcp"
 import { useSupercodeMcp } from "../model/useSupercodeMcp"
-import { supercodeMcpDetail, supercodeMcpStatus } from "../model/supercodeMcp"
+import {
+  supercodeMcpActions,
+  supercodeMcpDetail,
+  supercodeMcpRemoveWarning,
+  supercodeMcpStatus,
+} from "../model/supercodeMcp"
 import {
   getCachedMcpSettings,
   loadMcpSettings,
@@ -548,7 +553,9 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
 }
 
 function SupercodeMcpSection({ cwd }: { cwd: string }) {
-  const { servers, loading, error, refresh } = useSupercodeMcp(cwd)
+  const { servers, loading, error, refresh, busy, actionError, act, add } = useSupercodeMcp(cwd)
+  const [name, setName] = useState("")
+  const [text, setText] = useState("")
   return (
     <section aria-label="Supercode MCP servers" className="space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -592,16 +599,78 @@ function SupercodeMcpSection({ cwd }: { cwd: string }) {
               <p className="px-4 pb-3 text-xs leading-relaxed text-content/60">
                 {supercodeMcpDetail(server)} Execution machine unknown (the server does not report a machine ID).
               </p>
+              <div className="flex gap-2 px-4 pb-3">
+                {supercodeMcpActions(server).map((action) => (
+                  <button
+                    key={action}
+                    type="button"
+                    disabled={busy !== ""}
+                    onClick={() =>
+                      void (async () => {
+                        if (
+                          action === "remove" &&
+                          !(await ask(supercodeMcpRemoveWarning(server), { title: "Remove MCP server" }))
+                        )
+                          return
+                        await act(server.name, action)
+                      })()
+                    }
+                    className="rounded-md border border-stroke px-2 py-1 text-xs capitalize hover:bg-content/5 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+                  >
+                    {action}
+                  </button>
+                ))}
+              </div>
             </details>
           ))}
         </div>
       ) : null}
+      {actionError ? (
+        <p role="alert" className="text-xs text-red-400">
+          {actionError}
+        </p>
+      ) : null}
+      <form
+        className="space-y-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void add(name.trim(), text).then((ok) => {
+            if (ok) setText("")
+          })
+        }}
+      >
+        <div className="flex gap-2">
+          <input
+            aria-label="Supercode MCP server name"
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="server-name"
+            className="w-40 rounded-md border border-stroke bg-background-base px-2 py-1 text-xs text-content"
+          />
+          <button
+            type="submit"
+            disabled={busy !== "" || !name.trim() || !text.trim()}
+            className="rounded-md border border-stroke px-2 py-1 text-xs hover:bg-content/5 disabled:opacity-50"
+          >
+            Add to Supercode server
+          </button>
+        </div>
+        <textarea
+          aria-label="Supercode MCP server configuration"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          rows={3}
+          spellCheck={false}
+          placeholder={'{"type":"remote","url":"https://example.com/mcp"}'}
+          className="block w-full rounded-md border border-stroke bg-background-base px-2 py-1 font-mono text-xs text-content"
+        />
+      </form>
       <p className="text-xs leading-relaxed text-content/55">
-        To manage MCPs, use <code>supercode mcp list</code>, <code>supercode mcp add</code> (use <code>--global</code>{" "}
-        for shared entries), or <code>supercode mcp auth</code> in the server environment. Project edits, removal, logs
-        and credential setup are not available in this GUI. Runtime connect/disconnect is temporary; global connections
-        are shared across locations. GUI management remains follow-up work. No credentials or resolved config are
-        displayed here.
+        Added, removed and connected servers apply to the running server only and reset on restart. To persist, use{" "}
+        <code>supercode mcp add</code> (use <code>--global</code> for shared entries); to authenticate, use{" "}
+        <code>supercode mcp auth</code> in the server environment. Global connections are shared across locations. No
+        credentials or resolved config are displayed here.
       </p>
     </section>
   )

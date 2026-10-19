@@ -25,6 +25,8 @@ const watch = {
   maxRuntimeMs: 0,
   restarts: 0,
   injections: 0,
+  maxInjections: 100,
+  workflowRuns: 0,
   matched: 0,
   suppressed: 0,
   started: 1,
@@ -118,4 +120,84 @@ test("a watched batch reads as a watch row in the transcript", async () => {
   await setup.ready
   const frame = await setup.waitForFrame((candidate) => candidate.includes("Watch 42 lines"))
   expect(frame).toContain("↳ Watch 42 lines · tail -f app.log")
+})
+
+const idle = (held: () => unknown[]) => ({
+  fetch: (url: URL) => {
+    if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
+    if (url.pathname === `/api/session/${sessionID}`) return json({ data: session })
+    if (url.pathname === `/api/session/${sessionID}/message`) return json({ data: [], cursor: {} })
+    if (url.pathname === `/api/session/${sessionID}/inbox` || url.pathname === `/api/session/${sessionID}/permission`)
+      return json({ data: [] })
+    if (url.pathname === "/api/watch") return json({ data: held() })
+    return undefined
+  },
+})
+
+test("a running watcher shows its injection count and turns paused when the session goes idle", async () => {
+  await using state = await tmpdir()
+  await using setup = await createAppFixture({
+    width: terminalFor(100),
+    state: state.path,
+    args: { sessionID },
+    config: { animations: false, tabs: { enabled: false } },
+    fetch: idle(() => [watch]).fetch,
+  })
+  await setup.ready
+  setup.events.emit({
+    id: "evt_watch_started",
+    created: 2,
+    type: "session.watch.started",
+    data: { sessionID, watch },
+  })
+  const running = await setup.waitForFrame((frame) => frame.includes("watching tail -f app.log · 0"))
+  expect(running).not.toContain("paused tail -f app.log")
+
+  setup.events.emit({
+    id: "evt_watch_injected",
+    created: 3,
+    type: "session.watch.updated",
+    data: { sessionID, watch: { ...watch, injections: 3, matched: 120 } },
+  })
+  await setup.waitForFrame((frame) => frame.includes("watching tail -f app.log · 3"))
+
+  setup.events.emit({
+    id: "evt_watch_paused",
+    created: 4,
+    type: "session.watch.updated",
+    data: { sessionID, watch: { ...watch, injections: 3, state: "paused", reason: "session idle for 1800s" } },
+  })
+  const paused = await setup.waitForFrame((frame) => frame.includes("paused tail -f app.log · 3"))
+  expect(paused).not.toContain("watching tail -f app.log")
+})
+
+test("a watcher the restarted server no longer holds is shown as lost, not running", async () => {
+  await using state = await tmpdir()
+  let held: unknown[] = [watch]
+  await using setup = await createAppFixture({
+    width: terminalFor(100),
+    state: state.path,
+    args: { sessionID },
+    config: { animations: false, tabs: { enabled: false } },
+    fetch: idle(() => held).fetch,
+  })
+  await setup.ready
+  setup.events.emit({
+    id: "evt_watch_started",
+    created: 2,
+    type: "session.watch.started",
+    data: { sessionID, watch },
+  })
+  await setup.waitForFrame((frame) => frame.includes("watching tail -f app.log"))
+
+  setup.events.emit({ id: "evt_reconnect_same", type: "server.connected", data: {} })
+  await Bun.sleep(300)
+  const same = setup.captureCharFrame()
+  expect(same).toContain("watching tail -f app.log")
+  expect(same).not.toContain("lost on restart")
+
+  held = []
+  setup.events.emit({ id: "evt_reconnect_restarted", type: "server.connected", data: {} })
+  const lost = await setup.waitForFrame((frame) => frame.includes("watcher lost on restart: tail -f app.log"))
+  expect(lost).not.toContain("watching tail -f app.log")
 })

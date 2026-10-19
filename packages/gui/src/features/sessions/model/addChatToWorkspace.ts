@@ -38,6 +38,7 @@ export function applyAddToChatRequest({
   defaultRuntimeMode,
   text,
   mode = "quote",
+  files,
 }: {
   sessions: readonly Session[]
   tabs: readonly WorkspaceTab[]
@@ -48,9 +49,11 @@ export function applyAddToChatRequest({
   defaultRuntimeMode?: Session["runtimeMode"]
   text: string
   mode?: AddToChatMode
+  files?: File[]
 }): AddChatToWorkspaceResult | null {
   const composerSeed = composerSeedForAddToChat(text, mode)
-  if (!composerSeed) return null
+  if (!composerSeed && !files?.length) return null
+  const composerFiles = files?.length ? files : undefined
 
   let currentSessions = sessions
   let currentTabs = tabs
@@ -64,6 +67,7 @@ export function applyAddToChatRequest({
     createdSession = {
       ...newSessionLike(donor, projectCwd),
       composerSeed,
+      composerFiles,
     }
     tab = newTab(createdSession.id)
     currentSessions = [...currentSessions, createdSession]
@@ -83,6 +87,7 @@ export function applyAddToChatRequest({
     ...newDefaultSession(cwd, defaultRuntimeMode),
     ...(file?.projectCwd ? { worktreeCwd: file.cwd } : {}),
     composerSeed,
+    composerFiles,
   }
 
   let nextTab: WorkspaceTab

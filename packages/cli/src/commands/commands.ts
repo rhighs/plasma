@@ -251,6 +251,63 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
         }),
       ],
     }),
+    Spec.make("extension", {
+      description: "Manage local extensions",
+      commands: [
+        Spec.make("list", {
+          description: "List installed extensions, or those offered by a local index file",
+          params: {
+            index: Flag.string("index").pipe(Flag.withDescription("Local index file to list"), Flag.optional),
+          },
+        }),
+        Spec.make("install", {
+          description: "Install an extension from a local directory or index entry; it starts disabled and ungranted",
+          params: {
+            source: Argument.string("source").pipe(Argument.withDescription("Directory, or extension id with --index")),
+            index: Flag.string("index").pipe(Flag.withDescription("Local index file"), Flag.optional),
+          },
+        }),
+        Spec.make("update", {
+          description: "Update an installed extension to a newer local version",
+          params: {
+            source: Argument.string("source").pipe(Argument.withDescription("Directory, or extension id with --index")),
+            index: Flag.string("index").pipe(Flag.withDescription("Local index file"), Flag.optional),
+          },
+        }),
+        Spec.make("enable", {
+          description: "Enable an installed extension",
+          params: { id: Argument.string("id").pipe(Argument.withDescription("Extension id")) },
+        }),
+        Spec.make("disable", {
+          description: "Disable an installed extension",
+          params: { id: Argument.string("id").pipe(Argument.withDescription("Extension id")) },
+        }),
+        Spec.make("grant", {
+          description: "Grant declared permissions to an extension",
+          params: {
+            id: Argument.string("id").pipe(Argument.withDescription("Extension id")),
+            permissions: Argument.string("permission").pipe(
+              Argument.withDescription("fs.read, fs.write, network, shell or session"),
+              Argument.variadic({ min: 1 }),
+            ),
+          },
+        }),
+        Spec.make("revoke", {
+          description: "Revoke granted permissions from an extension",
+          params: {
+            id: Argument.string("id").pipe(Argument.withDescription("Extension id")),
+            permissions: Argument.string("permission").pipe(
+              Argument.withDescription("fs.read, fs.write, network, shell or session"),
+              Argument.variadic({ min: 1 }),
+            ),
+          },
+        }),
+        Spec.make("uninstall", {
+          description: "Uninstall an extension and delete its files",
+          params: { id: Argument.string("id").pipe(Argument.withDescription("Extension id")) },
+        }),
+      ],
+    }),
     Spec.make("skills", {
       description: "Manage agent skills (SKILL.md), compatible with npx skills",
       commands: [

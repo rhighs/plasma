@@ -239,6 +239,18 @@ html:not(.is-mac) #root {
   text-rendering: optimizeLegibility;
 }
 
+html,
+html body,
+html #root {
+  font-weight: var(--ui-font-weight, 400);
+}
+
+html.has-ui-font,
+html.has-ui-font body,
+html.has-ui-font #root {
+  font-family: var(--font-sans);
+}
+
 /* Hide native scrollbars app-wide while preserving scrolling on both axes.
    Custom editor and terminal scrollbars are separate elements. */
 * {
@@ -4008,4 +4020,10 @@ html.theme-light .btw-burst {
     var(--color-content) 10%,
     var(--color-background-base)
   );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-cursorLayer {
+    animation: none !important;
+  }
 }

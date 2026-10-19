@@ -50,6 +50,16 @@ const Handlers = Runtime.handlers(Commands, {
     update: () => import("./commands/handlers/plugin/update"),
     remove: () => import("./commands/handlers/plugin/remove"),
   },
+  extension: {
+    list: () => import("./commands/handlers/extension/list"),
+    install: () => import("./commands/handlers/extension/install"),
+    update: () => import("./commands/handlers/extension/update"),
+    enable: () => import("./commands/handlers/extension/enable"),
+    disable: () => import("./commands/handlers/extension/disable"),
+    grant: () => import("./commands/handlers/extension/grant"),
+    revoke: () => import("./commands/handlers/extension/revoke"),
+    uninstall: () => import("./commands/handlers/extension/uninstall"),
+  },
   skills: {
     install: () => import("./commands/handlers/skills/install"),
     list: () => import("./commands/handlers/skills/list"),

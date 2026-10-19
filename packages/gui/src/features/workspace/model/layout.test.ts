@@ -51,6 +51,15 @@ describe("preview tabs", () => {
     tab = openEditorTab(tab, second, { pin: true })
     expect(tab.editorPanes[0]?.files).toHaveLength(2)
   })
+  it("opens a file beside the focused editor pane instead of as another tab", () => {
+    const first = newFileTab("/p/a.ts", "/p")
+    const second = newFileTab("/p/b.ts", "/p")
+    const tab = openEditorTab(openEditorTab(newTab("s"), first, { pin: true }), second, { pin: true, beside: true })
+    expect(tab.editorPanes).toHaveLength(2)
+    expect(tab.editorPanes[0]?.files).toHaveLength(1)
+    expect(tab.editorPanes[1]?.files[0]?.path).toBe("/p/b.ts")
+    expect(tab.focusedId).toBe(tab.editorPanes[1]?.id)
+  })
   it("keeps remote file and review tabs distinct and retargets one unified review", () => {
     const cwd = "remote://machine/repo"
     const ordinary = newFileTab(`${cwd}/a.ts`, cwd)

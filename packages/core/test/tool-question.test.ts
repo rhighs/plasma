@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
+import { TestClock } from "effect/testing"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { LayerNode } from "@supercode/util/effect/layer-node"
 import { Form } from "@supercode/core/form"
@@ -18,6 +19,8 @@ const sessionID = Session.ID.make("ses_question_tool_test")
 const assertions: Permission.AssertInput[] = []
 let captured: Form.CreateInput | undefined
 let reject = false
+let hang = false
+let interrupted = false
 let deny = false
 const capturedInput = () => captured
 const questionInput = {
@@ -51,10 +54,12 @@ const form = Layer.mock(Form.Service, {
       captured = input
     }).pipe(
       Effect.andThen(
-        Effect.sync(
-          (): Form.TerminalState =>
-            reject ? { status: "cancelled" } : { status: "answered", answer: { q0: "Build", q1: ["Dev"] } },
-        ),
+        hang
+          ? Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))))
+          : Effect.sync(
+              (): Form.TerminalState =>
+                reject ? { status: "cancelled" } : { status: "answered", answer: { q0: "Build", q1: ["Dev"] } },
+            ),
       ),
     ),
 })
@@ -172,7 +177,7 @@ describe("QuestionTool", () => {
             text: 'User has answered your questions: "What should happen?"="Build", "Which environment?"="Dev", "Anything else?"="Unanswered". You can now continue with the user\'s answers in mind.',
           },
         ],
-        metadata: { answers: [["Build"], ["Dev"], []] },
+        metadata: { answers: [["Build"], ["Dev"], []], status: "answered" },
       })
       expect(assertions).toMatchObject([{ sessionID, action: "question", resources: ["*"] }])
       expect(capturedInput()).toEqual({
@@ -206,6 +211,43 @@ describe("QuestionTool", () => {
           },
         ],
       })
+    }),
+  )
+
+  it.effect("maps required and closed questions so an incomplete group is rejected", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      const registry = yield* Tool.Service
+      yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-question-required",
+          name: "question",
+          input: {
+            questions: [
+              {
+                question: "Mode?",
+                header: "Mode",
+                options: [{ label: "A", description: "a" }],
+                required: true,
+                custom: false,
+              },
+              { question: "Notes?", header: "Notes", options: [] },
+            ],
+          },
+        },
+      })
+      const fields = capturedInput()!.fields
+      expect(fields[0]).toMatchObject({ key: "q0", required: true, custom: false })
+      expect(fields[1]).toMatchObject({ key: "q1", custom: true })
+      expect(fields[1]).not.toHaveProperty("required")
+      expect(Form.validateAnswer(fields, { q1: "x" })).toBe("Missing required form field: q0")
+      expect(Form.validateAnswer(fields, { q0: "B" })).toBe("Invalid option for form field: q0")
+      expect(Form.validateAnswer(fields, { q0: "A" })).toBeUndefined()
     }),
   )
 
@@ -258,6 +300,73 @@ describe("QuestionTool", () => {
         expect(error).toBeInstanceOf(QuestionTool.CancelledError)
         expect(error).toHaveProperty("message", "The user dismissed this question")
       }
+    }),
+  )
+
+  it.effect("maps every interaction kind to one atomic form", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      const registry = yield* Tool.Service
+      yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-question-kinds",
+          name: "question",
+          input: {
+            questions: [
+              { question: "Proceed?", header: "Proceed", options: [], kind: "confirm" },
+              { question: "Name?", header: "Name", options: [{ label: "x", description: "x" }], kind: "text" },
+              { question: "Pick", header: "Pick", options: [{ label: "a", description: "a" }], kind: "multi" },
+              { question: "One", header: "One", options: [{ label: "a", description: "a" }] },
+            ],
+          },
+        },
+      })
+      const fields = capturedInput()!.fields
+      expect(fields[0]).toMatchObject({ type: "string", custom: false, options: [{ value: "Yes" }, { value: "No" }] })
+      expect(fields[1]).toMatchObject({ type: "string", custom: true, options: [] })
+      expect(fields[2]).toMatchObject({ type: "multiselect" })
+      expect(fields[3]).toMatchObject({ type: "string" })
+      expect(Form.validateAnswer(fields, { q0: "Maybe", q1: "n", q2: ["a"], q3: "a" })).toBe(
+        "Invalid option for form field: q0",
+      )
+      expect(Form.validateAnswer(fields, { q0: "Yes", q1: "n", q2: ["a"], q3: "a" })).toBeUndefined()
+    }),
+  )
+
+  it.effect("expires an unanswered form, cancels it and tells the model", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      hang = true
+      interrupted = false
+      yield* Effect.addFinalizer(() => Effect.sync(() => (hang = false)))
+      const registry = yield* Tool.Service
+      const fiber = yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-question-expiry",
+          name: "question",
+          input: { ...questionInput, expiresInSeconds: 30 },
+        },
+      }).pipe(Effect.forkScoped)
+      yield* TestClock.adjust("29 seconds")
+      expect(interrupted).toBe(false)
+      expect(typeof capturedInput()?.metadata?.expiresAt).toBe("number")
+      yield* TestClock.adjust("2 seconds")
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        status: "completed",
+        output: { answers: [[]] },
+        metadata: { status: "expired" },
+      })
+      expect(interrupted).toBe(true)
     }),
   )
 })

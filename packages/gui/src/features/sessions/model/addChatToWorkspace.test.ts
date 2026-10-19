@@ -171,4 +171,35 @@ describe("applyAddToChatRequest: file-only tab", () => {
 
     expect(result).toBeNull()
   })
+
+  it("carries files into the new chat when no session pane is mounted", () => {
+    const tab = fileOnlyTab("tab1", "/current/project")
+    const png = new File(["x"], "sketch.png", { type: "image/png" })
+    const result = applyAddToChatRequest({
+      sessions: [],
+      tabs: [tab],
+      activeTabId: "tab1",
+      projectCwd: "/current/project",
+      text: "Turn the sketch into a diagram",
+      mode: "plain",
+      files: [png],
+    })
+
+    expect(newChat(result!).composerFiles).toEqual([png])
+    expect(newChat(result!).composerSeed).toContain("Turn the sketch")
+  })
+
+  it("opens a chat for files alone", () => {
+    const png = new File(["x"], "sketch.png", { type: "image/png" })
+    const result = applyAddToChatRequest({
+      sessions: [],
+      tabs: [fileOnlyTab("tab1", "/current/project")],
+      activeTabId: "tab1",
+      projectCwd: "/current/project",
+      text: "",
+      files: [png],
+    })
+
+    expect(newChat(result!).composerFiles).toEqual([png])
+  })
 })

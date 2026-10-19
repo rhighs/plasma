@@ -79,6 +79,26 @@ it.live("lists, creates, posts to and reads channels as the user", () =>
       status: 400,
       body: { _tag: "InvalidRequestError" },
     })
+    const postID = "chp_retry000000000000000000"
+    const retry = { id: postID, text: "retried" }
+    const sent = yield* call<{ post: Post & { id: string } }>(
+      "POST",
+      `/api/session/${root}/channel/${channelID}/post`,
+      retry,
+    )
+    const resent = yield* call<{ post: Post & { id: string } }>(
+      "POST",
+      `/api/session/${root}/channel/${channelID}/post`,
+      retry,
+    )
+    expect(sent.body.post.id).toBe(postID)
+    expect(resent).toMatchObject({ status: 200, body: { post: sent.body.post, pushed: 0 } })
+    expect(
+      (yield* call<{ data: Post[] }>("GET", `/api/session/${root}/channel/${channelID}/post?since=2`)).body.data,
+    ).toHaveLength(1)
+    expect(
+      yield* call("POST", `/api/session/${root}/channel/${channelID}/post`, { id: postID, text: "different" }),
+    ).toMatchObject({ status: 400, body: { _tag: "InvalidRequestError" } })
     expect((yield* call("GET", "/api/session/ses_missing/channel")).status).toBe(404)
   }),
 )

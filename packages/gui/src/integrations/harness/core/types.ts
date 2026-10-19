@@ -8,7 +8,7 @@ import type {
   TurnIntent,
   TurnMetrics,
 } from "../../../features/sessions/model/session"
-import type { UserQuestion } from "../../../features/sessions/model/userQuestion"
+import type { UserQuestion, UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 
 export type HarnessEvent =
   | { type: "session.started" }
@@ -115,6 +115,8 @@ export type HarnessEvent =
       questions: UserQuestion[]
       callId?: string
       autoResolveAt?: number
+      draftKey?: string
+      expiresAt?: number
     }
   | {
       type: "question.updated"
@@ -124,7 +126,8 @@ export type HarnessEvent =
   | {
       type: "question.resolved"
       requestId: number
-      decision: "answered" | "skipped" | "cancelled"
+      decision: "answered" | "skipped" | "cancelled" | "expired"
+      reply?: UserQuestionReply
     }
   | {
       type: "tasks.updated"

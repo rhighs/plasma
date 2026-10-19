@@ -260,6 +260,159 @@
         },
         "description": "Retrieve currently registered agents.",
         "summary": "List agents"
+      },
+      "post": {
+        "tags": ["agent"],
+        "operationId": "agent.save",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Agent.Info"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | AgentNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Save the agent a session runs as a durable agent definition file in project or global scope, recording the session as provenance. Credentials are never written.",
+        "summary": "Save agent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^(?:sc_|ses)"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": ["project", "global"]
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": ["sessionID", "id", "scope"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/api/agent/{agentID}": {
@@ -371,6 +524,163 @@
         },
         "description": "Retrieve a single currently registered agent.",
         "summary": "Get agent"
+      },
+      "patch": {
+        "tags": ["agent"],
+        "operationId": "agent.update",
+        "parameters": [
+          {
+            "name": "agentID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Agent.Info"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "AgentNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Edit the definition file of a previously saved agent.",
+        "summary": "Update saved agent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "system": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "steps": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  },
+                  "timeout": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/api/plugin": {
@@ -5256,6 +5566,99 @@
         "summary": "Get session messages"
       }
     },
+    "/api/model/catalog": {
+      "get": {
+        "tags": ["model"],
+        "operationId": "model.safeCatalog",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Model.Catalog"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Return configured models, variants and effective default without provider credentials or model request overlays.",
+        "summary": "List browser-safe provider and model metadata"
+      }
+    },
     "/api/model": {
       "get": {
         "tags": ["model"],
@@ -9042,7 +9445,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Skill.Info"
+                        "$ref": "#/components/schemas/Skill.ListEntry"
                       }
                     }
                   },
@@ -9075,6 +9478,277 @@
         },
         "description": "Retrieve currently registered skills.",
         "summary": "List skills"
+      }
+    },
+    "/api/watch": {
+      "get": {
+        "tags": ["watch"],
+        "operationId": "watch.list",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:sc_|ses)"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Watch.Info"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List watchers, optionally restricted to one Session. A stopped watcher keeps its row until the process drops it. Experimental: may change without compatibility guarantees.",
+        "summary": "List watchers"
+      },
+      "post": {
+        "tags": ["watch"],
+        "operationId": "watch.start",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Watch.Info"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Supervise a command for a Session. Matching output is batched into at most one queued Session item per window; a stopped or unknown Session ends the watcher. Experimental: may change without compatibility guarantees.",
+        "summary": "Start a watcher",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^(?:sc_|ses)"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string"
+                  },
+                  "idleTimeoutMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "maxRuntimeMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "maxInjections": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "workflow": {
+                    "type": "string"
+                  }
+                },
+                "required": ["sessionID", "command"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/watch/{watchID}/stop": {
+      "post": {
+        "tags": ["watch"],
+        "operationId": "watch.stop",
+        "parameters": [
+          {
+            "name": "watchID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^wch_"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Watch.Info"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Stop a watcher and kill its command. Returns null when the watcher is unknown. Experimental: may change without compatibility guarantees.",
+        "summary": "Stop a watcher"
       }
     },
     "/api/rpc/{rpcID}/{method}": {
@@ -12733,6 +13407,324 @@
         }
       }
     },
+    "/api/report/endurance": {
+      "post": {
+        "tags": ["report"],
+        "operationId": "report.endurance",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ref": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["ref", "title"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Create one issue through a configured Endurance MCP server from an explicitly confirmed, server-redacted payload. Retrying with the same key replays the original issue, and the result is returned only after the created issue is read back.",
+        "summary": "File a report on Endurance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [true]
+                  },
+                  "server": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "board": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 128
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                  },
+                  "expected": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "actual": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "steps": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "maxLength": 60000
+                  }
+                },
+                "required": ["confirm", "server", "board", "key", "title", "expected", "actual", "steps", "evidence"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/config/settings": {
+      "get": {
+        "tags": ["config"],
+        "operationId": "config.safeSettings",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ConfigSettings.Summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSettings.Summary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Return only catalog-verified model selections and safe metadata, not expanded configuration or credentials.",
+        "summary": "Get safe location-effective settings"
+      },
+      "patch": {
+        "tags": ["config"],
+        "operationId": "config.updateSafeSettings",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError | ConfigInvalidError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConfigInvalidErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConfigGlobalInvalidError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigGlobalInvalidErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Patch only global model selections verified against the current model catalog; project overrides are unchanged.",
+        "summary": "Update safe global settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigSettings.Patch"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/config": {
       "get": {
         "tags": ["config"],
@@ -13846,7 +14838,7 @@
             }
           }
         },
-        "description": "Post to a channel as the user; @name and @channel notify.",
+        "description": "Post to a channel as the user; @name and @channel notify. A repeated post id with the same content returns the original post.",
         "summary": "Post to channel",
         "requestBody": {
           "content": {
@@ -13854,6 +14846,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^chp_"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "text": {
                     "type": "string"
                   },
@@ -14308,6 +15311,92 @@
           },
           "required": true
         }
+      }
+    },
+    "/api/workflow": {
+      "get": {
+        "tags": ["workflow"],
+        "operationId": "workflow.recent",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?:sc_|ses)"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs this session owns. When omitted, returns runs across sessions."
+            },
+            "required": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Maximum number of runs to return, newest first. Defaults to 20."
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Workflow.Run"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Recent workflow runs across sessions, newest first, optionally for one session.",
+        "summary": "List recent workflow runs"
       }
     },
     "/api/session/{sessionID}/workflow/interrupt": {
@@ -14986,9 +16075,46 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/Permission.Ruleset"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/Agent.Provenance"
           }
         },
         "required": ["id", "name", "request", "mode", "hidden", "permissions"],
+        "additionalProperties": false
+      },
+      "Agent.Provenance": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          },
+          "title": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "type": "string",
+                "pattern": "^(?:sc_|ses)"
+              },
+              "agent": {
+                "type": "string"
+              }
+            },
+            "required": ["sessionID"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["sessionID", "date", "agent"],
         "additionalProperties": false
       },
       "AgentNotFoundErrorEncoded": {
@@ -15265,6 +16391,9 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/Permission.Ruleset"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/Agent.Provenance"
           }
         },
         "additionalProperties": false
@@ -17359,6 +18488,143 @@
         "required": ["_tag", "path", "message"],
         "additionalProperties": false
       },
+      "ConfigSettings.Patch": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Model.Ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_tiers": {
+            "type": "object",
+            "properties": {
+              "fast": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Model.Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "standard": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Model.Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "strong": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Model.Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "agents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Model.Ref"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["model"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfigSettings.Summary": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "modelSource": {
+            "type": "string",
+            "enum": ["configured", "default", "unavailable"]
+          },
+          "globalModel": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "globalDiffers": {
+            "type": "boolean"
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tier": {
+                  "type": "string",
+                  "enum": ["fast", "standard", "strong"]
+                },
+                "model": {
+                  "$ref": "#/components/schemas/Model.Ref"
+                },
+                "globalModel": {
+                  "$ref": "#/components/schemas/Model.Ref"
+                },
+                "globalDiffers": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["tier", "globalDiffers"],
+              "additionalProperties": false
+            }
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "model": {
+                  "$ref": "#/components/schemas/Model.Ref"
+                },
+                "globalModel": {
+                  "$ref": "#/components/schemas/Model.Ref"
+                },
+                "globalDiffers": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["id", "model", "globalDiffers"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["modelSource", "globalDiffers", "tiers", "agents"],
+        "additionalProperties": false
+      },
       "ConfigShell.Option": {
         "type": "object",
         "properties": {
@@ -19334,6 +20600,60 @@
           }
         },
         "required": ["tools", "input", "output"],
+        "additionalProperties": false
+      },
+      "Model.Catalog": {
+        "type": "object",
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"],
+              "additionalProperties": false
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "providerID": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "variants": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "contextWindow": {
+                  "type": "integer"
+                }
+              },
+              "required": ["id", "providerID", "name", "variants", "contextWindow"],
+              "additionalProperties": false
+            }
+          },
+          "defaultModel": {
+            "$ref": "#/components/schemas/Model.Ref"
+          }
+        },
+        "required": ["providers", "models"],
         "additionalProperties": false
       },
       "Model.Compatibility": {
@@ -22902,7 +24222,7 @@
         "required": ["_tag", "id", "message"],
         "additionalProperties": false
       },
-      "Skill.Info": {
+      "Skill.ListEntry": {
         "type": "object",
         "properties": {
           "id": {
@@ -22922,9 +24242,34 @@
           },
           "content": {
             "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Skill.Usage"
           }
         },
-        "required": ["id", "name", "path", "content"],
+        "required": ["id", "name", "path", "content", "usage"],
+        "additionalProperties": false
+      },
+      "Skill.Usage": {
+        "type": "object",
+        "properties": {
+          "loads": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastUsedAt": {
+            "type": "number"
+          },
+          "lastSessionID": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          },
+          "lastCaller": {
+            "type": "string",
+            "enum": ["tool", "user"]
+          }
+        },
+        "required": ["loads"],
         "additionalProperties": false
       },
       "SkillNotFoundErrorEncoded": {
@@ -23339,6 +24684,97 @@
         "type": "string",
         "enum": ["working", "branch", "committed"]
       },
+      "Watch.Info": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^wch_"
+          },
+          "sessionID": {
+            "type": "string",
+            "pattern": "^(?:sc_|ses)"
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["running", "paused", "stopped"]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "idleTimeoutMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxRuntimeMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "restarts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "injections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxInjections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "workflowRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "suppressed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastLine": {
+            "type": "string"
+          },
+          "spool": {
+            "type": "string"
+          },
+          "started": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "sessionID",
+          "command",
+          "cwd",
+          "state",
+          "idleTimeoutMs",
+          "maxRuntimeMs",
+          "restarts",
+          "injections",
+          "maxInjections",
+          "workflowRuns",
+          "matched",
+          "suppressed",
+          "started"
+        ],
+        "additionalProperties": false
+      },
       "WebSearch.Provider": {
         "type": "object",
         "properties": {
@@ -23402,6 +24838,12 @@
           "description": {
             "type": "string"
           },
+          "phases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Workflow.Phase"
+            }
+          },
           "source": {
             "type": "string",
             "enum": ["builtin", "project", "global", "dynamic"]
@@ -23427,6 +24869,19 @@
           }
         },
         "required": ["run", "steps"],
+        "additionalProperties": false
+      },
+      "Workflow.Phase": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": ["title"],
         "additionalProperties": false
       },
       "Workflow.Run": {
@@ -23734,6 +25189,10 @@
       "description": "Experimental skill routes."
     },
     {
+      "name": "watch",
+      "description": "Watcher routes."
+    },
+    {
       "name": "rpc",
       "description": "Plugin RPC routes."
     },
@@ -23774,6 +25233,10 @@
     {
       "name": "websearch",
       "description": "Location-scoped web search routes."
+    },
+    {
+      "name": "report",
+      "description": "Location-scoped user-confirmed reporting routes."
     },
     {
       "name": "config",
