@@ -30,6 +30,7 @@ export function packageName(value: string | undefined): string | undefined
 export function packageName(value: string | undefined) {
   // Native provider entrypoints can persist in user configuration across the npm scope migration.
   if (value?.startsWith("@opencode-ai/ai/")) return value.replace("@opencode-ai/", "@supercode/")
+  if (value?.startsWith("@opencode/ai/")) return value.replace("@opencode/", "@supercode/")
   if (value === undefined || !isAISDK(value)) return value
   return value.slice(AISDK_PREFIX.length)
 }
