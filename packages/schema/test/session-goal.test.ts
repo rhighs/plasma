@@ -21,7 +21,7 @@ test("start asks the agent to begin and marks the synthetic message", () => {
 test("goal metadata keeps the session's other metadata", () => {
   const metadata = SessionGoal.withGoal({ theme: "dark" }, { text: "Ship the parser", status: "active" })
   expect(metadata).toEqual({ theme: "dark", goal: { text: "Ship the parser", status: "active" } })
-  expect(SessionGoal.withGoal(metadata, undefined)).toEqual({ theme: "dark" })
+  expect(SessionGoal.withGoal<unknown>(metadata, undefined)).toEqual({ theme: "dark" })
 })
 
 test("goal metadata keeps recorded acceptance criteria and evidence", () => {
