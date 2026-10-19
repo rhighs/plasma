@@ -164,8 +164,8 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     },
     async compactContext(input) {
       const bound = binding(input.sessionId)
-      if (!bound.sessionId) return
-      await transport.prompt({ sessionID: bound.sessionId, text: "/compact" })
+      if (!bound.sessionId) throw new Error("No Supercode session is bound")
+      await transport.compact(bound.sessionId)
     },
     /**
      * An isolated side-question thread. The session is real and resumable:

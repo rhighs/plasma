@@ -67,6 +67,7 @@ export type SupercodeTransport = {
   }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
   interrupt(sessionID: string): Promise<void>
+  compact(sessionID: string): Promise<void>
   permissions(sessionID: string): Promise<SupercodePermission[]>
   reply(input: { sessionID: string; requestID: string; decision: "once" | "always" | "reject" }): Promise<void>
   /** Durable, replayable activity for one session. `onSettled` fires when a turn ends. */
@@ -258,6 +259,11 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) return
       await ensured.session.interrupt({ sessionID })
+    },
+    async compact(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.session.compact({ sessionID })
     },
     async permissions(sessionID) {
       const ensured = await ensureClient()
