@@ -144,6 +144,9 @@ import {
 } from "./modeCommands"
 import { BTW_COMMAND, consumeBtwCommand, consumeBtwPrefix, supportsBtwHarness } from "../model/btw"
 import { COMPACT_COMMAND, isCompactCommand } from "../model/compact"
+import { GOAL_COMMAND, goalStartPrompt, parseGoalCommand } from "../model/goal"
+import { useSessionGoal } from "../model/useSessionGoal"
+import { GoalChip } from "./GoalChip"
 import {
   consumeSessionFolderCommand,
   isSessionFolderCommand,
@@ -431,6 +434,7 @@ export function Composer({
   const [mcpStatus, setMcpStatus] = useState<Map<string, string>>(new Map())
   const [mcpLoading, setMcpLoading] = useState(false)
   const [mcpError, setMcpError] = useState("")
+  const goalSession = useSessionGoal(harness, sessionId, busy)
   const supercodeMcp = useSupercodeMcp(executionCwd, mcpPickerOpen && harness === "supercode")
   const [selectedMcp, setSelectedMcp] = useState<McpTag[]>(() => (sessionId ? getComposerMcpTags(sessionId) : []))
   const mcpInsertAt = useRef<number | null>(null)
@@ -498,6 +502,7 @@ export function Composer({
             PLAN_COMMAND,
             ...(canSaveDraft && onSaveDraft ? [DRAFT_COMMAND] : []),
             COMPACT_COMMAND,
+            ...(goalSession.enabled ? [GOAL_COMMAND] : []),
             ...(supportsBtwHarness(harness) ? [BTW_COMMAND] : []),
             ...skills.filter(
               (skill) =>
@@ -510,6 +515,7 @@ export function Composer({
                 (skill.kind === "native" ||
                   (skill.name !== PLAN_COMMAND.name &&
                     skill.name !== COMPACT_COMMAND.name &&
+                    skill.name !== GOAL_COMMAND.name &&
                     skill.name !== SESSION_FOLDER_COMMAND.name &&
                     skill.name !== MCP_COMMAND.name &&
                     skill.name !== ORCHESTRATOR_COMMAND.name &&
@@ -517,7 +523,7 @@ export function Composer({
                     skill.name !== BTW_COMMAND.name)),
             ),
           ],
-    [harness, skills, remote, remoteFeatures?.plan, hideTopBar, canSaveDraft, onSaveDraft],
+    [harness, skills, remote, remoteFeatures?.plan, hideTopBar, canSaveDraft, onSaveDraft, goalSession.enabled],
   )
   const skillLimit = hasNativeCommands(harness) ? Number.POSITIVE_INFINITY : undefined
   const rankedSkills = rankSkills(slashItems, slash?.query ?? "", skillLimit)
@@ -1259,6 +1265,26 @@ export function Composer({
       return
     }
 
+    const goalCommand = goalSession.enabled ? parseGoalCommand(value) : undefined
+    if (goalCommand) {
+      void goalSession.run(goalCommand).then((text) => {
+        if (text) onSubmit(goalStartPrompt(text), [])
+      })
+      if (!ref.current) return
+      pasteGenerationRef.current += 1
+      ref.current.value = ""
+      ref.current.style.height = "auto"
+      setDraft("")
+      onDraftChange?.("")
+      setPlusOpen(false)
+      setSlash(null)
+      setMention(null)
+      setCreatingSkill(false)
+      setCreateError(null)
+      syncHasValue("", attachmentsRef.current)
+      return
+    }
+
     const command = consumePlanCommand(folderCommand.matched && sessionFolderSelected ? folderCommand.text : value)
     const orchestratorCommand =
       !remote && !hideTopBar && !command.planning
@@ -1403,6 +1429,9 @@ export function Composer({
       e.key === "Enter" &&
       !e.shiftKey &&
       (isCompactCommand(e.currentTarget.value) ||
+        (goalSession.enabled &&
+          e.currentTarget.value.trim().toLowerCase() !== "/goal" &&
+          parseGoalCommand(e.currentTarget.value) !== undefined) ||
         isMcpCommand(e.currentTarget.value) ||
         isSessionFolderCommand(e.currentTarget.value))
     ) {
@@ -1832,7 +1861,8 @@ export function Composer({
                   />
                 </>
               )}
-              <div className="ml-auto flex shrink-0 items-center">
+              <div className="ml-auto flex min-w-0 items-center">
+                <GoalChip goal={goalSession.goal} notice={goalSession.notice} />
                 <ContextMeter
                   usage={context}
                   onCompact={compactSupported && !worktreeRemoved ? onCompactContext : undefined}

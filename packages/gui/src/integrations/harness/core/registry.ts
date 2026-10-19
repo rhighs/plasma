@@ -5,6 +5,7 @@ import type { PrContent } from "../../../features/source-control/model/gitText"
 import { hasLiveCatalog } from "../../../features/sessions/model/models"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 import type { NativeCommandProvider } from "./nativeCommands"
+import type { SessionGoal } from "@supercode/schema/session-goal"
 import type { SupercodeSkill } from "../providers/supercode/supercodeTransport"
 import type {
   ApprovalDecision,
@@ -55,6 +56,11 @@ export type HarnessAdapter = {
   sendTurn(input: SendTurnInput): Promise<void>
   /** Trigger provider-owned compaction outside Supercode's normal user-turn path. */
   compactContext?(input: CompactContextInput): Promise<void>
+  /** Server-owned session goal: read it, replace it with a new condition, or clear it with `undefined`. */
+  goal?: {
+    read(threadId: string): Promise<SessionGoal.Info | undefined>
+    write(threadId: string, text: string | undefined): Promise<void>
+  }
   /** Rewind provider state so the last user turn can be replaced. */
   rewindLastTurn?(input: RewindLastTurnInput): Promise<RewindLastTurnResult>
   steerTurn(input: SteerTurnInput): Promise<void>
@@ -291,6 +297,21 @@ export function compactHarnessContext(input: CompactContextInput & { harness: Ha
       scheduleIdlePark(input.harness, input.sessionId)
     }
   })
+}
+
+export function canGoalHarness(id: HarnessId): boolean {
+  const adapter = adapters.get(id)
+  return adapter?.live === true && adapter.goal != null
+}
+
+export function readHarnessGoal(harness: HarnessId, sessionId: string): Promise<SessionGoal.Info | undefined> {
+  return requireHarness(harness).goal?.read(sessionId) ?? Promise.resolve(undefined)
+}
+
+export function writeHarnessGoal(harness: HarnessId, sessionId: string, text: string | undefined): Promise<void> {
+  const goal = requireHarness(harness).goal
+  if (!goal) return Promise.reject(new Error(`${harness} does not support session goals`))
+  return goal.write(sessionId, text)
 }
 
 export function canSteerHarness(id: HarnessId): boolean {

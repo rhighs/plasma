@@ -162,6 +162,18 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     listSkills(directory) {
       return transport.skills(directory)
     },
+    goal: {
+      async read(threadId) {
+        const bound = sessions.get(threadId)
+        if (!bound?.sessionId) return undefined
+        return transport.sessionGoal(bound.sessionId)
+      },
+      async write(threadId, text) {
+        const bound = sessions.get(threadId)
+        if (!bound?.sessionId) throw new Error("Send a message first so the session exists on the server")
+        await transport.writeGoal(bound.sessionId, text)
+      },
+    },
     async compactContext(input) {
       const bound = binding(input.sessionId)
       if (!bound.sessionId) return

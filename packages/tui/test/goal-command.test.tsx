@@ -128,3 +128,29 @@ test("ctrl+x shift+g deletes the goal from session metadata", async () => {
     },
   ])
 })
+
+test("/goal status reports the goal without writing anything", async () => {
+  await using app = await fixture({ theme: "dark", goal: { text: "Ship the parser", status: "paused" } })
+  app.setup.mockInput.typeText("/goal status")
+  app.setup.mockInput.pressEnter()
+  await app.setup.waitForFrame((frame) => frame.includes("Goal paused: Ship the parser"))
+  expect(app.requests).toEqual([])
+})
+
+test("/goal clear removes the goal from session metadata", async () => {
+  await using app = await fixture({ theme: "dark", goal: { text: "Ship the parser", status: "active" } })
+  app.setup.mockInput.typeText("/goal clear")
+  app.setup.mockInput.pressEnter()
+  await app.setup.waitFor(() => app.requests.length === 1)
+  expect(app.requests).toEqual([
+    { method: "PATCH", path: "/api/session/ses_goal", body: { metadata: { theme: "dark" } } },
+  ])
+})
+
+test("/goal clear without a goal says so and writes nothing", async () => {
+  await using app = await fixture()
+  app.setup.mockInput.typeText("/goal clear")
+  app.setup.mockInput.pressEnter()
+  await app.setup.waitForFrame((frame) => frame.includes("No goal set"))
+  expect(app.requests).toEqual([])
+})

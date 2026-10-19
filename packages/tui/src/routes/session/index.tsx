@@ -51,7 +51,6 @@ import { DialogExecute } from "./dialog-execute"
 import { RetryProvider } from "../../component/retry-provider"
 import { DialogSessionContext } from "../../component/dialog-session-context"
 import { SessionGoal } from "@supercode/schema/session-goal"
-import { goalMetadata, goalSet } from "../../util/goal"
 import { mailboxText } from "../../util/mailbox"
 import { channelText } from "../../util/channel"
 import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
@@ -1019,7 +1018,7 @@ export function Session(props: {
     },
   ]
 
-  // `/goal` sets the condition; the leader shortcut deletes it. Nothing else.
+  // `/goal <condition>` sets it, `/goal status` reports it, `/goal clear` or the leader shortcut deletes it.
   const promptGoal = (_sessionID: string, current?: SessionGoal.Info) =>
     dialog.replace(() => (
       <DialogPrompt
@@ -1048,22 +1047,33 @@ export function Session(props: {
   const runGoal = (input?: string) => {
     const info = goalSession()
     if (!info) return
-    const text = input?.trim()
-    if (!text) return promptGoal(info.id, SessionGoal.fromMetadata(info.metadata))
-    const goal = goalSet(text)
+    if (!input?.trim()) return promptGoal(info.id, SessionGoal.fromMetadata(info.metadata))
+    const cmd = SessionGoal.command(input)
+    if (cmd.type === "status")
+      return toast.show({
+        message: SessionGoal.summary(SessionGoal.fromMetadata(info.metadata)),
+        variant: "info",
+        duration: 5000,
+      })
+    if (cmd.type === "clear") return deleteGoal()
     dialog.clear()
     void client.api.session
-      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, goal.goal) })
-      .then(() => client.api.session.synthetic({ sessionID: info.id, ...goal.start, metadata: { goal: "start" } }))
+      .update({
+        sessionID: info.id,
+        metadata: SessionGoal.withGoal(info.metadata, { text: cmd.text, status: "active" }),
+      })
+      .then(() => client.api.session.synthetic({ sessionID: info.id, ...SessionGoal.start(cmd.text) }))
       .then(() => toast.show({ message: "Goal set", variant: "success", duration: 3000 }))
       .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
   }
 
   const deleteGoal = () => {
     const info = goalSession()
-    if (!info || !SessionGoal.fromMetadata(info.metadata)) return
+    if (!info) return
+    if (!SessionGoal.fromMetadata(info.metadata))
+      return toast.show({ message: SessionGoal.summary(undefined), variant: "info", duration: 3000 })
     void client.api.session
-      .update({ sessionID: info.id, metadata: goalMetadata(info.metadata, undefined) })
+      .update({ sessionID: info.id, metadata: SessionGoal.withGoal(info.metadata, undefined) })
       .then(() => toast.show({ message: "Goal deleted", variant: "success", duration: 3000 }))
       .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
   }

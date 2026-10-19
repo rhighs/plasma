@@ -6,6 +6,7 @@ import type {
   SessionInfo,
   SessionMessageInfo,
 } from "@supercode/client"
+import { SessionGoal } from "@supercode/schema/session-goal"
 import type { HarnessEvent } from "../../core/types"
 import {
   resolveSupercodeEndpoint,
@@ -66,6 +67,9 @@ export type SupercodeTransport = {
     model?: { id: string; providerID: string; variant?: string }
   }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
+  sessionGoal(sessionID: string): Promise<SessionGoal.Info | undefined>
+  /** Replaces the session goal, or removes it when `text` is undefined; other session metadata is kept. */
+  writeGoal(sessionID: string, text: string | undefined): Promise<void>
   interrupt(sessionID: string): Promise<void>
   permissions(sessionID: string): Promise<SupercodePermission[]>
   reply(input: { sessionID: string; requestID: string; decision: "once" | "always" | "reject" }): Promise<void>
@@ -252,6 +256,20 @@ export function createSupercodeTransport(options?: {
         id: input.id ?? null,
         text: input.text,
         ...(input.skills?.length ? { skills: input.skills.map((id) => ({ id })) } : {}),
+      })
+    },
+    async sessionGoal(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return SessionGoal.fromMetadata((await ensured.session.get({ sessionID })).metadata)
+    },
+    async writeGoal(sessionID, text) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const session = await ensured.session.get({ sessionID })
+      await ensured.session.update({
+        sessionID,
+        metadata: SessionGoal.withGoal(session.metadata, text === undefined ? undefined : { text, status: "active" }),
       })
     },
     async interrupt(sessionID) {

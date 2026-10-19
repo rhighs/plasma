@@ -42,6 +42,8 @@ export function helpSections(shortcuts: ShortcutLookup, commands: readonly HelpC
       title: "goals",
       rows: [
         ["/goal <condition>", "keep working until it holds"],
+        ["/goal status", "show the goal's state"],
+        ["/goal clear", "delete the goal"],
         [deleteGoal ?? "ctrl+x shift+g", "delete the goal"],
       ],
     },
