@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { SUPERCODE_CONNECTION_CHANGE_EVENT } from "../../../integrations/harness/providers/supercode/supercodeTransport"
-import { listSupercodeMcp, type SupercodeMcpServer } from "./supercodeMcp"
+import {
+  SUPERCODE_CONNECTION_CHANGE_EVENT,
+  type SupercodeMcpAction,
+} from "../../../integrations/harness/providers/supercode/supercodeTransport"
+import {
+  actSupercodeMcp,
+  addSupercodeMcp,
+  listSupercodeMcp,
+  parseSupercodeMcpConfig,
+  type SupercodeMcpServer,
+} from "./supercodeMcp"
 
 export function useSupercodeMcp(directory: string, enabled = true) {
   const [servers, setServers] = useState<SupercodeMcpServer[]>([])
   const [loading, setLoading] = useState(enabled)
   const [error, setError] = useState("")
+  const [busy, setBusy] = useState("")
+  const [actionError, setActionError] = useState("")
   const generation = useRef(0)
 
   const refresh = useCallback(async () => {
@@ -38,5 +49,57 @@ export function useSupercodeMcp(directory: string, enabled = true) {
     }
   }, [enabled, refresh])
 
-  return { servers: enabled ? servers : [], loading: enabled && loading, error: enabled ? error : "", refresh }
+  const mutate = useCallback(
+    async (name: string, fn: () => Promise<void>) => {
+      setBusy(name)
+      setActionError("")
+      try {
+        await fn()
+        await refresh()
+        return true
+      } catch {
+        setActionError(`Could not update ${name}. The server may have restarted or the entry no longer exists.`)
+        await refresh()
+        return false
+      } finally {
+        setBusy("")
+      }
+    },
+    [refresh],
+  )
+
+  const act = useCallback(
+    (name: string, action: SupercodeMcpAction) => mutate(name, () => actSupercodeMcp(directory, name, action)),
+    [directory, mutate],
+  )
+
+  const add = useCallback(
+    async (name: string, text: string) => {
+      try {
+        parseSupercodeMcpConfig(text)
+      } catch (err) {
+        setActionError(
+          err instanceof SyntaxError
+            ? "Configuration is not valid JSON"
+            : err instanceof Error
+              ? err.message
+              : "Invalid configuration",
+        )
+        return false
+      }
+      return mutate(name, () => addSupercodeMcp(directory, name, text))
+    },
+    [directory, mutate],
+  )
+
+  return {
+    servers: enabled ? servers : [],
+    loading: enabled && loading,
+    error: enabled ? error : "",
+    refresh,
+    busy,
+    actionError,
+    act,
+    add,
+  }
 }
