@@ -1,5 +1,5 @@
 import { pathKey } from "../../../shared/lib/paths"
-import { PROJECT_MASCOTS } from "./projectMascots"
+import { findMascot } from "./projectMascots"
 import { TAB_GROUP_COLORS, tabGroupColor } from "../../workspace/model/tabGroups"
 import { notifyProjectPathsChanged } from "./recents"
 
@@ -33,10 +33,7 @@ function normalizeGroup(value: unknown): ProjectGroup | null {
     typeof candidate.customColor === "string" && HEX_COLOR_RE.test(candidate.customColor)
       ? candidate.customColor.toLowerCase()
       : undefined
-  const mascot =
-    typeof candidate.mascot === "string" && PROJECT_MASCOTS.some((item) => item.name === candidate.mascot)
-      ? candidate.mascot
-      : undefined
+  const mascot = typeof candidate.mascot === "string" ? findMascot(candidate.mascot)?.name : undefined
 
   return {
     id: candidate.id,

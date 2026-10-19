@@ -4,10 +4,10 @@ import { buildUnifiedFile } from "../../source-control/model/unifiedDiff"
 import { languageForPath } from "./editorLanguage"
 import { highlightDiffFile, highlightSource } from "./syntaxTokens"
 
-const KEYWORD_DARK = "#ff8ffd"
-const STRING_DARK = "#b4fa72"
-const COMMENT_DARK = "#fefdc2"
-const PROPERTY_DARK = "#d0d1fe"
+const KEYWORD_DARK = "var(--syntax-keyword, #ff8ffd)"
+const STRING_DARK = "var(--syntax-string, #b4fa72)"
+const COMMENT_DARK = "var(--syntax-comment, #fefdc2)"
+const PROPERTY_DARK = "var(--syntax-variable, #d0d1fe)"
 
 describe("highlightSource", () => {
   it("colors script blocks in Vue and Svelte components", async () => {
@@ -48,7 +48,7 @@ describe("highlightSource", () => {
     const language = await languageForPath(".env")
     const lines = highlightSource("# note\nAWS_BUCKET=bucket", language, "dark")
     expect(token(lines[0], "# note")?.color).toBe(COMMENT_DARK)
-    expect(token(lines[1], "AWS_BUCKET")?.color).toBe("#a5d5fe")
+    expect(token(lines[1], "AWS_BUCKET")?.color).toBe("var(--syntax-function, #a5d5fe)")
     expect(token(lines[1], "bucket")?.color).toBeUndefined()
   })
 

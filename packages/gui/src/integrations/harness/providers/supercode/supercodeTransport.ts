@@ -14,6 +14,7 @@ import type {
   WorkflowDetail,
   WorkflowRun1,
   SessionMetadata,
+  ThemeList,
 } from "@supercode/client"
 import type { HarnessEvent } from "../../core/types"
 import type { WorkerSource } from "../../../../features/orchestration/model/workerTree"
@@ -112,6 +113,7 @@ export type SupercodeTransport = {
   mcp(directory?: string): Promise<McpServer[]>
   mcpAct(directory: string, server: string, action: SupercodeMcpAction): Promise<void>
   mcpAdd(directory: string, server: string, config: McpAddInput["config"]): Promise<void>
+  themes(): Promise<ThemeList>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
   projects(): Promise<{ id: string; canonical: string; sandboxes: string[] }[]>
@@ -295,6 +297,11 @@ export function createSupercodeTransport(options?: {
         models: result.models,
         ...(result.defaultModel ? { defaultModel: result.defaultModel } : {}),
       }
+    },
+    async themes() {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.theme.list()
     },
     async settings(directory) {
       const ensured = await ensureClient()

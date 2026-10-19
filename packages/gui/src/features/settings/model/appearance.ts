@@ -2,6 +2,16 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import { hslToRgb, isHexColor, type Rgb } from "../../../shared/lib/colorUtils"
 import { IS_LINUX, IS_MAC } from "../../../platform/tauri/platform"
 import { readFlag, writeFlag } from "./storageFlags"
+import type { ThemeEntry } from "@supercode/client"
+import {
+  applyColorTheme,
+  commitColorTheme,
+  committedColorTheme,
+  loadCachedColorTheme,
+  loadColorThemeId,
+  previewColorTheme,
+  restoreColorTheme,
+} from "./colorTheme"
 import { initFontPrefs } from "./fontPrefs"
 import { applyUiScale, loadUiScale } from "./uiScale"
 import { applyPreparedNewThreadBackground, clearPreparedNewThreadBackground } from "./newThreadBackgroundEffects"
@@ -247,11 +257,13 @@ export function applyThemeTint(hue: number, saturation: number) {
   const nextSaturation = Math.round(clamp(saturation, THEME_SATURATION_MIN, THEME_SATURATION_MAX))
   document.documentElement.style.setProperty("--theme-hue", String(nextHue))
   document.documentElement.style.setProperty("--theme-saturation", `${nextSaturation}%`)
+  applyColorTheme(isLightScheme() ? "light" : "dark")
   refreshNativeTint()
   return { hue: nextHue, saturation: nextSaturation }
 }
 
 const THEME_KEYS = new Set([
+  "supercode.colorTheme",
   ACCENT_COLOR_KEY,
   THEME_HUE_KEY,
   THEME_SATURATION_KEY,
@@ -260,6 +272,8 @@ const THEME_KEYS = new Set([
 ])
 
 function applyStoredTheme() {
+  const cached = loadCachedColorTheme()
+  restoreColorTheme(cached && cached.id === loadColorThemeId() ? cached : null)
   applyAccentColor(loadAccentColor())
   applyThemeTint(loadThemeHue(), loadThemeSaturation())
   applyThemeDarkLightness(loadThemeDarkLightness())
@@ -269,6 +283,7 @@ function applyStoredTheme() {
 export function initAppearance() {
   document.documentElement.classList.toggle("is-mac", IS_MAC)
   applyStoredTheme()
+  if (loadColorThemeId()) void startColorThemeSync()
   watchSystemColorScheme()
   // Settings applies a theme change only to its own window. Other windows
   // hear about it through the storage event, which never fires in the
@@ -326,8 +341,27 @@ export function isLightScheme(): boolean {
   return document.documentElement.classList.contains("theme-light")
 }
 
+async function startColorThemeSync() {
+  const { startColorThemeSync: start } = await import("./colorThemeSync")
+  start()
+}
+
+export function previewColorThemeEntry(entry: ThemeEntry | null) {
+  previewColorTheme(entry)
+  applyThemePreference(loadThemePreference())
+}
+
+export function commitColorThemeEntry(entry: ThemeEntry | null) {
+  commitColorTheme(entry)
+  applyThemePreference(loadThemePreference())
+}
+
+export function revertColorTheme() {
+  previewColorThemeEntry(committedColorTheme())
+}
+
 export function applyThemePreference(value: ThemePreference): ColorScheme {
-  const next = resolveColorScheme(value)
+  const next = applyColorTheme(resolveColorScheme(value))
   document.documentElement.classList.toggle("theme-light", next === "light")
   if (nativeGlassReady) syncNativeGlass(next)
   window.dispatchEvent(new CustomEvent<ColorScheme>(SCHEME_CHANGE_EVENT, { detail: next }))

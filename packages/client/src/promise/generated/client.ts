@@ -116,6 +116,7 @@ import type {
   ModelDefaultOutput,
   GenerateTextInput,
   GenerateTextOutput,
+  ThemeListOutput,
   ProviderListInput,
   ProviderListOutput,
   ProviderGetInput,
@@ -1290,6 +1291,13 @@ export function make(options: ClientOptions) {
             declaredStatuses: [400, 401, 503],
             empty: false,
           },
+          requestOptions,
+        ).then((value) => value.data),
+    },
+    theme: {
+      list: (requestOptions?: RequestOptions) =>
+        request<{ readonly data: ThemeListOutput }>(
+          { method: "GET", path: `/api/theme`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
           requestOptions,
         ).then((value) => value.data),
     },
