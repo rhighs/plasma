@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { Schema } from "effect"
-import { EnduranceReportInput } from "../src/groups/report"
+import { EnduranceReportInput } from "../src/groups/report.js"
 
 const base = {
   server: "endurance",
