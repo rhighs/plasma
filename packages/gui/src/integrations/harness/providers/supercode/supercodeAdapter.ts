@@ -418,6 +418,13 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       if (!bound.sessionId) throw new Error("No Supercode session is bound")
       return transport.contextBreakdown(bound.sessionId)
     },
+    goal: {
+      async read(threadId) {
+        const bound = sessions.get(threadId)
+        if (!bound?.sessionId) return undefined
+        return transport.sessionGoal(bound.sessionId)
+      },
+    },
     async compactContext(input) {
       const bound = binding(input.sessionId)
       if (!bound.sessionId) throw new Error("No Supercode session is bound")

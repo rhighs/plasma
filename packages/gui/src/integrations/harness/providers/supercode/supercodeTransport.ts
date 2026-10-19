@@ -36,6 +36,7 @@ import type {
   WikiIndex,
 } from "@supercode/client"
 import type { PtySocket } from "../../../../features/terminal/model/ptyStream"
+import { SessionGoal } from "@supercode/schema/session-goal"
 import type { HarnessEvent } from "../../core/types"
 import type { WorkerSource } from "../../../../features/orchestration/model/workerTree"
 import {
@@ -266,6 +267,7 @@ export type SupercodeTransport = {
   }): Promise<{ id: string }>
   forkSession(input: { sessionID: string; before: string }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
+  sessionGoal(sessionID: string): Promise<SessionGoal.Info | undefined>
   interrupt(sessionID: string): Promise<void>
   workerSnapshot(rootID: string): Promise<WorkerSnapshot | null>
   presentation(sessionID: string): Promise<PresentationDescriptor>
@@ -846,6 +848,11 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       await ensured.session.synthetic(input)
+    },
+    async sessionGoal(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return SessionGoal.fromMetadata((await ensured.session.get({ sessionID })).metadata)
     },
     async interrupt(sessionID) {
       const ensured = await ensureClient()

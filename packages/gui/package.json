@@ -61,6 +61,7 @@
     "@streamdown/code": "1.1.1",
     "@streamdown/mermaid": "1.0.2",
     "@supercode/client": "workspace:*",
+    "@supercode/schema": "workspace:*",
     "@tauri-apps/api": "2.11.1",
     "@tauri-apps/plugin-dialog": "2.7.2",
     "@tauri-apps/plugin-opener": "2.5.4",

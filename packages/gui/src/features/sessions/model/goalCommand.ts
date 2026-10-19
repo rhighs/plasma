@@ -33,6 +33,7 @@ export function parseGoalCommand(text: string): GoalCommand | undefined {
   if (!arg) return { kind: "view" }
   const word = WORDS.find((w) => w === arg.toLowerCase())
   if (word) return { kind: word }
+  if (arg.toLowerCase() === "status") return { kind: "view" }
   return { kind: "set", text: arg }
 }
 

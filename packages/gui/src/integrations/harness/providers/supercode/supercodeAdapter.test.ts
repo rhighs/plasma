@@ -26,6 +26,7 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     settings: async () => ({ modelSource: "unavailable", globalDiffers: false, tiers: [], agents: [] }),
     updateSettings: async () => undefined,
     sessionModel: async () => undefined,
+    sessionGoal: async () => undefined,
     switchModel: async () => undefined,
     createSession: async () => ({ id: "sc_1" }),
     forkSession: async () => ({ id: "sc_fork" }),

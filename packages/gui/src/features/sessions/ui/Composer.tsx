@@ -152,6 +152,8 @@ import {
 } from "./modeCommands"
 import { BTW_COMMAND, consumeBtwCommand, consumeBtwPrefix, supportsBtwHarness } from "../model/btw"
 import { COMPACT_COMMAND, isCompactCommand } from "../model/compact"
+import { useSessionGoal } from "../model/useSessionGoal"
+import { GoalChip } from "./GoalChip"
 import {
   consumeSessionFolderCommand,
   isSessionFolderCommand,
@@ -460,6 +462,7 @@ export function Composer({
   const [mcpStatus, setMcpStatus] = useState<Map<string, string>>(new Map())
   const [mcpLoading, setMcpLoading] = useState(false)
   const [mcpError, setMcpError] = useState("")
+  const goal = useSessionGoal(harness, sessionId, goalNotice ?? busy)
   const supercodeMcp = useSupercodeMcp(executionCwd, mcpPickerOpen && harness === "supercode")
   const [selectedMcp, setSelectedMcp] = useState<McpTag[]>(() => (sessionId ? getComposerMcpTags(sessionId) : []))
   const mcpInsertAt = useRef<number | null>(null)
@@ -1900,7 +1903,8 @@ export function Composer({
                   />
                 </>
               )}
-              <div className="ml-auto flex shrink-0 items-center">
+              <div className="ml-auto flex min-w-0 items-center">
+                <GoalChip goal={goal} />
                 <ContextMeter
                   usage={context}
                   onCompact={compactSupported && !worktreeRemoved ? onCompactContext : undefined}

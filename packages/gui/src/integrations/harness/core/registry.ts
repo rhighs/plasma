@@ -14,6 +14,7 @@ import type {
   WorkerSnapshot,
   WorkerTranscript,
 } from "../providers/supercode/supercodeTransport"
+import type { SessionGoal } from "@supercode/schema/session-goal"
 import type {
   ApprovalDecision,
   CompactContextInput,
@@ -63,6 +64,10 @@ export type HarnessAdapter = {
   sendTurn(input: SendTurnInput): Promise<void>
   /** Trigger provider-owned compaction outside Supercode's normal user-turn path. */
   compactContext?(input: CompactContextInput): Promise<void>
+  /** Server-owned session goal, read-only here; /goal commands go through runGoal. */
+  goal?: {
+    read(threadId: string): Promise<SessionGoal.Info | undefined>
+  }
   /** Rewind provider state so the last user turn can be replaced. */
   rewindLastTurn?(input: RewindLastTurnInput): Promise<RewindLastTurnResult>
   steerTurn(input: SteerTurnInput): Promise<void>
@@ -326,6 +331,15 @@ export function compactHarnessContext(input: CompactContextInput & { harness: Ha
       scheduleIdlePark(input.harness, input.sessionId)
     }
   })
+}
+
+export function canGoalHarness(id: HarnessId): boolean {
+  const adapter = adapters.get(id)
+  return adapter?.live === true && adapter.goal != null
+}
+
+export function readHarnessGoal(harness: HarnessId, sessionId: string): Promise<SessionGoal.Info | undefined> {
+  return requireHarness(harness).goal?.read(sessionId) ?? Promise.resolve(undefined)
 }
 
 export function canSteerHarness(id: HarnessId): boolean {

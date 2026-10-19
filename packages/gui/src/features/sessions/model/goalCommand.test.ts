@@ -6,6 +6,7 @@ describe("goal command", () => {
     expect(parseGoalCommand("/goal")).toEqual({ kind: "view" })
     expect(parseGoalCommand("  /goal  PAUSE ")).toEqual({ kind: "pause" })
     expect(parseGoalCommand("/goal clear the cache layer")).toEqual({ kind: "set", text: "clear the cache layer" })
+    expect(parseGoalCommand("/goal status")).toEqual({ kind: "view" })
     expect(parseGoalCommand("/goals")).toBeUndefined()
     expect(parseGoalCommand("hello /goal")).toBeUndefined()
   })
