@@ -93,8 +93,8 @@ describe("harness registry", () => {
     await sending
   })
 
-  it("advertises isolated text prompt support by harness", () => {
-    registerBuiltinHarnesses({ native: true })
+  it("advertises isolated text prompt support by harness", async () => {
+    await registerBuiltinHarnesses({ native: true })
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canRunHarnessTextPrompt(id)]))).toEqual({
       supercode: true,
       claude: true,
@@ -102,8 +102,8 @@ describe("harness registry", () => {
     })
   })
 
-  it("exposes the native compaction support matrix", () => {
-    registerBuiltinHarnesses({ native: true })
+  it("exposes the native compaction support matrix", async () => {
+    await registerBuiltinHarnesses({ native: true })
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canCompactHarnessContext(id)]))).toEqual({
       supercode: true,
       claude: true,
@@ -184,8 +184,8 @@ describe("harness registry", () => {
     expect(stopTextPrompt).not.toHaveBeenCalled()
   })
 
-  it("exposes the edit-last-turn support matrix", () => {
-    registerBuiltinHarnesses({ native: true })
+  it("exposes the edit-last-turn support matrix", async () => {
+    await registerBuiltinHarnesses({ native: true })
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canRewindHarnessLastTurn(id)]))).toEqual({
       supercode: false,
       claude: false,
@@ -199,8 +199,8 @@ describe("harness registry", () => {
    * registration must name the same set, or a removal has silently left a
    * dangling reference behind.
    */
-  it("registers exactly the expected provider set", () => {
-    registerBuiltinHarnesses({ native: true })
+  it("registers exactly the expected provider set", async () => {
+    await registerBuiltinHarnesses({ native: true })
     expect([...HARNESSES].sort()).toEqual(["claude", "codex", "supercode"])
     // The adapter map is module-global and other tests register stubs in it;
     // the closed set is the harness list, and every built-in must be in it.

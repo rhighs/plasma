@@ -4,6 +4,7 @@ import { applyGoal, readGoal, withGoal } from "../../../../features/sessions/mod
 import { refreshSupercodeCatalog } from "./supercodeCatalog"
 import type { UserQuestion, UserQuestionReply } from "../../../../features/sessions/model/userQuestion"
 import { answerFromReply, isQuestionForm, questionsFromForm } from "./supercodeQuestions"
+import { createSupercodeGit } from "./supercodeGit"
 import { createSupercodeTransport, type SupercodeTransport } from "./supercodeTransport"
 
 type BoundSession = {
@@ -130,8 +131,82 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     }
   }
 
+  /**
+   * An isolated side-question thread. The session is real and resumable:
+   * asking again in the same thread continues the same server conversation.
+   */
+  const runTextPrompt = async (input: TextPromptInput): Promise<string> => {
+    const status = await transport.connect()
+    if (status !== "connected") throw new Error("No Supercode server is connected")
+
+    const sessionID =
+      input.threadId && input.threadId.length > 0
+        ? input.threadId
+        : (
+            await transport.createSession({
+              title: input.prompt.slice(0, 60),
+              directory: input.cwd,
+              model: modelRef(input.model, input.modelSettings),
+            })
+          ).id
+    if (!input.threadId) input.onThreadId?.(sessionID)
+
+    const abort = new AbortController()
+    const onAbort = () => abort.abort()
+    input.signal?.addEventListener("abort", onAbort, { once: true })
+
+    let text = ""
+    let done = false
+    let settle: () => void = () => undefined
+    const settled = new Promise<void>((resolve) => {
+      settle = () => {
+        if (done) return
+        done = true
+        resolve()
+      }
+    })
+    let onReady: () => void = () => undefined
+    let onReadyError: (error: unknown) => void = () => undefined
+    const ready = new Promise<void>((resolve, reject) => {
+      onReady = resolve
+      onReadyError = reject
+    })
+    const follower = transport
+      .follow(
+        sessionID,
+        abort.signal,
+        (event) => {
+          if (event.type === "message.delta") text += event.text
+          input.onEvent?.(event)
+        },
+        settle,
+        onReady,
+      )
+      .catch((error: unknown) => {
+        onReadyError(error)
+        settle()
+      })
+
+    try {
+      await ready
+      await transport.prompt({ sessionID, text: input.prompt })
+      await (input.timeoutMs === undefined
+        ? settled
+        : Promise.race([settled, new Promise<void>((resolve) => setTimeout(resolve, input.timeoutMs))]))
+      return text
+    } finally {
+      abort.abort()
+      input.signal?.removeEventListener("abort", onAbort)
+      void follower
+    }
+  }
+
+  const gen = createSupercodeGit(runTextPrompt)
+
   return {
     id: "supercode",
+    runTextPrompt,
+    ...gen,
     live: true,
     /**
      * Admits the prompt, then stays pending until the server reports the turn
@@ -298,75 +373,6 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       const bound = binding(input.sessionId)
       if (!bound.sessionId) throw new Error("No Supercode session is bound")
       await transport.compact(bound.sessionId)
-    },
-    /**
-     * An isolated side-question thread. The session is real and resumable:
-     * asking again in the same thread continues the same server conversation.
-     */
-    async runTextPrompt(input: TextPromptInput): Promise<string> {
-      const status = await transport.connect()
-      if (status !== "connected") throw new Error("No Supercode server is connected")
-
-      const sessionID =
-        input.threadId && input.threadId.length > 0
-          ? input.threadId
-          : (
-              await transport.createSession({
-                title: input.prompt.slice(0, 60),
-                directory: input.cwd,
-                model: modelRef(input.model, input.modelSettings),
-              })
-            ).id
-      if (!input.threadId) input.onThreadId?.(sessionID)
-
-      const abort = new AbortController()
-      const onAbort = () => abort.abort()
-      input.signal?.addEventListener("abort", onAbort, { once: true })
-
-      let text = ""
-      let done = false
-      let settle: () => void = () => undefined
-      const settled = new Promise<void>((resolve) => {
-        settle = () => {
-          if (done) return
-          done = true
-          resolve()
-        }
-      })
-      let onReady: () => void = () => undefined
-      let onReadyError: (error: unknown) => void = () => undefined
-      const ready = new Promise<void>((resolve, reject) => {
-        onReady = resolve
-        onReadyError = reject
-      })
-      const follower = transport
-        .follow(
-          sessionID,
-          abort.signal,
-          (event) => {
-            if (event.type === "message.delta") text += event.text
-            input.onEvent?.(event)
-          },
-          settle,
-          onReady,
-        )
-        .catch((error: unknown) => {
-          onReadyError(error)
-          settle()
-        })
-
-      try {
-        await ready
-        await transport.prompt({ sessionID, text: input.prompt })
-        await (input.timeoutMs === undefined
-          ? settled
-          : Promise.race([settled, new Promise<void>((resolve) => setTimeout(resolve, input.timeoutMs))]))
-        return text
-      } finally {
-        abort.abort()
-        input.signal?.removeEventListener("abort", onAbort)
-        void follower
-      }
     },
   }
 }

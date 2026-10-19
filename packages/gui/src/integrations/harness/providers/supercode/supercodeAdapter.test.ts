@@ -483,6 +483,41 @@ describe("supercode adapter", () => {
   })
 })
 
+vi.mock("../../../../platform/tauri/fs", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  gitStagedContext: vi.fn(async () => ({ branch: "main", summary: "a.ts | 1 +", patch: "+x" })),
+}))
+
+describe("supercode adapter text generation", () => {
+  it("generates a commit message through a server session, not a native CLI", async () => {
+    const createSession = vi.fn(async () => ({ id: "sc_msg" }))
+    const prompt = vi.fn(async (_input: { sessionID: string; text: string }) => undefined)
+    const transport = stubTransport({ createSession, prompt })
+    const adapter = createSupercodeAdapter(transport)
+    const emit = (transport as unknown as { emit(sessionID: string, event: HarnessEvent): void }).emit
+    const settle = (transport as unknown as { settle(sessionID: string): void }).settle
+
+    const running = adapter.generateCommitMessage?.("/repo")
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalled())
+    expect(prompt.mock.calls[0]?.[0].sessionID).toBe("sc_msg")
+    expect(prompt.mock.calls[0]?.[0].text).toContain("+x")
+
+    emit("sc_msg", { type: "message.delta", text: '{"subject":"fix(core): handle empty diff","body":"why"}' })
+    settle("sc_msg")
+    await expect(running).resolves.toBe("fix(core): handle empty diff\n\nwhy")
+  })
+
+  it("rejects when the server is not connected", async () => {
+    const adapter = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable" }))
+    await expect(adapter.generateCommitMessage?.("/repo")).rejects.toThrow(/No Supercode server/)
+  })
+
+  it("returns no branch name when generation fails", async () => {
+    const adapter = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable" }))
+    await expect(adapter.generateBranchName?.("/repo", "add a thing")).resolves.toBeNull()
+  })
+})
+
 describe("supercode adapter reconnect", () => {
   it("retries a failed prompt with the same id and reports unknown delivery if it keeps failing", async () => {
     const ids: (string | undefined)[] = []

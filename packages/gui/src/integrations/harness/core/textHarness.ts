@@ -3,7 +3,7 @@ import { isHarnessAvailable } from "./availability"
 import type { PrContent } from "../../../features/source-control/model/gitText"
 import { generateHarnessCommitMessage, generateHarnessPrContent, warmupHarnessText } from "./registry"
 
-const TEXT_HARNESSES: HarnessId[] = ["claude", "codex"]
+const TEXT_HARNESSES: HarnessId[] = ["supercode", "claude", "codex"]
 
 /** Pick the harness used for titles, commit messages, and PR text. */
 export function pickTextHarness(preferred?: HarnessId): HarnessId {
@@ -14,7 +14,7 @@ export function pickTextHarness(preferred?: HarnessId): HarnessId {
   for (const id of ordered) {
     if (isHarnessAvailable(id)) return id
   }
-  return preferred && TEXT_HARNESSES.includes(preferred) ? preferred : "claude"
+  return preferred && TEXT_HARNESSES.includes(preferred) ? preferred : "supercode"
 }
 
 export function warmupText(cwd: string, preferred?: HarnessId): Promise<void> {
