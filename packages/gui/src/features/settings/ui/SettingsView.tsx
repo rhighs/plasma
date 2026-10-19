@@ -1,7 +1,12 @@
 import { invoke } from "@tauri-apps/api/core"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
+import { ColorThemeSettings } from "./ColorThemeSettings"
 import { SupercodeServerSettings } from "./SupercodeServerSettings"
+import { WorktreeCleanup } from "../../workspace/ui/WorktreeCleanup"
+import { WorktreeCreate } from "../../workspace/ui/WorktreeCreate"
+import { RepoTasks } from "../../workspace/ui/RepoTasks"
+import { ServerTerminals } from "../../terminal/ui/ServerTerminals"
 import { ask } from "@tauri-apps/plugin-dialog"
 import {
   ArrowDownCircle,
@@ -131,8 +136,27 @@ import {
   NEW_THREAD_BACKGROUND_EFFECT_DEFAULT,
   type NewThreadBackgroundEffect,
   type TranscriptLayout,
+  commitColorThemeEntry,
 } from "../model/appearance"
 import { pickAndSaveChatBackground, removeChatBackground } from "../../projects/model/chatBackground"
+import {
+  applyFontPrefs,
+  canvasMeasure,
+  FONT_PREFS_DEFAULT,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  FONT_WEIGHTS,
+  fontStack,
+  isProportional,
+  listSystemFonts,
+  loadFontPrefs,
+  localFontQuery,
+  saveFontPrefs,
+  subscribeFontPrefs,
+  type FontPref,
+  type FontPrefs,
+  type FontTarget,
+} from "../model/fontPrefs"
 import {
   applyUiScale,
   loadUiScale,
@@ -279,7 +303,9 @@ import {
   loadDiffViewer,
   loadFileTabMode,
   loadFollowUpBehavior,
+  loadCursorStyle,
   loadFormatOnSave,
+  loadVimMode,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
   loadModelControls,
@@ -302,7 +328,10 @@ import {
   saveDiffViewer,
   saveFileTabMode,
   saveFollowUpBehavior,
+  saveCursorStyle,
   saveFormatOnSave,
+  saveVimMode,
+  type CursorStyle,
   saveGridArcadeEnabled,
   saveLiveAgentsEnabled,
   saveModelControls,
@@ -355,7 +384,9 @@ import {
   type UpdaterSnapshot,
 } from "../../../app/model/updater"
 
+import { AgentsPage } from "../../agents/ui/AgentsPage"
 import { SkillsPage } from "../../skills/ui/SkillsPage"
+import { ConversationsPage } from "../../conversations/ui/ConversationsPage"
 import { ProjectNotificationSettings } from "../../notifications/ui/ProjectNotificationSettings"
 import { WorktreesPage } from "../../source-control/ui/WorktreesPage"
 import { removeWorktree, type RemoveWorktree } from "../../source-control/model/worktrees"
@@ -366,6 +397,14 @@ import type { Session } from "../../sessions/model/session"
  * `SETTINGS_INDEX`. Inbox integrations pass their provider id.
  */
 export type SettingsAnchor = string
+
+function serverSessionLinks(live: Session[] | undefined) {
+  return Object.fromEntries(
+    (live ?? []).flatMap((item) =>
+      item.harness === "supercode" && item.providerSessionId ? [[item.providerSessionId, item.id]] : [],
+    ),
+  )
+}
 
 const settingDomId = (id: string) => `setting-${id}`
 
@@ -516,6 +555,10 @@ export function SettingsView({
               {section === "chat" ? <ChatPage /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
               {section === "assistants" ? <AssistantsPage /> : null}
+              {section === "conversations" ? (
+                <ConversationsPage cwd={cwd} links={serverSessionLinks(liveSessions)} onOpenSession={onOpenSession} />
+              ) : null}
+              {section === "agents" ? <AgentsPage cwd={cwd} /> : null}
               {section === "mcp" ? <McpSettings cwd={cwd} recents={recents} /> : null}
               {section === "providers" ? <ProvidersPage cwd={cwd} recents={recents} /> : null}
               {section === "worktrees" ? (
@@ -837,6 +880,8 @@ function ChatPage() {
   const [modelControls, setModelControls] = useState<ModelControls>(loadModelControls)
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer)
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave)
+  const [vimMode, setVimMode] = useState(loadVimMode)
+  const [cursorStyle, setCursorStyle] = useState<CursorStyle>(loadCursorStyle)
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner)
   const composerAutocorrect = useComposerAutocorrect()
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(loadGridArcadeEnabled)
@@ -879,6 +924,16 @@ function ChatPage() {
   const onFormatOnSave = (next: boolean) => {
     saveFormatOnSave(next)
     setFormatOnSave(next)
+  }
+
+  const onVimMode = (next: boolean) => {
+    saveVimMode(next)
+    setVimMode(next)
+  }
+
+  const onCursorStyle = (next: CursorStyle) => {
+    saveCursorStyle(next)
+    setCursorStyle(next)
   }
 
   const onComposerRunner = (next: boolean) => {
@@ -965,6 +1020,30 @@ function ChatPage() {
           description="Run Prettier on supported files before writing. Off keeps the text you typed, including quote style."
         >
           <Toggle label="Format on save" on={formatOnSave} onChange={onFormatOnSave} />
+        </Row>
+        <Row
+          id="editor-vim"
+          label="Vim mode"
+          description="Modal editing in the file editor: normal, insert and visual modes, motions, operators, search, undo and redo, and :w to save."
+        >
+          <Toggle label="Vim mode" on={vimMode} onChange={onVimMode} />
+        </Row>
+        <Row
+          id="editor-cursor"
+          label="Cursor style"
+          description="Auto uses a block in Vim normal and visual mode and a bar everywhere else. Any other choice applies in every mode."
+        >
+          <Segmented
+            label="Cursor style"
+            value={cursorStyle}
+            options={[
+              { value: "auto", label: "Auto" },
+              { value: "block", label: "Block" },
+              { value: "bar", label: "Bar" },
+              { value: "underline", label: "Underline" },
+            ]}
+            onChange={onCursorStyle}
+          />
         </Row>
       </Group>
 
@@ -1644,11 +1723,19 @@ function useAppearanceSettings(
   const [chatBackgroundBusy, setChatBackgroundBusy] = useState(false)
   const [chatBackgroundError, setChatBackgroundError] = useState<string | null>(null)
   const [uiScale, setUiScale] = useState(loadUiScale)
+  const [fonts, setFonts] = useState(loadFontPrefs)
   const [storedCollapsedProjectRailMode, setStoredCollapsedProjectRailMode] =
     useState<CollapsedProjectRailMode>(loadCollapsedProjectRailMode)
   const collapsedProjectRailMode = controlledCollapsedProjectRailMode ?? storedCollapsedProjectRailMode
 
   useEffect(() => subscribeUiScale(() => setUiScale(loadUiScale())), [])
+  useEffect(() => subscribeFontPrefs(() => setFonts(loadFontPrefs())), [])
+
+  const onFonts = useCallback((next: FontPrefs) => {
+    const saved = saveFontPrefs(next)
+    applyFontPrefs(saved)
+    setFonts(saved)
+  }, [])
 
   const onThemePreference = useCallback((next: ThemePreference) => {
     applyThemePreference(next)
@@ -1791,8 +1878,11 @@ function useAppearanceSettings(
     onNewThreadBackgroundEffect(NEW_THREAD_BACKGROUND_EFFECT_DEFAULT)
     if (chatBackgroundPath) void onClearChatBackground()
     onUiScale(Math.round(UI_SCALE_DEFAULT * 100))
+    onFonts(FONT_PREFS_DEFAULT)
+    commitColorThemeEntry(null)
     onCollapsedProjectRailMode(COLLAPSED_PROJECT_RAIL_MODE_DEFAULT)
   }, [
+    onFonts,
     chatBackgroundPath,
     onBlur,
     onBodyGlass,
@@ -1831,6 +1921,8 @@ function useAppearanceSettings(
     chatBackgroundBusy,
     chatBackgroundError,
     uiScale,
+    fonts,
+    onFonts,
     collapsedProjectRailMode,
     onThemePreference,
     onAccentColor,
@@ -1871,6 +1963,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             ]}
             onChange={appearance.onThemePreference}
           />
+        </Row>
+        <Row
+          id="color-theme"
+          label="Color theme"
+          description="Themes installed on the connected server or contributed by enabled extensions. Selecting one previews it; Apply keeps it."
+        >
+          <ColorThemeSettings />
         </Row>
         <Row
           id="accent-color"
@@ -1993,6 +2092,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
 
       <ChatBackgroundCard appearance={appearance} />
 
+      <FontsCard fonts={appearance.fonts} onChange={appearance.onFonts} />
+
       <Group title="Layout">
         <Row
           id="collapsed-project-rail"
@@ -2037,6 +2138,133 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
       </Group>
     </>
+  )
+}
+
+const FONT_ROWS: { target: FontTarget; label: string; sample: string; cssVar: string }[] = [
+  {
+    target: "ui",
+    label: "Interface font",
+    sample: "The quick brown fox jumps over the lazy dog",
+    cssVar: "--font-sans",
+  },
+  {
+    target: "editor",
+    label: "Editor font",
+    sample: "const total = items.reduce((a, b) => a + b, 0)",
+    cssVar: "--font-mono",
+  },
+  {
+    target: "terminal",
+    label: "Terminal font",
+    sample: "$ ls -la  ~/repo  main  0O 1lI {}[]",
+    cssVar: "--font-terminal",
+  },
+]
+
+function FontsCard({ fonts, onChange }: { fonts: FontPrefs; onChange: (next: FontPrefs) => void }) {
+  const [installed, setInstalled] = useState<string[]>([])
+  const [denied, setDenied] = useState(false)
+  const canList = localFontQuery() !== null
+  const listId = useId()
+  const measure = useMemo(() => canvasMeasure(), [])
+  const loadInstalled = async () => {
+    const list = await listSystemFonts()
+    setDenied(list === null)
+    setInstalled(list ?? [])
+  }
+  const patch = (target: FontTarget, part: Partial<FontPref>) =>
+    onChange({ ...fonts, [target]: { ...fonts[target], ...part } })
+
+  return (
+    <Group
+      id="fonts"
+      title="Fonts"
+      description="Use any font installed on this device. Missing fonts fall back to the default."
+      action={
+        <button
+          type="button"
+          className="text-[12px] text-content/60 hover:text-content"
+          onClick={() => onChange(FONT_PREFS_DEFAULT)}
+        >
+          Reset fonts
+        </button>
+      }
+    >
+      <datalist id={listId}>
+        {installed.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      {FONT_ROWS.map((row) => {
+        const pref = fonts[row.target]
+        const stack = fontStack(row.target, pref.family)
+        const proportional = row.target !== "ui" && measure !== null && isProportional(pref.family, measure)
+        return (
+          <Row
+            key={row.target}
+            label={row.label}
+            description={proportional ? "This font is proportional. Characters will not line up in a grid." : undefined}
+          >
+            <div className="flex w-full flex-col items-end gap-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  list={listId}
+                  aria-label={`${row.label} family`}
+                  placeholder="Default"
+                  spellCheck={false}
+                  defaultValue={pref.family}
+                  key={pref.family}
+                  className="h-7 w-44 rounded-md border border-content/10 bg-transparent px-2 text-[12px] outline-none focus:border-accent"
+                  onFocus={() => {
+                    if (canList && installed.length === 0 && !denied) void loadInstalled()
+                  }}
+                  onBlur={(event) => patch(row.target, { family: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") patch(row.target, { family: event.currentTarget.value })
+                  }}
+                />
+                <Select
+                  label={`${row.label} weight`}
+                  value={String(pref.weight)}
+                  options={FONT_WEIGHTS.map((w) => ({ value: String(w), label: String(w) }))}
+                  onChange={(value) => patch(row.target, { weight: Number(value) })}
+                />
+              </div>
+              {row.target === "ui" ? null : (
+                <Slider
+                  label={`${row.label} size`}
+                  value={pref.size}
+                  display={`${pref.size}px`}
+                  min={FONT_SIZE_MIN}
+                  max={FONT_SIZE_MAX}
+                  onChange={(size) => patch(row.target, { size })}
+                />
+              )}
+              <div
+                data-testid={`font-preview-${row.target}`}
+                className="w-full truncate rounded-md border border-content/10 px-2 py-1 text-content/80"
+                style={{
+                  fontFamily: stack ?? `var(${row.cssVar})`,
+                  fontWeight: pref.weight,
+                  fontSize: row.target === "ui" ? 13 : pref.size,
+                }}
+              >
+                {row.sample}
+              </div>
+            </div>
+          </Row>
+        )
+      })}
+      {canList && !denied ? null : (
+        <div className="px-4 py-3 text-[12px] text-content/45">
+          {denied
+            ? "Font access was not granted. Type a font family name instead."
+            : "This runtime cannot list installed fonts. Type a font family name instead."}
+        </div>
+      )}
+    </Group>
   )
 }
 
@@ -2871,6 +3099,14 @@ function ProvidersPage({ cwd, recents }: { cwd?: string; recents?: RecentProject
       <ProviderAccountsSettings />
 
       <SupercodeServerSettings directory={project ?? cwd} />
+
+      <WorktreeCreate directory={project ?? cwd} />
+
+      <WorktreeCleanup directory={project ?? cwd} />
+
+      <RepoTasks />
+
+      <ServerTerminals directory={project ?? cwd} />
 
       <Group
         title="Model providers"

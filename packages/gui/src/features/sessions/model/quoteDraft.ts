@@ -5,21 +5,23 @@ export type AddToChatMode = "quote" | "plain"
 export type AddToChatRequest = {
   text: string
   mode: AddToChatMode
+  files?: File[]
 }
 
 export type QuoteRequest = {
   id: number
   text: string
   mode?: AddToChatMode
+  files?: File[]
 }
 
-export function requestAddToChat(text: string, mode: AddToChatMode = "quote") {
+export function requestAddToChat(text: string, mode: AddToChatMode = "quote", files?: File[]) {
   if (typeof window === "undefined") return
   const value = text.replace(/\r\n?/g, "\n").trim()
-  if (!value) return
+  if (!value && !files?.length) return
   window.dispatchEvent(
     new CustomEvent<AddToChatRequest>(ADD_TO_CHAT_EVENT, {
-      detail: { text: value, mode },
+      detail: { text: value, mode, files },
     }),
   )
 }

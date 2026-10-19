@@ -2,6 +2,7 @@ import { beforeEach, expect } from "bun:test"
 import { AIError, LLMClient, LLMEvent, LanguageModel, type LLMRequest } from "@supercode/ai"
 import { OpenAIChat } from "@supercode/ai/protocols"
 import { Agent } from "@supercode/core/agent"
+import { AgentSettings } from "@supercode/core/agent-settings"
 import { Bus } from "@supercode/core/bus"
 import { Config } from "@supercode/core/config"
 import { Database } from "@supercode/core/database/database"
@@ -103,6 +104,7 @@ const fixture = (config: ReturnType<typeof Config.testLayer>) =>
       Agent.node,
       PluginHooks.node,
       SessionSuggestion.node,
+      AgentSettings.node,
       Config.node,
     ]),
     [
@@ -272,6 +274,29 @@ itDisabled.effect("does not suggest when prompt_suggestion is disabled", () =>
     yield* suggestion.generate(sessionID)
 
     expect(requests).toHaveLength(0)
+  }),
+)
+
+it.effect("a session setting disables suggestions for that session only", () =>
+  Effect.gen(function* () {
+    yield* enableSuggestionAgent
+    const off = Session.ID.make("ses_suggestion_session_off")
+    const on = Session.ID.make("ses_suggestion_session_on")
+    yield* insertSession(off)
+    yield* insertSession(on)
+    for (const id of [off, on]) {
+      yield* prompt(id, "Anything")
+      yield* assistant(id, "Done.")
+    }
+    const settings = yield* AgentSettings.Service
+    const rev = (yield* settings.read(off)).revision
+    yield* settings.patch(off, { expected: rev, set: { prompt_suggestion: false } })
+
+    const suggestion = yield* SessionSuggestion.Service
+    yield* suggestion.generate(off)
+    expect(requests).toHaveLength(0)
+    yield* suggestion.generate(on)
+    expect(requests).toHaveLength(1)
   }),
 )
 

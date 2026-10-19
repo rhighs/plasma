@@ -52,6 +52,7 @@ import m49 from "./migration/20261001094807_channels.js"
 import m50 from "./migration/20261001112431_session_resume.js"
 import m51 from "./migration/20261002000000_channel_rooms_static.js"
 import m52 from "./migration/20261015135416_skill_usage.js"
+import m53 from "./migration/20261019121521_repo_set.js"
 
 export const migrations = [
   m00,
@@ -107,4 +108,5 @@ export const migrations = [
   m50,
   m51,
   m52,
+  m53,
 ] satisfies DatabaseMigration.Migration[]

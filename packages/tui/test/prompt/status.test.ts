@@ -120,6 +120,13 @@ describe("promptStatus", () => {
     expect(text(200, { cost: 0 })).not.toContain("$")
   })
 
+  test("renders sub-cent spend as <$0.01 and never $0.00", () => {
+    expect(text(200, { cost: 0.004 })).toContain("<$0.01")
+    expect(text(200, { cost: 0.004 })).not.toContain("$0.00")
+    expect(text(200, { cost: 0.42 })).toContain("$0.42")
+    expect(text(200, { cost: undefined })).not.toContain("$")
+  })
+
   test("formats compact counts", () => {
     expect(compact(999)).toBe("999")
     expect(compact(3_100)).toBe("3.1k")

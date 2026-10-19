@@ -2,6 +2,7 @@ import { SessionMessage } from "@supercode/schema/session-message"
 import { SessionInbox } from "@supercode/schema/session-inbox"
 import { PromptInput } from "@supercode/schema/prompt-input"
 import { Session } from "@supercode/schema/session"
+import { SessionNativeImport } from "@supercode/schema/session-native-import"
 import { SessionStats } from "@supercode/schema/session-stats"
 import { SessionContextBreakdown } from "@supercode/schema/session-context-breakdown"
 import { InstructionEntry } from "@supercode/schema/instruction-entry"
@@ -259,6 +260,38 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           summary: "Import session",
           description:
             "Import a projected session transcript at the requested location. If parentID is supplied, the parent session must already exist; import parents before children.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.nativePreview", "/api/experimental/session/import/native/preview", {
+        payload: Schema.Struct({ source: SessionNativeImport.Source, content: Schema.String }),
+        success: Schema.Struct({ data: SessionNativeImport.Preview }),
+        error: InvalidRequestError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.nativePreview",
+          summary: "Preview native CLI history",
+          description:
+            "Parse a user-supplied Claude or Codex transcript and report its source, size, omitted content and continuation capabilities without storing anything.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.nativeImport", "/api/experimental/session/import/native", {
+        payload: Schema.Struct({
+          source: SessionNativeImport.Source,
+          content: Schema.String,
+          location: Location.PublicRef.pipe(Schema.optional),
+        }),
+        success: Schema.Struct({ data: Schema.Struct({ session: PublicSessionInfo, deduped: Schema.Boolean }) }),
+        error: InvalidRequestError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.nativeImport",
+          summary: "Import native CLI history",
+          description:
+            "Import the text history of a user-supplied Claude or Codex transcript as a Supercode session. Tool calls and attachments are omitted, provider runtime state is not recreated, and a repeated import of the same source conversation returns the existing session.",
         }),
       ),
     )

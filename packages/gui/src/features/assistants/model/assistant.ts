@@ -10,7 +10,7 @@ import {
   TAB_GROUP_COLORS,
 } from "../../workspace/model/tabGroups"
 import { hasPendingApproval, type Block, type Session } from "../../sessions/model/session"
-import { PROJECT_MASCOTS, projectMascot } from "../../projects/model/projectMascots"
+import { PROJECT_MASCOTS, findMascot, projectMascot } from "../../projects/model/projectMascots"
 import { removeAssistantBackground } from "./assistantBackground"
 
 /** The project palette's colors, plus indigo for an Assistant's ninth preset. */
@@ -138,7 +138,7 @@ function parseAssistant(value: unknown): Assistant | undefined {
     id: entry.id,
     ...(sessionId ? { sessionId } : {}),
     ...(name ? { name } : {}),
-    mascot: text("mascot") ?? PROJECT_MASCOTS[0].name,
+    mascot: findMascot(text("mascot"))?.name ?? text("mascot") ?? PROJECT_MASCOTS[0].name,
     color: text("color") ?? TAB_GROUP_COLORS[1],
     projects: Array.isArray(entry.projects)
       ? entry.projects.filter((path): path is string => typeof path === "string" && !!path)
@@ -324,19 +324,17 @@ export function assistantsSnapshot(): string {
   }
 }
 
-/** Mascots whose Assistant name is shorter than the mascot's. */
-const ASSISTANT_NAME: Record<string, string> = { mushroom: "Shroom" }
-
-/** The name an Assistant goes by until the user names it: "AssistantCrab", "AssistantShroom". */
+/** The name an Assistant goes by until the user names it: "AssistantOrbit", "AssistantCloud". */
 export function defaultAssistantName(mascot: string): string {
-  return `Assistant${ASSISTANT_NAME[mascot] ?? mascot.charAt(0).toUpperCase() + mascot.slice(1)}`
+  const name = findMascot(mascot)?.name ?? mascot
+  return `Assistant${name.charAt(0).toUpperCase() + name.slice(1)}`
 }
 
 /** One project an Assistant works on, as the rail labels it. */
 export type AssistantProject = { path: string; name: string }
 
 export type AssistantLook = {
-  /** The user's name for it, or its default: "AssistantInvader", "AssistantGhost". */
+  /** The user's name for it, or its default: "AssistantNode", "AssistantWisp". */
   name: string
   mascot: string
   color: string

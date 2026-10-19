@@ -1,4 +1,5 @@
 import {
+  AiIdea,
   Archive,
   ArrowLeft,
   Bot,
@@ -10,6 +11,7 @@ import {
   Keyboard,
   MessageSquare,
   Palette,
+  Share,
   SlidersHorizontal,
   Sparkles,
   type IconComponent,
@@ -26,6 +28,8 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   providers: Bot,
   mcp: Globe,
   skills: Sparkles,
+  agents: AiIdea,
+  conversations: Share,
   assistants: Ghost,
   inbox: Inbox,
   worktrees: FolderTree,

@@ -106,6 +106,8 @@ export const Definitions = {
   "session.export": keybind("<leader>x", "Export session to editor"),
   "session.copy": keybind("none", "Copy session transcript"),
   "session.copy.id": keybind("none", "Copy session ID"),
+  "session.agent.save": keybind("none", "Save session agent to project"),
+  "session.agent.save.global": keybind("none", "Save session agent globally"),
   "session.move": keybind("none", "Manage workspaces"),
   "session.new": keybind("<leader>n", "Create a new session"),
   "session.list": keybind("<leader>l", "List all sessions"),

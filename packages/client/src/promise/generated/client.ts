@@ -7,6 +7,10 @@ import type {
   AgentListOutput,
   AgentGetInput,
   AgentGetOutput,
+  AgentSaveInput,
+  AgentSaveOutput,
+  AgentUpdateInput,
+  AgentUpdateOutput,
   PluginListInput,
   PluginListOutput,
   PluginCheckInput,
@@ -21,6 +25,10 @@ import type {
   SessionCreateOutput,
   SessionImportInput,
   SessionImportOutput,
+  SessionNativePreviewInput,
+  SessionNativePreviewOutput,
+  SessionNativeImportInput,
+  SessionNativeImportOutput,
   SessionExportInput,
   SessionExportOutput,
   SessionActiveOutput,
@@ -112,6 +120,7 @@ import type {
   ModelDefaultOutput,
   GenerateTextInput,
   GenerateTextOutput,
+  ThemeListOutput,
   ProviderListInput,
   ProviderListOutput,
   ProviderGetInput,
@@ -185,16 +194,32 @@ import type {
   FileFindOutput,
   FileWriteInput,
   FileWriteOutput,
+  LspCapabilitiesInput,
+  LspCapabilitiesOutput,
+  LspQueryInput,
+  LspQueryOutput,
+  WikiListInput,
+  WikiListOutput,
+  WikiReadInput,
+  WikiReadOutput,
+  CodeviewAckInput,
+  CodeviewAckOutput,
   CommandListInput,
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  SkillRootsInput,
+  SkillRootsOutput,
   WatchListInput,
   WatchListOutput,
   WatchStartInput,
   WatchStartOutput,
   WatchStopInput,
   WatchStopOutput,
+  PresentationGetInput,
+  PresentationGetOutput,
+  PresentationActInput,
+  PresentationActOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeOutput,
@@ -248,6 +273,16 @@ import type {
   WorktreeRemoveOutput,
   WorktreeRefreshInput,
   WorktreeRefreshOutput,
+  RepoSetListOutput,
+  RepoSetCreateInput,
+  RepoSetCreateOutput,
+  RepoSetRemoveInput,
+  RepoSetRemoveOutput,
+  RepoSetStartInput,
+  RepoSetStartOutput,
+  RepoSetTaskListOutput,
+  RepoSetTaskRemoveInput,
+  RepoSetTaskRemoveOutput,
   VcsGetInput,
   VcsGetOutput,
   VcsBaseInput,
@@ -266,6 +301,8 @@ import type {
   WebsearchProvidersOutput,
   WebsearchQueryInput,
   WebsearchQueryOutput,
+  ReportEnduranceInput,
+  ReportEnduranceOutput,
   ConfigSafeSettingsInput,
   ConfigSafeSettingsOutput,
   ConfigUpdateSafeSettingsInput,
@@ -300,6 +337,13 @@ import type {
   ChannelMembersOutput,
   ChannelDeleteInput,
   ChannelDeleteOutput,
+  BrowserStatusOutput,
+  BrowserPageListInput,
+  BrowserPageListOutput,
+  BrowserNavigateInput,
+  BrowserNavigateOutput,
+  BrowserScreenshotInput,
+  BrowserScreenshotOutput,
   WorkflowDefinitionListInput,
   WorkflowDefinitionListOutput,
   WorkflowListInput,
@@ -308,6 +352,12 @@ import type {
   WorkflowRecentOutput,
   WorkflowStartInput,
   WorkflowStartOutput,
+  WorkflowDesignListInput,
+  WorkflowDesignListOutput,
+  WorkflowDesignSaveInput,
+  WorkflowDesignSaveOutput,
+  WorkflowDesignReviseInput,
+  WorkflowDesignReviseOutput,
   WorkflowInterruptInput,
   WorkflowInterruptOutput,
   WorkflowGetInput,
@@ -563,6 +613,43 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      save: (input: AgentSaveInput, requestOptions?: RequestOptions) =>
+        request<AgentSaveOutput>(
+          {
+            method: "POST",
+            path: `/api/agent`,
+            query: { location: input["location"] },
+            body: {
+              sessionID: input["sessionID"],
+              id: input["id"],
+              scope: input["scope"],
+              description: input["description"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      update: (input: AgentUpdateInput, requestOptions?: RequestOptions) =>
+        request<AgentUpdateOutput>(
+          {
+            method: "PATCH",
+            path: `/api/agent/${encodeURIComponent(input.agentID)}`,
+            query: { location: input["location"] },
+            body: {
+              description: input["description"],
+              system: input["system"],
+              color: input["color"],
+              steps: input["steps"],
+              timeout: input["timeout"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
     },
     plugin: {
       list: (input?: PluginListInput, requestOptions?: RequestOptions) =>
@@ -672,6 +759,30 @@ export function make(options: ClientOptions) {
             body: { info: input["info"], messages: input["messages"], location: input["location"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      nativePreview: (input: SessionNativePreviewInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionNativePreviewOutput }>(
+          {
+            method: "POST",
+            path: `/api/experimental/session/import/native/preview`,
+            body: { source: input["source"], content: input["content"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      nativeImport: (input: SessionNativeImportInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionNativeImportOutput }>(
+          {
+            method: "POST",
+            path: `/api/experimental/session/import/native`,
+            body: { source: input["source"], content: input["content"], location: input["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
             empty: false,
           },
           requestOptions,
@@ -1252,6 +1363,13 @@ export function make(options: ClientOptions) {
           requestOptions,
         ).then((value) => value.data),
     },
+    theme: {
+      list: (requestOptions?: RequestOptions) =>
+        request<{ readonly data: ThemeListOutput }>(
+          { method: "GET", path: `/api/theme`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
+          requestOptions,
+        ).then((value) => value.data),
+    },
     provider: {
       list: (input?: ProviderListInput, requestOptions?: RequestOptions) =>
         request<ProviderListOutput>(
@@ -1741,6 +1859,81 @@ export function make(options: ClientOptions) {
           requestOptions,
         ),
     },
+    lsp: {
+      capabilities: (input: LspCapabilitiesInput, requestOptions?: RequestOptions) =>
+        request<LspCapabilitiesOutput>(
+          {
+            method: "GET",
+            path: `/api/lsp/capabilities`,
+            query: { location: input["location"], file: input["file"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      query: (input: LspQueryInput, requestOptions?: RequestOptions) =>
+        request<LspQueryOutput>(
+          {
+            method: "POST",
+            path: `/api/lsp/query`,
+            query: { location: input["location"] },
+            body: {
+              op: input["op"],
+              file: input["file"],
+              line: input["line"],
+              character: input["character"],
+              revision: input["revision"],
+              text: input["text"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    wiki: {
+      list: (input?: WikiListInput, requestOptions?: RequestOptions) =>
+        request<WikiListOutput>(
+          {
+            method: "GET",
+            path: `/api/wiki`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      read: (input: WikiReadInput, requestOptions?: RequestOptions) =>
+        request<WikiReadOutput>(
+          {
+            method: "GET",
+            path: `/api/wiki/page`,
+            query: { location: input["location"], path: input["path"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    codeview: {
+      ack: (input: CodeviewAckInput, requestOptions?: RequestOptions) =>
+        request<CodeviewAckOutput>(
+          {
+            method: "POST",
+            path: `/api/codeview/ack`,
+            query: { location: input["location"] },
+            body: { commandID: input["commandID"], outcome: input["outcome"], reason: input["reason"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
     command: {
       list: (input?: CommandListInput, requestOptions?: RequestOptions) =>
         request<CommandListOutput>(
@@ -1763,7 +1956,19 @@ export function make(options: ClientOptions) {
             path: `/api/skill`,
             query: { location: input?.["location"] },
             successStatus: 200,
-            declaredStatuses: [400, 401],
+            declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      roots: (input?: SkillRootsInput, requestOptions?: RequestOptions) =>
+        request<SkillRootsOutput>(
+          {
+            method: "GET",
+            path: `/api/skill/root`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
             empty: false,
           },
           requestOptions,
@@ -1794,6 +1999,8 @@ export function make(options: ClientOptions) {
               pattern: input["pattern"],
               idleTimeoutMs: input["idleTimeoutMs"],
               maxRuntimeMs: input["maxRuntimeMs"],
+              maxInjections: input["maxInjections"],
+              workflow: input["workflow"],
             },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 503],
@@ -1808,6 +2015,37 @@ export function make(options: ClientOptions) {
             path: `/api/watch/${encodeURIComponent(input.watchID)}/stop`,
             successStatus: 200,
             declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+    },
+    presentation: {
+      get: (input: PresentationGetInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: PresentationGetOutput }>(
+          {
+            method: "GET",
+            path: `/api/presentation/${encodeURIComponent(input.sessionID)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      act: (input: PresentationActInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: PresentationActOutput }>(
+          {
+            method: "POST",
+            path: `/api/presentation/${encodeURIComponent(input.sessionID)}/action`,
+            body: {
+              descriptorID: input["descriptorID"],
+              version: input["version"],
+              revision: input["revision"],
+              actionID: input["actionID"],
+              clientKey: input["clientKey"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
             empty: false,
           },
           requestOptions,
@@ -2151,6 +2389,7 @@ export function make(options: ClientOptions) {
               branch: input["branch"],
               directory: input["directory"],
               name: input["name"],
+              setup: input["setup"],
             },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
@@ -2182,6 +2421,72 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+    },
+    repoSet: {
+      list: (requestOptions?: RequestOptions) =>
+        request<RepoSetListOutput>(
+          { method: "GET", path: `/api/repo-set`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
+          requestOptions,
+        ),
+      create: (input: RepoSetCreateInput, requestOptions?: RequestOptions) =>
+        request<RepoSetCreateOutput>(
+          {
+            method: "POST",
+            path: `/api/repo-set`,
+            body: { name: input["name"], members: input["members"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      remove: (input: RepoSetRemoveInput, requestOptions?: RequestOptions) =>
+        request<RepoSetRemoveOutput>(
+          {
+            method: "DELETE",
+            path: `/api/repo-set/${encodeURIComponent(input.setID)}`,
+            successStatus: 204,
+            declaredStatuses: [400, 401, 404],
+            empty: true,
+          },
+          requestOptions,
+        ),
+      start: (input: RepoSetStartInput, requestOptions?: RequestOptions) =>
+        request<RepoSetStartOutput>(
+          {
+            method: "POST",
+            path: `/api/repo-set/start`,
+            body: { setID: input["setID"], name: input["name"], setup: input["setup"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      task: {
+        list: (requestOptions?: RequestOptions) =>
+          request<RepoSetTaskListOutput>(
+            {
+              method: "GET",
+              path: `/api/repo-set/task`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        remove: (input: RepoSetTaskRemoveInput, requestOptions?: RequestOptions) =>
+          request<RepoSetTaskRemoveOutput>(
+            {
+              method: "DELETE",
+              path: `/api/repo-set/task/${encodeURIComponent(input.taskID)}`,
+              successStatus: 204,
+              declaredStatuses: [400, 401, 404],
+              empty: true,
+            },
+            requestOptions,
+          ),
+      },
     },
     vcs: {
       get: (input?: VcsGetInput, requestOptions?: RequestOptions) =>
@@ -2309,6 +2614,31 @@ export function make(options: ClientOptions) {
             path: `/api/websearch`,
             query: { location: input["location"] },
             body: { query: input["query"], providerID: input["providerID"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    report: {
+      endurance: (input: ReportEnduranceInput, requestOptions?: RequestOptions) =>
+        request<ReportEnduranceOutput>(
+          {
+            method: "POST",
+            path: `/api/report/endurance`,
+            query: { location: input["location"] },
+            body: {
+              confirm: input["confirm"],
+              server: input["server"],
+              board: input["board"],
+              key: input["key"],
+              title: input["title"],
+              expected: input["expected"],
+              actual: input["actual"],
+              steps: input["steps"],
+              evidence: input["evidence"],
+            },
             successStatus: 200,
             declaredStatuses: [400, 401, 503],
             empty: false,
@@ -2508,7 +2838,7 @@ export function make(options: ClientOptions) {
           {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/channel/${encodeURIComponent(input.channelID)}/post`,
-            body: { text: input["text"], replyTo: input["replyTo"] },
+            body: { id: input["id"], text: input["text"], replyTo: input["replyTo"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,
@@ -2534,6 +2864,50 @@ export function make(options: ClientOptions) {
             successStatus: 204,
             declaredStatuses: [400, 401, 404],
             empty: true,
+          },
+          requestOptions,
+        ),
+    },
+    browser: {
+      status: (requestOptions?: RequestOptions) =>
+        request<BrowserStatusOutput>(
+          { method: "GET", path: `/api/browser`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
+          requestOptions,
+        ),
+      page: {
+        list: (input: BrowserPageListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: BrowserPageListOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/browser/page`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 404, 409, 503],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+      },
+      navigate: (input: BrowserNavigateInput, requestOptions?: RequestOptions) =>
+        request<BrowserNavigateOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/browser/navigate`,
+            body: { url: input["url"], tabId: input["tabId"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      screenshot: (input: BrowserScreenshotInput, requestOptions?: RequestOptions) =>
+        request<BrowserScreenshotOutput>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/browser/screenshot`,
+            body: { tabId: input["tabId"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 403, 404, 409, 503],
+            empty: false,
           },
           requestOptions,
         ),
@@ -2587,6 +2961,43 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      design: {
+        list: (input: WorkflowDesignListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: WorkflowDesignListOutput }>(
+            {
+              method: "GET",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/design`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        save: (input: WorkflowDesignSaveInput, requestOptions?: RequestOptions) =>
+          request<WorkflowDesignSaveOutput>(
+            {
+              method: "PUT",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/design`,
+              body: { design: input["design"], scope: input["scope"], expectedRevision: input["expectedRevision"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        revise: (input: WorkflowDesignReviseInput, requestOptions?: RequestOptions) =>
+          request<WorkflowDesignReviseOutput>(
+            {
+              method: "POST",
+              path: `/api/session/${encodeURIComponent(input.sessionID)}/workflow/design/revise`,
+              body: { instruction: input["instruction"], design: input["design"], name: input["name"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 503],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
       interrupt: (input: WorkflowInterruptInput, requestOptions?: RequestOptions) =>
         request<{ readonly data: WorkflowInterruptOutput }>(
           {

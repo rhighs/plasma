@@ -3,7 +3,7 @@
     "name": "Supercode Remote",
     "slug": "supercode-remote",
     "version": "2.0.18",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "supercode",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -13,7 +13,8 @@
     },
     "android": {
       "package": "dev.supercode.remote",
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
       "bundler": "metro",

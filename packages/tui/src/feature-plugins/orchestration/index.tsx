@@ -27,7 +27,7 @@ const _FINISHED_SHOWN = 5
 const CONTROL = ["pause", "resume", "retry", "cancel", "status"] as const
 type Control = (typeof CONTROL)[number]
 
-import { liveWatchers, upsertWatch } from "../../context/watch"
+import { liveWatchers, lostWatchers, markLostWatchers, upsertWatch, watchSessions } from "../../context/watch"
 
 const _TERMINAL = new Set<TaskInfo["status"]>(["completed", "failed", "cancelled", "timed_out"])
 
@@ -110,6 +110,17 @@ export default Plugin.define({
           toast(run.reason ?? `Workflow ${run.workflow} is waiting for you`, "info", run.sessionID)
       }),
       context.data.on("server.connected", () => {
+        watchSessions().forEach((id) =>
+          context.client.watch
+            .list({ sessionID: id })
+            .then((held) =>
+              markLostWatchers(
+                id,
+                held.map((watch) => watch.id),
+              ),
+            )
+            .catch(() => undefined),
+        )
         const current = context.ui.router.current()
         if (current.type === "session") void refresh(root(current.sessionID))
       }),
@@ -643,17 +654,27 @@ export default Plugin.define({
 function WatcherLine(props: { context: Plugin.Context; sessionID: string }) {
   const theme = props.context.theme
   const live = createMemo(() => liveWatchers(props.sessionID))
+  const lost = createMemo(() => lostWatchers(props.sessionID))
   return (
-    <Show when={live().length > 0}>
-      <text fg={theme.text.muted} wrapMode="none" truncate>
-        {live()
-          .map(
-            (watch) =>
-              `${watch.state === "paused" ? "paused" : "watching"} ${watch.command.split("\n")[0]} · ${watch.injections}`,
-          )
-          .join(" · ")}
-      </text>
-    </Show>
+    <>
+      <Show when={live().length > 0}>
+        <text fg={theme.text.muted} wrapMode="none" truncate>
+          {live()
+            .map(
+              (watch) =>
+                `${watch.state === "paused" ? "paused" : "watching"} ${watch.command.split("\n")[0]} · ${watch.injections}`,
+            )
+            .join(" · ")}
+        </text>
+      </Show>
+      <Show when={lost().length > 0}>
+        <text fg={theme.text.feedback.warning.base} wrapMode="none" truncate>
+          {lost()
+            .map((watch) => `watcher lost on restart: ${watch.command.split("\n")[0]}`)
+            .join(" · ")}
+        </text>
+      </Show>
+    </>
   )
 }
 

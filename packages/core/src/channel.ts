@@ -65,6 +65,7 @@ export interface CreateInput extends Scope {
 }
 
 export interface PostInput extends Scope {
+  readonly id?: PostID
   readonly channelID: ID
   readonly text: string
   readonly replyTo?: PostID
@@ -354,6 +355,19 @@ const layer = Layer.effect(
 
     const post: Interface["post"] = Effect.fn("Channel.post")(function* (input) {
       const channel = yield* scoped(input, input.channelID)
+      const prior = input.id
+        ? yield* db.select().from(ChannelPostTable).where(eq(ChannelPostTable.id, input.id)).get().pipe(Effect.orDie)
+        : undefined
+      if (prior) {
+        const same =
+          prior.channel_id === channel.id &&
+          prior.sender === (input.user ? "user" : input.sessionID) &&
+          prior.text === input.text &&
+          prior.reply_to === (input.replyTo ?? null)
+        if (!same)
+          return yield* new RejectedError({ message: `Post id ${prior.id} was already used for another post.` })
+        return { post: fromPostRow(prior), pushed: [] }
+      }
       const now = Date.now()
       const refused = limit(channel, input.text)
       if (refused) return yield* new RejectedError({ message: refused })
@@ -372,7 +386,7 @@ const layer = Layer.effect(
       if (input.replyTo && !parent)
         return yield* new RejectedError({ message: `Post ${input.replyTo} is not in #${channel.name}.` })
 
-      const id = Channel.PostID.create()
+      const id = Channel.PostID.create(input.id)
       const created = yield* db
         .transaction((tx) =>
           Effect.gen(function* () {

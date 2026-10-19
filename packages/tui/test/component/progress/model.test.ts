@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionMessageInfo, TaskInfo, WorkflowRun, WorkflowStep } from "@supercode/client"
 import { agentTree, appendUnlistedSessions, FADE_MS, treeRows } from "../../../src/component/progress/agent-tree"
-import { clock, count } from "../../../src/component/progress/format"
+import { clock, count, formatCost } from "../../../src/component/progress/format"
 import { focus, stages, status, title } from "../../../src/component/progress/pipeline"
 import { activity, changes, outcome, target, verb } from "../../../src/component/progress/verb"
 import { canonicalToolPart } from "../../fixture/tool-part"
@@ -121,6 +121,23 @@ describe("pipeline stages", () => {
     expect(list.map((s) => `${s.name}:${s.mark}`)).toEqual(["lint:done", "fix:active"])
     expect(list[1]!.tasks.map((t) => t.id)).toEqual(["t1"])
   })
+
+  test("a finished stage keeps the agents it ran, including those under a wrapper step", () => {
+    const steps = [
+      step("phase#1", "phase", "Explore"),
+      step("wrap", "step", "Explore"),
+      step("wrap/a", "task", "A"),
+      step("wrap/b", "task", "B"),
+      step("phase#2", "phase", "Implement", "running"),
+      step("impl", "task", "Implement", "running"),
+    ]
+    const list = stages(run("running", "custom"), steps, [
+      task("ta", "completed", { workflow: { runID: "wfr_1", stepID: "wrap/a" } }),
+      task("tb", "completed", { workflow: { runID: "wfr_1", stepID: "wrap/b" } }),
+      task("ti", "running", { workflow: { runID: "wfr_1", stepID: "impl" } }),
+    ])
+    expect(list.map((s) => `${s.name}:${s.mark}:${s.tasks.length}`)).toEqual(["explore:done:2", "implement:active:1"])
+  })
 })
 
 describe("agent tree", () => {
@@ -234,5 +251,18 @@ describe("tool phrases", () => {
     } as unknown as SessionMessageInfo
     expect(activity([msg], fmt)).toBe("editing src/auth.ts")
     expect(activity([{ ...msg, time: { created: 0, completed: 1 } } as SessionMessageInfo], fmt)).toBeUndefined()
+  })
+})
+
+describe("formatCost", () => {
+  test("prints only spend that happened", () => {
+    expect(formatCost(undefined)).toBe("")
+    expect(formatCost(0)).toBe("")
+    expect(formatCost(Number.NaN)).toBe("")
+    expect(formatCost(-1)).toBe("")
+    expect(formatCost(0.0001)).toBe("<$0.01")
+    expect(formatCost(0.0049)).toBe("<$0.01")
+    expect(formatCost(0.01)).toBe("$0.01")
+    expect(formatCost(1.234)).toBe("$1.23")
   })
 })

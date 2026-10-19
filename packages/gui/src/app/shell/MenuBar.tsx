@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ExplorerMenu, type ExplorerMenuItem } from "../../features/files/ui/ExplorerMenu"
 import { ALT, MOD, SHIFT } from "../../platform/tauri/platform"
+import { INSPECT_EVENT } from "../../features/self-inspect/model/inspect"
 import { runUpdateFlow } from "../model/updater"
 import {
   keybindingShortcutLabel,
@@ -178,6 +179,9 @@ export function MenuBar({
         case "open_model_picker":
           window.dispatchEvent(new Event("open_model_picker"))
           break
+        case "self_inspect":
+          window.dispatchEvent(new Event(INSPECT_EVENT))
+          break
         case "toggle_diff":
           onShowSourceControl?.()
           break
@@ -328,6 +332,7 @@ export function MenuBar({
             shortcut: shortcut("App: Switch Model", `${MOD}.`),
           },
           { kind: "item", id: "toggle_diff", label: "Toggle Changes" },
+          { kind: "item", id: "self_inspect", label: "Inspect and Report…", shortcut: `${MOD}${ALT}B` },
           { kind: "sep" },
           {
             kind: "item",

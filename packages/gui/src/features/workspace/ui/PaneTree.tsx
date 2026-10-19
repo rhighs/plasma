@@ -17,7 +17,7 @@ import {
   type TitleTabDropPosition,
 } from "../model/paneDrop"
 import type { ApprovalDecision, UserQuestionReply } from "../../../integrations/harness"
-import type { EditorNavigationTarget } from "../../search/model/search"
+import type { EditorNavigationTarget, OpenFileFn } from "../../search/model/search"
 import {
   layoutLeaves,
   layoutSashes,
@@ -93,7 +93,8 @@ type Shared = {
   onCompactContext: (sessionId: string) => boolean
   onPlaceSessionInFolder: (sessionId: string, target: SessionFolderTarget) => void
   onDeleteQueuedMessage: (sessionId: string, messageId: string) => void
-  onEditQueuedMessage: (sessionId: string, messageId: string, text: string) => void
+  onEditQueuedMessage: (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => void
+  onMoveQueuedMessage?: (sessionId: string, messageId: string, direction: -1 | 1) => void
   onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void
   onSteerQueuedMessage: (sessionId: string, messageId: string) => void
   onResumeQueue: (sessionId: string) => void
@@ -110,7 +111,7 @@ type Shared = {
   onApproval: (sessionId: string, requestId: number, decision: ApprovalDecision) => void
   onQuestionReply: (sessionId: string, requestId: number, reply: UserQuestionReply) => void
   onQuestionInteraction?: (sessionId: string, requestId: number) => void
-  onOpenFile: (path: string) => void
+  onOpenFile: OpenFileFn
   editorNavigation?: EditorNavigationTarget | null
   onOpenDiff: (path?: string, session?: { sessionId: string; cwd: string }) => void
   onOpenPlan: (sessionId: string, blockId: string) => void
@@ -118,6 +119,7 @@ type Shared = {
   onBuildPlan: (sessionId: string, blockId: string, target?: PlanBuildTarget) => void
   onSecondOpinion?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
   onHandoff?: (sessionId: string, target: ModelTarget, turn: Block[]) => void
+  onBranchMessage?: (sessionId: string, blockId: string) => void
   onBtwSubmit?: (
     sessionId: string,
     turn: Block[],
@@ -195,6 +197,7 @@ function PaneTreeComponent({
   onPlaceSessionInFolder,
   onDeleteQueuedMessage,
   onEditQueuedMessage,
+  onMoveQueuedMessage,
   onQueuedMessageEditingChange,
   onSteerQueuedMessage,
   onResumeQueue,
@@ -224,6 +227,7 @@ function PaneTreeComponent({
   onBtwStop,
   onBtwModelChange,
   onHandoff,
+  onBranchMessage,
   onMovePane,
   onDetachPane,
   onNewTerminal,
@@ -468,6 +472,7 @@ function PaneTreeComponent({
                   onPlaceSessionInFolder={onPlaceSessionInFolder}
                   onDeleteQueuedMessage={onDeleteQueuedMessage}
                   onEditQueuedMessage={onEditQueuedMessage}
+                  onMoveQueuedMessage={onMoveQueuedMessage}
                   onQueuedMessageEditingChange={onQueuedMessageEditingChange}
                   onSteerQueuedMessage={onSteerQueuedMessage}
                   onResumeQueue={onResumeQueue}
@@ -490,6 +495,7 @@ function PaneTreeComponent({
                   onBuildPlan={onBuildPlan}
                   onSecondOpinion={onSecondOpinion}
                   onHandoff={onHandoff}
+                  onBranchMessage={onBranchMessage}
                   onBtwSubmit={onBtwSubmit}
                   onBtwRetry={onBtwRetry}
                   onBtwDelete={onBtwDelete}

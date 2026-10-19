@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react"
+import { act, createElement, memo, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -40,7 +40,8 @@ vi.mock("../../source-control/hooks/useProjectBranches", () => ({
 
 import { Composer, ComposerAction } from "./Composer"
 import { clearMcpSettingsCache, loadMcpSettings } from "../../settings/model/mcpSettingsCache"
-import type { ComposerTurnOptions, Attachment } from "../model/session"
+import { moveQueuedMessage, updateQueuedMessage } from "../model/messageQueue"
+import { newSession, type ComposerTurnOptions, type Attachment, type Session } from "../model/session"
 import { clearComposerDraft, getComposerDraft, setComposerDraft } from "../model/draftCache"
 import { registerHarness, type HarnessAdapter } from "../../../integrations/harness/core/registry"
 import { invalidateSkills, SKILLS_CHANGE_EVENT } from "../../skills/model/skills"
@@ -284,6 +285,52 @@ describe("Composer question focus", () => {
     await typeInto(textarea, "/btw why")
     expect(onBtwCommand).toHaveBeenCalledWith("why", { draft: true })
     expect(textarea.value).toBe("")
+  })
+
+  it("keeps keystrokes inside the composer: no parent or sibling render and no backend call per character", async () => {
+    const noop = () => {}
+    const renders = { parent: 0, sibling: 0 }
+    const Sibling = memo(() => {
+      renders.sibling += 1
+      return null
+    })
+    const draft = { text: "" }
+    const onDraftChange = (text: string) => {
+      draft.text = text
+    }
+    const Parent = () => {
+      renders.parent += 1
+      return createElement(
+        "div",
+        null,
+        createElement(Sibling),
+        createElement(Composer, {
+          focused: true,
+          harness: "claude",
+          model: "claude-sonnet",
+          runtimeMode: "supervised",
+          executionCwd: "/repo",
+          hideProjectPicker: true,
+          hideBranchPicker: true,
+          onDraftChange,
+          onFocus: noop,
+          onCwdChange: noop,
+          onModelChange: noop,
+          onRuntimeModeChange: noop,
+          onSubmit: noop,
+        }),
+      )
+    }
+    await act(async () => root.render(createElement(Parent)))
+    const textarea = container.querySelector("textarea")!
+    const before = { ...renders }
+    const calls = mcpInvoke.mock.calls.length + serverMcpList.mock.calls.length
+    const text = "plain words with no triggers"
+    for (let i = 1; i <= text.length; i++) await typeInto(textarea, text.slice(0, i))
+    expect(textarea.value).toBe(text)
+    expect(draft.text).toBe(text)
+    expect(renders).toEqual(before)
+    expect(mcpInvoke.mock.calls.length + serverMcpList.mock.calls.length).toBe(calls)
   })
 
   it("leaves a typed `/btw ` alone when BTW is unavailable", async () => {
@@ -1588,5 +1635,99 @@ describe("Composer question focus", () => {
     } finally {
       window.removeEventListener("supercode:open-mcp-settings", onOpen)
     }
+  })
+})
+
+describe("Composer queued messages", () => {
+  const file: Attachment = { id: "file", name: "notes.txt", mimeType: "text/plain", kind: "file", size: 1 }
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    container = document.createElement("div")
+    document.body.append(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  })
+
+  function Harness({ initial }: { initial: Session }) {
+    const [session, setSession] = useState(initial)
+    return createElement(Composer, {
+      focused: true,
+      focusToken: 0,
+      harness: "claude",
+      model: "claude-sonnet",
+      runtimeMode: "supervised",
+      executionCwd: "/repo",
+      hideProjectPicker: true,
+      hideBranchPicker: true,
+      onFocus: () => {},
+      onCwdChange: () => {},
+      onModelChange: () => {},
+      onRuntimeModeChange: () => {},
+      onSubmit: () => {},
+      busy: true,
+      queuedMessages: session.queuedMessages,
+      sendingQueuedMessageId: session.sendingQueuedMessageId,
+      onMoveQueuedMessage: (id, direction) => setSession((prev) => moveQueuedMessage(prev, id, direction)),
+      onEditQueuedMessage: (id, text, attachments) =>
+        setSession((prev) => updateQueuedMessage(prev, id, { text, attachments })),
+    })
+  }
+
+  function session(patch: Partial<Session> = {}): Session {
+    return {
+      ...newSession("claude", "/repo"),
+      queuedMessages: [
+        { id: "a", text: "first", attachments: [file] },
+        { id: "b", text: "second", attachments: [] },
+        { id: "c", text: "third", attachments: [] },
+      ],
+      ...patch,
+    }
+  }
+
+  const buttons = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(`[aria-label="${label}"]`)]
+
+  it("reorders through the move buttons and disables the boundaries", async () => {
+    await act(async () => root.render(createElement(Harness, { initial: session() })))
+    expect(buttons("Move queued message earlier").map((b) => b.disabled)).toEqual([true, false, false])
+    expect(buttons("Move queued message later").map((b) => b.disabled)).toEqual([false, false, true])
+    await act(async () => buttons("Move queued message earlier")[2].click())
+    expect(container.textContent!.indexOf("third")).toBeLessThan(container.textContent!.indexOf("second"))
+    await act(async () => buttons("Move queued message later")[0].click())
+    const text = container.textContent!
+    expect(text.indexOf("third")).toBeLessThan(text.indexOf("first"))
+    expect(text.indexOf("first")).toBeLessThan(text.indexOf("second"))
+  })
+
+  it("does not move across the message that is being sent", async () => {
+    await act(async () => root.render(createElement(Harness, { initial: session({ sendingQueuedMessageId: "a" }) })))
+    expect(buttons("Move queued message later")[0].disabled).toBe(true)
+    expect(buttons("Move queued message earlier")[1].disabled).toBe(true)
+    expect(buttons("Move queued message later")[1].disabled).toBe(false)
+    await act(async () => buttons("Move queued message earlier")[1].click())
+    expect(container.textContent!.indexOf("first")).toBeLessThan(container.textContent!.indexOf("second"))
+  })
+
+  it("saves edited text and a removed attachment", async () => {
+    await act(async () => root.render(createElement(Harness, { initial: session() })))
+    await act(async () => buttons("Edit queued message")[0].click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove notes.txt"]')!.click())
+    const field = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit queued message"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "first edited")
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(async () => buttons("Save queued message")[0].click())
+    expect(container.textContent).toContain("first edited")
+    await act(async () => buttons("Edit queued message")[0].click())
+    expect(container.querySelector('[aria-label="Remove notes.txt"]')).toBeNull()
   })
 })

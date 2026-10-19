@@ -303,6 +303,30 @@ describe("Worktree", () => {
     }),
   )
 
+  it.live("skips the project setup script when setup is false", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const worktree = yield* fixtureWorktree()
+      const temp = yield* Effect.promise(() => fs.realpath(path.dirname(input.root.path)))
+      const parent = abs(path.join(temp, path.basename(input.root.path) + "-worktree-nosetup"))
+      yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(parent, { recursive: true, force: true })))
+      yield* input.db
+        .update(ProjectTable)
+        .set({ commands: { start: "bun -e \"await Bun.write('setup.json', '[]')\"" } })
+        .where(eq(ProjectTable.id, input.projectID))
+        .run()
+        .pipe(Effect.orDie)
+
+      const skipped = yield* worktree.create({ directory: parent, name: "skipped", setup: false })
+      const ran = yield* worktree.create({ directory: parent, name: "ran" })
+
+      expect(yield* Effect.promise(() => Bun.file(path.join(skipped.directory, "setup.json")).exists())).toBe(false)
+      expect(yield* Effect.promise(() => Bun.file(path.join(ran.directory, "setup.json")).exists())).toBe(true)
+      yield* worktree.remove({ directory: skipped.directory, force: true })
+      yield* worktree.remove({ directory: ran.directory, force: true })
+    }),
+  )
+
   projectIt.live("uses canonical configuration with an explicit source clone", () =>
     Effect.gen(function* () {
       const root = yield* Effect.acquireRelease(

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { HARNESS_ICONS, MONOCHROME_HARNESSES } from "../../sessions/ui/HarnessIcon"
-import { MASCOT_GRID, PROJECT_MASCOTS } from "../../projects/model/projectMascots"
+import { MASCOT_GRID, findMascot } from "../../projects/model/projectMascots"
 import { HARNESSES, type HarnessId } from "../../sessions/model/session"
 import { ARCADE_MODES, type ArcadeMode, type ArcadeSprite, type GridArcade } from "../arcade/gridArcade"
 import { GRID_GAMES, SLIDE_HOLD_MS, stepSlider, type GridGame } from "../arcade/gridGames"
@@ -52,7 +52,7 @@ const mascotPaths = new Map<string, { rest: Path2D; talk: Path2D }>()
 function mascotArt(name: string) {
   const cached = mascotPaths.get(name)
   if (cached) return cached
-  const mascot = PROJECT_MASCOTS.find((it) => it.name === name)
+  const mascot = findMascot(name)
   if (!mascot) return null
   const art = {
     rest: new Path2D(mascot.restPath),

@@ -49,6 +49,31 @@ describe("server-backed Skills settings", () => {
     expect(container.textContent).toContain("/restored")
   })
 
+  it("lists every skill source with its state and reports an unreadable root", async () => {
+    const listSkillRoots = vi.fn(async () => [
+      { source: "/home/u/.codex/skills", type: "directory" as const, status: "loaded" as const, skills: 3 },
+      { source: "/home/u/gone", type: "directory" as const, status: "missing" as const, skills: 0 },
+      { source: "/home/u/locked", type: "directory" as const, status: "unreadable" as const, skills: 0 },
+    ])
+    listSkills.mockResolvedValue([])
+    registerHarness({ id: "supercode", live: true, listSkills, listSkillRoots } as HarnessAdapter)
+    await act(async () => root.render(createElement(SkillsPage, { cwd: "/remote" })))
+    expect(listSkillRoots).toHaveBeenCalledWith("/remote")
+    const rows = [...container.querySelectorAll('ul[aria-label="Skill sources"] li')].map((li) => li.textContent)
+    expect(rows).toEqual(["/home/u/.codex/skillsLoaded3", "/home/u/goneNot found0", "/home/u/lockedCannot be read0"])
+  })
+
+  it("keeps the skill list when the sources cannot be loaded", async () => {
+    listSkills.mockResolvedValue([{ id: "a", name: "review", description: "", path: "/p" }])
+    const listSkillRoots = vi.fn(async () => {
+      throw new Error("offline")
+    })
+    registerHarness({ id: "supercode", live: true, listSkills, listSkillRoots } as HarnessAdapter)
+    await act(async () => root.render(createElement(SkillsPage, { cwd: "/remote" })))
+    expect(container.textContent).toContain("/review")
+    expect(container.textContent).toContain("Could not load skill sources.")
+  })
+
   it("shows an error instead of an empty server catalog when refresh fails", async () => {
     listSkills.mockRejectedValue(new Error("Server offline"))
     await act(async () => root.render(createElement(SkillsPage, { cwd: "/offline" })))

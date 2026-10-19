@@ -2,6 +2,7 @@ export * as EventManifest from "./event-manifest.js"
 
 import { Schema } from "effect"
 import { Agent } from "./agent.js"
+import { CodeView } from "./code-view.js"
 import { Command } from "./command.js"
 import { Config } from "./config.js"
 import { Credential } from "./credential.js"
@@ -30,6 +31,7 @@ import { Pty } from "./pty.js"
 import { Reference } from "./reference.js"
 import { ServerEvent } from "./server-event.js"
 import { Shell } from "./shell.js"
+import { AgentSettings } from "./agent-settings.js"
 import { Skill } from "./skill.js"
 import { Task } from "./task.js"
 import { Team } from "./team.js"
@@ -58,6 +60,7 @@ const foundationDefinitions = Event.inventory(
 
 const featureDefinitions = Event.inventory(
   ...FileSystem.Event.Definitions,
+  ...CodeView.Event.Definitions,
   ...Reference.Event.Definitions,
   ...Permission.Event.Definitions,
   ...Plugin.Event.Definitions,
@@ -66,6 +69,7 @@ const featureDefinitions = Event.inventory(
   ...Command.Event.Definitions,
   ...Config.Event.Definitions,
   ...Skill.Event.Definitions,
+  ...AgentSettings.Event.Definitions,
   ...Pty.Event.Definitions,
   ...PersistentPty.Event.Definitions,
   ...Shell.Event.Definitions,

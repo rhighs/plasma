@@ -53,6 +53,7 @@ import {
   withOrchestrationProposal,
   type OrchestrationProposal,
 } from "../features/orchestration/model/orchestrationPlan"
+import { SupercodeWorkerDock } from "../features/orchestration/ui/SupercodeWorkerDock"
 import { discoverOrchestrationSettings } from "../features/orchestration/model/orchestrationCatalog"
 import {
   attachOrchestrationWorkers,
@@ -148,13 +149,18 @@ import {
 } from "../features/settings/model/uiScale"
 import { resolveZoomKeybinding } from "../features/settings/model/zoomKeybinding"
 import { resolveAppShortcut } from "../features/settings/model/appShortcuts"
-import { runUpdateFlow } from "./model/updater"
+import { readAppVersion, runUpdateFlow } from "./model/updater"
+import { SelfInspect } from "../features/self-inspect/ui/SelfInspect"
+import type { ReportRequest } from "../features/self-inspect/model/report"
+import { listSupercodeMcp } from "../features/settings/model/supercodeMcp"
+import { createSupercodeTransport } from "../integrations/harness/providers/supercode/supercodeTransport"
 import { displayAttachments, prepareAttachments } from "../features/sessions/model/attachments"
 import {
   basename,
   homeDir,
   notifyGitChanged,
   pickFolders,
+  readTextFile,
   type GitFileDiffKind,
   type GitHistoryCommit,
 } from "../platform/tauri/fs"
@@ -253,15 +259,17 @@ import {
   bindHarnessSession,
   cancelHarnessTurn,
   canCompactHarnessContext,
+  canForkHarnessSession,
   canRewindHarnessLastTurn,
   canSteerHarness,
   compactHarnessContext,
   rewindHarnessLastTurn,
   forgetHarnessSession,
+  forkHarnessSession,
   getHarness,
+  nativeHistoryApi,
   generateHarnessTitle,
   generateHarnessBranchName,
-  migrateAssistantCodexSession,
   isLiveHarness,
   latestTurnNeedsHarnessLogin,
   probeHarnessAvailability,
@@ -316,24 +324,28 @@ import {
 } from "../features/sessions/model/btw"
 
 import { isEditTool } from "../integrations/harness/core/preview"
-import { sessionEditPaths } from "../features/sessions/model/checkpointEdits"
+import { sessionEditPaths, trackSessionEdits } from "../features/sessions/model/checkpointEdits"
 import { useSessionChangeTotals } from "../features/sessions/ui/SessionReview"
+import { branchFromMessage } from "../features/sessions/model/branchFromMessage"
+import { nativeImportedSession, type NativeHistoryApi } from "../features/sessions/model/nativeHistory"
+import { NativeHistoryDialog } from "../features/sessions/ui/NativeHistoryDialog"
 import { createEditedResendAttempt, createEditedResendCoordinator } from "../features/sessions/model/editLastTurn"
 import {
   beginSessionTurn,
   finishSessionTurn,
   applySessionCheckpoint,
-  captureSessionCheckpoint,
   forgetSessionCheckpoint,
   flushSessionCheckpoint,
   keepSessionChanges,
   notifyReviewChanged,
-  prepareSessionCheckpoint,
   sessionCheckpointCleanupSafe,
 } from "../features/sessions/model/checkpoint"
 import { notifyDirsChanged } from "../features/files/model/fileTree"
 import { invalidateWatchedFiles, nudgeWatchedFiles } from "../features/files/model/fileWatch"
-import { type EditorNavigationTarget, type OpenFileFn } from "../features/search/model/search"
+import { editorPathsEqual, type EditorNavigationTarget, type OpenFileFn } from "../features/search/model/search"
+import { fileRevision } from "../features/files/model/codeView"
+import { useCodeView } from "../features/files/model/useCodeView"
+import { CodeViewBar } from "../features/files/ui/CodeViewBar"
 import {
   findModel,
   mergeModelSettings,
@@ -440,7 +452,9 @@ import {
   canDispatchQueuedHead,
   canSteerQueuedHead,
   dequeueQueuedMessage,
+  moveQueuedMessage,
   queuedMessageForSubmit,
+  updateQueuedMessage,
 } from "../features/sessions/model/messageQueue"
 import { deliverQueuedFollowUp } from "../features/sessions/model/queuedFollowUp"
 import {
@@ -924,7 +938,7 @@ function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
 }
 
 // Register capabilities before composer hooks choose their discovery strategy.
-registerBuiltinHarnesses()
+void registerBuiltinHarnesses()
 
 type AppProps = {
   windowTransfer?: WindowTransferPayload | null
@@ -937,6 +951,17 @@ type AppProps = {
 /** The worktree a project's workspace currently shows. */
 function currentWorkspace(project: string): string {
   return worktreeFocus(project)?.path ?? project
+}
+
+const requireNativeHistory = (): NativeHistoryApi => {
+  const api = nativeHistoryApi("supercode")
+  if (!api) throw new Error("Connect a Supercode server to import history")
+  return api
+}
+
+const nativeHistory: NativeHistoryApi = {
+  preview: (source, content) => requireNativeHistory().preview(source, content),
+  import: (source, content, cwd) => requireNativeHistory().import(source, content, cwd),
 }
 
 export default function App(props: AppProps) {
@@ -1533,6 +1558,7 @@ function Workspace({
           }
           for (const threadId of threadIds) {
             if (cancelled) return
+            const { migrateAssistantCodexSession } = await import("../integrations/harness/providers/codex/codex")
             await migrateAssistantCodexSession({
               sessionId: session.id,
               threadId,
@@ -1575,6 +1601,10 @@ function Workspace({
   const active =
     sessions.find((session) => session.id === activeTab?.focusedId) ??
     sessions.find((session) => activeTab && leafIds(activeTab.layout).includes(session.id))
+  const focusTabSession = (sessionId: string) =>
+    setTabs((prev) =>
+      prev.map((tab) => (tab.id === activeTabId ? { ...tab, focusedId: sessionId, diffFocused: false } : tab)),
+    )
   const assistantViewSession = assistantViewId ? sessions.find((session) => session.id === assistantViewId) : undefined
   const assistantCovers = !!assistantViewId
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : []
@@ -1602,7 +1632,7 @@ function Workspace({
   useEffect(() => {
     const openSessionForAddToChat = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail
-      if (!detail?.text) return
+      if (!detail?.text && !detail?.files?.length) return
 
       const result = applyAddToChatRequest({
         sessions: sessionsRef.current,
@@ -1613,6 +1643,7 @@ function Workspace({
         defaultRuntimeMode: sessionDefaults?.runtimeMode,
         text: detail.text,
         mode: detail.mode,
+        files: detail.files,
       })
       if (!result) return
 
@@ -2343,6 +2374,37 @@ function Workspace({
     setComposerFocused(true)
     return session.id
   }, [appendTab, sessionDefaults?.runtimeMode, sidebarCwd])
+
+  const [appVersion, setAppVersion] = useState("0.0.0")
+  useEffect(() => {
+    void readAppVersion().then(setAppVersion)
+  }, [])
+
+  const onInvestigateUi = useCallback(
+    (text: string) => {
+      const session = {
+        ...newWorkspaceSession(sidebarCwd, sessionDefaults?.runtimeMode),
+        title: "Investigate GUI issue",
+        blocks: [{ id: crypto.randomUUID(), role: "user" as const, text, draft: true }],
+      }
+      const tab = newTab(session.id)
+      setSessions((prev) => [...prev, session])
+      appendTab(tab, sidebarCwd)
+      setActiveTabId(tab.id)
+      setComposerFocused(true)
+    },
+    [appendTab, sessionDefaults?.runtimeMode, sidebarCwd],
+  )
+
+  const listReportServers = useCallback(
+    async () =>
+      (await listSupercodeMcp(sidebarCwd)).filter((srv) => srv.status.status === "connected").map((srv) => srv.name),
+    [sidebarCwd],
+  )
+  const onReportUi = useCallback(
+    (req: ReportRequest) => createSupercodeTransport().reportEndurance(sidebarCwd, req),
+    [sidebarCwd],
+  )
 
   const onSelectRemoteSession = useCallback(
     (project: string, remoteSessionId: string) => {
@@ -5454,20 +5516,26 @@ function Workspace({
                 created,
                 (tabs, tab) => insertBesideActive(tabs, tab, fileProjectCwd),
                 pin,
+                options?.beside ? tab.id : undefined,
               )
               target = result
               return result.tabs
             })
           })
-          if (target?.paneId) activateTab(target.tabId, target.paneId)
-          else if (target) setActiveTabId(target.tabId)
-          setProjectTerminalFocused(false)
-          setComposerFocused(false)
+          if (!(options?.background && target?.tabId === activeTabIdRef.current)) {
+            if (target?.paneId) activateTab(target.tabId, target.paneId)
+            else if (target) setActiveTabId(target.tabId)
+          }
+          if (!options?.background) {
+            setProjectTerminalFocused(false)
+            setComposerFocused(false)
+          }
           if (navigation) {
             editorNavigationToken.current += 1
             setEditorNavigation({
               path: resolved,
               ...navigation,
+              ...(options?.background ? { background: true } : {}),
               token: editorNavigationToken.current,
             })
           }
@@ -5480,6 +5548,7 @@ function Workspace({
             return openEditorTab(entry, file, {
               split: focusedSession?.blocks.length === 0 ? "left" : "right",
               pin,
+              ...(options?.beside ? { beside: true } : {}),
             })
           }),
         )
@@ -5488,14 +5557,64 @@ function Workspace({
           setEditorNavigation({
             path: resolved,
             ...navigation,
+            ...(options?.background ? { background: true } : {}),
             token: editorNavigationToken.current,
           })
         }
-        setComposerFocused(false)
+        if (!options?.background) setComposerFocused(false)
       })()
     },
     [activateTab, insertBesideActive, closeAssistantView],
   )
+
+  const codeView = useCodeView(isLocalProject(projectCwd) ? projectCwd : undefined, {
+    readRevision: async (path) => readTextFile(path).then(fileRevision, () => undefined),
+    isDirty: (path) =>
+      tabsRef.current.some((tab) =>
+        tab.editorPanes.some((pane) =>
+          pane.files.some(
+            (file) => isFilesystemTab(file) && editorPathsEqual(file.path, path) && dirtyFilesRef.current.has(file.id),
+          ),
+        ),
+      ),
+    isTyping: () => {
+      const el = document.activeElement
+      return (
+        el instanceof HTMLElement &&
+        (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)
+      )
+    },
+    layout: () => {
+      const tab = tabsRef.current.find((entry) => entry.id === activeTabIdRef.current)
+      const panes = tab?.editorPanes ?? []
+      const pane = panes.find((entry) => entry.id === tab?.focusedId) ?? panes[0]
+      const active = pane?.files.find((file) => file.id === pane.activeFileId)
+      return {
+        paths: panes.flatMap((entry) => entry.files.filter(isFilesystemTab).map((file) => file.path)),
+        ...(active && isFilesystemTab(active) ? { active: active.path } : {}),
+      }
+    },
+    open: (op, focus) =>
+      onOpenFile(
+        op.anchor.path,
+        {
+          line: op.anchor.line ?? 1,
+          column: 1,
+          ...(op.anchor.line && op.anchor.endLine ? { endLine: op.anchor.endLine } : {}),
+        },
+        {
+          exact: true,
+          pin: op.placement === "split",
+          ...(op.placement === "split" ? { beside: true } : {}),
+          background: !focus,
+        },
+      ),
+    activate: (path) => onOpenFile(path, undefined, { exact: true, background: true }),
+    close: (paths) =>
+      setTabs((prev) =>
+        prev.map((tab) => dropOpenFiles(tab, (filePath) => paths.some((path) => editorPathsEqual(path, filePath)))),
+      ),
+  })
 
   const onOpenPlan = useCallback(
     (sessionId: string, blockId: string) => {
@@ -6543,7 +6662,7 @@ function Workspace({
             revealHandoff(wrap.text)
           }
           nudgeOpenEditors(event, workCwd)
-          if (!orchestrator.forSession(sessionId)) trackSessionEdits(sessionId, workCwd, event)
+          if (!orchestrator.run(sessionId)) trackSessionEdits(sessionId, workCwd, event)
           const routed = routePlanEvent(event)
           if (routed) enqueueHarnessEvent(sessionId, routed)
         }
@@ -6573,7 +6692,7 @@ function Workspace({
         }
 
         const checkpointTurnId =
-          !current.inboxAsk && !orchestrator.forSession(sessionId)
+          !current.inboxAsk && !orchestrator.run(sessionId)
             ? await beginSessionTurn(sessionId, workCwd, sessionEditPaths(current.blocks))
             : undefined
         if (turnGen.current.get(sessionId) !== gen) {
@@ -6688,6 +6807,7 @@ function Workspace({
           )
           if (assistantRotation) {
             if (current.harness === "codex" && current.providerSessionId) {
+              const { migrateAssistantCodexSession } = await import("../integrations/harness/providers/codex/codex")
               await migrateAssistantCodexSession({
                 sessionId,
                 threadId: current.providerSessionId,
@@ -7577,19 +7697,20 @@ function Workspace({
     )
   }, [])
 
-  const onEditQueuedMessage = useCallback((sessionId: string, messageId: string, text: string) => {
+  const onEditQueuedMessage = useCallback(
+    (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => {
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === sessionId ? updateQueuedMessage(session, messageId, { text, attachments }) : session,
+        ),
+      )
+    },
+    [],
+  )
+
+  const onMoveQueuedMessage = useCallback((sessionId: string, messageId: string, direction: -1 | 1) => {
     setSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId
-          ? {
-              ...session,
-              queuedMessages: session.queuedMessages?.map((message) =>
-                message.id === messageId ? { ...message, text, error: undefined } : message,
-              ),
-              editingQueuedMessageId: undefined,
-            }
-          : session,
-      ),
+      prev.map((session) => (session.id === sessionId ? moveQueuedMessage(session, messageId, direction) : session)),
     )
   }, [])
 
@@ -8306,6 +8427,65 @@ function Workspace({
       openSessionBeside(sourceId, session, source.cwd, true)
     },
     [openSessionBeside],
+  )
+
+  const onBranchMessage = useCallback(
+    async (sourceId: string, blockId: string) => {
+      const source = sessionsRef.current.find((session) => session.id === sourceId)
+      if (!source || source.worktreeRemoved) return
+      const display = sessionDisplayTitle(source.title, source.harness)
+      try {
+        const branch = await branchFromMessage({
+          session: source,
+          blockId,
+          canFork: canForkHarnessSession(source.harness),
+          fork: (before) =>
+            forkHarnessSession({ harness: source.harness, sessionId: sourceId, beforeMessageId: before }),
+          seed: {
+            ...newSession(source.harness, source.cwd, source.model, source.runtimeMode),
+            worktreeCwd: source.worktreeCwd,
+            branch: source.branch,
+            modelSettings: source.modelSettings,
+            title: formatSessionTitle(source.harness, `${display} (branch)`),
+          },
+        })
+        bindHarnessSession(branch.harness, branch.id, branch.providerSessionId!, sessionWorkCwd(branch))
+        openSessionBeside(sourceId, branch, source.cwd, true)
+      } catch (err: unknown) {
+        const next = sessionsRef.current.map((session) =>
+          session.id === sourceId
+            ? applyHarnessEvent(session, {
+                type: "status",
+                text: `Could not branch: ${err instanceof Error ? err.message : String(err)}`,
+              })
+            : session,
+        )
+        sessionsRef.current = next
+        setSessions(next)
+      }
+    },
+    [openSessionBeside],
+  )
+
+  const [nativeImportOpen, setNativeImportOpen] = useState(false)
+  const onNativeImported = useCallback(
+    (imported: Awaited<ReturnType<NativeHistoryApi["import"]>>) => {
+      const existing = sessionsRef.current.find((session) => session.providerSessionId === imported.session.id)
+      if (existing && focusOpenSession(existing.id)) return
+      const session = nativeImportedSession(
+        existing ?? newSession("supercode", sidebarCwd, undefined, sessionDefaults?.runtimeMode),
+        imported,
+      )
+      bindHarnessSession(session.harness, session.id, imported.session.id, sidebarCwd)
+      const tab = newTab(session.id)
+      const next = [...sessionsRef.current.filter((entry) => entry.id !== session.id), session]
+      sessionsRef.current = next
+      setSessions(next)
+      appendTab(tab, sidebarCwd)
+      setActiveTabId(tab.id)
+      setNativeImportOpen(false)
+    },
+    [appendTab, focusOpenSession, sessionDefaults?.runtimeMode, sidebarCwd],
   )
 
   const autoContinueKey = sessions
@@ -10330,6 +10510,7 @@ function Workspace({
     onPlaceSessionInFolder,
     onDeleteQueuedMessage,
     onEditQueuedMessage,
+    onMoveQueuedMessage,
     onQueuedMessageEditingChange,
     onSteerQueuedMessage,
     onResumeQueue,
@@ -10353,6 +10534,7 @@ function Workspace({
     onBuildPlan,
     onSecondOpinion,
     onHandoff,
+    onBranchMessage,
     onBtwSubmit,
     onBtwRetry,
     onBtwDelete,
@@ -10824,6 +11006,13 @@ function Workspace({
                           )
                         })}
                         <div className="relative flex min-h-0 min-w-0 flex-row" style={{ gridArea: "main" }}>
+                          <CodeViewBar
+                            state={codeView.state}
+                            cwd={projectCwd}
+                            onFollow={(on) => codeView.controller?.setFollow(on)}
+                            onPin={(on) => codeView.controller?.setPinned(on)}
+                            onRestore={() => void codeView.controller?.restore()}
+                          />
                           <div className="relative min-h-0 min-w-0 flex-1">
                             {tabs.map((tab) => (
                               <div
@@ -10913,6 +11102,13 @@ function Workspace({
                                 )
                               })}
                           </div>
+                          {!assistantCovers && active?.harness === "supercode" && active.providerSessionId ? (
+                            <SupercodeWorkerDock
+                              key={active.providerSessionId}
+                              rootID={active.providerSessionId}
+                              onFocusRoot={() => focusTabSession(active.id)}
+                            />
+                          ) : null}
                         </div>
                       </div>
                       {[...linkedWorkItemPanels.values()].map((panel) => (
@@ -11091,8 +11287,19 @@ function Workspace({
               onOpenFile={onOpenFile}
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload()
+                if (id === "import-history") setNativeImportOpen(true)
               }}
+              onOpenSetting={(section, settingId) => openSettings(section, settingId ?? undefined)}
               onClose={() => setFilePickerOpen(false)}
+            />
+          ) : null}
+
+          {nativeImportOpen ? (
+            <NativeHistoryDialog
+              api={nativeHistory}
+              cwd={sidebarCwd}
+              onClose={() => setNativeImportOpen(false)}
+              onImported={onNativeImported}
             />
           ) : null}
 
@@ -11129,6 +11336,12 @@ function Workspace({
             onRetry={sessionReminders.refresh}
             onOpenSettings={() => openSettings("general", "notifications")}
             onHeightChange={setReminderNoticesHeight}
+          />
+          <SelfInspect
+            build={{ version: appVersion, sha: null, platform: navigator.platform }}
+            onInvestigate={onInvestigateUi}
+            listServers={listReportServers}
+            onReport={onReportUi}
           />
           {whatsNewVersion ? (
             <WhatsNewDialog version={whatsNewVersion} onClose={() => setWhatsNewVersion(null)} />
@@ -11333,23 +11546,6 @@ function dropOpenFiles(tab: WorkspaceTab, shouldDrop: (path: string) => boolean)
     })
   }
   return { ...tab, layout, focusedId, editorPanes }
-}
-
-function trackSessionEdits(sessionId: string, cwd: string, event: HarnessEvent) {
-  if (event.type !== "tool.started" && event.type !== "tool.updated") return
-  if (!isEditTool(event.kind, event.title, event.preview)) return
-  const paths = [...(event.paths ?? []), ...(event.preview?.path ? [event.preview.path] : [])].filter(
-    (path, index, all) => all.indexOf(path) === index,
-  )
-  if (paths.length === 0 || cwd === "~") return
-  const completed = event.type === "tool.updated" && (event.status === "completed" || event.status === "success")
-  if (!completed) {
-    void prepareSessionCheckpoint(sessionId, cwd, paths).catch(() => undefined)
-    return
-  }
-  void captureSessionCheckpoint(sessionId, cwd, paths)
-    .catch(() => undefined)
-    .then(() => notifyReviewChanged(sessionId))
 }
 
 function nudgeWorkspace(cwd?: string) {

@@ -10,6 +10,7 @@ import {
 } from "../../../../features/sessions/model/models"
 import { supercodeLocation } from "./supercodeTransport"
 import { sameSupercodeEndpoint, supercodeAuthorization } from "./supercodeEndpoint"
+import { loadQuestionDraft, saveQuestionDraft } from "../../../../features/sessions/model/questionDraft"
 import type { HarnessEvent } from "../../core/types"
 
 /** A stub transport: the adapter is exercised without a live server. */
@@ -25,12 +26,63 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     settings: async () => ({ modelSource: "unavailable", globalDiffers: false, tiers: [], agents: [] }),
     updateSettings: async () => undefined,
     sessionModel: async () => undefined,
+    sessionGoal: async () => undefined,
     switchModel: async () => undefined,
     createSession: async () => ({ id: "sc_1" }),
+    forkSession: async () => ({ id: "sc_fork" }),
+    nativePreview: async (input) => ({
+      source: input.source,
+      sourceID: "src-1",
+      messages: 2,
+      bytes: input.content.length,
+      omitted: { tools: 0, attachments: 0 },
+      capabilities: { nativeResume: false, contextHandoff: true },
+    }),
+    nativeImport: async () => ({ session: { id: "sc_imported" } as never, deduped: false }),
+    sessionTranscript: async (sessionID) => ({
+      session: { id: sessionID, title: "Imported" } as never,
+      messages: [],
+    }),
+    sessionUltracode: async () => false,
+    setSessionUltracode: async () => undefined,
+    browserStatus: async () => ({ available: false, connected: false, paired: false, stale: false }),
+    browserPages: async () => [],
+    browserNavigate: async () => ({ tabId: 1, url: "", loaded: true }),
+    browserScreenshot: async () => ({ tabId: 1, mime: "image/png" as const, data: "" }),
+    workflowDefinitions: async () => [],
+    workflowRuns: async () => [],
+    recentWorkflowRuns: async () => [],
+    workflowDetail: async () => {
+      throw new Error("no workflow")
+    },
+    startWorkflow: async () => {
+      throw new Error("no workflow")
+    },
+    controlWorkflow: async () => {
+      throw new Error("no workflow")
+    },
+    saveWorkflow: async () => {
+      throw new Error("no workflow")
+    },
+    workflowDesigns: async () => [],
+    saveWorkflowDesign: async () => {
+      throw new Error("no workflow")
+    },
+    reviseWorkflowDesign: async () => {
+      throw new Error("no workflow")
+    },
     prompt: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
+    workerSnapshot: vi.fn(async () => null),
+    compact: vi.fn(async () => undefined),
+    sessionMetadata: async () => ({}),
+    updateMetadata: vi.fn(async () => undefined),
+    synthetic: vi.fn(async () => undefined),
     permissions: async () => [],
     reply: vi.fn(async () => undefined),
+    forms: async () => [],
+    replyForm: vi.fn(async () => undefined),
+    cancelForm: vi.fn(async () => undefined),
     follow: async (sessionID, signal, onEvent, onSettled, onReady) => {
       events.set(sessionID, onEvent)
       settle.set(sessionID, onSettled)
@@ -56,6 +108,164 @@ function turn(text: string, onEvent: (event: HarnessEvent) => void) {
   }
 }
 
+const questionForm = {
+  id: "frm_1",
+  title: "Questions",
+  metadata: { kind: "question" },
+  fields: [
+    {
+      key: "q0",
+      type: "string",
+      title: "Mode",
+      description: "Which mode?",
+      custom: true,
+      options: [
+        { value: "Build", label: "Build" },
+        { value: "Plan", label: "Plan" },
+      ],
+    },
+    {
+      key: "q1",
+      type: "multiselect",
+      title: "Parts",
+      description: "Which parts?",
+      custom: true,
+      options: [
+        { value: "Api", label: "Api" },
+        { value: "Ui", label: "Ui" },
+      ],
+    },
+  ],
+}
+
+async function askedTurn(overrides: Partial<SupercodeTransport>) {
+  const transport = stubTransport(overrides)
+  const adapter = createSupercodeAdapter(transport)
+  const events: HarnessEvent[] = []
+  const sending = adapter.sendTurn(turn("go", (event) => events.push(event)))
+  await vi.waitFor(() => expect(events.find((event) => event.type === "question.asked")).toBeDefined(), {
+    timeout: 3000,
+  })
+  const asked = events.find((event) => event.type === "question.asked")!
+  const finish = async () => {
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
+    await sending
+  }
+  return { adapter, events, asked, finish }
+}
+
+describe("supercode questions", () => {
+  it("carries the required flag from the form to the question", async () => {
+    const form = {
+      ...questionForm,
+      fields: [{ ...questionForm.fields[0]!, required: true }, questionForm.fields[1]!],
+    }
+    const { asked, finish } = await askedTurn({ forms: async () => [form] })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    expect(asked.questions.map((q) => q.required)).toEqual([true, undefined])
+    await finish()
+  })
+
+  it("surfaces a batched question form and submits all answers in one reply", async () => {
+    const replyForm = vi.fn(async () => undefined)
+    const { adapter, events, asked, finish } = await askedTurn({ forms: async () => [questionForm], replyForm })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    expect(asked.questions.map((q) => [q.id, q.multiSelect, q.allowCustom])).toEqual([
+      ["q0", false, true],
+      ["q1", true, true],
+    ])
+    adapter.respondQuestion?.("thread-1", asked.requestId, {
+      kind: "answered",
+      answers: { q0: ["Plan"], q1: ["Api", "__custom__"] },
+      custom: { q1: "Docs" },
+    })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "question.resolved")).toBe(true))
+    expect(replyForm).toHaveBeenCalledOnce()
+    expect(replyForm).toHaveBeenCalledWith({
+      sessionID: "sc_1",
+      formID: "frm_1",
+      answer: { q0: "Plan", q1: ["Api", "Docs"] },
+    })
+    expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "answered" })
+    await finish()
+  })
+
+  it("cancels the form when the user skips", async () => {
+    const cancelForm = vi.fn(async () => undefined)
+    const replyForm = vi.fn(async () => undefined)
+    const { adapter, events, asked, finish } = await askedTurn({
+      forms: async () => [questionForm],
+      cancelForm,
+      replyForm,
+    })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "skipped" })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "question.resolved")).toBe(true))
+    expect(cancelForm).toHaveBeenCalledWith({ sessionID: "sc_1", formID: "frm_1" })
+    expect(replyForm).not.toHaveBeenCalled()
+    expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "skipped" })
+    await finish()
+  })
+
+  it("keeps the question open when the server rejects the answer", async () => {
+    const replyForm = vi.fn(async () => {
+      throw new Error("Form already settled")
+    })
+    const { adapter, events, asked, finish } = await askedTurn({ forms: async () => [questionForm], replyForm })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "answered", answers: { q0: ["Build"] } })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "status")).toBe(true))
+    expect(events.some((event) => event.type === "question.resolved")).toBe(false)
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "answered", answers: { q0: ["Build"] } })
+    expect(replyForm).toHaveBeenCalledTimes(2)
+    await finish()
+  })
+
+  it("keys the draft to the form and expires a form that vanished past its deadline", async () => {
+    let pending = [{ ...questionForm, metadata: { kind: "question", expiresAt: Date.now() - 1 } }]
+    const { events, asked, finish } = await askedTurn({ forms: async () => pending })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    expect(asked.draftKey).toBe("form:frm_1")
+    expect(asked.expiresAt).toBeTypeOf("number")
+    saveQuestionDraft(asked.draftKey, { step: 1, answers: { q0: ["Plan"] }, custom: {} })
+    pending = []
+    await vi.waitFor(
+      () => expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "expired" }),
+      { timeout: 3000 },
+    )
+    expect(loadQuestionDraft("form:frm_1")).toBeUndefined()
+    await finish()
+  })
+
+  it("passes the submitted reply with the resolution and clears the draft", async () => {
+    const { adapter, events, asked, finish } = await askedTurn({ forms: async () => [questionForm] })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    saveQuestionDraft(asked.draftKey, { step: 0, answers: { q0: ["Plan"] }, custom: {} })
+    adapter.respondQuestion?.("thread-1", asked.requestId, { kind: "answered", answers: { q0: ["Plan"] } })
+    await vi.waitFor(() => expect(events.some((event) => event.type === "question.resolved")).toBe(true))
+    expect(events.find((event) => event.type === "question.resolved")).toMatchObject({
+      decision: "answered",
+      reply: { kind: "answered", answers: { q0: ["Plan"] } },
+    })
+    expect(loadQuestionDraft("form:frm_1")).toBeUndefined()
+    await finish()
+  })
+
+  it("resolves a question another client settled and ignores non-question forms", async () => {
+    let pending = [questionForm, { ...questionForm, id: "frm_2", metadata: { kind: "auth" } }]
+    const { events, finish } = await askedTurn({ forms: async () => pending })
+    expect(events.filter((event) => event.type === "question.asked")).toHaveLength(1)
+    pending = []
+    await vi.waitFor(
+      () => expect(events.find((event) => event.type === "question.resolved")).toMatchObject({ decision: "cancelled" }),
+      {
+        timeout: 3000,
+      },
+    )
+    await finish()
+  })
+})
+
 describe("supercode adapter", () => {
   it("creates a server session on the first turn and prompts it", async () => {
     const createSession = vi.fn(async () => ({ id: "sc_1" }))
@@ -71,11 +281,80 @@ describe("supercode adapter", () => {
       directory: "/repo",
       model: undefined,
     })
-    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_1", text: "hello", id: undefined, skills: undefined })
+    expect(prompt).toHaveBeenCalledWith({
+      sessionID: "sc_1",
+      text: "hello",
+      id: expect.stringMatching(/^msg_/),
+      skills: undefined,
+    })
     expect(onAccepted).toHaveBeenCalledOnce()
     // The turn is still pending: the server owns execution until it settles.
     ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
     await sending
+  })
+
+  it("forks a bound session before a message on the server and leaves the original bound", async () => {
+    const forkSession = vi.fn(async () => ({ id: "sc_branch" }))
+    const prompt = vi.fn(async () => undefined)
+    const adapter = createSupercodeAdapter(stubTransport({ forkSession, prompt }))
+    adapter.bindSession("thread-1", "sc_orig", "/repo")
+    const id = await adapter.forkSession!("thread-1", "msg_3")
+    expect(id).toBe("sc_branch")
+    expect(forkSession).toHaveBeenCalledWith({ sessionID: "sc_orig", before: "msg_3" })
+    adapter.bindSession("thread-2", id, "/repo")
+    await adapter.steerTurn({ sessionId: "thread-2", text: "edited" } as never)
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ sessionID: "sc_branch", text: "edited" }))
+    await adapter.steerTurn({ sessionId: "thread-1", text: "orig" } as never)
+    expect(prompt).toHaveBeenLastCalledWith(expect.objectContaining({ sessionID: "sc_orig" }))
+  })
+
+  it("reports the admitted message id so a later fork can branch before that message", async () => {
+    const prompt = vi.fn(async () => undefined)
+    const forkSession = vi.fn(async () => ({ id: "sc_branch" }))
+    const transport = stubTransport({ prompt, forkSession })
+    const adapter = createSupercodeAdapter(transport)
+    const events: HarnessEvent[] = []
+    const sending = adapter.sendTurn(turn("go", (event) => events.push(event)))
+    await vi.waitFor(() => expect(events.find((event) => event.type === "turn.started")).toBeDefined())
+    const started = events.find((event) => event.type === "turn.started")!
+    const sent = prompt.mock.calls[0]![0] as { id: string }
+    expect(started).toEqual({ type: "turn.started", providerTurnId: sent.id })
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
+    await sending
+    await adapter.forkSession!("thread-1", sent.id)
+    expect(forkSession).toHaveBeenCalledWith({ sessionID: "sc_1", before: sent.id })
+  })
+
+  it("imports native history through the server and reports dedupe and unavailability", async () => {
+    const nativeImport = vi.fn(async () => ({ session: { id: "sc_imported" } as never, deduped: true }))
+    const adapter = createSupercodeAdapter(stubTransport({ nativeImport }))
+    const res = await adapter.nativeHistory!.import("claude", "{}", "/repo")
+    expect(nativeImport).toHaveBeenCalledWith({ source: "claude", content: "{}", directory: "/repo" })
+    expect(res.deduped).toBe(true)
+    expect(res.session.id).toBe("sc_imported")
+    const down = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable", nativeImport }))
+    await expect(down.nativeHistory!.preview("codex", "{}")).rejects.toThrow("No Supercode server is connected")
+    nativeImport.mockClear()
+    await expect(down.nativeHistory!.import("codex", "{}", "/repo")).rejects.toThrow("No Supercode server is connected")
+    expect(nativeImport).not.toHaveBeenCalled()
+  })
+
+  it("rejects forking an unbound session and surfaces server rejection", async () => {
+    const forkSession = vi.fn(async () => {
+      throw new Error("message not found")
+    })
+    const adapter = createSupercodeAdapter(stubTransport({ forkSession }))
+    await expect(adapter.forkSession!("none", "msg_1")).rejects.toThrow("No Supercode session is bound")
+    adapter.bindSession("t", "sc_orig", "/repo")
+    await expect(adapter.forkSession!("t", "stale")).rejects.toThrow("message not found")
+  })
+
+  it("does not fork while the server is unavailable", async () => {
+    const forkSession = vi.fn(async () => ({ id: "x" }))
+    const adapter = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable", forkSession }))
+    adapter.bindSession("t", "sc_orig", "/repo")
+    await expect(adapter.forkSession!("t", "m")).rejects.toThrow("No Supercode server is connected")
+    expect(forkSession).not.toHaveBeenCalled()
   })
 
   it("reuses the bound session instead of creating another", async () => {
@@ -88,7 +367,12 @@ describe("supercode adapter", () => {
     await vi.waitFor(() => expect(prompt).toHaveBeenCalled())
 
     expect(createSession).not.toHaveBeenCalled()
-    expect(prompt).toHaveBeenCalledWith({ sessionID: "sc_existing", text: "again", id: undefined, skills: undefined })
+    expect(prompt).toHaveBeenCalledWith({
+      sessionID: "sc_existing",
+      text: "again",
+      id: expect.stringMatching(/^msg_/),
+      skills: undefined,
+    })
     ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_existing")
     await sending
   })
@@ -114,7 +398,7 @@ describe("supercode adapter", () => {
       expect(prompt).toHaveBeenCalledWith({
         sessionID: "sc_existing",
         text: "/review inspect",
-        id: undefined,
+        id: expect.stringMatching(/^msg_/),
         skills: ["server-only"],
       }),
     )
@@ -127,7 +411,12 @@ describe("supercode adapter", () => {
       text: "/review next",
       skillIDs: ["server-only"],
     })
-    expect(prompt).toHaveBeenLastCalledWith({ sessionID: "sc_existing", text: "/review next", skills: ["server-only"] })
+    expect(prompt).toHaveBeenLastCalledWith({
+      sessionID: "sc_existing",
+      id: expect.stringMatching(/^msg_/),
+      text: "/review next",
+      skills: ["server-only"],
+    })
   })
 
   it("creates new sessions with exact custom provider, model, and variant", async () => {
@@ -281,6 +570,105 @@ describe("supercode adapter", () => {
   })
 })
 
+vi.mock("../../../../platform/tauri/fs", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  gitStagedContext: vi.fn(async () => ({ branch: "main", summary: "a.ts | 1 +", patch: "+x" })),
+}))
+
+describe("supercode adapter text generation", () => {
+  it("generates a commit message through a server session, not a native CLI", async () => {
+    const createSession = vi.fn(async () => ({ id: "sc_msg" }))
+    const prompt = vi.fn(async (_input: { sessionID: string; text: string }) => undefined)
+    const transport = stubTransport({ createSession, prompt })
+    const adapter = createSupercodeAdapter(transport)
+    const emit = (transport as unknown as { emit(sessionID: string, event: HarnessEvent): void }).emit
+    const settle = (transport as unknown as { settle(sessionID: string): void }).settle
+
+    const running = adapter.generateCommitMessage?.("/repo")
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalled())
+    expect(prompt.mock.calls[0]?.[0].sessionID).toBe("sc_msg")
+    expect(prompt.mock.calls[0]?.[0].text).toContain("+x")
+
+    emit("sc_msg", { type: "message.delta", text: '{"subject":"fix(core): handle empty diff","body":"why"}' })
+    settle("sc_msg")
+    await expect(running).resolves.toBe("fix(core): handle empty diff\n\nwhy")
+  })
+
+  it("rejects when the server is not connected", async () => {
+    const adapter = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable" }))
+    await expect(adapter.generateCommitMessage?.("/repo")).rejects.toThrow(/No Supercode server/)
+  })
+
+  it("returns no branch name when generation fails", async () => {
+    const adapter = createSupercodeAdapter(stubTransport({ connect: async () => "unavailable" }))
+    await expect(adapter.generateBranchName?.("/repo", "add a thing")).resolves.toBeNull()
+  })
+})
+
+describe("supercode adapter reconnect", () => {
+  it("retries a failed prompt with the same id and reports unknown delivery if it keeps failing", async () => {
+    const ids: (string | undefined)[] = []
+    const prompt = vi.fn(async (input: { id?: string }) => {
+      ids.push(input.id)
+      throw new Error("socket closed")
+    })
+    const transport = stubTransport({ prompt })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    await expect(adapter.sendTurn(turn("hello", () => undefined))).rejects.toThrow(/delivery is unknown/)
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toMatch(/^msg_/)
+    expect(ids[1]).toBe(ids[0])
+  })
+
+  it("accepts the turn when the retry of an uncertain prompt succeeds", async () => {
+    let calls = 0
+    const prompt = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) throw new Error("socket closed")
+    })
+    const transport = stubTransport({ prompt })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    const onAccepted = vi.fn()
+    const sending = adapter.sendTurn({ ...turn("hello", () => undefined), onAccepted })
+    await vi.waitFor(() => expect(onAccepted).toHaveBeenCalledOnce())
+    ;(transport as unknown as { settle(sessionID: string): void }).settle("sc_1")
+    await sending
+    expect(prompt).toHaveBeenCalledTimes(2)
+  })
+
+  it("surfaces connection states and a lost log as events instead of swallowing them", async () => {
+    const events: HarnessEvent[] = []
+    const transport = stubTransport({
+      follow: async (_id, _signal, _onEvent, _onSettled, onReady, onState) => {
+        onReady?.()
+        onState?.("reconnecting")
+        onState?.("offline")
+        throw new Error("The Supercode server is unreachable")
+      },
+    })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    await adapter.sendTurn(turn("hello", (event) => events.push(event)))
+    expect(events).toContainEqual({ type: "status", key: "connection", text: "Reconnecting" })
+    expect(events).toContainEqual({ type: "status", key: "connection", text: "Offline" })
+    expect(events).toContainEqual({ type: "session.error", message: "The Supercode server is unreachable" })
+  })
+
+  it("detaching the GUI does not interrupt the server session", async () => {
+    const interrupt = vi.fn(async () => undefined)
+    const transport = stubTransport({ interrupt })
+    const adapter = createSupercodeAdapter(transport)
+    adapter.bindSession("thread-1", "sc_1", "/repo")
+    const sending = adapter.sendTurn(turn("hello", () => undefined))
+    await vi.waitFor(() => expect(transport.prompt).toHaveBeenCalled())
+    await adapter.stopSession("thread-1")
+    await sending
+    expect(interrupt).not.toHaveBeenCalled()
+  })
+})
+
 describe("supercode catalog", () => {
   it("maps the server's providers and models into the UI catalog", () => {
     const models = modelsFromCatalog({
@@ -350,6 +738,33 @@ describe("supercode catalog", () => {
   it("selects the same location for catalog, skills, MCP and settings consumers", () => {
     expect(supercodeLocation("/repo/project")).toEqual({ location: { directory: "/repo/project" } })
     expect(supercodeLocation()).toEqual({})
+  })
+})
+
+describe("supercode compaction", () => {
+  it("compacts the bound server session through the server, never as chat text", async () => {
+    const compact = vi.fn(async () => undefined)
+    const prompt = vi.fn(async () => undefined)
+    const adapter = createSupercodeAdapter(stubTransport({ compact, prompt }))
+    adapter.bindSession("thread-1", "sc_9", "/repo")
+    await adapter.compactContext?.({ sessionId: "thread-1", cwd: "/repo", model: "supercode:default" })
+    expect(compact).toHaveBeenCalledWith("sc_9")
+    expect(prompt).not.toHaveBeenCalled()
+  })
+
+  it("rejects when no server session is bound and surfaces server rejection", async () => {
+    const compact = vi.fn(async () => {
+      throw new Error("session busy")
+    })
+    const adapter = createSupercodeAdapter(stubTransport({ compact }))
+    await expect(
+      adapter.compactContext?.({ sessionId: "thread-2", cwd: "/repo", model: "supercode:default" }),
+    ).rejects.toThrow("No Supercode session is bound")
+    expect(compact).not.toHaveBeenCalled()
+    adapter.bindSession("thread-2", "sc_2", "/repo")
+    await expect(
+      adapter.compactContext?.({ sessionId: "thread-2", cwd: "/repo", model: "supercode:default" }),
+    ).rejects.toThrow("session busy")
   })
 })
 

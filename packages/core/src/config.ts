@@ -36,6 +36,7 @@ export interface Interface {
    * source files they parse and rebuild their own state.
    */
   readonly changes: () => Stream.Stream<Watcher.Update>
+  readonly reload?: () => Effect.Effect<void>
   /**
    * Updates supported global config fields while preserving unrelated JSONC content. Resolves after the
    * reload it triggers has completed.
@@ -417,6 +418,13 @@ export const layer = (options?: Options) =>
             opencode: Effect.filter(sources.opencode, fs.isDir),
           }),
         changes: () => Stream.fromPubSub(updates),
+        reload: () =>
+          reload().pipe(
+            Effect.catchCause((cause) => Effect.logError("failed to reload config", { cause })),
+            Effect.provideService(FSUtil.Service, fs),
+            Effect.provideService(Global.Service, globalService),
+            Effect.provideService(Location.Service, location),
+          ),
         update,
         global,
       })

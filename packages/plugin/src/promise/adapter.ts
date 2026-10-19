@@ -479,6 +479,7 @@ export function fromPromise(plugin: Plugin) {
           rpc: yield* rpcFromEffect(host.rpc, streams),
           skill: {
             list: adaptApiMethod(SkillEndpoints["skill.list"], host.skill.list),
+            roots: adaptApiMethod(SkillEndpoints["skill.roots"], host.skill.roots),
             transform: transform(host.skill),
             reload: () => run(host.skill.reload()),
           },

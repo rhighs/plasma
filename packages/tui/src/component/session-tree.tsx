@@ -8,14 +8,14 @@ import { useRoute } from "../context/route"
 import { useSessionTabs } from "../context/session-tabs"
 import { useStorage } from "../context/storage"
 import { useTheme } from "../context/theme"
-import { liveWatchers } from "../context/watch"
+import { liveWatchers, lostWatchers } from "../context/watch"
 import { Slot } from "../plugin/render"
 import { EmptyBorder } from "../ui/border"
 import { useToast } from "../ui/toast"
 import { Locale } from "../util/locale"
 import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
-import { ago, count, GLYPH, SEP, type Mark } from "./progress/format"
+import { ago, count, formatCost, GLYPH, SEP, type Mark } from "./progress/format"
 import { live, stages, type Stage } from "./progress/pipeline"
 import { tone } from "./progress/pipeline-view"
 import { spinAt, useNow } from "./progress/pulse"
@@ -58,6 +58,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
   const _session = createMemo(() => (root() === undefined ? undefined : data.session.get(root()!)))
   const tasks = createMemo(() => (root() === undefined ? [] : (orchestration.tasks[root()!] ?? [])))
   const watching = createMemo(() => (root() === undefined ? [] : liveWatchers(root()!)))
+  const lostRows = createMemo(() => (root() === undefined ? [] : lostWatchers(root()!)))
   const run = createMemo(() => {
     const item = root() === undefined ? undefined : currentRun(root()!)
     return item && live(item) ? item : undefined
@@ -148,7 +149,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       tokens += info.tokens.input + info.tokens.output + info.tokens.reasoning
       cost += info.cost
     }
-    return [tokens ? count(tokens) : "", cost ? `$${cost.toFixed(2)}` : ""].filter(Boolean).join(SEP)
+    return [tokens ? count(tokens) : "", formatCost(cost)].filter(Boolean).join(SEP)
   })
   const children = (id: string) =>
     data.session
@@ -267,9 +268,11 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
                         <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
                           {`${index() + 1} ${stage.name}`}
                         </text>
-                        <Show when={stage.total >= 1}>
+                        <Show when={stage.total >= 1 || stage.tasks.length > 0}>
                           <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
-                            {`${stage.done}/${stage.total}`}
+                            {stage.tasks.length > stage.total
+                              ? `${stage.tasks.length} agents`
+                              : `${stage.done}/${stage.total}`}
                           </text>
                         </Show>
                       </box>
@@ -309,6 +312,15 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
                         {String(watch.injections)}
                       </text>
                     </Show>
+                  </box>
+                )}
+              </For>
+              <For each={lostRows()}>
+                {(watch) => (
+                  <box flexDirection="row" gap={1} marginLeft={2}>
+                    <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.feedback.warning.base}>
+                      {`lost on restart: ${watch.command.split("\n")[0]}`}
+                    </text>
                   </box>
                 )}
               </For>

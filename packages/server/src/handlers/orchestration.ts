@@ -1,17 +1,22 @@
 import { Channel } from "@supercode/core/channel"
+import { Generate } from "@supercode/core/generate"
+import { Location } from "@supercode/core/location"
 import { LocationServiceMap } from "@supercode/core/location-service-map"
+import { AbsolutePath } from "@supercode/core/schema"
 import { Mailbox } from "@supercode/core/mailbox"
 import { Session } from "@supercode/core/session"
 import { Task } from "@supercode/core/task"
 import { TaskRunner } from "@supercode/core/task/runner"
 import { Team } from "@supercode/core/team"
 import { Workflow } from "@supercode/core/workflow"
-import { ConflictError, InvalidRequestError } from "@supercode/protocol/errors"
+import { ConflictError, InvalidRequestError, ServiceUnavailableError } from "@supercode/protocol/errors"
 import {
   ChannelNotFoundError,
   TaskNotFoundError,
   WorkflowRunNotFoundError,
 } from "@supercode/protocol/groups/orchestration"
+import { WorkflowDesign } from "@supercode/core/workflow/design"
+import { Global } from "@supercode/util/global"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Api } from "../api"
@@ -177,6 +182,7 @@ export const ChannelHandler = HttpApiBuilder.group(Api, "server.channel", (handl
                 sessionID: ctx.params.sessionID,
                 user: true,
                 channelID: ctx.params.channelID,
+                ...(ctx.payload.id ? { id: ctx.payload.id } : {}),
                 text: ctx.payload.text,
                 ...(ctx.payload.replyTo ? { replyTo: ctx.payload.replyTo } : {}),
               }),
@@ -198,6 +204,9 @@ export const WorkflowHandler = HttpApiBuilder.group(Api, "server.workflow", (han
   Effect.gen(function* () {
     const sessions = yield* Session.Service
     const workflows = yield* Workflow.Service
+    const global = yield* Global.Service
+    const locations = yield* LocationServiceMap.Service
+    const services = locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))
     return handlers
       .handle("workflow.definition.list", (ctx) =>
         workflows.definitions(ctx.params.sessionID).pipe(
@@ -235,6 +244,53 @@ export const WorkflowHandler = HttpApiBuilder.group(Api, "server.workflow", (han
               Effect.fail(new InvalidRequestError({ message: error.message })),
             ),
           ),
+      )
+      .handle("workflow.design.list", (ctx) =>
+        workflows.designs(ctx.params.sessionID).pipe(
+          Effect.mapError(missingSession),
+          Effect.map((data) => ({ data })),
+        ),
+      )
+      .handle("workflow.design.save", (ctx) =>
+        workflows
+          .saveDesign({
+            sessionID: ctx.params.sessionID,
+            design: ctx.payload.design,
+            scope: ctx.payload.scope ?? "project",
+            ...(ctx.payload.expectedRevision !== undefined ? { expectedRevision: ctx.payload.expectedRevision } : {}),
+          })
+          .pipe(
+            Effect.catchTag("Session.NotFoundError", (error) => Effect.fail(missingSession(error))),
+            Effect.catchTag("Workflow.StartError", (error) =>
+              Effect.fail(new InvalidRequestError({ message: error.message })),
+            ),
+            Effect.catchTag("Workflow.StateError", (error) =>
+              Effect.fail(new ConflictError({ message: error.message })),
+            ),
+          ),
+      )
+      .handle(
+        "workflow.design.revise",
+        Effect.fn("server.workflow.design.revise")(function* (ctx) {
+          const saved = yield* workflows.designs(ctx.params.sessionID).pipe(Effect.mapError(missingSession))
+          const current = ctx.payload.design ?? saved.find((item) => item.name === ctx.payload.name)
+          const generate = yield* Generate.Service
+          const text = yield* generate
+            .text({ prompt: WorkflowDesign.revisePrompt(current, ctx.payload.instruction) })
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "Generate.ModelSelectionError"
+                  ? new InvalidRequestError({ message: error.message })
+                  : new ServiceUnavailableError({ message: error.message, service: error.service }),
+              ),
+            )
+          const parsed = WorkflowDesign.parseRevision(text, {
+            revision: current?.revision ?? 0,
+            ...(current?.source ? { source: current.source } : {}),
+          })
+          if (!parsed.ok) return yield* new InvalidRequestError({ message: parsed.message })
+          return parsed.design
+        }, Effect.provide(services)),
       )
       .handle("workflow.interrupt", (ctx) =>
         workflows.interrupt(ctx.params.sessionID).pipe(Effect.map((data) => ({ data }))),

@@ -12,6 +12,11 @@ export const name = "skill"
 
 export const Input = Schema.Struct({
   id: Skill.ID.annotate({ description: "The ID of an available skill or a skill explicitly referenced by the user" }),
+  arguments: Schema.optional(
+    Schema.Record(Schema.String, Schema.String).annotate({
+      description: "Named arguments passed to the skill, rendered as data inside the skill block",
+    }),
+  ),
 })
 
 export const Output = Schema.Struct({
@@ -58,7 +63,7 @@ export const Plugin = {
                   agent: context.agent,
                   source: { type: "tool", messageID: context.messageID, id: context.id },
                 })
-                const prepared = yield* Skill.prepare(fs, skill)
+                const prepared = yield* Skill.prepare(fs, skill, input.arguments)
                 yield* usage.record({ skill: skill.id, sessionID: context.sessionID, caller: "tool" })
                 return { name: skill.name, ...prepared }
               }).pipe(Effect.mapError((error) => unableToLoad(input.id, error)))

@@ -1,5 +1,5 @@
 import { dropContextWindow, type ContextUsage } from "./contextUsage"
-import type { UserQuestionPrompt } from "./userQuestion"
+import type { QuestionResult, UserQuestionPrompt } from "./userQuestion"
 import type { HandoffComposerCard } from "./handoff"
 import type { InboxComposerCard } from "../../inbox/model/githubTasks"
 import type { InboxAskContext } from "../../inbox/model/inboxAsk"
@@ -329,6 +329,7 @@ export type Block = {
     /** Left running by the agent when it yielded; the turn waits on it. */
     background?: boolean
   }
+  questionResult?: QuestionResult
   approval?: {
     requestId: number
     decided?: "allow" | "deny" | "cancelled"
@@ -479,6 +480,7 @@ export type Session = {
   worktreeRemoved?: boolean
   /** One-shot composer text when opening a session from Inbox. */
   composerSeed?: string
+  composerFiles?: File[]
   /** Inbox issue/PR chip shown above the composer. In-memory, one-shot. */
   inboxCard?: InboxComposerCard
   /** GitHub issue or pull request shown on the persisted session card. */

@@ -44,6 +44,12 @@ gh workflow run gui-release.yml -f tag=gui-v2.0.19
 
 The publish job creates a draft only after all platform builds succeed, uploads packages and checksums, then publishes it. A rerun replaces artifacts for the same tag. Do not move a published release tag to another commit.
 
+## Release and rollback checks
+
+After `build:linux`, run `bun run --cwd packages/gui verify:appimage` (optionally with an AppImage path) to fail on bundled shared libraries, the linuxdeploy GTK hook, or missing notices. The publish job runs `release:verify` on the assembled files: every platform package must be present and `SHA256SUMS` must match each file exactly.
+
+Before redeploying an earlier build, run `bun run --cwd packages/gui release:rollback <ref>`: it requires a commit that is a proper ancestor of the current one with matching package, Cargo and Tauri versions. Launching the AppImage on Wayland and X11 hosts with WebKitGTK, signing, and the Coolify backup, restore and previous-SHA drills in [deployment](../../../docs/deployment.md) remain manual gates that need owner-held hosts and credentials.
+
 ## Local packaging checks
 
 Build the native package first, then stage its release files:
