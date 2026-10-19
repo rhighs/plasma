@@ -1356,6 +1356,15 @@ export type SkillUpdated = {
   data: {}
 }
 
+export type SettingsUpdated = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "settings.updated"
+  location?: LocationRef
+  data: { sessionID: string; revision: number; keys: Array<string>; cause: "patch" | "rollback" }
+}
+
 export type PtyExited = {
   id: string
   created: number
@@ -1912,6 +1921,7 @@ export type SkillListEntry = {
   name: string
   description?: string
   autoinvoke?: boolean
+  scope?: "bundled" | "user" | "project"
   path: string
   content: string
   usage: SkillUsage
@@ -3123,6 +3133,7 @@ export type V2Event =
   | CommandUpdated
   | ConfigUpdated
   | SkillUpdated
+  | SettingsUpdated
   | PtyCreated
   | PtyUpdated
   | PtyExited

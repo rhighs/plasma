@@ -38,4 +38,25 @@ describe("rankPalette", () => {
   it("bounds the result count", () => {
     expect(rankPalette("e", cmds, 5).length).toBeLessThanOrEqual(5)
   })
+
+  it("tolerates a single typo in a word of four or more letters", () => {
+    expect(rankPalette("recload", cmds).some((i) => i.command === "reload")).toBe(true)
+    expect(rankPalette("mcq", cmds).some((i) => i.kind === "setting")).toBe(false)
+    expect(rankPalette("recload", cmds).find((i) => i.command === "reload")!.score).toBeLessThan(0)
+  })
+
+  it("stays within the keystroke latency budget on a large command set", () => {
+    const big = Array.from({ length: 5000 }, (_, n) => ({ id: `c${n}`, label: `Open workspace file number ${n}` }))
+    const queries = ["o", "op", "ope", "open w", "opne wrk", "workspace 49", "zzz", "mcp", "recload"]
+    const times = Array.from({ length: 100 }, (_, n) => {
+      const q = queries[n % queries.length]
+      const t = performance.now()
+      rankPalette(q, big)
+      return performance.now() - t
+    }).sort((a, b) => a - b)
+    const p50 = times[Math.floor(times.length * 0.5)]
+    const p95 = times[Math.floor(times.length * 0.95)]
+    expect(p50).toBeLessThan(25)
+    expect(p95).toBeLessThan(80)
+  })
 })
