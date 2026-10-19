@@ -19,6 +19,7 @@ export function questionsFromForm(form: SupercodeForm): UserQuestion[] {
         prompt: field.description ?? field.title ?? field.key,
         multiSelect: field.type === "multiselect",
         allowCustom: field.custom === true,
+        ...(field.required ? { required: true } : {}),
         options: (field.options ?? []).map((opt) => ({
           id: opt.value,
           label: opt.label,

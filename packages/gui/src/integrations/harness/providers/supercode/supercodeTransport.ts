@@ -52,6 +52,7 @@ export type SupercodeForm = {
     title?: string
     description?: string
     custom?: boolean
+    required?: boolean
     options?: { value: string; label: string; description?: string }[]
   }[]
 }
@@ -314,6 +315,7 @@ export function createSupercodeTransport(options?: {
           ...(field.title ? { title: field.title } : {}),
           ...(field.description ? { description: field.description } : {}),
           ...("custom" in field && field.custom ? { custom: true } : {}),
+          ...(field.required ? { required: true } : {}),
           ...("options" in field && field.options ? { options: field.options.map((opt) => ({ ...opt })) } : {}),
         })),
       }))

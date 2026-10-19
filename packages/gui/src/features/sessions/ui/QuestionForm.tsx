@@ -113,13 +113,17 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
               {index + 1} of {total}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="h-6 shrink-0 rounded-md px-1.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content"
-            onClick={skipCurrent}
-          >
-            Skip
-          </button>
+          {question.required ? (
+            <span className="shrink-0 text-[11px] text-content/40">Required</span>
+          ) : (
+            <button
+              type="button"
+              className="h-6 shrink-0 rounded-md px-1.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content"
+              onClick={skipCurrent}
+            >
+              Skip
+            </button>
+          )}
         </div>
         <div className="mt-2">
           <QuestionFields

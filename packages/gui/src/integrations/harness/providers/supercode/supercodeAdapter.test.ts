@@ -106,6 +106,17 @@ async function askedTurn(overrides: Partial<SupercodeTransport>) {
 }
 
 describe("supercode questions", () => {
+  it("carries the required flag from the form to the question", async () => {
+    const form = {
+      ...questionForm,
+      fields: [{ ...questionForm.fields[0]!, required: true }, questionForm.fields[1]!],
+    }
+    const { asked, finish } = await askedTurn({ forms: async () => [form] })
+    if (asked.type !== "question.asked") throw new Error("expected question")
+    expect(asked.questions.map((q) => q.required)).toEqual([true, undefined])
+    await finish()
+  })
+
   it("surfaces a batched question form and submits all answers in one reply", async () => {
     const replyForm = vi.fn(async () => undefined)
     const { adapter, events, asked, finish } = await askedTurn({ forms: async () => [questionForm], replyForm })
