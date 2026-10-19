@@ -45,6 +45,13 @@ function stubTransport(overrides: Partial<SupercodeTransport> = {}): SupercodeTr
     saveWorkflow: async () => {
       throw new Error("no workflow")
     },
+    workflowDesigns: async () => [],
+    saveWorkflowDesign: async () => {
+      throw new Error("no workflow")
+    },
+    reviseWorkflowDesign: async () => {
+      throw new Error("no workflow")
+    },
     prompt: vi.fn(async () => undefined),
     interrupt: vi.fn(async () => undefined),
     workerSnapshot: vi.fn(async () => null),

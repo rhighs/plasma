@@ -1,5 +1,6 @@
-import type { WorkflowDetail, WorkflowRun1, WorkflowStep1 } from "@supercode/client"
+import type { WorkflowDefinition, WorkflowDetail, WorkflowRun1, WorkflowStep1 } from "@supercode/client"
 import type {
+  SupercodeForm,
   SupercodeTransport,
   SupercodeWorkflowAction,
 } from "../../../integrations/harness/providers/supercode/supercodeTransport"
@@ -115,16 +116,58 @@ export const controlRun = async (
   )
 }
 
-export type WorkflowSnapshot = { runs: WorkflowRun1[]; detail?: WorkflowDetail }
+export type WorkflowSnapshot = {
+  runs: WorkflowRun1[]
+  detail?: WorkflowDetail
+  definitions: WorkflowDefinition[]
+  forms: SupercodeForm[]
+}
 
 export const loadSnapshot = async (
-  transport: Pick<SupercodeTransport, "workflowRuns" | "workflowDetail">,
+  transport: Pick<SupercodeTransport, "workflowRuns" | "workflowDetail" | "workflowDefinitions" | "forms">,
   sessionID: string,
   selected?: string,
 ): Promise<WorkflowSnapshot> => {
-  const runs = (await transport.workflowRuns(sessionID)).toSorted((a, b) => b.time.created - a.time.created)
+  const [all, definitions, forms] = await Promise.all([
+    transport.workflowRuns(sessionID),
+    transport.workflowDefinitions(sessionID),
+    transport.forms(sessionID),
+  ])
+  const runs = all.toSorted((a, b) => b.time.created - a.time.created)
   const pick = runs.find((r) => r.id === selected) ?? runs[0]
-  if (!pick) return { runs }
+  if (!pick) return { runs, definitions, forms }
   const detail = await transport.workflowDetail(pick.id)
-  return { runs, detail }
+  return { runs, detail, definitions, forms }
 }
+
+export const launchWorkflow = async (
+  transport: Pick<SupercodeTransport, "startWorkflow">,
+  sessionID: string,
+  name: string,
+  input: string,
+): Promise<WorkflowOutcome> => {
+  if (!name) return { kind: "rejected", message: "Pick a workflow to start" }
+  const text = input.trim()
+  return transport.startWorkflow({ sessionID, workflow: name, ...(text ? { input: text } : {}) }).then(
+    (run): WorkflowOutcome => ({ kind: "ok", run }),
+    (err: unknown): WorkflowOutcome => ({ kind: "rejected", message: errMessage(err) }),
+  )
+}
+
+export const approvalForms = (forms: readonly SupercodeForm[], runID: string): SupercodeForm[] =>
+  forms.filter((f) => f.metadata?.kind === "workflow.approve" && f.metadata.runID === runID)
+
+export const approvalMessage = (form: SupercodeForm): string => form.fields[0]?.description ?? form.title
+
+export type ApprovalOutcome = { kind: "ok" } | { kind: "rejected"; message: string }
+
+export const decideApproval = async (
+  transport: Pick<SupercodeTransport, "replyForm">,
+  sessionID: string,
+  form: SupercodeForm,
+  decision: "approve" | "reject",
+): Promise<ApprovalOutcome> =>
+  transport.replyForm({ sessionID, formID: form.id, answer: { decision } }).then(
+    (): ApprovalOutcome => ({ kind: "ok" }),
+    (err: unknown): ApprovalOutcome => ({ kind: "rejected", message: errMessage(err) }),
+  )

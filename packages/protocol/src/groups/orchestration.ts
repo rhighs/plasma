@@ -7,7 +7,13 @@ import { NonNegativeInt, PositiveInt } from "@supercode/schema/schema"
 import { Workflow } from "@supercode/schema/workflow"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
-import { ConflictError, InvalidRequestError, SessionNotFoundError, UnknownError } from "../errors.js"
+import {
+  ConflictError,
+  InvalidRequestError,
+  ServiceUnavailableError,
+  SessionNotFoundError,
+  UnknownError,
+} from "../errors.js"
 
 export class TaskNotFoundError extends Schema.TaggedError<TaskNotFoundError>()(
   "TaskNotFoundError",
@@ -237,6 +243,55 @@ export const WorkflowGroup = HttpApiGroup.make("server.workflow")
         "workflow.start",
         "Start workflow",
         "Start a workflow run owned by a session, by name or from a dynamic script or script path.",
+      ),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("workflow.design.list", "/api/session/:sessionID/workflow/design", {
+      params: { sessionID: Session.ID },
+      success: Schema.Struct({ data: Schema.Array(Workflow.Design) }),
+      error: SessionNotFoundError,
+    }).annotateMerge(
+      docs(
+        "workflow.design.list",
+        "List workflow designs",
+        "Saved role, task, dependency and review-gate designs visible to a session; each runs by name like any workflow.",
+      ),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.put("workflow.design.save", "/api/session/:sessionID/workflow/design", {
+      params: { sessionID: Session.ID },
+      payload: Schema.Struct({
+        design: Workflow.Design,
+        scope: Schema.optional(Schema.Literals(["project", "global"])),
+        expectedRevision: Schema.optional(Schema.Finite),
+      }),
+      success: Workflow.Design,
+      error: [SessionNotFoundError, InvalidRequestError, ConflictError],
+    }).annotateMerge(
+      docs(
+        "workflow.design.save",
+        "Save workflow design",
+        "Validate and save a design as the next revision. Invalid dependencies, unknown roles or unbounded repair loops are rejected with the reasons; a stale expectedRevision conflicts. Saving never starts a run.",
+      ),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("workflow.design.revise", "/api/session/:sessionID/workflow/design/revise", {
+      params: { sessionID: Session.ID },
+      payload: Schema.Struct({
+        instruction: Schema.String,
+        design: Schema.optional(Workflow.Design),
+        name: Schema.optional(Schema.String),
+      }),
+      success: Workflow.Design,
+      error: [SessionNotFoundError, InvalidRequestError, ServiceUnavailableError],
+    }).annotateMerge(
+      docs(
+        "workflow.design.revise",
+        "Revise workflow design",
+        "Ask the model to create or change a design from a natural-language instruction. The result is a validated proposal and is not saved; save it to make it the next revision.",
       ),
     ),
   )

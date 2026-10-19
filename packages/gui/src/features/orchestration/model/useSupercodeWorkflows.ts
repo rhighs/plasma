@@ -2,16 +2,25 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import {
   createSupercodeTransport,
   SUPERCODE_CONNECTION_CHANGE_EVENT,
+  type SupercodeForm,
   type SupercodeTransport,
   type SupercodeWorkflowAction,
 } from "../../../integrations/harness/providers/supercode/supercodeTransport"
-import { controlRun, loadSnapshot, runActive, type WorkflowSnapshot } from "./supercodeWorkflow"
+import {
+  controlRun,
+  decideApproval,
+  launchWorkflow,
+  loadSnapshot,
+  runActive,
+  type WorkflowSnapshot,
+} from "./supercodeWorkflow"
 
 const ACTIVE_MS = 2000
 const IDLE_MS = 8000
+const EMPTY: WorkflowSnapshot = { runs: [], definitions: [], forms: [] }
 
 export const useSupercodeWorkflows = (sessionID: string | undefined, transport?: SupercodeTransport) => {
-  const [snap, setSnap] = useState<WorkflowSnapshot>({ runs: [] })
+  const [snap, setSnap] = useState<WorkflowSnapshot>(EMPTY)
   const [selected, setSelected] = useState<string>()
   const [stale, setStale] = useState(false)
   const [error, setError] = useState("")
@@ -34,7 +43,7 @@ export const useSupercodeWorkflows = (sessionID: string | undefined, transport?:
 
   useEffect(() => {
     gen.current += 1
-    setSnap({ runs: [] })
+    setSnap(EMPTY)
     setSelected(undefined)
     setStale(false)
     setError("")
@@ -67,5 +76,39 @@ export const useSupercodeWorkflows = (sessionID: string | undefined, transport?:
     [snap.runs, refresh],
   )
 
-  return { ...snap, selected: snap.detail?.run.id ?? selected, select: setSelected, stale, error, act, refresh }
+  const launch = useCallback(
+    async (name: string, input: string) => {
+      if (!sessionID) return false
+      setError("")
+      const out = await launchWorkflow(tp.current, sessionID, name, input)
+      if (out.kind === "rejected") setError(out.message)
+      else setSelected(out.run.id)
+      await refresh()
+      return out.kind === "ok"
+    },
+    [sessionID, refresh],
+  )
+
+  const decide = useCallback(
+    async (form: SupercodeForm, decision: "approve" | "reject") => {
+      if (!sessionID) return
+      setError("")
+      const out = await decideApproval(tp.current, sessionID, form, decision)
+      if (out.kind === "rejected") setError(out.message)
+      await refresh()
+    },
+    [sessionID, refresh],
+  )
+
+  return {
+    ...snap,
+    selected: snap.detail?.run.id ?? selected,
+    select: setSelected,
+    stale,
+    error,
+    act,
+    launch,
+    decide,
+    refresh,
+  }
 }

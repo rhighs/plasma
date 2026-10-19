@@ -5,9 +5,10 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { Workflow } from "@supercode/schema/workflow"
 import type { Loaded, Phase, Script } from "./api.js"
+import { WorkflowDesign } from "./design.js"
 import { Ultra } from "./ultra.js"
 
-const EXTENSIONS = /\.(ts|js|mjs)$/
+const EXTENSIONS = /(\.design\.json|\.ts|\.js|\.mjs)$/
 
 export const builtin: readonly Loaded[] = [Ultra]
 
@@ -96,6 +97,23 @@ export async function load(definition: Workflow.Definition): Promise<Loaded> {
   if (!definition.path) {
     if (!found) throw new Error(`Unknown workflow: ${definition.name}`)
     return found
+  }
+  if (definition.path.endsWith(WorkflowDesign.SUFFIX)) {
+    const design = WorkflowDesign.read(definition.path, definition.source)
+    if (!design) throw new Error(`Invalid workflow design: ${definition.path}`)
+    const issues = WorkflowDesign.validate(design)
+    if (issues.length) throw new Error(`Invalid workflow design ${definition.path}: ${issues.join("; ")}`)
+    return {
+      name: design.name,
+      ...(design.description ? { description: design.description } : {}),
+      phases: WorkflowDesign.levels(design).map((tasks, i) => ({
+        title: `Stage ${i + 1}`,
+        detail: tasks.map((t) => t.title).join(", "),
+      })),
+      run: (ctx) => WorkflowDesign.run(ctx, design),
+      source: definition.source,
+      path: definition.path,
+    }
   }
   const dir = path.dirname(definition.path) + path.sep
   for (const key of Object.keys(require.cache)) if (key.startsWith(dir)) delete require.cache[key]
