@@ -18,10 +18,19 @@ const SWALLOWED = [
   "touchend",
 ]
 
+const TOUCH = ["touchstart", "touchend"]
+const KEYS = ["keydown", "keyup", "keypress"]
+
+let activeKey: ((e: KeyboardEvent) => void) | null = null
+
+if (typeof window !== "undefined") {
+  KEYS.forEach((t) => window.addEventListener(t, (e) => activeKey?.(e as KeyboardEvent), true))
+}
+
 export function startPicker(doc: Document, opts: PickerOpts): () => void {
   const swallow = (e: Event) => {
     if (isInspectUi(e.target instanceof Element ? e.target : null)) return
-    e.preventDefault()
+    if (!TOUCH.includes(e.type)) e.preventDefault()
     e.stopImmediatePropagation()
   }
   const onClick = (e: Event) => {
@@ -59,16 +68,12 @@ export function startPicker(doc: Document, opts: PickerOpts): () => void {
   doc.addEventListener("click", onClick, true)
   doc.addEventListener("pointermove", onMove, true)
   doc.addEventListener("focusin", onFocus, true)
-  doc.addEventListener("keydown", onKey, true)
-  doc.addEventListener("keyup", onKey, true)
-  doc.addEventListener("keypress", onKey, true)
+  activeKey = onKey
   return () => {
+    if (activeKey === onKey) activeKey = null
     SWALLOWED.forEach((t) => doc.removeEventListener(t, swallow, true))
     doc.removeEventListener("click", onClick, true)
     doc.removeEventListener("pointermove", onMove, true)
     doc.removeEventListener("focusin", onFocus, true)
-    doc.removeEventListener("keydown", onKey, true)
-    doc.removeEventListener("keyup", onKey, true)
-    doc.removeEventListener("keypress", onKey, true)
   }
 }

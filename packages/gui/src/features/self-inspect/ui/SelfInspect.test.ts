@@ -104,7 +104,7 @@ it("claims Escape before app handlers and selects the focused element from the k
   btn.addEventListener("click", press)
   host.append(btn)
   const appEscape = vi.fn()
-  window.addEventListener("keydown", appEscape)
+  window.addEventListener("keydown", appEscape, true)
   mount()
   enter()
   act(() => btn.focus())
@@ -121,7 +121,32 @@ it("claims Escape before app handlers and selects the focused element from the k
   })
   expect(appEscape).not.toHaveBeenCalled()
   expect(document.querySelector("[data-inspect-ui]")).toBeNull()
-  window.removeEventListener("keydown", appEscape)
+  window.removeEventListener("keydown", appEscape, true)
+})
+
+it("lets a touch tap through to the synthesized click so it selects without activating", () => {
+  const press = vi.fn()
+  const btn = document.createElement("button")
+  btn.textContent = "Tap"
+  btn.addEventListener("click", press)
+  const appTouch = vi.fn()
+  btn.addEventListener("touchend", appTouch)
+  host.append(btn)
+  mount()
+  enter()
+
+  const start = new Event("touchstart", { bubbles: true, cancelable: true })
+  const end = new Event("touchend", { bubbles: true, cancelable: true })
+  act(() => {
+    btn.dispatchEvent(start)
+    btn.dispatchEvent(end)
+  })
+  expect(start.defaultPrevented).toBe(false)
+  expect(end.defaultPrevented).toBe(false)
+  expect(appTouch).not.toHaveBeenCalled()
+  click(btn)
+  expect(press).not.toHaveBeenCalled()
+  expect(document.querySelector("ul[aria-label='Selected elements'] li")?.textContent).toContain("Tap")
 })
 
 it("reports unmounted targets as stale and changed targets as changed", () => {
