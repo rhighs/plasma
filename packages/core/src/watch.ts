@@ -424,9 +424,12 @@ export const make = Effect.fn("Watch.make")(function* () {
     const active = (yield* SynchronizedRef.get(watchers)).get(id)
     if (active === undefined) return undefined
     if (active.state === "paused") {
+      const now = yield* Clock.currentTimeMillis
+      yield* SynchronizedRef.update(activity, (map) => new Map(map).set(active.sessionID, now))
       active.state = "running"
       active.reason = undefined
       active.autoPaused = false
+      active.batch = WatchBatch.empty(now)
       yield* publish(active, "updated")
     }
     return snapshot(active)

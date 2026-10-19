@@ -245,6 +245,29 @@ describe("Watch", () => {
     }),
   )
 
+  it.live("explicit resume of an idle-paused watcher restarts the idle clock", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "printf 'tick\\n'; sleep 30",
+        windowMs: 150,
+        pollMs: 40,
+        idleTimeoutMs: 600,
+        maxRuntimeMs: 0,
+      })
+      yield* until(fixture.session.inbox(fixture.created.id), (items) => items.length >= 1)
+      yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "paused")
+
+      const resumed = yield* fixture.watch.resume(watcher.id)
+      expect(resumed).toMatchObject({ state: "running" })
+      yield* Effect.sleep("300 millis")
+      expect(yield* fixture.watch.get(watcher.id)).toMatchObject({ state: "running" })
+      yield* until(fixture.watch.get(watcher.id), (info) => info?.state === "paused")
+      yield* fixture.watch.stop(watcher.id)
+    }),
+  )
+
   it.live("stops when the session is deleted", () =>
     Effect.gen(function* () {
       const fixture = yield* setup
