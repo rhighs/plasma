@@ -133,13 +133,19 @@ describe("Extension lifecycle", () => {
     assert.equal((await Extension.list(s.root, "0.9.0"))[0]!.status, "incompatible")
   })
 
+  it("rejects theme paths that escape the extension at install", async () => {
+    await using s = await sandbox()
+    const src = await s.pack("a", { contributes: { themes: [{ id: "acme.escape", path: "../../../outside.json" }] } })
+    await assert.rejects(Extension.install(s.root, src, host))
+    assert.deepEqual(await Extension.list(s.root, host), [])
+  })
+
   it("serves contributed theme data only from enabled, intact extensions inside their own directory", async () => {
     await using s = await sandbox()
     const src = await s.pack("a", {
       contributes: {
         themes: [
           { id: "acme.good", path: "themes/good.json" },
-          { id: "acme.escape", path: "../../../outside.json" },
           { id: "acme.missing", path: "themes/none.json" },
           { id: "acme.broken", path: "themes/broken.json" },
         ],
@@ -156,7 +162,6 @@ describe("Extension lifecycle", () => {
       found.map((t) => [t.id, "value" in t ? "value" : t.error]),
       [
         ["acme.good", "value"],
-        ["acme.escape", "../../../outside.json is outside the extension"],
         ["acme.missing", "themes/none.json could not be read"],
         ["acme.broken", "themes/broken.json is not valid JSON"],
       ],

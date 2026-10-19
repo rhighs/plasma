@@ -70,7 +70,6 @@ it.live("lists extension themes only from intact enabled extensions and flags lo
           contributes: {
             themes: [
               { id: "dim", path: "themes/dim.json" },
-              { id: "escape", path: "../outside.json" },
               { id: "bad", path: "themes/bad.json" },
             ],
           },
@@ -90,7 +89,6 @@ it.live("lists extension themes only from intact enabled extensions and flags lo
     ])
     expect(res.on.themes[0]?.issues.some((i) => i.startsWith("dark: text.base on background.base"))).toBe(true)
     expect(res.on.invalid.map((t) => [t.id, t.message])).toEqual([
-      ["acme.pack/escape", "../outside.json is outside the extension"],
       ["acme.pack/bad", expect.stringContaining("")],
     ])
   }),
