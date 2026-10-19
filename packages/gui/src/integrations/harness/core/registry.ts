@@ -72,6 +72,8 @@ export type HarnessAdapter = {
   /** Persist an existing server session's model before allowing its next prompt. */
   switchModel?(threadId: string, model: string, settings: Record<string, string>): Promise<void>
   readModel?(threadId: string): Promise<{ id: string; providerID: string; variant?: string } | undefined>
+  /** Server-owned branch: copies history before a message into a new session and leaves the original untouched. */
+  forkSession?(threadId: string, beforeMessageId: string): Promise<string>
   /** Seed provider task state from a restored session's persisted panels. */
   restoreTaskLists?(threadId: string, lists: TaskListMeta[]): void
   /** Refresh the model catalog overlay when supported. */

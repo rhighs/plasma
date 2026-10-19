@@ -148,6 +148,13 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       if (!bound?.sessionId) throw new Error("No Supercode session is bound")
       return transport.sessionModel(bound.sessionId)
     },
+    async forkSession(threadId, beforeMessageId) {
+      const status = await transport.connect()
+      if (status !== "connected") throw new Error("No Supercode server is connected")
+      const bound = sessions.get(threadId)
+      if (!bound?.sessionId) throw new Error("No Supercode session is bound")
+      return (await transport.forkSession({ sessionID: bound.sessionId, before: beforeMessageId })).id
+    },
     respondApproval(sessionId: string, requestId: number, decision: ApprovalDecision) {
       const bound = sessions.get(sessionId)
       if (!bound?.sessionId) return

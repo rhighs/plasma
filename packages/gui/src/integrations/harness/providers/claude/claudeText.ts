@@ -37,6 +37,7 @@ type TextSettings = {
   settings: Record<string, boolean>
   permissionMode?: "plan"
   maxTurns?: number
+  toolFree: boolean
 }
 
 type InFlightTool = {
@@ -52,6 +53,7 @@ type LiveText = {
   providerAccountId?: string
   model: string
   settingsKey: string
+  toolFree: boolean
   collecting: boolean
   output: string
   closed: boolean
@@ -83,6 +85,7 @@ function textSettings(model: string, modelSettings?: Record<string, string>, int
     effort: normalizeClaudeCliEffort(effort, model),
     promptEffort: effort,
     settings,
+    toolFree: !readOnly,
     ...(readOnly ? { permissionMode: "plan" as const, maxTurns: 1 } : {}),
   }
 }
@@ -242,6 +245,7 @@ async function startLive(
     providerAccountId,
     model,
     settingsKey: settings.key,
+    toolFree: settings.toolFree,
     collecting: false,
     output: "",
     closed: false,
@@ -278,6 +282,7 @@ async function startLive(
         settings: settings.settings,
         permissionMode: settings.permissionMode,
         maxTurns: settings.maxTurns,
+        toolFree: settings.toolFree,
       }),
       cwd,
       { provider: "claude", id: providerAccountId ?? "default" },
@@ -353,6 +358,12 @@ function handleStreamEvent(session: LiveText, rec: Record<string, unknown>): voi
   }
 
   const started = toolStartFromEvent(rec)
+  if (started && session.toolFree) {
+    session.turnFailed?.(new Error(`Tool-free helper attempted tool use: ${started.name}`))
+    session.turnDone = null
+    session.turnFailed = null
+    return
+  }
   if (started) {
     const tool: InFlightTool = {
       id: started.id,
