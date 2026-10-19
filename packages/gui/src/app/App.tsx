@@ -150,6 +150,9 @@ import { resolveZoomKeybinding } from "../features/settings/model/zoomKeybinding
 import { resolveAppShortcut } from "../features/settings/model/appShortcuts"
 import { readAppVersion, runUpdateFlow } from "./model/updater"
 import { SelfInspect } from "../features/self-inspect/ui/SelfInspect"
+import type { ReportRequest } from "../features/self-inspect/model/report"
+import { listSupercodeMcp } from "../features/settings/model/supercodeMcp"
+import { createSupercodeTransport } from "../integrations/harness/providers/supercode/supercodeTransport"
 import { displayAttachments, prepareAttachments } from "../features/sessions/model/attachments"
 import {
   basename,
@@ -2366,6 +2369,16 @@ function Workspace({
       setComposerFocused(true)
     },
     [appendTab, sessionDefaults?.runtimeMode, sidebarCwd],
+  )
+
+  const listReportServers = useCallback(
+    async () =>
+      (await listSupercodeMcp(sidebarCwd)).filter((srv) => srv.status.status === "connected").map((srv) => srv.name),
+    [sidebarCwd],
+  )
+  const onReportUi = useCallback(
+    (req: ReportRequest) => createSupercodeTransport().reportEndurance(sidebarCwd, req),
+    [sidebarCwd],
   )
 
   const onSelectRemoteSession = useCallback(
@@ -11160,6 +11173,8 @@ function Workspace({
           <SelfInspect
             build={{ version: appVersion, sha: null, platform: navigator.platform }}
             onInvestigate={onInvestigateUi}
+            listServers={listReportServers}
+            onReport={onReportUi}
           />
           {whatsNewVersion ? (
             <WhatsNewDialog version={whatsNewVersion} onClose={() => setWhatsNewVersion(null)} />

@@ -59,6 +59,7 @@ export const groupNames = {
   "server.experimental": "experimental",
   "server.shell": "shell",
   "server.mcp": "mcp",
+  "server.report": "report",
   "server.reference": "reference",
   "server.project": "project",
   "server.worktree": "worktree",

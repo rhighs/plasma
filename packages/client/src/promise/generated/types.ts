@@ -7123,6 +7123,111 @@ export type WebsearchQueryOutput = {
   data: { providerID: string; results: Array<WebSearchResult> }
 }
 
+export type ReportEnduranceInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly confirm: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["confirm"]
+  readonly server: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["server"]
+  readonly board: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["board"]
+  readonly key: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["key"]
+  readonly title: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["title"]
+  readonly expected: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["expected"]
+  readonly actual: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["actual"]
+  readonly steps: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["steps"]
+  readonly evidence: {
+    readonly confirm: true
+    readonly server: string
+    readonly board: string
+    readonly key: string
+    readonly title: string
+    readonly expected: string
+    readonly actual: string
+    readonly steps: string
+    readonly evidence: string
+  }["evidence"]
+}
+
+export type ReportEnduranceOutput = { location: LocationPublicRef; data: { ref: string; title: string } }
+
 export type ConfigSafeSettingsInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
 }

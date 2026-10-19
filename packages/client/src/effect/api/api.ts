@@ -1576,6 +1576,30 @@ export interface WebsearchApi<E = never> {
   readonly query: WebsearchQueryOperation<E>
 }
 
+export type ReportEnduranceInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly confirm: true
+  readonly server: string
+  readonly board: string
+  readonly key: string
+  readonly title: string
+  readonly expected: string
+  readonly actual: string
+  readonly steps: string
+  readonly evidence: string
+}
+export type ReportEnduranceOutput = {
+  readonly location: Location.PublicRef
+  readonly data: { readonly ref: string; readonly title: string }
+}
+export type ReportEnduranceOperation<E = never> = (
+  input: ReportEnduranceInput,
+) => Effect.Effect<ReportEnduranceOutput, E>
+
+export interface ReportApi<E = never> {
+  readonly endurance: ReportEnduranceOperation<E>
+}
+
 export type ConfigSafeSettingsInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ConfigSafeSettingsOutput = {
   readonly model?: Model.Ref | undefined
@@ -2409,6 +2433,7 @@ export interface AppApi<E = never> {
   readonly debug: DebugApi<E>
   readonly migration: MigrationApi<E>
   readonly websearch: WebsearchApi<E>
+  readonly report: ReportApi<E>
   readonly config: ConfigApi<E>
   readonly task: TaskApi<E>
   readonly mailbox: MailboxApi<E>

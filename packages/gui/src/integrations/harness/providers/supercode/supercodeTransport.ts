@@ -8,6 +8,7 @@ import type {
   MailboxInfo,
   McpAddInput,
   McpServer,
+  ReportEnduranceInput,
   SessionInfo,
   SessionMessageInfo,
   WorkflowDefinition,
@@ -112,6 +113,10 @@ export type SupercodeTransport = {
   mcp(directory?: string): Promise<McpServer[]>
   mcpAct(directory: string, server: string, action: SupercodeMcpAction): Promise<void>
   mcpAdd(directory: string, server: string, config: McpAddInput["config"]): Promise<void>
+  reportEndurance(
+    directory: string,
+    input: Omit<ReportEnduranceInput, "location">,
+  ): Promise<{ ref: string; title: string }>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
   projects(): Promise<{ id: string; canonical: string; sandboxes: string[] }[]>
@@ -338,6 +343,11 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       await ensured.mcp.add({ server, config, ...supercodeLocation(directory) })
+    },
+    async reportEndurance(directory, input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.report.endurance({ ...input, ...supercodeLocation(directory) })).data
     },
     async updateSettings(patch) {
       const ensured = await ensureClient()

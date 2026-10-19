@@ -13400,6 +13400,168 @@
         }
       }
     },
+    "/api/report/endurance": {
+      "post": {
+        "tags": ["report"],
+        "operationId": "report.endurance",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ref": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["ref", "title"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Create one issue through a configured Endurance MCP server from an explicitly confirmed, server-redacted payload. Retrying with the same key replays the original issue, and the result is returned only after the created issue is read back.",
+        "summary": "File a report on Endurance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [true]
+                  },
+                  "server": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "board": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 128
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "minLength": 1
+                  },
+                  "expected": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "actual": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "steps": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "maxLength": 60000
+                  }
+                },
+                "required": ["confirm", "server", "board", "key", "title", "expected", "actual", "steps", "evidence"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/config/settings": {
       "get": {
         "tags": ["config"],
@@ -14669,7 +14831,7 @@
             }
           }
         },
-        "description": "Post to a channel as the user; @name and @channel notify.",
+        "description": "Post to a channel as the user; @name and @channel notify. A repeated post id with the same content returns the original post.",
         "summary": "Post to channel",
         "requestBody": {
           "content": {
@@ -14677,6 +14839,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^chp_"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "text": {
                     "type": "string"
                   },
@@ -25040,6 +25213,10 @@
     {
       "name": "websearch",
       "description": "Location-scoped web search routes."
+    },
+    {
+      "name": "report",
+      "description": "Location-scoped user-confirmed reporting routes."
     },
     {
       "name": "config",

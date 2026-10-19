@@ -273,6 +273,8 @@ import type {
   WebsearchProvidersOutput,
   WebsearchQueryInput,
   WebsearchQueryOutput,
+  ReportEnduranceInput,
+  ReportEnduranceOutput,
   ConfigSafeSettingsInput,
   ConfigSafeSettingsOutput,
   ConfigUpdateSafeSettingsInput,
@@ -1680,6 +1682,26 @@ const adaptGroupWebsearch = (raw: RawClient["server.websearch"]) => ({
   query: EndpointWebsearchQuery(raw),
 })
 
+const EndpointReportEndurance = (raw: RawClient["server.report"]) => (input: ReportEnduranceInput) =>
+  preserveEffect<ReportEnduranceOutput>()(
+    raw["report.endurance"]({
+      query: { location: input["location"] },
+      payload: {
+        confirm: input["confirm"],
+        server: input["server"],
+        board: input["board"],
+        key: input["key"],
+        title: input["title"],
+        expected: input["expected"],
+        actual: input["actual"],
+        steps: input["steps"],
+        evidence: input["evidence"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupReport = (raw: RawClient["server.report"]) => ({ endurance: EndpointReportEndurance(raw) })
+
 const EndpointConfigSafeSettings = (raw: RawClient["server.config"]) => (input?: ConfigSafeSettingsInput) =>
   preserveEffect<ConfigSafeSettingsOutput>()(
     raw["config.safeSettings"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1970,6 +1992,7 @@ const adaptClient = (raw: RawClient) => ({
   debug: adaptGroupDebug(raw["server.debug"]),
   migration: adaptGroupMigration(raw["server.migration"]),
   websearch: adaptGroupWebsearch(raw["server.websearch"]),
+  report: adaptGroupReport(raw["server.report"]),
   config: adaptGroupConfig(raw["server.config"]),
   task: adaptGroupTask(raw["server.task"]),
   mailbox: adaptGroupMailbox(raw["server.mailbox"]),
