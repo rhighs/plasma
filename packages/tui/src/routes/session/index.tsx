@@ -111,6 +111,7 @@ import { switchLabel } from "../../util/model"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
 import { stringWidth } from "../../util/string-width"
 import { useArgs } from "../../context/args"
+import { hasQueuedPrompt } from "../../util/session"
 import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { useSessionTabs, type ScrollAnchor } from "../../context/session-tabs"
 import { createSingleFlight } from "../../util/single-flight"
@@ -261,7 +262,10 @@ export function Session(props: {
         group: "Session",
         run: () => {
           void client.api.session
-            .interrupt({ sessionID: route.sessionID, resume: false })
+            .interrupt({
+              sessionID: route.sessionID,
+              resume: hasQueuedPrompt(data.session.pending.list(route.sessionID)),
+            })
             .catch((error) => toast.show({ title: "Interrupt failed", message: errorMessage(error), variant: "error" }))
         },
       },
