@@ -15,7 +15,7 @@ import { useToast } from "../ui/toast"
 import { Locale } from "../util/locale"
 import { errorMessage } from "../util/error"
 import { stringWidth } from "../util/string-width"
-import { ago, count, GLYPH, SEP, type Mark } from "./progress/format"
+import { ago, count, formatCost, GLYPH, SEP, type Mark } from "./progress/format"
 import { live, stages, type Stage } from "./progress/pipeline"
 import { tone } from "./progress/pipeline-view"
 import { spinAt, useNow } from "./progress/pulse"
@@ -148,7 +148,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
       tokens += info.tokens.input + info.tokens.output + info.tokens.reasoning
       cost += info.cost
     }
-    return [tokens ? count(tokens) : "", cost ? `$${cost.toFixed(2)}` : ""].filter(Boolean).join(SEP)
+    return [tokens ? count(tokens) : "", formatCost(cost)].filter(Boolean).join(SEP)
   })
   const children = (id: string) =>
     data.session

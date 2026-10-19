@@ -278,6 +278,20 @@ test("every row reports its session's outcome and use, and the foot totals the t
   }
 })
 
+test("a tree that spent under a cent totals <$0.01 and an unpriced tree prints no money", async () => {
+  const { setup, state } = await render(terminalFor(100), undefined, {
+    ses_parent: { cost: 0.003, tokens: { input: 1200, output: 300, reasoning: 0, cache: { read: 0, write: 0 } } },
+  })
+  try {
+    const frame = await setup.waitForFrame((candidate) => candidate.includes("Other work"))
+    expect(frame).toMatch(/total\s+1\.5k · <\$0\.01/)
+    expect(frame).not.toContain("$0.00")
+  } finally {
+    await setup[Symbol.asyncDispose]()
+    await state[Symbol.asyncDispose]()
+  }
+})
+
 test("the sidebar steps aside below its minimum width and the roster returns above the composer", async () => {
   const { setup, state } = await render(80)
   try {
