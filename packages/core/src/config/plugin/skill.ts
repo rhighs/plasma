@@ -26,6 +26,7 @@ export const Plugin = define({
     const global = yield* Global.Service
     const location = yield* Location.Service
     const watcher = yield* Watcher.Service
+    const registry = yield* Skill.Service
     const loaded: { entries: Entry[]; layout: ConfigCompat.Layout; skills: Skill.Info[] } = {
       entries: yield* config.entries(),
       layout: ConfigCompat.empty,
@@ -124,12 +125,31 @@ export const Plugin = define({
             )
       const roots = (yield* Effect.forEach(directories, watchDirectory)).flat()
       const skills: Skill.Info[] = []
+      const states: Skill.RootStatus[] = []
+      const seen = new Set<string>()
       for (const directory of directories) {
-        const files = yield* fs
-          .scan("{*.md,**/SKILL.md}", { cwd: directory, absolute: true, include: "file", symlink: true, dot: true })
-          .pipe(Effect.orElseSucceed(() => [] as string[]))
+        const exists = yield* fs.realPath(directory).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        )
+        const scanned =
+          exists && (yield* fs.isDir(directory))
+            ? yield* fs
+                .scan("{*.md,**/SKILL.md}", {
+                  cwd: directory,
+                  absolute: true,
+                  include: "file",
+                  symlink: true,
+                  dot: true,
+                })
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined
+        states.push(!exists ? "missing" : scanned ? "loaded" : "unreadable")
+        const files = scanned ?? []
         for (const filepath of files.toSorted()) {
           const resolved = yield* fs.realPath(filepath).pipe(Effect.orElseSucceed(() => filepath))
+          if (seen.has(resolved)) continue
+          seen.add(resolved)
           if (!roots.some((root) => FSUtil.contains(root, resolved))) yield* watch(path.dirname(resolved), "directory")
           const content = yield* fs.readFileStringSafe(filepath).pipe(Effect.orElseSucceed(() => undefined))
           if (!content) continue
@@ -151,7 +171,15 @@ export const Plugin = define({
         directories,
         skills: skills.map((skill) => skill.id),
       })
-      return skills
+      return {
+        skills,
+        root: Skill.Root.make({
+          source: source.type === "directory" ? source.path : source.url,
+          type: source.type,
+          status: states.find((state) => state === "loaded") ?? states[0] ?? "unavailable",
+          skills: skills.length,
+        }),
+      }
     })
 
     const refresh = Effect.fn("ConfigSkillPlugin.refresh")(
@@ -161,10 +189,14 @@ export const Plugin = define({
         loaded.layout = yield* ConfigCompat.layout(roots, loaded.entries)
         const skills = new Map<Skill.ID, Skill.Info>()
         const current = sources()
+        const reports: Skill.Root[] = []
         for (const source of current) {
-          for (const skill of yield* load(source)) skills.set(skill.id, skill)
+          const result = yield* load(source)
+          reports.push(result.root)
+          for (const skill of result.skills) skills.set(skill.id, skill)
         }
         loaded.skills = Array.from(skills.values())
+        yield* registry.setRoots(reports)
         if (file) {
           yield* Effect.logInfo("skills rescanned", {
             file,

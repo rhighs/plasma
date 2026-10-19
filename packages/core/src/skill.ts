@@ -4,7 +4,7 @@ import { makeLocationNode } from "@supercode/util/effect/app-node"
 import type { FSUtil } from "@supercode/util/fs-util"
 import { createHash } from "node:crypto"
 import path from "path"
-import { Context, Effect, Layer, Types } from "effect"
+import { Context, Effect, Layer, Ref, Types } from "effect"
 import { Skill } from "@supercode/schema/skill"
 import { Bus } from "./bus.js"
 import { Permission } from "./permission.js"
@@ -24,6 +24,9 @@ export type Source = Skill.Source
 
 export const Info = Skill.Info
 export type Info = Skill.Info
+export const Root = Skill.Root
+export type Root = Skill.Root
+export type RootStatus = Skill.RootStatus
 export const ID = Skill.ID
 export type ID = Skill.ID
 export const Name = Skill.Name
@@ -102,6 +105,8 @@ export type Editor = {
 export interface Interface extends State.Transformable<Editor> {
   readonly get: (id: ID) => Effect.Effect<Info | undefined>
   readonly list: () => Effect.Effect<Info[]>
+  readonly roots: () => Effect.Effect<readonly Root[]>
+  readonly setRoots: (roots: readonly Root[]) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/Skill") {}
@@ -110,6 +115,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    const roots = yield* Ref.make<readonly Root[]>([])
 
     const state = State.create<Data, Editor>({
       name: "skill",
@@ -142,6 +148,8 @@ const layer = Layer.effect(
       list: Effect.fn("Skill.list")(function* () {
         return Array.from(state.get().skills.values())
       }),
+      roots: () => Ref.get(roots),
+      setRoots: (next) => Ref.set(roots, next),
     })
   }),
 )

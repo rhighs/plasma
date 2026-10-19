@@ -294,6 +294,14 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     listSkills(directory) {
       return transport.skills(directory)
     },
+    listSkillRoots(directory) {
+      return transport.skillRoots(directory)
+    },
+    async inspectContext(threadId) {
+      const bound = binding(threadId)
+      if (!bound.sessionId) throw new Error("No Supercode session is bound")
+      return transport.contextBreakdown(bound.sessionId)
+    },
     async compactContext(input) {
       const bound = binding(input.sessionId)
       if (!bound.sessionId) throw new Error("No Supercode session is bound")

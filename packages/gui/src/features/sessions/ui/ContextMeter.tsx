@@ -1,6 +1,8 @@
 import { useRef, useState } from "react"
 import { contextRatio, contextTooltip, type ContextUsage } from "../model/contextUsage"
 import { Popover } from "../../../shared/ui/Popover"
+import type { SupercodeContextInspection } from "../../../integrations/harness/providers/supercode/supercodeTransport"
+import { ContextInspector } from "./ContextInspector"
 
 const SIZE = 14
 const STROKE = 2
@@ -27,13 +29,16 @@ export function ContextMeter({
   onCompact,
   compactDisabled = false,
   empty = false,
+  inspect,
 }: {
   usage?: ContextUsage
   onCompact?: () => void
   compactDisabled?: boolean
   /** The conversation has no messages yet. */
   empty?: boolean
+  inspect?: () => Promise<SupercodeContextInspection>
 }) {
+  const [inspecting, setInspecting] = useState(false)
   const [hovered, setHovered] = useState(false)
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -47,7 +52,8 @@ export function ContextMeter({
   }
 
   const { headline, detail } = contextTooltip(usage)
-  const actionsOpen = open && onCompact != null
+  const interactive = onCompact != null || inspect != null
+  const actionsOpen = open && interactive
 
   return (
     <div
@@ -56,7 +62,7 @@ export function ContextMeter({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      {onCompact ? (
+      {interactive ? (
         <button
           type="button"
           title="Context usage"
@@ -75,12 +81,23 @@ export function ContextMeter({
           anchor={root}
           side="top"
           align="end"
-          onDismiss={onCompact ? () => setOpen(false) : undefined}
+          onDismiss={interactive ? () => setOpen(false) : undefined}
           className={`w-max px-2.5 py-1.5 ${actionsOpen ? "" : "pointer-events-none"}`}
         >
           <div className="text-[12px] leading-4 text-content">{headline}</div>
           <div className="text-[11px] leading-4 text-content/50">{detail}</div>
-          {actionsOpen ? (
+          {actionsOpen && inspect ? (
+            <button
+              type="button"
+              aria-expanded={inspecting}
+              onClick={() => setInspecting((value) => !value)}
+              className="mt-1.5 w-full rounded-md bg-content/10 px-2 py-1 text-[11px] text-content hover:bg-content/15"
+            >
+              {inspecting ? "Hide context contents" : "Inspect context"}
+            </button>
+          ) : null}
+          {actionsOpen && inspecting && inspect ? <ContextInspector inspect={inspect} /> : null}
+          {actionsOpen && onCompact ? (
             <button
               type="button"
               disabled={compactDisabled}

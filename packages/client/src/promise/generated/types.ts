@@ -343,6 +343,13 @@ export type CommandInfo = { name: string; description?: string }
 
 export type SkillUsage = { loads: number; lastUsedAt?: number; lastSessionID?: string; lastCaller?: "tool" | "user" }
 
+export type SkillRoot = {
+  source: string
+  type: "directory" | "url"
+  status: "loaded" | "missing" | "unreadable" | "unavailable"
+  skills: number
+}
+
 export type WatchInfo = {
   id: string
   sessionID: string
@@ -760,6 +767,8 @@ export type SessionContextBreakdownInfo = {
   total: number
   estimated: boolean
   categories: Array<{ category: SessionContextBreakdownCategory; tokens: number }>
+  items: Array<{ category: SessionContextBreakdownCategory; label: string; source?: string; tokens: number }>
+  omitted: Array<{ server: string; status: "pending" | "disabled" | "failed" | "needs_auth"; error?: string }>
   compaction?: { messageID: string; reason: "auto" | "manual"; time: number }
 }
 
@@ -6634,6 +6643,12 @@ export type SkillListInput = {
 }
 
 export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillListEntry> }
+
+export type SkillRootsInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type SkillRootsOutput = { location: LocationPublicRef; data: Array<SkillRoot> }
 
 export type WatchListInput = { readonly sessionID?: { readonly sessionID?: string | undefined }["sessionID"] }
 

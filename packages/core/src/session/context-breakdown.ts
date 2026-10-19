@@ -47,7 +47,8 @@ export const inspect = Effect.fn("SessionContextBreakdown.inspect")(function* (s
     selected.instructions,
     SessionProviderContext.provenance(model) ?? "local",
   )
-  const mcpTools = new Set((yield* mcp.tools()).map((tool) => McpTool.name(tool.server, tool.name)))
+  const mcpServers = new Map((yield* mcp.tools()).map((tool) => [McpTool.name(tool.server, tool.name), tool.server]))
+  const mcpTools = new Set(mcpServers.keys())
   const base = SessionModelRequest.baseTranscript({
     agent: selected.agent.info,
     model,
@@ -57,21 +58,37 @@ export const inspect = Effect.fn("SessionContextBreakdown.inspect")(function* (s
   })
 
   const raw = new Map<Category, number>()
-  const add = (category: Category, tokens: number) => raw.set(category, (raw.get(category) ?? 0) + tokens)
-  base.system.forEach((part) => add("system", Token.estimate(part.text)))
-  history.initialParts.forEach((part) => add(sourceCategory(part.key), Token.estimate(part.text)))
-  add("instructions", Token.estimate(history.instructionUpdate))
+  const entries = new Map<string, { category: Category; label: string; source?: string; tokens: number }>()
+  const add = (category: Category, tokens: number, label: string, source?: string) => {
+    raw.set(category, (raw.get(category) ?? 0) + tokens)
+    const key = `${category}\0${label}\0${source ?? ""}`
+    const prev = entries.get(key)
+    entries.set(key, {
+      category,
+      label,
+      ...(source === undefined ? {} : { source }),
+      tokens: (prev?.tokens ?? 0) + tokens,
+    })
+  }
+  base.system.forEach((part, idx) => add("system", Token.estimate(part.text), `system prompt ${idx + 1}`))
+  history.initialParts.forEach((part) => add(sourceCategory(part.key), Token.estimate(part.text), part.key))
+  add("instructions", Token.estimate(history.instructionUpdate), "instruction update")
   selected.tools.definitions.forEach((tool) =>
     add(
       mcpTools.has(tool.name) || (selected.tools.codeModeCatalog !== undefined && tool.name === "execute")
         ? "mcp"
         : "tools",
       SessionCompaction.estimateTool(tool),
+      tool.name,
+      mcpServers.get(tool.name),
     ),
   )
   history.messages.forEach((message) =>
-    messageTokens(message, model, base.providerMetadataKey).forEach(([category, tokens]) => add(category, tokens)),
+    messageTokens(message, model, base.providerMetadataKey).forEach(([category, tokens]) =>
+      add(category, tokens, message.type),
+    ),
   )
+  const servers = yield* mcp.servers()
 
   const prompt = SessionCompaction.estimatePrompt({
     session: selected.session,
@@ -98,6 +115,21 @@ export const inspect = Effect.fn("SessionContextBreakdown.inspect")(function* (s
       const tokens = sum > 0 ? Math.round(((raw.get(category) ?? 0) * total) / sum) : 0
       return tokens > 0 ? [{ category, tokens }] : []
     }),
+    items: [...entries.values()]
+      .map((item) => ({ ...item, tokens: sum > 0 ? Math.round((item.tokens * total) / sum) : 0 }))
+      .filter((item) => item.tokens > 0)
+      .toSorted((a, b) => b.tokens - a.tokens),
+    omitted: servers.flatMap((server) =>
+      server.status.status === "connected"
+        ? []
+        : [
+            {
+              server: server.name,
+              status: server.status.status,
+              ...("error" in server.status && server.status.error !== undefined ? { error: server.status.error } : {}),
+            },
+          ],
+    ),
     ...(first?.type === "compaction" && first.status === "completed"
       ? { compaction: { messageID: first.id, reason: first.reason, time: first.time.created } }
       : {}),

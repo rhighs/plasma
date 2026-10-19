@@ -106,7 +106,11 @@ import { HandoffMiniCard } from "./HandoffMiniCard"
 import { ModelControlPills, ModelPicker } from "./ModelPicker"
 import { PROVIDER_COMMANDS, providerCommand } from "../model/providerCommands"
 import { GOAL_COMMAND, parseGoalCommand } from "../model/goalCommand"
-import { getHarness } from "../../../integrations/harness/core/registry"
+import {
+  canInspectHarnessContext,
+  getHarness,
+  inspectHarnessContext,
+} from "../../../integrations/harness/core/registry"
 import { QuestionForm } from "./QuestionForm"
 import { MessageQueue } from "./MessageQueue"
 import { SkillPicker } from "../../skills/ui/SkillPicker"
@@ -481,6 +485,10 @@ export function Composer({
 
   const mentionOpen = !remote && mention !== null && (looksLikeProject(cwd) || notesEnabled)
   const navigationEmpty = draft.length === 0 && attachments.length === 0 && !inboxCard && !noteCard && !handoffCard
+  const inspectContext = useCallback(
+    () => (sessionId ? inspectHarnessContext(harness, sessionId) : Promise.reject(new Error("No session"))),
+    [harness, sessionId],
+  )
   const skillPickerOpen = creatingSkill || slash !== null
   const pickerOpen = skillPickerOpen || sessionFolderOpen || mcpPickerOpen
   const skillCatalog = useComposerSkills({
@@ -1890,6 +1898,7 @@ export function Composer({
                   usage={context}
                   onCompact={compactSupported && !worktreeRemoved ? onCompactContext : undefined}
                   compactDisabled={busy}
+                  inspect={sessionId && !remote && canInspectHarnessContext(harness) ? inspectContext : undefined}
                 />
               </div>
             </div>
