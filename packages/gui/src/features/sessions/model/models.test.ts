@@ -245,8 +245,8 @@ describe("provider defaults", () => {
 
   it("keeps catalog defaults when nothing is saved", () => {
     expect(defaultSessionChoice()).toEqual({
-      harness: "claude",
-      model: defaultModelId("claude"),
+      harness: "supercode",
+      model: defaultModelId("supercode"),
     })
   })
 

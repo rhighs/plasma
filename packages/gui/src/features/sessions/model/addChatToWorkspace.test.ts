@@ -117,7 +117,7 @@ describe("applyAddToChatRequest: zero-tab fallback", () => {
     expect(newChat(result!).runtimeMode).toBe("auto")
   })
 
-  it("falls back to Claude defaults with an empty workspace", () => {
+  it("falls back to Supercode defaults with an empty workspace", () => {
     const result = applyAddToChatRequest({
       sessions: [],
       tabs: [],
@@ -125,7 +125,7 @@ describe("applyAddToChatRequest: zero-tab fallback", () => {
       text: "selected code",
     })
 
-    expect(newChat(result!).harness).toBe("claude")
+    expect(newChat(result!).harness).toBe("supercode")
     expect(newChat(result!).cwd).toBe("/current/project")
   })
 

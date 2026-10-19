@@ -644,7 +644,7 @@ export function firstEnabledHarness(cwd: string | undefined, preferred: HarnessI
 export function defaultSessionChoice(cwd?: string): LastModelChoice {
   const project = loadProjectProviderSettings(cwd)
   const last = loadLastModelChoice()
-  const harness = firstEnabledHarness(cwd, project.defaultHarness ?? last?.harness ?? "claude")
+  const harness = firstEnabledHarness(cwd, project.defaultHarness ?? last?.harness ?? "supercode")
   const model =
     project.models?.[harness] ??
     (project.defaultHarness === harness ? project.defaultModel : undefined) ??
