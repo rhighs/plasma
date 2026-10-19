@@ -21,6 +21,7 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
   const [answers, setAnswers] = useState<Record<string, string[]>>({})
   const [custom, setCustom] = useState<Record<string, string>>({})
   const [now, setNow] = useState(Date.now)
+  const [sent, setSent] = useState(false)
 
   useEffect(() => {
     if (prompt.autoResolveAt == null) return
@@ -37,6 +38,7 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
     setStep(0)
     setAnswers({})
     setCustom({})
+    setSent(false)
   }, [prompt.requestId])
 
   const questions = prompt.questions
@@ -50,6 +52,8 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
   )
 
   const finish = (nextAnswers = answers, nextCustom = custom) => {
+    if (sent) return
+    setSent(true)
     onReply(prompt.requestId, buildQuestionReply(questions, nextAnswers, nextCustom))
   }
 
@@ -115,7 +119,8 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
           ) : null}
           <button
             type="button"
-            className="h-6 shrink-0 rounded-md px-1.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content"
+            disabled={sent}
+            className="h-6 shrink-0 rounded-md px-1.5 text-[11px] text-content/55 hover:bg-content/10 hover:text-content disabled:opacity-40"
             onClick={skipCurrent}
           >
             Skip
@@ -171,10 +176,11 @@ export function QuestionForm({ prompt, onReply, onInteraction }: Props) {
           ) : null}
           <button
             type="submit"
-            disabled={!ready}
+            disabled={!ready || sent}
+            aria-busy={sent}
             className="h-6 rounded-md bg-content px-2.5 text-[11px] font-medium text-background-base hover:bg-content/80 disabled:opacity-40"
           >
-            Continue
+            {sent ? "Sending…" : "Continue"}
           </button>
         </div>
       </form>
