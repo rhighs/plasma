@@ -1515,6 +1515,7 @@ export type RepoSetRemoveOperation<E = never> = (input: RepoSetRemoveInput) => E
 export type RepoSetStartInput = {
   readonly setID: string & Brand.Brand<"RepoSet.ID">
   readonly name?: string | undefined
+  readonly setup?: boolean | undefined
 }
 export type RepoSetStartOutput = {
   readonly id: string & Brand.Brand<"RepoSet.TaskID">

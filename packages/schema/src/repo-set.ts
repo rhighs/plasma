@@ -35,6 +35,7 @@ export interface CreateInput extends Schema.Schema.Type<typeof CreateInput> {}
 export const StartInput = Schema.Struct({
   setID: ID,
   name: optional(Text.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/))),
+  setup: optional(Schema.Boolean),
 }).annotate({ identifier: "RepoSet.StartInput" })
 export interface StartInput extends Schema.Schema.Type<typeof StartInput> {}
 

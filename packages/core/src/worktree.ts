@@ -249,7 +249,14 @@ const layer = Layer.effect(
               shell: windows,
             }),
           )
-          .pipe(Effect.flatMap(AppProcess.requireSuccess))
+          .pipe(
+            Effect.flatMap(AppProcess.requireSuccess),
+            Effect.tapError(() =>
+              remove({ projectID: input.projectID, directory: result.directory, force: true }, current).pipe(
+                Effect.ignore,
+              ),
+            ),
+          )
       }
       return result
     }, Effect.scoped)

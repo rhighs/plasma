@@ -1636,7 +1636,7 @@ const EndpointRepoSetRemove = (raw: RawClient["server.repoSet"]) => (input: Repo
 
 const EndpointRepoSetStart = (raw: RawClient["server.repoSet"]) => (input: RepoSetStartInput) =>
   preserveEffect<RepoSetStartOutput>()(
-    raw["repoSet.start"]({ payload: { setID: input["setID"], name: input["name"] } }).pipe(
+    raw["repoSet.start"]({ payload: { setID: input["setID"], name: input["name"], setup: input["setup"] } }).pipe(
       Effect.mapError(mapClientError),
     ),
   )

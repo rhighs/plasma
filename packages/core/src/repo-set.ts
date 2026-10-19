@@ -145,10 +145,17 @@ const layer = Layer.effect(
         yield* requireProjects(row.members.map((member) => member.projectID))
         const created: RepoSet.TaskMember[] = []
         const failure = yield* Effect.forEach(row.members, (member) =>
-          worktrees.create({ projectID: member.projectID, branch: member.branch, name: input.name }).pipe(
-            Effect.tap((made) => Effect.sync(() => created.push({ ...member, directory: made.directory }))),
-            Effect.mapError((err) => ({ member, message: err.message })),
-          ),
+          worktrees
+            .create({
+              projectID: member.projectID,
+              branch: member.branch,
+              name: input.name,
+              setup: input.setup === true,
+            })
+            .pipe(
+              Effect.tap((made) => Effect.sync(() => created.push({ ...member, directory: made.directory }))),
+              Effect.mapError((err) => ({ member, message: err.message })),
+            ),
         ).pipe(Effect.flip, Effect.option)
         if (failure._tag === "Some") {
           const undone = yield* rollback(created)

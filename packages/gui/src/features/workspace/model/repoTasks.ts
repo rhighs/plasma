@@ -53,8 +53,13 @@ export async function loadRepoTasks(t: RepoTransport) {
   return { projects, sets, tasks: views }
 }
 
-export async function startRepoTask(t: RepoTransport, setID: string, name?: string): Promise<StartOutcome> {
-  const res = await t.startRepoTask({ setID, ...(name ? { name } : {}) })
+export async function startRepoTask(
+  t: RepoTransport,
+  setID: string,
+  name?: string,
+  setup?: boolean,
+): Promise<StartOutcome> {
+  const res = await t.startRepoTask({ setID, ...(name ? { name } : {}), ...(setup ? { setup: true } : {}) })
   if (res.kind === "started") return res
   const projects = await t.projects()
   const project = projects.find((p) => p.id === res.projectID)

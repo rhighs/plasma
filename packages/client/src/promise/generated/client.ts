@@ -2269,7 +2269,7 @@ export function make(options: ClientOptions) {
           {
             method: "POST",
             path: `/api/repo-set/start`,
-            body: { setID: input["setID"], name: input["name"] },
+            body: { setID: input["setID"], name: input["name"], setup: input["setup"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

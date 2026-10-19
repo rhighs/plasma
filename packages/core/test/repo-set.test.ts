@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
+import { eq } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@supercode/core/effect/app-node-builder"
 import { LayerNode } from "@supercode/util/effect/layer-node"
@@ -181,6 +182,55 @@ describe("RepoSet", () => {
       ).toBe(false)
       expect(yield* worktrees.list({ projectID: a.projectID })).toEqual(before)
       expect(yield* sets.tasks()).toEqual(tasks)
+    }),
+  )
+
+  it.live("skips setup unless approved and rolls back a member whose setup fails", () =>
+    Effect.gen(function* () {
+      const a = yield* repo("setup-a")
+      const b = yield* repo("setup-b")
+      const sets = yield* RepoSet.Service
+      const worktrees = yield* Worktree.Service
+      const { db } = yield* Database.Service
+      yield* db
+        .update(ProjectTable)
+        .set({ commands: { start: "bun -e \"await Bun.write('ran.txt', '1')\"" } })
+        .where(eq(ProjectTable.id, a.projectID))
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .update(ProjectTable)
+        .set({ commands: { start: "exit 7" } })
+        .where(eq(ProjectTable.id, b.projectID))
+        .run()
+        .pipe(Effect.orDie)
+      const made = yield* sets.create({
+        name: "pair",
+        members: [{ projectID: a.projectID }, { projectID: b.projectID }],
+      })
+      const exists = (file: string) =>
+        Effect.promise(() =>
+          fs.stat(file).then(
+            () => true,
+            () => false,
+          ),
+        )
+
+      const skipped = yield* sets.start({ setID: made.id, name: "plain" })
+      for (const m of skipped.members) expect(yield* exists(path.join(m.directory, "ran.txt"))).toBe(false)
+
+      const before = yield* worktrees.list({ projectID: a.projectID })
+      const beforeB = yield* worktrees.list({ projectID: b.projectID })
+      const err = yield* sets.start({ setID: made.id, name: "approved", setup: true }).pipe(Effect.flip)
+
+      expect(err).toBeInstanceOf(RepoSet.StartError)
+      if (!(err instanceof RepoSet.StartError)) return
+      expect(err.projectID).toBe(b.projectID)
+      expect(err.rollbackFailed).toEqual([])
+      expect(yield* worktrees.list({ projectID: a.projectID })).toEqual(before)
+      expect(yield* worktrees.list({ projectID: b.projectID })).toEqual(beforeB)
+      const root = path.dirname(skipped.members[0].directory)
+      expect(yield* exists(path.join(root, "approved"))).toBe(false)
     }),
   )
 

@@ -7091,8 +7091,9 @@ export type RepoSetRemoveInput = { readonly setID: { readonly setID: string }["s
 export type RepoSetRemoveOutput = void
 
 export type RepoSetStartInput = {
-  readonly setID: { readonly setID: string; readonly name?: string }["setID"]
-  readonly name?: { readonly setID: string; readonly name?: string }["name"]
+  readonly setID: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["setID"]
+  readonly name?: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["name"]
+  readonly setup?: { readonly setID: string; readonly name?: string; readonly setup?: boolean }["setup"]
 }
 
 export type RepoSetStartOutput = RepoSetTask

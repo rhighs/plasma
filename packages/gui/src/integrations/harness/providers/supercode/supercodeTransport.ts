@@ -154,7 +154,7 @@ export type SupercodeTransport = {
   repoSets(): Promise<SupercodeRepoSet[]>
   createRepoSet(input: { name: string; members: SupercodeRepoSetMember[] }): Promise<SupercodeRepoSet>
   removeRepoSet(setID: string): Promise<void>
-  startRepoTask(input: { setID: string; name?: string }): Promise<SupercodeRepoTaskStart>
+  startRepoTask(input: { setID: string; name?: string; setup?: boolean }): Promise<SupercodeRepoTaskStart>
   repoTasks(): Promise<SupercodeRepoTask[]>
   removeRepoTask(taskID: string): Promise<void>
   sessionTranscript(sessionID: string): Promise<{ session: SessionInfo; messages: SessionMessageInfo[] }>

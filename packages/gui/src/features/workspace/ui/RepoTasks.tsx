@@ -11,6 +11,7 @@ export function RepoTasks({ transport }: { transport?: RepoTransport }) {
   const [data, setData] = useState<Loaded>({ projects: [], sets: [], tasks: [] })
   const [name, setName] = useState("")
   const [picked, setPicked] = useState<Record<string, string>>({})
+  const [runSetup, setRunSetup] = useState(false)
   const [notice, setNotice] = useState("")
   const [error, setError] = useState("")
 
@@ -52,7 +53,7 @@ export function RepoTasks({ transport }: { transport?: RepoTransport }) {
 
   const start = (set: SupercodeRepoSet) =>
     run(async () => {
-      const res = await startRepoTask(t, set.id)
+      const res = await startRepoTask(t, set.id, undefined, runSetup)
       if (res.kind === "started") return setNotice(`Started ${res.task.name}`)
       const undone = `${res.rolledBack.length} worktree${res.rolledBack.length === 1 ? "" : "s"} rolled back`
       const left = res.rollbackFailed.length ? `; could not remove ${res.rollbackFailed.join(", ")}` : ""
@@ -74,6 +75,10 @@ export function RepoTasks({ transport }: { transport?: RepoTransport }) {
         </p>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={runSetup} onChange={(e) => setRunSetup(e.target.checked)} />
+        Run each repository's setup command in new worktrees
+      </label>
       <ul className="space-y-1">
         {data.sets.map((set) => (
           <li key={set.id} className="flex items-center justify-between gap-3">

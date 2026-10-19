@@ -31,7 +31,11 @@ const type = (el: HTMLInputElement, value: string) => {
 }
 
 function server(failOn?: string) {
-  const state = { sets: [] as SupercodeRepoSet[], tasks: [] as SupercodeRepoTask[] }
+  const state = {
+    sets: [] as SupercodeRepoSet[],
+    tasks: [] as SupercodeRepoTask[],
+    setups: [] as Array<boolean | undefined>,
+  }
   const t: RepoTransport = {
     projects: async () => [
       { id: "a", canonical: "/src/alpha", sandboxes: [], name: "Alpha" },
@@ -46,7 +50,8 @@ function server(failOn?: string) {
     removeRepoSet: async (id) => {
       state.sets = state.sets.filter((s) => s.id !== id)
     },
-    startRepoTask: async ({ setID }) => {
+    startRepoTask: async ({ setID, setup }) => {
+      state.setups.push(setup)
       const set = state.sets.find((s) => s.id === setID)!
       if (set.members.some((m) => m.projectID === failOn))
         return { kind: "failed", projectID: failOn!, message: "no space", rolledBack: ["/wt/a"], rollbackFailed: [] }
