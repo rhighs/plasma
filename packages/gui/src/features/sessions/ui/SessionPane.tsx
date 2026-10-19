@@ -387,7 +387,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const transcriptScope = useRef<HTMLDivElement>(null)
   const [transcriptScroller, setTranscriptScroller] = useState<HTMLDivElement | null>(null)
   const focusPane = useCallback(() => onFocus(session.id), [onFocus, session.id])
-  const quoteRequestId = useRef(0)
+  const quoteRequestId = useRef(session.composerFiles?.length ? 1 : 0)
   const jumpVisibility = useTranscriptJumpVisibility()
   const [editingLastTurn, setEditingLastTurn] = useState(false)
   useEffect(() => {
@@ -407,7 +407,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
     if (!remote && !session.inboxAsk && !session.worktreeRemoved)
       void orchestrator.hydrate(session.id).catch(console.error)
   }, [remote, session.id, session.inboxAsk, session.worktreeRemoved])
-  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>()
+  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest | undefined>(() =>
+    session.composerFiles?.length ? { id: 1, text: "", files: session.composerFiles } : undefined,
+  )
   const btw = useBtwConversation({
     available:
       !remote &&
@@ -476,9 +478,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
       cancelAnimationFrame(frame)
     }
   }, [visible, navigatorReady, jumpRequest, navigateBlock, session.id])
-  const addSelectionToChat = useCallback((text: string, mode?: QuoteRequest["mode"]) => {
+  const addSelectionToChat = useCallback((text: string, mode?: QuoteRequest["mode"], files?: File[]) => {
     quoteRequestId.current += 1
-    setQuoteRequest({ id: quoteRequestId.current, text, mode })
+    setQuoteRequest({ id: quoteRequestId.current, text, mode, files })
   }, [])
   const acknowledgeQuote = useCallback((handledId: number) => {
     setQuoteRequest((current) => acknowledgeQuoteRequest(current, handledId))
@@ -512,8 +514,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
     if (!addToChatTarget) return
     const onAdd = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail
-      if (!detail?.text) return
-      addSelectionToChat(detail.text, detail.mode)
+      if (!detail?.text && !detail?.files?.length) return
+      addSelectionToChat(detail.text, detail.mode, detail.files)
     }
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd)
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd)

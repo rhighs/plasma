@@ -137,3 +137,30 @@ it("keeps the dialog open with an error when the sketch is over the size limit",
   expect(container.querySelector('[role="dialog"]')).not.toBeNull()
   expect(container.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(0)
 })
+
+it("attaches files carried by an add-to-chat request once", async () => {
+  const onConsumed = vi.fn()
+  const file = new File([new Uint8Array(8)], "sketch.png", { type: "image/png" })
+  const props = {
+    focused: false,
+    harness: "codex",
+    model: "",
+    runtimeMode: "supervised" as const,
+    executionCwd: "/repo",
+    hideTopBar: true,
+    onFocus: vi.fn(),
+    onCwdChange: vi.fn(),
+    onModelChange: vi.fn(),
+    onRuntimeModeChange: vi.fn(),
+    onSubmit: submit,
+    onQuoteRequestConsumed: onConsumed,
+    quoteRequest: { id: 7, text: "Turn this into Mermaid", mode: "plain" as const, files: [file] },
+  }
+  await act(async () => root.render(createElement(Composer, props)))
+  await settle()
+  await act(async () => root.render(createElement(Composer, { ...props })))
+  await settle()
+
+  expect(container.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(1)
+  expect(onConsumed).toHaveBeenCalledWith(7)
+})

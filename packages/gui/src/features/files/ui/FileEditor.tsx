@@ -26,6 +26,8 @@ import { formatInteger } from "../../../shared/lib/numbers"
 import { minimalSetup } from "codemirror"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { MarkdownViewShell, useMarkdownMode } from "../../sessions/ui/MarkdownModeToggle"
+import { isDiagramPath } from "../model/diagram"
+import { DiagramPreview } from "./DiagramPreview"
 import { loadFileViewMode, saveFileViewMode } from "../model/fileViewMode"
 import { useColorScheme } from "../../../shared/hooks/useColorScheme"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
@@ -135,14 +137,15 @@ export function FileEditor({
   } | null>(null)
   const markdown = isMarkdownPath(path)
   const svg = isSvgPath(path)
+  const diagram = isDiagramPath(path)
   // Diff tabs open as source: the git gutter only renders in the editor.
   const [mode, setMode] = useMarkdownMode(showDiff ? `review:${path}` : path, showDiff ? "source" : loadFileViewMode())
   const sourceNavigationToken = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (!navigation || (!markdown && !svg) || sourceNavigationToken.current === navigation.token) return
+    if (!navigation || (!markdown && !svg && !diagram) || sourceNavigationToken.current === navigation.token) return
     sourceNavigationToken.current = navigation.token
     setMode("source")
-  }, [markdown, svg, navigation, setMode])
+  }, [markdown, svg, diagram, navigation, setMode])
   const saveQueue = useRef<Promise<void>>(Promise.resolve())
   const saveGeneration = useRef(0)
   const loadGeneration = useRef(0)
@@ -415,7 +418,7 @@ export function FileEditor({
           view.
         </p>
       )}
-      {markdown || svg ? (
+      {markdown || svg || diagram ? (
         <MarkdownViewShell
           mode={mode}
           onModeChange={(next) => {
@@ -427,6 +430,8 @@ export function FileEditor({
               <FilePreviewSearch active={active && mode === "preview"} contentVersion={draft}>
                 <MarkdownDocumentPreview text={draft} metadataLabel="Properties" cwd={cwd} onOpenFile={onOpenFile} />
               </FilePreviewSearch>
+            ) : diagram ? (
+              <DiagramPreview source={draft} relPath={relativePath} />
             ) : (
               <SvgPreview source={draft} />
             )

@@ -907,6 +907,9 @@ export function Composer({
     const el = ref.current
     if (!el || !quoteRequest) return
 
+    if (quoteRequest.files?.length && consumedQuoteId.current !== quoteRequest.id) {
+      void attachmentsFromFiles(quoteRequest.files).then(addAttachments)
+    }
     const result = consumeQuoteRequest(el.value, consumedQuoteId.current, quoteRequest)
     consumedQuoteId.current = result.consumedId
     if (result.changed) {
@@ -922,7 +925,7 @@ export function Composer({
       el.focus()
     }
     onQuoteRequestConsumed?.(quoteRequest.id)
-  }, [onQuoteRequestConsumed, quoteRequest, syncHasValue])
+  }, [addAttachments, onQuoteRequestConsumed, quoteRequest, syncHasValue])
 
   // `/btw ` opens the side conversation as soon as it is typed, carrying any
   // text after it over as the unsent side question.

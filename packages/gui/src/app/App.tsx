@@ -1632,7 +1632,7 @@ function Workspace({
   useEffect(() => {
     const openSessionForAddToChat = (event: Event) => {
       const detail = (event as CustomEvent<AddToChatRequest>).detail
-      if (!detail?.text) return
+      if (!detail?.text && !detail?.files?.length) return
 
       const result = applyAddToChatRequest({
         sessions: sessionsRef.current,
@@ -1643,6 +1643,7 @@ function Workspace({
         defaultRuntimeMode: sessionDefaults?.runtimeMode,
         text: detail.text,
         mode: detail.mode,
+        files: detail.files,
       })
       if (!result) return
 
