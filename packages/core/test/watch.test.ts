@@ -345,6 +345,30 @@ describe("Watch", () => {
     }),
   )
 
+  it.live("skips the workflow while the session already runs one", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      mkdirSync(path.join(fixture.tmp.path, ".supercode", "workflows"), { recursive: true })
+      writeFileSync(
+        path.join(fixture.tmp.path, ".supercode", "workflows", "slow.ts"),
+        'export default async (ctx) => { await new Promise((r) => setTimeout(r, 30000)); return "ok" }',
+      )
+      const watcher = yield* fixture.watch.start({
+        sessionID: fixture.created.id,
+        command: "printf 'one\\n'; sleep 0.5; printf 'two\\n'; sleep 30",
+        windowMs: 100,
+        pollMs: 40,
+        idleTimeoutMs: 0,
+        maxRuntimeMs: 0,
+        workflow: "slow",
+      })
+      yield* until(fixture.watch.get(watcher.id), (item) => (item?.injections ?? 0) >= 2)
+      expect((yield* fixture.watch.get(watcher.id))?.workflowRuns).toBe(1)
+      expect(yield* (yield* Workflow.Service).list({ sessionID: fixture.created.id })).toHaveLength(1)
+      yield* fixture.watch.stop(watcher.id)
+    }),
+  )
+
   it.live("a watcher without a workflow starts none", () =>
     Effect.gen(function* () {
       const fixture = yield* setup
