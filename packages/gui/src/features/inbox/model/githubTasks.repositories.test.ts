@@ -298,3 +298,40 @@ describe("repository-qualified GitHub item operations", () => {
     })
   })
 })
+
+describe("Inbox GitHub fan-out", () => {
+  const counts = [1, 20, 40]
+  const query = { assignedToMe: false, state: "open", search: "" } as const
+
+  it.each(counts)("costs 2 work-item calls per repo and no discovery after warmup at %i repos", async (n) => {
+    const projects = Array.from({ length: n }, (_, i) => ({ path: `/tmp/p${i}` }))
+    vi.mocked(invoke).mockImplementation((async (cmd: string, args?: { cwd?: string; repo?: string }) => {
+      if (cmd === "git_github_repositories") return [`acme/r${args?.cwd?.slice(6)}`]
+      if (cmd === "git_github_work_items") return []
+      return { connected: false }
+    }) as never)
+
+    await listInboxItems(projects, query, { force: true })
+    const calls = (cmd: string) => vi.mocked(invoke).mock.calls.filter((c) => c[0] === cmd).length
+    expect(calls("git_github_repositories")).toBe(n)
+    expect(calls("git_github_work_items")).toBe(2 * n)
+
+    await listInboxItems(projects, query)
+    expect(calls("git_github_work_items")).toBe(2 * n)
+
+    await listInboxItems(projects, query, { force: true })
+    expect(calls("git_github_repositories")).toBe(n)
+    expect(calls("git_github_work_items")).toBe(4 * n)
+  })
+
+  it("collapses projects sharing a repository into one fetch", async () => {
+    const projects = Array.from({ length: 20 }, (_, i) => ({ path: `/tmp/wt${i}` }))
+    vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+      if (cmd === "git_github_repositories") return ["acme/shared"]
+      if (cmd === "git_github_work_items") return []
+      return { connected: false }
+    }) as never)
+    await listInboxItems(projects, query, { force: true })
+    expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === "git_github_work_items")).toHaveLength(2)
+  })
+})
