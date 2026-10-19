@@ -33,6 +33,8 @@ export function reloadActionHint(mod = MOD, shift = SHIFT) {
 const ACTIONS: PaletteCommand[] = [
   { id: "reload", label: "Reload Supercode", hint: reloadActionHint() },
   { id: "import-history", label: "Import CLI History…" },
+  { id: "open-wiki", label: "Open Project Wiki" },
+  { id: "manage-extensions", label: "Manage Extensions" },
 ]
 
 type Props = {

@@ -35,6 +35,7 @@ import type {
   WikiContent,
   WikiIndex,
   ThemeList,
+  ExtensionEntry,
 } from "@supercode/client"
 import type { PtySocket } from "../../../../features/terminal/model/ptyStream"
 import { SessionGoal } from "@supercode/schema/session-goal"
@@ -197,6 +198,14 @@ export type SupercodeTransport = {
   codeViewAck(directory: string, ack: CodeviewAckInput): Promise<void>
   watchCodeView(signal: AbortSignal, onCommand: (command: CodeviewCommand) => void): Promise<void>
   themes(): Promise<ThemeList>
+  extensions(): Promise<ExtensionEntry[]>
+  setExtensionEnabled(id: string, enabled: boolean): Promise<ExtensionEntry>
+  setExtensionGrant(
+    id: string,
+    permission: ExtensionEntry["requested"][number],
+    granted: boolean,
+  ): Promise<ExtensionEntry>
+  uninstallExtension(id: string): Promise<void>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
   projects(): Promise<{ id: string; canonical: string; sandboxes: string[]; name?: string; setup?: string }[]>
@@ -473,6 +482,27 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) throw new Error("No Supercode server is connected")
       return ensured.theme.list()
+    },
+    async extensions() {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.extension.list()
+    },
+    async setExtensionEnabled(id, enabled) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.extension.enabled({ id, enabled })
+    },
+    async setExtensionGrant(id, permission, granted) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const input = { id, permissions: [permission] }
+      return granted ? ensured.extension.grant(input) : ensured.extension.revoke(input)
+    },
+    async uninstallExtension(id) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.extension.uninstall({ id })
     },
     async settings(directory) {
       const ensured = await ensureClient()

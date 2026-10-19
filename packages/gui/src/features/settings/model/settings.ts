@@ -20,6 +20,7 @@ export type SettingsSectionId =
   | "providers"
   | "mcp"
   | "skills"
+  | "extensions"
   | "agents"
   | "conversations"
   | "assistants"
@@ -101,6 +102,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     label: "Skills",
     description: "Discover and manage file skills from project, personal, and harness folders.",
     keywords: "skill instructions prompt",
+  },
+  {
+    id: "extensions",
+    group: "agents",
+    label: "Extensions",
+    description: "Installed extensions, the permissions they request, and which ones you have granted.",
+    keywords: "plugin addon marketplace permissions grant enable disable uninstall themes",
   },
   {
     id: "agents",

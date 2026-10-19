@@ -14,6 +14,7 @@ import {
   Share,
   SlidersHorizontal,
   Sparkles,
+  Wrench,
   type IconComponent,
 } from "../../shared/ui/icons"
 import { useLockOverscroll } from "../../shared/hooks/useLockOverscroll"
@@ -28,6 +29,7 @@ const SECTION_ICONS: Record<SettingsSectionId, IconComponent> = {
   providers: Bot,
   mcp: Globe,
   skills: Sparkles,
+  extensions: Wrench,
   agents: AiIdea,
   conversations: Share,
   assistants: Ghost,

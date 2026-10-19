@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
 import { ColorThemeSettings } from "./ColorThemeSettings"
+import { ExtensionsSettings } from "./ExtensionsSettings"
 import { SupercodeServerSettings } from "./SupercodeServerSettings"
 import { WorktreeCleanup } from "../../workspace/ui/WorktreeCleanup"
 import { WorktreeCreate } from "../../workspace/ui/WorktreeCreate"
@@ -553,6 +554,7 @@ export function SettingsView({
               {section === "connections" ? <ConnectionsSettings /> : null}
               {section === "appearance" ? <AppearancePage appearance={appearance} /> : null}
               {section === "chat" ? <ChatPage /> : null}
+              {section === "extensions" ? <ExtensionsSettings /> : null}
               {section === "keybindings" ? <KeybindingsPage /> : null}
               {section === "assistants" ? <AssistantsPage /> : null}
               {section === "conversations" ? (

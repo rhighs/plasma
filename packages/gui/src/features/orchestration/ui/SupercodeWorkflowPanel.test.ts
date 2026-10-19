@@ -113,6 +113,17 @@ describe("SupercodeWorkflowPanel", () => {
     })
   })
 
+  it("offers Design on a session with no runs or saved workflows and opens the designer", async () => {
+    const { el } = await mount({
+      workflowRuns: vi.fn(async () => []),
+      workflowDefinitions: vi.fn(async () => []),
+    })
+    expect(el.textContent).toContain("Workflows (0)")
+    expect(el.querySelector('[aria-label="Workflow design"]')).toBeNull()
+    await click(button(el, "Design"))
+    expect(el.querySelector('[aria-label="Workflow design"]')).not.toBeNull()
+  })
+
   it("shows a rejected approval instead of hiding it", async () => {
     const { el } = await mount({
       replyForm: vi.fn(async () => {

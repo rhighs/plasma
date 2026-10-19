@@ -26,7 +26,23 @@ export function SupercodeWorkflowPanel({
   const [designing, setDesigning] = useState(false)
   const [name, setName] = useState("")
   const [input, setInput] = useState("")
-  if (wf.runs.length === 0 && wf.definitions.length === 0 && !designing) return null
+  if (wf.runs.length === 0 && wf.definitions.length === 0 && !designing)
+    return (
+      <section
+        aria-label="Workflow runs"
+        className="mx-auto flex w-full max-w-4xl shrink-0 items-center gap-2 border-t border-current/10 px-3 py-1 text-[12px]"
+      >
+        <span className="opacity-70">Workflows (0)</span>
+        <button
+          type="button"
+          aria-pressed={false}
+          onClick={() => setDesigning(true)}
+          className="rounded-md border border-current/20 px-2 py-0.5"
+        >
+          Design
+        </button>
+      </section>
+    )
   const detail = wf.detail
   const run = detail?.run
   const steps = detail?.steps ?? []

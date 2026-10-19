@@ -54,6 +54,7 @@ import {
   type OrchestrationProposal,
 } from "../features/orchestration/model/orchestrationPlan"
 import { SupercodeWorkerDock } from "../features/orchestration/ui/SupercodeWorkerDock"
+import { WikiDialog } from "../features/sessions/ui/WikiDialog"
 import { discoverOrchestrationSettings } from "../features/orchestration/model/orchestrationCatalog"
 import {
   attachOrchestrationWorkers,
@@ -8468,6 +8469,8 @@ function Workspace({
   )
 
   const [nativeImportOpen, setNativeImportOpen] = useState(false)
+  const [wikiOpen, setWikiOpen] = useState(false)
+  const [wikiTransport] = useState(() => createSupercodeTransport())
   const onNativeImported = useCallback(
     (imported: Awaited<ReturnType<NativeHistoryApi["import"]>>) => {
       const existing = sessionsRef.current.find((session) => session.providerSessionId === imported.session.id)
@@ -11288,10 +11291,16 @@ function Workspace({
               onRunAction={(id) => {
                 if (id === "reload") actions.current.onReload()
                 if (id === "import-history") setNativeImportOpen(true)
+                if (id === "open-wiki") setWikiOpen(true)
+                if (id === "manage-extensions") openSettings("extensions")
               }}
               onOpenSetting={(section, settingId) => openSettings(section, settingId ?? undefined)}
               onClose={() => setFilePickerOpen(false)}
             />
+          ) : null}
+
+          {wikiOpen ? (
+            <WikiDialog cwd={sidebarCwd} transport={wikiTransport} onClose={() => setWikiOpen(false)} />
           ) : null}
 
           {nativeImportOpen ? (
