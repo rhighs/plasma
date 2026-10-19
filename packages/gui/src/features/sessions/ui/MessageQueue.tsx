@@ -185,7 +185,7 @@ export function MessageQueue({
                       {label}
                     </div>
                     {message.error ? (
-                      <p role="alert" className="text-red-400">
+                      <p role="alert" className="text-danger">
                         {message.error}
                       </p>
                     ) : null}

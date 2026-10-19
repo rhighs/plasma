@@ -32,7 +32,7 @@ export function JiraSettings() {
       setProjects(await listJiraProjects())
     } catch (err) {
       setProjects([])
-      setError(String(err instanceof Error ? err.message : err))
+      setError(err instanceof Error ? err.message : String(err))
     }
   }, [])
 
@@ -45,7 +45,7 @@ export function JiraSettings() {
         if (next.connected) await loadProjects()
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(String(err instanceof Error ? err.message : err))
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
       })
       .finally(() => {
         if (!cancelled) setChecking(false)
@@ -69,7 +69,7 @@ export function JiraSettings() {
       saveHiddenJiraProjectIds([])
       await loadProjects()
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err))
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -86,7 +86,7 @@ export function JiraSettings() {
       clearInboxCache()
       notifyJiraChange()
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err))
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -157,7 +157,7 @@ export function JiraSettings() {
                 required
                 autoComplete="off"
                 spellCheck={false}
-                className="h-8 w-full rounded-md border border-content/10 bg-transparent px-2 text-content outline-none focus:border-content/20"
+                className="h-8 w-full rounded-md border border-content/10 bg-transparent px-2 text-content focus-visible:outline-none focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
           ))}
@@ -176,7 +176,7 @@ export function JiraSettings() {
         </form>
       )}
       {error ? (
-        <p role="alert" className="mt-3 text-[12px] text-red-400/90">
+        <p role="alert" className="mt-3 text-[12px] text-danger">
           {error}
         </p>
       ) : null}

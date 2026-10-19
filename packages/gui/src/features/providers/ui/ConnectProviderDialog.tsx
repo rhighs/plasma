@@ -105,7 +105,7 @@ export function ConnectProviderDialog({ directory, client, onClose, onConnected 
           Connect model providers to Supercode. These connections are shared with the TUI.
         </p>
         {error ? (
-          <p role="alert" className="whitespace-pre-wrap text-red-500">
+          <p role="alert" className="whitespace-pre-wrap text-danger">
             {error}
           </p>
         ) : null}
@@ -374,7 +374,7 @@ function ConnectProviderMethod({
       }}
     >
       {error ? (
-        <p role="alert" className="whitespace-pre-wrap text-red-500">
+        <p role="alert" className="whitespace-pre-wrap text-danger">
           {error}
         </p>
       ) : null}

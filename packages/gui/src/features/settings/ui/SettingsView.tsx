@@ -646,7 +646,7 @@ function SettingsSearch({ onReveal }: { onReveal: (section: SettingsSectionId, s
           aria-controls={listId}
           spellCheck={false}
           autoComplete="off"
-          className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+          className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
         />
         {query ? (
           <button
@@ -1323,7 +1323,7 @@ function GitlabSettings() {
                 aria-label="GitLab URL"
                 autoComplete="url"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <label className="flex h-7 w-52 max-w-full shrink-0 items-center rounded-md border border-content/10 px-2 focus-within:border-content/20">
@@ -1338,7 +1338,7 @@ function GitlabSettings() {
                 aria-label="GitLab access token"
                 autoComplete="off"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <SecondaryButton onClick={() => void onSave()} disabled={busy || !token.trim()}>
@@ -1435,7 +1435,7 @@ function AzureDevOpsSettings() {
                 aria-label="Azure DevOps organization URL"
                 autoComplete="url"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <label className="flex h-7 w-52 max-w-full shrink-0 items-center rounded-md border border-content/10 px-2 focus-within:border-content/20">
@@ -1450,7 +1450,7 @@ function AzureDevOpsSettings() {
                 aria-label="Azure DevOps personal access token"
                 autoComplete="off"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <SecondaryButton onClick={() => void onSave()} disabled={busy || !token.trim()}>
@@ -1576,7 +1576,7 @@ function LinearSettings() {
                 aria-label="Linear API key"
                 autoComplete="off"
                 spellCheck={false}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
               />
             </label>
             <SecondaryButton onClick={() => void onSave()} disabled={busy || !token.trim()}>
@@ -2593,7 +2593,7 @@ function ShortcutEditor({
           onFocus={beginRecording}
           onClick={beginRecording}
           onBlur={() => setRecording(false)}
-          className={`h-6 w-28 shrink-0 truncate rounded-md border bg-transparent px-1.5 py-0 font-mono text-[11px] leading-none outline-none focus:border-accent ${
+          className={`h-6 w-28 shrink-0 truncate rounded-md border bg-transparent px-1.5 py-0 font-mono text-[11px] leading-none outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-accent/50 ${
             busy ? "opacity-50" : ""
           } ${
             display === null
@@ -2723,7 +2723,7 @@ function KeybindingsPage() {
               aria-label="Filter keybindings"
               spellCheck={false}
               autoComplete="off"
-              className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/35"
+              className="min-w-0 flex-1 bg-transparent text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
             />
           </label>
         </div>
@@ -2962,13 +2962,13 @@ function ProviderBinaryControl({ provider }: { provider: ConfigurableBinaryProvi
                 disabled={working}
                 autoFocus
                 onChange={(event) => setDraft(event.target.value)}
-                className="mt-1.5 h-8 w-full rounded-md border border-content/10 bg-content/[0.04] px-2 font-mono text-[11px] text-content outline-none placeholder:font-sans placeholder:text-content/35 focus:border-accent/45 disabled:opacity-50"
+                className="mt-1.5 h-8 w-full rounded-md border border-content/10 bg-content/[0.04] px-2 font-mono text-[11px] text-content outline-none placeholder:font-sans placeholder:text-content/50 focus:border-accent/45 disabled:opacity-50"
               />
               <p className="mt-1.5 text-[10px] text-content/40">
                 Enter the absolute path to the CLI executable. Changes apply after restarting Supercode.
               </p>
               {error ? (
-                <span role="alert" className="mt-1.5 block text-[11px] text-red-400">
+                <span role="alert" className="mt-1.5 block text-[11px] text-danger">
                   {error}
                 </span>
               ) : null}
@@ -3470,10 +3470,10 @@ function ProviderAccountsSettings() {
                           aria-label={`Remove ${account.label}`}
                           title="Remove account"
                           onClick={() => void removeAccount(account)}
-                          className="grid size-7 place-items-center rounded-md text-content/35 transition-transform duration-150 hover:bg-red-400/10 hover:text-red-400 active:scale-[0.96] disabled:opacity-35"
+                          className="grid size-8 place-items-center rounded-md text-content/55 transition-transform duration-150 hover:bg-danger/10 hover:text-danger active:scale-[0.96] disabled:opacity-35"
                         >
                           {removing ? (
-                            <Loader className="size-3.5 animate-spin" />
+                            <Loader className="size-3.5 animate-spin" aria-hidden />
                           ) : (
                             <Trash2 className="size-3.5" strokeWidth={1.75} />
                           )}
@@ -3497,7 +3497,7 @@ function ProviderAccountsSettings() {
         )
       })}
       {error ? (
-        <p className="border-t border-content/5 px-4 py-2.5 text-[11px] leading-4 text-red-400" role="alert">
+        <p className="border-t border-content/5 px-4 py-2.5 text-[11px] leading-4 text-danger" role="alert">
           {error}
         </p>
       ) : null}
@@ -3536,7 +3536,7 @@ function ProviderAccountEditor({
             placeholder="Work or Personal"
             aria-label={`${adding ? "New" : "Rename"} ${HARNESS_TITLE[editor.provider]} account`}
             onChange={(event) => onLabel(event.target.value)}
-            className="h-full w-full bg-transparent px-2.5 text-[12px] text-content outline-none placeholder:text-content/25 disabled:opacity-50"
+            className="h-full w-full bg-transparent px-2.5 text-[12px] text-content outline-none placeholder:text-content/50 disabled:opacity-50"
           />
         </label>
         <button
@@ -3552,7 +3552,7 @@ function ProviderAccountEditor({
           disabled={working || !editor.label.trim()}
           className="ml-1 flex h-6 shrink-0 items-center gap-1.5 rounded-[4.5px] bg-content px-2.5 text-[11px] font-medium text-background-base transition-transform duration-150 hover:bg-content/85 active:scale-[0.97] disabled:cursor-default disabled:opacity-40"
         >
-          {working ? <Loader className="size-3 animate-spin" /> : null}
+          {working ? <Loader className="size-3 animate-spin" aria-hidden /> : null}
           {adding ? (working ? "Waiting for browser…" : "Sign in and add") : "Save"}
         </button>
       </div>
@@ -3876,7 +3876,7 @@ function AssistantsPage() {
               not include conversation transcripts. Keep this private backup safe.
             </p>
             {exportError ? (
-              <p role="alert" className="mt-2 text-[11px] text-red-400">
+              <p role="alert" className="mt-2 text-[11px] text-danger">
                 {exportError}
               </p>
             ) : null}
@@ -4144,7 +4144,7 @@ function Slider({
   )
 }
 
-const ACCENT_COLOR_PRESETS = ["#4da3f5", "#8b5cf6", "#ec4899", "#ef4444", "#f59e0b", "#10b981"] as const
+const ACCENT_COLOR_PRESETS = ["#4da3f5", "#8b5cf6", "#ec4899", "#10b981"] as const
 
 function AccentColorPicker({ value, onChange }: { value: string | null; onChange: (value: string | null) => void }) {
   const [open, setOpen] = useState(false)
@@ -4224,12 +4224,12 @@ function Toggle({
         onChange(!on)
         playCue("switch")
       }}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${
-        on ? "bg-accent" : "bg-content/20"
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${
+        on ? "bg-accent" : "bg-selection-strong"
       }`}
     >
       <span
-        className={`absolute top-0.5 size-4 rounded-full bg-white transition-[left] ${on ? "left-4.5" : "left-0.5"}`}
+        className={`absolute top-0.5 size-4 rounded-full bg-white transition-[left] motion-reduce:transition-none ${on ? "left-4.5" : "left-0.5"}`}
       />
     </button>
   )

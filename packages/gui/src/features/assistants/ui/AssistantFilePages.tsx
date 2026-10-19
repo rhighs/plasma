@@ -134,7 +134,7 @@ export function MemoryPage({
         ) : null}
       </PageHeader>
       {saveError ? (
-        <p role="alert" className="px-4 py-2 text-[12px] text-red-400">
+        <p role="alert" className="px-4 py-2 text-[12px] text-danger">
           {saveError}
         </p>
       ) : null}

@@ -789,7 +789,7 @@ function NoteEditor({
             </button>
           </div>
           {saveError ? (
-            <div role="alert" className="flex items-center gap-2 text-[12px] text-red-400/90">
+            <div role="alert" className="flex items-center gap-2 text-[12px] text-danger">
               <span>Could not save note: {saveError}</span>
               <button
                 type="button"

@@ -630,7 +630,7 @@ function AddProviderAccount({
           value={label}
           disabled={running}
           placeholder="Work or Personal"
-          className="mt-1.5 h-8 w-full rounded-lg border border-content/10 bg-content/[0.04] px-2.5 text-[11px] text-content outline-none placeholder:text-content/25 focus:border-accent/45 disabled:opacity-55"
+          className="mt-1.5 h-8 w-full rounded-lg border border-content/10 bg-content/[0.04] px-2.5 text-[11px] text-content outline-none placeholder:text-content/45 focus-visible:ring-1 focus-visible:ring-accent/50 focus:border-accent/45 disabled:opacity-55"
           onChange={(event) => setLabel(event.target.value)}
         />
       </label>
@@ -643,7 +643,7 @@ function AddProviderAccount({
         {running ? "Waiting for browser…" : "Sign in and add account"}
       </button>
       {error ? (
-        <p className="mt-2 text-[10px] leading-4 text-red-500" role="status">
+        <p className="mt-2 text-[11px] leading-4 text-danger" role="alert">
           {error}
         </p>
       ) : null}

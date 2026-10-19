@@ -99,7 +99,7 @@ function ServerSkillsPage({ cwd, header, onLocal }: { cwd: string; header?: Reac
         </button>
       </div>
       {error ? (
-        <p role="alert" className="text-[12px] text-red-400">
+        <p role="alert" className="text-[12px] text-danger">
           Could not load server skills: {error}
         </p>
       ) : result?.cwd !== cwd ? (
@@ -391,13 +391,13 @@ function LocalSkillsPage({ cwd, header }: { cwd: string; header?: ReactNode }): 
             ) : null}
 
             {actionError ? (
-              <p role="alert" className="pb-3 text-[12px] text-red-400">
+              <p role="alert" className="pb-3 text-[12px] text-danger">
                 {actionError}
               </p>
             ) : null}
 
             {error ? (
-              <p role="alert" className="text-[12px] text-red-400">
+              <p role="alert" className="text-[12px] text-danger">
                 {error}
               </p>
             ) : skills == null ? (
@@ -537,7 +537,7 @@ function LocalSkillsPage({ cwd, header }: { cwd: string; header?: ReactNode }): 
             </div>
             <div key={previewSkill.path} className="min-h-0 min-w-0 flex-1 select-text">
               {previewError ? (
-                <p role="alert" className="break-words px-4 py-5 text-[12px] text-red-400">
+                <p role="alert" className="break-words px-4 py-5 text-[12px] text-danger">
                   {previewError}
                 </p>
               ) : previewText === null ? (

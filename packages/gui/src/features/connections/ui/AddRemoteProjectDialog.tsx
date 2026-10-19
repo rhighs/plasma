@@ -187,7 +187,7 @@ export function AddRemoteProjectDialog({
               </div>
             </div>
             {error ? (
-              <p role="alert" className="whitespace-pre-wrap break-words text-[12px] leading-snug text-red-400/90">
+              <p role="alert" className="whitespace-pre-wrap break-words text-[12px] leading-snug text-danger">
                 {error}
               </p>
             ) : null}

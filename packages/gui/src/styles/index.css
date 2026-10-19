@@ -63,6 +63,9 @@
   --color-accent: hsl(211 92% 62%);
   --color-skill: #e8c547;
   --color-mention: #38bdf8;
+  --color-danger: #f87171;
+  --color-warning: #fbbf24;
+  --color-success: #34d399;
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Assistant",
     "Courier New", monospace;
@@ -150,6 +153,9 @@ html.theme-light {
   --link-color: hsl(211 92% 40%);
   --color-skill: #a07c10;
   --color-mention: #0284c7;
+  --color-danger: #b91c1c;
+  --color-warning: #b45309;
+  --color-success: #047857;
   --color-markdown-heading: #be185d;
   --selection-subtle-strength: 5%;
   --selection-strength: 6%;
@@ -4025,5 +4031,14 @@ html.theme-light .btw-burst {
 @media (prefers-reduced-motion: reduce) {
   .cm-cursorLayer {
     animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

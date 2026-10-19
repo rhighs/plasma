@@ -59,7 +59,7 @@ export function ConfirmReset({
             <p className="text-[13px] leading-5 text-content/70">{body}</p>
             <p className="text-[12px] leading-5 text-content/50">{kept}</p>
             {error ? (
-              <p role="alert" className="text-[12px] leading-5 text-red-400">
+              <p role="alert" className="text-[12px] leading-5 text-danger">
                 {failure} {error}
               </p>
             ) : null}

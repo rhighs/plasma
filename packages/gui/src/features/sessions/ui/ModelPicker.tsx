@@ -1484,7 +1484,7 @@ function ModelFlyout({
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {catalogError ? (
-          <p role="alert" className="px-2 py-1 text-[11px] text-red-400">
+          <p role="alert" className="px-2 py-1 text-[11px] text-danger">
             {catalogError}
           </p>
         ) : null}

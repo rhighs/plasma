@@ -337,7 +337,7 @@ export function AssistantComposer({
           </div>
         ) : null}
         {dropError ? (
-          <p role="alert" className="px-3 pt-2 text-xs text-red-400">
+          <p role="alert" className="px-3 pt-2 text-xs text-danger">
             {dropError}
           </p>
         ) : null}
