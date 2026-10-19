@@ -7,6 +7,7 @@ import type {
   SessionMessageInfo,
 } from "@supercode/client"
 import type { HarnessEvent } from "../../core/types"
+import type { WorkerSource } from "../../../../features/orchestration/model/workerTree"
 import {
   resolveSupercodeEndpoint,
   sameSupercodeEndpoint,
@@ -26,6 +27,8 @@ export type SupercodeCatalog = {
   models: { id: string; name: string; providerID: string; variants: string[]; contextWindow?: number }[]
   defaultModel?: { id: string; providerID: string; variant?: string }
 }
+
+export type WorkerSnapshot = { sources: WorkerSource[]; running: string[]; approvals: string[] }
 
 export type SupercodeSkill = { id: string; name: string; description: string; path: string }
 
@@ -68,6 +71,7 @@ export type SupercodeTransport = {
   forkSession(input: { sessionID: string; before: string }): Promise<{ id: string }>
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
   interrupt(sessionID: string): Promise<void>
+  workerSnapshot(rootID: string): Promise<WorkerSnapshot | null>
   permissions(sessionID: string): Promise<SupercodePermission[]>
   reply(input: { sessionID: string; requestID: string; decision: "once" | "always" | "reject" }): Promise<void>
   /** Durable, replayable activity for one session. `onSettled` fires when a turn ends. */
@@ -266,6 +270,39 @@ export function createSupercodeTransport(options?: {
       if (!ensured) return
       await ensured.session.interrupt({ sessionID })
     },
+    async workerSnapshot(rootID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      const root = await ensured.session.get({ sessionID: rootID }).catch((err: unknown) => {
+        if ((err as { _tag?: string } | null)?._tag === "SessionNotFoundError") return null
+        throw err
+      })
+      if (!root) return null
+      const sources: WorkerSource[] = [toWorkerSource(root)]
+      const seen = new Set([root.id])
+      for (let idx = 0; idx < sources.length; idx++) {
+        let cursor: string | undefined
+        do {
+          const page = await ensured.session.list({
+            parentID: sources[idx]!.id,
+            limit: 200,
+            ...(cursor ? { cursor: cursor as never } : {}),
+          })
+          for (const info of page.data) {
+            if (seen.has(info.id)) continue
+            seen.add(info.id)
+            sources.push(toWorkerSource(info))
+          }
+          cursor = page.cursor.next ?? undefined
+        } while (cursor)
+      }
+      const [active, requests] = await Promise.all([ensured.session.active(), ensured.permission.request.list({})])
+      return {
+        sources,
+        running: Object.keys(active),
+        approvals: [...new Set((requests.data ?? []).map((req) => req.sessionID))],
+      }
+    },
     async permissions(sessionID) {
       const ensured = await ensureClient()
       if (!ensured) return []
@@ -319,6 +356,19 @@ export function createSupercodeTransport(options?: {
         followers.delete(controller)
       }
     },
+  }
+}
+
+function toWorkerSource(info: SessionInfo): WorkerSource {
+  return {
+    id: info.id,
+    ...(info.parentID ? { parentID: info.parentID } : {}),
+    ...(info.title ? { title: info.title } : {}),
+    ...(info.outcome ? { outcome: info.outcome } : {}),
+    updated: Number(info.time.updated),
+    ...(info.time.idle === undefined ? {} : { idle: Number(info.time.idle) }),
+    ...(info.time.viewed === undefined ? {} : { viewed: Number(info.time.viewed) }),
+    ...(info.time.archived === undefined ? {} : { archived: Number(info.time.archived) }),
   }
 }
 

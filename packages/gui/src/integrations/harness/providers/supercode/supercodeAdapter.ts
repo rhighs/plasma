@@ -166,6 +166,9 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     async refreshCatalog(directory) {
       await refreshSupercodeCatalog(transport, directory)
     },
+    workerSnapshot(rootID) {
+      return transport.workerSnapshot(rootID)
+    },
     listSkills(directory) {
       return transport.skills(directory)
     },
