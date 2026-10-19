@@ -355,6 +355,9 @@ export type WatchInfo = {
   maxRuntimeMs: number
   restarts: number
   injections: number
+  maxInjections: number
+  workflow?: string
+  workflowRuns: number
   matched: number
   suppressed: number
   lastLine?: string
@@ -6647,6 +6650,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["sessionID"]
   readonly command: {
     readonly sessionID: string
@@ -6655,6 +6660,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["command"]
   readonly cwd?: {
     readonly sessionID: string
@@ -6663,6 +6670,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["cwd"]
   readonly pattern?: {
     readonly sessionID: string
@@ -6671,6 +6680,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["pattern"]
   readonly idleTimeoutMs?: {
     readonly sessionID: string
@@ -6679,6 +6690,8 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["idleTimeoutMs"]
   readonly maxRuntimeMs?: {
     readonly sessionID: string
@@ -6687,7 +6700,29 @@ export type WatchStartInput = {
     readonly pattern?: string
     readonly idleTimeoutMs?: number
     readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
   }["maxRuntimeMs"]
+  readonly maxInjections?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
+  }["maxInjections"]
+  readonly workflow?: {
+    readonly sessionID: string
+    readonly command: string
+    readonly cwd?: string
+    readonly pattern?: string
+    readonly idleTimeoutMs?: number
+    readonly maxRuntimeMs?: number
+    readonly maxInjections?: number
+    readonly workflow?: string
+  }["workflow"]
 }
 
 export type WatchStartOutput = { data: WatchInfo }["data"]

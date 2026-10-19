@@ -1307,6 +1307,8 @@ const EndpointWatchStart = (raw: RawClient["server.watch"]) => (input: WatchStar
         pattern: input["pattern"],
         idleTimeoutMs: input["idleTimeoutMs"],
         maxRuntimeMs: input["maxRuntimeMs"],
+        maxInjections: input["maxInjections"],
+        workflow: input["workflow"],
       },
     }).pipe(
       Effect.mapError(mapClientError),

@@ -1070,6 +1070,9 @@ export type WatchListOutput = ReadonlyArray<{
   readonly maxRuntimeMs: number
   readonly restarts: number
   readonly injections: number
+  readonly maxInjections: number
+  readonly workflow?: string | undefined
+  readonly workflowRuns: number
   readonly matched: number
   readonly suppressed: number
   readonly lastLine?: string | undefined
@@ -1085,6 +1088,8 @@ export type WatchStartInput = {
   readonly pattern?: string | undefined
   readonly idleTimeoutMs?: number | undefined
   readonly maxRuntimeMs?: number | undefined
+  readonly maxInjections?: number | undefined
+  readonly workflow?: string | undefined
 }
 export type WatchStartOutput = {
   readonly id: string & Brand.Brand<"Watch.ID">
@@ -1098,6 +1103,9 @@ export type WatchStartOutput = {
   readonly maxRuntimeMs: number
   readonly restarts: number
   readonly injections: number
+  readonly maxInjections: number
+  readonly workflow?: string | undefined
+  readonly workflowRuns: number
   readonly matched: number
   readonly suppressed: number
   readonly lastLine?: string | undefined
@@ -1119,6 +1127,9 @@ export type WatchStopOutput = {
   readonly maxRuntimeMs: number
   readonly restarts: number
   readonly injections: number
+  readonly maxInjections: number
+  readonly workflow?: string | undefined
+  readonly workflowRuns: number
   readonly matched: number
   readonly suppressed: number
   readonly lastLine?: string | undefined

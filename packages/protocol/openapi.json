@@ -9657,6 +9657,13 @@
                   "maxRuntimeMs": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "maxInjections": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "workflow": {
+                    "type": "string"
                   }
                 },
                 "required": ["sessionID", "command"],
@@ -14669,7 +14676,7 @@
             }
           }
         },
-        "description": "Post to a channel as the user; @name and @channel notify.",
+        "description": "Post to a channel as the user; @name and @channel notify. A repeated post id with the same content returns the original post.",
         "summary": "Post to channel",
         "requestBody": {
           "content": {
@@ -14677,6 +14684,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^chp_"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "text": {
                     "type": "string"
                   },
@@ -24547,6 +24565,17 @@
             "type": "integer",
             "minimum": 0
           },
+          "maxInjections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "workflowRuns": {
+            "type": "integer",
+            "minimum": 0
+          },
           "matched": {
             "type": "integer",
             "minimum": 0
@@ -24576,6 +24605,8 @@
           "maxRuntimeMs",
           "restarts",
           "injections",
+          "maxInjections",
+          "workflowRuns",
           "matched",
           "suppressed",
           "started"

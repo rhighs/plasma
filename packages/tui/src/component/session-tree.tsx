@@ -8,7 +8,7 @@ import { useRoute } from "../context/route"
 import { useSessionTabs } from "../context/session-tabs"
 import { useStorage } from "../context/storage"
 import { useTheme } from "../context/theme"
-import { liveWatchers } from "../context/watch"
+import { liveWatchers, lostWatchers } from "../context/watch"
 import { Slot } from "../plugin/render"
 import { EmptyBorder } from "../ui/border"
 import { useToast } from "../ui/toast"
@@ -58,6 +58,7 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
   const _session = createMemo(() => (root() === undefined ? undefined : data.session.get(root()!)))
   const tasks = createMemo(() => (root() === undefined ? [] : (orchestration.tasks[root()!] ?? [])))
   const watching = createMemo(() => (root() === undefined ? [] : liveWatchers(root()!)))
+  const lostRows = createMemo(() => (root() === undefined ? [] : lostWatchers(root()!)))
   const run = createMemo(() => {
     const item = root() === undefined ? undefined : currentRun(root()!)
     return item && live(item) ? item : undefined
@@ -311,6 +312,15 @@ export function SessionTree(props: { sessionID?: string; width: number; resizing
                         {String(watch.injections)}
                       </text>
                     </Show>
+                  </box>
+                )}
+              </For>
+              <For each={lostRows()}>
+                {(watch) => (
+                  <box flexDirection="row" gap={1} marginLeft={2}>
+                    <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.feedback.warning.base}>
+                      {`lost on restart: ${watch.command.split("\n")[0]}`}
+                    </text>
                   </box>
                 )}
               </For>
