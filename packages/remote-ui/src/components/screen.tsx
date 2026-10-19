@@ -42,7 +42,11 @@ export function Screen(props: ScreenProps) {
         )}
         {props.header}
       </View>
-      <ScrollView contentContainerStyle={{ paddingBottom: theme.space.xxl, paddingTop: theme.space.md }}>
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: theme.space.xxl, paddingTop: theme.space.md }}
+      >
         {props.children}
       </ScrollView>
     </View>

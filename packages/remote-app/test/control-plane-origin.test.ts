@@ -57,6 +57,8 @@ test("native socket opener refuses off-origin and cleartext URLs before the plat
     "wss://other.example.test/api/remote/client?ticket=t2",
     "ws://remote.example.test/api/remote/client?ticket=t3",
     "wss://remote.example.test:8443/api/remote/client?ticket=t4",
+    "wss://user:pw@remote.example.test/api/remote/client?ticket=t5",
+    "wss://remote.example.test/api/remote/client?ticket=t6#frag",
   ])
     expect(() => open(url)).toThrow("crossed the configured origin")
   expect(opened).toHaveLength(1)
