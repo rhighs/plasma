@@ -134,6 +134,24 @@ import {
 } from "../model/appearance"
 import { pickAndSaveChatBackground, removeChatBackground } from "../../projects/model/chatBackground"
 import {
+  applyFontPrefs,
+  canvasMeasure,
+  FONT_PREFS_DEFAULT,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  FONT_WEIGHTS,
+  fontStack,
+  isProportional,
+  listSystemFonts,
+  loadFontPrefs,
+  localFontQuery,
+  saveFontPrefs,
+  subscribeFontPrefs,
+  type FontPref,
+  type FontPrefs,
+  type FontTarget,
+} from "../model/fontPrefs"
+import {
   applyUiScale,
   loadUiScale,
   saveUiScale,
@@ -1644,11 +1662,19 @@ function useAppearanceSettings(
   const [chatBackgroundBusy, setChatBackgroundBusy] = useState(false)
   const [chatBackgroundError, setChatBackgroundError] = useState<string | null>(null)
   const [uiScale, setUiScale] = useState(loadUiScale)
+  const [fonts, setFonts] = useState(loadFontPrefs)
   const [storedCollapsedProjectRailMode, setStoredCollapsedProjectRailMode] =
     useState<CollapsedProjectRailMode>(loadCollapsedProjectRailMode)
   const collapsedProjectRailMode = controlledCollapsedProjectRailMode ?? storedCollapsedProjectRailMode
 
   useEffect(() => subscribeUiScale(() => setUiScale(loadUiScale())), [])
+  useEffect(() => subscribeFontPrefs(() => setFonts(loadFontPrefs())), [])
+
+  const onFonts = useCallback((next: FontPrefs) => {
+    const saved = saveFontPrefs(next)
+    applyFontPrefs(saved)
+    setFonts(saved)
+  }, [])
 
   const onThemePreference = useCallback((next: ThemePreference) => {
     applyThemePreference(next)
@@ -1791,8 +1817,10 @@ function useAppearanceSettings(
     onNewThreadBackgroundEffect(NEW_THREAD_BACKGROUND_EFFECT_DEFAULT)
     if (chatBackgroundPath) void onClearChatBackground()
     onUiScale(Math.round(UI_SCALE_DEFAULT * 100))
+    onFonts(FONT_PREFS_DEFAULT)
     onCollapsedProjectRailMode(COLLAPSED_PROJECT_RAIL_MODE_DEFAULT)
   }, [
+    onFonts,
     chatBackgroundPath,
     onBlur,
     onBodyGlass,
@@ -1831,6 +1859,8 @@ function useAppearanceSettings(
     chatBackgroundBusy,
     chatBackgroundError,
     uiScale,
+    fonts,
+    onFonts,
     collapsedProjectRailMode,
     onThemePreference,
     onAccentColor,
@@ -1993,6 +2023,8 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
 
       <ChatBackgroundCard appearance={appearance} />
 
+      <FontsCard fonts={appearance.fonts} onChange={appearance.onFonts} />
+
       <Group title="Layout">
         <Row
           id="collapsed-project-rail"
@@ -2037,6 +2069,133 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         </Row>
       </Group>
     </>
+  )
+}
+
+const FONT_ROWS: { target: FontTarget; label: string; sample: string; cssVar: string }[] = [
+  {
+    target: "ui",
+    label: "Interface font",
+    sample: "The quick brown fox jumps over the lazy dog",
+    cssVar: "--font-sans",
+  },
+  {
+    target: "editor",
+    label: "Editor font",
+    sample: "const total = items.reduce((a, b) => a + b, 0)",
+    cssVar: "--font-mono",
+  },
+  {
+    target: "terminal",
+    label: "Terminal font",
+    sample: "$ ls -la  ~/repo  main  0O 1lI {}[]",
+    cssVar: "--font-terminal",
+  },
+]
+
+function FontsCard({ fonts, onChange }: { fonts: FontPrefs; onChange: (next: FontPrefs) => void }) {
+  const [installed, setInstalled] = useState<string[]>([])
+  const [denied, setDenied] = useState(false)
+  const canList = localFontQuery() !== null
+  const listId = useId()
+  const measure = useMemo(() => canvasMeasure(), [])
+  const loadInstalled = async () => {
+    const list = await listSystemFonts()
+    setDenied(list === null)
+    setInstalled(list ?? [])
+  }
+  const patch = (target: FontTarget, part: Partial<FontPref>) =>
+    onChange({ ...fonts, [target]: { ...fonts[target], ...part } })
+
+  return (
+    <Group
+      id="fonts"
+      title="Fonts"
+      description="Use any font installed on this device. Missing fonts fall back to the default."
+      action={
+        <button
+          type="button"
+          className="text-[12px] text-content/60 hover:text-content"
+          onClick={() => onChange(FONT_PREFS_DEFAULT)}
+        >
+          Reset fonts
+        </button>
+      }
+    >
+      <datalist id={listId}>
+        {installed.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      {FONT_ROWS.map((row) => {
+        const pref = fonts[row.target]
+        const stack = fontStack(row.target, pref.family)
+        const proportional = row.target !== "ui" && measure !== null && isProportional(pref.family, measure)
+        return (
+          <Row
+            key={row.target}
+            label={row.label}
+            description={proportional ? "This font is proportional. Characters will not line up in a grid." : undefined}
+          >
+            <div className="flex w-full flex-col items-end gap-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  list={listId}
+                  aria-label={`${row.label} family`}
+                  placeholder="Default"
+                  spellCheck={false}
+                  defaultValue={pref.family}
+                  key={pref.family}
+                  className="h-7 w-44 rounded-md border border-content/10 bg-transparent px-2 text-[12px] outline-none focus:border-accent"
+                  onFocus={() => {
+                    if (canList && installed.length === 0 && !denied) void loadInstalled()
+                  }}
+                  onBlur={(event) => patch(row.target, { family: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") patch(row.target, { family: event.currentTarget.value })
+                  }}
+                />
+                <Select
+                  label={`${row.label} weight`}
+                  value={String(pref.weight)}
+                  options={FONT_WEIGHTS.map((w) => ({ value: String(w), label: String(w) }))}
+                  onChange={(value) => patch(row.target, { weight: Number(value) })}
+                />
+              </div>
+              {row.target === "ui" ? null : (
+                <Slider
+                  label={`${row.label} size`}
+                  value={pref.size}
+                  display={`${pref.size}px`}
+                  min={FONT_SIZE_MIN}
+                  max={FONT_SIZE_MAX}
+                  onChange={(size) => patch(row.target, { size })}
+                />
+              )}
+              <div
+                data-testid={`font-preview-${row.target}`}
+                className="w-full truncate rounded-md border border-content/10 px-2 py-1 text-content/80"
+                style={{
+                  fontFamily: stack ?? `var(${row.cssVar})`,
+                  fontWeight: pref.weight,
+                  fontSize: row.target === "ui" ? 13 : pref.size,
+                }}
+              >
+                {row.sample}
+              </div>
+            </div>
+          </Row>
+        )
+      })}
+      {canList && !denied ? null : (
+        <div className="px-4 py-3 text-[12px] text-content/45">
+          {denied
+            ? "Font access was not granted. Type a font family name instead."
+            : "This runtime cannot list installed fonts. Type a font family name instead."}
+        </div>
+      )}
+    </Group>
   )
 }
 
