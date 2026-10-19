@@ -131,10 +131,11 @@ const layer = Layer.effect(
         return yield* settle(input.id, () => true)
       }),
       update: Effect.fn("AgentIdentity.update")(function* (id, patch) {
+        if (!idPattern.test(id)) return yield* new InvalidIdError({ id, message: `Invalid agent identity name: ${id}` })
         const found = (yield* Effect.filter([file("project", id), file("global", id)], fs.existsSafe))[0]
         const text = found ? yield* fs.readFileStringSafe(found) : undefined
         const markdown = text === undefined ? undefined : ConfigMarkdown.parseOption(text)
-        if (!found || !markdown)
+        if (!found || !markdown?.data.provenance)
           return yield* new NotFoundError({ id, message: `Saved agent identity not found: ${id}` })
         const { system, ...rest } = patch
         const data = { ...markdown.data, ...rest }

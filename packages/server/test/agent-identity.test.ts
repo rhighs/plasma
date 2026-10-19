@@ -173,5 +173,16 @@ it.live("updates a saved agent and rejects unsaved ones", () =>
     expect(text).toContain("Edited")
 
     expect((yield* ctx.call("PATCH", "/api/agent/reviewer", { description: "x" })).status).toBe(404)
+
+    const dir = path.join(ctx.project, ".supercode", "agents")
+    const hand = "---\ndescription: Hand written\nmode: subagent\n---\nBody\n"
+    yield* Effect.promise(() => fs.writeFile(path.join(dir, "hand.md"), hand))
+    expect((yield* ctx.call("PATCH", "/api/agent/hand", { description: "x" })).status).toBe(404)
+    expect(yield* Effect.promise(() => fs.readFile(path.join(dir, "hand.md"), "utf8"))).toBe(hand)
+
+    const outside = path.join(ctx.project, ".supercode", "outside.md")
+    yield* Effect.promise(() => fs.writeFile(outside, hand))
+    expect((yield* ctx.call("PATCH", "/api/agent/..%2Foutside", { description: "x" })).status).toBe(400)
+    expect(yield* Effect.promise(() => fs.readFile(outside, "utf8"))).toBe(hand)
   }),
 )
