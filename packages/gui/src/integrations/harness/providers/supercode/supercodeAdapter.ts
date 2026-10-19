@@ -1,5 +1,6 @@
 import { registerHarness, type HarnessAdapter, type TextPromptInput } from "../../core/registry"
 import type { ApprovalDecision, HarnessEvent, SendTurnInput, SteerTurnInput } from "../../core/types"
+import { applyGoal, readGoal, withGoal } from "../../../../features/sessions/model/goalCommand"
 import { refreshSupercodeCatalog } from "./supercodeCatalog"
 import type { UserQuestion, UserQuestionReply } from "../../../../features/sessions/model/userQuestion"
 import { answerFromReply, isQuestionForm, questionsFromForm } from "./supercodeQuestions"
@@ -265,6 +266,24 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       void transport
         .reply({ sessionID: bound.sessionId, requestID: String(requestId), decision: reply })
         .catch(() => undefined)
+    },
+    async runGoal(threadId, command) {
+      const bound = sessions.get(threadId)
+      if (!bound?.sessionId) throw new Error("Send a message first; the goal belongs to a server session.")
+      const status = await transport.connect()
+      if (status !== "connected") throw new Error("No Supercode server is connected")
+      const metadata = await transport.sessionMetadata(bound.sessionId)
+      const change = applyGoal(readGoal(metadata), command)
+      if (command.kind === "view") return change.message
+      await transport.updateMetadata({ sessionID: bound.sessionId, metadata: withGoal(metadata, change.goal) })
+      if (change.start && change.goal)
+        await transport.synthetic({
+          sessionID: bound.sessionId,
+          text: change.start,
+          description: `Goal set: ${change.goal.text}`,
+          metadata: { goal: "start" },
+        })
+      return change.message
     },
     async refreshCatalog(directory) {
       await refreshSupercodeCatalog(transport, directory)

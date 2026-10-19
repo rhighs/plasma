@@ -13,6 +13,7 @@ import type {
   WorkflowDefinition,
   WorkflowDetail,
   WorkflowRun1,
+  SessionMetadata,
 } from "@supercode/client"
 import type { HarnessEvent } from "../../core/types"
 import type { WorkerSource } from "../../../../features/orchestration/model/workerTree"
@@ -147,6 +148,9 @@ export type SupercodeTransport = {
   workerSnapshot(rootID: string): Promise<WorkerSnapshot | null>
   compact(sessionID: string): Promise<void>
   conversations: SupercodeConversationsApi
+  sessionMetadata(sessionID: string): Promise<SessionMetadata>
+  updateMetadata(input: { sessionID: string; metadata: SessionMetadata }): Promise<void>
+  synthetic(input: { sessionID: string; text: string; description?: string; metadata?: SessionMetadata }): Promise<void>
   permissions(sessionID: string): Promise<SupercodePermission[]>
   reply(input: { sessionID: string; requestID: string; decision: "once" | "always" | "reject" }): Promise<void>
   forms(sessionID: string): Promise<SupercodeForm[]>
@@ -484,6 +488,21 @@ export function createSupercodeTransport(options?: {
         text: input.text,
         ...(input.skills?.length ? { skills: input.skills.map((id) => ({ id })) } : {}),
       })
+    },
+    async sessionMetadata(sessionID) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return (await ensured.session.get({ sessionID })).metadata ?? {}
+    },
+    async updateMetadata(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.session.update(input)
+    },
+    async synthetic(input) {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      await ensured.session.synthetic(input)
     },
     async interrupt(sessionID) {
       const ensured = await ensureClient()
