@@ -47,7 +47,13 @@ export function nativeControlPlaneSocket(
   const expected = new URL(nativeControlPlaneOrigin(origin))
   return (url) => {
     const target = new URL(url)
-    if (target.protocol !== "wss:" || target.host !== expected.host)
+    if (
+      target.protocol !== "wss:" ||
+      target.host !== expected.host ||
+      target.username ||
+      target.password ||
+      target.hash
+    )
       throw new Error("Control-plane socket crossed the configured origin")
     return platformOpen(url)
   }
