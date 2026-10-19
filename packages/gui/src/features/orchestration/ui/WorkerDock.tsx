@@ -78,7 +78,11 @@ export function WorkerDock({
       className={`flex min-h-0 min-w-0 flex-col border-l border-content/10 bg-background ${
         layout.overlay ? "absolute inset-0 z-10" : "shrink-0"
       }`}
-      style={layout.overlay ? undefined : { flex: `0 1 ${win.visible.reduce((n, id) => n + (state.widths[id] ?? DOCK_DEFAULT_WIDTH), 0)}px` }}
+      style={
+        layout.overlay
+          ? undefined
+          : { flex: `0 1 ${win.visible.reduce((n, id) => n + (state.widths[id] ?? DOCK_DEFAULT_WIDTH), 0)}px` }
+      }
     >
       <div className="flex shrink-0 items-center gap-1 border-b border-content/10 px-2 py-1 text-[11px] text-content/55">
         {layout.overlay && (
