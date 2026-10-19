@@ -69,7 +69,7 @@ const line = (info: Watch.Info) =>
 export const Plugin = {
   id: "supercode.tool.watch",
   effect: Effect.fn("WatchTool.Plugin")(function* (ctx: Context) {
-    const _sessions = yield* Session.Service
+    const sessions = yield* Session.Service
     const watch = yield* Watch.Service
     const permission = yield* Permission.Service
     const access = yield* FileAccess.Service
@@ -117,6 +117,19 @@ export const Plugin = {
                     source: { type: "tool", messageID: context.messageID, id: context.id },
                   })
                   .pipe(Effect.mapError((error) => new ToolFailure({ message: "Watcher start denied", error })))
+                if (input.workflow !== undefined) {
+                  if ((yield* sessions.get(context.sessionID)).parentID)
+                    return yield* new ToolFailure({ message: "Only a top-level session can start a workflow." })
+                  yield* permission
+                    .assert({
+                      action: "workflow",
+                      resources: [input.workflow],
+                      sessionID: context.sessionID,
+                      agent: context.agent,
+                      source: { type: "tool", messageID: context.messageID, id: context.id },
+                    })
+                    .pipe(Effect.mapError((error) => new ToolFailure({ message: "Workflow start denied", error })))
+                }
                 const cwd = input.workdir
                   ? (yield* access.resolve({ path: input.workdir, kind: "directory" })).absolute
                   : undefined
