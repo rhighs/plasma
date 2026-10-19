@@ -29,6 +29,10 @@ import {
 
 export type SupercodeConnectionStatus = "disconnected" | "connecting" | "connected" | "unavailable"
 export type SupercodeFollowState = "live" | "reconnecting" | "stale" | "offline"
+export type SupercodeWatermarks = {
+  get(sessionID: string): number | undefined
+  set(sessionID: string, seq: number): void
+}
 export const SUPERCODE_CONNECTION_CHANGE_EVENT = "supercode:server-connection-change"
 
 function notifyConnectionChange() {
@@ -195,6 +199,7 @@ export function createSupercodeTransport(options?: {
   resolveEndpoint?: () => Promise<SupercodeEndpoint | null>
   headers?: (endpoint: SupercodeEndpoint) => Record<string, string>
   retry?: { max?: number; delayMs?: (n: number) => number }
+  watermarks?: SupercodeWatermarks
 }): SupercodeTransport {
   let endpoint: SupercodeEndpoint | null = null
   let client: ReturnType<typeof Supercode.make> | null = null
@@ -668,7 +673,8 @@ export function createSupercodeTransport(options?: {
       const abort = () => controller.abort()
       signal.addEventListener("abort", abort, { once: true })
       const retry = { max: 5, delayMs: (n: number) => Math.min(250 * 2 ** n, 5000), ...options?.retry }
-      let mark: number | undefined
+      const store = options?.watermarks ?? browserWatermarks
+      let mark = store.get(sessionID)
       let attempt = 0
       let announced = false
       let gap = false
@@ -683,8 +689,10 @@ export function createSupercodeTransport(options?: {
           )) {
             if (controller.signal.aborted) return true
             if (isSynced(item)) {
-              if (mark === undefined) {
+              if (mark === undefined || (!announced && mark > (item.seq ?? -1))) {
+                if (mark !== undefined) onState?.("stale")
                 mark = item.seq ?? -1
+                store.set(sessionID, mark)
               }
               if (!announced) {
                 announced = true
@@ -705,13 +713,14 @@ export function createSupercodeTransport(options?: {
                 return true
               }
               mark = seq
+              store.set(sessionID, seq)
               attempt = 0
               if (gap) onState?.("live")
               gap = false
             }
             const event = toHarnessEvent(item)
             if (event) onEvent(event)
-            if (isTurnSettled(item)) onSettled?.()
+            if (announced && isTurnSettled(item)) onSettled?.()
           }
           return true
         } catch {
@@ -823,6 +832,26 @@ export function isTurnSettled(item: unknown): boolean {
     type === "session.execution.failed" ||
     type === "session.execution.interrupted"
   )
+}
+
+const watermarkKey = (sessionID: string) => `supercode:watermark:${sessionID}`
+
+const browserWatermarks: SupercodeWatermarks = {
+  get(sessionID) {
+    try {
+      const raw = globalThis.localStorage?.getItem(watermarkKey(sessionID))
+      if (!raw) return undefined
+      const val = Number(raw)
+      return Number.isInteger(val) && val >= -1 ? val : undefined
+    } catch {
+      return undefined
+    }
+  },
+  set(sessionID, seq) {
+    try {
+      globalThis.localStorage?.setItem(watermarkKey(sessionID), String(seq))
+    } catch {}
+  },
 }
 
 function isSynced(item: unknown): item is { type: "log.synced"; seq?: number } {

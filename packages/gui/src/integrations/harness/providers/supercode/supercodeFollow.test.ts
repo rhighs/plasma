@@ -2,7 +2,7 @@ import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { HarnessEvent } from "../../core/types"
-import { createSupercodeTransport, type SupercodeFollowState } from "./supercodeTransport"
+import { createSupercodeTransport, type SupercodeFollowState, type SupercodeWatermarks } from "./supercodeTransport"
 
 type Script = (res: ServerResponse) => void
 
@@ -38,11 +38,12 @@ async function serve(scripts: Script[]) {
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, afters }
 }
 
-function run(url: string, retry = { max: 3, delayMs: () => 5 }) {
+function run(url: string, retry = { max: 3, delayMs: () => 5 }, watermarks?: SupercodeWatermarks) {
   const transport = createSupercodeTransport({
     resolveEndpoint: async () => ({ url }) as never,
     headers: () => ({}),
     retry,
+    ...(watermarks ? { watermarks } : {}),
   })
   const events: HarnessEvent[] = []
   const states: SupercodeFollowState[] = []
@@ -62,6 +63,11 @@ function run(url: string, retry = { max: 3, delayMs: () => 5 }) {
       (err: Error) => err,
     )
   return { events, states, ctl, done, settled: () => settled }
+}
+
+const memory = (init: [string, number][] = []): SupercodeWatermarks & { map: Map<string, number> } => {
+  const map = new Map(init)
+  return { map, get: (id) => map.get(id), set: (id, seq) => void map.set(id, seq) }
 }
 
 const texts = (events: HarnessEvent[]) => events.flatMap((e) => (e.type === "message.delta" ? [e.text] : []))
@@ -161,6 +167,66 @@ describe("supercode follow replay", () => {
     await d2
     expect(settled).toBe(0)
     expect(afters[1]).toBeNull()
+  })
+
+  it("resumes after a persisted watermark across a restart, delivering what ran while detached without a stale settle", async () => {
+    const succeeded = {
+      id: "e",
+      created: 1,
+      type: "session.execution.succeeded",
+      durable: { aggregateID: "ses_1", seq: 5, version: 1 },
+      data: {},
+    }
+    const wm = memory()
+    const first = await serve([(res) => send(res, synced(2), durable(3, "a"))])
+    const f1 = run(first.url, undefined, wm)
+    await vi.waitFor(() => expect(texts(f1.events)).toEqual(["a"]))
+    f1.ctl.abort()
+    await f1.done
+    expect(wm.map.get("ses_1")).toBe(3)
+    const second = await serve([(res) => send(res, durable(4, "while-away"), succeeded, synced(5), durable(6, "live"))])
+    const f2 = run(second.url, undefined, wm)
+    await vi.waitFor(() => expect(texts(f2.events)).toEqual(["while-away", "live"]))
+    f2.ctl.abort()
+    await f2.done
+    expect(second.afters[0]).toBe("3")
+    expect(f2.settled()).toBe(0)
+    expect(wm.map.get("ses_1")).toBe(6)
+  })
+
+  it("drops replayed events at or below a persisted watermark", async () => {
+    const wm = memory([["ses_1", 4]])
+    const { url } = await serve([
+      (res) => send(res, durable(3, "old"), durable(4, "dup"), durable(5, "new"), synced(5)),
+    ])
+    const f = run(url, undefined, wm)
+    await vi.waitFor(() => expect(texts(f.events)).toEqual(["new"]))
+    f.ctl.abort()
+    await f.done
+  })
+
+  it("resyncs from the sync marker and reports stale when the server log is behind the watermark", async () => {
+    const wm = memory([["ses_1", 9]])
+    const { url } = await serve([(res) => send(res, synced(2), durable(3, "fresh"))])
+    const f = run(url, undefined, wm)
+    await vi.waitFor(() => expect(texts(f.events)).toEqual(["fresh"]))
+    f.ctl.abort()
+    await f.done
+    expect(f.states).toContain("stale")
+    expect(f.states.at(-1)).toBe("live")
+    expect(wm.map.get("ses_1")).toBe(3)
+  })
+
+  it("keeps independent watermarks per session", async () => {
+    const wm = memory([["other", 7]])
+    const { url, afters } = await serve([(res) => send(res, synced(1), durable(2, "x"))])
+    const f = run(url, undefined, wm)
+    await vi.waitFor(() => expect(texts(f.events)).toEqual(["x"]))
+    f.ctl.abort()
+    await f.done
+    expect(afters[0]).toBeNull()
+    expect(wm.map.get("other")).toBe(7)
+    expect(wm.map.get("ses_1")).toBe(2)
   })
 
   it("goes offline with an explicit error when the server is unreachable", async () => {
