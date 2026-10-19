@@ -17,7 +17,7 @@ import {
   type TitleTabDropPosition,
 } from "../model/paneDrop"
 import type { ApprovalDecision, UserQuestionReply } from "../../../integrations/harness"
-import type { EditorNavigationTarget } from "../../search/model/search"
+import type { EditorNavigationTarget, OpenFileFn } from "../../search/model/search"
 import {
   layoutLeaves,
   layoutSashes,
@@ -111,7 +111,7 @@ type Shared = {
   onApproval: (sessionId: string, requestId: number, decision: ApprovalDecision) => void
   onQuestionReply: (sessionId: string, requestId: number, reply: UserQuestionReply) => void
   onQuestionInteraction?: (sessionId: string, requestId: number) => void
-  onOpenFile: (path: string) => void
+  onOpenFile: OpenFileFn
   editorNavigation?: EditorNavigationTarget | null
   onOpenDiff: (path?: string, session?: { sessionId: string; cwd: string }) => void
   onOpenPlan: (sessionId: string, blockId: string) => void

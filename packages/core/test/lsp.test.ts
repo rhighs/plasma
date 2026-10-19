@@ -83,6 +83,26 @@ describe("lsp tool", () => {
     }),
   )
 
+  it.live("analyses an unsaved buffer instead of the file on disk and revisions its text", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const file = path.join(tmp.path, "a.ts")
+      yield* Effect.promise(() => Bun.write(file, "const foo = 1\n"))
+      yield* withTools(tmp.path, (_registry, lsp) =>
+        Effect.gen(function* () {
+          yield* configure(lsp, "full")
+          const disk = yield* lsp.query({ op: "references", file, line: 1, character: 7 })
+          const buf = yield* lsp.query({ op: "references", file, line: 1, character: 7, text: "const foo = 1\nfoo\n" })
+          expect(buf.revision).not.toBe(disk.revision)
+          const stale = yield* lsp
+            .query({ op: "references", file, line: 1, character: 7, text: "x", revision: disk.revision })
+            .pipe(Effect.flip)
+          expect(stale._tag).toBe("Lsp.StaleError")
+        }),
+      )
+    }),
+  )
+
   it.live("rejects a stale revision", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()

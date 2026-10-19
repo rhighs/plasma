@@ -5,6 +5,7 @@ import { ModelHandler } from "./handlers/model"
 import { ProviderHandler } from "./handlers/provider"
 import { SessionHandler } from "./handlers/session"
 import { PermissionHandler } from "./handlers/permission"
+import { CodeViewHandler, LspHandler, WikiHandler } from "./handlers/code-intel"
 import { FileSystemHandler } from "./handlers/fs"
 import { FormHandler } from "./handlers/form"
 import { CommandHandler } from "./handlers/command"
@@ -53,6 +54,9 @@ export const handlers = Layer.mergeAll(
   FormHandler,
   PermissionHandler,
   FileSystemHandler,
+  LspHandler,
+  WikiHandler,
+  CodeViewHandler,
   CommandHandler,
   SkillHandler,
   WatchHandler,

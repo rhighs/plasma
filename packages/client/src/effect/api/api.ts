@@ -29,6 +29,9 @@ import type { Mcp } from "@supercode/schema/mcp"
 import type { Credential } from "@supercode/schema/credential"
 import type { PermissionSaved } from "@supercode/schema/permission-saved"
 import type { FileSystem } from "@supercode/schema/filesystem"
+import type { Lsp } from "@supercode/schema/lsp"
+import type { Wiki } from "@supercode/schema/wiki"
+import type { CodeView } from "@supercode/schema/code-view"
 import type { Command } from "@supercode/schema/command"
 import type { SupercodeEvent } from "@supercode/protocol/groups/event"
 import type { Pty } from "@supercode/schema/pty"
@@ -1039,6 +1042,61 @@ export type FileFindOperation<E = never> = (input: FileFindInput) => Effect.Effe
 export interface FileApi<E = never> {
   readonly list: FileListOperation<E>
   readonly find: FileFindOperation<E>
+}
+
+export type LspCapabilitiesInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly file: string
+}
+export type LspCapabilitiesOutput = { readonly location: Location.PublicRef; readonly data: Lsp.Capability }
+export type LspCapabilitiesOperation<E = never> = (
+  input: LspCapabilitiesInput,
+) => Effect.Effect<LspCapabilitiesOutput, E>
+
+export type LspQueryInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly op: Lsp.Operation
+  readonly file: string
+  readonly line: number
+  readonly character: number
+  readonly revision?: string | undefined
+  readonly text?: string | undefined
+}
+export type LspQueryOutput = { readonly location: Location.PublicRef; readonly data: Lsp.Result }
+export type LspQueryOperation<E = never> = (input: LspQueryInput) => Effect.Effect<LspQueryOutput, E>
+
+export interface LspApi<E = never> {
+  readonly capabilities: LspCapabilitiesOperation<E>
+  readonly query: LspQueryOperation<E>
+}
+
+export type WikiListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type WikiListOutput = { readonly location: Location.PublicRef; readonly data: Wiki.Index }
+export type WikiListOperation<E = never> = (input?: WikiListInput) => Effect.Effect<WikiListOutput, E>
+
+export type WikiReadInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly path: string
+}
+export type WikiReadOutput = { readonly location: Location.PublicRef; readonly data: Wiki.Content }
+export type WikiReadOperation<E = never> = (input: WikiReadInput) => Effect.Effect<WikiReadOutput, E>
+
+export interface WikiApi<E = never> {
+  readonly list: WikiListOperation<E>
+  readonly read: WikiReadOperation<E>
+}
+
+export type CodeviewAckInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly commandID: string
+  readonly outcome: CodeView.Outcome
+  readonly reason?: string | undefined
+}
+export type CodeviewAckOutput = { readonly location: Location.PublicRef; readonly data: { readonly commandID: string } }
+export type CodeviewAckOperation<E = never> = (input: CodeviewAckInput) => Effect.Effect<CodeviewAckOutput, E>
+
+export interface CodeviewApi<E = never> {
+  readonly ack: CodeviewAckOperation<E>
 }
 
 export type CommandListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -2395,6 +2453,9 @@ export interface AppApi<E = never> {
   readonly form: FormApi<E>
   readonly permission: PermissionApi<E>
   readonly file: FileApi<E>
+  readonly lsp: LspApi<E>
+  readonly wiki: WikiApi<E>
+  readonly codeview: CodeviewApi<E>
   readonly command: CommandApi<E>
   readonly skill: SkillApi<E>
   readonly watch: WatchApi<E>

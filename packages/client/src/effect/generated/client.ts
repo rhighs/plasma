@@ -192,6 +192,16 @@ import type {
   FileListOutput,
   FileFindInput,
   FileFindOutput,
+  LspCapabilitiesInput,
+  LspCapabilitiesOutput,
+  LspQueryInput,
+  LspQueryOutput,
+  WikiListInput,
+  WikiListOutput,
+  WikiReadInput,
+  WikiReadOutput,
+  CodeviewAckInput,
+  CodeviewAckOutput,
   CommandListInput,
   CommandListOutput,
   SkillListInput,
@@ -1275,6 +1285,57 @@ const EndpointFileFind = (raw: RawClient["server.fs"]) => (input: FileFindInput)
 
 const adaptGroupFile = (raw: RawClient["server.fs"]) => ({ list: EndpointFileList(raw), find: EndpointFileFind(raw) })
 
+const EndpointLspCapabilities = (raw: RawClient["server.lsp"]) => (input: LspCapabilitiesInput) =>
+  preserveEffect<LspCapabilitiesOutput>()(
+    raw["lsp.capabilities"]({ query: { location: input["location"], file: input["file"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointLspQuery = (raw: RawClient["server.lsp"]) => (input: LspQueryInput) =>
+  preserveEffect<LspQueryOutput>()(
+    raw["lsp.query"]({
+      query: { location: input["location"] },
+      payload: {
+        op: input["op"],
+        file: input["file"],
+        line: input["line"],
+        character: input["character"],
+        revision: input["revision"],
+        text: input["text"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupLsp = (raw: RawClient["server.lsp"]) => ({
+  capabilities: EndpointLspCapabilities(raw),
+  query: EndpointLspQuery(raw),
+})
+
+const EndpointWikiList = (raw: RawClient["server.wiki"]) => (input?: WikiListInput) =>
+  preserveEffect<WikiListOutput>()(
+    raw["wiki.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWikiRead = (raw: RawClient["server.wiki"]) => (input: WikiReadInput) =>
+  preserveEffect<WikiReadOutput>()(
+    raw["wiki.read"]({ query: { location: input["location"], path: input["path"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const adaptGroupWiki = (raw: RawClient["server.wiki"]) => ({ list: EndpointWikiList(raw), read: EndpointWikiRead(raw) })
+
+const EndpointCodeviewAck = (raw: RawClient["server.codeview"]) => (input: CodeviewAckInput) =>
+  preserveEffect<CodeviewAckOutput>()(
+    raw["codeview.ack"]({
+      query: { location: input["location"] },
+      payload: { commandID: input["commandID"], outcome: input["outcome"], reason: input["reason"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupCodeview = (raw: RawClient["server.codeview"]) => ({ ack: EndpointCodeviewAck(raw) })
+
 const EndpointCommandList = (raw: RawClient["server.command"]) => (input?: CommandListInput) =>
   preserveEffect<CommandListOutput>()(
     raw["command.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1956,6 +2017,9 @@ const adaptClient = (raw: RawClient) => ({
   form: adaptGroupForm(raw["server.form"]),
   permission: adaptGroupPermission(raw["server.permission"]),
   file: adaptGroupFile(raw["server.fs"]),
+  lsp: adaptGroupLsp(raw["server.lsp"]),
+  wiki: adaptGroupWiki(raw["server.wiki"]),
+  codeview: adaptGroupCodeview(raw["server.codeview"]),
   command: adaptGroupCommand(raw["server.command"]),
   skill: adaptGroupSkill(raw["server.skill"]),
   watch: adaptGroupWatch(raw["server.watch"]),

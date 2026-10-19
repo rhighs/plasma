@@ -30,6 +30,10 @@ export type ProjectSearchOptions = {
 export type EditorNavigation = {
   line: number
   column?: number
+  /** Selects through the end of this line to highlight a range. */
+  endLine?: number
+  /** Reveal without moving keyboard focus into the editor. */
+  background?: boolean
 }
 
 export type EditorNavigationTarget = EditorNavigation & {
@@ -42,6 +46,8 @@ export type FileOpenOptions = {
   exact?: boolean
   /** Open as a permanent tab instead of the pane's preview tab. */
   pin?: boolean
+  /** Show the file without taking keyboard focus from what the user is doing. */
+  background?: boolean
 }
 
 export type OpenFileFn = (path: string, navigation?: EditorNavigation, options?: FileOpenOptions) => void

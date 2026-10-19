@@ -156,6 +156,7 @@ import {
   homeDir,
   notifyGitChanged,
   pickFolders,
+  readTextFile,
   type GitFileDiffKind,
   type GitHistoryCommit,
 } from "../platform/tauri/fs"
@@ -334,7 +335,10 @@ import {
 } from "../features/sessions/model/checkpoint"
 import { notifyDirsChanged } from "../features/files/model/fileTree"
 import { invalidateWatchedFiles, nudgeWatchedFiles } from "../features/files/model/fileWatch"
-import { type EditorNavigationTarget, type OpenFileFn } from "../features/search/model/search"
+import { editorPathsEqual, type EditorNavigationTarget, type OpenFileFn } from "../features/search/model/search"
+import { fileRevision } from "../features/files/model/codeView"
+import { useCodeView } from "../features/files/model/useCodeView"
+import { CodeViewBar } from "../features/files/ui/CodeViewBar"
 import {
   findModel,
   mergeModelSettings,
@@ -5483,15 +5487,20 @@ function Workspace({
               return result.tabs
             })
           })
-          if (target?.paneId) activateTab(target.tabId, target.paneId)
-          else if (target) setActiveTabId(target.tabId)
-          setProjectTerminalFocused(false)
-          setComposerFocused(false)
+          if (!(options?.background && target?.tabId === activeTabIdRef.current)) {
+            if (target?.paneId) activateTab(target.tabId, target.paneId)
+            else if (target) setActiveTabId(target.tabId)
+          }
+          if (!options?.background) {
+            setProjectTerminalFocused(false)
+            setComposerFocused(false)
+          }
           if (navigation) {
             editorNavigationToken.current += 1
             setEditorNavigation({
               path: resolved,
               ...navigation,
+              ...(options?.background ? { background: true } : {}),
               token: editorNavigationToken.current,
             })
           }
@@ -5512,14 +5521,56 @@ function Workspace({
           setEditorNavigation({
             path: resolved,
             ...navigation,
+            ...(options?.background ? { background: true } : {}),
             token: editorNavigationToken.current,
           })
         }
-        setComposerFocused(false)
+        if (!options?.background) setComposerFocused(false)
       })()
     },
     [activateTab, insertBesideActive, closeAssistantView],
   )
+
+  const codeView = useCodeView(isLocalProject(projectCwd) ? projectCwd : undefined, {
+    readRevision: async (path) => readTextFile(path).then(fileRevision, () => undefined),
+    isDirty: (path) =>
+      tabsRef.current.some((tab) =>
+        tab.editorPanes.some((pane) =>
+          pane.files.some(
+            (file) => isFilesystemTab(file) && editorPathsEqual(file.path, path) && dirtyFilesRef.current.has(file.id),
+          ),
+        ),
+      ),
+    isTyping: () => {
+      const el = document.activeElement
+      return el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)
+    },
+    layout: () => {
+      const tab = tabsRef.current.find((entry) => entry.id === activeTabIdRef.current)
+      const panes = tab?.editorPanes ?? []
+      const pane = panes.find((entry) => entry.id === tab?.focusedId) ?? panes[0]
+      const active = pane?.files.find((file) => file.id === pane.activeFileId)
+      return {
+        paths: panes.flatMap((entry) => entry.files.filter(isFilesystemTab).map((file) => file.path)),
+        ...(active && isFilesystemTab(active) ? { active: active.path } : {}),
+      }
+    },
+    open: (op, focus) =>
+      onOpenFile(
+        op.anchor.path,
+        {
+          line: op.anchor.line ?? 1,
+          column: 1,
+          ...(op.anchor.line && op.anchor.endLine ? { endLine: op.anchor.endLine } : {}),
+        },
+        { exact: true, pin: op.placement === "split", background: !focus },
+      ),
+    activate: (path) => onOpenFile(path, undefined, { exact: true, background: true }),
+    close: (paths) =>
+      setTabs((prev) =>
+        prev.map((tab) => dropOpenFiles(tab, (filePath) => paths.some((path) => editorPathsEqual(path, filePath)))),
+      ),
+  })
 
   const onOpenPlan = useCallback(
     (sessionId: string, blockId: string) => {
@@ -10850,6 +10901,13 @@ function Workspace({
                           )
                         })}
                         <div className="relative flex min-h-0 min-w-0 flex-row" style={{ gridArea: "main" }}>
+                        <CodeViewBar
+                          state={codeView.state}
+                          cwd={projectCwd}
+                          onFollow={(on) => codeView.controller?.setFollow(on)}
+                          onPin={(on) => codeView.controller?.setPinned(on)}
+                          onRestore={() => void codeView.controller?.restore()}
+                        />
                           <div className="relative min-h-0 min-w-0 flex-1">
                             {tabs.map((tab) => (
                               <div
