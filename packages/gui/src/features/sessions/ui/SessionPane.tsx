@@ -100,6 +100,7 @@ import {
 } from "../../settings/model/appearance"
 import type { SessionFolderTarget } from "../model/sessionFolders"
 import { markLinkedSessionUpdateSeen } from "../../inbox/model/linkedSessionSeen"
+import { SupercodeWorkflowPanel } from "../../orchestration/ui/SupercodeWorkflowPanel"
 import { RemoteSession } from "../../connections/ui/RemoteSession"
 import { isRemoteProjectPath } from "../../projects/model/recents"
 import type { HostSession } from "../../connections/model/protocol"
@@ -533,6 +534,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
       cwd={session.cwd}
       executionCwd={workCwd}
       sessionId={session.id}
+      providerSessionId={session.providerSessionId}
       compactSupported={canCompactHarnessContext(session.harness)}
       recents={recents}
       hideProjectPicker={!!session.inboxAsk || (hideProjectPicker ? !showDeckProjectPicker : false)}
@@ -881,6 +883,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
               </>
             )}
           </div>
+          {session.harness === "supercode" && session.providerSessionId && !remote ? (
+            <SupercodeWorkflowPanel sessionID={session.providerSessionId} />
+          ) : null}
           {dockComposer ? (
             <div
               ref={composerDockMotion.dockedRef}
