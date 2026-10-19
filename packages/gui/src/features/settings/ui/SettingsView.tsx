@@ -280,7 +280,9 @@ import {
   loadDiffViewer,
   loadFileTabMode,
   loadFollowUpBehavior,
+  loadCursorStyle,
   loadFormatOnSave,
+  loadVimMode,
   loadGridArcadeEnabled,
   loadLiveAgentsEnabled,
   loadModelControls,
@@ -303,7 +305,10 @@ import {
   saveDiffViewer,
   saveFileTabMode,
   saveFollowUpBehavior,
+  saveCursorStyle,
   saveFormatOnSave,
+  saveVimMode,
+  type CursorStyle,
   saveGridArcadeEnabled,
   saveLiveAgentsEnabled,
   saveModelControls,
@@ -850,6 +855,8 @@ function ChatPage() {
   const [modelControls, setModelControls] = useState<ModelControls>(loadModelControls)
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer)
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave)
+  const [vimMode, setVimMode] = useState(loadVimMode)
+  const [cursorStyle, setCursorStyle] = useState<CursorStyle>(loadCursorStyle)
   const [composerRunner, setComposerRunner] = useState(loadComposerRunner)
   const composerAutocorrect = useComposerAutocorrect()
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(loadGridArcadeEnabled)
@@ -892,6 +899,16 @@ function ChatPage() {
   const onFormatOnSave = (next: boolean) => {
     saveFormatOnSave(next)
     setFormatOnSave(next)
+  }
+
+  const onVimMode = (next: boolean) => {
+    saveVimMode(next)
+    setVimMode(next)
+  }
+
+  const onCursorStyle = (next: CursorStyle) => {
+    saveCursorStyle(next)
+    setCursorStyle(next)
   }
 
   const onComposerRunner = (next: boolean) => {
@@ -978,6 +995,30 @@ function ChatPage() {
           description="Run Prettier on supported files before writing. Off keeps the text you typed, including quote style."
         >
           <Toggle label="Format on save" on={formatOnSave} onChange={onFormatOnSave} />
+        </Row>
+        <Row
+          id="editor-vim"
+          label="Vim mode"
+          description="Modal editing in the file editor: normal, insert and visual modes, motions, operators, search, undo and redo, and :w to save."
+        >
+          <Toggle label="Vim mode" on={vimMode} onChange={onVimMode} />
+        </Row>
+        <Row
+          id="editor-cursor"
+          label="Cursor style"
+          description="Auto uses a block in Vim normal and visual mode and a bar everywhere else. Any other choice applies in every mode."
+        >
+          <Segmented
+            label="Cursor style"
+            value={cursorStyle}
+            options={[
+              { value: "auto", label: "Auto" },
+              { value: "block", label: "Block" },
+              { value: "bar", label: "Bar" },
+              { value: "underline", label: "Underline" },
+            ]}
+            onChange={onCursorStyle}
+          />
         </Row>
       </Group>
 
