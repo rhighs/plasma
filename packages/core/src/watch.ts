@@ -188,10 +188,13 @@ export const make = Effect.fn("Watch.make")(function* () {
       )
     active.injections = active.injections + 1
     if (active.workflow !== undefined && !stopped(active)) {
-      const run = yield* workflows
-        .start({ sessionID: active.sessionID, workflow: active.workflow, input: text })
-        .pipe(Effect.option)
-      if (run._tag === "Some") active.workflowRuns = active.workflowRuns + 1
+      const busy = (yield* workflows.list({ sessionID: active.sessionID, active: true })).length > 0
+      if (!busy) {
+        const run = yield* workflows
+          .start({ sessionID: active.sessionID, workflow: active.workflow, input: text })
+          .pipe(Effect.option)
+        if (run._tag === "Some") active.workflowRuns = active.workflowRuns + 1
+      }
     }
     yield* publish(active, "updated")
     if (active.maxInjections > 0 && active.injections >= active.maxInjections)
