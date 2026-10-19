@@ -19,6 +19,8 @@ export type Code =
   | "ungranted"
   | "no-previous"
   | "corrupt"
+  | "denied"
+  | "index"
 
 export class Failure extends Error {
   constructor(
@@ -32,18 +34,24 @@ export class Failure extends Error {
 const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/))
 const Id = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/))
 
+const Rel = Schema.String.check(
+  Schema.makeFilter((val) =>
+    path.isAbsolute(val) || val.split(/[\\/]/).includes("..") ? "path must stay inside the extension" : undefined,
+  ),
+)
+
 export const Manifest = Schema.Struct({
   id: Id,
   name: Schema.String,
   version: Version,
   description: Schema.optional(Schema.String),
   minHost: Schema.optional(Version),
-  main: Schema.optional(Schema.String),
+  main: Schema.optional(Rel),
   permissions: Schema.Array(Schema.Literals(permissions)),
   contributes: Schema.optional(
     Schema.Struct({
       commands: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String }))),
-      themes: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, path: Schema.String }))),
+      themes: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, path: Rel }))),
     }),
   ),
 })
@@ -192,6 +200,41 @@ export async function search(root: string, host: string, query: string) {
   return (await list(root, host)).filter((e) =>
     [e.manifest.id, e.manifest.name, e.manifest.description ?? ""].some((s) => s.toLowerCase().includes(q)),
   )
+}
+
+export async function authorize(root: string, host: string, id: string, perm: Permission) {
+  const entry = (await list(root, host)).find((e) => e.manifest.id === id)
+  if (!entry) throw new Failure("unknown", `${id} is not installed`)
+  if (entry.status !== "active") throw new Failure("denied", `${id} is ${entry.status}`)
+  if (!entry.grants.includes(perm)) throw new Failure("denied", `${id} was not granted ${perm}`)
+  return entry
+}
+
+const Index = Schema.Struct({ extensions: Schema.Array(Schema.Struct({ id: Id, path: Schema.String })) })
+
+export async function readIndex(file: string) {
+  const raw = await readFile(file, "utf8").catch(() => undefined)
+  if (raw === undefined) throw new Failure("index", `index ${file} not found`)
+  const val = await Promise.resolve()
+    .then(() => JSON.parse(raw) as unknown)
+    .catch(() => undefined)
+  const idx = Schema.decodeUnknownOption(Index)(val)
+  if (Option.isNone(idx)) throw new Failure("index", `invalid index ${file}`)
+  return Promise.all(
+    idx.value.extensions.map(async (e) => {
+      const dir = path.join(path.dirname(file), e.path)
+      const manifest = await readManifest(dir)
+      if (manifest.id !== e.id) throw new Failure("index", `index lists ${e.id} but ${dir} contains ${manifest.id}`)
+      return { dir, manifest }
+    }),
+  )
+}
+
+export async function resolveSource(src: string, index?: string) {
+  if (!index) return path.resolve(src)
+  const found = (await readIndex(index)).find((e) => e.manifest.id === src)
+  if (!found) throw new Failure("unknown", `${src} is not listed in ${index}`)
+  return found.dir
 }
 
 export async function discover(dir: string) {

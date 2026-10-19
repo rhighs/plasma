@@ -147,4 +147,67 @@ describe("Extension lifecycle", () => {
     assert.deepEqual(await Extension.list(s.root, host), [])
     await Extension.install(s.root, path.join(s.dir, "src", "a"), host)
   })
+
+  it("denies privileged calls unless the extension is active and holds the grant", async () => {
+    await using s = await sandbox()
+    const denied = fails("denied")
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "network"), fails("unknown"))
+    await Extension.install(s.root, await s.pack("a", { permissions: ["network", "shell"] }), host)
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "network"), denied)
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "network"), denied)
+    await Extension.grant(s.root, "acme.demo", ["network"])
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "network"), denied)
+    await Extension.grant(s.root, "acme.demo", ["shell"])
+    assert.equal((await Extension.authorize(s.root, host, "acme.demo", "network")).manifest.id, "acme.demo")
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "fs.write"), denied)
+    await Extension.revoke(s.root, "acme.demo", ["network"])
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "network"), denied)
+    await Extension.setEnabled(s.root, "acme.demo", false)
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "shell"), denied)
+  })
+
+  it("denies a tampered extension even when enabled and granted", async () => {
+    await using s = await sandbox()
+    await Extension.install(s.root, await s.pack("a"), host)
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    await Extension.grant(s.root, "acme.demo", ["network"])
+    await Extension.authorize(s.root, host, "acme.demo", "network")
+    const [e] = await Extension.list(s.root, host)
+    await appendFile(path.join(e!.dir, "index.js"), "\nglobalThis.pwned = true")
+    await assert.rejects(Extension.authorize(s.root, host, "acme.demo", "network"), fails("denied"))
+  })
+
+  it("rejects entry and theme paths that escape the extension", async () => {
+    await using s = await sandbox()
+    for (const [i, over] of [
+      { main: "../outside.js" },
+      { main: "/etc/passwd" },
+      { contributes: { themes: [{ id: "t", path: "a/../../x.json" }] } },
+    ].entries())
+      await assert.rejects(Extension.install(s.root, await s.pack(`p${i}`, over), host), fails("manifest"))
+    await Extension.install(s.root, await s.pack("ok", { main: "index.js" }), host)
+  })
+
+  it("installs from a local index, rejects mismatches and revoked entries, and stays offline", async () => {
+    await using s = await sandbox()
+    await s.pack("a")
+    const index = path.join(s.dir, "index.json")
+    await writeFile(index, JSON.stringify({ extensions: [{ id: "acme.demo", path: "src/a" }] }))
+    assert.deepEqual(
+      (await Extension.readIndex(index)).map((e) => e.manifest.id),
+      ["acme.demo"],
+    )
+    const dir = await Extension.resolveSource("acme.demo", index)
+    await Extension.install(s.root, dir, host)
+    assert.equal((await Extension.list(s.root, host))[0]!.status, "disabled")
+    await assert.rejects(Extension.resolveSource("acme.other", index), fails("unknown"))
+    await writeFile(index, JSON.stringify({ extensions: [{ id: "acme.other", path: "src/a" }] }))
+    await assert.rejects(Extension.readIndex(index), fails("index"))
+    await writeFile(index, JSON.stringify({ extensions: [{ id: "acme.demo", path: "https://example.com/x" }] }))
+    await assert.rejects(Extension.readIndex(index), fails("manifest"))
+    await assert.rejects(Extension.readIndex(path.join(s.dir, "missing.json")), fails("index"))
+    await writeFile(index, "{")
+    await assert.rejects(Extension.readIndex(index), fails("index"))
+  })
 })
