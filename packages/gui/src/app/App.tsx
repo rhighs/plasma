@@ -11289,10 +11289,21 @@ function Workspace({
               initialQuery={filePickerInitialQuery}
               onOpenFile={onOpenFile}
               onRunAction={(id) => {
-                if (id === "reload") actions.current.onReload()
+                const a = actions.current
+                if (id === "reload") a.onReload()
                 if (id === "import-history") setNativeImportOpen(true)
                 if (id === "open-wiki") setWikiOpen(true)
                 if (id === "manage-extensions") openSettings("extensions")
+                if (id === "open-settings") a.openSettings()
+                if (id === "new-session") a.onNewFocused()
+                if (id === "new-terminal") a.onNewTerminal()
+                if (id === "toggle-sidebar") a.onToggleSidebar()
+                if (id === "toggle-session-sidebar") a.onToggleSessionSidebar()
+                if (id === "switch-project") void a.pickProject()
+                if (id === "search") a.onOpenSearch()
+                if (id === "open-inbox") a.onOpenInbox()
+                if (id === "open-notes") a.onOpenNotes()
+                if (id === "close-tab") a.onCloseFocused()
               }}
               onOpenSetting={(section, settingId) => openSettings(section, settingId ?? undefined)}
               onClose={() => setFilePickerOpen(false)}

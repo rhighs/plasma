@@ -1,4 +1,13 @@
-import { type ReactNode, useSyncExternalStore } from "react"
+import { type ReactNode, useState, useSyncExternalStore } from "react"
+import { ConnectProviderDialog } from "../../providers/ui/ConnectProviderDialog"
+import { getModelSnapshot, hasLiveCatalog, modelsFor, subscribeModels } from "../model/models"
+import {
+  getHarnessAvailabilitySnapshot,
+  hasProbedHarnessAvailability,
+  isHarnessAvailable,
+  subscribeHarnessAvailability,
+} from "../../../integrations/harness/core/availabilityState"
+import { probeHarnessAvailability } from "../../../integrations/harness/core/availability"
 import { basename } from "../../../platform/tauri/fs"
 import { projectKey } from "../../../shared/lib/paths"
 import { looksLikeProject } from "../../projects/model/recents"
@@ -13,12 +22,26 @@ type Props = {
   hasChatBackground?: boolean
 }
 
+function useNoModels() {
+  useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
+  useSyncExternalStore(subscribeHarnessAvailability, getHarnessAvailabilitySnapshot, getHarnessAvailabilitySnapshot)
+  return (
+    hasProbedHarnessAvailability() &&
+    hasLiveCatalog("supercode") &&
+    modelsFor("supercode").length === 0 &&
+    !isHarnessAvailable("claude") &&
+    !isHarnessAvailable("codex")
+  )
+}
+
 export function EmptySession({ cwd, composer, hasChatBackground }: Props) {
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   const arcadeEnabled = useSyncExternalStore(subscribeGridArcadeEnabled, loadGridArcadeEnabled, () => true)
   const getProjectLabel = () =>
     looksLikeProject(cwd) ? resolveTabGroupLabel(projectKey(cwd), loadTabGroupLabels(), basename(cwd)) : null
   const project = useSyncExternalStore(subscribeTabGroupLabels, getProjectLabel, getProjectLabel)
+  const noModels = useNoModels()
+  const [connecting, setConnecting] = useState(false)
   const title = project ? `What should we work on in ${project}?` : "What should we work on?"
 
   return (
@@ -32,10 +55,29 @@ export function EmptySession({ cwd, composer, hasChatBackground }: Props) {
             <h1 className="truncate text-lg text-content" title={project ? cwd : undefined}>
               {title}
             </h1>
+            {noModels ? (
+              <p className="mt-1 flex items-center gap-2 text-[13px] text-content/60">
+                Connect a model provider to start
+                <button
+                  type="button"
+                  onClick={() => setConnecting(true)}
+                  className="rounded-md bg-content/10 px-2 py-1 text-[12px] text-content hover:bg-content/15"
+                >
+                  Connect provider
+                </button>
+              </p>
+            ) : null}
           </div>
 
           <div className="pointer-events-auto w-full">{composer}</div>
         </div>
+      ) : null}
+      {connecting ? (
+        <ConnectProviderDialog
+          directory={cwd}
+          onClose={() => setConnecting(false)}
+          onConnected={() => void probeHarnessAvailability().then(() => setConnecting(false))}
+        />
       ) : null}
     </div>
   )
