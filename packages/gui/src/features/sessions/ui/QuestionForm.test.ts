@@ -200,6 +200,16 @@ describe("QuestionForm steps", () => {
 
     expect(onReply).toHaveBeenCalledWith(9, { kind: "answered", answers: { colour: ["red"] } })
   })
+
+  it("locks the form after the final submit", () => {
+    const onReply = vi.fn()
+    act(() => root.render(createElement(QuestionForm, { prompt: prompt(), onReply })))
+    act(() => button("Red").click())
+    act(() => button("Continue").click())
+    expect(button("Sending…").disabled).toBe(true)
+    act(() => button("Sending…").click())
+    expect(onReply).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe("QuestionForm drafts and expiry", () => {
@@ -243,15 +253,5 @@ describe("QuestionForm drafts and expiry", () => {
     expect(submit.disabled).toBe(true)
     expect(container.querySelector("[data-question-expiry]")?.textContent).toBe("Expired")
     expect(onReply).not.toHaveBeenCalled()
-  })
-
-  it("locks the form after the final submit", () => {
-    const onReply = vi.fn()
-    act(() => root.render(createElement(QuestionForm, { prompt: prompt(), onReply })))
-    act(() => button("Red").click())
-    act(() => button("Continue").click())
-    expect(button("Sending…").disabled).toBe(true)
-    act(() => button("Sending…").click())
-    expect(onReply).toHaveBeenCalledTimes(1)
   })
 })
