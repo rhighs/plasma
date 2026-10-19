@@ -479,6 +479,7 @@ export type Session = {
   worktreeRemoved?: boolean
   /** One-shot composer text when opening a session from Inbox. */
   composerSeed?: string
+  composerFiles?: File[]
   /** Inbox issue/PR chip shown above the composer. In-memory, one-shot. */
   inboxCard?: InboxComposerCard
   /** GitHub issue or pull request shown on the persisted session card. */

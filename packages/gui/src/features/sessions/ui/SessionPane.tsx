@@ -377,7 +377,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const transcriptScope = useRef<HTMLDivElement>(null)
   const [transcriptScroller, setTranscriptScroller] = useState<HTMLDivElement | null>(null)
   const focusPane = useCallback(() => onFocus(session.id), [onFocus, session.id])
-  const quoteRequestId = useRef(0)
+  const quoteRequestId = useRef(session.composerFiles?.length ? 1 : 0)
   const jumpVisibility = useTranscriptJumpVisibility()
   const [editingLastTurn, setEditingLastTurn] = useState(false)
   useEffect(() => {
@@ -397,7 +397,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
     if (!remote && !session.inboxAsk && !session.worktreeRemoved)
       void orchestrator.hydrate(session.id).catch(console.error)
   }, [remote, session.id, session.inboxAsk, session.worktreeRemoved])
-  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>()
+  const [quoteRequest, setQuoteRequest] = useState<QuoteRequest | undefined>(() =>
+    session.composerFiles?.length ? { id: 1, text: "", files: session.composerFiles } : undefined,
+  )
   const btw = useBtwConversation({
     available:
       !remote &&
