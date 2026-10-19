@@ -248,7 +248,7 @@ export function SidebarWorktreeSwitcher({
             ) : null}
           </div>
           {creationError || switchError || error ? (
-            <p role="alert" className="px-2 py-2 text-[11px] text-red-400">
+            <p role="alert" className="px-2 py-2 text-[11px] text-danger">
               {creationError || switchError || error}
             </p>
           ) : null}

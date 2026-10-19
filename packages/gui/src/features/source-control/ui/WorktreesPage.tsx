@@ -89,14 +89,14 @@ export function WorktreesPage({
         </button>
       </div>
       {error && (
-        <p role="alert" className="break-words text-[12px] text-red-400">
+        <p role="alert" className="break-words text-[12px] text-danger">
           {error}
         </p>
       )}
       {!project ? (
         <p className="text-[12px] text-content/50">Add a project to manage its worktrees.</p>
       ) : !data && loadError ? (
-        <p role="alert" className="break-words text-[12px] text-red-400">
+        <p role="alert" className="break-words text-[12px] text-danger">
           {loadError}
         </p>
       ) : !data ? (

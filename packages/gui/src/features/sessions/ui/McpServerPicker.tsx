@@ -134,7 +134,7 @@ export function McpServerPicker({
         {loading ? (
           <p className="px-2 py-2 text-[12px] text-content/50">Checking MCP servers…</p>
         ) : error ? (
-          <p role="alert" className="px-2 py-2 text-[12px] text-red-400">
+          <p role="alert" className="px-2 py-2 text-[12px] text-danger">
             {error}
           </p>
         ) : harness === "supercode" && visibleSupercode.length === 0 ? (

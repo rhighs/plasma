@@ -161,7 +161,7 @@ function AddServerModal({
       await onAdded()
       onClose()
     } catch (cause) {
-      setError(String(cause))
+      setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
@@ -225,7 +225,7 @@ function AddServerModal({
           Paste one entry from an mcpServers block, or a single server object with a name above.
         </p>
         {error ? (
-          <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 p-2 text-xs text-red-400">
+          <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 p-2 text-xs text-danger">
             {error}
           </p>
         ) : null}
@@ -341,7 +341,7 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
       })
       await refresh()
     } catch (cause) {
-      setError(String(cause))
+      setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(null)
     }
@@ -365,7 +365,7 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
       })
       await refresh()
     } catch (cause) {
-      setError(String(cause))
+      setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(null)
     }
@@ -442,7 +442,7 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
         ))}
       </div>
       {error ? (
-        <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
+        <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-xs text-danger">
           {error}
         </p>
       ) : null}
@@ -521,7 +521,11 @@ function McpConnections({ cwd, projectPicker }: { cwd: string; projectPicker: Re
               ) : (
                 <button
                   type="button"
-                  onClick={() => void revealPath(server.configPath).catch((cause) => setError(String(cause)))}
+                  onClick={() =>
+                    void revealPath(server.configPath).catch((cause) =>
+                      setError(cause instanceof Error ? cause.message : String(cause)),
+                    )
+                  }
                   className="rounded-md border border-stroke px-2 py-1 text-xs hover:bg-content/5"
                 >
                   Show config
@@ -572,7 +576,7 @@ function SupercodeMcpSection({ cwd }: { cwd: string }) {
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="text-xs text-red-400">
+        <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       ) : null}

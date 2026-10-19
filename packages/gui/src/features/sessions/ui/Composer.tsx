@@ -1851,7 +1851,7 @@ export function Composer({
           ) : null}
 
           {pasteError ? (
-            <p role="alert" className="px-3 pt-2 text-xs text-red-400">
+            <p role="alert" className="px-3 pt-2 text-xs text-danger">
               {pasteError}
             </p>
           ) : null}
@@ -1933,7 +1933,7 @@ export function Composer({
             />
           </div>
           {serverSelection?.broken.map((skill) => (
-            <div key={skill.id} role="alert" className="flex items-center gap-2 px-3 py-1 text-[11px] text-red-400">
+            <div key={skill.id} role="alert" className="flex items-center gap-2 px-3 py-1 text-[11px] text-danger">
               <span>/{skill.name} is no longer available on this server location.</span>
               <button
                 type="button"

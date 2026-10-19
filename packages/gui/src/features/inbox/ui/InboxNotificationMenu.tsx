@@ -88,7 +88,7 @@ export function InboxNotificationMenu({ x, y, projectPaths, onOpenSettings, onCl
             {`${allIds.length} ${allIds.length === 1 ? "project" : "projects"} · ${mutedIds.length} muted`}
           </p>
           {saveError ? (
-            <p role="alert" className="text-xs text-red-400">
+            <p role="alert" className="text-xs text-danger">
               {saveError}
             </p>
           ) : null}

@@ -128,7 +128,7 @@ export function AssistantChangesView({
         </div>
       )}
       {error ? (
-        <p role="alert" className="shrink-0 border-t border-stroke px-4 py-2 text-[12px] text-red-400">
+        <p role="alert" className="shrink-0 border-t border-stroke px-4 py-2 text-[12px] text-danger">
           Couldn’t load repositories: {error}
         </p>
       ) : null}

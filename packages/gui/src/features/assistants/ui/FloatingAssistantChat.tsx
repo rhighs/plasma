@@ -220,7 +220,7 @@ export function FloatingAssistantChat({ onShown }: { onShown: () => void }) {
         ) : (
           <>
             {failure ? (
-              <p role="alert" className="shrink-0 border-b border-content/8 px-3 py-2 text-[12px] text-red-400">
+              <p role="alert" className="shrink-0 border-b border-content/8 px-3 py-2 text-[12px] text-danger">
                 {failure}
               </p>
             ) : null}

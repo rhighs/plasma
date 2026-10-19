@@ -335,7 +335,7 @@ export function AssistantSessionList({
       </div>
       {hasMore ? <div ref={loadMore} aria-hidden className="h-px" /> : null}
       {error ? (
-        <p role="alert" className="px-1 pt-3 text-xs text-red-400">
+        <p role="alert" className="px-1 pt-3 text-xs text-danger">
           {error}
         </p>
       ) : null}
@@ -386,7 +386,7 @@ export function LaunchedSessionPage({
         </IconButton>
       </PageHeader>
       {error ? (
-        <p role="alert" className="px-4 pt-2 text-xs text-red-400">
+        <p role="alert" className="px-4 pt-2 text-xs text-danger">
           {error}
         </p>
       ) : null}

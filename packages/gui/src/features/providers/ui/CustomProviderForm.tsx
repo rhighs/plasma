@@ -138,7 +138,7 @@ export function CustomProviderForm({
       }}
     >
       {error ? (
-        <p role="alert" className="whitespace-pre-wrap text-red-500">
+        <p role="alert" className="whitespace-pre-wrap text-danger">
           {error}
         </p>
       ) : null}

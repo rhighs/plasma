@@ -197,7 +197,7 @@ export function OrchestrationSidebarAgents({ leadId, summary }: { leadId: string
         })}
       </div>
       {(error || run?.error) && (
-        <p role="alert" className="py-1 text-[11px] text-red-400">
+        <p role="alert" className="py-1 text-[11px] text-danger">
           {error ?? run?.error}
         </p>
       )}

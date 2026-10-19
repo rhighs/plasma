@@ -138,7 +138,7 @@ export function SupercodeServerSettings({
       </div>
       {status === "loading" ? <p role="status">Loading server settings…</p> : null}
       {error ? (
-        <p role="alert" className="text-red-400">
+        <p role="alert" className="text-danger">
           {error}
         </p>
       ) : null}

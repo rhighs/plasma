@@ -1428,7 +1428,7 @@ function SidebarComponent({
           setSearchQuery("")
         }
       }}
-      className="h-full w-full min-w-0 rounded-md bg-transparent py-0 pl-7 pr-2 text-[12px] text-content outline-none placeholder:text-content/35"
+      className="h-full w-full min-w-0 rounded-md bg-transparent py-0 pl-7 pr-2 text-[12px] text-content outline-none placeholder:text-content/50 focus-visible:ring-1 focus-visible:ring-accent/50"
     />
   )
 
