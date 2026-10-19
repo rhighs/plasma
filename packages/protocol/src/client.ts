@@ -55,6 +55,7 @@ export const groupNames = {
   "server.codeview": "codeview",
   "server.command": "command",
   "server.skill": "skill",
+  "server.theme": "theme",
   "server.watch": "watch",
   "server.presentation": "presentation",
   "server.rpc": "rpc",

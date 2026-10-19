@@ -23,6 +23,7 @@ import type { Event } from "@supercode/schema/event"
 import type { SessionEvent } from "@supercode/schema/session-event"
 import type { EventLog } from "@supercode/schema/event-log"
 import type { Form } from "@supercode/schema/form"
+import type { Theme } from "@supercode/schema/theme"
 import type { Provider } from "@supercode/schema/provider"
 import type { Integration } from "@supercode/schema/integration"
 import type { Mcp } from "@supercode/schema/mcp"
@@ -742,6 +743,13 @@ export type GenerateTextOperation<E = never> = (input: GenerateTextInput) => Eff
 
 export interface GenerateApi<E = never> {
   readonly text: GenerateTextOperation<E>
+}
+
+export type ThemeListOutput = Theme.List
+export type ThemeListOperation<E = never> = () => Effect.Effect<ThemeListOutput, E>
+
+export interface ThemeApi<E = never> {
+  readonly list: ThemeListOperation<E>
 }
 
 export type ProviderListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -2854,6 +2862,7 @@ export interface AppApi<E = never> {
   readonly message: MessageApi<E>
   readonly model: ModelApi<E>
   readonly generate: GenerateApi<E>
+  readonly theme: ThemeApi<E>
   readonly provider: ProviderApi<E>
   readonly integration: IntegrationApi<E>
   readonly mcp: McpApi<E>

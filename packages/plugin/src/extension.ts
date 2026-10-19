@@ -195,6 +195,29 @@ export async function active(root: string, host: string) {
   return (await list(root, host)).filter((e) => e.status === "active")
 }
 
+export type ContributedTheme =
+  | { readonly extension: string; readonly id: string; readonly value: unknown }
+  | { readonly extension: string; readonly id: string; readonly error: string }
+
+export async function themes(root: string, host: string): Promise<ContributedTheme[]> {
+  const entries = (await list(root, host)).filter((e) => e.status === "active" || e.status === "needs-grant")
+  return Promise.all(
+    entries.flatMap((e) =>
+      (e.manifest.contributes?.themes ?? []).map(async (theme): Promise<ContributedTheme> => {
+        const base = { extension: e.manifest.id, id: theme.id }
+        const file = path.resolve(e.dir, theme.path)
+        if (path.relative(e.dir, file).startsWith("..") || path.isAbsolute(path.relative(e.dir, file)))
+          return { ...base, error: `${theme.path} is outside the extension` }
+        const raw = await readFile(file, "utf8").catch(() => undefined)
+        if (raw === undefined) return { ...base, error: `${theme.path} could not be read` }
+        return Promise.resolve()
+          .then((): ContributedTheme => ({ ...base, value: JSON.parse(raw) as unknown }))
+          .catch((): ContributedTheme => ({ ...base, error: `${theme.path} is not valid JSON` }))
+      }),
+    ),
+  )
+}
+
 export async function search(root: string, host: string, query: string) {
   const q = query.trim().toLowerCase()
   return (await list(root, host)).filter((e) =>

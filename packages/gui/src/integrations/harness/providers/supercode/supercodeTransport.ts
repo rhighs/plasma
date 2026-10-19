@@ -34,6 +34,7 @@ import type {
   SkillRoot,
   WikiContent,
   WikiIndex,
+  ThemeList,
 } from "@supercode/client"
 import type { PtySocket } from "../../../../features/terminal/model/ptyStream"
 import { SessionGoal } from "@supercode/schema/session-goal"
@@ -195,6 +196,7 @@ export type SupercodeTransport = {
   wikiRead(directory: string, path: string): Promise<WikiContent>
   codeViewAck(directory: string, ack: CodeviewAckInput): Promise<void>
   watchCodeView(signal: AbortSignal, onCommand: (command: CodeviewCommand) => void): Promise<void>
+  themes(): Promise<ThemeList>
   settings(directory?: string): Promise<ConfigSettingsSummary>
   updateSettings(patch: ConfigUpdateSafeSettingsInput): Promise<void>
   projects(): Promise<{ id: string; canonical: string; sandboxes: string[]; name?: string; setup?: string }[]>
@@ -466,6 +468,11 @@ export function createSupercodeTransport(options?: {
         models: result.models,
         ...(result.defaultModel ? { defaultModel: result.defaultModel } : {}),
       }
+    },
+    async themes() {
+      const ensured = await ensureClient()
+      if (!ensured) throw new Error("No Supercode server is connected")
+      return ensured.theme.list()
     },
     async settings(directory) {
       const ensured = await ensureClient()

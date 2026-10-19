@@ -274,6 +274,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "dark light system appearance mode",
   },
   {
+    id: "color-theme",
+    section: "appearance",
+    label: "Color theme",
+    keywords: "themes extension palette syntax editor terminal install preview high contrast",
+  },
+  {
     id: "accent-color",
     section: "appearance",
     label: "Accent color",

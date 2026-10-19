@@ -255,6 +255,22 @@ export type MoneyUSDPerMillionTokens = number
 
 export type GenerateTextResponse = { data: { text: string } }
 
+export type ThemeEntry = {
+  id: string
+  source: "config" | "extension"
+  extension?: string | undefined
+  modes: Array<"light" | "dark">
+  colors: { light?: { [x: string]: string } | undefined; dark?: { [x: string]: string } | undefined }
+  issues: Array<string>
+}
+
+export type ThemeInvalid = {
+  id: string
+  source: "config" | "extension"
+  extension?: string | undefined
+  message: string
+}
+
 export type ProviderProbeModel = { id: string; context?: number | "Infinity" | "-Infinity" | "NaN" }
 
 export type IntegrationCommandMethod = { id: string; type: "command"; label: string; command: Array<string> }
@@ -1801,6 +1817,8 @@ export type ModelCost = {
   cache: { read: MoneyUSDPerMillionTokens; write: MoneyUSDPerMillionTokens }
 }
 
+export type ThemeList = { themes: Array<ThemeEntry>; invalid: Array<ThemeInvalid> }
+
 export type ProviderProbeResult = {
   ok: boolean
   status?: number | "Infinity" | "-Infinity" | "NaN"
@@ -2433,6 +2451,8 @@ export type FormField =
   | FormExternalField
 
 export type FormState = { status: "pending" } | { status: "answered"; answer: FormAnswer } | { status: "cancelled" }
+
+export type ThemeListResponse = { data: ThemeList }
 
 export type PresentationDescriptor = {
   id: string
@@ -6371,6 +6391,8 @@ export type GenerateTextInput = {
 }
 
 export type GenerateTextOutput = GenerateTextResponse["data"]
+
+export type ThemeListOutput = ThemeListResponse["data"]
 
 export type ProviderListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

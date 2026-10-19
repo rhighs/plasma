@@ -35,6 +35,7 @@ import { SessionMessage } from "@supercode/schema/session-message"
 import { SessionInbox } from "@supercode/schema/session-inbox"
 import { Shell } from "@supercode/schema/shell"
 import { Skill } from "@supercode/schema/skill"
+import { Theme } from "@supercode/schema/theme"
 import { Vcs } from "@supercode/schema/vcs"
 import { WebSearch } from "@supercode/schema/websearch"
 import { Wiki } from "@supercode/schema/wiki"
@@ -77,6 +78,9 @@ const effectTypeReferences = [
   ...namespaceTypes("SessionInbox", "@supercode/schema/session-inbox", SessionInbox),
   ...namespaceTypes("Shell", "@supercode/schema/shell", Shell),
   ...namespaceTypes("Skill", "@supercode/schema/skill", Skill),
+  typeReference("Theme.Entry", "@supercode/schema/theme", Theme.Entry),
+  typeReference("Theme.Invalid", "@supercode/schema/theme", Theme.Invalid),
+  typeReference("Theme.List", "@supercode/schema/theme", Theme.List),
   ...namespaceTypes("Vcs", "@supercode/schema/vcs", Vcs),
   ...namespaceTypes("WebSearch", "@supercode/schema/websearch", WebSearch),
   ...namespaceTypes("Wiki", "@supercode/schema/wiki", Wiki),

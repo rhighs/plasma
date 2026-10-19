@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings"
+import { ColorThemeSettings } from "./ColorThemeSettings"
 import { SupercodeServerSettings } from "./SupercodeServerSettings"
 import { WorktreeCleanup } from "../../workspace/ui/WorktreeCleanup"
 import { WorktreeCreate } from "../../workspace/ui/WorktreeCreate"
@@ -135,6 +136,7 @@ import {
   NEW_THREAD_BACKGROUND_EFFECT_DEFAULT,
   type NewThreadBackgroundEffect,
   type TranscriptLayout,
+  commitColorThemeEntry,
 } from "../model/appearance"
 import { pickAndSaveChatBackground, removeChatBackground } from "../../projects/model/chatBackground"
 import {
@@ -1877,6 +1879,7 @@ function useAppearanceSettings(
     if (chatBackgroundPath) void onClearChatBackground()
     onUiScale(Math.round(UI_SCALE_DEFAULT * 100))
     onFonts(FONT_PREFS_DEFAULT)
+    commitColorThemeEntry(null)
     onCollapsedProjectRailMode(COLLAPSED_PROJECT_RAIL_MODE_DEFAULT)
   }, [
     onFonts,
@@ -1960,6 +1963,13 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             ]}
             onChange={appearance.onThemePreference}
           />
+        </Row>
+        <Row
+          id="color-theme"
+          label="Color theme"
+          description="Themes installed on the connected server or contributed by enabled extensions. Selecting one previews it; Apply keeps it."
+        >
+          <ColorThemeSettings />
         </Row>
         <Row
           id="accent-color"

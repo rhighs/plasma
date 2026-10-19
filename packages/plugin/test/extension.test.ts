@@ -133,6 +133,41 @@ describe("Extension lifecycle", () => {
     assert.equal((await Extension.list(s.root, "0.9.0"))[0]!.status, "incompatible")
   })
 
+  it("serves contributed theme data only from enabled, intact extensions inside their own directory", async () => {
+    await using s = await sandbox()
+    const src = await s.pack("a", {
+      contributes: {
+        themes: [
+          { id: "acme.good", path: "themes/good.json" },
+          { id: "acme.escape", path: "../../../outside.json" },
+          { id: "acme.missing", path: "themes/none.json" },
+          { id: "acme.broken", path: "themes/broken.json" },
+        ],
+      },
+    })
+    await mkdir(path.join(src, "themes"), { recursive: true })
+    await writeFile(path.join(src, "themes", "good.json"), JSON.stringify({ base: {} }))
+    await writeFile(path.join(src, "themes", "broken.json"), "{")
+    await Extension.install(s.root, src, host)
+    assert.deepEqual(await Extension.themes(s.root, host), [])
+    await Extension.setEnabled(s.root, "acme.demo", true)
+    const found = await Extension.themes(s.root, host)
+    assert.deepEqual(
+      found.map((t) => [t.id, "value" in t ? "value" : t.error]),
+      [
+        ["acme.good", "value"],
+        ["acme.escape", "../../../outside.json is outside the extension"],
+        ["acme.missing", "themes/none.json could not be read"],
+        ["acme.broken", "themes/broken.json is not valid JSON"],
+      ],
+    )
+    const [e] = await Extension.list(s.root, host)
+    await appendFile(path.join(e!.dir, "themes", "good.json"), " ")
+    assert.deepEqual(await Extension.themes(s.root, host), [])
+    await Extension.setEnabled(s.root, "acme.demo", false)
+    assert.deepEqual(await Extension.themes(s.root, host), [])
+  })
+
   it("discovers, searches and uninstalls locally", async () => {
     await using s = await sandbox()
     await s.pack("a", { description: "Dark theme pack" })

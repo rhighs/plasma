@@ -583,6 +583,7 @@
       "version": "2.0.18",
       "dependencies": {
         "@opentui/core": "catalog:",
+        "@supercode/schema": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {

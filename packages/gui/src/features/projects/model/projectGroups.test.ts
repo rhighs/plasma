@@ -29,7 +29,7 @@ describe("project groups", () => {
           name: "Clients",
           collapsed: true,
           customColor: "#AABBCC",
-          mascot: "ghost",
+          mascot: "wisp",
         },
         {
           id: "personal",
@@ -46,7 +46,7 @@ describe("project groups", () => {
         name: "Clients",
         collapsed: true,
         customColor: "#aabbcc",
-        mascot: "ghost",
+        mascot: "wisp",
       },
       {
         id: "personal",
@@ -55,6 +55,14 @@ describe("project groups", () => {
         colorIndex: 4,
       },
     ])
+  })
+
+  it("migrates legacy mascot names and drops unknown ones", () => {
+    saveProjectGroups([
+      { id: "old", name: "Old", collapsed: false, mascot: "ghost" },
+      { id: "odd", name: "Odd", collapsed: false, mascot: "unicorn" },
+    ])
+    expect(loadProjectGroups().map((group) => group.mascot)).toEqual(["wisp", undefined])
   })
 
   it("keeps assignments only for groups that still exist", () => {
