@@ -12,6 +12,7 @@ import { makeFormGroup } from "./groups/form.js"
 import { CommandGroup } from "./groups/command.js"
 import { SkillGroup } from "./groups/skill.js"
 import { WatchGroup } from "./groups/watch.js"
+import { PresentationGroup } from "./groups/presentation.js"
 import { RpcGroup } from "./groups/rpc.js"
 import { EventGroup, makeEventGroup } from "./groups/event.js"
 import type { Definition } from "@supercode/schema/event"
@@ -95,6 +96,7 @@ type ApiGroups<
   | typeof GenerateGroup
   | typeof PersistentPtyGroup
   | typeof WatchGroup
+  | typeof PresentationGroup
   | typeof CredentialGroup
   | typeof TaskGroup
   | typeof MailboxGroup
@@ -180,6 +182,7 @@ const makeApiFromGroup = <
     .add(CommandGroup.middleware(locationMiddleware))
     .add(SkillGroup.middleware(locationMiddleware))
     .add(WatchGroup)
+    .add(PresentationGroup)
     .add(RpcGroup.middleware(locationMiddleware))
     .add(eventGroup)
     .add(PtyGroup.middleware(locationMiddleware))

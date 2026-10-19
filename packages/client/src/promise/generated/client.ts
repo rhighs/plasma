@@ -199,6 +199,10 @@ import type {
   WatchStartOutput,
   WatchStopInput,
   WatchStopOutput,
+  PresentationGetInput,
+  PresentationGetOutput,
+  PresentationActInput,
+  PresentationActOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeOutput,
@@ -1849,6 +1853,37 @@ export function make(options: ClientOptions) {
             path: `/api/watch/${encodeURIComponent(input.watchID)}/stop`,
             successStatus: 200,
             declaredStatuses: [400, 401, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+    },
+    presentation: {
+      get: (input: PresentationGetInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: PresentationGetOutput }>(
+          {
+            method: "GET",
+            path: `/api/presentation/${encodeURIComponent(input.sessionID)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      act: (input: PresentationActInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: PresentationActOutput }>(
+          {
+            method: "POST",
+            path: `/api/presentation/${encodeURIComponent(input.sessionID)}/action`,
+            body: {
+              descriptorID: input["descriptorID"],
+              version: input["version"],
+              revision: input["revision"],
+              actionID: input["actionID"],
+              clientKey: input["clientKey"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
             empty: false,
           },
           requestOptions,

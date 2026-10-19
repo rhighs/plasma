@@ -202,6 +202,10 @@ import type {
   WatchStartOutput,
   WatchStopInput,
   WatchStopOutput,
+  PresentationGetInput,
+  PresentationGetOutput,
+  PresentationActInput,
+  PresentationActOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeOutput,
@@ -1328,6 +1332,36 @@ const adaptGroupWatch = (raw: RawClient["server.watch"]) => ({
   stop: EndpointWatchStop(raw),
 })
 
+const EndpointPresentationGet = (raw: RawClient["server.presentation"]) => (input: PresentationGetInput) =>
+  preserveEffect<PresentationGetOutput>()(
+    raw["presentation.get"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointPresentationAct = (raw: RawClient["server.presentation"]) => (input: PresentationActInput) =>
+  preserveEffect<PresentationActOutput>()(
+    raw["presentation.act"]({
+      params: { sessionID: input["sessionID"] },
+      payload: {
+        descriptorID: input["descriptorID"],
+        version: input["version"],
+        revision: input["revision"],
+        actionID: input["actionID"],
+        clientKey: input["clientKey"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupPresentation = (raw: RawClient["server.presentation"]) => ({
+  get: EndpointPresentationGet(raw),
+  act: EndpointPresentationAct(raw),
+})
+
 const EndpointRpcCall = (raw: RawClient["server.rpc"]) => (input: RpcCallInput) =>
   preserveEffect<RpcCallOutput>()(
     raw["rpc.call"]({
@@ -1959,6 +1993,7 @@ const adaptClient = (raw: RawClient) => ({
   command: adaptGroupCommand(raw["server.command"]),
   skill: adaptGroupSkill(raw["server.skill"]),
   watch: adaptGroupWatch(raw["server.watch"]),
+  presentation: adaptGroupPresentation(raw["server.presentation"]),
   rpc: adaptGroupRpc(raw["server.rpc"]),
   event: adaptGroupEvent(raw["server.event"]),
   pty: adaptGroupPty(raw["server.pty"]),

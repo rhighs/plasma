@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { parseCard, type Card, type CardAction, type CardState } from "../model/card"
 
-export type CardActionResult = "completed" | "failed" | "stale"
+export type CardActionResult = "completed" | "failed" | "stale" | "idle"
 
 export type CardActionReq = { cardID: string; rev: number; actionID: string; intent: string; value?: string }
 
@@ -34,9 +34,11 @@ export function GenerativeCard({ raw, onAction }: Props) {
 function CardView({ card, onAction }: { card: Card; onAction: Props["onAction"] }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
-  const [result, setResult] = useState<CardActionResult | null>(null)
+  const [result, setResult] = useState<Exclude<CardActionResult, "idle"> | null>(null)
   const state: CardState = busy ? "pending" : (result ?? card.state)
-  const actionable = (state === "pending" || state === "failed") && card.actions.length > 0
+  const shown = card.actions.filter(
+    (act) => state !== "stale" && (act.keep || state === "pending" || state === "failed"),
+  )
   const locked = busy !== null || !onAction
 
   const run = async (act: CardAction) => {
@@ -51,7 +53,7 @@ function CardView({ card, onAction }: { card: Card; onAction: Props["onAction"] 
       value: act.value,
     }).catch((): CardActionResult => "failed")
     setBusy(null)
-    setResult(res)
+    setResult(res === "idle" ? null : res)
   }
 
   return (
@@ -71,9 +73,9 @@ function CardView({ card, onAction }: { card: Card; onAction: Props["onAction"] 
       <p role="status" aria-live="polite" className="sr-only">
         {STATE_LABEL[state]}
       </p>
-      {actionable ? (
+      {shown.length > 0 ? (
         <div className="flex flex-wrap gap-2">
-          {card.actions.map((act) =>
+          {shown.map((act) =>
             confirming === act.id ? (
               <span key={act.id} className="flex items-center gap-2">
                 <button type="button" disabled={locked} onClick={() => void run(act)} className={BTN}>
