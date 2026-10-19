@@ -277,7 +277,7 @@ describe("model picker", () => {
     const claudeTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Claude Code"]')!
     expect(claudeTab.className).toContain("rounded-md")
     expect(claudeTab.className).not.toContain("transition")
-    hover(claudeTab)
+    act(() => claudeTab.click())
     expect(claudeTab.getAttribute("aria-selected")).toBe("true")
     expect([...container.querySelectorAll('[role="option"]')].some((option) => option.textContent === "Sonnet 5")).toBe(
       true,
@@ -1211,7 +1211,7 @@ describe("model picker", () => {
     hover(modelRow)
 
     const codexTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Codex"]')!
-    hover(codexTab)
+    act(() => codexTab.click())
     expect(codexTab.getAttribute("aria-selected")).toBe("true")
 
     act(() => trigger.click())

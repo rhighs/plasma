@@ -59,10 +59,40 @@ function renderAction(busy: boolean, hasValue: boolean, allowBusySubmit = true) 
 }
 
 describe("ComposerAction", () => {
+  it("shows the given label when typing during a running turn", () => {
+    const typed = renderToStaticMarkup(
+      createElement(ComposerAction, {
+        busy: true,
+        hasValue: true,
+        label: "Queue message",
+        onSend: vi.fn(),
+        onStop: vi.fn(),
+      }),
+    )
+    expect(typed).toContain('aria-label="Queue message"')
+  })
+
+  it("explains why send is disabled", () => {
+    const blocked = renderToStaticMarkup(
+      createElement(ComposerAction, {
+        busy: false,
+        hasValue: false,
+        label: "Select a branch or worktree to continue",
+        onSend: vi.fn(),
+        onStop: vi.fn(),
+      }),
+    )
+    expect(blocked).toContain('title="Select a branch or worktree to continue"')
+    expect(blocked).toContain("disabled")
+  })
+
   it("replaces Stop with Send when typing during a running turn", () => {
     const empty = renderAction(true, false)
     expect(empty).toContain('aria-label="Stop"')
     expect(empty).not.toContain('aria-label="Send"')
+    expect(empty).toContain('title="Stop (Esc)"')
+    expect(empty).toContain("primary-action")
+    expect(empty).not.toContain("bg-white")
 
     const typed = renderAction(true, true)
     expect(typed).toContain('aria-label="Send"')
@@ -224,7 +254,9 @@ describe("Composer question focus", () => {
       "supercode",
     )
     expect(container.textContent).toContain("/review is no longer available")
-    expect(container.querySelector<HTMLButtonElement>('[aria-label="Send"]')?.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="/review is no longer available"]')?.disabled).toBe(
+      true,
+    )
     const remove = [...container.querySelectorAll("button")].find((button) => button.textContent === "Remove")
     expect(remove).toBeDefined()
     await act(async () => remove!.click())
@@ -707,7 +739,7 @@ describe("Composer question focus", () => {
     }
     await act(async () => root.render(createElement(Composer, { ...props, worktreeRemoved: true })))
     const textarea = container.querySelector("textarea")!
-    const send = container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!
+    const send = container.querySelector<HTMLButtonElement>('[aria-label="Select a branch or worktree to continue"]')!
     expect(send.disabled).toBe(true)
     expect(textarea.placeholder).toContain("Select a branch or worktree")
     await act(async () =>

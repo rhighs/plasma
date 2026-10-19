@@ -1613,7 +1613,6 @@ function ProviderTabButton({
       aria-label={title}
       aria-selected={selected}
       onMouseDown={(event) => event.preventDefault()}
-      onMouseEnter={selected ? undefined : onSelect}
       onClick={onSelect}
       className={`grid size-8 shrink-0 place-items-center rounded-md ${
         selected ? "bg-selection-strong text-content" : "text-content/45 hover:bg-content/8 hover:text-content"

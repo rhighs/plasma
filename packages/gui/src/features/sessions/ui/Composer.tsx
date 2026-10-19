@@ -169,6 +169,7 @@ import {
 } from "../../settings/model/mcpSettingsCache"
 import { useSupercodeMcp } from "../../settings/model/useSupercodeMcp"
 import type { LastTurnRecall } from "../model/editLastTurn"
+import { loadFollowUpBehavior } from "../../settings/model/settings"
 import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
 
 type Props = {
@@ -473,6 +474,17 @@ export function Composer({
     sessionId ? getComposerSkillSelections(sessionId) : [],
   )
   const serverSelection = harness === "supercode" ? serverSkillIDs(draft, selectedServerSkills, skills) : null
+  const catalogBlocked =
+    harness === "supercode" && selectedServerSkills.length > 0 && (skillCatalog.loading || !!skillCatalog.error)
+  const blockedReason = worktreeRemoved
+    ? "Select a branch or worktree to continue"
+    : serverSelection?.broken.length
+      ? `/${serverSelection.broken[0]?.name} is no longer available`
+      : catalogBlocked
+        ? skillCatalog.error
+          ? `Server skills unavailable: ${skillCatalog.error}`
+          : "Checking server skills…"
+        : undefined
   useEffect(() => {
     if (
       !serverSelection ||
@@ -1153,7 +1165,12 @@ export function Composer({
     const selected = harness === "supercode" ? serverSkillIDs(value, selectedServerSkills, skills) : null
     if (selected?.selected.length) {
       const fresh = await skillCatalog.refresh({ refresh: true })
-      if (!fresh) return
+      if (!fresh) {
+        setPasteError(
+          skillCatalog.error ?? "Could not verify server skills. Check the server connection and try again.",
+        )
+        return
+      }
       const checked = serverSkillIDs(value, selected.selected, fresh)
       setSelectedServerSkills(checked.selected)
       if (checked.broken.length) return
@@ -1850,6 +1867,12 @@ export function Composer({
             </div>
           ) : null}
 
+          {catalogBlocked && skillCatalog.error ? (
+            <p role="status" className="px-3 pt-2 text-xs text-red-400">
+              Server skills unavailable: {skillCatalog.error}
+            </p>
+          ) : null}
+
           {pasteError ? (
             <p role="alert" className="px-3 pt-2 text-xs text-red-400">
               {pasteError}
@@ -1901,7 +1924,7 @@ export function Composer({
                             ? "Ask, build, / for commands, @ for references... "
                             : "Ask, build, / for commands, @ for references... "))
               }
-              aria-label={inputAriaLabel}
+              aria-label={inputAriaLabel ?? "Message"}
               disabled={disabled}
               className={`composer-field scrollbar-none relative max-h-40 w-full resize-none overflow-x-hidden whitespace-pre-wrap wrap-break-word bg-transparent px-3 text-sm leading-5.5 outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap font-sans ${
                 shell ? "py-4" : "py-3"
@@ -2272,18 +2295,18 @@ export function Composer({
               <ComposerAction
                 busy={busy}
                 disabled={disabled}
-                hasValue={
-                  hasValue &&
-                  !worktreeRemoved &&
-                  !serverSelection?.broken.length &&
-                  !(
-                    harness === "supercode" &&
-                    selectedServerSkills.length > 0 &&
-                    (skillCatalog.loading || !!skillCatalog.error)
-                  )
-                }
+                hasValue={hasValue && !blockedReason}
                 allowBusySubmit={allowBusySubmit}
-                label={draftActive ? "Save draft" : "Send"}
+                label={
+                  blockedReason ??
+                  (draftActive
+                    ? "Save draft"
+                    : busy
+                      ? loadFollowUpBehavior() === "queue"
+                        ? "Queue message"
+                        : "Send as steer"
+                      : "Send")
+                }
                 onSend={() => submit(ref.current?.value ?? "")}
                 onStop={() => onStop?.()}
               />
@@ -2437,10 +2460,10 @@ export function ComposerAction({
     ) : (
       <button
         type="button"
-        title="Stop"
+        title="Stop (Esc)"
         aria-label="Stop"
         onClick={onStop}
-        className="grid size-6.5 place-items-center rounded-md bg-white text-black hover:bg-white/90"
+        className="composer-send primary-action grid size-6.5 place-items-center rounded-md"
       >
         <Square className="size-2.5 fill-current" strokeWidth={0} />
       </button>

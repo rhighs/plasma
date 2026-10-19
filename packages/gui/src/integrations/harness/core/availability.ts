@@ -47,6 +47,7 @@ const PROBE_TTL_MS = 30_000
 
 export function harnessUnavailableHint(id: HarnessId): string {
   const { name, install } = CLI[id]
+  if (id === "supercode") return "No Supercode server is connected. Check that it is running, then retry."
   const how = install ? ` (\`${install}\`)` : ""
   return `${name} not found${how}. Install it, or restart Supercode if it is already installed.`
 }

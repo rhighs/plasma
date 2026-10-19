@@ -65,3 +65,28 @@ it("does not offer moves across a completion notification", () => {
     true,
   )
 })
+
+it("keeps the queue edit textarea wide with attachments on their own line", async () => {
+  const { act } = await import("react")
+  const { createRoot } = await import("react-dom/client")
+  const container = document.createElement("div")
+  document.body.append(container)
+  const root = createRoot(container)
+  act(() => {
+    root.render(
+      createElement(MessageQueue, {
+        messages: [{ id: "m1", text: "hello", attachments: [] }],
+        onEdit: vi.fn(),
+        onDelete: vi.fn(),
+        variant: "messages",
+      }),
+    )
+  })
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="Edit queued message"]')!.click())
+  const field = container.querySelector<HTMLTextAreaElement>("textarea")!
+  expect(field.title).toBe("Enter to save, Esc to cancel")
+  expect(field.className).toContain("min-w-48")
+  expect(field.parentElement!.className).toContain("flex-wrap")
+  act(() => root.unmount())
+  container.remove()
+})
