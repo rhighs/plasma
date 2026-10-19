@@ -4,7 +4,7 @@ import { Lsp } from "@supercode/schema/lsp"
 import { Wiki } from "@supercode/schema/wiki"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
-import { ConflictError, FileNotFoundError, InvalidRequestError } from "../errors.js"
+import { ConflictError, FileNotFoundError, InvalidRequestError, ServiceUnavailableError } from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 const CapabilityQuery = Schema.Struct({
@@ -22,6 +22,7 @@ export const LspGroup = HttpApiGroup.make("server.lsp")
     HttpApiEndpoint.get("lsp.capabilities", "/api/lsp/capabilities", {
       query: CapabilityQuery,
       success: Location.response(Lsp.Capability),
+      error: ServiceUnavailableError,
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(
@@ -38,7 +39,7 @@ export const LspGroup = HttpApiGroup.make("server.lsp")
       query: LocationQuery,
       payload: Lsp.Query,
       success: Location.response(Lsp.Result),
-      error: [ConflictError, FileNotFoundError],
+      error: [ConflictError, FileNotFoundError, ServiceUnavailableError],
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(

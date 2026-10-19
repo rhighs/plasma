@@ -5578,7 +5578,10 @@ function Workspace({
       ),
     isTyping: () => {
       const el = document.activeElement
-      return el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)
+      return (
+        el instanceof HTMLElement &&
+        (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)
+      )
     },
     layout: () => {
       const tab = tabsRef.current.find((entry) => entry.id === activeTabIdRef.current)
@@ -11002,13 +11005,13 @@ function Workspace({
                           )
                         })}
                         <div className="relative flex min-h-0 min-w-0 flex-row" style={{ gridArea: "main" }}>
-                        <CodeViewBar
-                          state={codeView.state}
-                          cwd={projectCwd}
-                          onFollow={(on) => codeView.controller?.setFollow(on)}
-                          onPin={(on) => codeView.controller?.setPinned(on)}
-                          onRestore={() => void codeView.controller?.restore()}
-                        />
+                          <CodeViewBar
+                            state={codeView.state}
+                            cwd={projectCwd}
+                            onFollow={(on) => codeView.controller?.setFollow(on)}
+                            onPin={(on) => codeView.controller?.setPinned(on)}
+                            onRestore={() => void codeView.controller?.restore()}
+                          />
                           <div className="relative min-h-0 min-w-0 flex-1">
                             {tabs.map((tab) => (
                               <div
