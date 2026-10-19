@@ -163,6 +163,13 @@ describe("release set verification", () => {
     })
   })
 
+  it("keeps dependency installs and caches out of the write-token job", () => {
+    const publish = job("publish")
+    expect(publish).not.toContain("./.github/actions/setup-bun")
+    expect(publish).not.toContain("actions/cache")
+    expect(publish).not.toContain("bun install")
+  })
+
   it("verifies the set in the publish job before upload", () => {
     const publish = job("publish")
     const gate = publish.indexOf("release:verify")
