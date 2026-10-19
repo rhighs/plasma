@@ -31,7 +31,7 @@ async function renderSession(
   blocked?: "form",
   width = 100,
   families = false,
-  queued = false,
+  queued: boolean | "control" = false,
 ) {
   const state = await tmpdir()
   if (families) {
@@ -73,8 +73,8 @@ async function renderSession(
                     id: "msg_queued",
                     sessionID: found.id,
                     time: { created: 2 },
-                    type: "user",
-                    payload: { text: "Queued follow-up" },
+                    type: queued === "control" ? "compaction" : "user",
+                    payload: queued === "control" ? {} : { text: "Queued follow-up" },
                     delivery: "queue",
                   },
                 ]
@@ -307,4 +307,42 @@ test("Ctrl+C through a form requests continuation when a prompt is queued", asyn
   setup.mockInput.pressKey("c", { ctrl: true })
   await setup.waitFor(() => view.interrupts.length === 1)
   expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "true" }])
+}, 15_000)
+
+test("Ctrl+C through a form never requests continuation for a queued control item", async () => {
+  await using view = await renderSession(parent.id, [parent.id], "form", 100, false, "control")
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("which color?"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "false" }])
+}, 15_000)
+
+test("Ctrl+C through a dialog requests continuation when a prompt is queued and a repeat stays idempotent", async () => {
+  await using view = await renderSession(parent.id, [parent.id], undefined, 100, false, true)
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("ctrl+c interrupt"))
+  setup.mockInput.pressKey("x", { ctrl: true })
+  setup.mockInput.pressKey("l")
+  await setup.waitForFrame((frame) => frame.includes("sessions") && frame.includes("ctrl+d delete"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "true" }])
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.renderOnce()
+  await Bun.sleep(50)
+  expect(view.interrupts.every((item) => item.resume === "true")).toBe(true)
+  expect(view.interrupts.length).toBeLessThanOrEqual(2)
+}, 15_000)
+
+test("Ctrl+C through a dialog does not continue for a queued control item", async () => {
+  await using view = await renderSession(parent.id, [parent.id], undefined, 100, false, "control")
+  const setup = view.setup
+  await setup.waitForFrame((frame) => frame.includes("ctrl+c interrupt"))
+  setup.mockInput.pressKey("x", { ctrl: true })
+  setup.mockInput.pressKey("l")
+  await setup.waitForFrame((frame) => frame.includes("sessions") && frame.includes("ctrl+d delete"))
+  setup.mockInput.pressKey("c", { ctrl: true })
+  await setup.waitFor(() => view.interrupts.length === 1)
+  expect(view.interrupts).toEqual([{ sessionID: parent.id, resume: "false" }])
 }, 15_000)
