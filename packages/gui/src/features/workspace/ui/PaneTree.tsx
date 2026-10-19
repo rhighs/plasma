@@ -93,7 +93,8 @@ type Shared = {
   onCompactContext: (sessionId: string) => boolean
   onPlaceSessionInFolder: (sessionId: string, target: SessionFolderTarget) => void
   onDeleteQueuedMessage: (sessionId: string, messageId: string) => void
-  onEditQueuedMessage: (sessionId: string, messageId: string, text: string) => void
+  onEditQueuedMessage: (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => void
+  onMoveQueuedMessage?: (sessionId: string, messageId: string, direction: -1 | 1) => void
   onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void
   onSteerQueuedMessage: (sessionId: string, messageId: string) => void
   onResumeQueue: (sessionId: string) => void
@@ -195,6 +196,7 @@ function PaneTreeComponent({
   onPlaceSessionInFolder,
   onDeleteQueuedMessage,
   onEditQueuedMessage,
+  onMoveQueuedMessage,
   onQueuedMessageEditingChange,
   onSteerQueuedMessage,
   onResumeQueue,
@@ -468,6 +470,7 @@ function PaneTreeComponent({
                   onPlaceSessionInFolder={onPlaceSessionInFolder}
                   onDeleteQueuedMessage={onDeleteQueuedMessage}
                   onEditQueuedMessage={onEditQueuedMessage}
+                  onMoveQueuedMessage={onMoveQueuedMessage}
                   onQueuedMessageEditingChange={onQueuedMessageEditingChange}
                   onSteerQueuedMessage={onSteerQueuedMessage}
                   onResumeQueue={onResumeQueue}

@@ -246,7 +246,9 @@ type Props = {
   onCompactContext?: () => boolean
   onPlaceInFolder?: (target: SessionFolderTarget) => void
   onDeleteQueuedMessage?: (messageId: string) => void
-  onEditQueuedMessage?: (messageId: string, text: string) => void
+  onEditQueuedMessage?: (messageId: string, text: string, attachments: Attachment[]) => void
+  onMoveQueuedMessage?: (messageId: string, direction: -1 | 1) => void
+  sendingQueuedMessageId?: string
   onQueuedMessageEditingChange?: (messageId?: string) => void
   onSteerQueuedMessage?: (messageId: string) => void
   onResumeQueue?: () => void
@@ -363,6 +365,8 @@ export function Composer({
   onPlaceInFolder,
   onDeleteQueuedMessage,
   onEditQueuedMessage,
+  onMoveQueuedMessage,
+  sendingQueuedMessageId,
   onQueuedMessageEditingChange,
   onSteerQueuedMessage,
   onResumeQueue,
@@ -1593,6 +1597,8 @@ export function Composer({
         status={queueStatus}
         onDelete={onDeleteQueuedMessage}
         onEdit={onEditQueuedMessage}
+        onMove={onMoveQueuedMessage}
+        sendingId={sendingQueuedMessageId}
         onEditingChange={onQueuedMessageEditingChange}
         onSteer={onSteerQueuedMessage}
         onResume={onResumeQueue}

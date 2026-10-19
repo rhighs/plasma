@@ -148,7 +148,8 @@ export type SessionPaneProps = {
   onCompactContext: (sessionId: string) => boolean
   onPlaceSessionInFolder: (sessionId: string, target: SessionFolderTarget) => void
   onDeleteQueuedMessage: (sessionId: string, messageId: string) => void
-  onEditQueuedMessage: (sessionId: string, messageId: string, text: string) => void
+  onEditQueuedMessage: (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => void
+  onMoveQueuedMessage?: (sessionId: string, messageId: string, direction: -1 | 1) => void
   onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void
   onSteerQueuedMessage: (sessionId: string, messageId: string) => void
   onResumeQueue: (sessionId: string) => void
@@ -265,6 +266,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onPlaceSessionInFolder,
   onDeleteQueuedMessage,
   onEditQueuedMessage,
+  onMoveQueuedMessage,
   onQueuedMessageEditingChange,
   onSteerQueuedMessage,
   onResumeQueue,
@@ -604,8 +606,16 @@ const LocalSessionPane = memo(function LocalSessionPane({
       onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}
       queuedMessages={session.queuedMessages}
       queueStatus={session.queueStatus}
+      sendingQueuedMessageId={session.sendingQueuedMessageId}
       onDeleteQueuedMessage={(messageId) => onDeleteQueuedMessage(session.id, messageId)}
-      onEditQueuedMessage={(messageId, text) => onEditQueuedMessage(session.id, messageId, text)}
+      onEditQueuedMessage={(messageId, text, attachments) =>
+        onEditQueuedMessage(session.id, messageId, text, attachments)
+      }
+      onMoveQueuedMessage={
+        onMoveQueuedMessage
+          ? (messageId, direction) => onMoveQueuedMessage(session.id, messageId, direction)
+          : undefined
+      }
       onQueuedMessageEditingChange={(messageId) => onQueuedMessageEditingChange(session.id, messageId)}
       onSteerQueuedMessage={(messageId) => onSteerQueuedMessage(session.id, messageId)}
       onResumeQueue={() => onResumeQueue(session.id)}

@@ -440,7 +440,9 @@ import {
   canDispatchQueuedHead,
   canSteerQueuedHead,
   dequeueQueuedMessage,
+  moveQueuedMessage,
   queuedMessageForSubmit,
+  updateQueuedMessage,
 } from "../features/sessions/model/messageQueue"
 import { deliverQueuedFollowUp } from "../features/sessions/model/queuedFollowUp"
 import {
@@ -7577,19 +7579,20 @@ function Workspace({
     )
   }, [])
 
-  const onEditQueuedMessage = useCallback((sessionId: string, messageId: string, text: string) => {
+  const onEditQueuedMessage = useCallback(
+    (sessionId: string, messageId: string, text: string, attachments: Attachment[]) => {
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === sessionId ? updateQueuedMessage(session, messageId, { text, attachments }) : session,
+        ),
+      )
+    },
+    [],
+  )
+
+  const onMoveQueuedMessage = useCallback((sessionId: string, messageId: string, direction: -1 | 1) => {
     setSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId
-          ? {
-              ...session,
-              queuedMessages: session.queuedMessages?.map((message) =>
-                message.id === messageId ? { ...message, text, error: undefined } : message,
-              ),
-              editingQueuedMessageId: undefined,
-            }
-          : session,
-      ),
+      prev.map((session) => (session.id === sessionId ? moveQueuedMessage(session, messageId, direction) : session)),
     )
   }, [])
 
@@ -10330,6 +10333,7 @@ function Workspace({
     onPlaceSessionInFolder,
     onDeleteQueuedMessage,
     onEditQueuedMessage,
+    onMoveQueuedMessage,
     onQueuedMessageEditingChange,
     onSteerQueuedMessage,
     onResumeQueue,
