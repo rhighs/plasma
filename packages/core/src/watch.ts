@@ -10,11 +10,13 @@ import { Session } from "./session.js"
 import { SessionEvent } from "./session/event.js"
 import { SessionSchema } from "./session/schema.js"
 import { Shell } from "./shell.js"
+import { Workflow } from "./workflow.js"
 import { WatchBatch } from "./watch/batch.js"
 import { WatchSchema } from "./watch/schema.js"
 
 export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1_000
 export const DEFAULT_MAX_RUNTIME_MS = 4 * 60 * 60 * 1_000
+export const DEFAULT_MAX_INJECTIONS = 100
 export const DEFAULT_WINDOW_MS = 10_000
 export const DEFAULT_POLL_MS = 500
 export const DEFAULT_RESTART_BACKOFF_MS = 1_000
@@ -33,6 +35,10 @@ export type StartInput = {
   readonly pattern?: string
   readonly idleTimeoutMs?: number
   readonly maxRuntimeMs?: number
+  /** Injections after which the watcher stops; zero disables. */
+  readonly maxInjections?: number
+  /** Named workflow started with each injected batch as input. */
+  readonly workflow?: string
   /** Batching window; one item per window while matching lines arrive. */
   readonly windowMs?: number
   readonly pollMs?: number
@@ -53,6 +59,8 @@ type Active = {
   readonly regex?: RegExp
   readonly idleTimeoutMs: number
   readonly maxRuntimeMs: number
+  readonly maxInjections: number
+  readonly workflow?: string
   readonly windowMs: number
   readonly pollMs: number
   readonly restartBackoffMs: number
@@ -64,6 +72,7 @@ type Active = {
   stopRequested?: string
   restarts: number
   injections: number
+  workflowRuns: number
   matched: number
   suppressed: number
   lastLine?: string
@@ -102,6 +111,9 @@ const snapshot = (active: Active): Info => ({
   maxRuntimeMs: active.maxRuntimeMs,
   restarts: active.restarts,
   injections: active.injections,
+  maxInjections: active.maxInjections,
+  ...(active.workflow === undefined ? {} : { workflow: active.workflow }),
+  workflowRuns: active.workflowRuns,
   matched: active.matched,
   suppressed: active.suppressed,
   ...(active.lastLine === undefined ? {} : { lastLine: active.lastLine }),
@@ -123,6 +135,7 @@ const describeExit = (info: ShellSchema.Info | undefined) => {
  */
 export const make = Effect.fn("Watch.make")(function* () {
   const sessions = yield* Session.Service
+  const workflows = yield* Workflow.Service
   const instances = yield* Instance.Service
   const bus = yield* Bus.Service
   const scope = yield* Scope.Scope
@@ -174,7 +187,15 @@ export const make = Effect.fn("Watch.make")(function* () {
         Effect.catchTag("Session.SyntheticConflictError", () => Effect.void),
       )
     active.injections = active.injections + 1
+    if (active.workflow !== undefined && !stopped(active)) {
+      const run = yield* workflows
+        .start({ sessionID: active.sessionID, workflow: active.workflow, input: text })
+        .pipe(Effect.option)
+      if (run._tag === "Some") active.workflowRuns = active.workflowRuns + 1
+    }
     yield* publish(active, "updated")
+    if (active.maxInjections > 0 && active.injections >= active.maxInjections)
+      yield* end(active, `injection budget ${active.maxInjections} reached`)
   })
 
   const open = Effect.fnUntraced(function* (active: Active) {
@@ -380,6 +401,8 @@ export const make = Effect.fn("Watch.make")(function* () {
       ...(regex === undefined ? {} : { regex }),
       idleTimeoutMs: input.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
       maxRuntimeMs: input.maxRuntimeMs ?? DEFAULT_MAX_RUNTIME_MS,
+      maxInjections: input.maxInjections ?? DEFAULT_MAX_INJECTIONS,
+      ...(input.workflow?.trim() ? { workflow: input.workflow.trim() } : {}),
       windowMs: input.windowMs ?? DEFAULT_WINDOW_MS,
       pollMs: input.pollMs ?? DEFAULT_POLL_MS,
       restartBackoffMs: input.restartBackoffMs ?? DEFAULT_RESTART_BACKOFF_MS,
@@ -388,6 +411,7 @@ export const make = Effect.fn("Watch.make")(function* () {
       autoPaused: false,
       restarts: 0,
       injections: 0,
+      workflowRuns: 0,
       matched: 0,
       suppressed: 0,
       cursor: 0,
@@ -459,4 +483,8 @@ export const make = Effect.fn("Watch.make")(function* () {
 
 const layer = Layer.effect(Service, make())
 
-export const node = makeGlobalNode({ service: Service, layer, deps: [Session.node, Instance.node, Bus.node] })
+export const node = makeGlobalNode({
+  service: Service,
+  layer,
+  deps: [Session.node, Instance.node, Bus.node, Workflow.node],
+})

@@ -1835,6 +1835,8 @@ export function make(options: ClientOptions) {
               pattern: input["pattern"],
               idleTimeoutMs: input["idleTimeoutMs"],
               maxRuntimeMs: input["maxRuntimeMs"],
+              maxInjections: input["maxInjections"],
+              workflow: input["workflow"],
             },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 503],
