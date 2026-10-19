@@ -17,6 +17,7 @@ export type CardAction = {
   label: string
   intent: string
   confirm: boolean
+  keep?: true
   value?: string
 }
 
@@ -78,7 +79,7 @@ export function parseCard(raw: unknown): ParsedCard {
   const id = str(raw.id, CARD_LIMITS.id)
   const title = str(raw.title, CARD_LIMITS.title)
   const fallback = str(raw.fallback, CARD_LIMITS.text)
-  const rev = count(raw.rev)
+  const rev = typeof raw.rev === "number" && Number.isSafeInteger(raw.rev) && raw.rev >= 0 ? raw.rev : undefined
   if (!id || !title || !fallback || rev === undefined) return fail("malformed")
   if (typeof raw.state !== "string" || !STATES.includes(raw.state)) return fail("malformed")
   const body = parseBody(raw.body)
@@ -98,10 +99,18 @@ function parseActions(raw: unknown, body: CardBody): CardAction[] | undefined {
     const intent = str(item.intent, CARD_LIMITS.id)
     if (!id || !label || !intent || !INTENTS[body.kind].includes(intent)) return undefined
     if (item.confirm !== undefined && typeof item.confirm !== "boolean") return undefined
+    if (item.keep !== undefined && typeof item.keep !== "boolean") return undefined
     const value = item.value === undefined ? undefined : str(item.value, CARD_LIMITS.id)
     if (item.value !== undefined && value === undefined) return undefined
     if (body.kind === "choice" && !body.options.some((o) => o.id === value)) return undefined
-    return { id, label, intent, confirm: item.confirm === true, ...(value === undefined ? {} : { value }) }
+    return {
+      id,
+      label,
+      intent,
+      confirm: item.confirm === true,
+      ...(item.keep === true ? { keep: true as const } : {}),
+      ...(value === undefined ? {} : { value }),
+    }
   })
   if (out.some((a) => a === undefined)) return undefined
   const acts = out as CardAction[]

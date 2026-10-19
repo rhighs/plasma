@@ -365,6 +365,18 @@ export type WatchInfo = {
   started: number
 }
 
+export type PresentationFile = { path: string; added: number; removed: number }
+
+export type PresentationAction = { id: "open_diff"; label: string }
+
+export type PresentationOutcome = {
+  status: "completed" | "rejected"
+  reason?: "stale" | "unknown_descriptor" | "unsupported_version" | "unknown_action"
+  revision: number
+  duplicate: boolean
+  navigation?: { type: "diff"; sessionID: string }
+}
+
 export type RpcOutput = { output?: any }
 
 export type PermissionReply = "once" | "always" | "reject"
@@ -1837,6 +1849,14 @@ export type SessionWatchUpdated = {
   data: { sessionID: string; watch: WatchInfo }
 }
 
+export type PresentationCard = {
+  kind: "execution"
+  title: string
+  status: "pending" | "completed" | "failed"
+  fallback: string
+  files: Array<PresentationFile>
+}
+
 export type PermissionReplied = {
   id: string
   created: number
@@ -2306,6 +2326,16 @@ export type FormField =
   | FormExternalField
 
 export type FormState = { status: "pending" } | { status: "answered"; answer: FormAnswer } | { status: "cancelled" }
+
+export type PresentationDescriptor = {
+  id: string
+  version: 1
+  sessionID: string
+  revision: number
+  card: PresentationCard
+  actions: Array<PresentationAction>
+  source: { kind: "session"; updated: number }
+}
 
 export type FormField1 =
   | FormStringField1
@@ -6730,6 +6760,51 @@ export type WatchStartOutput = { data: WatchInfo }["data"]
 export type WatchStopInput = { readonly watchID: { readonly watchID: string }["watchID"] }
 
 export type WatchStopOutput = { data: WatchInfo | null }["data"]
+
+export type PresentationGetInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type PresentationGetOutput = { data: PresentationDescriptor }["data"]
+
+export type PresentationActInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly descriptorID: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["descriptorID"]
+  readonly version: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["version"]
+  readonly revision: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["revision"]
+  readonly actionID: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["actionID"]
+  readonly clientKey: {
+    readonly descriptorID: string
+    readonly version: number
+    readonly revision: number
+    readonly actionID: string
+    readonly clientKey: string
+  }["clientKey"]
+}
+
+export type PresentationActOutput = { data: PresentationOutcome }["data"]
 
 export type RpcCallInput = {
   readonly rpcID: { readonly rpcID: string; readonly method: string }["rpcID"]

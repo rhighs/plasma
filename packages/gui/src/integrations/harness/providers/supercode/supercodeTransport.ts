@@ -9,6 +9,8 @@ import type {
   MailboxInfo,
   McpAddInput,
   McpServer,
+  PresentationDescriptor,
+  PresentationOutcome,
   SessionInfo,
   SessionMessageInfo,
   WorkflowDefinition,
@@ -67,6 +69,15 @@ export type SupercodeConversationsApi = {
   createChannel(input: { sessionID: string; name: string; topic?: string }): Promise<ChannelInfo>
   deleteChannel(input: { sessionID: string; channelID: string }): Promise<void>
   watch(signal: AbortSignal, onEvent: (type: string) => void): Promise<void>
+}
+
+export type SupercodePresentationAct = {
+  sessionID: string
+  descriptorID: string
+  version: number
+  revision: number
+  actionID: string
+  clientKey: string
 }
 
 export type SupercodeWorkflowAction = "pause" | "resume" | "retry" | "cancel"
@@ -157,6 +168,8 @@ export type SupercodeTransport = {
   prompt(input: { sessionID: string; text: string; id?: string; skills?: readonly string[] }): Promise<void>
   interrupt(sessionID: string): Promise<void>
   workerSnapshot(rootID: string): Promise<WorkerSnapshot | null>
+  presentation(sessionID: string): Promise<PresentationDescriptor>
+  presentationAct(input: SupercodePresentationAct): Promise<PresentationOutcome>
   compact(sessionID: string): Promise<void>
   conversations: SupercodeConversationsApi
   sessionMetadata(sessionID: string): Promise<SessionMetadata>
@@ -549,6 +562,12 @@ export function createSupercodeTransport(options?: {
       const ensured = await ensureClient()
       if (!ensured) return
       await ensured.session.interrupt({ sessionID })
+    },
+    async presentation(sessionID) {
+      return (await required()).presentation.get({ sessionID })
+    },
+    async presentationAct(input) {
+      return (await required()).presentation.act(input)
     },
     async workerSnapshot(rootID) {
       const ensured = await ensureClient()

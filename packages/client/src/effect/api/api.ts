@@ -1144,6 +1144,50 @@ export interface WatchApi<E = never> {
   readonly stop: WatchStopOperation<E>
 }
 
+export type PresentationGetInput = { readonly sessionID: Session.ID }
+export type PresentationGetOutput = {
+  readonly id: string
+  readonly version: 1
+  readonly sessionID: Session.ID
+  readonly revision: number
+  readonly card: {
+    readonly kind: "execution"
+    readonly title: string
+    readonly status: "pending" | "completed" | "failed"
+    readonly fallback: string
+    readonly files: ReadonlyArray<{ readonly path: string; readonly added: number; readonly removed: number }>
+  }
+  readonly actions: ReadonlyArray<{ readonly id: "open_diff"; readonly label: string }>
+  readonly source: { readonly kind: "session"; readonly updated: number }
+}
+export type PresentationGetOperation<E = never> = (
+  input: PresentationGetInput,
+) => Effect.Effect<PresentationGetOutput, E>
+
+export type PresentationActInput = {
+  readonly sessionID: Session.ID
+  readonly descriptorID: string
+  readonly version: number
+  readonly revision: number
+  readonly actionID: string
+  readonly clientKey: string
+}
+export type PresentationActOutput = {
+  readonly status: "completed" | "rejected"
+  readonly reason?: "stale" | "unknown_descriptor" | "unsupported_version" | "unknown_action" | undefined
+  readonly revision: number
+  readonly duplicate: boolean
+  readonly navigation?: { readonly type: "diff"; readonly sessionID: Session.ID } | undefined
+}
+export type PresentationActOperation<E = never> = (
+  input: PresentationActInput,
+) => Effect.Effect<PresentationActOutput, E>
+
+export interface PresentationApi<E = never> {
+  readonly get: PresentationGetOperation<E>
+  readonly act: PresentationActOperation<E>
+}
+
 export type RpcCallInput = {
   readonly rpcID: string
   readonly method: string
@@ -2409,6 +2453,7 @@ export interface AppApi<E = never> {
   readonly command: CommandApi<E>
   readonly skill: SkillApi<E>
   readonly watch: WatchApi<E>
+  readonly presentation: PresentationApi<E>
   readonly rpc: RpcApi<E>
   readonly event: EventApi<E>
   readonly pty: PtyApi<E>
