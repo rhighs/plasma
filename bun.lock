@@ -170,6 +170,7 @@
         "@standard-schema/spec": "catalog:",
         "@supercode/ai": "workspace:*",
         "@supercode/codemode": "workspace:*",
+        "@supercode/csp": "workspace:*",
         "@supercode/plugin": "workspace:*",
         "@supercode/schema": "workspace:*",
         "@supercode/util": "workspace:*",
@@ -214,6 +215,19 @@
         "@types/node": "catalog:",
         "@types/which": "3.0.4",
         "drizzle-kit": "catalog:",
+      },
+    },
+    "packages/csp": {
+      "name": "@supercode/csp",
+      "version": "2.0.18",
+      "dependencies": {
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native-preview": "catalog:",
+        "typescript": "catalog:",
       },
     },
     "packages/gui": {
@@ -1758,6 +1772,8 @@
     "@supercode/control": ["@supercode/control@workspace:packages/control"],
 
     "@supercode/core": ["@supercode/core@workspace:packages/core"],
+
+    "@supercode/csp": ["@supercode/csp@workspace:packages/csp"],
 
     "@supercode/gui": ["@supercode/gui@workspace:packages/gui"],
 

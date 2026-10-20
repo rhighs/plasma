@@ -221,6 +221,7 @@ export function normalize(input: unknown): Result {
     worktree: Info.fields.worktree,
     warming: Info.fields.warming,
     hooks: Info.fields.hooks,
+    csp: Info.fields.csp,
     compat: Info.fields.compat,
     goal: Info.fields.goal,
     workflow: Info.fields.workflow,

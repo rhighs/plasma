@@ -438,6 +438,8 @@ const containers = new Set([
   "hooks",
   "mcp",
   "mcp.servers",
+  "csp",
+  "csp.providers",
   "providers",
 ])
 

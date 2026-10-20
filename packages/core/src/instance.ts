@@ -21,6 +21,7 @@ import { Location } from "./location.js"
 import { LocationLifecycle } from "./location-lifecycle.js"
 import { FileAccess } from "./file-access.js"
 import { ModelResolver } from "./model-resolver.js"
+import { Csp } from "./csp/index.js"
 import { Mcp } from "./mcp/index.js"
 import { Permission } from "./permission.js"
 import { Plugin } from "./plugin.js"
@@ -94,6 +95,7 @@ const nodes = [
   Formatter.node,
   Lsp.node,
   Mcp.node,
+  Csp.node,
   Permission.node,
   Tool.node,
   ToolOutput.node,

@@ -1997,6 +1997,7 @@ const EndpointConfigUpdate = (raw: RawClient["server.config"]) => (input?: Confi
         workflow: input?.["workflow"],
         hooks: input?.["hooks"],
         mcp: input?.["mcp"],
+        csp: input?.["csp"],
         providers: input?.["providers"],
         agents: input?.["agents"],
       },

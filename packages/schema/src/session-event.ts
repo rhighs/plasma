@@ -329,6 +329,27 @@ export const InstructionsUpdated = Event.durable({
 })
 export type InstructionsUpdated = typeof InstructionsUpdated.Type
 
+export const ContextReceipt = Schema.Struct({
+  provider: Schema.String,
+  items: Schema.Array(Schema.Struct({ id: Schema.String, revision: NonNegativeInt })),
+  estimated_tokens: NonNegativeInt,
+  omitted: NonNegativeInt,
+  disposition: Schema.Literals(["included", "empty", "skipped"]),
+  reason: Schema.String.pipe(optional),
+}).annotate({ identifier: "Session.Event.ContextReceipt" })
+export interface ContextReceipt extends Schema.Schema.Type<typeof ContextReceipt> {}
+
+export const ContextReceipted = Event.durable({
+  type: "session.context.receipted",
+  ...options,
+  schema: {
+    ...Base,
+    assistantMessageID: SessionMessage.ID,
+    providers: Schema.Array(ContextReceipt),
+  },
+})
+export type ContextReceipted = typeof ContextReceipted.Type
+
 export const Synthetic = Event.durable({
   type: "session.synthetic",
   ...options,
@@ -749,6 +770,7 @@ export const Definitions = Event.inventory(
   Execution.Failed,
   Execution.Interrupted,
   InstructionsUpdated,
+  ContextReceipted,
   Synthetic,
   Skill.Activated,
   Shell.Started,

@@ -92,6 +92,7 @@
     "@opencode-ai/pty": "0.1.13",
     "@supercode/ai": "workspace:*",
     "@supercode/codemode": "workspace:*",
+    "@supercode/csp": "workspace:*",
     "@supercode/plugin": "workspace:*",
     "@supercode/schema": "workspace:*",
     "@supercode/util": "workspace:*",

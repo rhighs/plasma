@@ -30,6 +30,7 @@ import { Mailbox } from "@supercode/core/mailbox"
 import { Task } from "@supercode/core/task"
 import { Team } from "@supercode/core/team"
 import { Workflow } from "@supercode/core/workflow"
+import { Csp } from "@supercode/core/csp/index"
 import { Mcp } from "@supercode/core/mcp/index"
 import { Global } from "@supercode/util/global"
 import { InstructionDiscovery } from "@supercode/core/instruction-discovery"
@@ -152,6 +153,14 @@ function makeRoutes<AuthError, AuthServices>(
     ShellSelect.node.replace(ShellSelect.configured({ gitbash: options.windows?.gitbash })),
     Mcp.node.replace(
       Mcp.configured({
+        clientInfo: {
+          name: options.app?.name ?? "supercode",
+          version: options.app?.version ?? "unknown",
+        },
+      }),
+    ),
+    Csp.node.replace(
+      Csp.configured({
         clientInfo: {
           name: options.app?.name ?? "supercode",
           version: options.app?.version ?? "unknown",

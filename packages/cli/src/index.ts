@@ -43,6 +43,11 @@ const Handlers = Runtime.handlers(Commands, {
     auth: () => import("./commands/handlers/mcp/auth"),
     logout: () => import("./commands/handlers/mcp/logout"),
   },
+  csp: {
+    list: () => import("./commands/handlers/csp/list"),
+    add: () => import("./commands/handlers/csp/add"),
+    remove: () => import("./commands/handlers/csp/remove"),
+  },
   plugin: {
     list: () => import("./commands/handlers/plugin/list"),
     add: () => import("./commands/handlers/plugin/add"),

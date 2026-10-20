@@ -2103,6 +2103,28 @@ export type ConfigUpdateInput = {
         | null
     }
   }
+  readonly csp?: {
+    readonly providers?: {
+      readonly [x: string]: {
+        readonly command: ReadonlyArray<string>
+        readonly env?: { readonly [x: string]: string }
+        readonly input_fields?: ReadonlyArray<
+          | "current_task"
+          | "message_text"
+          | "tool_name"
+          | "tool_arguments"
+          | "tool_result"
+          | "tool_call_ids"
+          | "compaction_summary"
+        >
+        readonly max_tokens?: number
+        readonly max_items?: number
+        readonly timeout_ms?: number
+        readonly required?: boolean
+        readonly enabled?: boolean
+      } | null
+    }
+  }
   readonly providers?: {
     readonly [x: string]: {
       readonly canonical?: Provider.ID

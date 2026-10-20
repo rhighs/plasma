@@ -201,6 +201,15 @@ export type LocationRef = { directory: string; workspaceID?: string }
 
 export type SessionInboxSyntheticPayload1 = { text: string; description?: string; metadata?: { [x: string]: any } }
 
+export type SessionEventContextReceipt = {
+  provider: string
+  items: Array<{ id: string; revision: number }>
+  estimated_tokens: number
+  omitted: number
+  disposition: "included" | "empty" | "skipped"
+  reason?: string
+}
+
 export type ShellInfo = {
   id: string
   status: "running" | "exited" | "timeout" | "killed"
@@ -1606,6 +1615,16 @@ export type SessionMetadataUpdated = {
   data: { sessionID: string; metadata: SessionMetadata }
 }
 
+export type SessionContextReceipted = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.context.receipted"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; assistantMessageID: string; providers: Array<SessionEventContextReceipt> }
+}
+
 export type SessionShellStarted = {
   id: string
   created: number
@@ -2747,6 +2766,28 @@ export type ConfigEntry =
                 }
           }
         }
+        csp?: {
+          providers?: {
+            [x: string]: {
+              command: Array<string>
+              env?: { [x: string]: string }
+              input_fields?: Array<
+                | "current_task"
+                | "message_text"
+                | "tool_name"
+                | "tool_arguments"
+                | "tool_result"
+                | "tool_call_ids"
+                | "compaction_summary"
+              >
+              max_tokens?: number
+              max_items?: number
+              timeout_ms?: number
+              required?: boolean
+              enabled?: boolean
+            }
+          }
+        }
         compaction?: { auto?: boolean; keep?: { tokens?: number }; buffer?: number }
         skills?: Array<string>
         commands?: {
@@ -3011,6 +3052,7 @@ export type SessionEventDurableLog =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionContextReceipted
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -3110,6 +3152,7 @@ export type V2Event =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionContextReceipted
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -7951,6 +7994,28 @@ export type ConfigUpdateInput = {
           | null
       }
     }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
+      }
+    }
     readonly providers?: {
       readonly [x: string]: {
         readonly canonical?: string
@@ -8152,6 +8217,28 @@ export type ConfigUpdateInput = {
               readonly protocol?: "legacy" | "auto" | "2026-07-28"
             }
           | null
+      }
+    }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
       }
     }
     readonly providers?: {
@@ -8357,6 +8444,28 @@ export type ConfigUpdateInput = {
           | null
       }
     }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
+      }
+    }
     readonly providers?: {
       readonly [x: string]: {
         readonly canonical?: string
@@ -8558,6 +8667,28 @@ export type ConfigUpdateInput = {
               readonly protocol?: "legacy" | "auto" | "2026-07-28"
             }
           | null
+      }
+    }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
       }
     }
     readonly providers?: {
@@ -8763,6 +8894,28 @@ export type ConfigUpdateInput = {
           | null
       }
     }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
+      }
+    }
     readonly providers?: {
       readonly [x: string]: {
         readonly canonical?: string
@@ -8964,6 +9117,28 @@ export type ConfigUpdateInput = {
               readonly protocol?: "legacy" | "auto" | "2026-07-28"
             }
           | null
+      }
+    }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
       }
     }
     readonly providers?: {
@@ -9169,6 +9344,28 @@ export type ConfigUpdateInput = {
           | null
       }
     }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
+      }
+    }
     readonly providers?: {
       readonly [x: string]: {
         readonly canonical?: string
@@ -9370,6 +9567,28 @@ export type ConfigUpdateInput = {
               readonly protocol?: "legacy" | "auto" | "2026-07-28"
             }
           | null
+      }
+    }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
       }
     }
     readonly providers?: {
@@ -9575,6 +9794,28 @@ export type ConfigUpdateInput = {
           | null
       }
     }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
+      }
+    }
     readonly providers?: {
       readonly [x: string]: {
         readonly canonical?: string
@@ -9778,6 +10019,28 @@ export type ConfigUpdateInput = {
           | null
       }
     }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
+      }
+    }
     readonly providers?: {
       readonly [x: string]: {
         readonly canonical?: string
@@ -9853,6 +10116,231 @@ export type ConfigUpdateInput = {
       } | null
     }
   }["mcp"]
+  readonly csp?: {
+    readonly shell?: string | null
+    readonly model?: string | null
+    readonly model_tiers?: {
+      readonly fast?: string | null
+      readonly standard?: string | null
+      readonly strong?: string | null
+    }
+    readonly compat?: { readonly claude?: { readonly skills?: boolean | null; readonly mcp?: boolean | null } }
+    readonly goal?: { readonly auto_continue?: boolean | null; readonly auto_complete?: boolean | null }
+    readonly compaction?: {
+      readonly auto?: boolean | null
+      readonly keep?: { readonly tokens?: number | null }
+      readonly buffer?: number | null
+    }
+    readonly experimental?: { readonly subagent_depth?: number | null; readonly subagent_timeout?: number | null }
+    readonly workflow?: {
+      readonly verify?: ReadonlyArray<string> | null
+      readonly max_parallel?: number | null
+      readonly max_tasks?: number | null
+    }
+    readonly hooks?: {
+      readonly WorkflowStart?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly WorkflowStop?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly TaskCreated?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly TaskStarted?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly TaskCompleted?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly TaskFailed?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly BeforeTool?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly AfterTool?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly ToolFailed?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly BeforeModel?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly AfterModel?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly BeforeCompact?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly AfterCompact?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+      readonly AgentIdle?: ReadonlyArray<{
+        readonly command: string
+        readonly matcher?: string
+        readonly timeout?: number
+      }> | null
+    }
+    readonly mcp?: {
+      readonly servers?: {
+        readonly [x: string]:
+          | {
+              readonly type: "local"
+              readonly command: ReadonlyArray<string>
+              readonly cwd?: string
+              readonly environment?: { readonly [x: string]: string }
+              readonly disabled?: boolean
+              readonly codemode?: boolean
+              readonly timeout?: { readonly startup?: number; readonly catalog?: number; readonly execution?: number }
+              readonly protocol?: "legacy" | "auto" | "2026-07-28"
+            }
+          | {
+              readonly type: "remote"
+              readonly url: string
+              readonly headers?: { readonly [x: string]: string }
+              readonly oauth?:
+                | {
+                    readonly client_id?: string
+                    readonly client_secret?: string
+                    readonly scope?: string
+                    readonly callback_port?: number
+                    readonly redirect_uri?: string
+                    readonly auth_server_metadata_url?: string
+                  }
+                | false
+              readonly disabled?: boolean
+              readonly codemode?: boolean
+              readonly timeout?: { readonly startup?: number; readonly catalog?: number; readonly execution?: number }
+              readonly protocol?: "legacy" | "auto" | "2026-07-28"
+            }
+          | null
+      }
+    }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
+      }
+    }
+    readonly providers?: {
+      readonly [x: string]: {
+        readonly canonical?: string
+        readonly name?: string
+        readonly env?: ReadonlyArray<string>
+        readonly package?: string
+        readonly settings?: {
+          readonly timeout?: number | false
+          readonly chunkTimeout?: number
+          readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+          readonly transport?: "http" | "websocket"
+          readonly discover?: boolean
+        } & { readonly [x: string]: JsonValue | undefined }
+        readonly headers?: { readonly [x: string]: string }
+        readonly body?: { readonly [x: string]: JsonValue }
+        readonly models?: {
+          readonly [x: string]: {
+            readonly modelID?: string
+            readonly family?: string
+            readonly name?: string
+            readonly compatibility?: {
+              readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+              readonly requireReasoning?: boolean
+              readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+              readonly requireFinishReason?: boolean
+              readonly requireAssistantAfterTool?: boolean
+              readonly supportsPromptCacheKey?: boolean
+            }
+            readonly package?: string
+            readonly settings?: { readonly compaction?: { readonly type: "summary" } | { readonly type: "native" } } & {
+              readonly [x: string]: JsonValue | undefined
+            }
+            readonly headers?: { readonly [x: string]: string }
+            readonly body?: { readonly [x: string]: JsonValue }
+            readonly capabilities?: {
+              readonly tools?: boolean
+              readonly input?: ReadonlyArray<string>
+              readonly output?: ReadonlyArray<string>
+            }
+            readonly variants?: ReadonlyArray<{
+              readonly id: string
+              readonly settings?: {
+                readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+              } & { readonly [x: string]: JsonValue | undefined }
+              readonly headers?: { readonly [x: string]: string }
+              readonly body?: { readonly [x: string]: JsonValue }
+            }>
+            readonly cost?:
+              | {
+                  readonly tier?: { readonly type: "context"; readonly size: number }
+                  readonly input: number
+                  readonly output: number
+                  readonly cache?: { readonly read?: number; readonly write?: number }
+                }
+              | ReadonlyArray<{
+                  readonly tier?: { readonly type: "context"; readonly size: number }
+                  readonly input: number
+                  readonly output: number
+                  readonly cache?: { readonly read?: number; readonly write?: number }
+                }>
+            readonly disabled?: boolean
+            readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+          }
+        }
+      } | null
+    }
+    readonly agents?: {
+      readonly [x: string]: {
+        readonly model?:
+          | string
+          | { readonly providerID: string; readonly model: string; readonly variant?: string }
+          | null
+      } | null
+    }
+  }["csp"]
   readonly providers?: {
     readonly shell?: string | null
     readonly model?: string | null
@@ -9979,6 +10467,28 @@ export type ConfigUpdateInput = {
               readonly protocol?: "legacy" | "auto" | "2026-07-28"
             }
           | null
+      }
+    }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
       }
     }
     readonly providers?: {
@@ -10182,6 +10692,28 @@ export type ConfigUpdateInput = {
               readonly protocol?: "legacy" | "auto" | "2026-07-28"
             }
           | null
+      }
+    }
+    readonly csp?: {
+      readonly providers?: {
+        readonly [x: string]: {
+          readonly command: ReadonlyArray<string>
+          readonly env?: { readonly [x: string]: string }
+          readonly input_fields?: ReadonlyArray<
+            | "current_task"
+            | "message_text"
+            | "tool_name"
+            | "tool_arguments"
+            | "tool_result"
+            | "tool_call_ids"
+            | "compaction_summary"
+          >
+          readonly max_tokens?: number
+          readonly max_items?: number
+          readonly timeout_ms?: number
+          readonly required?: boolean
+          readonly enabled?: boolean
+        } | null
       }
     }
     readonly providers?: {

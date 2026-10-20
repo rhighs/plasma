@@ -207,6 +207,46 @@ const Root = Spec.make(typeof SUPERCODE_CLI_NAME === "string" ? SUPERCODE_CLI_NA
         }),
       ],
     }),
+    Spec.make("csp", {
+      description: "Manage Context Server Protocol providers",
+      commands: [
+        Spec.make("list", { description: "List configured context providers" }),
+        Spec.make("add", {
+          description: "Add a context provider to your configuration",
+          params: {
+            name: Argument.string("name").pipe(
+              Argument.withDescription("Name of the provider; it must match the id the provider reports"),
+            ),
+            command: Argument.string("command").pipe(
+              Argument.withDescription("Command and arguments that start the provider, passed after --"),
+              Argument.variadic({ min: 0 }),
+            ),
+            env: Flag.keyValuePair("env").pipe(
+              Flag.withDescription("Environment variable for the provider, as name=value"),
+              Flag.optional,
+            ),
+            required: Flag.boolean("required").pipe(
+              Flag.withDescription("Fail a model step when this provider cannot resolve"),
+              Flag.withDefault(false),
+            ),
+            global: Flag.boolean("global").pipe(
+              Flag.withDescription("Write to the global config instead of the project config"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
+        Spec.make("remove", {
+          description: "Remove a context provider from your configuration",
+          params: {
+            name: Argument.string("name").pipe(Argument.withDescription("Name of the provider")),
+            global: Flag.boolean("global").pipe(
+              Flag.withDescription("Remove from the global config instead of the project config"),
+              Flag.withDefault(false),
+            ),
+          },
+        }),
+      ],
+    }),
     Spec.make("plugin", {
       description: "Manage plugins",
       commands: [
