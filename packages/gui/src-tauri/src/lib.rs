@@ -20,6 +20,7 @@ mod harness;
 mod harness_updates;
 mod inbox_media;
 mod jira;
+mod gui_config;
 mod jsonc;
 mod linear;
 mod link_preview;
@@ -274,6 +275,7 @@ pub fn run() {
             session_store::init(app.handle())?;
             control::init(app.handle())?;
             reminders::init(app.handle());
+            gui_config::watch(app.handle().clone());
             checkpoint::init(app.handle())?;
             menu::install(app.handle())?;
             #[cfg(target_os = "windows")]
@@ -463,6 +465,8 @@ pub fn run() {
             harness::harness_runtime_binary_paths,
             harness::harness_resolve_claude,
             harness::claude_mcp_list,
+            gui_config::gui_config_read,
+            gui_config::gui_config_write,
             mcp::mcp_discover,
             mcp::mcp_add,
             harness::claude_mcp_add,

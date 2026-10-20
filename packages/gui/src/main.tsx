@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client"
 import { listen } from "@tauri-apps/api/event"
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { activateWindowAppearance, initAppearance } from "./features/settings/model/appearance"
+import { loadGuiConfig, watchGuiConfig } from "./features/settings/model/guiConfig"
 import { initSounds } from "./features/settings/model/sounds"
 import { abortQuit, askQuitConfirmation, commitQuit, loadBootWorkspace, reportQuitPoll } from "./app/model/appLifecycle"
 import { homeDir } from "./platform/tauri/fs"
@@ -18,8 +19,11 @@ performance.mark("supercode:bootstrap")
 // Let local boot IPC overlap loading/evaluating the workspace UI.
 const appLoaded = import("./app/App")
 
-initAppearance()
-initSounds()
+const guiConfigLoaded = loadGuiConfig().then(() => {
+  initAppearance()
+  initSounds()
+  watchGuiConfig()
+})
 installNativeContextMenuGuard()
 // Prime the home directory before the first render so `~/` paths resolve consistently.
 // Best-effort: on failure, paths fall back to inference from a session's cwd.
@@ -86,8 +90,8 @@ if (new URLSearchParams(window.location.search).has("detached-terminal")) {
     )
   })
 } else {
-  void Promise.all([homeDirPrimed, providerBinaryPathsPrimed, loadBootWorkspace(), appLoaded]).then(
-    ([, , { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
+  void Promise.all([guiConfigLoaded, homeDirPrimed, providerBinaryPathsPrimed, loadBootWorkspace(), appLoaded]).then(
+    ([, , , { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
       performance.mark("supercode:workspace-ready")
       const installedUpdate = windowTransfer ? null : consumeInstalledUpdate()
       ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

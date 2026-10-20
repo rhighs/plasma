@@ -276,6 +276,7 @@
         "remend": "catalog:",
         "shiki": "3.23.0",
         "streamdown": "2.5.0",
+        "yaml": "2.9.1",
       },
       "devDependencies": {
         "@playwright/test": "catalog:",
