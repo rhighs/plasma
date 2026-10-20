@@ -1,8 +1,8 @@
 import { MEMORY_MAX_BYTES, MEMORY_MAX_LINES } from "./assistantFiles"
 
 /**
- * Edits to the agent's memory files, as text in and text out. The app CLI's
- * memory actions use these, so every entry the agent writes has the same
+ * Edits to the Assistant's memory files, as text in and text out. Every entry
+ * has the same
  * shape: one dated bullet, superseded rather than deleted, and never a
  * secret. Lines without a date are the user's and are left alone.
  */

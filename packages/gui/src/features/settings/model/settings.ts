@@ -83,15 +83,15 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     id: "providers",
     group: "agents",
     label: "Providers",
-    description: "Provider accounts, agent CLIs Supercode can drive, and the model new sessions start with.",
-    keywords: "account sign in login model harness claude codex gemini cli default hooks",
+    description: "Connect hosted providers to Supercode and see where server-owned harnesses are configured.",
+    keywords: "model harness claude codex server connection endpoint",
   },
   {
     id: "mcp",
     group: "agents",
     label: "MCP",
-    description: "Find MCP servers across providers and manage their connections.",
-    keywords: "tools servers connections oauth authenticate login claude codex cursor opencode",
+    description: "MCP connections are configured and run by the Supercode server.",
+    keywords: "tools servers connections supercode server",
   },
   {
     id: "skills",
@@ -163,7 +163,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     id: "mcp-servers",
     section: "mcp",
     label: "MCP servers",
-    keywords: "claude tools connections oauth authenticate login add remove",
+    keywords: "tools connections supercode server",
   },
   {
     id: "assistants-enabled",
@@ -386,38 +386,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     id: "agent-clis",
     section: "providers",
-    label: "Agent CLIs",
-    keywords: "codex opencode cursor grok pi omp fx hermes antigravity devin binary path",
-  },
-  {
-    id: "provider-accounts",
-    section: "providers",
-    label: "Provider accounts",
-    keywords: "account sign in login rename remove delete credentials profile usage limit quota exhausted",
-  },
-  {
-    id: "show-remaining-usage",
-    section: "providers",
-    label: "Show remaining usage",
-    keywords: "usage limit meter bar left used quota percent",
-  },
-  {
-    id: "mask-emails",
-    section: "providers",
-    label: "Mask account emails",
-    keywords: "email privacy blur hide screenshot account",
-  },
-  {
-    id: "claude-hooks",
-    section: "providers",
-    label: "Claude Code hooks",
-    keywords: "pretooluse settings.json block command notification",
-  },
-  {
-    id: "idle-agents",
-    section: "providers",
-    label: "Keep idle agents ready",
-    keywords: "memory ram cpu performance process warm park background",
+    label: "Server-owned harnesses",
+    keywords: "claude codex server readiness credentials profiles cli mcp usage",
   },
   {
     id: "project-notifications",
@@ -958,18 +928,6 @@ export function subscribeAutosave(onStoreChange: () => void) {
     window.removeEventListener(AUTOSAVE_CHANGE_EVENT, onStoreChange)
     window.removeEventListener("storage", onStorage)
   }
-}
-
-const CLAUDE_HOOKS_KEY = "supercode.claudeHooks"
-
-export const CLAUDE_HOOKS_DEFAULT = true
-
-export function loadClaudeHooks(): boolean {
-  return readFlag(CLAUDE_HOOKS_KEY) ?? CLAUDE_HOOKS_DEFAULT
-}
-
-export function saveClaudeHooks(value: boolean) {
-  writeFlag(CLAUDE_HOOKS_KEY, value)
 }
 
 const IDLE_AGENT_LIMIT_KEY = "supercode.idleAgentLimit"

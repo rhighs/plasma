@@ -1,13 +1,11 @@
 import { invoke } from "@tauri-apps/api/core"
 import { isAssistantSession } from "../../assistants/model/assistant"
 import { sanitizeAssistantSpawnedSessions } from "../../assistants/model/assistantSpawnedSessions"
-import { isWeakToolTitle, titleFromToolInput } from "../../../integrations/harness/core/preview"
-import { codexCommandPresentation } from "../../../integrations/harness/providers/codex/codexProtocol"
+import { isWeakToolTitle, previewFromLegacyTool, titleFromToolInput } from "../../../integrations/harness/core/preview"
 import { persistableAttachment } from "../model/attachments"
 import { ARTIFACT_KINDS } from "../../artifacts/artifacts"
 import type { ContextUsage } from "../model/contextUsage"
 import { isRemoteProjectPath, normalizeProjectPath } from "../../projects/model/recents"
-import { claudeShellCommands } from "../../../platform/tauri/fs"
 import type {
   AgentRunMeta,
   AgentStep,
@@ -21,6 +19,7 @@ import type {
   InterjectionMeta,
   LinkedWorkItem,
   RuntimeMode,
+  ServerHarnessProvider,
   SecondOpinionMeta,
   Session,
   TaskListMeta,
@@ -31,7 +30,7 @@ import type {
   TurnMetrics,
 } from "../model/session"
 
-import { HARNESSES, RUNTIME_MODES } from "../model/session"
+import { HARNESSES, RUNTIME_MODES, isServerHarnessProvider, serverHarnessProvider } from "../model/session"
 
 import { restoreOrchestrationProposal } from "../../orchestration/model/orchestrationPlan"
 
@@ -44,6 +43,7 @@ export type SessionSummary = {
   id: string
   cwd: string
   harness: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   model: string
   runtimeMode: RuntimeMode
   title: string
@@ -70,12 +70,12 @@ type SessionRecord = {
   id: string
   cwd: string
   harness: string
+  serverHarnessProvider?: string | null
   model: string
   modelSettings: Record<string, string>
   runtimeMode: string
   title: string
   providerSessionId?: string | null
-  providerAccountId?: string | null
   blocks: Block[]
   queuedMessages?: QueuedMessage[]
   queueStatus?: MessageQueueStatus
@@ -95,12 +95,12 @@ type SessionUpsertPayload = {
   id: string
   cwd: string
   harness: string
+  serverHarnessProvider?: ServerHarnessProvider
   model: string
   modelSettings: Record<string, string>
   runtimeMode: string
   title: string
   providerSessionId?: string
-  providerAccountId?: string
   blocks: Block[]
   queuedMessages?: QueuedMessage[]
   queueStatus?: MessageQueueStatus
@@ -133,10 +133,12 @@ export function isPersistableId(value: string): boolean {
 function persistableMeta(session: Session, includeQueue = true): Omit<SessionUpsertPayload, "blocks"> {
   const linkedWorkItem = sanitizeLinkedWorkItem(session.linkedWorkItem)
   const queuedMessages = includeQueue ? sanitizeQueuedMessages(session.queuedMessages) : []
+  const ownedProvider = serverHarnessProvider(session)
   return {
     id: session.id,
     cwd: normalizeProjectPath(session.cwd),
     harness: session.harness,
+    ...(ownedProvider ? { serverHarnessProvider: ownedProvider } : {}),
     model: session.model,
     modelSettings: session.modelSettings,
     runtimeMode: session.runtimeMode,
@@ -150,9 +152,6 @@ function persistableMeta(session: Session, includeQueue = true): Omit<SessionUps
       : {}),
     ...(session.providerSessionId && isPersistableId(session.providerSessionId)
       ? { providerSessionId: session.providerSessionId }
-      : {}),
-    ...(session.providerAccountId && isPersistableId(session.providerAccountId)
-      ? { providerAccountId: session.providerAccountId }
       : {}),
     ...(session.context ? { contextUsed: session.context.used } : {}),
     ...(session.context?.window ? { contextWindow: session.context.window } : {}),
@@ -525,23 +524,16 @@ export async function getSession(sessionId: string): Promise<Session | null> {
     },
   )
   if (!record) return null
+  const rawServerHarnessProvider = record.serverHarnessProvider?.trim()
+  if (
+    rawServerHarnessProvider &&
+    (!isServerHarnessProvider(rawServerHarnessProvider) || rawServerHarnessProvider !== record.harness)
+  )
+    return null
   const session = recordToSession(record)
   if (session.assistantTranscript) assistantSavedBlocks.set(sessionId, session.blocks)
-  if (session.harness === "claude" && session.providerSessionId) {
-    const toolIds = shellPlaceholderIds(session.blocks)
-    if (toolIds.length) {
-      try {
-        const commands = await claudeShellCommands(session.providerSessionId, session.providerAccountId, toolIds)
-        const blocks = backfillClaudeShellCommands(session.blocks, commands)
-        if (blocks !== session.blocks) {
-          session.blocks = blocks
-          await upsertSession(session)
-        }
-      } catch {
-        // A missing or unreadable Claude transcript must not block the session.
-      }
-    }
-  }
+  // Older desktop-owned Claude records remain readable from their persisted
+  // transcript. Do not reopen their local provider storage while restoring.
   if (session.harness === "codex") {
     // Relabel from the command already saved on the row. Codex sends it with
     // the item and `shellCommandPreview` stores it as the preview title, so
@@ -577,15 +569,6 @@ export function backfillClaudeShellCommands(blocks: Block[], commands: Record<st
   return changed ? repaired : blocks
 }
 
-/** Exec rows that were saved without their command, keyed by their tool call. */
-function shellPlaceholderIds(blocks: Block[]): string[] {
-  return blocks.flatMap((block) =>
-    block.role === "tool" && block.tool?.kind === "execute" && block.text.trim() === "Shell" && block.tool.callId
-      ? [block.tool.callId]
-      : [],
-  )
-}
-
 /**
  * Relabel exec rows that were saved without their command.
  *
@@ -605,7 +588,8 @@ export function backfillCodexShellCommands(blocks: Block[]): Block[] {
     const saved = block.tool.preview?.title?.trim()
     if (!saved || isWeakToolTitle(saved)) return block
     changed = true
-    const { title, preview } = codexCommandPresentation({}, saved)
+    const title = titleFromToolInput("Shell", "execute", { command: saved })
+    const preview = previewFromLegacyTool("Shell", { command: saved })
     return {
       ...block,
       text: title,
@@ -1128,6 +1112,9 @@ function normalizeSummary(summary: SessionSummary): SessionSummary {
   return {
     ...summary,
     harness: asHarness(summary.harness),
+    ...(isServerHarnessProvider(summary.serverHarnessProvider) && summary.serverHarnessProvider === summary.harness
+      ? { serverHarnessProvider: summary.serverHarnessProvider }
+      : {}),
     runtimeMode: asRuntimeMode(summary.runtimeMode),
     ...(summary.providerSessionId ? { providerSessionId: summary.providerSessionId } : {}),
     ...(summary.branch ? { branch: summary.branch } : {}),
@@ -1153,11 +1140,16 @@ function recordToSession(record: SessionRecord): Session {
     : []
   const linkedWorkItem = sanitizeLinkedWorkItem(record.linkedWorkItem)
   const queuedMessages = sanitizeQueuedMessages(record.queuedMessages)
+  const ownedProvider =
+    isServerHarnessProvider(record.serverHarnessProvider) && record.serverHarnessProvider === record.harness
+      ? record.serverHarnessProvider
+      : undefined
   return {
     id: record.id,
     sidebarHidden: record.sidebarHidden === true || undefined,
     cwd: record.cwd,
     harness: asHarness(record.harness),
+    ...(ownedProvider ? { serverHarnessProvider: ownedProvider } : {}),
     model: record.model,
     modelSettings: record.modelSettings && typeof record.modelSettings === "object" ? record.modelSettings : {},
     runtimeMode: asRuntimeMode(record.runtimeMode),
@@ -1171,7 +1163,6 @@ function recordToSession(record: SessionRecord): Session {
       record.orchestrationLeadId ??
       blocks.find((block) => block.orchestrationLeadId && block.orchestrationLeadId !== record.id)?.orchestrationLeadId,
     ...(record.providerSessionId ? { providerSessionId: record.providerSessionId } : {}),
-    ...(record.providerAccountId ? { providerAccountId: record.providerAccountId } : {}),
     ...(record.branch ? { branch: record.branch } : {}),
     ...(record.worktreeCwd ? { worktreeCwd: record.worktreeCwd } : {}),
     ...(record.worktreeRemoved ? { worktreeRemoved: true } : {}),

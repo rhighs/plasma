@@ -109,6 +109,28 @@ import type {
   SessionEnvironmentOutput,
   SessionViewInput,
   SessionViewOutput,
+  HarnessCapabilityInput,
+  HarnessCapabilityOutput,
+  HarnessConfigInput,
+  HarnessConfigOutput,
+  HarnessCreateInput,
+  HarnessCreateOutput,
+  HarnessDetailInput,
+  HarnessDetailOutput,
+  HarnessSnapshotInput,
+  HarnessSnapshotOutput,
+  HarnessLogInput,
+  HarnessLogOutput,
+  HarnessRunInput,
+  HarnessRunOutput,
+  HarnessSteerInput,
+  HarnessSteerOutput,
+  HarnessInterruptInput,
+  HarnessInterruptOutput,
+  HarnessInteractionRespondInput,
+  HarnessInteractionRespondOutput,
+  HarnessRecoverInput,
+  HarnessRecoverOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -871,6 +893,117 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   },
   environment: EndpointSessionEnvironment(raw),
   view: EndpointSessionView(raw),
+})
+
+const EndpointHarnessCapability = (raw: RawClient["server.harness"]) => (input?: HarnessCapabilityInput) =>
+  preserveEffect<HarnessCapabilityOutput>()(
+    raw["harness.capability"]({ query: { location: input?.["location"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointHarnessConfig = (raw: RawClient["server.harness"]) => (input?: HarnessConfigInput) =>
+  preserveEffect<HarnessConfigOutput>()(
+    raw["harness.config"]({ query: { location: input?.["location"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointHarnessCreate = (raw: RawClient["server.harness"]) => (input: HarnessCreateInput) =>
+  preserveEffect<HarnessCreateOutput>()(
+    raw["harness.create"]({
+      payload: { provider: input["provider"], title: input["title"], location: input["location"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointHarnessDetail = (raw: RawClient["server.harness"]) => (input: HarnessDetailInput) =>
+  preserveEffect<HarnessDetailOutput>()(
+    raw["harness.detail"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointHarnessSnapshot = (raw: RawClient["server.harness"]) => (input: HarnessSnapshotInput) =>
+  preserveEffect<HarnessSnapshotOutput>()(
+    raw["harness.snapshot"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointHarnessLog = (raw: RawClient["server.harness"]) => (input: HarnessLogInput) =>
+  preserveEffect<HarnessLogOutput>()(
+    raw["harness.log"]({
+      params: { sessionID: input["sessionID"] },
+      query: { after: input["after"], limit: input["limit"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointHarnessRun = (raw: RawClient["server.harness"]) => (input: HarnessRunInput) =>
+  preserveEffect<HarnessRunOutput>()(
+    raw["harness.run"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { id: input["id"], text: input["text"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointHarnessSteer = (raw: RawClient["server.harness"]) => (input: HarnessSteerInput) =>
+  preserveEffect<HarnessSteerOutput>()(
+    raw["harness.steer"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { id: input["id"], text: input["text"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointHarnessInterrupt = (raw: RawClient["server.harness"]) => (input: HarnessInterruptInput) =>
+  preserveEffect<HarnessInterruptOutput>()(
+    raw["harness.interrupt"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointHarnessInteractionRespond =
+  (raw: RawClient["server.harness"]) => (input: HarnessInteractionRespondInput) =>
+    preserveEffect<HarnessInteractionRespondOutput>()(
+      raw["harness.interaction.respond"]({
+        params: { sessionID: input["sessionID"], interactionID: input["interactionID"] },
+        payload: { outcome: input["outcome"], answer: input["answer"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointHarnessRecover = (raw: RawClient["server.harness"]) => (input: HarnessRecoverInput) =>
+  preserveEffect<HarnessRecoverOutput>()(
+    raw["harness.recover"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const adaptGroupHarness = (raw: RawClient["server.harness"]) => ({
+  capability: EndpointHarnessCapability(raw),
+  config: EndpointHarnessConfig(raw),
+  create: EndpointHarnessCreate(raw),
+  detail: EndpointHarnessDetail(raw),
+  snapshot: EndpointHarnessSnapshot(raw),
+  log: EndpointHarnessLog(raw),
+  run: EndpointHarnessRun(raw),
+  steer: EndpointHarnessSteer(raw),
+  interrupt: EndpointHarnessInterrupt(raw),
+  interaction: { respond: EndpointHarnessInteractionRespond(raw) },
+  recover: EndpointHarnessRecover(raw),
 })
 
 const EndpointMessageList = (raw: RawClient["server.message"]) => (input: MessageListInput) =>
@@ -1885,6 +2018,7 @@ const adaptClient = (raw: RawClient) => ({
   agent: adaptGroupAgent(raw["server.agent"]),
   plugin: adaptGroupPlugin(raw["server.plugin"]),
   session: adaptGroupSession(raw["server.session"]),
+  harness: adaptGroupHarness(raw["server.harness"]),
   message: adaptGroupMessage(raw["server.message"]),
   model: adaptGroupModel(raw["server.model"]),
   generate: adaptGroupGenerate(raw["server.generate"]),

@@ -11,12 +11,18 @@ import type { SessionTable } from "./sql.js"
 import { PersistedRevert } from "@supercode/schema/session-revert"
 import { Money } from "@supercode/schema/money"
 import { Task } from "@supercode/schema/task"
+import type { Harness } from "@supercode/schema/harness"
 
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 
-export function fromRow(row: typeof SessionTable.$inferSelect): SessionSchema.Info {
+export function fromRow(
+  row: typeof SessionTable.$inferSelect,
+  harness?: { readonly provider: Harness.Provider },
+): SessionSchema.Info {
   return SessionSchema.Info.make({
     id: SessionSchema.ID.make(row.id),
+    executionKind: row.execution_kind,
+    harness,
     projectID: Project.ID.make(row.project_id),
     title: row.title ?? undefined,
     parentID: row.parent_id ? SessionSchema.ID.make(row.parent_id) : undefined,

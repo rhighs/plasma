@@ -78,7 +78,7 @@ function shellWords(command: string): string[] | undefined {
   return words
 }
 
-/** Recognize the actual app CLI command, not a mention of it in prose/output. */
+/** Recognize a legacy desktop app command for transcript display, not prose/output. */
 export function supercodeToolCall(block: Block): SupercodeToolCall | undefined {
   if (block.role !== "tool" && block.role !== "approval") return undefined
   // A shell preview retains the original command when the display title was

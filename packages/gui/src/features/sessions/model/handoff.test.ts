@@ -42,6 +42,7 @@ describe("planComposerSwitch", () => {
       kind: "arm",
       pending: {
         from: "claude",
+        fromServerHarnessProvider: "claude",
         fromModel: session.model,
         fromSettings: session.modelSettings,
         fromProviderSessionId: "acp-1",
@@ -79,6 +80,46 @@ describe("planComposerSwitch", () => {
     expect(planComposerSwitch(session, "claude")).toEqual({
       kind: "revert",
       restoreProviderSessionId: "acp-1",
+    })
+  })
+
+  it("keeps server ownership with the outgoing child and restores it on a reverted handoff", () => {
+    const session = sessionWith([{ id: "u1", role: "user", text: "hey" }], {
+      harness: "codex",
+      serverHarnessProvider: "codex",
+      providerSessionId: "harness_1",
+    })
+    expect(planComposerSwitch(session, "claude")).toEqual({
+      kind: "arm",
+      pending: {
+        from: "codex",
+        fromServerHarnessProvider: "codex",
+        fromModel: session.model,
+        fromSettings: session.modelSettings,
+        fromProviderSessionId: "harness_1",
+      },
+    })
+
+    expect(
+      planComposerSwitch(
+        {
+          ...session,
+          harness: "claude",
+          serverHarnessProvider: undefined,
+          pendingSwitch: {
+            from: "codex",
+            fromServerHarnessProvider: "codex",
+            fromModel: session.model,
+            fromSettings: session.modelSettings,
+            fromProviderSessionId: "harness_1",
+          },
+        },
+        "codex",
+      ),
+    ).toEqual({
+      kind: "revert",
+      restoreProviderSessionId: "harness_1",
+      restoreServerHarnessProvider: "codex",
     })
   })
 })

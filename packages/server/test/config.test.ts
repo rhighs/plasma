@@ -26,6 +26,11 @@ it.live("returns ordered config entries for the requested directory", () =>
             { action: "shell", resource: "git status", effect: "allow" },
           ],
           mcp: { servers: { docs: { type: "remote", url: "https://example.com/mcp" } } },
+          harness: {
+            enabled: true,
+            default: "codex",
+            providers: { codex: { executable: "/server-only/codex", profile: "work" } },
+          },
         }),
       ),
     )
@@ -56,6 +61,11 @@ it.live("returns ordered config entries for the requested directory", () =>
       throw new Error("Expected an MCP server config")
     expect(mcp["servers"]["docs"]).not.toHaveProperty("headers")
     expect(mcp["servers"]["docs"]).not.toHaveProperty("oauth")
+    const harness = raw["info"]["harness"]
+    if (!isRecord(harness)) throw new Error("Expected a harness config")
+    expect(harness).toMatchObject({ enabled: true, default: "codex", providers: { codex: {} } })
+    expect(JSON.stringify(harness)).not.toContain("/server-only/codex")
+    expect(JSON.stringify(harness)).not.toContain("work")
   }),
 )
 

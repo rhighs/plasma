@@ -8,13 +8,13 @@ import {
   isWeakToolTitle,
   MAX_PREVIEW_LINES,
   mergeToolPreview,
+  previewFromLegacyTool,
   titleFromToolInput,
 } from "./preview"
-import { previewFromTool } from "../providers/claude/claudeProtocol"
 
 describe("tool input change previews", () => {
   it("compares Claude Edit excerpts outside the workspace without inventing file line numbers", () => {
-    const preview = previewFromTool("Edit", {
+    const preview = previewFromLegacyTool("Edit", {
       file_path: "/Users/me/Documents/notes.md",
       old_string: "  before\nkeep\n",
       new_string: "  after\nkeep\n",
@@ -41,7 +41,7 @@ describe("tool input change previews", () => {
       ["same\n", "same\n", 0, 0],
     ] as const) {
       expect(
-        previewFromTool("Edit", {
+        previewFromLegacyTool("Edit", {
           file_path: "notes.md",
           old_string: before,
           new_string: after,
@@ -61,7 +61,7 @@ describe("tool input change previews", () => {
       ),
     ).toMatchObject({ additions: 1, deletions: 1 })
     expect(
-      previewFromTool("Edit", {
+      previewFromLegacyTool("Edit", {
         file_path: "a.ts",
         old_string: "old",
       })?.lines,
@@ -70,7 +70,7 @@ describe("tool input change previews", () => {
 
   it("finds edits after long unchanged prefixes and counts beyond the preview", () => {
     const prefix = Array.from({ length: 900 }, (_, i) => `line ${i}`).join("\n")
-    const preview = previewFromTool("Edit", {
+    const preview = previewFromLegacyTool("Edit", {
       file_path: "long.md",
       old_string: prefix,
       new_string: `${prefix}\n${Array(20).fill("added").join("\n")}`,
@@ -81,7 +81,7 @@ describe("tool input change previews", () => {
   })
 
   it("shows Write contents without claiming to know the previous file", () => {
-    const preview = previewFromTool(
+    const preview = previewFromLegacyTool(
       "Write",
       {
         file_path: "notes.md",
@@ -99,12 +99,12 @@ describe("tool input change previews", () => {
     })
     expect(preview?.additions).toBeUndefined()
     expect(preview?.deletions).toBeUndefined()
-    const empty = previewFromTool("Write", {
+    const empty = previewFromLegacyTool("Write", {
       file_path: "notes.md",
       content: "",
     })
     expect(mergeToolPreview(empty, preview)?.lines).toEqual([])
-    expect(previewFromTool("Read", { file_path: "notes.md" }, "contents")?.lines).toBeUndefined()
+    expect(previewFromLegacyTool("Read", { file_path: "notes.md" }, "contents")?.lines).toBeUndefined()
   })
 
   it("prefers provider diffs and preserves indentation in them", () => {

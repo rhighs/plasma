@@ -16,6 +16,7 @@ import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
 import { AttachmentError, SkillNotFoundError } from "./error.js"
+import { SessionExecutionKind } from "./execution-kind.js"
 
 export type Input = {
   text: string
@@ -31,6 +32,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
   messageID: SessionMessage.ID
   input: Input
 }) {
+  yield* SessionExecutionKind.requireNative(request.session)
   const fs = yield* FSUtil.Service
   const instances = yield* Instance.Service
 

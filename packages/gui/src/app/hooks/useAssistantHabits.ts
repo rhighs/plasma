@@ -169,8 +169,7 @@ export function useAssistantHabits(host: AssistantHabitHost, enabled = true) {
       host.add(run)
       let outcome: ControlOutcome
       try {
-        // /operator gives the run the same app access the Assistant has.
-        const prompt = `/operator ${habitRunPrompt(look, files, habit, now)}`
+        const prompt = habitRunPrompt(look, files, habit, now)
         outcome = await watchRun(host, assistant.id, habit, run.id, () => host.run(run.id, prompt))
       } catch (error) {
         outcome = {

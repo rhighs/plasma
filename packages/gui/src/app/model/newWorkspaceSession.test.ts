@@ -1,12 +1,43 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it } from "vitest"
+import type { SupercodeHarnessCapability } from "../../integrations/harness/providers/supercode/supercodeTransport"
+import {
+  refreshServerHarnessCapabilities,
+  resetServerHarnessCapabilities,
+} from "../../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import { setProjectDefaultProvider } from "../../features/sessions/model/projectProviders"
 import { newSession } from "../../features/sessions/model/session"
 import { setWorktreeFocus } from "../../features/source-control/model/worktreeFocus"
 import { newWorkspaceSession } from "./newWorkspaceSession"
 
-beforeEach(() => localStorage.clear())
+function readyCapability(provider: "claude" | "codex"): SupercodeHarnessCapability {
+  return {
+    provider,
+    readiness: { state: "ready" },
+    lifecycle: "ready",
+    actions: {
+      submit: true,
+      interrupt: false,
+      respond: false,
+      recover: false,
+      retry: false,
+      newRun: true,
+    },
+  }
+}
+
+beforeEach(async () => {
+  localStorage.clear()
+  resetServerHarnessCapabilities()
+  await refreshServerHarnessCapabilities(
+    {
+      harnessCapabilities: async () => [readyCapability("codex")],
+    },
+    "/current",
+  )
+})
 afterEach(() => {
+  resetServerHarnessCapabilities()
   setWorktreeFocus("/current", undefined)
   setWorktreeFocus("/other", undefined)
 })

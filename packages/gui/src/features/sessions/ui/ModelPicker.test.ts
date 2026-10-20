@@ -3,16 +3,16 @@ import { act, createElement, type CSSProperties, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("../../../integrations/harness/core/availability", () => ({
-  getHarnessAvailabilitySnapshot: () => 0,
-  hasProbedHarnessAvailability: () => true,
-  isHarnessAvailable: () => true,
-  probeHarnessAvailability: () => Promise.resolve(),
-  subscribeHarnessAvailability: () => () => undefined,
+vi.mock("../../../integrations/harness/providers/supercode/serverHarnessCapabilities", () => ({
+  getServerHarnessCapabilitiesSnapshot: () => 0,
+  isServerHarnessReady: () => true,
+  refreshServerHarnessCapabilities: () => Promise.resolve(),
+  serverHarnessReadinessHint: () => "",
+  subscribeServerHarnessCapabilities: () => () => undefined,
 }))
 
-vi.mock("../../../integrations/harness/core/registry", () => ({
-  refreshHarnessCatalogs: () => Promise.resolve(),
+vi.mock("../../../integrations/harness/providers/supercode/supercodeCatalog", () => ({
+  refreshSupercodeCatalog: () => Promise.resolve(),
 }))
 
 vi.mock("../../../shared/ui/Popover", () => ({
@@ -64,6 +64,7 @@ vi.mock("../../../shared/ui/Popover", () => ({
 }))
 
 import { ModelControlPills, ModelPicker } from "./ModelPicker"
+import { LOCAL_MODEL_SOURCE, ModelSourceContext } from "./modelSource"
 import { resetHarnessModelOverlays, saveRecentModelChoice, setHarnessModels } from "../model/models"
 
 let container: HTMLDivElement
@@ -119,6 +120,34 @@ function inputText(input: HTMLInputElement, value: string) {
 }
 
 describe("model picker", () => {
+  it("uses the execution directory for server readiness", () => {
+    const available = vi.fn(() => true)
+    const refresh = vi.fn()
+    act(() =>
+      root.render(
+        createElement(
+          ModelSourceContext.Provider,
+          {
+            value: { ...LOCAL_MODEL_SOURCE, available, refresh },
+          },
+          createElement(ModelPicker, {
+            harness: "claude",
+            model: "claude:sonnet-5",
+            values: {},
+            project: "/project",
+            directory: "/project/worktree",
+            onChange: vi.fn(),
+            onSettingsChange: vi.fn(),
+          }),
+        ),
+      ),
+    )
+
+    expect(available).toHaveBeenCalledWith("claude", "/project/worktree")
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click())
+    expect(refresh).toHaveBeenCalledWith(["claude"], "/project/worktree")
+  })
+
   it("shows the model name and effort in the combined picker", () => {
     setHarnessModels("claude", [
       {
@@ -252,81 +281,6 @@ describe("model picker", () => {
     expect(trigger.querySelector("span")?.textContent).toBe(visible)
     expect(trigger.getAttribute("aria-label")).toContain(name)
     expect(trigger.title).toContain(name)
-  })
-
-  it("lists Claude Opus 5.5 after Opus 5 in the built-in Claude catalog", () => {
-    act(() =>
-      root.render(
-        createElement(ModelPicker, {
-          harness: "claude",
-          model: "claude:opus-5-5",
-          values: {},
-          onChange: vi.fn(),
-          onSettingsChange: vi.fn(),
-        }),
-      ),
-    )
-
-    const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
-    expect(trigger.querySelector("span")?.textContent).toBe("Opus 5.5")
-    expect(trigger.getAttribute("aria-label")).toContain("Claude Opus 5.5")
-    expect(trigger.title).toContain("Claude Opus 5.5")
-
-    act(() => trigger.click())
-    const modelRow = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-      button.textContent?.startsWith("Model"),
-    )
-    if (modelRow) hover(modelRow)
-    const options = [...container.querySelectorAll('[role="option"]')].map((option) => option.textContent)
-    expect(options).toContain("Claude Opus 5.5")
-    expect(options.indexOf("Claude Opus 5.5")).toBe(options.indexOf("Claude Opus 5") + 1)
-  })
-
-  it("shows a saved Claude version's settings when only its alias is live", () => {
-    setHarnessModels("claude", [
-      {
-        id: "claude:opus",
-        harness: "claude",
-        name: "Opus 5.5",
-        nativeId: "opus",
-        aliasTarget: "claude-opus-5-5",
-        settings: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            kind: "select",
-            value: "high",
-            options: [{ value: "high", label: "High" }],
-          },
-          {
-            id: "fast",
-            label: "Fast",
-            kind: "toggle",
-            value: "false",
-            options: [
-              { value: "true", label: "On" },
-              { value: "false", label: "Off" },
-            ],
-          },
-        ],
-      },
-    ])
-    act(() =>
-      root.render(
-        createElement(ModelPicker, {
-          harness: "claude",
-          model: "claude:opus-5-5",
-          values: {},
-          onChange: vi.fn(),
-          onSettingsChange: vi.fn(),
-        }),
-      ),
-    )
-
-    act(() => container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click())
-    const rows = [...container.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent ?? "")
-    expect(rows.some((row) => row.startsWith("Effort"))).toBe(true)
-    expect(rows.some((row) => row.startsWith("Fast"))).toBe(true)
   })
 
   it("groups provider-scoped models by provider and searches provider names", () => {
@@ -1151,6 +1105,10 @@ describe("model picker", () => {
   })
 
   it("quick-switches between recently used models on right-click", () => {
+    setHarnessModels("claude", [
+      { id: "claude:sonnet-5", harness: "claude", name: "Sonnet 5", nativeId: "sonnet-5" },
+      { id: "claude:opus-5", harness: "claude", name: "Opus 5", nativeId: "opus-5" },
+    ])
     setHarnessModels("codex", [
       {
         id: "codex:gpt-5.6-sol",

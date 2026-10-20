@@ -154,6 +154,18 @@ describe("project return snapshots", () => {
 })
 
 describe("collectWorkspaceSnapshot", () => {
+  it("preserves legacy ownership when restoring an unmarked external session", () => {
+    const session = { ...chat("legacy", "/tmp"), serverHarnessProvider: undefined }
+    const tab = { ...newTab(session.id), id: "legacy-tab" }
+
+    const restored = hydrateWorkspaceSnapshot(
+      collectWorkspaceSnapshot([tab], [session], tab.id, "/tmp", new Map()),
+      new Map(),
+    )
+
+    expect(restored?.sessions[0]).toMatchObject({ harness: "claude", serverHarnessProvider: undefined })
+  })
+
   it("stores tabs, stubs, and the focused tab — not transcripts", () => {
     const session = chat("s1", "/tmp/a")
     session.worktreeCwd = "/tmp/a-worktrees/feature"
@@ -495,7 +507,7 @@ describe("hydrateWorkspaceSnapshot", () => {
     expect(continued.blocks.at(-1)?.turnModel).toEqual({
       harness: "codex",
       id: "codex:gpt-5.6-sol",
-      name: "GPT-5.6-Sol",
+      name: "gpt-5.6-sol",
     })
   })
 

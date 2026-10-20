@@ -28,6 +28,7 @@ import { Project } from "./project.js"
 import { SessionFork } from "./session-fork.js"
 import { Permission } from "./permission.js"
 import { Task } from "./task.js"
+import { Harness } from "./harness.js"
 
 export { FileAttachment }
 
@@ -66,6 +67,10 @@ export const Created = Event.durable({
     /** Host-supplied annotations resolved at creation, including any inherited from a parent. */
     metadata: SessionMetadata.pipe(optional),
     permissions: Permission.Ruleset.pipe(optional),
+    /** Absent only in historical event logs created before execution kinds existed. */
+    executionKind: Harness.ExecutionKind.pipe(optional),
+    /** Legacy compatibility only; new harness bindings are durable Harness events. */
+    harness: Harness.Binding.pipe(optional),
     version: Schema.String,
   },
 })

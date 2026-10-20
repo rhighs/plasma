@@ -1,27 +1,10 @@
-import { sessionConversationPage } from "../features/agent-app/model/sessionConversation"
-import { readAssistantConversation } from "../features/assistants/model/assistantConversation"
-import {
-  resumeAssistantUsageLimit,
-  switchAssistantUsageLimitAccount,
-} from "../features/assistants/model/assistantUsageLimit"
+import { resumeAssistantUsageLimit } from "../features/assistants/model/assistantUsageLimit"
 import { acknowledgeAssistantMessage, enqueueAssistantMessage } from "../features/assistants/model/assistantMessaging"
-import {
-  dismissQueuedAssistantSessionCompletion,
-  enqueueAssistantSessionCompletion,
-  assistantSessionCompletionResult,
-  AssistantSessionCompletionBatches,
-} from "../features/assistants/model/assistantSessionCompletion"
 import { acceptQuickLaunch } from "./model/quickLaunchSession"
 import { useWorkspaceNavigation } from "./hooks/useWorkspaceNavigation"
 import { useIdleSessionDetach } from "./hooks/useIdleSessionDetach"
 import { HarnessEventQueue } from "./model/harnessFlush"
 import { updateSessionState } from "./model/sessionState"
-import {
-  handleAgentApp,
-  canAccessAgentAppProject,
-  type AppSessionListing,
-  type AppSessionPlacement,
-} from "../features/agent-app/model/agentApp"
 import { submitWithSettlement } from "./model/managedSubmission"
 import { submitAfterProjectSync, type SubmissionAcceptance } from "./model/submissionAcceptance"
 import type { CiRepairRequest } from "../features/inbox/model/ciRepair"
@@ -32,12 +15,11 @@ import {
   orchestrationCheckoutCwd,
   orchestrationProjectCwd,
   orchestrator,
-  shellPath,
   workspaceIdentity,
   type ControlOutcome,
 } from "../features/orchestration/model/orchestration"
 import { modelsFor } from "../features/sessions/model/models"
-import { isHarnessAvailable } from "../integrations/harness/core/availability"
+import { isServerHarnessReady } from "../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import {
   completeOrchestrationProposal,
   completeOrRepairOrchestrationProposal,
@@ -78,9 +60,7 @@ import {
 import { useStableValue } from "../shared/hooks/useStableValue"
 import { Sidebar } from "./shell/Sidebar"
 import { ApprovalToasts } from "../features/sessions/ui/ApprovalToasts"
-import { HarnessUpdateNotice } from "../features/providers/ui/HarnessUpdateNotice"
 import { WhatsNewDialog } from "./shell/WhatsNewDialog"
-import { ProviderSignInDialog } from "../features/sessions/ui/ProviderSignInDialog"
 import { TitleBar, type Tab as TitleTab } from "./shell/TitleBar"
 import { WindowControls } from "./shell/WindowControls"
 import { AssistantOverview, type AssistantOverviewTab } from "../features/assistants/ui/AssistantOverview"
@@ -89,11 +69,9 @@ import { AssistantActivityView } from "../features/assistants/ui/AssistantActivi
 import {
   launchedSessionState,
   assistantSpawnedSessions,
-  recordAssistantSpawnedSession,
   type LaunchedSessionState,
   type LaunchedSessionView,
 } from "../features/assistants/model/assistantSpawnedSessions"
-import { groupAssistantTurns } from "../features/sessions/model/transcriptActivity"
 import {
   resolveAssistantActivity,
   type AssistantActivitySelection,
@@ -253,13 +231,9 @@ import {
   compactHarnessContext,
   rewindHarnessLastTurn,
   forgetHarnessSession,
-  generateHarnessTitle,
-  generateHarnessBranchName,
-  migrateAssistantCodexSession,
+  generateBranchName,
+  generateSessionTitle,
   isLiveHarness,
-  latestTurnNeedsHarnessLogin,
-  probeHarnessAvailability,
-  refreshHarnessCatalogs,
   registerBuiltinHarnesses,
   promoteLastAssistantToPlan,
   respondHarnessApproval,
@@ -268,17 +242,20 @@ import {
   runHarnessTextPrompt,
   sendHarnessTurn,
   steerHarnessTurn,
-  startHarnessBridge,
   stopHarnessSession,
-  configureHarnessIdlePark,
-  stopHarnessTextPrompts,
   stopStreaming,
   pickTextHarness,
   type ApprovalDecision,
   type HarnessEvent,
   type UserQuestionReply,
 } from "../integrations/harness"
-import { supportsHarnessLogin } from "../integrations/harness/core/authSupport"
+import { deleteHarnessSession } from "../integrations/harness/core/registry"
+import {
+  createServerHarnessRefreshLoop,
+  createServerHarnessSynchronizer,
+  reconcileServerHarnessSessions,
+} from "../integrations/harness/providers/supercode/serverHarnessDiscovery"
+import { createSupercodeTransport } from "../integrations/harness/providers/supercode/supercodeTransport"
 import {
   appendPreparingHandoff,
   buildDeterministicHandoff,
@@ -390,18 +367,13 @@ import { ADD_TO_CHAT_EVENT, type AddToChatRequest } from "../features/sessions/m
 import { createSessionRemover } from "../features/sessions/model/sessionRemoval"
 import { shouldGenerateSessionTitle } from "../features/sessions/model/sessionTitle"
 import {
-  DEFAULT_PROVIDER_ACCOUNT_ID,
-  providerAccountExists,
-  selectedProviderAccountId,
-  supportsProviderAccounts,
-  type ProviderAccountProvider,
-} from "../features/providers/model/providerAccounts"
-import {
   HARNESSES,
   HARNESS_LABEL,
   HARNESS_TITLE,
   canReplaceSessionTitle,
   formatSessionTitle,
+  isServerHarnessProvider,
+  serverHarnessProvider,
   sessionNeedsInput,
   newDefaultSession,
   newSession,
@@ -419,13 +391,10 @@ import {
   type LinkedWorkItem,
   type ModelTarget,
   type PlanBuildTarget,
-  type QueuedMessage,
   type RuntimeMode,
   type PlanStatus,
   type SecondOpinionMeta,
-  type AssistantSpawnedSession,
   type Session,
-  type UsageLimit,
   type WorkspaceMode,
 } from "../features/sessions/model/session"
 
@@ -443,8 +412,6 @@ import {
   resumeUsageLimitedSession,
   usageLimitResumeDue,
 } from "../features/sessions/model/usageLimit"
-import { fetchClaudeRateLimits, fetchCodexRateLimits } from "../features/providers/model/rateLimitsFetch"
-import { exhaustedWindowResetAt } from "../features/providers/model/rateLimits"
 import { dropContextWindow } from "../features/sessions/model/contextUsage"
 import {
   discardDraftSessionRecord,
@@ -503,7 +470,6 @@ import {
   type TabVisitHistory,
 } from "../features/workspace/model/tabVisitHistory"
 import { preparePrompt } from "../features/sessions/model/promptPreparation"
-import { consumeOperatorCommand, operatorEnabledInThread } from "../features/sessions/model/operatorCommand"
 import {
   createAssistant,
   findAssistant,
@@ -525,23 +491,17 @@ import {
   planAgentContext,
   assistantContext,
   assistantTurn,
-  readAgentFile,
   recordAgentContext,
-  writeAgentFile,
 } from "../features/assistants/model/assistantFiles"
 import { useAssistantHabits } from "./hooks/useAssistantHabits"
 import { useFloatingAssistant } from "./hooks/useFloatingAssistant"
 import {
   dropRelays,
   habitPostsContext,
-  habitRunAssistant,
   isHabitRun,
-  noteHabitRunLaunch,
   relayApproval,
   takeRelayedApproval,
-  loadHabits,
   unseenHabitPosts,
-  updateHabits,
 } from "../features/assistants/model/assistantHabits"
 import {
   loadAssistantRotation,
@@ -564,21 +524,12 @@ import {
 } from "../features/sessions/model/sessionFolders"
 import {
   ADD_NOTE_TO_CHAT_EVENT,
-  NOTES_CHANGED_EVENT,
   composeNoteMessage,
   loadNotes,
   noteCardMeta,
-  upsertNote,
   type NoteComposerCard,
 } from "../features/notes"
-import {
-  getArtifact,
-  saveArtifact,
-  artifactCards,
-  recordArtifactCard,
-  removeArtifactCard,
-  ARTIFACT_DELETED_EVENT,
-} from "../features/artifacts/artifacts"
+import { artifactCards, removeArtifactCard, ARTIFACT_DELETED_EVENT } from "../features/artifacts/artifacts"
 import type { AssistantChangesRequest } from "../features/assistants/ui/AssistantChangesView"
 import {
   claimDueAutomations,
@@ -655,7 +606,6 @@ import {
   subscribeAssistantsEnabled,
   loadDiffViewer,
   loadFollowUpBehavior,
-  loadIdleAgentLimit,
   loadKeybindingOverrides,
   loadSettingsSection,
   keybindingPressed,
@@ -839,7 +789,14 @@ function withHarnessChoice(
         ? HARNESS_LABEL[harness]
         : formatSessionTitle(harness, sessionDisplayTitle(session.title, session.harness)),
     ...(session.model === model ? {} : { context: dropContextWindow(session.context) }),
-    ...(session.harness === harness ? {} : { providerSessionId: undefined, providerAccountId: undefined }),
+    ...(session.harness === harness
+      ? {}
+      : {
+          providerSessionId: undefined,
+          ...(isServerHarnessProvider(harness)
+            ? { serverHarnessProvider: harness }
+            : { serverHarnessProvider: undefined }),
+        }),
   }
 }
 
@@ -859,9 +816,7 @@ function withPlanBuildTarget(session: Session, target: PlanBuildTarget): Session
       ...(plan.restoreProviderSessionId
         ? { providerSessionId: plan.restoreProviderSessionId }
         : { providerSessionId: undefined }),
-      ...(plan.restoreProviderAccountId
-        ? { providerAccountId: plan.restoreProviderAccountId }
-        : { providerAccountId: undefined }),
+      ...(plan.restoreServerHarnessProvider ? { serverHarnessProvider: plan.restoreServerHarnessProvider } : {}),
     }
   }
   if (plan.kind === "empty") {
@@ -883,6 +838,20 @@ function filesInWorkspaceTabs(tabs: readonly WorkspaceTab[]): FilePaneTab[] {
     ...tab.editorPanes.flatMap((pane) => pane.files),
     ...(tab.terminalPanes ?? []).flatMap((pane) => pane.files),
   ])
+}
+
+async function deleteServerHarnessSession(session: Session): Promise<void> {
+  const provider = serverHarnessProvider(session)
+  if (!provider) return
+  await deleteHarnessSession({
+    harness: session.harness,
+    sessionId: session.id,
+    serverHarnessProvider: provider,
+    providerSessionId: session.providerSessionId,
+    cwd: sessionWorkCwd(session),
+    neverAdmitted:
+      !session.providerSessionId && session.blocks.length === 0 && !session.queuedMessages?.length && !session.busy,
+  })
 }
 
 /** Stable empty tab list for the title bar while an Assistant is in full view. */
@@ -921,6 +890,10 @@ function titleTabsEqual(a: TitleTab[], b: TitleTab[]): boolean {
 
 // Register capabilities before composer hooks choose their discovery strategy.
 registerBuiltinHarnesses()
+
+// Discovery is a client of the public server API. It owns no local provider
+// process, and it only hydrates sessions the server explicitly marks as harnesses.
+const serverHarnessSynchronizer = createServerHarnessSynchronizer(createSupercodeTransport())
 
 type AppProps = {
   windowTransfer?: WindowTransferPayload | null
@@ -1121,22 +1094,6 @@ function Workspace({
   const leaveCoveringAssistant = useCallback(() => {
     if (assistantViewIdRef.current) closeAssistantView()
   }, [closeAssistantView])
-  const [providerSignInRequest, setProviderSignInRequest] = useState<{
-    key: string
-    sessionId: string
-    harness: HarnessId
-  } | null>(null)
-  const seenProviderSignInRequestsRef = useRef<Set<string> | null>(null)
-  const seenProviderSignInRequests =
-    seenProviderSignInRequestsRef.current ??
-    (seenProviderSignInRequestsRef.current = new Set(
-      sessions.flatMap((session) => {
-        if (!supportsHarnessLogin(session.harness) || !latestTurnNeedsHarnessLogin(session.blocks)) {
-          return []
-        }
-        return [providerSignInRequestKey(session)]
-      }),
-    ))
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>(loadSettingsSection)
   const [settingsAnchor, setSettingsAnchor] = useState<SettingsAnchor | null>(null)
   const [notificationProjectPath, setNotificationProjectPath] = useState<string | null>(null)
@@ -1181,7 +1138,6 @@ function Workspace({
   const queueDispatchingRef = useRef(new Set<string>())
   const [queueDispatchVersion, setQueueDispatchVersion] = useState(0)
   const usageResumingRef = useRef(new Set<string>())
-  const usageResetLookups = useRef(new WeakSet<UsageLimit>())
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
   const dirtyFilesRef = useRef(dirtyFiles)
@@ -1192,6 +1148,29 @@ function Workspace({
   projectTerminalFocusedRef.current = projectTerminalFocused
   const activeTabIdRef = useRef(activeTabId)
   activeTabIdRef.current = activeTabId
+  const serverHarnessRefresh = useRef<ReturnType<typeof createServerHarnessRefreshLoop> | null>(null)
+
+  const syncServerHarnesses = useCallback(async () => {
+    const discovered = await serverHarnessSynchronizer.discover()
+    const reconciliation = reconcileServerHarnessSessions(sessionsRef.current, discovered)
+    bindResumedSessions(reconciliation.bound)
+    if (reconciliation.changed) {
+      sessionsRef.current = reconciliation.sessions
+      setSessions(reconciliation.sessions)
+    }
+    const directories = new Set(
+      reconciliation.bound.filter((session) => looksLikeProject(session.cwd)).map((session) => session.cwd),
+    )
+    if (directories.size === 0) return
+    setRecents((current) => {
+      let next = current
+      for (const directory of directories) {
+        if (next.some((project) => sameProjectPath(project.path, directory))) continue
+        next = rememberProject(directory)
+      }
+      return next
+    })
+  }, [])
 
   useLayoutEffect(() => {
     const migration = detachAssistantTabs(tabs, sessions, activeTabId, projectCwd, (cwd) => newDefaultSession(cwd))
@@ -1206,6 +1185,28 @@ function Workspace({
       setAssistantViewId(migration.agentViewId)
     }
   }, [tabs, sessions, activeTabId, projectCwd])
+
+  // A server may keep work running while this window is closed. Reconcile
+  // globally at boot, whenever the window becomes visible, and every five
+  // seconds while visible. The loop serializes calls, so UI triggers cannot
+  // overlap server list/detail requests.
+  useEffect(() => {
+    const refresh = createServerHarnessRefreshLoop(syncServerHarnesses)
+    serverHarnessRefresh.current = refresh
+    refresh.refresh()
+    return () => {
+      if (serverHarnessRefresh.current === refresh) serverHarnessRefresh.current = null
+      refresh.dispose()
+    }
+  }, [syncServerHarnesses])
+
+  useEffect(() => {
+    const refresh = () => {
+      serverHarnessRefresh.current?.refresh()
+    }
+    window.addEventListener("focus", refresh)
+    return () => window.removeEventListener("focus", refresh)
+  }, [])
 
   const projectWorktree = useWorktreeFocus(projectCwd)
   /** Tab or session id -> the workspace it was opened or moved in. A tab
@@ -1328,7 +1329,6 @@ function Workspace({
         request.controller.abort()
       }
       btwRequestsRef.current.clear()
-      void stopHarnessTextPrompts()
     },
     [],
   )
@@ -1417,13 +1417,6 @@ function Workspace({
         },
       ),
   )
-  // Cap warm agent CLIs, sparing the conversations on screen.
-  useEffect(() => {
-    configureHarnessIdlePark({
-      limit: loadIdleAgentLimit,
-      keep: harnessEvents.isForeground,
-    })
-  }, [harnessEvents])
   const skipForgetSessionIds = useRef(new Set<string>())
   const importedSessionsApplied = useRef(false)
   const projectLocationSyncs = useRef(new Map<string, ReturnType<typeof synchronizeProjectLocation>>())
@@ -1479,7 +1472,6 @@ function Workspace({
 
   useEffect(() => {
     if (resumed?.sessions.length) bindResumedSessions(resumed.sessions)
-    const stopBridge = startHarnessBridge()
     const reap = () => {
       if (isAppQuitting()) return
       void persistQuitState(
@@ -1500,72 +1492,9 @@ function Workspace({
     return () => {
       window.removeEventListener("pagehide", reap)
       window.removeEventListener("beforeunload", reap)
-      stopBridge()
       harnessEvents.cancelScheduled()
     }
   }, [resumed, readProjectReturnMemory, harnessEvents])
-
-  useEffect(() => {
-    let cancelled = false
-    // Retain known existing Assistant threads before hiding their original entries.
-    // Sending a turn uses the same migration lock, so it can safely overlap.
-    void (async () => {
-      for (const assistant of listAssistants()) {
-        if (cancelled) return
-        if (!assistant.sessionId) continue
-        try {
-          const session =
-            sessionsRef.current.find((s) => s.id === assistant.sessionId) ?? (await getSession(assistant.sessionId))
-          if (!session || cancelled || sessionsRef.current.find((s) => s.id === session.id)?.busy) continue
-          const cwd = sessionWorkCwd(session)
-          if (!cwd || cwd === "~") continue
-          const threadIds = new Set<string>()
-          if (session.harness === "codex" && session.providerSessionId) threadIds.add(session.providerSessionId)
-          for (const block of session.blocks) {
-            for (const thread of block.btwThreads ?? []) {
-              if ((thread.harness ?? session.harness) === "codex" && thread.providerThreadId)
-                threadIds.add(thread.providerThreadId)
-            }
-          }
-          for (const threadId of threadIds) {
-            if (cancelled) return
-            await migrateAssistantCodexSession({
-              sessionId: session.id,
-              threadId,
-              cwd,
-              providerAccountId: session.providerAccountId,
-            })
-          }
-        } catch (error) {
-          // Keep the original context intact; the next native operation retries.
-          console.warn("Could not migrate saved Assistant Codex context", error)
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [assistantsSnap])
-
-  useEffect(() => {
-    void probeHarnessAvailability()
-    // Only the harnesses already in this window. Probing every installed CLI
-    // at boot left unused agents (especially Pi) running in the background.
-    const harnesses = [...new Set(sessionsRef.current.map((session) => session.harness))]
-    void refreshHarnessCatalogs(harnesses).then(() => {
-      setSessions((prev) =>
-        prev.map((session) => {
-          if (!isLiveHarness(session.harness)) return session
-          const resolved = resolveModel(session.harness, session.model)
-          const modelSettings = mergeModelSettings(resolved, session.modelSettings)
-          if (resolved.id === session.model && sameSettings(modelSettings, session.modelSettings)) {
-            return session
-          }
-          return { ...session, model: resolved.id, modelSettings }
-        }),
-      )
-    })
-  }, [])
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0]
   const active =
@@ -1712,59 +1641,6 @@ function Workspace({
   }
   const busySessionIds = busySessionIdsRef.current
 
-  /** Probe the active session's harness for its live model catalog whenever
-   * the active harness changes. Catalogs load lazily (probing spawns a CLI
-   * process) and the boot refresh runs before restored sessions land, so a
-   * fresh session would otherwise show only the built-in fallback model
-   * until the picker happened to be opened. Idempotent: refreshHarnessCatalogs
-   * dedupes via hasLiveCatalog and its inflight map. */
-  const activeHarness = active?.harness
-  useEffect(() => {
-    if (!activeHarness || !isLiveHarness(activeHarness)) return
-    void refreshHarnessCatalogs([activeHarness])
-  }, [activeHarness])
-
-  const usageProviders = useMemo(() => {
-    if (active?.harness === "claude" || active?.harness === "codex") {
-      return [active.harness]
-    }
-    return []
-  }, [active?.harness])
-  const usageSession = useMemo(() => {
-    if (!active) return undefined
-    return {
-      id: active.id,
-      harness: active.harness,
-      model: active.model,
-      authRequired: latestTurnNeedsHarnessLogin(active.blocks),
-      providerAccountId:
-        active.providerAccountId ??
-        (active.blocks.some((block) => block.role === "user") ? DEFAULT_PROVIDER_ACCOUNT_ID : undefined),
-    }
-  }, [active?.id, active?.harness, active?.model, active?.blocks, active?.providerAccountId])
-  const activeProviderSignInRequest = useMemo(() => {
-    if (!active || !supportsHarnessLogin(active.harness) || !latestTurnNeedsHarnessLogin(active.blocks)) {
-      return null
-    }
-    return {
-      key: providerSignInRequestKey(active),
-      sessionId: active.id,
-      harness: active.harness,
-    }
-  }, [active])
-  useEffect(() => {
-    if (!activeProviderSignInRequest) return
-    if (seenProviderSignInRequests.has(activeProviderSignInRequest.key)) {
-      return
-    }
-    seenProviderSignInRequests.add(activeProviderSignInRequest.key)
-    setProviderSignInRequest(activeProviderSignInRequest)
-  }, [activeProviderSignInRequest, seenProviderSignInRequests])
-  useEffect(() => {
-    if (providerSignInRequest && active?.id !== providerSignInRequest.sessionId) {
-      setProviderSignInRequest(null)
-    }
-  }, [active?.id, providerSignInRequest])
   const runningTerminals = useMemo(() => {
     const files: FilePaneTab[] = []
     const dock = findProjectTerminal(projectTerminals, projectCwd)
@@ -1852,7 +1728,6 @@ function Workspace({
     [promptableSessions, activeTabId, tabs, composerFocused, assistantViewId, assistantCovers],
   )
   const [reminderNoticesHeight, setReminderNoticesHeight] = useState(0)
-  const [harnessUpdateHeight, setHarnessUpdateHeight] = useState(0)
 
   useEffect(() => {
     syncDockBadge(sessions)
@@ -2174,9 +2049,8 @@ function Workspace({
     })
   }, [tabs])
 
-  // Tabs are views. Hidden idle sessions drop their child. A visible session
-  // keeps its child for a few minutes after a turn so follow-ups stay instant,
-  // then parks it and resumes on the next prompt.
+  // Tabs are views. Hiding an idle session releases only this window's server
+  // event binding; the server retains the session and its execution state.
   useIdleSessionDetach({
     sessions,
     sessionsRef,
@@ -2265,39 +2139,6 @@ function Workspace({
       setTabs((prev) => insertBesideActive(prev, tab, cwd))
     },
     [insertBesideActive],
-  )
-
-  const onSelectProviderAccount = useCallback(
-    (provider: ProviderAccountProvider, accountId: string) => {
-      const current = sessionsRef.current.find((session) => session.id === active?.id)
-      if (!current || current.harness !== provider) return
-
-      if (current.blocks.length === 0 && !current.busy) {
-        if (current.providerAccountId === accountId) return
-        updateSessionState(sessionsRef, setSessions, (sessions) =>
-          sessions.map((session) =>
-            session.id === current.id ? { ...session, providerAccountId: accountId } : session,
-          ),
-        )
-        return
-      }
-
-      const currentId = current.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID
-      if (currentId === accountId) return
-
-      // Provider thread ids are account-owned. Keep the current conversation
-      // pinned to its account and open a clean one for the selected profile.
-      const session = {
-        ...newSession(current.harness, current.cwd, current.model, current.runtimeMode, current.modelSettings),
-        providerAccountId: accountId,
-      }
-      const tab = newTab(session.id)
-      updateSessionState(sessionsRef, setSessions, (sessions) => [...sessions, session])
-      appendTab(tab, current.cwd)
-      setActiveTabId(tab.id)
-      setComposerFocused(true)
-    },
-    [active?.id, appendTab],
   )
 
   const onOpenWhatsNew = useCallback((version: string) => {
@@ -3742,14 +3583,18 @@ function Workspace({
       loadedSessionCache.current.delete(sessionId)
       const appeared = sessionsRef.current.find((session) => session.id === sessionId)
       if (appeared) return appeared
-      if (!restored.worktreeRemoved && restored.providerSessionId && isLiveHarness(restored.harness)) {
+      if (
+        !restored.worktreeRemoved &&
+        restored.providerSessionId &&
+        isLiveHarness(restored.harness, restored.serverHarnessProvider)
+      ) {
         bindHarnessSession(
           restored.harness,
           restored.id,
           restored.providerSessionId,
           sessionWorkCwd(restored),
-          restored.providerAccountId,
           restored.blocks,
+          restored.serverHarnessProvider,
         )
       }
       lastPersisted.current.set(restored.id, persistFingerprint(restored))
@@ -3904,6 +3749,7 @@ function Workspace({
       try {
         await stopSessionForRemoval(id)
         const stopped = sessionsRef.current.find((session) => session.id === id) ?? current
+        await deleteServerHarnessSession(stopped)
         await Promise.all(sessionChildHarnesses(stopped).map((harness) => forgetHarnessSession(harness, id)))
         const imagePaths = stopped.blocks.flatMap((block) =>
           block.role === "image" && block.image ? [block.image.path] : [],
@@ -4027,6 +3873,7 @@ function Workspace({
             return stopped
           },
           remove: async (stopped) => {
+            await deleteServerHarnessSession(stopped)
             await Promise.all(sessionChildHarnesses(stopped).map((harness) => forgetHarnessSession(harness, sessionId)))
             await flushSessionCheckpoint(sessionId)
             const imagePaths = stopped.blocks.flatMap((block) =>
@@ -4404,8 +4251,8 @@ function Workspace({
               session.id,
               pending.fromProviderSessionId,
               sessionWorkCwd(session),
-              pending.fromProviderAccountId,
               session.blocks,
+              pending.fromServerHarnessProvider,
             )
           }
         }
@@ -5573,9 +5420,7 @@ function Workspace({
             ...(plan.restoreProviderSessionId
               ? { providerSessionId: plan.restoreProviderSessionId }
               : { providerSessionId: undefined }),
-            ...(plan.restoreProviderAccountId
-              ? { providerAccountId: plan.restoreProviderAccountId }
-              : { providerAccountId: undefined }),
+            ...(plan.restoreServerHarnessProvider ? { serverHarnessProvider: plan.restoreServerHarnessProvider } : {}),
           }
         } else if (plan.kind === "empty") {
           next = { ...next, pendingSwitch: undefined }
@@ -5780,47 +5625,16 @@ function Workspace({
       saveRecentModelChoice(current.harness, current.model)
       const initialWorkCwd = sessionWorkCwd(current)
       const createDraftWorktree = !current.worktreeCwd && current.workspaceMode === "worktree"
-      const accountProvider = supportsProviderAccounts(current.harness) ? current.harness : undefined
-      const providerAccountId = accountProvider
-        ? (current.providerAccountId ?? selectedProviderAccountId(accountProvider, current.cwd))
-        : undefined
-      if (accountProvider && providerAccountId && !providerAccountExists(accountProvider, providerAccountId)) {
-        enqueueHarnessEvent(sessionId, {
-          type: "session.error",
-          message:
-            "This conversation uses a removed provider account. Switch accounts from the usage control to start a new conversation.",
-        })
-        flushHarnessEvents()
-        return false
-      }
       const submittedText = intent === "build" ? "Build approved plan" : text
-      const operatorCommand = consumeOperatorCommand(submittedText)
-      if (
-        operatorCommand.matched &&
-        (intent !== "default" || current.orchestrationLeadId || current.inboxAsk || orchestrator.run(sessionId))
-      ) {
-        enqueueHarnessEvent(sessionId, {
-          type: "status",
-          text: "Use /operator from a regular session turn, outside an orchestration run.",
-        })
-        flushHarnessEvents()
-        return false
-      }
-      // The Assistant has app access in every turn, without the command.
       const assistant = isAssistantSession(sessionId)
       const queuedAssistantMessage =
         assistant && options?.queuedMessageId
           ? current.queuedMessages?.find((message) => message.id === options.queuedMessageId)
           : undefined
-      const operatorAccess = operatorCommand.matched || assistant || operatorEnabledInThread(current.blocks)
-      const assistantFirstTurn = assistant && !current.blocks.some((block) => block.role === "user" && !block.draft)
-      const promptText = operatorCommand.matched
-        ? operatorCommand.text.trim() || "Explain what you can do in Supercode with the app CLI."
-        : submittedText
-      const rawCommand = !operatorCommand.matched && isNativeCommandPrompt(submittedText, current.harness)
+      const rawCommand = isNativeCommandPrompt(submittedText, current.harness)
       const ciContext = options?.ciRepair?.prompt ?? options?.ciContext
       const harnessText =
-        options?.ciRepair?.prompt ?? (rawCommand ? submittedText : composeNoteMessage(noteCard, promptText))
+        options?.ciRepair?.prompt ?? (rawCommand ? submittedText : composeNoteMessage(noteCard, submittedText))
 
       const pendingSwitch = pendingComposerSwitch(current)
 
@@ -5856,7 +5670,11 @@ function Workspace({
 
       if (assistant && current.busy && options?.queuedMessageId) {
         const message = current.queuedMessages?.find((entry) => entry.id === options.queuedMessageId)
-        if (!message || !canSteerQueuedHead(current) || !canSteerHarness(current.harness) || operatorCommand.matched)
+        if (
+          !message ||
+          !canSteerQueuedHead(current) ||
+          !canSteerHarness(current.harness, current.serverHarnessProvider)
+        )
           return false
         const gen = turnGen.current.get(sessionId)
         const change = (update: (session: Session) => Session) => {
@@ -5883,6 +5701,7 @@ function Workspace({
           steer: (prepared) =>
             steerHarnessTurn({
               harness: current.harness,
+              serverHarnessProvider: current.serverHarnessProvider,
               sessionId,
               cwd: initialWorkCwd,
               model: current.model,
@@ -5914,18 +5733,11 @@ function Workspace({
       }
 
       if (current.busy && !pendingSwitch) {
-        if (operatorCommand.matched && options?.queuedMessageId && options.followUpBehavior === "steer") {
-          enqueueHarnessEvent(sessionId, {
-            type: "status",
-            text: "/operator starts a new turn after the current turn finishes.",
-          })
-          flushHarnessEvents()
-          return false
-        }
-        const steerable = isLiveHarness(current.harness) && canSteerHarness(current.harness)
+        const steerable =
+          isLiveHarness(current.harness, current.serverHarnessProvider) &&
+          canSteerHarness(current.harness, current.serverHarnessProvider)
         const followUpBehavior = resolveFollowUpBehavior(current, {
           intent,
-          operatorCommand: operatorCommand.matched,
           assistant,
           steerable,
           behavior: options?.followUpBehavior ?? loadFollowUpBehavior(),
@@ -5996,6 +5808,7 @@ function Workspace({
             })
             await steerHarnessTurn({
               harness: current.harness,
+              serverHarnessProvider: current.serverHarnessProvider,
               sessionId,
               cwd: initialWorkCwd,
               model: current.model,
@@ -6098,21 +5911,14 @@ function Workspace({
         canReplaceSessionTitle(current.title, current.harness, HARNESS_LABEL[current.harness]) || !!draftBlock
       const titleSeed =
         isFirstTurn && !current.inboxCard && !current.noteCard && placeholderTitle
-          ? titleFromPrompt(operatorCommand.matched ? promptText : submittedText, current.harness, attachments)
+          ? titleFromPrompt(submittedText, current.harness, attachments)
           : current.title
       const visible = displayAttachments(attachments)
       const card = options?.secondOpinion ?? (handoffCard ? handoffTurnCard(handoffCard) : undefined)
-      const visibleText = operatorCommand.matched
-        ? promptText
-        : card?.kind === "handoff"
-          ? submittedText
-          : card
-            ? SECOND_OPINION_TITLE
-            : submittedText
+      const visibleText = card?.kind === "handoff" ? submittedText : card ? SECOND_OPINION_TITLE : submittedText
       const cards = {
         ...(rawCommand ? undefined : userTurnCards(noteCard, card)),
         ...(ciContext ? { ciContext } : {}),
-        ...(operatorCommand.matched ? { supercode: true } : {}),
         ...(intent === "plan" || intent === "orchestrate" ? { intent } : {}),
         ...(options?.appRequestId ? { appRequestId: options.appRequestId } : {}),
         // The orchestrator writes these turns, not the user; hide them.
@@ -6121,7 +5927,7 @@ function Workspace({
           ? { assistantSessionCompletion: options.assistantSessionCompletion }
           : {}),
       }
-      const live = isLiveHarness(current.harness)
+      const live = isLiveHarness(current.harness, current.serverHarnessProvider)
       const queuedHandoff = live && !pendingSwitch ? pendingHandoff(current) : null
 
       if (pendingSwitch && current.busy) {
@@ -6145,7 +5951,6 @@ function Workspace({
             const titled = isFirstTurn ? titleSeed : selected.title
             let next: Session = {
               ...selected,
-              providerAccountId,
               usageLimit: undefined,
               worktreePreparing: createDraftWorktree ? true : selected.worktreePreparing,
               inboxCard: rawCommand || options?.ciRepair ? s.inboxCard : undefined,
@@ -6197,7 +6002,7 @@ function Workspace({
                   {
                     id: crypto.randomUUID(),
                     role: "system",
-                    text: `${next.harness} is not connected yet — install and sign in to that provider, then retry.`,
+                    text: `${HARNESS_TITLE[next.harness]} is not ready on the Supercode server. Configure the server-owned harness, then reconnect and retry.`,
                     notice: "error",
                   },
                 ],
@@ -6239,11 +6044,10 @@ function Workspace({
           return
         }
         const titleMessage = harnessText || attachments.map((file) => file.name).join(", ")
-        void generateHarnessTitle(current.harness, {
+        void generateSessionTitle({
           sessionId,
           cwd: workCwd,
           message: titleMessage,
-          providerAccountId,
         })
           .then(async (generated) => {
             if (options?.refreshTitle && !isFirstTurn && turnGen.current.get(sessionId) !== gen) {
@@ -6283,7 +6087,7 @@ function Workspace({
         })
         return true
       }
-      if (editedResend && canRewindHarnessLastTurn(current.harness)) {
+      if (editedResend && canRewindHarnessLastTurn(current.harness, current.serverHarnessProvider)) {
         editedResends.start(sessionId)
         const locked = sessionsRef.current.map((session) =>
           session.id === sessionId ? { ...session, busy: true } : session,
@@ -6345,7 +6149,7 @@ function Workspace({
           notifyReviewChanged(sessionId)
 
           const branchMessage = harnessText || attachments.map((file) => file.name).join(", ")
-          void generateHarnessBranchName(pickTextHarness(current.harness), workCwd, branchMessage)
+          void generateBranchName(workCwd, branchMessage, current.serverHarnessProvider)
             .then(async (fragment) => {
               const branch = fragment ? namedWorktreeBranch(fragment) : null
               if (!branch) return
@@ -6363,7 +6167,7 @@ function Workspace({
         launchTitleGeneration(workCwd)
         if (turnGen.current.get(sessionId) !== gen) return
         if (proposalDraft && proposalId) {
-          const settings = await discoverOrchestrationSettings()
+          const settings = await discoverOrchestrationSettings({ directory: workCwd })
           if (turnGen.current.get(sessionId) !== gen) return
           proposalDraft = { ...proposalDraft, settings }
           const discovering = proposalDraft
@@ -6382,15 +6186,18 @@ function Workspace({
           : queuedHandoff
         if (pendingSwitch) {
           let agentText = ""
-          if (shouldAskOutgoingAgent(current) && isLiveHarness(pendingSwitch.from)) {
+          if (
+            shouldAskOutgoingAgent(current) &&
+            isLiveHarness(pendingSwitch.from, pendingSwitch.fromServerHarnessProvider)
+          ) {
             try {
               agentText = await requestOutgoingHandoff({
                 harness: pendingSwitch.from,
+                serverHarnessProvider: pendingSwitch.fromServerHarnessProvider,
                 sessionId,
                 cwd: workCwd,
                 model: pendingSwitch.fromModel,
                 modelSettings: pendingSwitch.fromSettings,
-                providerAccountId: pendingSwitch.fromProviderAccountId,
                 userRequest: text,
               })
             } catch {
@@ -6523,19 +6330,16 @@ function Workspace({
               ? planTurnPrompt(prompt)
               : prompt
           const earlier = queuedHandoff ? userMessagesAfterHandoff(current) : []
-          if (editedResend && canRewindHarnessLastTurn(current.harness)) {
+          if (editedResend && canRewindHarnessLastTurn(current.harness, current.serverHarnessProvider)) {
             try {
               await rewindHarnessLastTurn({
                 harness: current.harness,
+                serverHarnessProvider: current.serverHarnessProvider,
                 sessionId,
                 cwd: workCwd,
                 model: current.model,
                 modelSettings: current.modelSettings,
-                providerAccountId,
                 runtimeMode: current.runtimeMode,
-                ephemeral: current.ephemeral === true,
-                codexStore: assistant ? "assistant" : undefined,
-                controlsAgents: operatorAccess || orchestrator.run(sessionId)?.status === "active",
                 ...(editedProviderTurnId ? { providerTurnId: editedProviderTurnId } : {}),
                 onEvent: (event) => {
                   if (turnGen.current.get(sessionId) !== gen) return
@@ -6570,19 +6374,13 @@ function Workspace({
           const sendTurn = (text: string, turnAttachments = prepared) =>
             sendHarnessTurn({
               harness: current.harness,
+              serverHarnessProvider: current.serverHarnessProvider,
               sessionId,
               cwd: workCwd,
               model: current.model,
               modelSettings: current.modelSettings,
-              providerAccountId,
               runtimeMode: current.runtimeMode,
-              ephemeral: current.ephemeral === true,
-              codexStore: assistant ? "assistant" : undefined,
               intent: intent === "orchestrate" ? "plan" : intent,
-              // A /operator user turn enables app access for this thread;
-              // orchestration leads retain their separate control access.
-              controlsAgents: operatorAccess || orchestrator.run(sessionId)?.status === "active",
-              appAccess: operatorAccess,
               text,
               attachments: turnAttachments,
               ...(editedResend ? { onAccepted: acceptEditedResend } : {}),
@@ -6598,14 +6396,6 @@ function Workspace({
             ),
           )
           if (assistantRotation) {
-            if (current.harness === "codex" && current.providerSessionId) {
-              await migrateAssistantCodexSession({
-                sessionId,
-                threadId: current.providerSessionId,
-                cwd: workCwd,
-                providerAccountId,
-              })
-            }
             await forgetHarnessSession(current.harness, sessionId)
             const fresh = (session: Session) =>
               session.id === sessionId
@@ -6620,8 +6410,8 @@ function Workspace({
             setSessions((prev) => prev.map(fresh))
             saveAssistantRotation(sessionId, assistantRotation.rotation)
           }
-          // The agent's soul and memory live in its folder. A native session
-          // is handed them once, and memory again only when it changes.
+          // The agent's soul and memory live in its folder. The server session
+          // receives them once, and memory again only when it changes.
           const assistantRecord = assistant ? assistantForSession(sessionId) : undefined
           const agentLook = assistantRecord ? assistantLook(assistantRecord) : undefined
           const agentFiles = assistantRecord
@@ -6639,11 +6429,10 @@ function Workspace({
           const agentPlan = handedFiles
             ? planAgentContext(sessionId, current.providerSessionId, handedFiles)
             : undefined
-          const handAgent = agentPlan ? agentPlan.soul : assistantFirstTurn
           // What the app adds to the user's message rather than them.
           const appContext: string[] = []
           if (assistantRotation) {
-            appContext.push(assistantRotation.brief(sessionId))
+            appContext.push(assistantRotation.brief())
           }
           // Habit posts land in the chat outside any turn, so the Assistant's
           // session has not seen them; the next message carries them once.
@@ -6653,12 +6442,6 @@ function Workspace({
           }
           if (agentFiles && agentLook && agentPlan && (agentPlan.soul || agentPlan.memory)) {
             appContext.push(assistantContext(agentLook, agentFiles, agentPlan))
-          }
-          if (operatorCommand.matched || handAgent) {
-            const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`
-            appContext.push(
-              `<supercode_app>\n${handAgent ? "App access is always enabled in this thread." : "The user's Operator command enables app access in this thread, including later turns without the command."} You can start session tabs or split session panes right or down, list and create project worktrees, choose a new session's checkout, read, continue, stop, archive or delete other project sessions, save unsent drafts, organize session folders, and read or write saved notes through its local CLI. Run \`${cli} --help\` when you need the exact commands and JSON fields. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</supercode_app>`,
-            )
           }
           // An Assistant reads who it is ahead of the message, so it never takes it
           // for something the user pasted. A command must stay first.
@@ -6905,7 +6688,10 @@ function Workspace({
       }),
     remove: async (id) => {
       const open = await stopSessionForRemoval(id)
-      if (open) await Promise.all(sessionChildHarnesses(open).map((harness) => forgetHarnessSession(harness, id)))
+      if (open) {
+        await deleteServerHarnessSession(open)
+        await Promise.all(sessionChildHarnesses(open).map((harness) => forgetHarnessSession(harness, id)))
+      }
       await deleteSession(id, [])
       sessionsRef.current = sessionsRef.current.filter((session) => session.id !== id)
       setSessions(sessionsRef.current)
@@ -7095,117 +6881,34 @@ function Workspace({
     [appendTab, focusOpenSession, submitSession],
   )
 
-  const queueAssistantSessionCompletion = useCallback(
-    async (assistantId: string, message: QueuedMessage, current: () => QueuedMessage | undefined = () => message) => {
-      if (!isAssistantSession(assistantId) || removingSessionIds.current.has(assistantId)) return
-      if (!(await ensureOpenSession(assistantId)) || removingSessionIds.current.has(assistantId)) return
-      setSessions((previous) => {
-        const latest = current()
-        return latest
-          ? previous.map((session) =>
-              session.id === assistantId ? enqueueAssistantSessionCompletion(session, latest) : session,
-            )
-          : previous
-      })
-    },
-    [ensureOpenSession],
-  )
-  const queueAssistantSessionCompletionRef = useRef(queueAssistantSessionCompletion)
-  queueAssistantSessionCompletionRef.current = queueAssistantSessionCompletion
-  const assistantCompletionBatches = useRef<AssistantSessionCompletionBatches | null>(null)
-  if (!assistantCompletionBatches.current) {
-    assistantCompletionBatches.current = new AssistantSessionCompletionBatches((assistantId, message, current) =>
-      queueAssistantSessionCompletionRef.current(assistantId, message, current),
-    )
-  }
-  useEffect(() => {
-    assistantCompletionBatches.current!.closeInactive(({ assistantId, turn }) => {
-      const assistant = sessionsRef.current.find((session) => session.id === assistantId)
-      return !!assistant?.busy && turnGen.current.get(assistantId) === turn
-    })
-  }, [sessions])
-
   const launchQuickSession = useCallback(
-    (
-      launch: QuickLaunch,
-      deliveryId: string,
-      placement?: AppSessionPlacement,
-      onSettled?: (outcome: ControlOutcome) => void,
-      openTab?: boolean,
-    ) =>
-      acceptQuickLaunch(
-        launch,
-        deliveryId,
-        {
-          getSessions: () => sessionsRef.current,
-          updateSessions: (update) => {
-            sessionsRef.current = update(sessionsRef.current)
-            // Compose with submission's queued transcript updates.
-            setSessions(update)
-          },
-          appendTab,
-          placeSession: (sessionId, target, cwd) => {
-            const anchor = sessionsRef.current.find((session) => session.id === target.besideSessionId)
-            const tab = tabsRef.current.find((entry) => leafIds(entry.layout).includes(target.besideSessionId))
-            if (!anchor || !sameProjectPath(anchor.cwd, cwd) || !tab)
-              throw new Error("The target session must be open in this project")
-            const nextTabs = tabsRef.current.map((entry) =>
-              entry.id === tab.id
-                ? {
-                    ...entry,
-                    layout: splitPane(entry.layout, target.besideSessionId, target.direction, sessionId),
-                    focusedId: launch.reveal ? sessionId : entry.focusedId,
-                    diffFocused: launch.reveal ? false : entry.diffFocused,
-                  }
-                : entry,
-            )
-            tabsRef.current = nextTabs
-            setTabs(nextTabs)
-            return tab.id
-          },
-          setProjectCwd,
-          setRecents,
-          revealTab: (id, cwd) => {
-            setActiveTabId(id)
-            setComposerFocused(false)
-            setSearchViewOpen(false)
-            setInboxViewOpen(false)
-            setNotesViewOpen(false)
-            setAutomationsViewOpen(false)
-            setSidebarTab("sessions", cwd)
-          },
-          submit: (id, text, attachments, options) =>
-            onSettled
-              ? submitWithSettlement({
-                  submit: (settle) =>
-                    submitSession(id, text, attachments, {
-                      ...options,
-                      appRequestId: deliveryId,
-                      onSettled: settle,
-                    }),
-                  onSettled,
-                  rejectionMessage: "The monitored session could not start.",
-                })
-              : submitSession(id, text, attachments, options),
-          saveDraft: (id, prompt, attachments, requestId) =>
-            flushSync(() => onSaveDraft(id, prompt, attachments, requestId)),
+    (launch: QuickLaunch, deliveryId: string) =>
+      acceptQuickLaunch(launch, deliveryId, {
+        getSessions: () => sessionsRef.current,
+        updateSessions: (update) => {
+          sessionsRef.current = update(sessionsRef.current)
+          // Compose with submission's queued transcript updates.
+          setSessions(update)
         },
-        placement,
-        openTab,
-      ),
+        appendTab,
+        setProjectCwd,
+        setRecents,
+        revealTab: (id, cwd) => {
+          setActiveTabId(id)
+          setComposerFocused(false)
+          setSearchViewOpen(false)
+          setInboxViewOpen(false)
+          setNotesViewOpen(false)
+          setAutomationsViewOpen(false)
+          setSidebarTab("sessions", cwd)
+        },
+        submit: (id, text, attachments, options) => submitSession(id, text, attachments, options),
+        saveDraft: (id, prompt, attachments, requestId) =>
+          flushSync(() => onSaveDraft(id, prompt, attachments, requestId)),
+      }),
     [appendTab, submitSession, onSaveDraft],
   )
   useQuickComposerLaunches(launchQuickSession)
-  const launchQuickSessionRef = useRef(launchQuickSession)
-  launchQuickSessionRef.current = launchQuickSession
-  const submitSessionRef = useRef(submitSession)
-  submitSessionRef.current = submitSession
-  const saveDraftRef = useRef(onSaveDraft)
-  saveDraftRef.current = onSaveDraft
-  const ensureOpenSessionRef = useRef(ensureOpenSession)
-  ensureOpenSessionRef.current = ensureOpenSession
-
-  const appReceipts = useRef(new Map<string, { signature: string; promise: Promise<unknown> }>())
 
   const ensureAutomationRecovery = useCallback(() => {
     if (!automationRecoveryRef.current) {
@@ -7358,8 +7061,7 @@ function Workspace({
           canDispatchQueuedHead(session) ||
           (assistantForSession(session.id) &&
             canAutoSteerQueuedHead(session, loadFollowUpBehavior()) &&
-            canSteerHarness(session.harness) &&
-            !consumeOperatorCommand(queued[0].text).matched)
+            canSteerHarness(session.harness, session.serverHarnessProvider))
         ) ||
         queueDispatchingRef.current.has(session.id)
       ) {
@@ -7383,8 +7085,7 @@ function Workspace({
               canDispatchQueuedHead(latest) ||
               (assistantForSession(latest.id) &&
                 canAutoSteerQueuedHead(latest, loadFollowUpBehavior()) &&
-                canSteerHarness(latest.harness) &&
-                !consumeOperatorCommand(head.text).matched)
+                canSteerHarness(latest.harness, latest.serverHarnessProvider))
             )
           ) {
             queueDispatchingRef.current.delete(session.id)
@@ -7592,6 +7293,7 @@ function Workspace({
     (sessionId: string) => {
       const session = sessionsRef.current.find((entry) => entry.id === sessionId)
       if (!session?.usageLimit || session.busy) return
+      if (!session.serverHarnessProvider) return
       if (isAssistantSession(sessionId)) {
         setSessions((prev) => prev.map((entry) => (entry.id === sessionId ? resumeAssistantUsageLimit(entry) : entry)))
         return
@@ -7602,20 +7304,6 @@ function Workspace({
     [onSubmit, onUsageLimitDismiss],
   )
 
-  const onUsageLimitAccountChange = useCallback((sessionId: string, accountId: string) => {
-    const session = sessionsRef.current.find((entry) => entry.id === sessionId)
-    if (
-      !session ||
-      !isAssistantSession(sessionId) ||
-      !supportsProviderAccounts(session.harness) ||
-      !providerAccountExists(session.harness, accountId)
-    )
-      return
-    setSessions((prev) =>
-      prev.map((entry) => (entry.id === sessionId ? switchAssistantUsageLimitAccount(entry, accountId) : entry)),
-    )
-  }, [])
-
   const [usageLimitTick, setUsageLimitTick] = useState(0)
   useEffect(() => {
     const now = Date.now()
@@ -7623,6 +7311,9 @@ function Workspace({
     const scheduled = new Set<string>()
     let nextCheck = Number.POSITIVE_INFINITY
     for (const session of sessions) {
+      // Read-only legacy desktop sessions cannot resume. The server bridge is
+      // the only path allowed to receive a follow-up after its reset.
+      if (!session.serverHarnessProvider) continue
       const limit = session.usageLimit
       if (!limit?.resumeAtReset || limit.resetsAt == null) continue
       if (!usageLimitResumeDue(session, now)) {
@@ -7653,34 +7344,6 @@ function Workspace({
       for (const id of scheduled) usageResumingRef.current.delete(id)
     }
   }, [onUsageLimitResume, sessions, usageLimitTick])
-
-  // The stream does not always say when the limit resets; ask the provider.
-  useEffect(() => {
-    for (const session of sessions) {
-      const limit = session.usageLimit
-      if (!limit || limit.resetsAt != null) continue
-      if (usageResetLookups.current.has(limit)) continue
-      const fetchLimits =
-        session.harness === "claude"
-          ? fetchClaudeRateLimits
-          : session.harness === "codex"
-            ? fetchCodexRateLimits
-            : undefined
-      if (!fetchLimits) continue
-      usageResetLookups.current.add(limit)
-      void fetchLimits(session.providerAccountId).then((limits) => {
-        const resetsAt = exhaustedWindowResetAt(limits)
-        if (resetsAt == null) return
-        setSessions((prev) =>
-          prev.map((entry) =>
-            entry.id === session.id && entry.usageLimit === limit
-              ? { ...entry, usageLimit: { ...limit, resetsAt } }
-              : entry,
-          ),
-        )
-      })
-    }
-  }, [sessions])
 
   const openSessionBeside = useCallback(
     (sourceId: string, session: Session, cwd: string, focusComposer = false) => {
@@ -7874,12 +7537,12 @@ function Workspace({
 
       void runHarnessTextPrompt({
         harness,
+        ...(input.source.serverHarnessProvider === harness
+          ? { serverHarnessProvider: input.source.serverHarnessProvider }
+          : {}),
         cwd,
-        providerAccountId: input.source.providerAccountId,
         model: model || undefined,
         modelSettings: input.thread.modelSettings ?? input.source.modelSettings,
-        ephemeral: false,
-        codexStore: isAssistantSession(input.source.id) ? "assistant" : undefined,
         threadId: input.thread.providerThreadId,
         onThreadId: (providerThreadId) => {
           if (controller.signal.aborted) return
@@ -8218,7 +7881,7 @@ function Workspace({
   )
 
   const autoContinueKey = sessions
-    .filter((session) => canAutoContinue(session) && isLiveHarness(session.harness))
+    .filter((session) => canAutoContinue(session) && isLiveHarness(session.harness, session.serverHarnessProvider))
     .map((session) => session.id)
     .join("\n")
 
@@ -8230,7 +7893,7 @@ function Workspace({
     const timer = window.setTimeout(() => {
       for (const id of ids) {
         const session = sessionsRef.current.find((entry) => entry.id === id)
-        if (!session || !canAutoContinue(session) || !isLiveHarness(session.harness)) {
+        if (!session || !canAutoContinue(session) || !isLiveHarness(session.harness, session.serverHarnessProvider)) {
           continue
         }
         onSubmit(id, CONTINUE_PROMPT)
@@ -8244,7 +7907,7 @@ function Workspace({
       const current = sessionsRef.current.find((session) => session.id === sessionId)
       if (current && remoteProjectFor(current.cwd)) return remoteSessionActions(sessionId)?.compact() ?? false
       if (!current || current.busy || current.worktreeRemoved) return false
-      if (!canCompactHarnessContext(current.harness)) {
+      if (!canCompactHarnessContext(current.harness, current.serverHarnessProvider)) {
         const unsupported = sessionsRef.current.map((session) =>
           session.id === sessionId
             ? applyHarnessEvent(session, {
@@ -8275,20 +7938,12 @@ function Workspace({
         try {
           await compactHarnessContext({
             harness: current.harness,
+            serverHarnessProvider: current.serverHarnessProvider,
             sessionId,
             cwd: workCwd,
             model: current.model,
             modelSettings: current.modelSettings,
-            providerAccountId: supportsProviderAccounts(current.harness)
-              ? (current.providerAccountId ?? selectedProviderAccountId(current.harness, current.cwd))
-              : undefined,
             runtimeMode: current.runtimeMode,
-            ephemeral: current.ephemeral === true,
-            codexStore: isAssistantSession(sessionId) ? "assistant" : undefined,
-            controlsAgents:
-              isAssistantSession(sessionId) ||
-              operatorEnabledInThread(current.blocks) ||
-              orchestrator.run(sessionId)?.status === "active",
             onEvent: (event) => {
               if (turnGen.current.get(sessionId) !== gen) return
               enqueueHarnessEvent(sessionId, event)
@@ -8492,8 +8147,10 @@ function Workspace({
     orchestrator.bind({
       session: (id) => sessionsRef.current.find((session) => session.id === id),
       sessions: () => sessionsRef.current,
-      choices: () =>
-        HARNESSES.filter(isHarnessAvailable).map((harness) => ({
+      choices: (directory) =>
+        HARNESSES.filter(
+          (harness) => !isServerHarnessProvider(harness) || isServerHarnessReady(harness, directory),
+        ).map((harness) => ({
           harness,
           models: modelsFor(harness).map(({ id, name }) => ({ id, name })),
         })),
@@ -8586,8 +8243,8 @@ function Workspace({
             worker.id,
             worker.providerSessionId,
             sessionWorkCwd(worker),
-            worker.providerAccountId,
             worker.blocks,
+            worker.serverHarnessProvider,
           )
         await upsertSession(worker)
         const next = [...sessionsRef.current, worker]
@@ -8599,13 +8256,12 @@ function Workspace({
       integrateWorker: async (run, task) => {
         const fromCwd = task.workspace?.checkoutCwd
         if (!fromCwd) throw new Error("This worker's isolated checkout is unavailable")
-        const session = sessionsRef.current.find((entry) => entry.id === task.sessionId)
+        const session =
+          sessionsRef.current.find((entry) => entry.id === task.sessionId) ?? (await getSession(task.sessionId))
         if (session)
           await Promise.all(
             sessionChildHarnesses(session).map((harness) => stopHarnessSession(harness, task.sessionId)),
           )
-        await invoke("harness_kill", { sessionId: task.sessionId })
-        await invoke("control_turn_finished", { sessionId: task.sessionId })
         await flushSessionCheckpoint(task.sessionId)
         const listed = await listWorktrees(orchestrationCheckoutCwd(run))
         const workerTree = listed.worktrees.find((tree) => sameProjectPath(tree.path, fromCwd))
@@ -8645,16 +8301,13 @@ function Workspace({
 
         if (exists) {
           onStop(task.sessionId, true)
-          const session = sessionsRef.current.find((entry) => entry.id === task.sessionId)
+          const session =
+            sessionsRef.current.find((entry) => entry.id === task.sessionId) ?? (await getSession(task.sessionId))
           if (session) {
             await Promise.all(
               sessionChildHarnesses(session).map((harness) => stopHarnessSession(harness, task.sessionId)),
             )
           }
-          await invoke("harness_kill", { sessionId: task.sessionId })
-          await invoke("control_turn_finished", {
-            sessionId: task.sessionId,
-          })
           await flushSessionWrites()
           checkOpenWorktreeFiles(path)
           const removed = await removeOrchestrationWorktree(orchestrationCheckoutCwd(run), path)
@@ -8708,7 +8361,10 @@ function Workspace({
         const session = sessionsRef.current.find((entry) => entry.id === id)
         if (!session) throw new Error("This agent is no longer available")
         if (!session.busy) throw new Error("This agent is not running a turn; send it a fresh one with message.")
-        if (!isLiveHarness(session.harness) || !canSteerHarness(session.harness))
+        if (
+          !isLiveHarness(session.harness, session.serverHarnessProvider) ||
+          !canSteerHarness(session.harness, session.serverHarnessProvider)
+        )
           throw new Error(
             `${session.harness} cannot take guidance mid-turn. Wait for the turn to finish, then use message.`,
           )
@@ -8719,6 +8375,7 @@ function Workspace({
         setSessions(next)
         await steerHarnessTurn({
           harness: session.harness,
+          serverHarnessProvider: session.serverHarnessProvider,
           sessionId: id,
           cwd: sessionWorkCwd(session),
           model: session.model,
@@ -8735,17 +8392,9 @@ function Workspace({
         if (session) respondHarnessQuestion(session.harness, id, requestId, reply)
       },
       stop: async (id) => {
-        const session = sessionsRef.current.find((entry) => entry.id === id)
+        const session = sessionsRef.current.find((entry) => entry.id === id) ?? (await getSession(id))
         onStop(id, true)
-        try {
-          if (session)
-            await Promise.all(sessionChildHarnesses(session).map((harness) => stopHarnessSession(harness, id)))
-        } finally {
-          // Also reap processes left behind by a renderer reload, before the
-          // corresponding session has been restored in this window.
-          await invoke("harness_kill", { sessionId: id })
-          await invoke("control_turn_finished", { sessionId: id })
-        }
+        if (session) await Promise.all(sessionChildHarnesses(session).map((harness) => stopHarnessSession(harness, id)))
       },
     })
   }, [checkOpenWorktreeFiles, submitSession, onStop, flushHarnessEvents])
@@ -8753,356 +8402,6 @@ function Workspace({
   useEffect(() => {
     orchestrator.sync()
   }, [sessions])
-
-  const stopSessionRef = useRef(onStop)
-  stopSessionRef.current = onStop
-  const removeSessionRef = useRef(onRemoveHistorySession)
-  removeSessionRef.current = onRemoveHistorySession
-
-  useEffect(() => {
-    const listening = listen<{
-      id: string
-      namespace: string
-      sessionId: string
-      requestId: string
-      action: string
-      input: Record<string, unknown>
-    }>("supercode-control-request", ({ payload }) => {
-      const handle = async () => {
-        if (payload.namespace === "control") {
-          return orchestrator.handle(payload.sessionId, payload.requestId, payload.action, payload.input)
-        }
-        if (payload.namespace !== "app") throw new Error("Unknown CLI namespace")
-        const source = sessionsRef.current.find((session) => session.id === payload.sessionId)
-        if (!source || source.inboxAsk || source.orchestrationLeadId || orchestrator.run(source.id))
-          throw new Error("This session cannot use the Supercode app CLI")
-        const key = `${source.id}:${payload.requestId}`
-        const signature = JSON.stringify([payload.action, payload.input])
-        const previous = appReceipts.current.get(key)
-        if (previous) {
-          if (previous.signature !== signature) throw new Error("Request ID was already used with different input")
-          return previous.promise
-        }
-        const sourceAssistant = assistantForSession(source.id) ?? findAssistant(habitRunAssistant(source.id) ?? "")
-        const canAccessProject = (cwd: string) => canAccessAgentAppProject(source, cwd, sourceAssistant?.projects)
-        const sourceTurn = turnGen.current.get(source.id) ?? 0
-        const sourceTurns = isAssistantSession(source.id) ? groupAssistantTurns(source.blocks) : []
-        const sourceTurnId = sourceTurns[sourceTurns.length - 1]?.[0]?.id
-        const rememberSession = (entry: AssistantSpawnedSession) => {
-          // A habit run is thrown away when it ends; its launches go on the
-          // report it posts to the Assistant's chat instead.
-          if (isHabitRun(source.id)) {
-            noteHabitRunLaunch(source.id, entry)
-            return
-          }
-          if (!sourceTurnId) return
-          const next = sessionsRef.current.map((session) =>
-            session.id === source.id ? recordAssistantSpawnedSession(session, sourceTurnId, entry) : session,
-          )
-          if (next.every((session, index) => session === sessionsRef.current[index])) return
-          sessionsRef.current = next
-          setSessions(next)
-        }
-        const monitorCompletion = (
-          assistantId: string,
-          sessionId: string,
-          requestId: string,
-          project: string,
-          prompt: string,
-        ) => {
-          const settle = assistantCompletionBatches.current!.watch(
-            { assistantId, turn: sourceTurn },
-            requestId,
-            sessionId,
-            { awaitAcceptance: true },
-          )
-          return Object.assign(
-            (outcome: ControlOutcome) =>
-              settle(
-                assistantSessionCompletionResult({
-                  requestId,
-                  sessionId,
-                  project,
-                  prompt,
-                  outcome,
-                  session: sessionsRef.current.find((session) => session.id === sessionId),
-                }),
-              ),
-            { accept: settle.accept, discard: settle.discard },
-          )
-        }
-        const dismissCompletion = (sessionId: string) => {
-          if (!isAssistantSession(source.id)) return
-          assistantCompletionBatches.current!.dismissSession(source.id, sessionId)
-          flushSync(() =>
-            setSessions((previous) =>
-              previous.map((session) =>
-                session.id === source.id ? dismissQueuedAssistantSessionCompletion(session, sessionId) : session,
-              ),
-            ),
-          )
-        }
-        const promise = handleAgentApp(source, payload.requestId, payload.action, payload.input, {
-          start: async (launch, id, placement, notifyAssistantId) => {
-            const rememberLaunch = () => {
-              const created = sessionsRef.current.find((session) => session.id === id) ?? existing
-              rememberSession({
-                sessionId: id,
-                cwd: created?.cwd ?? launch.cwd,
-                title: created?.title ?? launch.prompt.trim().slice(0, 300),
-                harness: created?.harness ?? launch.harness,
-                model: created?.model ?? resolveModel(launch.harness, launch.model).id,
-              })
-            }
-            const open = sessionsRef.current.find((session) => session.id === id)
-            const stored = open ? null : await getSession(id)
-            const existing = open ?? stored
-            const previous = existing?.blocks.find((block) => block.appRequestId === id)
-            if (previous) {
-              if (previous.text !== launch.prompt || (!launch.draft && !!previous.draft))
-                throw new Error("Request ID was already used for another session launch")
-              rememberLaunch()
-              return
-            }
-            if (existing?.blocks.some((block) => block.role === "user" && !block.draft)) {
-              rememberLaunch()
-              return
-            }
-            if (existing && sessionDraftBlock(existing)) throw new Error("Session ID already has a different draft")
-            const onSettled = notifyAssistantId
-              ? monitorCompletion(notifyAssistantId, id, id, launch.cwd, launch.prompt)
-              : undefined
-            try {
-              // An Assistant's sessions open from its chat, not as workspace
-              // tabs, unless it places one beside an open pane.
-              await launchQuickSessionRef.current(
-                launch,
-                id,
-                placement,
-                onSettled,
-                !isAssistantSession(source.id) || !!placement,
-              )
-              rememberLaunch()
-              onSettled?.accept()
-            } catch (error) {
-              onSettled?.discard()
-              throw error
-            }
-          },
-          sessions: async (cwd): Promise<AppSessionListing[]> => {
-            const stored = await listSessionsByProject(cwd)
-            const byId = new Map<string, AppSessionListing>()
-            for (const session of stored) {
-              if (session.orchestrationLeadId) continue
-              byId.set(session.id, {
-                id: session.id,
-                title: session.title,
-                harness: session.harness,
-                model: session.model,
-                busy: false,
-                hasDraft: !!session.draft,
-                archived: !!session.archived,
-              })
-            }
-            for (const session of sessionsRef.current) {
-              if (session.orchestrationLeadId || isHabitRun(session.id) || !sameProjectPath(session.cwd, cwd)) continue
-              byId.set(session.id, {
-                id: session.id,
-                title: session.title,
-                harness: session.harness,
-                model: session.model,
-                busy: !!session.busy,
-                hasDraft: !!sessionDraftBlock(session),
-                archived: byId.get(session.id)?.archived ?? false,
-              })
-            }
-            return [...byId.values()]
-          },
-          session: async (id) => {
-            const target = sessionsRef.current.find((session) => session.id === id) ?? (await getSession(id))
-            return target && !target.orchestrationLeadId && canAccessProject(target.cwd) ? target : null
-          },
-          readConversation: async (target, options) =>
-            isAssistantSession(target.id)
-              ? readAssistantConversation(target, options)
-              : sessionConversationPage(target, options),
-          send: async (id, prompt, requestId, notifyAssistantId) => {
-            const target = await ensureOpenSessionRef.current(id)
-            if (!target || target.orchestrationLeadId || !canAccessProject(target.cwd) || orchestrator.run(id))
-              throw new Error("Session is unavailable in this project")
-            const rememberFollowUp = () => {
-              const current = sessionsRef.current.find((session) => session.id === id) ?? target
-              rememberSession({
-                sessionId: id,
-                cwd: current.cwd,
-                title: current.title,
-                harness: current.harness,
-                model: current.model,
-              })
-            }
-            const previous = target.blocks.find((block) => block.appRequestId === requestId)
-            if (previous) {
-              if (previous.text !== prompt) throw new Error("Request ID was already used with another prompt")
-              if (previous.draft) throw new Error("Request ID belongs to an unsent draft")
-              rememberFollowUp()
-              return { alreadySubmitted: true }
-            }
-            if (target.busy) throw new Error("Session is busy; try again when it finishes")
-            if (sessionDraftBlock(target)) throw new Error("Session already has a draft; send or remove it first")
-            const onSettled = notifyAssistantId
-              ? monitorCompletion(notifyAssistantId, id, requestId, target.cwd, prompt)
-              : undefined
-            const accepted = onSettled
-              ? await submitWithSettlement({
-                  submit: (onSettled) =>
-                    submitSessionRef.current(id, prompt, [], {
-                      appRequestId: requestId,
-                      onSettled,
-                    }),
-                  onSettled,
-                  rejectionMessage: "The monitored follow-up could not start.",
-                })
-              : await submitSessionRef.current(id, prompt, [], {
-                  appRequestId: requestId,
-                })
-            if (!accepted) {
-              onSettled?.discard()
-              throw new Error("Session could not accept the follow-up")
-            }
-            rememberFollowUp()
-            onSettled?.accept()
-            return { alreadySubmitted: false }
-          },
-          draft: async (id, prompt, requestId) => {
-            const target = await ensureOpenSessionRef.current(id)
-            if (!target || target.orchestrationLeadId || !canAccessProject(target.cwd) || orchestrator.run(id))
-              throw new Error("Session is unavailable in this project")
-            const previous = target.blocks.find((block) => block.appRequestId === requestId)
-            if (previous) {
-              if (previous.text !== prompt) throw new Error("Request ID was already used with another prompt")
-              return { alreadySaved: true, draft: !!previous.draft }
-            }
-            if (target.busy) throw new Error("Session is busy; try again when it finishes")
-            if (sessionDraftBlock(target)) throw new Error("Session already has a draft; send or remove it first")
-            const saved = flushSync(() => saveDraftRef.current(id, prompt, [], requestId))
-            if (!saved) throw new Error("Session could not accept a draft")
-            return { alreadySaved: false, draft: true }
-          },
-          stop: async (id) => {
-            if (removingSessionIds.current.has(id) || switchingWorktrees.current.has(id))
-              throw new Error("Session is being removed or changing worktrees")
-            const target = sessionsRef.current.find((session) => session.id === id)
-            if (!target) {
-              dismissCompletion(id)
-              return
-            }
-            if (target.orchestrationLeadId || !canAccessProject(target.cwd) || isAssistantSession(id) || isHabitRun(id))
-              throw new Error("Session is unavailable in this project")
-            await flushSync(() => stopSessionRef.current(id))
-            flushHarnessEvents()
-            dismissCompletion(id)
-          },
-          remove: async (id, mode) => {
-            const target = await ensureOpenSessionRef.current(id)
-            if (
-              !target ||
-              target.orchestrationLeadId ||
-              !canAccessProject(target.cwd) ||
-              isAssistantSession(id) ||
-              isHabitRun(id)
-            )
-              throw new Error("Session is unavailable in this project")
-            const removed = await removeSessionRef.current(id, mode, true, "cli")
-            if (!removed)
-              throw new Error(
-                `Session could not be ${mode === "archive" ? "archived" : "deleted"}; another session operation is in progress`,
-              )
-            dismissCompletion(id)
-          },
-          worktrees: (cwd) => listWorktrees(cwd),
-          createWorktree: (cwd, branch, base, existing) => createWorktree(cwd, branch, base, existing),
-          notes: () => invoke("notes_list"),
-          note: (id) => invoke("notes_get", { id }),
-          saveNote: async (note) => {
-            const saved = await upsertNote(note)
-            window.dispatchEvent(new Event(NOTES_CHANGED_EVENT))
-            return saved
-          },
-          artifacts: () => invoke("artifacts_list"),
-          artifact: getArtifact,
-          saveArtifact,
-          postArtifact: async (sessionId, card) => {
-            const latest = sessionsRef.current.find((session) => session.id === sessionId)
-            const anchor =
-              sourceTurnId ??
-              latest?.blocks
-                .slice()
-                .reverse()
-                .find((block) => block.role === "user")?.id
-            if (!latest || !anchor || !latest.blocks.some((block) => block.id === anchor))
-              throw new Error("The artifact's conversation turn is no longer available")
-            const updated = recordArtifactCard(latest, anchor, card)
-            sessionsRef.current = sessionsRef.current.map((session) => (session.id === sessionId ? updated : session))
-            setSessions(sessionsRef.current)
-            if (!isHabitRun(sessionId)) await upsertSession(updated)
-          },
-          isAssistant: (id) => isAssistantSession(id),
-          isHabitRun: (id) => isHabitRun(id),
-          assistantOf: (id) => {
-            const assistant = assistantForSession(id) ?? findAssistant(habitRunAssistant(id) ?? "")
-            return (
-              assistant && {
-                id: assistant.id,
-                projects: assistant.projects,
-                showStartedSessionsInSidebar: assistant.showStartedSessionsInSidebar,
-                ...(assistant.useSidebarFolders
-                  ? {
-                      folder: {
-                        name: assistantLook(assistant).name,
-                        color: assistant.color,
-                      },
-                    }
-                  : {}),
-              }
-            )
-          },
-          habits: { load: loadHabits, update: updateHabits },
-          agentFiles: (assistantId) => loadAssistantFiles(assistantId),
-          readAgentFile: (assistantId, path) => readAgentFile(assistantId, path),
-          writeAgentFile: (assistantId, path, text, hash) => writeAgentFile(assistantId, path, text, hash),
-        })
-        appReceipts.current.set(key, { signature, promise })
-        void promise.catch(() => {
-          if (appReceipts.current.get(key)?.promise === promise) appReceipts.current.delete(key)
-        })
-        if (appReceipts.current.size > 256) {
-          const first = appReceipts.current.keys().next().value
-          if (first) appReceipts.current.delete(first)
-        }
-        return promise
-      }
-      void handle()
-        .then(
-          (result) =>
-            invoke("control_reply", {
-              id: payload.id,
-              response: { ok: true, result },
-            }),
-          (error: unknown) =>
-            invoke("control_reply", {
-              id: payload.id,
-              response: {
-                ok: false,
-                error: error instanceof Error ? error.message : String(error),
-              },
-            }),
-        )
-        .catch(console.error)
-    })
-    return () => {
-      void listening.then((unlisten) => unlisten())
-    }
-  }, [])
 
   const confirmingOrchestration = useRef(new Set<string>())
   const queueWorkerPanes = useCallback(
@@ -10246,7 +9545,6 @@ function Workspace({
     onUsageLimitResume,
     onUsageLimitResumeAtReset,
     onUsageLimitDismiss,
-    onUsageLimitAccountChange,
     onInboxCardDismiss,
     onLinkedWorkItemUpdateCardDismiss,
     onNoteCardDismiss,
@@ -10411,6 +9709,7 @@ function Workspace({
           totals: assistantChangeTotals,
           request: assistantChangesRequest,
           textHarness: assistantViewSession.harness,
+          serverHarnessProvider: assistantViewSession.serverHarnessProvider,
           projects: assistantViewAssistant.projects,
         }}
         tab={assistantOverviewTab}
@@ -10624,6 +9923,7 @@ function Workspace({
               selectedDiffKind={activeTab ? selectedChangeKind(activeTab) : undefined}
               selectedCommitSha={activeTab ? selectedCommitSha(activeTab) : undefined}
               textHarness={pickTextHarness(active?.harness)}
+              serverHarnessProvider={active?.serverHarnessProvider}
               recents={recents}
               busyProjectPaths={busyProjectPaths}
               liveAgents={liveAgents}
@@ -10977,11 +10277,6 @@ function Workspace({
               settingsOpen ||
               assistantCovers ? null : (
                 <UsageFooter
-                  providers={usageProviders}
-                  session={usageSession}
-                  project={active?.cwd ?? projectCwd}
-                  onSelectAccount={onSelectProviderAccount}
-                  onManageAccounts={() => openSettings("providers", "provider-accounts")}
                   // An Assistant in full view has no terminal of its own.
                   terminals={assistantCovers ? undefined : runningTerminals}
                   terminalOpen={!assistantCovers && runningTerminalOpen}
@@ -11024,17 +10319,9 @@ function Workspace({
               }}
             />
           )}
-          <HarnessUpdateNotice
-            topOffset={12 + (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)}
-            onHeightChange={setHarnessUpdateHeight}
-          />
           <ApprovalToasts
             notices={hiddenApprovalToasts}
-            topOffset={
-              12 +
-              (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
-              (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0)
-            }
+            topOffset={12 + (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)}
             onFocusSession={onOpenApprovalSession}
             onApproval={onApproval}
           />
@@ -11060,13 +10347,6 @@ function Workspace({
               }}
             />
           ) : null}
-          {providerSignInRequest ? (
-            <ProviderSignInDialog
-              key={providerSignInRequest.key}
-              harness={providerSignInRequest.harness}
-              onClose={() => setProviderSignInRequest(null)}
-            />
-          ) : null}
         </div>
         <TranscriptPoolOutlet pool={transcriptPool} />
       </OrchestrationWorkers.Provider>
@@ -11085,11 +10365,6 @@ function lastUserBlockId(session: Session): string | undefined {
     if (session.blocks[i]?.role === "user") return session.blocks[i]?.id
   }
   return undefined
-}
-
-function providerSignInRequestKey(session: Session): string {
-  const lastBlockId = session.blocks[session.blocks.length - 1]?.id
-  return `${session.id}:${lastUserBlockId(session) ?? lastBlockId ?? "auth"}`
 }
 
 function selectedChangePath(tab: WorkspaceTab, gitCwd?: string): string | undefined {
@@ -11306,14 +10581,4 @@ function nudgeOpenEditors(event: HarnessEvent, cwd: string) {
     notifyGitChanged()
     nudgeWorkspace(cwd)
   }
-}
-
-function sameSettings(a: Record<string, string> | undefined, b: Record<string, string> | undefined): boolean {
-  const left = a ?? {}
-  const right = b ?? {}
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
-  for (const key of keys) {
-    if (left[key] !== right[key]) return false
-  }
-  return true
 }

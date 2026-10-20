@@ -1,8 +1,6 @@
-import { appendUser, applyHarnessEvents } from "../../../integrations/harness/core/apply"
+import { appendUser } from "../../../integrations/harness/core/apply"
 import { describe, expect, it } from "vitest"
-import { mapCodexNotification } from "../../../integrations/harness/providers/codex/codexProtocol"
-import { toolCallLabel } from "../model/transcriptActivity"
-import { newSession, type Block, type BtwThread, type Session } from "../model/session"
+import { newServerHarnessSession, newSession, type Block, type BtwThread, type Session } from "../model/session"
 import {
   backfillClaudeShellCommands,
   backfillCodexShellCommands,
@@ -54,6 +52,16 @@ it("keeps host-owned transcripts out of local session storage", () => {
   const session = newSession("codex", "remote://env/home/me/repo")
   session.blocks = [{ id: "turn", role: "user", text: "Continue" }]
   expect(shouldPersistSession(session)).toBe(false)
+})
+
+it("persists a server-owned harness marker", () => {
+  const session = newServerHarnessSession("claude", "/tmp")
+  session.blocks = [{ id: "u", role: "user", text: "Review" }]
+
+  expect(sanitizeSessionForPersist(session)).toMatchObject({
+    harness: "claude",
+    serverHarnessProvider: "claude",
+  })
 })
 
 describe("Claude Shell row recovery", () => {
@@ -194,44 +202,28 @@ describe("Codex Shell row recovery", () => {
     expect(repaired[0].text).toBe("git commit -m 'Fix shell labels'")
   })
 
-  // A row repaired from the saved preview has to read the same as one rendered
-  // live, or reopening a session would relabel work the user already saw.
-  it("labels a recovered row exactly as the live item does", () => {
-    // Captured from `codex app-server`: the reported session's middle row was
-    // `rg --files -g AGENTS.md`, which Codex labels a path-less `listFiles`.
-    const item = {
-      type: "commandExecution",
-      id: "exec-88885872",
-      status: "inProgress",
-      command: `/usr/bin/zsh -lc "rg --files -g AGENTS.md -g '"'"'!node_modules'"'"'"`,
-      commandActions: [
-        {
-          type: "listFiles",
-          command: "rg --files -g AGENTS.md -g '!node_modules'",
-          path: null,
-        },
-      ],
-    }
-    let live = newSession("codex", "/home/me/proj")
-    live = applyHarnessEvents(live, mapCodexNotification("item/started", { item }).events)
-    const liveRow = live.blocks[0]
-
-    // The same row as the buggy build saved it. No recovered map: the command
-    // is already on the row, which is how it reads in production.
+  it("repairs a saved shell row without loading the retired provider protocol", () => {
     const saved: Block[] = [
       {
         id: "e84ab067",
         role: "tool",
         text: "Shell",
-        tool: { ...liveRow.tool, title: "Shell" },
+        tool: {
+          callId: "exec-88885872",
+          title: "Shell",
+          kind: "execute",
+          preview: {
+            kind: "shell",
+            title: "rg --files -g AGENTS.md -g '!node_modules'",
+          },
+        },
       },
     ]
     const [recovered] = backfillCodexShellCommands(saved)
 
     expect(recovered.text).not.toBe("Shell")
-    expect(recovered.text).toBe(liveRow.text)
-    expect(recovered.tool?.title).toBe(liveRow.tool?.title)
-    expect(toolCallLabel(recovered, "/home/me/proj")).toBe(toolCallLabel(liveRow, "/home/me/proj"))
+    expect(recovered.tool?.title).toBe(recovered.text)
+    expect(recovered.tool?.preview?.title).toBe("rg --files -g AGENTS.md -g '!node_modules'")
   })
 })
 

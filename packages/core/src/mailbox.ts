@@ -60,7 +60,7 @@ export interface Tree {
 export const TREE_LIMIT = 500
 
 export interface Interface {
-  readonly send: (input: SendInput) => Effect.Effect<Info, Session.NotFoundError>
+  readonly send: (input: SendInput) => Effect.Effect<Info, Session.NotFoundError | Session.NativeExecutionRequiredError>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input: ListInput) => Effect.Effect<Info[]>
   readonly markRead: (id: ID) => Effect.Effect<Info, NotFoundError>

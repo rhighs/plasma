@@ -49,6 +49,14 @@ describe("restoring a session whose repair cannot be persisted", () => {
     expect(repaired?.[1].session.sidebarHidden).toBe(true)
   })
 
+  it("fails closed when a persisted server harness marker does not match its harness", async () => {
+    const record = codexRecord()
+    record.serverHarnessProvider = "claude"
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === "session_get" ? record : null))
+
+    await expect(getSession(record.id)).resolves.toBeNull()
+  })
+
   it("restores the turn's launched session links", async () => {
     const record = codexRecord()
     const launch = {

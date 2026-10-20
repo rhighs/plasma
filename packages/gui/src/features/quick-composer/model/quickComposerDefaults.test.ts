@@ -1,20 +1,47 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it } from "vitest"
 import {
-  defaultModelId,
   loadLastModelChoice,
   resetHarnessModelOverlays,
   saveLastModelChoice,
   savePickerProviderVisible,
   setHarnessModels,
 } from "../../sessions/model/models"
-import { initialQuickChoice, resolveQuickModel } from "./quickComposer"
+import type { SupercodeHarnessCapability } from "../../../integrations/harness/providers/supercode/supercodeTransport"
+import {
+  refreshServerHarnessCapabilities,
+  resetServerHarnessCapabilities,
+} from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
+import { applyQuickCatalog, initialQuickChoice, liveQuickCatalog, resolveQuickModel } from "./quickComposer"
 
-beforeEach(() => {
+function readyCapability(provider: "claude" | "codex"): SupercodeHarnessCapability {
+  return {
+    provider,
+    readiness: { state: "ready" },
+    lifecycle: "ready",
+    actions: {
+      submit: true,
+      interrupt: false,
+      respond: false,
+      recover: false,
+      retry: false,
+      newRun: true,
+    },
+  }
+}
+
+beforeEach(async () => {
   localStorage.clear()
   resetHarnessModelOverlays()
+  resetServerHarnessCapabilities()
+  await refreshServerHarnessCapabilities({
+    harnessCapabilities: async () => [readyCapability("claude"), readyCapability("codex")],
+  })
 })
-afterEach(() => resetHarnessModelOverlays())
+afterEach(() => {
+  resetHarnessModelOverlays()
+  resetServerHarnessCapabilities()
+})
 
 it("uses the configured Codex default instead of the last quick-composer model", () => {
   localStorage.setItem("supercode.quickComposerHarness", "claude")
@@ -48,14 +75,14 @@ it("preserves a live-only model until its provider catalog arrives", () => {
   expect(initialQuickChoice()).toEqual(choice)
 })
 
-it("uses an enabled provider while the configured default is hidden", () => {
+it("keeps the configured default when its model-picker tab is hidden", () => {
   saveLastModelChoice("codex", "codex:gpt-5.6-luna")
   savePickerProviderVisible("codex", false)
   expect(initialQuickChoice()).toEqual({
-    harness: "supercode",
-    model: defaultModelId("supercode"),
+    harness: "codex",
+    model: "codex:gpt-5.6-luna",
   })
-  // Falling back must not overwrite the user's configured default.
+  // Hiding a picker tab does not change a project's available providers.
   expect(loadLastModelChoice()).toEqual({
     harness: "codex",
     model: "codex:gpt-5.6-luna",
@@ -65,4 +92,23 @@ it("uses an enabled provider while the configured default is hidden", () => {
     harness: "codex",
     model: "codex:gpt-5.6-luna",
   })
+})
+
+it("keeps quick-composer readiness and replies scoped to the selected project", async () => {
+  resetServerHarnessCapabilities()
+  const source = {
+    harnessCapabilities: async (directory?: string) =>
+      directory === "/repo/a" ? [readyCapability("codex")] : [readyCapability("claude")],
+  }
+  await refreshServerHarnessCapabilities(source, "/repo/a")
+  await refreshServerHarnessCapabilities(source, "/repo/b")
+
+  const first = liveQuickCatalog("/repo/a")
+  const second = liveQuickCatalog("/repo/b")
+
+  expect(first.availableHarnesses).toContain("codex")
+  expect(first.availableHarnesses).not.toContain("claude")
+  expect(second.availableHarnesses).toContain("claude")
+  expect(second.availableHarnesses).not.toContain("codex")
+  expect(applyQuickCatalog(first, "/repo/b")).toBeNull()
 })

@@ -223,6 +223,7 @@ export function normalize(input: unknown): Result {
     hooks: Info.fields.hooks,
     compat: Info.fields.compat,
     goal: Info.fields.goal,
+    harness: Info.fields.harness,
     workflow: Info.fields.workflow,
   }
   Object.entries(nativeAtomic).forEach(([key, schema]) => {

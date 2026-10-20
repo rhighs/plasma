@@ -14,6 +14,7 @@ import { LocationServiceMap } from "../location-service-map.js"
 import { Project } from "../project.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
 import { NotFoundError } from "./error.js"
+import { NativeExecutionRequiredError, SessionExecutionKind } from "./execution-kind.js"
 import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
@@ -45,7 +46,11 @@ export interface Interface {
     delivery?: SessionInbox.Delivery
   }) => Effect.Effect<
     void,
-    NotFoundError | DestinationNotFoundError | DestinationNotDirectoryError | DestinationUnavailableError
+    | NotFoundError
+    | NativeExecutionRequiredError
+    | DestinationNotFoundError
+    | DestinationNotDirectoryError
+    | DestinationUnavailableError
   >
 }
 
@@ -113,6 +118,7 @@ const layer = Layer.effect(
     return Service.of({
       move: Effect.fn("SessionMove.move")(function* (input) {
         const session = yield* get(input.sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         const destination = yield* resolveDestination(session, input)
         // Probe outside the inbox lock so cancellation remains available during initialization.
         const unavailable = yield* sourceUnavailable(session)

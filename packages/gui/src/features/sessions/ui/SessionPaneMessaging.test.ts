@@ -89,6 +89,7 @@ function props(): SessionPaneProps {
       title: "Chat",
       cwd: "/repo",
       harness: "codex",
+      serverHarnessProvider: "codex",
       model: "",
       modelSettings: {},
       runtimeMode: "supervised",
@@ -137,6 +138,14 @@ function render(pane: SessionPaneProps) {
 function field() {
   return container.querySelector<HTMLTextAreaElement>('[aria-label="Message Captain"]')!
 }
+
+it("keeps an unmarked desktop Codex record readable but disables its composer", () => {
+  const pane = props()
+  pane.session = { ...pane.session, serverHarnessProvider: undefined }
+  render(pane)
+  expect(container.querySelector("[data-legacy-harness-read-only]")?.textContent).toContain("read-only")
+  expect(field().disabled).toBe(true)
+})
 
 it("keeps the same input, current draft and attachments when a question appears and closes", async () => {
   setComposerDraft("chat", "Initial draft")
@@ -192,7 +201,7 @@ it("shows usage recovery above the Assistant input and routes the reset option",
   pane.onUsageLimitResumeAtReset = vi.fn()
   render(pane)
   expect(container.querySelector("[data-usage-limit]")?.textContent).toContain("usage limit reached")
-  expect(container.querySelector('[aria-label="Choose another model"]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="Choose another model"]')).toBeNull()
   expect(field().value).toBe("Keep my draft")
   const reset = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
     (button) => button.textContent?.trim() === "Resume at reset",

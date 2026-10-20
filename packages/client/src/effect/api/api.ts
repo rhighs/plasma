@@ -39,6 +39,7 @@ import type { Worktree } from "@supercode/schema/worktree"
 import type { Vcs } from "@supercode/schema/vcs"
 import type { WebSearch } from "@supercode/schema/websearch"
 import type { Config } from "@supercode/schema/config"
+import type { Duration } from "effect"
 
 export type ServerInfoOutput = {
   readonly version: string
@@ -203,6 +204,8 @@ export type SessionCreateOperation<E = never> = (input?: SessionCreateInput) => 
 export type SessionImportInput = {
   readonly info: {
     readonly id: Session.ID
+    readonly executionKind?: ("native" | "harness") | undefined
+    readonly harness?: { readonly provider: "codex" | "claude" } | undefined
     readonly parentID?: Session.ID | undefined
     readonly fork?: { readonly sessionID: Session.ID; readonly boundary: Session.ForkBoundary } | undefined
     readonly projectID: Project.ID
@@ -609,6 +612,747 @@ export interface SessionApi<E = never> {
   }
   readonly environment: SessionEnvironmentOperation<E>
   readonly view: SessionViewOperation<E>
+}
+
+export type HarnessCapabilityInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type HarnessCapabilityOutput = ReadonlyArray<{
+  readonly provider: "codex" | "claude"
+  readonly readiness:
+    | {
+        readonly state: "ready"
+        readonly protocol: "codex-app-server" | "claude-stream-json"
+        readonly evidence?:
+          | {
+              readonly version: string
+              readonly authentication: "not-preflighted"
+              readonly capabilities: ReadonlyArray<
+                "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+              >
+            }
+          | undefined
+      }
+    | { readonly state: "unavailable"; readonly reason?: string | undefined }
+    | { readonly state: "missing" }
+    | { readonly state: "unusable" }
+    | { readonly state: "incompatible" }
+    | { readonly state: "authentication-required"; readonly detail?: string | undefined }
+    | { readonly state: "configuration-required"; readonly detail?: string | undefined }
+  readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+  readonly actions: {
+    readonly submit: boolean
+    readonly interrupt: boolean
+    readonly respond: boolean
+    readonly steer?: boolean | undefined
+    readonly recover: boolean
+    readonly retry: boolean
+    readonly newRun: boolean
+  }
+  readonly freshness?: ("initial-sync" | "stale-reconciling" | "fresh" | "replay-failed") | undefined
+  readonly launchEvidence?:
+    | {
+        readonly configuration: {
+          readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+          readonly executable: "configured" | "provider-default"
+          readonly profile: "configured" | "provider-default"
+          readonly environment: "minimal-allowlist"
+        }
+        readonly protocol: "codex-app-server" | "claude-stream-json"
+        readonly version: string
+        readonly authentication: "not-preflighted"
+        readonly capabilities: ReadonlyArray<
+          "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+        >
+      }
+    | undefined
+}>
+export type HarnessCapabilityOperation<E = never> = (
+  input?: HarnessCapabilityInput,
+) => Effect.Effect<HarnessCapabilityOutput, E>
+
+export type HarnessConfigInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type HarnessConfigOutput = {
+  readonly enabled?: boolean | undefined
+  readonly default?: ("codex" | "claude") | undefined
+  readonly providers?:
+    | {
+        readonly codex?: { readonly enabled?: boolean | undefined } | undefined
+        readonly claude?: { readonly enabled?: boolean | undefined } | undefined
+      }
+    | undefined
+}
+export type HarnessConfigOperation<E = never> = (input?: HarnessConfigInput) => Effect.Effect<HarnessConfigOutput, E>
+
+export type HarnessCreateInput = {
+  readonly provider: "codex" | "claude"
+  readonly title?: string | undefined
+  readonly location?: Location.PublicRef | undefined
+}
+export type HarnessCreateOutput = {
+  readonly snapshot: {
+    readonly sessionID: Session.ID
+    readonly provider: "codex" | "claude"
+    readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+    readonly freshness: "initial-sync" | "stale-reconciling" | "fresh" | "replay-failed"
+    readonly cursor?: { readonly sessionID: Session.ID; readonly watermark: number } | undefined
+    readonly recoveryReason?: string | undefined
+    readonly conversation?:
+      | { readonly id: string & Brand.Brand<"Harness.ConversationID">; readonly provider: "codex" | "claude" }
+      | undefined
+    readonly launch?:
+      | {
+          readonly id: string & Brand.Brand<"Harness.LaunchID">
+          readonly provider: "codex" | "claude"
+          readonly status: "active" | "ended" | "recovery-required"
+          readonly reason?: string | undefined
+          readonly exitCode?: number | undefined
+          readonly evidence?:
+            | {
+                readonly configuration: {
+                  readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+                  readonly executable: "configured" | "provider-default"
+                  readonly profile: "configured" | "provider-default"
+                  readonly environment: "minimal-allowlist"
+                }
+                readonly protocol: "codex-app-server" | "claude-stream-json"
+                readonly version: string
+                readonly authentication: "not-preflighted"
+                readonly capabilities: ReadonlyArray<
+                  "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+                >
+              }
+            | undefined
+        }
+      | undefined
+    readonly run?:
+      | {
+          readonly id: string & Brand.Brand<"Harness.RunID">
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly text: string
+          readonly dispatch: "admitted" | "intended" | "acknowledged" | "indeterminate"
+          readonly status?: "succeeded" | "failed" | "interrupted" | undefined
+          readonly reason?: string | undefined
+        }
+      | undefined
+    readonly interactions: ReadonlyArray<{
+      readonly id: string & Brand.Brand<"Harness.InteractionID">
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly kind: "permission" | "question" | "approval"
+      readonly prompt: string
+      readonly status: "pending" | "settled" | "cancelled"
+      readonly outcome?: "accepted" | "declined" | undefined
+    }>
+    readonly work: ReadonlyArray<{
+      readonly id: string & Brand.Brand<"Harness.WorkID">
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly parentID?: (string & Brand.Brand<"Harness.WorkID">) | undefined
+      readonly title: string
+      readonly status: "running" | "settled" | "failed"
+    }>
+    readonly transcript: ReadonlyArray<{
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly ordinal: number
+      readonly kind: "input" | "output" | "reasoning" | "tool" | "status"
+      readonly text: string
+    }>
+  }
+  readonly capability: {
+    readonly provider: "codex" | "claude"
+    readonly readiness:
+      | {
+          readonly state: "ready"
+          readonly protocol: "codex-app-server" | "claude-stream-json"
+          readonly evidence?:
+            | {
+                readonly version: string
+                readonly authentication: "not-preflighted"
+                readonly capabilities: ReadonlyArray<
+                  "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+                >
+              }
+            | undefined
+        }
+      | { readonly state: "unavailable"; readonly reason?: string | undefined }
+      | { readonly state: "missing" }
+      | { readonly state: "unusable" }
+      | { readonly state: "incompatible" }
+      | { readonly state: "authentication-required"; readonly detail?: string | undefined }
+      | { readonly state: "configuration-required"; readonly detail?: string | undefined }
+    readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+    readonly actions: {
+      readonly submit: boolean
+      readonly interrupt: boolean
+      readonly respond: boolean
+      readonly steer?: boolean | undefined
+      readonly recover: boolean
+      readonly retry: boolean
+      readonly newRun: boolean
+    }
+    readonly freshness?: ("initial-sync" | "stale-reconciling" | "fresh" | "replay-failed") | undefined
+    readonly launchEvidence?:
+      | {
+          readonly configuration: {
+            readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+            readonly executable: "configured" | "provider-default"
+            readonly profile: "configured" | "provider-default"
+            readonly environment: "minimal-allowlist"
+          }
+          readonly protocol: "codex-app-server" | "claude-stream-json"
+          readonly version: string
+          readonly authentication: "not-preflighted"
+          readonly capabilities: ReadonlyArray<
+            "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+          >
+        }
+      | undefined
+  }
+}
+export type HarnessCreateOperation<E = never> = (input: HarnessCreateInput) => Effect.Effect<HarnessCreateOutput, E>
+
+export type HarnessDetailInput = { readonly sessionID: Session.ID }
+export type HarnessDetailOutput = {
+  readonly snapshot: {
+    readonly sessionID: Session.ID
+    readonly provider: "codex" | "claude"
+    readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+    readonly freshness: "initial-sync" | "stale-reconciling" | "fresh" | "replay-failed"
+    readonly cursor?: { readonly sessionID: Session.ID; readonly watermark: number } | undefined
+    readonly recoveryReason?: string | undefined
+    readonly conversation?:
+      | { readonly id: string & Brand.Brand<"Harness.ConversationID">; readonly provider: "codex" | "claude" }
+      | undefined
+    readonly launch?:
+      | {
+          readonly id: string & Brand.Brand<"Harness.LaunchID">
+          readonly provider: "codex" | "claude"
+          readonly status: "active" | "ended" | "recovery-required"
+          readonly reason?: string | undefined
+          readonly exitCode?: number | undefined
+          readonly evidence?:
+            | {
+                readonly configuration: {
+                  readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+                  readonly executable: "configured" | "provider-default"
+                  readonly profile: "configured" | "provider-default"
+                  readonly environment: "minimal-allowlist"
+                }
+                readonly protocol: "codex-app-server" | "claude-stream-json"
+                readonly version: string
+                readonly authentication: "not-preflighted"
+                readonly capabilities: ReadonlyArray<
+                  "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+                >
+              }
+            | undefined
+        }
+      | undefined
+    readonly run?:
+      | {
+          readonly id: string & Brand.Brand<"Harness.RunID">
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly text: string
+          readonly dispatch: "admitted" | "intended" | "acknowledged" | "indeterminate"
+          readonly status?: "succeeded" | "failed" | "interrupted" | undefined
+          readonly reason?: string | undefined
+        }
+      | undefined
+    readonly interactions: ReadonlyArray<{
+      readonly id: string & Brand.Brand<"Harness.InteractionID">
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly kind: "permission" | "question" | "approval"
+      readonly prompt: string
+      readonly status: "pending" | "settled" | "cancelled"
+      readonly outcome?: "accepted" | "declined" | undefined
+    }>
+    readonly work: ReadonlyArray<{
+      readonly id: string & Brand.Brand<"Harness.WorkID">
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly parentID?: (string & Brand.Brand<"Harness.WorkID">) | undefined
+      readonly title: string
+      readonly status: "running" | "settled" | "failed"
+    }>
+    readonly transcript: ReadonlyArray<{
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly ordinal: number
+      readonly kind: "input" | "output" | "reasoning" | "tool" | "status"
+      readonly text: string
+    }>
+  }
+  readonly capability: {
+    readonly provider: "codex" | "claude"
+    readonly readiness:
+      | {
+          readonly state: "ready"
+          readonly protocol: "codex-app-server" | "claude-stream-json"
+          readonly evidence?:
+            | {
+                readonly version: string
+                readonly authentication: "not-preflighted"
+                readonly capabilities: ReadonlyArray<
+                  "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+                >
+              }
+            | undefined
+        }
+      | { readonly state: "unavailable"; readonly reason?: string | undefined }
+      | { readonly state: "missing" }
+      | { readonly state: "unusable" }
+      | { readonly state: "incompatible" }
+      | { readonly state: "authentication-required"; readonly detail?: string | undefined }
+      | { readonly state: "configuration-required"; readonly detail?: string | undefined }
+    readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+    readonly actions: {
+      readonly submit: boolean
+      readonly interrupt: boolean
+      readonly respond: boolean
+      readonly steer?: boolean | undefined
+      readonly recover: boolean
+      readonly retry: boolean
+      readonly newRun: boolean
+    }
+    readonly freshness?: ("initial-sync" | "stale-reconciling" | "fresh" | "replay-failed") | undefined
+    readonly launchEvidence?:
+      | {
+          readonly configuration: {
+            readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+            readonly executable: "configured" | "provider-default"
+            readonly profile: "configured" | "provider-default"
+            readonly environment: "minimal-allowlist"
+          }
+          readonly protocol: "codex-app-server" | "claude-stream-json"
+          readonly version: string
+          readonly authentication: "not-preflighted"
+          readonly capabilities: ReadonlyArray<
+            "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+          >
+        }
+      | undefined
+  }
+}
+export type HarnessDetailOperation<E = never> = (input: HarnessDetailInput) => Effect.Effect<HarnessDetailOutput, E>
+
+export type HarnessSnapshotInput = { readonly sessionID: Session.ID }
+export type HarnessSnapshotOutput = {
+  readonly sessionID: Session.ID
+  readonly provider: "codex" | "claude"
+  readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+  readonly freshness: "initial-sync" | "stale-reconciling" | "fresh" | "replay-failed"
+  readonly cursor?: { readonly sessionID: Session.ID; readonly watermark: number } | undefined
+  readonly recoveryReason?: string | undefined
+  readonly conversation?:
+    | { readonly id: string & Brand.Brand<"Harness.ConversationID">; readonly provider: "codex" | "claude" }
+    | undefined
+  readonly launch?:
+    | {
+        readonly id: string & Brand.Brand<"Harness.LaunchID">
+        readonly provider: "codex" | "claude"
+        readonly status: "active" | "ended" | "recovery-required"
+        readonly reason?: string | undefined
+        readonly exitCode?: number | undefined
+        readonly evidence?:
+          | {
+              readonly configuration: {
+                readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+                readonly executable: "configured" | "provider-default"
+                readonly profile: "configured" | "provider-default"
+                readonly environment: "minimal-allowlist"
+              }
+              readonly protocol: "codex-app-server" | "claude-stream-json"
+              readonly version: string
+              readonly authentication: "not-preflighted"
+              readonly capabilities: ReadonlyArray<
+                "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+              >
+            }
+          | undefined
+      }
+    | undefined
+  readonly run?:
+    | {
+        readonly id: string & Brand.Brand<"Harness.RunID">
+        readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+        readonly text: string
+        readonly dispatch: "admitted" | "intended" | "acknowledged" | "indeterminate"
+        readonly status?: "succeeded" | "failed" | "interrupted" | undefined
+        readonly reason?: string | undefined
+      }
+    | undefined
+  readonly interactions: ReadonlyArray<{
+    readonly id: string & Brand.Brand<"Harness.InteractionID">
+    readonly runID: string & Brand.Brand<"Harness.RunID">
+    readonly kind: "permission" | "question" | "approval"
+    readonly prompt: string
+    readonly status: "pending" | "settled" | "cancelled"
+    readonly outcome?: "accepted" | "declined" | undefined
+  }>
+  readonly work: ReadonlyArray<{
+    readonly id: string & Brand.Brand<"Harness.WorkID">
+    readonly runID: string & Brand.Brand<"Harness.RunID">
+    readonly parentID?: (string & Brand.Brand<"Harness.WorkID">) | undefined
+    readonly title: string
+    readonly status: "running" | "settled" | "failed"
+  }>
+  readonly transcript: ReadonlyArray<{
+    readonly runID: string & Brand.Brand<"Harness.RunID">
+    readonly ordinal: number
+    readonly kind: "input" | "output" | "reasoning" | "tool" | "status"
+    readonly text: string
+  }>
+}
+export type HarnessSnapshotOperation<E = never> = (
+  input: HarnessSnapshotInput,
+) => Effect.Effect<HarnessSnapshotOutput, E>
+
+export type HarnessLogInput = {
+  readonly sessionID: Session.ID
+  readonly after?: number | undefined
+  readonly limit?: number | undefined
+}
+export type HarnessLogOutput = ReadonlyArray<{
+  readonly seq: number
+  readonly eventID: Event.ID
+  readonly event:
+    | {
+        readonly type: "harness.bound"
+        readonly data: { readonly sessionID: Session.ID; readonly provider: "codex" | "claude" }
+      }
+    | {
+        readonly type: "harness.conversation.identified"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly conversation: {
+            readonly id: string & Brand.Brand<"Harness.ConversationID">
+            readonly provider: "codex" | "claude"
+          }
+        }
+      }
+    | {
+        readonly type: "harness.launch.admitted"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly provider: "codex" | "claude"
+          readonly evidence?:
+            | {
+                readonly configuration: {
+                  readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+                  readonly executable: "configured" | "provider-default"
+                  readonly profile: "configured" | "provider-default"
+                  readonly environment: "minimal-allowlist"
+                }
+                readonly protocol: "codex-app-server" | "claude-stream-json"
+                readonly version: string
+                readonly authentication: "not-preflighted"
+                readonly capabilities: ReadonlyArray<
+                  "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+                >
+              }
+            | undefined
+        }
+      }
+    | {
+        readonly type: "harness.launch.ended"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly reason: "exited" | "interrupted" | "failed"
+          readonly exitCode: number | null
+        }
+      }
+    | {
+        readonly type: "harness.launch.recovery-required"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly reason: string
+        }
+      }
+    | {
+        readonly type: "harness.run.admitted"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly runID: string & Brand.Brand<"Harness.RunID">
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly text: string
+        }
+      }
+    | {
+        readonly type: "harness.run.dispatch-intended"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly runID: string & Brand.Brand<"Harness.RunID">
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+        }
+      }
+    | {
+        readonly type: "harness.run.dispatch-acknowledged"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly runID: string & Brand.Brand<"Harness.RunID">
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+        }
+      }
+    | {
+        readonly type: "harness.run.dispatch-indeterminate"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly runID: string & Brand.Brand<"Harness.RunID">
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly reason: string
+        }
+      }
+    | {
+        readonly type: "harness.run.terminalized"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly runID: string & Brand.Brand<"Harness.RunID">
+          readonly status: "succeeded" | "failed" | "interrupted"
+        }
+      }
+    | {
+        readonly type: "harness.transcript.appended"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly transcript: {
+            readonly runID: string & Brand.Brand<"Harness.RunID">
+            readonly ordinal: number
+            readonly kind: "input" | "output" | "reasoning" | "tool" | "status"
+            readonly text: string
+          }
+        }
+      }
+    | {
+        readonly type: "harness.interaction.requested"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly interaction: {
+            readonly id: string & Brand.Brand<"Harness.InteractionID">
+            readonly runID: string & Brand.Brand<"Harness.RunID">
+            readonly kind: "permission" | "question" | "approval"
+            readonly prompt: string
+          }
+        }
+      }
+    | {
+        readonly type: "harness.interaction.settled"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly interactionID: string & Brand.Brand<"Harness.InteractionID">
+          readonly outcome?: "accepted" | "declined" | undefined
+        }
+      }
+    | {
+        readonly type: "harness.interaction.cancelled"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly interactionID: string & Brand.Brand<"Harness.InteractionID">
+        }
+      }
+    | {
+        readonly type: "harness.work.observed"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly work: {
+            readonly id: string & Brand.Brand<"Harness.WorkID">
+            readonly runID: string & Brand.Brand<"Harness.RunID">
+            readonly parentID?: (string & Brand.Brand<"Harness.WorkID">) | undefined
+            readonly title: string
+            readonly status: "running" | "settled" | "failed"
+          }
+        }
+      }
+    | {
+        readonly type: "harness.work.settled"
+        readonly data: {
+          readonly sessionID: Session.ID
+          readonly workID: string & Brand.Brand<"Harness.WorkID">
+          readonly status: "settled" | "failed"
+        }
+      }
+  readonly created: number
+}>
+export type HarnessLogOperation<E = never> = (input: HarnessLogInput) => Effect.Effect<HarnessLogOutput, E>
+
+export type HarnessRunInput = {
+  readonly sessionID: Session.ID
+  readonly id?: (string & Brand.Brand<"Harness.RunID">) | undefined
+  readonly text: string
+}
+export type HarnessRunOutput = {
+  readonly id: string & Brand.Brand<"Harness.RunID">
+  readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+  readonly text: string
+  readonly dispatch: "admitted" | "intended" | "acknowledged" | "indeterminate"
+  readonly status?: "succeeded" | "failed" | "interrupted" | undefined
+  readonly reason?: string | undefined
+}
+export type HarnessRunOperation<E = never> = (input: HarnessRunInput) => Effect.Effect<HarnessRunOutput, E>
+
+export type HarnessSteerInput = {
+  readonly sessionID: Session.ID
+  readonly id?: (string & Brand.Brand<"Harness.RunID">) | undefined
+  readonly text: string
+}
+export type HarnessSteerOutput = { readonly accepted: boolean }
+export type HarnessSteerOperation<E = never> = (input: HarnessSteerInput) => Effect.Effect<HarnessSteerOutput, E>
+
+export type HarnessInterruptInput = { readonly sessionID: Session.ID }
+export type HarnessInterruptOutput = { readonly interrupted: boolean }
+export type HarnessInterruptOperation<E = never> = (
+  input: HarnessInterruptInput,
+) => Effect.Effect<HarnessInterruptOutput, E>
+
+export type HarnessInteractionRespondInput = {
+  readonly sessionID: Session.ID
+  readonly interactionID: string & Brand.Brand<"Harness.InteractionID">
+  readonly outcome: "accepted" | "declined"
+  readonly answer?: string | undefined
+}
+export type HarnessInteractionRespondOutput = {
+  readonly id: string & Brand.Brand<"Harness.InteractionID">
+  readonly runID: string & Brand.Brand<"Harness.RunID">
+  readonly kind: "permission" | "question" | "approval"
+  readonly prompt: string
+  readonly status: "pending" | "settled" | "cancelled"
+  readonly outcome?: "accepted" | "declined" | undefined
+}
+export type HarnessInteractionRespondOperation<E = never> = (
+  input: HarnessInteractionRespondInput,
+) => Effect.Effect<HarnessInteractionRespondOutput, E>
+
+export type HarnessRecoverInput = { readonly sessionID: Session.ID }
+export type HarnessRecoverOutput = {
+  readonly snapshot: {
+    readonly sessionID: Session.ID
+    readonly provider: "codex" | "claude"
+    readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+    readonly freshness: "initial-sync" | "stale-reconciling" | "fresh" | "replay-failed"
+    readonly cursor?: { readonly sessionID: Session.ID; readonly watermark: number } | undefined
+    readonly recoveryReason?: string | undefined
+    readonly conversation?:
+      | { readonly id: string & Brand.Brand<"Harness.ConversationID">; readonly provider: "codex" | "claude" }
+      | undefined
+    readonly launch?:
+      | {
+          readonly id: string & Brand.Brand<"Harness.LaunchID">
+          readonly provider: "codex" | "claude"
+          readonly status: "active" | "ended" | "recovery-required"
+          readonly reason?: string | undefined
+          readonly exitCode?: number | undefined
+          readonly evidence?:
+            | {
+                readonly configuration: {
+                  readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+                  readonly executable: "configured" | "provider-default"
+                  readonly profile: "configured" | "provider-default"
+                  readonly environment: "minimal-allowlist"
+                }
+                readonly protocol: "codex-app-server" | "claude-stream-json"
+                readonly version: string
+                readonly authentication: "not-preflighted"
+                readonly capabilities: ReadonlyArray<
+                  "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+                >
+              }
+            | undefined
+        }
+      | undefined
+    readonly run?:
+      | {
+          readonly id: string & Brand.Brand<"Harness.RunID">
+          readonly launchID: string & Brand.Brand<"Harness.LaunchID">
+          readonly text: string
+          readonly dispatch: "admitted" | "intended" | "acknowledged" | "indeterminate"
+          readonly status?: "succeeded" | "failed" | "interrupted" | undefined
+          readonly reason?: string | undefined
+        }
+      | undefined
+    readonly interactions: ReadonlyArray<{
+      readonly id: string & Brand.Brand<"Harness.InteractionID">
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly kind: "permission" | "question" | "approval"
+      readonly prompt: string
+      readonly status: "pending" | "settled" | "cancelled"
+      readonly outcome?: "accepted" | "declined" | undefined
+    }>
+    readonly work: ReadonlyArray<{
+      readonly id: string & Brand.Brand<"Harness.WorkID">
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly parentID?: (string & Brand.Brand<"Harness.WorkID">) | undefined
+      readonly title: string
+      readonly status: "running" | "settled" | "failed"
+    }>
+    readonly transcript: ReadonlyArray<{
+      readonly runID: string & Brand.Brand<"Harness.RunID">
+      readonly ordinal: number
+      readonly kind: "input" | "output" | "reasoning" | "tool" | "status"
+      readonly text: string
+    }>
+  }
+  readonly capability: {
+    readonly provider: "codex" | "claude"
+    readonly readiness:
+      | {
+          readonly state: "ready"
+          readonly protocol: "codex-app-server" | "claude-stream-json"
+          readonly evidence?:
+            | {
+                readonly version: string
+                readonly authentication: "not-preflighted"
+                readonly capabilities: ReadonlyArray<
+                  "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+                >
+              }
+            | undefined
+        }
+      | { readonly state: "unavailable"; readonly reason?: string | undefined }
+      | { readonly state: "missing" }
+      | { readonly state: "unusable" }
+      | { readonly state: "incompatible" }
+      | { readonly state: "authentication-required"; readonly detail?: string | undefined }
+      | { readonly state: "configuration-required"; readonly detail?: string | undefined }
+    readonly lifecycle: "ready" | "launching" | "running" | "waiting" | "stopping" | "settled" | "recovery-required"
+    readonly actions: {
+      readonly submit: boolean
+      readonly interrupt: boolean
+      readonly respond: boolean
+      readonly steer?: boolean | undefined
+      readonly recover: boolean
+      readonly retry: boolean
+      readonly newRun: boolean
+    }
+    readonly freshness?: ("initial-sync" | "stale-reconciling" | "fresh" | "replay-failed") | undefined
+    readonly launchEvidence?:
+      | {
+          readonly configuration: {
+            readonly revision?: (string & Brand.Brand<"Harness.ConfigurationRevision">) | undefined
+            readonly executable: "configured" | "provider-default"
+            readonly profile: "configured" | "provider-default"
+            readonly environment: "minimal-allowlist"
+          }
+          readonly protocol: "codex-app-server" | "claude-stream-json"
+          readonly version: string
+          readonly authentication: "not-preflighted"
+          readonly capabilities: ReadonlyArray<
+            "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+          >
+        }
+      | undefined
+  }
+}
+export type HarnessRecoverOperation<E = never> = (input: HarnessRecoverInput) => Effect.Effect<HarnessRecoverOutput, E>
+
+export interface HarnessApi<E = never> {
+  readonly capability: HarnessCapabilityOperation<E>
+  readonly config: HarnessConfigOperation<E>
+  readonly create: HarnessCreateOperation<E>
+  readonly detail: HarnessDetailOperation<E>
+  readonly snapshot: HarnessSnapshotOperation<E>
+  readonly log: HarnessLogOperation<E>
+  readonly run: HarnessRunOperation<E>
+  readonly steer: HarnessSteerOperation<E>
+  readonly interrupt: HarnessInterruptOperation<E>
+  readonly interaction: { readonly respond: HarnessInteractionRespondOperation<E> }
+  readonly recover: HarnessRecoverOperation<E>
 }
 
 export type MessageListInput = {
@@ -1546,7 +2290,427 @@ export interface WebsearchApi<E = never> {
 }
 
 export type ConfigGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
-export type ConfigGetOutput = ReadonlyArray<Config.Entry>
+export type ConfigGetOutput = ReadonlyArray<
+  | {
+      readonly type: "document"
+      readonly path?: AbsolutePath | undefined
+      readonly info: {
+        readonly $schema?: string | undefined
+        readonly shell?: string | undefined
+        readonly model?:
+          | {
+              readonly providerID: Provider.ID
+              readonly model: Model.ID
+              readonly variant?: Model.VariantID | undefined
+            }
+          | undefined
+        readonly model_tiers?:
+          | {
+              readonly fast?:
+                | {
+                    readonly providerID: Provider.ID
+                    readonly model: Model.ID
+                    readonly variant?: Model.VariantID | undefined
+                  }
+                | undefined
+              readonly standard?:
+                | {
+                    readonly providerID: Provider.ID
+                    readonly model: Model.ID
+                    readonly variant?: Model.VariantID | undefined
+                  }
+                | undefined
+              readonly strong?:
+                | {
+                    readonly providerID: Provider.ID
+                    readonly model: Model.ID
+                    readonly variant?: Model.VariantID | undefined
+                  }
+                | undefined
+            }
+          | undefined
+        readonly default_agent?: string | undefined
+        readonly update?: "disable" | "notify" | "auto" | undefined
+        readonly share?: "manual" | "auto" | "disabled" | undefined
+        readonly enterprise?: { readonly url?: string | undefined } | undefined
+        readonly username?: string | undefined
+        readonly permissions?: Permission.Ruleset | undefined
+        readonly agents?:
+          | {
+              readonly [x: string]: {
+                readonly model?:
+                  | {
+                      readonly providerID: Provider.ID
+                      readonly model: Model.ID
+                      readonly variant?: Model.VariantID | undefined
+                    }
+                  | undefined
+                readonly request?:
+                  | {
+                      readonly headers?: { readonly [x: string]: string } | undefined
+                      readonly body?: { readonly [x: string]: Schema.Json } | undefined
+                    }
+                  | undefined
+                readonly system?: string | undefined
+                readonly description?: string | undefined
+                readonly mode?: "subagent" | "primary" | "all" | undefined
+                readonly hidden?: boolean | undefined
+                readonly color?: string | undefined
+                readonly steps?: number | undefined
+                readonly timeout?: number | undefined
+                readonly disabled?: boolean | undefined
+                readonly permissions?: Permission.Ruleset | undefined
+              }
+            }
+          | undefined
+        readonly snapshots?: boolean | undefined
+        readonly prompt_suggestion?: boolean | undefined
+        readonly watcher?: { readonly ignore?: ReadonlyArray<string> | undefined } | undefined
+        readonly formatter?:
+          | boolean
+          | {
+              readonly [x: string]: {
+                readonly disabled?: boolean | undefined
+                readonly command?: ReadonlyArray<string> | undefined
+                readonly environment?: { readonly [x: string]: string } | undefined
+                readonly extensions?: ReadonlyArray<string> | undefined
+              }
+            }
+          | undefined
+        readonly lsp?:
+          | boolean
+          | {
+              readonly [x: string]:
+                | { readonly disabled: true }
+                | {
+                    readonly command: ReadonlyArray<string>
+                    readonly extensions?: ReadonlyArray<string> | undefined
+                    readonly disabled?: boolean | undefined
+                    readonly env?: { readonly [x: string]: string } | undefined
+                    readonly initialization?: { readonly [x: string]: unknown } | undefined
+                  }
+            }
+          | undefined
+        readonly media?:
+          | {
+              readonly image?:
+                | {
+                    readonly auto_resize?: boolean | undefined
+                    readonly max_width?: number | undefined
+                    readonly max_height?: number | undefined
+                    readonly max_base64_bytes?: number | undefined
+                  }
+                | undefined
+            }
+          | undefined
+        readonly tool_output?:
+          | { readonly max_lines?: number | undefined; readonly max_bytes?: number | undefined }
+          | undefined
+        readonly mcp?:
+          | {
+              readonly timeout?: Mcp.TimeoutConfig | undefined
+              readonly servers?: { readonly [x: string]: Mcp.LocalConfig | Mcp.RemoteConfig } | undefined
+            }
+          | undefined
+        readonly compaction?:
+          | {
+              readonly auto?: boolean | undefined
+              readonly keep?: { readonly tokens?: number | undefined } | undefined
+              readonly buffer?: number | undefined
+            }
+          | undefined
+        readonly skills?: ReadonlyArray<string> | undefined
+        readonly commands?:
+          | {
+              readonly [x: string]: {
+                readonly template: string
+                readonly description?: string | undefined
+                readonly agent?: string | undefined
+                readonly model?:
+                  | {
+                      readonly providerID: Provider.ID
+                      readonly model: Model.ID
+                      readonly variant?: Model.VariantID | undefined
+                    }
+                  | undefined
+                readonly subagent?: boolean | undefined
+                readonly subtask?: boolean | undefined
+              }
+            }
+          | undefined
+        readonly instructions?: ReadonlyArray<string> | undefined
+        readonly references?:
+          | {
+              readonly [x: string]:
+                | string
+                | {
+                    readonly repository: string
+                    readonly branch?: string | undefined
+                    readonly description?: string | undefined
+                    readonly hidden?: boolean | undefined
+                  }
+                | {
+                    readonly path: string
+                    readonly description?: string | undefined
+                    readonly hidden?: boolean | undefined
+                  }
+            }
+          | undefined
+        readonly websearch?: false | { readonly provider: "random" | WebSearch.ID } | undefined
+        readonly plugins?:
+          | ReadonlyArray<
+              string | { readonly package: string; readonly options?: { readonly [x: string]: unknown } | undefined }
+            >
+          | undefined
+        readonly worktree?: { readonly directory: string } | undefined
+        readonly warming?:
+          | boolean
+          | {
+              readonly prompt?: string | undefined
+              readonly interval?: Duration.Duration | undefined
+              readonly duration?: Duration.Duration | undefined
+            }
+          | undefined
+        readonly hooks?:
+          | {
+              readonly WorkflowStart?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly WorkflowStop?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly TaskCreated?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly TaskStarted?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly TaskCompleted?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly TaskFailed?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly BeforeTool?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly AfterTool?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly ToolFailed?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly BeforeModel?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly AfterModel?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly BeforeCompact?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly AfterCompact?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+              readonly AgentIdle?:
+                | ReadonlyArray<{
+                    readonly command: string
+                    readonly matcher?: string | undefined
+                    readonly timeout?: number | undefined
+                  }>
+                | undefined
+            }
+          | undefined
+        readonly compat?:
+          | {
+              readonly claude?:
+                | { readonly skills?: boolean | undefined; readonly mcp?: boolean | undefined }
+                | undefined
+            }
+          | undefined
+        readonly goal?:
+          | { readonly auto_continue?: boolean | undefined; readonly auto_complete?: boolean | undefined }
+          | undefined
+        readonly workflow?:
+          | {
+              readonly verify?: ReadonlyArray<string> | undefined
+              readonly max_parallel?: number | undefined
+              readonly max_tasks?: number | undefined
+              readonly size?: "small" | "medium" | "large" | "unrestricted" | undefined
+            }
+          | undefined
+        readonly providers?:
+          | {
+              readonly [x: string]: {
+                readonly canonical?: Provider.ID | undefined
+                readonly name?: string | undefined
+                readonly env?: ReadonlyArray<string> | undefined
+                readonly package?: string | undefined
+                readonly settings?:
+                  | ({
+                      readonly timeout?: number | false | undefined
+                      readonly chunkTimeout?: number | undefined
+                      readonly compaction?: Provider.Compaction | undefined
+                      readonly transport?: Provider.Transport | undefined
+                      readonly discover?: boolean | undefined
+                    } & { readonly [x: string]: Schema.Json | undefined })
+                  | undefined
+                readonly headers?: { readonly [x: string]: string } | undefined
+                readonly body?: { readonly [x: string]: Schema.Json } | undefined
+                readonly models?:
+                  | {
+                      readonly [x: string]: {
+                        readonly modelID?: Model.ID | undefined
+                        readonly family?: Model.Family | undefined
+                        readonly name?: string | undefined
+                        readonly compatibility?: Model.Compatibility | undefined
+                        readonly package?: string | undefined
+                        readonly settings?:
+                          | ({ readonly compaction?: Provider.Compaction | undefined } & {
+                              readonly [x: string]: Schema.Json | undefined
+                            })
+                          | undefined
+                        readonly headers?: { readonly [x: string]: string } | undefined
+                        readonly body?: { readonly [x: string]: Schema.Json } | undefined
+                        readonly capabilities?:
+                          | {
+                              readonly tools?: boolean | undefined
+                              readonly input?: ReadonlyArray<string> | undefined
+                              readonly output?: ReadonlyArray<string> | undefined
+                            }
+                          | undefined
+                        readonly variants?:
+                          | ReadonlyArray<{
+                              readonly id: Model.VariantID
+                              readonly settings?:
+                                | ({ readonly compaction?: Provider.Compaction | undefined } & {
+                                    readonly [x: string]: Schema.Json | undefined
+                                  })
+                                | undefined
+                              readonly headers?: { readonly [x: string]: string } | undefined
+                              readonly body?: { readonly [x: string]: Schema.Json } | undefined
+                            }>
+                          | undefined
+                        readonly cost?:
+                          | {
+                              readonly tier?: { readonly type: "context"; readonly size: number } | undefined
+                              readonly input: number & Brand.Brand<"Money.USDPerMillionTokens">
+                              readonly output: number & Brand.Brand<"Money.USDPerMillionTokens">
+                              readonly cache?:
+                                | {
+                                    readonly read?: (number & Brand.Brand<"Money.USDPerMillionTokens">) | undefined
+                                    readonly write?: (number & Brand.Brand<"Money.USDPerMillionTokens">) | undefined
+                                  }
+                                | undefined
+                            }
+                          | ReadonlyArray<{
+                              readonly tier?: { readonly type: "context"; readonly size: number } | undefined
+                              readonly input: number & Brand.Brand<"Money.USDPerMillionTokens">
+                              readonly output: number & Brand.Brand<"Money.USDPerMillionTokens">
+                              readonly cache?:
+                                | {
+                                    readonly read?: (number & Brand.Brand<"Money.USDPerMillionTokens">) | undefined
+                                    readonly write?: (number & Brand.Brand<"Money.USDPerMillionTokens">) | undefined
+                                  }
+                                | undefined
+                            }>
+                          | undefined
+                        readonly disabled?: boolean | undefined
+                        readonly limit?:
+                          | {
+                              readonly context?: number | undefined
+                              readonly input?: number | undefined
+                              readonly output?: number | undefined
+                            }
+                          | undefined
+                      }
+                    }
+                  | undefined
+              }
+            }
+          | undefined
+        readonly experimental?:
+          | {
+              readonly portable_shell_scanner?: boolean | undefined
+              readonly subagent_depth?: number | undefined
+              readonly subagent_timeout?: number | undefined
+              readonly policies?:
+                | ReadonlyArray<{
+                    readonly action: "provider.use" | "permission"
+                    readonly resource: string
+                    readonly effect: "allow" | "deny"
+                  }>
+                | undefined
+            }
+          | undefined
+        readonly harness?:
+          | {
+              readonly enabled?: boolean | undefined
+              readonly default?: ("codex" | "claude") | undefined
+              readonly providers?:
+                | {
+                    readonly codex?: { readonly enabled?: boolean | undefined } | undefined
+                    readonly claude?: { readonly enabled?: boolean | undefined } | undefined
+                  }
+                | undefined
+            }
+          | undefined
+      }
+    }
+  | Config.Directory
+>
 export type ConfigGetOperation<E = never> = (input?: ConfigGetInput) => Effect.Effect<ConfigGetOutput, E>
 
 export type ConfigShellsOutput = ReadonlyArray<{
@@ -2311,6 +3475,7 @@ export interface AppApi<E = never> {
   readonly agent: AgentApi<E>
   readonly plugin: PluginApi<E>
   readonly session: SessionApi<E>
+  readonly harness: HarnessApi<E>
   readonly message: MessageApi<E>
   readonly model: ModelApi<E>
   readonly generate: GenerateApi<E>

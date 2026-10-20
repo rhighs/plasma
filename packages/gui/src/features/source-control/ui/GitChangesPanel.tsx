@@ -56,7 +56,7 @@ import {
   type GitHistoryCommit,
   type GitPr,
 } from "../../../platform/tauri/fs"
-import type { HarnessId } from "../../sessions/model/session"
+import type { HarnessId, ServerHarnessProvider } from "../../sessions/model/session"
 import { recordInboxSelfActivity } from "../../inbox/model/inboxSelfActivity"
 import { loadChangesView, saveChangesView, type ChangesView } from "../../settings/model/appearance"
 import { generateCommitMessage, generatePrContent } from "../../../integrations/harness"
@@ -91,6 +91,7 @@ type Props = {
   cwd: string
   enabled: boolean
   textHarness?: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   selectedPath?: string
   selectedKind?: GitFileDiffKind
   selectedSha?: string
@@ -103,6 +104,7 @@ export function GitChangesPanel({
   cwd,
   enabled,
   textHarness,
+  serverHarnessProvider,
   selectedPath,
   selectedKind,
   selectedSha,
@@ -229,6 +231,7 @@ export function GitChangesPanel({
       <ChangedFiles
         cwd={cwd}
         textHarness={textHarness}
+        serverHarnessProvider={serverHarnessProvider}
         index={index}
         files={files}
         selected={selectedPath}
@@ -284,6 +287,7 @@ export function GitChangesPanel({
 function ChangedFiles({
   cwd,
   textHarness,
+  serverHarnessProvider,
   index,
   files,
   selected,
@@ -298,6 +302,7 @@ function ChangedFiles({
 }: {
   cwd: string
   textHarness?: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   index: GitDiffIndex | null
   files: GitChangedFile[]
   selected?: string
@@ -478,7 +483,7 @@ function ChangedFiles({
     generateAbortRef.current = controller
     setBusy("generate")
     try {
-      const generated = await generateCommitMessage(cwd, textHarness, controller.signal)
+      const generated = await generateCommitMessage(cwd, textHarness, controller.signal, undefined, serverHarnessProvider)
       if (!controller.signal.aborted) setMessage(generated)
     } catch (error) {
       if (!controller.signal.aborted) fail(error)
@@ -569,7 +574,9 @@ function ChangedFiles({
   }
 
   const openCreatedPr = async () => {
-    const content = isRemoteProjectPath(cwd) ? await remotePrContent(cwd) : await generatePrContent(cwd, textHarness)
+    const content = isRemoteProjectPath(cwd)
+      ? await remotePrContent(cwd)
+      : await generatePrContent(cwd, textHarness, serverHarnessProvider)
     if (!content) throw new Error("Could not prepare pull request content")
     const url = await gitPrCreate(cwd, content.title, content.body, content.base, content.head)
     const number = Number(/\/pull\/(\d+)(?:[/?#]|$)/.exec(url)?.[1])

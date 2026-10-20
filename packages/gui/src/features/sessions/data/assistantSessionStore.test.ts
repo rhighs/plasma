@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { invoke } from "@tauri-apps/api/core"
 import { getSession, getAssistantTranscriptPage, upsertSession, persistFingerprint } from "./sessionStore"
-import type { Session } from "../model/session"
-import {
-  assistantSessionCompletionMessage,
-  assistantSessionCompletionResult,
-  AssistantSessionCompletionBatches,
-} from "../../assistants/model/assistantSessionCompletion"
+import type { QueuedMessage, Session } from "../model/session"
 import { canSteerQueuedHead } from "../model/messageQueue"
 import { recordArtifactCard } from "../../artifacts/artifacts"
 
@@ -46,6 +41,20 @@ function saved(session: Session) {
   return { ...session, createdAt: 1, updatedAt: 2 }
 }
 
+function legacyCompletionMessage(sessionId: string, text: string, sessionCount?: number): QueuedMessage {
+  return {
+    id: `assistant-completion-${sessionId}`,
+    text,
+    attachments: [],
+    assistantSessionCompletion: {
+      sessionId,
+      title: sessionCount ? `${sessionCount} session results` : "Agent session",
+      status: "completed",
+      ...(sessionCount ? { sessionCount } : {}),
+    },
+  }
+}
+
 describe("Assistant database pagination and writes", () => {
   it("keeps document and visual references on the source turn after saving and reopening", async () => {
     let session = await load()
@@ -72,27 +81,14 @@ describe("Assistant database pagination and writes", () => {
     const restored = (await getSession(session.id))!
     expect(restored.blocks[0].artifactCards).toEqual([card, visual])
   })
-  it("preserves all results and the session count in a combined report across queue and transcript saves", async () => {
+  it("preserves a legacy combined report and session count across queue and transcript saves", async () => {
     const session = await load()
-    const batches = new AssistantSessionCompletionBatches((_, message) => {
-      session.queuedMessages = [message]
-    })
-    for (const id of ["first", "second"]) {
-      batches.watch(
-        { assistantId: session.id, turn: 1 },
-        id,
-      )(
-        assistantSessionCompletionResult({
-          requestId: id,
-          sessionId: id,
-          project: "/tmp",
-          prompt: `Check ${id}`,
-          outcome: { status: "completed", text: `Finished ${id}` },
-        }),
-      )
-    }
-    batches.closeInactive(() => false)
-    const notification = session.queuedMessages![0]
+    const notification = legacyCompletionMessage(
+      "first",
+      "Legacy completion report\n\nFinished first\nFinished second",
+      2,
+    )
+    session.queuedMessages = [notification]
     call.mockResolvedValueOnce(saved(session))
     await upsertSession(session)
     const payload = (call.mock.calls.at(-1)![1] as { session: Session }).session
@@ -116,15 +112,9 @@ describe("Assistant database pagination and writes", () => {
     expect(delivered.assistantSessionCompletion?.sessionCount).toBe(2)
   })
 
-  it("keeps completion notifications idle-only across persistence and reload", async () => {
+  it("keeps legacy completion notifications idle-only across persistence and reload", async () => {
     const session = await load()
-    const notification = assistantSessionCompletionMessage({
-      sessionId: "worker",
-      requestId: "app-assistant-monitor",
-      project: "/tmp",
-      prompt: "Review",
-      outcome: { status: "completed", text: "Review done" },
-    })
+    const notification = legacyCompletionMessage("worker", "Legacy completion report\n\nReview done")
     session.queuedMessages = [notification]
     session.queueStatus = "active"
     call.mockResolvedValueOnce(saved(session))

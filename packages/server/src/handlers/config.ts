@@ -1,4 +1,5 @@
 import { Config } from "@supercode/core/config"
+import { HarnessConfig } from "@supercode/core/harness/config"
 import { ShellSelect } from "@supercode/core/shell/select"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
@@ -7,7 +8,11 @@ import { ConfigGlobalInvalidError, ConfigInvalidError } from "@supercode/protoco
 
 export const ConfigHandler = HttpApiBuilder.group(Api, "server.config", (handlers) =>
   handlers
-    .handle("config.get", () => Config.Service.use((config) => config.entries()))
+    .handle("config.get", () =>
+      Config.Service.use((config) =>
+        config.entries().pipe(Effect.map((entries) => entries.map(HarnessConfig.redactEntry))),
+      ),
+    )
     .handle(
       "config.update",
       Effect.fn(function* (ctx) {
@@ -30,6 +35,7 @@ export const ConfigHandler = HttpApiBuilder.group(Api, "server.config", (handler
         const config = yield* Config.Service
         if (!config.global) return yield* Effect.die(new Error("Global config reads are unavailable"))
         return yield* config.global().pipe(
+          Effect.map(HarnessConfig.redactGlobal),
           Effect.catchTag("Config.GlobalInvalid", (error) =>
             Effect.fail(new ConfigGlobalInvalidError({ file: error.file, message: error.message })),
           ),

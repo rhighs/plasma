@@ -78,9 +78,9 @@ it("briefs the fresh session with recent turns word for word and earlier ones as
     ...turn("fix the lint job", "Fixed and pushed in #712", T0 + 2 * HOUR),
   ]
   const { rotation, brief } = planRotation(blocks, undefined, "context", T0 + 3 * HOUR)
-  const text = brief("assistant-1")
+  const text = brief()
   expect(text).toContain("<previous_conversation>")
-  expect(text).toContain('sessions.read {"sessionId":"assistant-1"}')
+  expect(text).not.toContain("sessions.read")
   expect(text).toMatch(
     /Earlier, oldest first:\n- .*User: set up the release checklist → You: Done, it is in docs\/release\.md/,
   )
@@ -112,7 +112,7 @@ it("remembers a completion report without overwriting the answer to the user's c
       text: "The API fix is done; all tests passed.",
     },
   ]
-  const text = planRotation(blocks, undefined, "context", T0 + HOUR).brief("assistant")
+  const text = planRotation(blocks, undefined, "context", T0 + HOUR).brief()
   expect(text).toContain("Explain the design\n\nYou:\nThe design uses a queue.")
   expect(text).toContain('reviewing session "API fix"')
   expect(text).toContain("The API fix is done; all tests passed.")
@@ -125,7 +125,7 @@ it("carries earlier lines across rotations, briefing only what came since", () =
   // A saved rotation from before idle rotation was removed still carries over.
   saveAssistantRotation("assistant-1", { ...planned.rotation, reason: "idle" })
   const blocks = [...first, ...turn("three", "3", T0 + 3 * HOUR), ...turn("four", "4", T0 + 4 * HOUR)]
-  const text = planRotation(blocks, loadAssistantRotation("assistant-1"), "context", T0 + 5 * HOUR).brief("assistant-1")
+  const text = planRotation(blocks, loadAssistantRotation("assistant-1"), "context", T0 + 5 * HOUR).brief()
   expect(text).toMatch(/Earlier, oldest first:\n- .*User: one → You: 1\n- .*User: two → You: 2/)
   expect(text).toContain("three\n\nYou:\n3")
   expect(text).toContain("four\n\nYou:\n4")

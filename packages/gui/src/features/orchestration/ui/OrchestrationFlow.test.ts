@@ -15,18 +15,19 @@ vi.mock("@tauri-apps/api/webview", () => ({
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onFocusChanged: async () => () => {} }),
 }))
-vi.mock("../../../integrations/harness/core/availability", () => ({
-  getHarnessAvailabilitySnapshot: () => 0,
-  hasProbedHarnessAvailability: () => true,
-  isHarnessAvailable: () => true,
-  harnessUnavailableHint: () => "",
-  probeHarnessAvailability: async () => {},
-  subscribeHarnessAvailability: () => () => {},
+vi.mock("../../../integrations/harness/providers/supercode/serverHarnessCapabilities", () => ({
+  getServerHarnessCapabilitiesSnapshot: () => 0,
+  isServerHarnessReady: () => true,
+  refreshServerHarnessCapabilities: async () => {},
+  serverHarnessReadinessHint: () => "",
+  subscribeServerHarnessCapabilities: () => () => {},
 }))
 vi.mock("../../../integrations/harness/core/registry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../integrations/harness/core/registry")>()),
-  refreshHarnessCatalogs: async () => {},
   isLiveHarness: () => true,
+}))
+vi.mock("../../../integrations/harness/providers/supercode/supercodeCatalog", () => ({
+  refreshSupercodeCatalog: async () => {},
 }))
 vi.mock("../../sessions/ui/ModelPicker", () => ({ ModelPicker: () => null }))
 vi.mock("../../sessions/ui/SessionReview", () => ({

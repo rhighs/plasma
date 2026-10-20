@@ -161,7 +161,7 @@ export function planRotation(
   previous: AssistantRotation | undefined,
   reason: RotationReason,
   now: number,
-): { rotation: AssistantRotation; brief: (sessionId: string) => string } {
+): { rotation: AssistantRotation; brief: () => string } {
   const segment = exchanges(blocks, previous?.afterBlockId)
   const verbatim = segment.slice(-VERBATIM_EXCHANGES)
   const lines = segment.slice(0, -VERBATIM_EXCHANGES || undefined).map(exchangeLine)
@@ -176,9 +176,9 @@ export function planRotation(
     // The next rotation sees these turns as earlier ones.
     earlier: newestWithin(carried, EARLIER_CHARS),
   }
-  const brief = (sessionId: string) => {
+  const brief = () => {
     const parts = [
-      `This is the same long-lived conversation with the user. It continues in a fresh session so your context stays small; nothing was lost. Pick up where it left off and do not mention the switch unless asked. For anything older or more detailed than this, read the chat itself with \`app sessions.read {"sessionId":"${sessionId}"}\` (pass nextBefore for older pages), and check memory with \`app memory.search\`.`,
+      `This is the same long-lived conversation with the user. It continues in a fresh session so your context stays small; nothing was lost. Pick up where it left off and do not mention the switch unless asked. The recent conversation is included below; ask the user if older context is needed.`,
     ]
     if (earlier.length) parts.push(`Earlier, oldest first:\n${earlier.join("\n")}`)
     if (verbatim.length)

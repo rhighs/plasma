@@ -30,6 +30,8 @@ import { SessionInbox } from "@supercode/core/session/inbox"
 import { InstructionEntry } from "@supercode/core/session/instruction-entry"
 import { SessionEvent } from "@supercode/core/session/event"
 import { SessionTable } from "@supercode/core/session/sql"
+import { Harness } from "@supercode/schema/harness"
+import { HarnessSessionTable } from "@supercode/core/harness/sql"
 import { SessionStore } from "@supercode/core/session/store"
 import { SessionTransfer } from "@supercode/core/session/transfer"
 import { Workspace } from "@supercode/core/workspace"
@@ -101,6 +103,85 @@ function withTmp<A, E, R>(f: (directory: string) => Effect.Effect<A, E, R>) {
 }
 
 describe("Session.create", () => {
+  it.effect("persists an immutable harness execution binding", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const harnessID = Session.ID.make("ses_harness_binding")
+      const created = yield* session.create({
+        id: harnessID,
+        location,
+        executionKind: "harness",
+        harness: { provider: "codex" },
+      })
+
+      expect(created).toMatchObject({
+        id: harnessID,
+        executionKind: "harness",
+        harness: { provider: "codex" },
+      })
+      const db = (yield* Database.Service).db
+      expect(
+        yield* db
+          .select({ provider: HarnessSessionTable.provider })
+          .from(HarnessSessionTable)
+          .where(eq(HarnessSessionTable.session_id, harnessID))
+          .get()
+          .pipe(Effect.orDie),
+      ).toEqual({ provider: "codex" })
+      const events = yield* db
+        .select()
+        .from(EventTable)
+        .where(eq(EventTable.aggregate_id, harnessID))
+        .orderBy(asc(EventTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      expect(events.map((event) => event.type)).toEqual([
+        Bus.versionedType(SessionEvent.Created.type, 1),
+        Bus.versionedType(Harness.Event.Bound.type, 1),
+      ])
+      expect(events[0]?.data).not.toHaveProperty("harness")
+      expect(events[1]?.data).toMatchObject({ sessionID: harnessID, provider: "codex" })
+      expect(
+        yield* session
+          .create({
+            id: harnessID,
+            location,
+            executionKind: "harness",
+            harness: { provider: "claude" },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "Session.ExecutionKindConflict" })
+      expect(yield* session.create({ id: harnessID, location })).toEqual(created)
+    }),
+  )
+
+  it.effect("includes running harness sessions in shared activity", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const harnessID = Session.ID.make("ses_harness_activity")
+      const launchID = Harness.LaunchID.make("hlaunch_harness_activity")
+      const runID = Harness.RunID.make("hrun_harness_activity")
+      yield* session.create({
+        id: harnessID,
+        location,
+        executionKind: "harness",
+        harness: { provider: "codex" },
+      })
+      yield* bus.publish(Harness.Event.Launch.Admitted, { sessionID: harnessID, launchID, provider: "codex" })
+      yield* bus.publish(Harness.Event.Run.Admitted, { sessionID: harnessID, launchID, runID, text: "Work" })
+      expect(yield* session.active).toEqual(new Set([harnessID]))
+      yield* bus.publish(Harness.Event.Run.Terminalized, { sessionID: harnessID, runID, status: "succeeded" })
+      yield* bus.publish(Harness.Event.Launch.Ended, {
+        sessionID: harnessID,
+        launchID,
+        reason: "exited",
+        exitCode: 0,
+      })
+      expect(yield* session.active).toEqual(new Set())
+    }),
+  )
+
   liveIt.live("preserves the project canonical directory when creating a session in another clone", () =>
     withTmp((directory) =>
       Effect.gen(function* () {

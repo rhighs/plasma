@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   cwd TEXT NOT NULL,
   harness TEXT NOT NULL,
+  server_harness_provider TEXT,
   model TEXT NOT NULL,
   model_settings TEXT NOT NULL DEFAULT '{}',
   runtime_mode TEXT NOT NULL,
@@ -101,6 +102,8 @@ pub struct SessionUpsert {
     pub id: String,
     pub cwd: String,
     pub harness: String,
+    #[serde(default)]
+    pub server_harness_provider: Option<String>,
     pub model: String,
     pub model_settings: Value,
     pub runtime_mode: String,
@@ -143,6 +146,8 @@ pub struct SessionSummary {
     pub orchestration: Option<Value>,
     pub cwd: String,
     pub harness: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_harness_provider: Option<String>,
     pub model: String,
     pub runtime_mode: String,
     pub title: String,
@@ -182,6 +187,8 @@ pub struct SessionRecord {
     pub orchestration_lead_id: Option<String>,
     pub cwd: String,
     pub harness: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_harness_provider: Option<String>,
     pub model: String,
     pub model_settings: Value,
     pub runtime_mode: String,
@@ -230,6 +237,16 @@ pub fn session_upsert(
     if let Some(provider_account_id) = &session.provider_account_id {
         if !provider_account_id.is_empty() {
             validate_id(provider_account_id, "provider account")?;
+        }
+    }
+    if let Some(server_harness_provider) = &session.server_harness_provider {
+        if !server_harness_provider.is_empty()
+            && (server_harness_provider != "claude" && server_harness_provider != "codex")
+        {
+            return Err("server harness provider must be Claude or Codex".into());
+        }
+        if !server_harness_provider.is_empty() && server_harness_provider != &session.harness {
+            return Err("server harness provider must match the session harness".into());
         }
     }
     if let Some(automation_id) = &session.automation_id {
@@ -783,6 +800,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ("queued_messages_json", "TEXT NOT NULL DEFAULT '[]'"),
         ("queue_status", "TEXT"),
         ("sidebar_hidden", "INTEGER NOT NULL DEFAULT 0"),
+        ("server_harness_provider", "TEXT"),
     ] {
         ensure_session_column(conn, column, decl)?;
     }
@@ -946,6 +964,25 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             params![now_millis()],
         )?;
     }
+    if current < 20 {
+        // This marker selects the server-owned external harness adapter. It is
+        // kept with the session record so a restored GUI cannot fall back to a
+        // desktop-owned Codex or Claude process.
+        ensure_session_column(conn, "server_harness_provider", "TEXT")?;
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS sessions_cwd_cover_idx;
+             CREATE INDEX sessions_cwd_cover_idx
+               ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
+                            server_harness_provider, model, runtime_mode, title, provider_session_id,
+                            created_at, branch, archived, pinned,
+                            linked_work_item_json, worktree_cwd, worktree_removed,
+                            is_draft, automation_id, sidebar_hidden);",
+        )?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (20, ?1)",
+            params![now_millis()],
+        )?;
+    }
     // Create even when a version row already exists (another build may have
     // used the same numbers, or a previous run recorded the version without
     // the table). Restore writes into these; missing tables look like a
@@ -982,7 +1019,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS sessions_cwd_cover_idx
            ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
-                        model, runtime_mode, title, provider_session_id,
+                        server_harness_provider, model, runtime_mode, title, provider_session_id,
                         created_at, branch, archived, pinned,
                         linked_work_item_json, worktree_cwd, worktree_removed,
                         is_draft, automation_id, sidebar_hidden);",
@@ -1146,6 +1183,11 @@ pub(crate) fn upsert_session(
         .as_ref()
         .map(|value| value.trim())
         .filter(|value| !value.is_empty());
+    let server_harness_provider = session
+        .server_harness_provider
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
     let git = crate::fs::git_info_for(&crate::fs::expand_home(
         session
             .worktree_cwd
@@ -1210,8 +1252,9 @@ pub(crate) fn upsert_session(
            provider_session_id, blocks_json, created_at, updated_at, branch,
            context_used, context_window, worktree_cwd, has_user_message,
            linked_work_item_json, provider_account_id, worktree_removed, is_draft,
-           automation_id, queued_messages_json, queue_status, sidebar_hidden
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+           automation_id, queued_messages_json, queue_status, sidebar_hidden,
+           server_harness_provider
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
          ON CONFLICT(id) DO UPDATE SET
            cwd = excluded.cwd,
            harness = excluded.harness,
@@ -1234,7 +1277,8 @@ pub(crate) fn upsert_session(
            automation_id = excluded.automation_id,
            queued_messages_json = excluded.queued_messages_json,
            queue_status = excluded.queue_status,
-           sidebar_hidden = excluded.sidebar_hidden",
+           sidebar_hidden = excluded.sidebar_hidden,
+           server_harness_provider = excluded.server_harness_provider",
         params![
             session.id,
             session.cwd,
@@ -1260,6 +1304,7 @@ pub(crate) fn upsert_session(
             queued_messages_json,
             session.queue_status,
             i64::from(session.sidebar_hidden),
+            server_harness_provider,
         ],
     )?;
 
@@ -1271,6 +1316,7 @@ pub(crate) fn upsert_session(
         orchestration: orchestration_summary(conn, &session.id)?,
         cwd: session.cwd.clone(),
         harness: session.harness.clone(),
+        server_harness_provider: server_harness_provider.map(str::to_owned),
         model: session.model.clone(),
         runtime_mode: session.runtime_mode.clone(),
         title: session.title.clone(),
@@ -1636,7 +1682,7 @@ fn list_by_project(conn: &Connection, cwd: &str) -> rusqlite::Result<Vec<Session
                 created_at, updated_at, branch, archived, pinned,
                 linked_work_item_json,
                 (SELECT summary FROM orchestration_sidebar WHERE lead_id = sessions.id), worktree_cwd,
-                worktree_removed, is_draft, automation_id, sidebar_hidden
+                worktree_removed, is_draft, automation_id, sidebar_hidden, server_harness_provider
          FROM sessions
          WHERE cwd = ?1
            AND has_user_message = 1
@@ -1656,6 +1702,7 @@ fn list_by_project(conn: &Connection, cwd: &str) -> rusqlite::Result<Vec<Session
             orchestration: optional_json(row.get(13)?),
             cwd: row.get(1)?,
             harness: row.get(2)?,
+            server_harness_provider: row.get(19)?,
             model: row.get(3)?,
             runtime_mode: row.get(4)?,
             title: row.get(5)?,
@@ -1688,7 +1735,7 @@ fn list_linked(conn: &Connection) -> rusqlite::Result<Vec<SessionSummary>> {
                 created_at, updated_at, branch, archived, pinned,
                 linked_work_item_json,
                 (SELECT summary FROM orchestration_sidebar WHERE lead_id = sessions.id), worktree_cwd,
-                worktree_removed, is_draft, automation_id, sidebar_hidden
+                worktree_removed, is_draft, automation_id, sidebar_hidden, server_harness_provider
          FROM sessions
          WHERE has_user_message = 1
            AND linked_work_item_json IS NOT NULL
@@ -1706,6 +1753,7 @@ fn list_linked(conn: &Connection) -> rusqlite::Result<Vec<SessionSummary>> {
             orchestration: optional_json(row.get(13)?),
             cwd: row.get(1)?,
             harness: row.get(2)?,
+            server_harness_provider: row.get(19)?,
             model: row.get(3)?,
             runtime_mode: row.get(4)?,
             title: row.get(5)?,
@@ -1931,7 +1979,8 @@ fn get_session_record(
                 provider_session_id, {blocks}, created_at, updated_at,
                 context_used, context_window, branch, worktree_cwd,
                 linked_work_item_json, provider_account_id, worktree_removed,
-                automation_id, queued_messages_json, queue_status, sidebar_hidden
+                automation_id, queued_messages_json, queue_status, sidebar_hidden,
+                server_harness_provider
          FROM sessions
          WHERE id = ?1 AND inbox_ask IS NULL"
         ),
@@ -1959,6 +2008,7 @@ fn get_session_record(
                 orchestration_lead_id: worker_parent(conn, session_id)?,
                 cwd: row.get(1)?,
                 harness: row.get(2)?,
+                server_harness_provider: row.get(22)?,
                 model: row.get(3)?,
                 model_settings,
                 runtime_mode: row.get(5)?,
@@ -2170,6 +2220,7 @@ mod tests {
             id: id.into(),
             cwd: cwd.into(),
             harness: "claude".into(),
+            server_harness_provider: None,
             model: "gpt-5".into(),
             model_settings: json!({ "thinking": "high" }),
             runtime_mode: "supervised".into(),
@@ -2322,7 +2373,7 @@ mod tests {
                        ON sessions (cwd, has_user_message, updated_at DESC, id, harness,
                                     model, runtime_mode, title, provider_session_id,
                                     created_at, branch, archived, pinned, linked_work_item_json);
-                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19);",
+                     DELETE FROM schema_migrations WHERE version IN (16, 17, 18, 19, 20);",
                 )
                 .unwrap();
                 migrate(&conn).unwrap();
@@ -2519,6 +2570,68 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .sidebar_hidden
+        );
+    }
+
+    #[test]
+    fn server_harness_provider_round_trips_and_migrates_from_v19() {
+        let store = SessionStore::open_in_memory().unwrap();
+        let conn = store.lock_conn().unwrap();
+        let mut row = sample("server-owned", "/tmp/a", "Server Codex");
+        row.harness = "codex".into();
+        row.server_harness_provider = Some("codex".into());
+        assert_eq!(
+            upsert_session(&conn, &row)
+                .unwrap()
+                .server_harness_provider
+                .as_deref(),
+            Some("codex")
+        );
+        assert_eq!(
+            list_by_project(&conn, &row.cwd).unwrap()[0]
+                .server_harness_provider
+                .as_deref(),
+            Some("codex")
+        );
+        assert_eq!(
+            get_session(&conn, &row.id)
+                .unwrap()
+                .unwrap()
+                .server_harness_provider
+                .as_deref(),
+            Some("codex")
+        );
+
+        conn.execute_batch(
+            "DROP INDEX sessions_cwd_cover_idx;
+             ALTER TABLE sessions DROP COLUMN server_harness_provider;
+             DELETE FROM schema_migrations WHERE version = 20;",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let column_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'server_harness_provider'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let migration_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 20",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(column_count, 1);
+        assert_eq!(migration_count, 1);
+        assert_eq!(
+            get_session(&conn, &row.id)
+                .unwrap()
+                .unwrap()
+                .server_harness_provider,
+            None
         );
     }
 

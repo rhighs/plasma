@@ -1,72 +1,20 @@
 import { describe, expect, it } from "vitest"
-import {
-  consumeOperatorCommand,
-  isOperatorUserTurn,
-  operatorEnabledInThread,
-  operatorUserPrompt,
-  OPERATOR_COMMAND,
-} from "./operatorCommand"
+import { isOperatorUserTurn, operatorUserPrompt } from "./operatorCommand"
 
-describe("Operator composer command", () => {
-  it("exposes a local slash command", () => {
-    expect(OPERATOR_COMMAND.invocation).toBe("operator")
-    expect(OPERATOR_COMMAND.kind).toBe("builtin")
+describe("legacy app transcript turns", () => {
+  it("recognizes persisted app markers without enabling a command", () => {
+    expect(isOperatorUserTurn({ id: "saved", role: "user", text: "list notes", supercode: true })).toBe(true)
+    expect(isOperatorUserTurn({ id: "draft", role: "user", text: "list notes", supercode: true, draft: true })).toBe(
+      false,
+    )
   })
 
-  it("consumes only a leading standalone command", () => {
-    expect(consumeOperatorCommand("/operator list my notes")).toEqual({
-      text: "list my notes",
-      matched: true,
-    })
-    expect(consumeOperatorCommand("  /OPERATOR\nstart a session")).toEqual({
-      text: "start a session",
-      matched: true,
-    })
-    expect(consumeOperatorCommand("/operator-extra list notes")).toEqual({
-      text: "/operator-extra list notes",
-      matched: false,
-    })
-    expect(consumeOperatorCommand("Explain /operator")).toEqual({
-      text: "Explain /operator",
-      matched: false,
-    })
-    for (const alias of ["/assistant", "/supercode"]) {
-      expect(consumeOperatorCommand(`${alias} list notes`)).toEqual({
-        text: "list notes",
-        matched: true,
-      })
+  it("renders legacy prefixes as ordinary saved prompts", () => {
+    for (const prefix of ["/operator", "/assistant", "/supercode"]) {
+      const turn = { id: prefix, role: "user" as const, text: `${prefix} list notes` }
+      expect(isOperatorUserTurn(turn)).toBe(true)
+      expect(operatorUserPrompt(turn)).toBe("list notes")
     }
-  })
-
-  it("keeps access for later turns when a submitted user turn enabled it", () => {
-    expect(
-      operatorEnabledInThread([
-        { id: "first", role: "user", text: "list notes", supercode: true },
-        { id: "reply", role: "assistant", text: "Here are your notes." },
-        { id: "followup", role: "user", text: "Start two sessions" },
-      ]),
-    ).toBe(true)
-    expect(
-      operatorEnabledInThread([
-        {
-          id: "draft",
-          role: "user",
-          text: "list notes",
-          draft: true,
-          supercode: true,
-        },
-        { id: "other", role: "user", text: "Explain /operator" },
-      ]),
-    ).toBe(false)
-    for (const alias of ["/assistant", "/supercode"]) {
-      const legacy = {
-        id: "legacy",
-        role: "user" as const,
-        text: `${alias} list notes`,
-      }
-      expect(isOperatorUserTurn(legacy)).toBe(true)
-      expect(operatorUserPrompt(legacy)).toBe("list notes")
-      expect(operatorEnabledInThread([legacy])).toBe(true)
-    }
+    expect(operatorUserPrompt({ id: "empty", role: "user", text: "/operator" })).toBe("Continue this conversation.")
   })
 })

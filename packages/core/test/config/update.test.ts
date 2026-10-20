@@ -107,6 +107,19 @@ describe("Config.update", () => {
     ),
   )
 
+  it.live("refuses harness updates because launch settings are file-only", () =>
+    withGlobal(
+      "{}\n",
+      Effect.fnUntraced(function* (file) {
+        const before = yield* read(file)
+        const exit = yield* update({ harness: { enabled: true } } as never).pipe(Effect.exit)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(failure(exit)).toMatchObject({ _tag: "Config.PatchInvalid", path: ["harness"] })
+        expect(yield* read(file)).toBe(before)
+      }),
+    ),
+  )
+
   it.live("creates supercode.jsonc when no global file exists", () =>
     withGlobal(
       undefined,

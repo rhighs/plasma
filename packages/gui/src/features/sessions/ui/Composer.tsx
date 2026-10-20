@@ -3,7 +3,6 @@ import {
   AiIdea,
   Check,
   CircleDashed,
-  CursorMagicSelection,
   FilePlus,
   Plus,
   Share,
@@ -93,7 +92,6 @@ import { isWorkspaceModeShortcut, WorkspaceIdentity, WorkspacePicker } from "../
 import type { Worktree } from "../../source-control/model/worktrees"
 import { CwdPicker } from "../../projects/ui/CwdPicker"
 import { FileMentionPicker } from "./FileMentionPicker"
-import { McpServerPicker } from "./McpServerPicker"
 import { FileTypeIcon } from "../../files/ui/FileTypeIcon"
 import { InboxMiniCard } from "../../inbox/ui/InboxMiniCard"
 import { NoteMiniCard } from "../../notes/ui/NoteMiniCard"
@@ -129,7 +127,6 @@ import { useComposerSkills } from "./useComposerSkills"
 import { Popover } from "../../../shared/ui/Popover"
 import { UsageLimitNotice } from "./UsageLimitNotice"
 import { consumePlanCommand, PLAN_COMMAND } from "../model/plan"
-import { consumeOperatorCommand, OPERATOR_COMMAND } from "../model/operatorCommand"
 import { consumeOrchestratorCommand, ORCHESTRATOR_COMMAND } from "../model/orchestratorCommand"
 import { consumeDraftCommand, DRAFT_COMMAND } from "../model/draftCommand"
 import {
@@ -149,16 +146,6 @@ import {
 } from "../model/sessionFolderCommand"
 import { loadSessionFolders, type SessionFolderTarget, type SessionFolder } from "../model/sessionFolders"
 import { SessionFolderPicker } from "./SessionFolderPicker"
-import { MCP_COMMAND, isMcpCommand } from "../model/mcpCommand"
-import { mcpContextText, mcpTagParts, newMcpTag, taggedMcpServers, type McpTag } from "../model/mcpPicker"
-import { getComposerMcpTags, setComposerMcpTags } from "../model/draftCache"
-import { type McpConnection } from "../../settings/model/mcp"
-import {
-  getCachedMcpSettings,
-  loadMcpSettings,
-  subscribeMcpSettings,
-  type McpSettingsSnapshot,
-} from "../../settings/model/mcpSettingsCache"
 import type { LastTurnRecall } from "../model/editLastTurn"
 import { useComposerAutocorrect } from "../../settings/model/displayPrefs"
 
@@ -405,7 +392,6 @@ export function Composer({
   const [pasteError, setPasteError] = useState<string | null>(null)
   const [plusOpen, setPlusOpen] = useState(false)
   const [planSelected, setPlanSelected] = useState(false)
-  const [operatorSelected, setOperatorSelected] = useState(false)
   const [orchestrationSelected, setOrchestrationSelected] = useState(false)
   const [draftSelected, setDraftSelected] = useState(false)
   const [slash, setSlash] = useState<SlashToken | null>(null)
@@ -415,13 +401,6 @@ export function Composer({
   const [sessionFolderOpen, setSessionFolderOpen] = useState(false)
   const [sessionFolders, setSessionFolders] = useState<SessionFolder[]>([])
   const [sessionFolderSelected, setSessionFolderSelected] = useState(false)
-  const [mcpPickerOpen, setMcpPickerOpen] = useState(false)
-  const [mcpConnections, setMcpConnections] = useState<McpConnection[]>([])
-  const [mcpStatus, setMcpStatus] = useState<Map<string, string>>(new Map())
-  const [mcpLoading, setMcpLoading] = useState(false)
-  const [mcpError, setMcpError] = useState("")
-  const [selectedMcp, setSelectedMcp] = useState<McpTag[]>(() => (sessionId ? getComposerMcpTags(sessionId) : []))
-  const mcpInsertAt = useRef<number | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
   const [createBusy, setCreateBusy] = useState(false)
   const remote = remoteSession
@@ -449,7 +428,7 @@ export function Composer({
   const mentionOpen = !remote && mention !== null && (looksLikeProject(cwd) || notesEnabled)
   const navigationEmpty = draft.length === 0 && attachments.length === 0 && !inboxCard && !noteCard && !handoffCard
   const skillPickerOpen = creatingSkill || slash !== null
-  const pickerOpen = skillPickerOpen || sessionFolderOpen || mcpPickerOpen
+  const pickerOpen = skillPickerOpen || sessionFolderOpen
   const skillCatalog = useComposerSkills({
     harness,
     executionCwd: localCwd,
@@ -464,8 +443,6 @@ export function Composer({
         : [
             ...PROVIDER_COMMANDS,
             SESSION_FOLDER_COMMAND,
-            MCP_COMMAND,
-            OPERATOR_COMMAND,
             ...(hideTopBar ? [] : [ORCHESTRATOR_COMMAND]),
             PLAN_COMMAND,
             ...(canSaveDraft && onSaveDraft ? [DRAFT_COMMAND] : []),
@@ -473,17 +450,11 @@ export function Composer({
             ...(supportsBtwHarness(harness) ? [BTW_COMMAND] : []),
             ...skills.filter(
               (skill) =>
-                ![
-                  OPERATOR_COMMAND.name,
-                  "assistant",
-                  "supercode",
-                  ...PROVIDER_COMMANDS.map((command) => command.name),
-                ].includes(skill.name) &&
+                ![...PROVIDER_COMMANDS.map((command) => command.name)].includes(skill.name) &&
                 (skill.kind === "native" ||
                   (skill.name !== PLAN_COMMAND.name &&
                     skill.name !== COMPACT_COMMAND.name &&
                     skill.name !== SESSION_FOLDER_COMMAND.name &&
-                    skill.name !== MCP_COMMAND.name &&
                     skill.name !== ORCHESTRATOR_COMMAND.name &&
                     skill.name !== DRAFT_COMMAND.name &&
                     skill.name !== BTW_COMMAND.name)),
@@ -526,7 +497,6 @@ export function Composer({
   )
 
   // A leading mode command in the text shows the same pill as picking the mode.
-  const operatorActive = operatorSelected || leadingMode?.name === OPERATOR_COMMAND.name
   const orchestrationActive = orchestrationSelected || leadingMode?.name === ORCHESTRATOR_COMMAND.name
   const draftActive = draftSelected || leadingMode?.name === DRAFT_COMMAND.name
   const planActive = planSelected || leadingMode?.name === PLAN_COMMAND.name
@@ -543,45 +513,6 @@ export function Composer({
     onDraftChange?.(next)
     syncHasValue(next, attachmentsRef.current)
   }
-
-  const openMcpPicker = useCallback(() => {
-    setMcpConnections([])
-    setMcpStatus(new Map())
-    setMcpError("")
-    setMcpLoading(true)
-    setMcpPickerOpen(true)
-  }, [])
-
-  useEffect(() => {
-    if (!mcpPickerOpen) return
-    const apply = (snapshot: McpSettingsSnapshot) => {
-      setMcpConnections(snapshot.servers)
-      setMcpStatus(
-        new Map(
-          snapshot.servers
-            .filter((server) => server.provider === "claude")
-            .map((server) => [server.name, server.status]),
-        ),
-      )
-      setMcpError(snapshot.error)
-      setMcpLoading(false)
-    }
-    const stop = subscribeMcpSettings(executionCwd, apply)
-    const cached = getCachedMcpSettings(executionCwd)
-    if (cached) apply(cached)
-    void loadMcpSettings(executionCwd, false, {
-      claudeHealth: harness === "claude",
-    })
-    return stop
-  }, [executionCwd, harness, mcpPickerOpen])
-
-  useEffect(() => {
-    setMcpPickerOpen(false)
-  }, [executionCwd, harness, sessionId])
-
-  useEffect(() => {
-    if (sessionId) setComposerMcpTags(sessionId, selectedMcp)
-  }, [sessionId, selectedMcp])
 
   useEffect(() => {
     syncHasValue(ref.current?.value ?? "", attachmentsRef.current)
@@ -796,8 +727,6 @@ export function Composer({
     setOrchestrationSelected(false)
     setSessionFolderSelected(false)
     setSessionFolderOpen(false)
-    setMcpPickerOpen(false)
-    setSelectedMcp([])
     setPlusOpen(false)
     setSlash(null)
     setMention(null)
@@ -893,19 +822,6 @@ export function Composer({
         setCreatingSkill(false)
         return
       }
-      if (skill.kind === "builtin" && skill.name === MCP_COMMAND.name) {
-        const next = `${el.value.slice(0, token.start)}${el.value.slice(token.end).replace(/^\s/, "")}`
-        el.value = next
-        resizeComposer(el)
-        mcpInsertAt.current = token.start
-        el.setSelectionRange(token.start, token.start)
-        setDraft(next)
-        onDraftChange?.(next)
-        syncHasValue(next, attachmentsRef.current)
-        setSlash(null)
-        openMcpPicker()
-        return
-      }
       if (skill.kind === "builtin" && (skill.name === "models" || skill.name === "connect")) {
         const next = `${el.value.slice(0, token.start)}${el.value.slice(token.end).replace(/^\s/, "")}`
         el.value = next
@@ -948,7 +864,7 @@ export function Composer({
       }
       el.focus()
     },
-    [enterBtwFromPrefix, onDraftChange, onPlaceInFolder, openMcpPicker, openSessionFolderPicker, syncHasValue],
+    [enterBtwFromPrefix, onDraftChange, onPlaceInFolder, openSessionFolderPicker, syncHasValue],
   )
 
   const pickMention = useCallback(
@@ -1063,8 +979,6 @@ export function Composer({
     setPlusOpen(false)
     setSlash(null)
     setMention(null)
-    setMcpPickerOpen(false)
-    setSelectedMcp([])
     syncHasValue("", [])
     ref.current?.focus()
   }, [onDraftChange, onEditingLastTurnChange, syncHasValue])
@@ -1132,25 +1046,12 @@ export function Composer({
       setModelRequest({ kind: modelCommand })
       return
     }
-    if (isMcpCommand(value)) {
-      mcpInsertAt.current = 0
-      if (ref.current) {
-        ref.current.value = ""
-        ref.current.style.height = "auto"
-      }
-      setDraft("")
-      onDraftChange?.("")
-      setSlash(null)
-      syncHasValue("", attachments)
-      openMcpPicker()
-      return
-    }
     const draftCommand = canSaveDraft ? consumeDraftCommand(value) : { text: value, matched: false }
     if ((draftSelected || draftCommand.matched) && onSaveDraft) {
       const files = attachmentsRef.current
       const text = draftCommand.text
       if (!text.trim() && files.length === 0) return
-      const accepted = onSaveDraft(mcpContextText(taggedMcpServers(text, selectedMcp), text), files)
+      const accepted = onSaveDraft(text, files)
       if (accepted === false || !ref.current) return
       pasteGenerationRef.current += 1
       ref.current.value = ""
@@ -1159,7 +1060,6 @@ export function Composer({
       onDraftChange?.("")
       setAttachments([])
       setDraftSelected(false)
-      setSelectedMcp([])
       setPlusOpen(false)
       setSlash(null)
       setMention(null)
@@ -1225,7 +1125,7 @@ export function Composer({
     const text = isNativeCommandPrompt(orchestratorCommand.text, harness)
       ? orchestratorCommand.text
       : composeInboxMessage(inboxCard, orchestratorCommand.text)
-    const submittedText = operatorSelected && !consumeOperatorCommand(text).matched ? `/operator ${text}` : text
+    const submittedText = text
     const files = attachmentsRef.current
     if (!text && files.length === 0 && !noteCard && !handoffCard) return
     // Clear the parent draft before onSubmit. The app can synchronously remount
@@ -1234,9 +1134,8 @@ export function Composer({
     // resurrects it as initialDraft.
     const resendDraftRevision = draftRevisionRef.current
     const resendBorrowedAttachmentIds = new Set(borrowedAttachmentIdsRef.current)
-    const resendSelectedMcp = selectedMcp
     onDraftChange?.("")
-    const accepted = onSubmit(mcpContextText(taggedMcpServers(submittedText, selectedMcp), submittedText), files, {
+    const accepted = onSubmit(submittedText, files, {
       intent:
         planSelected || command.planning
           ? "plan"
@@ -1249,7 +1148,6 @@ export function Composer({
             onResendRejected: ({ providerRewound }) => {
               if (draftRevisionRef.current !== resendDraftRevision) return
               restoreDraft(text, files, resendBorrowedAttachmentIds)
-              setSelectedMcp(resendSelectedMcp)
               setResendEdited(!providerRewound)
               onEditingLastTurnChange?.(!providerRewound)
             },
@@ -1273,11 +1171,9 @@ export function Composer({
     borrowedAttachmentIdsRef.current.clear()
     attachmentsRef.current = []
     setAttachments([])
-    setSelectedMcp([])
     setResendEdited(false)
     onEditingLastTurnChange?.(false)
     setPlanSelected(false)
-    setOperatorSelected(false)
     setOrchestrationSelected(false)
     setSessionFolderSelected(false)
     setSessionFolderOpen(false)
@@ -1353,9 +1249,7 @@ export function Composer({
     if (
       e.key === "Enter" &&
       !e.shiftKey &&
-      (isCompactCommand(e.currentTarget.value) ||
-        isMcpCommand(e.currentTarget.value) ||
-        isSessionFolderCommand(e.currentTarget.value))
+      (isCompactCommand(e.currentTarget.value) || isSessionFolderCommand(e.currentTarget.value))
     ) {
       e.preventDefault()
       submit(e.currentTarget.value)
@@ -1549,59 +1443,7 @@ export function Composer({
         onResume={onResumeQueue}
       />
       <div className="relative overflow-visible">
-        {mcpPickerOpen ? (
-          <div className="absolute inset-x-0 bottom-full z-30 mb-1">
-            <McpServerPicker
-              connections={mcpConnections}
-              harness={harness}
-              claudeStatus={mcpStatus}
-              loading={mcpLoading}
-              error={mcpError}
-              onPick={(server) => {
-                const el = ref.current
-                if (!el) return
-                const previous = selectedMcp.find(
-                  (item) =>
-                    item.server.provider === server.provider &&
-                    item.server.name === server.name &&
-                    item.server.scope === server.scope &&
-                    item.server.configPath === server.configPath,
-                )
-                const tag = previous ?? newMcpTag(server, selectedMcp)
-                if (!previous) setSelectedMcp((current) => [...current, tag])
-                if (!previous || !taggedMcpServers(el.value, [tag]).length) {
-                  const at = Math.min(mcpInsertAt.current ?? el.selectionStart, el.value.length)
-                  const before = el.value.slice(0, at)
-                  const after = el.value.slice(at)
-                  const leading = before && !/\s$/.test(before) ? " " : ""
-                  const trailing = after && /^\s/.test(after) ? "" : " "
-                  const insertion = `${leading}${tag.token}${trailing}`
-                  const next = before + insertion + after
-                  el.value = next
-                  resizeComposer(el)
-                  el.setSelectionRange(at + insertion.length, at + insertion.length)
-                  draftRevisionRef.current += 1
-                  setDraft(next)
-                  syncHasValue(next, attachmentsRef.current)
-                  setMention(null)
-                }
-                mcpInsertAt.current = null
-                setMcpPickerOpen(false)
-                el.focus()
-              }}
-              onManage={() => {
-                mcpInsertAt.current = null
-                setMcpPickerOpen(false)
-                window.dispatchEvent(new Event("supercode:open-mcp-settings"))
-              }}
-              onDismiss={(reason) => {
-                mcpInsertAt.current = null
-                setMcpPickerOpen(false)
-                if (reason === "escape") ref.current?.focus()
-              }}
-            />
-          </div>
-        ) : sessionFolderOpen ? (
+        {sessionFolderOpen ? (
           <div className="absolute inset-x-0 bottom-full z-30 mb-1">
             <SessionFolderPicker
               folders={sessionFolders}
@@ -1809,13 +1651,7 @@ export function Composer({
                 shell ? "py-4" : "py-3"
               }`}
             >
-              <ComposerHighlight
-                text={draft}
-                mode={leadingMode}
-                names={skillNames}
-                mentions={mentionIndex.labels}
-                mcpTags={selectedMcp}
-              />
+              <ComposerHighlight text={draft} mode={leadingMode} names={skillNames} mentions={mentionIndex.labels} />
             </div>
             <textarea
               ref={ref}
@@ -1857,10 +1693,6 @@ export function Composer({
                 resizeComposer(el)
                 draftRevisionRef.current += 1
                 setDraft(el.value)
-                setSelectedMcp((current) => {
-                  const retained = current.filter((tag) => taggedMcpServers(el.value, [tag]).length > 0)
-                  return retained.length === current.length ? current : retained
-                })
                 setPasteError(null)
                 if (sessionFolderSelected && !consumeSessionFolderCommand(el.value).matched) {
                   setSessionFolderSelected(false)
@@ -1923,7 +1755,6 @@ export function Composer({
                       onClick={() => {
                         setPlanSelected(!planActive)
                         if (planActive) clearLeadingMode(PLAN_COMMAND.name)
-                        setOperatorSelected(false)
                         setOrchestrationSelected(false)
                         setDraftSelected(false)
                         setPlusOpen(false)
@@ -1941,34 +1772,6 @@ export function Composer({
                       {planActive ? <Check className="mt-0.5 size-3.5 shrink-0 text-accent" /> : null}
                     </button>
                   ) : null}
-                  {!remote ? (
-                    <button
-                      type="button"
-                      aria-pressed={operatorActive}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        setOperatorSelected(!operatorActive)
-                        if (operatorActive) {
-                          clearLeadingMode(OPERATOR_COMMAND.name)
-                        }
-                        setPlanSelected(false)
-                        setOrchestrationSelected(false)
-                        setDraftSelected(false)
-                        setPlusOpen(false)
-                        ref.current?.focus()
-                      }}
-                      className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-content hover:bg-content/10"
-                    >
-                      <CursorMagicSelection className="mt-0.5 size-4 shrink-0 text-sky-300/80" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13px]">Operator</span>
-                        <span className="block truncate whitespace-nowrap text-[11px] leading-4 text-content/45">
-                          Give this thread access to Supercode
-                        </span>
-                      </span>
-                      {operatorActive ? <Check className="mt-0.5 size-3.5 shrink-0 text-sky-300/80" /> : null}
-                    </button>
-                  ) : null}
                   {!remote && !hideTopBar && (
                     <button
                       type="button"
@@ -1980,7 +1783,6 @@ export function Composer({
                           clearLeadingMode(ORCHESTRATOR_COMMAND.name)
                         }
                         setPlanSelected(false)
-                        setOperatorSelected(false)
                         setDraftSelected(false)
                         setPlusOpen(false)
                         ref.current?.focus()
@@ -2011,7 +1813,6 @@ export function Composer({
                         setDraftSelected(!draftActive)
                         if (draftActive) clearLeadingMode(DRAFT_COMMAND.name)
                         setPlanSelected(false)
-                        setOperatorSelected(false)
                         setOrchestrationSelected(false)
                         setPlusOpen(false)
                         ref.current?.focus()
@@ -2031,16 +1832,6 @@ export function Composer({
                 </Popover>
               ) : null}
             </div>
-            {!compact && operatorActive ? (
-              <ModeCommandPill
-                name={OPERATOR_COMMAND.name}
-                onClear={() => {
-                  setOperatorSelected(false)
-                  clearLeadingMode(OPERATOR_COMMAND.name)
-                  ref.current?.focus()
-                }}
-              />
-            ) : null}
             {!compact && orchestrationActive ? (
               <ModeCommandPill
                 name={ORCHESTRATOR_COMMAND.name}
@@ -2095,6 +1886,7 @@ export function Composer({
                   values={modelSettings}
                   allowedHarnesses={allowedModelHarnesses}
                   project={cwd}
+                  directory={executionCwd}
                   hideSettings={controlsBeside}
                   hotkeys={hotkeys && enabled}
                   onChange={onModelChange}
@@ -2166,13 +1958,11 @@ function ComposerHighlight({
   mode,
   names,
   mentions,
-  mcpTags,
 }: {
   text: string
   mode: ModeCommandToken | null
   names: ReadonlySet<string>
   mentions: ReadonlyMap<string, ProjectFile>
-  mcpTags: McpTag[]
 }) {
   const rest = mode ? text.slice(mode.end) : text
   const parts = skillTextParts(rest, names)
@@ -2187,7 +1977,7 @@ function ComposerHighlight({
         ) : (
           // Skill tokens always end on whitespace, so each remaining run still
           // starts on a boundary `@mention` matching can rely on.
-          <MentionRuns key={index} text={part.text} mentions={mentions} mcpTags={mcpTags} />
+          <MentionRuns key={index} text={part.text} mentions={mentions} />
         ),
       )}
       {text.endsWith("\n") ? "\n" : null}
@@ -2195,28 +1985,8 @@ function ComposerHighlight({
   )
 }
 
-function MentionRuns({
-  text,
-  mentions,
-  mcpTags,
-}: {
-  text: string
-  mentions: ReadonlyMap<string, ProjectFile>
-  mcpTags: McpTag[]
-}) {
-  return (
-    <>
-      {mcpTagParts(text, mcpTags).map((part, index) =>
-        part.tag ? (
-          <span key={index} className="text-mention" data-mcp-tag={part.tag.token}>
-            {part.text}
-          </span>
-        ) : (
-          <FileMentionRuns key={index} text={part.text} mentions={mentions} />
-        ),
-      )}
-    </>
-  )
+function MentionRuns({ text, mentions }: { text: string; mentions: ReadonlyMap<string, ProjectFile> }) {
+  return <FileMentionRuns text={text} mentions={mentions} />
 }
 
 function FileMentionRuns({ text, mentions }: { text: string; mentions: ReadonlyMap<string, ProjectFile> }) {

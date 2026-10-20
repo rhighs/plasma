@@ -9,7 +9,6 @@ import { homeDir } from "./platform/tauri/fs"
 import { setHomeDir } from "./shared/lib/paths"
 import { installNativeContextMenuGuard } from "./shared/lib/nativeContextMenu"
 import { consumeInstalledUpdate } from "./app/model/updateNotice"
-import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths"
 // Lets file commands reach a connected machine for `remote://` paths.
 import "./features/connections/model/remoteCommands"
 import "./styles/index.css"
@@ -27,7 +26,6 @@ installNativeContextMenuGuard()
 const homeDirPrimed = homeDir()
   .then(setHomeDir)
   .catch(() => {})
-const providerBinaryPathsPrimed = initializeProviderBinaryPaths().catch(() => undefined)
 
 function dismissBootSplash() {
   const splash = document.getElementById("boot-splash")
@@ -75,8 +73,8 @@ void listen("quit_aborted", () => {
   abortQuit()
 })
 
-void Promise.all([homeDirPrimed, providerBinaryPathsPrimed, loadBootWorkspace(), appLoaded]).then(
-  ([, , { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
+void Promise.all([homeDirPrimed, loadBootWorkspace(), appLoaded]).then(
+  ([, { windowTransfer, resumed, history, historyCwd }, { default: App }]) => {
     performance.mark("supercode:workspace-ready")
     const installedUpdate = windowTransfer ? null : consumeInstalledUpdate()
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

@@ -535,6 +535,7 @@ function effectType(schema: Schema.Top, references: ReturnType<typeof effectType
   }
   if (type.includes("Brand.Brand<")) imports.add('import type { Brand } from "effect"')
   if (type.includes("DateTime.")) imports.add('import type { DateTime } from "effect"')
+  if (type.includes("Duration.")) imports.add('import type { Duration } from "effect"')
   if (type.includes("Schema.")) imports.add('import type { Schema } from "effect"')
   return type
 }

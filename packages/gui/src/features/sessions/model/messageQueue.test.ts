@@ -30,7 +30,6 @@ function chat(patch: Partial<Session> = {}): Session {
 describe("resolveFollowUpBehavior", () => {
   const options = {
     intent: "default" as const,
-    operatorCommand: false,
     assistant: false,
     steerable: true,
     behavior: "queue" as const,
@@ -54,10 +53,7 @@ describe("resolveFollowUpBehavior", () => {
     expect(resolveFollowUpBehavior(chat({ busy: true }), { ...options, intent, behavior: "steer" })).toBe("queue")
   })
 
-  it("queues operator commands and worktree preparation before steering", () => {
-    expect(
-      resolveFollowUpBehavior(chat({ busy: true }), { ...options, operatorCommand: true, behavior: "steer" }),
-    ).toBe("queue")
+  it("queues worktree preparation before steering", () => {
     expect(
       resolveFollowUpBehavior(chat({ busy: true, worktreePreparing: true }), { ...options, behavior: "steer" }),
     ).toBe("queue")

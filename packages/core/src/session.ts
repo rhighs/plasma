@@ -30,6 +30,7 @@ import {
   AttachmentError,
   BusyError,
   CompactionConflictError,
+  ExecutionKindConflictError,
   ForkBoundaryConflictError,
   ForkEmptyError,
   InboxConflictError,
@@ -66,6 +67,14 @@ import { Job } from "./job.js"
 import type { Command } from "./command.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { InstructionEntry } from "./session/instruction-entry.js"
+import { Harness } from "@supercode/schema/harness"
+import { HarnessProjector } from "./harness/projector.js"
+import { HarnessStore } from "./harness/store.js"
+import {
+  HarnessExecutionRequiredError,
+  NativeExecutionRequiredError,
+  SessionExecutionKind,
+} from "./session/execution-kind.js"
 
 // get project -> project.locations
 //
@@ -88,6 +97,8 @@ type CreateBaseInput = {
   model?: Model.Ref
   metadata?: SessionSchema.Metadata
   permissions?: Permission.Ruleset
+  executionKind?: Harness.ExecutionKind
+  harness?: Harness.Binding
 }
 type CreateInput = CreateBaseInput &
   ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: Location.Ref })
@@ -106,6 +117,7 @@ export {
   AttachmentError,
   BusyError,
   CompactionConflictError,
+  ExecutionKindConflictError,
   InboxConflictError,
   MessageDecodeError,
   MessageNotFoundError,
@@ -113,6 +125,8 @@ export {
   PromptConflictError,
   SkillNotFoundError,
   SyntheticConflictError,
+  HarnessExecutionRequiredError,
+  NativeExecutionRequiredError,
 }
 type InboxItemRef = { readonly sessionID: SessionSchema.ID; readonly inboxID: SessionMessage.ID }
 
@@ -123,20 +137,24 @@ export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<{
     readonly data: SessionSchema.Info[]
   }>
-  readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError | ExecutionKindConflictError>
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<
     SessionSchema.Info,
-    NotFoundError | MessageNotFoundError | ForkEmptyError | ForkBoundaryConflictError
+    NotFoundError | MessageNotFoundError | ForkEmptyError | ForkBoundaryConflictError | NativeExecutionRequiredError
   >
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly environment: (input: {
     readonly sessionID: SessionSchema.ID
     readonly variables?: SessionEnvironment.Variables
-  }) => Effect.Effect<SessionEnvironment.Variables | undefined, NotFoundError>
+  }) => Effect.Effect<SessionEnvironment.Variables | undefined, NotFoundError | NativeExecutionRequiredError>
   readonly view: (input: { sessionID: SessionSchema.ID; idle: number }) => Effect.Effect<void, NotFoundError>
-  readonly remove: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
+  readonly remove: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | NativeExecutionRequiredError>
+  /** Called only by the harness controller's locked removal finalizer. */
+  readonly removeHarness: (
+    sessionID: SessionSchema.ID,
+  ) => Effect.Effect<void, NotFoundError | HarnessExecutionRequiredError | NativeExecutionRequiredError>
   readonly messages: (
     input: SessionStore.MessagesInput,
   ) => Effect.Effect<SessionMessage.Info[], NotFoundError | MessageDecodeError>
@@ -153,16 +171,27 @@ export interface Interface {
     readonly from?: SessionMessage.ID
     readonly to?: SessionMessage.ID
     readonly context?: number
-  }) => Effect.Effect<readonly FileDiff.Info[], NotFoundError | MessageNotFoundError | TurnRangeError | Snapshot.Error>
+  }) => Effect.Effect<
+    readonly FileDiff.Info[],
+    NotFoundError | MessageNotFoundError | TurnRangeError | Snapshot.Error | NativeExecutionRequiredError
+  >
   /**
    * Durable admitted session work not yet visible in projected history,
    * ordered by admission. Includes unpromoted user and synthetic inputs and
    * unhandled compaction barriers.
    */
-  readonly inbox: (sessionID: SessionSchema.ID) => Effect.Effect<SessionInbox.Info[], NotFoundError>
-  readonly cancelInbox: (input: InboxItemRef) => Effect.Effect<void, NotFoundError | InboxConflictError>
-  readonly steerInbox: (input: InboxItemRef) => Effect.Effect<void, NotFoundError | InboxConflictError>
-  readonly queueInbox: (input: InboxItemRef) => Effect.Effect<void, NotFoundError | InboxConflictError>
+  readonly inbox: (
+    sessionID: SessionSchema.ID,
+  ) => Effect.Effect<SessionInbox.Info[], NotFoundError | NativeExecutionRequiredError>
+  readonly cancelInbox: (
+    input: InboxItemRef,
+  ) => Effect.Effect<void, NotFoundError | InboxConflictError | NativeExecutionRequiredError>
+  readonly steerInbox: (
+    input: InboxItemRef,
+  ) => Effect.Effect<void, NotFoundError | InboxConflictError | NativeExecutionRequiredError>
+  readonly queueInbox: (
+    input: InboxItemRef,
+  ) => Effect.Effect<void, NotFoundError | InboxConflictError | NativeExecutionRequiredError>
   /**
    * Durable, ordered session log read. Replays durable session bus after
    * the exclusive `after` cursor, emits a `Synced` marker at the captured
@@ -185,7 +214,7 @@ export interface Interface {
   readonly setPermissions: (input: {
     sessionID: SessionSchema.ID
     permissions: Permission.Ruleset
-  }) => Effect.Effect<void, NotFoundError>
+  }) => Effect.Effect<void, NotFoundError | NativeExecutionRequiredError>
   readonly move: SessionMove.Interface["move"]
   readonly prompt: (
     input: Parameters<Session.Handle["prompt"]>[0] & { sessionID: SessionSchema.ID },
@@ -194,7 +223,10 @@ export interface Interface {
   readonly generate: (input: {
     sessionID: SessionSchema.ID
     prompt: string
-  }) => Effect.Effect<{ text: string; agent: Agent.ID; model: Model.Ref }, NotFoundError | SessionGenerate.Error>
+  }) => Effect.Effect<
+    { text: string; agent: Agent.ID; model: Model.Ref },
+    NotFoundError | SessionGenerate.Error | NativeExecutionRequiredError
+  >
   readonly command: (input: {
     sessionID: SessionSchema.ID
     command: string
@@ -203,7 +235,10 @@ export interface Interface {
     agents?: PromptInput.Prompt["agents"]
     skills?: PromptInput.Prompt["skills"]
     delivery?: SessionInbox.Delivery
-  }) => Effect.Effect<void, NotFoundError | Command.NotFoundError | Command.ExecutionError>
+  }) => Effect.Effect<
+    void,
+    NotFoundError | Command.NotFoundError | Command.ExecutionError | NativeExecutionRequiredError
+  >
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["shell"]>
@@ -212,17 +247,21 @@ export interface Interface {
   ) => ReturnType<Session.Handle["skill"]>
   readonly compact: (
     input: CompactInput,
-  ) => Effect.Effect<SessionInbox.Compaction, NotFoundError | CompactionConflictError>
-  readonly wait: (id: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
+  ) => Effect.Effect<SessionInbox.Compaction, NotFoundError | CompactionConflictError | NativeExecutionRequiredError>
+  readonly wait: (id: SessionSchema.ID) => Effect.Effect<void, NotFoundError | NativeExecutionRequiredError>
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
-  readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
-  readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | SessionRunner.RunError>
+  readonly background: (
+    sessionID: SessionSchema.ID,
+  ) => Effect.Effect<void, NotFoundError | NativeExecutionRequiredError>
+  readonly resume: (
+    sessionID: SessionSchema.ID,
+  ) => Effect.Effect<void, NotFoundError | SessionRunner.RunError | NativeExecutionRequiredError>
   readonly interrupt: (
     sessionID: SessionSchema.ID,
     options?: { readonly resume?: boolean; readonly awaitSettlement?: boolean },
-  ) => Effect.Effect<boolean>
+  ) => Effect.Effect<boolean, NotFoundError | NativeExecutionRequiredError>
   /** Retries now a Step waiting out retry backoff in this process. False when none is waiting. */
-  readonly retry: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
+  readonly retry: (sessionID: SessionSchema.ID) => Effect.Effect<boolean, NotFoundError | NativeExecutionRequiredError>
   readonly synthetic: (
     input: Parameters<Session.Handle["synthetic"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["synthetic"]>
@@ -231,9 +270,16 @@ export interface Interface {
       sessionID: SessionSchema.ID
       messageID: SessionMessage.ID
       files?: boolean
-    }) => Effect.Effect<SessionSchema.Revert, NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error>
-    readonly clear: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | BusyError | Snapshot.Error>
-    readonly commit: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | BusyError>
+    }) => Effect.Effect<
+      SessionSchema.Revert,
+      NotFoundError | MessageNotFoundError | BusyError | Snapshot.Error | NativeExecutionRequiredError
+    >
+    readonly clear: (
+      sessionID: SessionSchema.ID,
+    ) => Effect.Effect<void, NotFoundError | BusyError | Snapshot.Error | NativeExecutionRequiredError>
+    readonly commit: (
+      sessionID: SessionSchema.ID,
+    ) => Effect.Effect<void, NotFoundError | BusyError | NativeExecutionRequiredError>
   }
 }
 
@@ -251,6 +297,7 @@ const layer = Layer.effect(
     const llm = yield* LLMClient.Service
     const transport = yield* SessionModelTransport.Service
     const store = yield* SessionStore.Service
+    const harnesses = yield* HarnessStore.Service
     const instances = yield* Instance.Service
     const moves = yield* SessionMove.Service
     const jobs = yield* Job.Service
@@ -263,56 +310,99 @@ const layer = Layer.effect(
       create: Effect.fn("Session.create")(function* (input) {
         const sessionID = input.id ?? SessionSchema.ID.create()
         const recorded = yield* store.get(sessionID)
-        if (recorded) return recorded
+        const requestedKind = input.executionKind ?? (input.harness ? "harness" : undefined)
+        if (recorded && requestedKind === undefined) return recorded
+        const executionKind = requestedKind ?? "native"
+        if (executionKind === "harness" && input.harness === undefined)
+          return yield* new ExecutionKindConflictError({
+            sessionID,
+            expected: "harness",
+            received: "native",
+            expectedProvider: undefined,
+            receivedProvider: undefined,
+          })
+        if (executionKind === "native" && input.harness !== undefined)
+          return yield* new ExecutionKindConflictError({
+            sessionID,
+            expected: "harness",
+            received: "native",
+            expectedProvider: input.harness.provider,
+            receivedProvider: undefined,
+          })
+        if (recorded) {
+          const recordedKind = recorded.executionKind ?? "native"
+          if (
+            recordedKind !== executionKind ||
+            (executionKind === "harness" &&
+              input.harness !== undefined &&
+              recorded.harness?.provider !== input.harness.provider)
+          )
+            return yield* new ExecutionKindConflictError({
+              sessionID,
+              expected: recordedKind,
+              received: executionKind,
+              expectedProvider: recorded.harness?.provider,
+              receivedProvider: input.harness?.provider,
+            })
+          return recorded
+        }
         const parent = input.parentID ? yield* store.get(input.parentID) : undefined
         if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
         const location = input.location ?? parent?.location
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
         const project = yield* projects.resolve(location.directory)
-        const projected = yield* bus
-          .publish(
-            SessionEvent.Created,
-            {
-              sessionID,
-              slug: Slug.create(),
-              version: app.version,
-              projectID: project.id,
-              parentID: input.parentID,
-              location,
-              subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
-              title: input.title,
-              agent: input.agent,
-              // Children inherit metadata and permissions the way they inherit
-              // location, so host policies that read them treat the family uniformly.
-              metadata: input.metadata ?? parent?.metadata,
-              permissions: input.permissions ?? parent?.permissions,
-              model: input.model
-                ? {
-                    id: Model.ID.make(input.model.id),
-                    providerID: input.model.providerID,
-                    variant: input.model.variant,
-                  }
-                : undefined,
-            },
-            { location },
-          )
-          .pipe(
-            Effect.as({ type: "created" } as const),
-            Effect.catchDefect((defect) => {
-              if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
-                return Effect.die(defect)
+        const created = {
+          sessionID,
+          slug: Slug.create(),
+          version: app.version,
+          projectID: project.id,
+          parentID: input.parentID,
+          location,
+          subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
+          title: input.title,
+          agent: input.agent,
+          // Children inherit metadata and permissions the way they inherit
+          // location, so host policies that read them treat the family uniformly.
+          metadata: input.metadata ?? parent?.metadata,
+          permissions: input.permissions ?? parent?.permissions,
+          executionKind,
+          model: input.model
+            ? {
+                id: Model.ID.make(input.model.id),
+                providerID: input.model.providerID,
+                variant: input.model.variant,
               }
-              // Concurrent creation lost the projection race. The existing Session identity wins.
-              return store
-                .get(sessionID)
-                .pipe(
-                  Effect.flatMap((session) =>
-                    session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
-                  ),
-                )
-            }),
-          )
+            : undefined,
+        }
+        const binding = executionKind === "harness" ? input.harness : undefined
+        const published = binding
+          ? bus
+              .publishAll([
+                [SessionEvent.Created, created, { location }],
+                [Harness.Event.Bound, { sessionID, provider: binding.provider }, { location }],
+              ] as const satisfies readonly [
+                Bus.PublishInput<typeof SessionEvent.Created>,
+                Bus.PublishInput<typeof Harness.Event.Bound>,
+              ])
+              .pipe(Effect.asVoid)
+          : bus.publish(SessionEvent.Created, created, { location }).pipe(Effect.asVoid)
+        const projected = yield* published.pipe(
+          Effect.as({ type: "created" } as const),
+          Effect.catchDefect((defect) => {
+            if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
+              return Effect.die(defect)
+            }
+            // Concurrent creation lost the projection race. The existing Session identity wins.
+            return store
+              .get(sessionID)
+              .pipe(
+                Effect.flatMap((session) =>
+                  session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
+                ),
+              )
+          }),
+        )
         if (projected.type === "existing") return projected.session
         // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
         return yield* result.get(sessionID).pipe(Effect.orDie)
@@ -321,6 +411,7 @@ const layer = Layer.effect(
         if (input.before !== undefined && input.through !== undefined)
           return yield* new ForkBoundaryConflictError({ sessionID: input.sessionID })
         const parent = yield* result.get(input.sessionID)
+        yield* SessionExecutionKind.requireNative(parent)
         const boundary =
           input.through === null
             ? undefined
@@ -372,16 +463,27 @@ const layer = Layer.effect(
       }),
       get: (sessionID) => sessions.forSession(sessionID).get(),
       environment: Effect.fn("Session.environment")(function* (input) {
-        yield* result.get(input.sessionID)
+        const session = yield* result.get(input.sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         if (input.variables !== undefined) yield* environments.set(input.sessionID, input.variables)
         return yield* environments.get(input.sessionID)
       }),
       view: (input) => sessions.forSession(input.sessionID).view(input),
       remove: Effect.fn("Session.remove")(function* (sessionID) {
-        yield* result.get(sessionID)
+        const session = yield* result.get(sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         yield* execution.interrupt(sessionID)
         yield* execution.awaitIdle(sessionID)
         yield* transport.close(sessionID)
+        const children = yield* result.list({ parentID: sessionID })
+        yield* Effect.forEach(children.data, (child) => result.remove(child.id), { concurrency: 1, discard: true })
+        yield* environments.clear(sessionID)
+        yield* bus.publish(SessionEvent.Deleted, { sessionID })
+        yield* bus.remove(sessionID)
+      }),
+      removeHarness: Effect.fn("Session.removeHarness")(function* (sessionID) {
+        const session = yield* result.get(sessionID)
+        yield* SessionExecutionKind.requireHarness(session)
         const children = yield* result.list({ parentID: sessionID })
         yield* Effect.forEach(children.data, (child) => result.remove(child.id), { concurrency: 1, discard: true })
         yield* environments.clear(sessionID)
@@ -402,6 +504,7 @@ const layer = Layer.effect(
       }),
       diff: Effect.fn("Session.diff")(function* (input) {
         const session = yield* result.get(input.sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         const active = yield* execution.isActive(input.sessionID)
         return yield* SessionDiff.turn(db, locations, {
           session,
@@ -429,6 +532,7 @@ const layer = Layer.effect(
       prompt: (input) => sessions.forSession(input.sessionID).prompt(input),
       generate: Effect.fn("Session.generate")(function* (input) {
         const session = yield* result.get(input.sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         return yield* SessionGenerate.generate({ session, prompt: input.prompt }).pipe(
           Effect.provideService(Instance.Service, instances),
           Effect.provideService(Database.Service, database),
@@ -437,6 +541,7 @@ const layer = Layer.effect(
       }),
       command: Effect.fn("Session.command")(function* (input) {
         const session = yield* result.get(input.sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         return yield* SessionCommand.execute({ ...input, session }).pipe(
           Effect.provideService(Instance.Service, instances),
         )
@@ -451,9 +556,12 @@ const layer = Layer.effect(
       move: moves.move,
       compact: (input) => sessions.forSession(input.sessionID).compact(input),
       wait: (sessionID) => sessions.forSession(sessionID).wait(),
-      active: execution.active,
+      active: Effect.all([execution.active, harnesses.active]).pipe(
+        Effect.map(([native, harness]) => new Set([...native, ...harness])),
+      ),
       background: Effect.fn("Session.background")(function* (sessionID) {
-        yield* result.get(sessionID)
+        const session = yield* result.get(sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         const backgrounded = yield* jobs.backgroundAll({ sessionID })
         if (backgrounded.length === 0) return
         yield* result
@@ -473,7 +581,11 @@ const layer = Layer.effect(
       resume: (sessionID) => sessions.forSession(sessionID).resume(),
       synthetic: (input) => sessions.forSession(input.sessionID).synthetic(input),
       interrupt: (sessionID, options) => sessions.forSession(sessionID).interrupt(options),
-      retry: SessionRunnerRetry.skip,
+      retry: Effect.fn("Session.retry")(function* (sessionID) {
+        const session = yield* result.get(sessionID)
+        yield* SessionExecutionKind.requireNative(session)
+        return yield* SessionRunnerRetry.skip(sessionID)
+      }),
       revert: {
         stage: (input) => sessions.forSession(input.sessionID).revert.stage(input),
         clear: (sessionID) => sessions.forSession(sessionID).revert.clear(),
@@ -498,10 +610,12 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionModelTransport.node,
     llmClient,
     SessionStore.node,
+    HarnessStore.node,
     Instance.node,
     SessionInbox.node,
     SessionMove.node,
     SessionProjector.node,
+    HarnessProjector.node,
     LocationServiceMap.node,
     FSUtil.node,
     App.node,

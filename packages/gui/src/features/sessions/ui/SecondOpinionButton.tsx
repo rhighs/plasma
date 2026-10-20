@@ -15,13 +15,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react"
 import {
-  getHarnessAvailabilitySnapshot,
-  hasProbedHarnessAvailability,
-  isHarnessAvailable,
-  probeHarnessAvailability,
-  subscribeHarnessAvailability,
-} from "../../../integrations/harness/core/availability"
-import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry"
+  getServerHarnessCapabilitiesSnapshot,
+  isServerHarnessReady,
+  refreshServerHarnessCapabilities,
+  subscribeServerHarnessCapabilities,
+} from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
 import {
   getModelSnapshot,
@@ -43,6 +41,7 @@ import { Popover } from "../../../shared/ui/Popover"
 
 type Props = {
   from: HarnessId
+  directory?: string
   fromModel?: string
   fromSettings?: Record<string, string>
   onPick: (target: ModelTarget) => void
@@ -72,10 +71,11 @@ const SUBMENU_OVERLAP = -4
 /** Neither menu is inside the other, so a click in one is not a click away. */
 const SELF = "[data-provider-target]"
 
-export function HandoffButton({ from, onPick }: Pick<Props, "from" | "onPick">) {
+export function HandoffButton({ from, directory, onPick }: Pick<Props, "from" | "directory" | "onPick">) {
   return (
     <SecondOpinionButton
       from={from}
+      directory={directory}
       onPick={onPick}
       icon={Replace}
       title="Handoff"
@@ -88,12 +88,14 @@ export function HandoffButton({ from, onPick }: Pick<Props, "from" | "onPick">) 
 
 export function BuildTargetButton({
   from,
+  directory,
   model,
   settings,
   disabled,
   onPick,
 }: {
   from: HarnessId
+  directory?: string
   model?: string
   settings?: Record<string, string>
   disabled?: boolean
@@ -102,6 +104,7 @@ export function BuildTargetButton({
   return (
     <SecondOpinionButton
       from={from}
+      directory={directory}
       fromModel={model}
       fromSettings={settings}
       onPick={onPick}
@@ -119,6 +122,7 @@ export function BuildTargetButton({
 
 export function SecondOpinionButton({
   from,
+  directory,
   fromModel,
   fromSettings,
   onPick,
@@ -133,9 +137,9 @@ export function SecondOpinionButton({
   triggerClassName,
 }: Props) {
   const availabilityVersion = useSyncExternalStore(
-    subscribeHarnessAvailability,
-    getHarnessAvailabilitySnapshot,
-    getHarnessAvailabilitySnapshot,
+    subscribeServerHarnessCapabilities,
+    getServerHarnessCapabilitiesSnapshot,
+    getServerHarnessCapabilitiesSnapshot,
   )
   const visibilityVersion = useSyncExternalStore(
     subscribePickerVisibility,
@@ -153,17 +157,17 @@ export function SecondOpinionButton({
   const [activeModelRow, setActiveModelRow] = useState<HTMLButtonElement | null>(null)
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
 
-  const probed = hasProbedHarnessAvailability()
+  const available = (harness: HarnessId) => harness === "supercode" || isServerHarnessReady(harness, directory)
   const targets = useMemo(() => {
     void availabilityVersion
     void visibilityVersion
     return secondOpinionTargets(from, {
-      installed: isHarnessAvailable,
+      installed: available,
       visible: isPickerProviderVisible,
-      probed,
+      probed: true,
       includeCurrent,
     })
-  }, [from, includeCurrent, probed, availabilityVersion, visibilityVersion])
+  }, [from, directory, includeCurrent, availabilityVersion, visibilityVersion])
 
   const activeHarness = targets[active]
   const models = useMemo(() => {
@@ -192,13 +196,8 @@ export function SecondOpinionButton({
 
   useEffect(() => {
     if (!open) return
-    void probeHarnessAvailability()
-  }, [open])
-
-  useEffect(() => {
-    if (!open || !activeHarness) return
-    void refreshHarnessCatalogs([activeHarness])
-  }, [open, activeHarness])
+    void refreshServerHarnessCapabilities(undefined, directory)
+  }, [open, directory])
 
   useEffect(() => {
     setActive(0)
@@ -239,12 +238,8 @@ export function SecondOpinionButton({
     if (restoreFocus) button.current?.focus()
   }
 
-  // With the current model hidden, a target harness only counts as usable
-  // if it still has a model left to offer once that exclusion is applied.
-  // A harness whose catalog has not loaded yet (e.g. Codex, which has no
-  // built-in fallback list) cannot be confirmed empty, so it gets the
-  // benefit of the doubt rather than disabling the button before the menu
-  // can even open to trigger `refreshHarnessCatalogs`.
+  // With the current model hidden, a target only counts as usable if it has
+  // another presentation model left to offer.
   const hasSelectableModel =
     !excludeFromModel || !fromModel
       ? true
@@ -402,7 +397,7 @@ export function SecondOpinionButton({
             ) : (
               targets.map((harness, index) => {
                 const highlighted = index === active
-                const available = isHarnessAvailable(harness)
+                const ready = available(harness)
                 return (
                   <button
                     key={harness}
@@ -412,19 +407,19 @@ export function SecondOpinionButton({
                     role="menuitem"
                     aria-haspopup={modelsFor(harness).length > 0 ? "menu" : undefined}
                     aria-expanded={highlighted && showSubmenu}
-                    disabled={!available && probed}
+                    disabled={!ready}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => {
                       setActive(index)
                       setMenuLevel("models")
                     }}
                     onClick={() => {
-                      if (!available && probed) return
+                      if (!ready) return
                       setActive(index)
                       if (modelsFor(harness).length > 0) setMenuLevel("models")
                     }}
                     className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-none ${
-                      !available && probed
+                      !ready
                         ? "text-content/30"
                         : highlighted
                           ? "bg-selection text-content"

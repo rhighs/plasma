@@ -1,7 +1,13 @@
 import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@supercode/client/effect/service"
-import { Supercode, type LocationRef, type SessionInfo } from "@supercode/client"
+import {
+  Supercode,
+  type HarnessCapabilitySnapshot,
+  type HarnessProvider,
+  type LocationRef,
+  type SessionInfo,
+} from "@supercode/client"
 import { Global } from "@supercode/util/global"
 import { ClipboardProvider, copyNotice, useClipboard } from "./context/clipboard"
 import { LogProvider, useLog, type LogSink } from "./context/log"
@@ -95,13 +101,14 @@ import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/k
 
 import { DialogEffort } from "./component/dialog-effort"
 import { applyKittyKeyboard, destroyRenderer, kittyKeyboardOptions } from "./util/renderer"
-import { cliErrorMessage, errorFormat } from "./util/error"
+import { cliErrorMessage, errorFormat, errorMessage } from "./util/error"
 import { AttentionProvider } from "./context/attention"
 import { StorageProvider, useStorage } from "./context/storage"
 import { SessionTerminalsProvider } from "./context/session-terminals"
 import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
+import { canCreateHarness, createHarnessSession, harnessCreateLocation } from "./routes/session/harness-create"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 const startupRequestTimeout = 10_000
@@ -549,6 +556,54 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
   const plugins = usePlugin()
   const clipboard = useClipboard()
   const terminalEnvironment = useTuiTerminalEnvironment()
+  const [harnessCapabilities, setHarnessCapabilities] = createSignal<readonly HarnessCapabilitySnapshot[]>([])
+  const harnessLocation = () => {
+    const current =
+      route.data.type === "session" ? (data.session.get(route.data.sessionID)?.location ?? location.ref) : undefined
+    return harnessCreateLocation({
+      mode: config.data.session.new_location,
+      launchDirectory: data.location.default().directory,
+      current,
+      unavailable: location.error?.location,
+    })
+  }
+  const refreshHarnessCapabilities = () =>
+    client.api.harness
+      .capability({ location: harnessLocation() })
+      .then(setHarnessCapabilities)
+      .catch(() => setHarnessCapabilities([]))
+  const createHarness = async (provider: HarnessProvider) => {
+    const label = provider === "codex" ? "Codex" : "Claude"
+    try {
+      const target = harnessLocation()
+      const capabilities = await client.api.harness.capability({ location: target })
+      setHarnessCapabilities(capabilities)
+      if (!canCreateHarness(capabilities, provider)) return
+      await createHarnessSession({
+        api: client.api.harness,
+        provider,
+        location: target,
+        sync: (sessionID) => data.session.sync(sessionID),
+        navigate: (sessionID) => route.navigate({ type: "session", sessionID }),
+      })
+      dialog.clear()
+    } catch (error) {
+      toast.show({ title: `Could not create ${label} session`, message: errorMessage(error), variant: "error" })
+    }
+  }
+  createEffect(() => {
+    if (client.connection.status() !== "connected") {
+      setHarnessCapabilities([])
+      return
+    }
+    void refreshHarnessCapabilities()
+  })
+  onCleanup(
+    client.event.on("config.updated", () => {
+      if (client.connection.status() !== "connected") return
+      void refreshHarnessCapabilities()
+    }),
+  )
   let reloadIntent = props.initialIntent
   createEffect(() => {
     if (!props.reportState || !startup.reload) return
@@ -834,6 +889,26 @@ function App(props: { initialIntent?: TuiReloadIntent; reportState?: (state: Tui
           if (model) local.model.set(model)
           dialog.clear()
         },
+      },
+      {
+        name: "session.harness.codex.new",
+        title: "New Codex session",
+        description: "Start a server-owned Codex session",
+        category: "Session",
+        suggested: () => canCreateHarness(harnessCapabilities(), "codex"),
+        enabled: () => canCreateHarness(harnessCapabilities(), "codex"),
+        slash: { name: "codex", aliases: ["new-codex"] },
+        run: () => createHarness("codex"),
+      },
+      {
+        name: "session.harness.claude.new",
+        title: "New Claude session",
+        description: "Start a server-owned Claude session",
+        category: "Session",
+        suggested: () => canCreateHarness(harnessCapabilities(), "claude"),
+        enabled: () => canCreateHarness(harnessCapabilities(), "claude"),
+        slash: { name: "claude", aliases: ["new-claude"] },
+        run: () => createHarness("claude"),
       },
       {
         name: "session.clear",

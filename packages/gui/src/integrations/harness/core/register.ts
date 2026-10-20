@@ -1,10 +1,8 @@
 import { ensureSupercodeRegistered } from "../providers/supercode/supercodeAdapter"
-import { ensureClaudeRegistered } from "../providers/claude/claudeAdapter"
-import { ensureCodexRegistered } from "../providers/codex/codexAdapter"
+import { ensureServerHarnessesRegistered } from "./serverHarness"
 
-/** Register all known live harness adapters. Idempotent. */
+/** Register the generic server client and explicitly server-owned harnesses. */
 export function registerBuiltinHarnesses(): void {
   ensureSupercodeRegistered()
-  ensureClaudeRegistered()
-  ensureCodexRegistered()
+  ensureServerHarnessesRegistered()
 }

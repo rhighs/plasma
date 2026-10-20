@@ -103,12 +103,12 @@ describe("editLastTurn", () => {
     })
   })
 
-  it("restores /operator when editing an activation turn", () => {
+  it("edits a saved app turn as ordinary text", () => {
     const session = chat([
       { id: "u1", role: "user", text: "list notes", supercode: true },
       { id: "a1", role: "assistant", text: "Here they are." },
     ])
-    expect(lastTurnRecall(session)?.text).toBe("/operator list notes")
+    expect(lastTurnRecall(session)?.text).toBe("list notes")
   })
 
   it("allows edit on idle codex sessions without queued follow-ups", () => {

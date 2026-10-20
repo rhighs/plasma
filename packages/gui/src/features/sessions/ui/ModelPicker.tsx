@@ -33,11 +33,10 @@ import {
   subscribeProjectProviders,
 } from "../model/projectProviders"
 import {
-  harnessUnavailableHint,
-  subscribeHarnessAvailability,
-  getHarnessAvailabilitySnapshot,
-  probeHarnessAvailability,
-} from "../../../integrations/harness/core/availability"
+  getServerHarnessCapabilitiesSnapshot,
+  serverHarnessReadinessHint,
+  subscribeServerHarnessCapabilities,
+} from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import { useModelSource, type ModelSource } from "./modelSource"
 import { HARNESSES, HARNESS_TITLE, type HarnessId } from "../model/session"
 import { useLockOverscroll } from "../../../shared/hooks/useLockOverscroll"
@@ -56,6 +55,8 @@ type Props = {
   values: Record<string, string>
   /** Project whose disabled providers are hidden from the picker. */
   project?: string
+  /** Checkout whose server-owned harnesses are available to this session. */
+  directory?: string
   /** Hide option rows from the menu when they render as pills beside the picker. */
   hideSettings?: boolean
   /** Limit provider tabs for surfaces that only support one harness. */
@@ -131,6 +132,11 @@ const PILL_ORDER = [
   "serviceTier",
   "context",
 ]
+
+function harnessUnavailableHint(harness: HarnessId, directory?: string): string {
+  if (harness === "supercode") return "No models are available from the Supercode server"
+  return serverHarnessReadinessHint(harness, directory)
+}
 
 function isEffortSetting(setting: ModelSetting): boolean {
   return isEffortSettingId(setting.id)
@@ -272,6 +278,7 @@ export function ModelPicker({
   model,
   values,
   project,
+  directory = project,
   hideSettings = false,
   allowedHarnesses,
   hotkeys = false,
@@ -286,9 +293,9 @@ export function ModelPicker({
   const source = useModelSource()
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot, getModelSnapshot)
   const availabilityVersion = useSyncExternalStore(
-    subscribeHarnessAvailability,
-    getHarnessAvailabilitySnapshot,
-    getHarnessAvailabilitySnapshot,
+    subscribeServerHarnessCapabilities,
+    getServerHarnessCapabilitiesSnapshot,
+    getServerHarnessCapabilitiesSnapshot,
   )
   const visibilityVersion = useSyncExternalStore(
     subscribePickerVisibility,
@@ -360,9 +367,9 @@ export function ModelPicker({
       (id) =>
         (!allowedHarnesses || allowedHarnesses.includes(id)) &&
         !isProviderHidden(project, id) &&
-        showProviderInModelPicker(id, source.available(id), source.probed()),
+        showProviderInModelPicker(id, source.available(id, directory), source.probed()),
     )
-  }, [source, allowedHarnesses, availabilityVersion, visibilityVersion, projectVersion, project])
+  }, [source, allowedHarnesses, availabilityVersion, visibilityVersion, projectVersion, project, directory])
   const providerKey = pickerHarnesses.join(",")
   const visibleTab = coerceModelPickerTab(tab, (id) => pickerHarnesses.includes(id))
 
@@ -430,7 +437,7 @@ export function ModelPicker({
 
   useEffect(() => {
     if (!open) return
-    source.refresh([current.harness], project)
+    source.refresh([current.harness], directory)
     setTab(coerceModelPickerTab(requestedTab.current ?? current.harness, (id) => pickerHarnesses.includes(id)))
     requestedTab.current = undefined
     setActive(0)
@@ -439,7 +446,7 @@ export function ModelPicker({
     setSubmenu(hideSettings || catalogOnly ? { kind: "models" } : null)
     setQuery("")
     setFavorites(loadFavoriteModels())
-  }, [open, current.harness, hideSettings, catalogOnly])
+  }, [open, current.harness, hideSettings, catalogOnly, directory])
 
   useEffect(() => {
     if (!request) return
@@ -463,8 +470,8 @@ export function ModelPicker({
     if (!open || submenu?.kind !== "models" || visibleTab === "favorites") {
       return
     }
-    source.refresh([visibleTab], project)
-  }, [open, submenu?.kind, visibleTab, project])
+    source.refresh([visibleTab], directory)
+  }, [open, submenu?.kind, visibleTab, directory])
 
   useEffect(() => {
     if (!open) return
@@ -531,7 +538,7 @@ export function ModelPicker({
   }
 
   const pickModel = (item: AgentModel) => {
-    if (!source.available(item.harness)) return
+    if (!source.available(item.harness, directory)) return
     onChange(item.harness, item.id)
     dismiss(true)
   }
@@ -706,7 +713,7 @@ export function ModelPicker({
 
       {connecting ? (
         <ConnectProviderDialog
-          directory={project}
+          directory={directory}
           onClose={() => {
             setConnecting(false)
             onClose?.()
@@ -714,12 +721,11 @@ export function ModelPicker({
           onConnected={() => {
             savePickerProviderVisible("supercode", true)
             if (project) setProjectProviderHidden(project, "supercode", false)
-            void probeHarnessAvailability().then(() => {
-              setConnecting(false)
-              requestedTab.current = "supercode"
-              setCatalogOnly(true)
-              setOpen(true)
-            })
+            source.refresh(["supercode"], directory)
+            setConnecting(false)
+            requestedTab.current = "supercode"
+            setCatalogOnly(true)
+            setOpen(true)
           }}
         />
       ) : null}
@@ -729,6 +735,7 @@ export function ModelPicker({
           anchor={button}
           side={side}
           autoFocusSearch
+          directory={directory}
           onDismiss={(reason) => dismiss(reason === "escape")}
           harnesses={pickerHarnesses}
           tab={visibleTab}
@@ -905,6 +912,7 @@ export function ModelPicker({
             <ModelFlyout
               anchor={activeRow}
               autoFocusSearch
+              directory={directory}
               harnesses={pickerHarnesses}
               tab={visibleTab}
               models={visibleModels}
@@ -949,7 +957,7 @@ export function ModelPicker({
           {recentMenu.models.map((item, index) => {
             const selected = item.id === current.id
             const highlighted = index === recentActive
-            const disabled = !source.available(item.harness)
+            const disabled = !source.available(item.harness, directory)
             return (
               <button
                 key={item.id}
@@ -958,7 +966,7 @@ export function ModelPicker({
                 role="menuitemradio"
                 aria-checked={selected}
                 disabled={disabled}
-                title={disabled ? harnessUnavailableHint(item.harness) : undefined}
+                title={disabled ? harnessUnavailableHint(item.harness, directory) : undefined}
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setRecentActive(index)}
                 onClick={() => pickModel(item)}
@@ -1308,6 +1316,7 @@ function ModelFlyout({
   anchor,
   side = "right",
   autoFocusSearch = false,
+  directory,
   onDismiss,
   harnesses,
   tab,
@@ -1327,6 +1336,7 @@ function ModelFlyout({
   anchor: HTMLButtonElement | { current: HTMLButtonElement | null }
   side?: "right" | "top" | "bottom"
   autoFocusSearch?: boolean
+  directory?: string
   onDismiss?: (reason: "outside" | "escape") => void
   harnesses: HarnessId[]
   tab: ModelPickerTab
@@ -1477,10 +1487,10 @@ function ModelFlyout({
             <div className="px-2 py-3 text-[12px] text-content/50">
               {tab === "favorites" && !query.trim()
                 ? "No favorite models"
-                : tab !== "favorites" && !source.available(tab)
-                  ? harnessUnavailableHint(tab)
-                  : tab === "codex" && !query.trim()
-                    ? "Loading Codex models…"
+                : tab !== "favorites" && !source.available(tab, directory)
+                  ? harnessUnavailableHint(tab, directory)
+                  : tab !== "favorites" && tab !== "supercode" && !query.trim()
+                    ? "This server-owned harness does not expose a model catalog."
                     : tab === "supercode" && !query.trim()
                       ? "No models available. Connect a provider to get started."
                       : "No matching models"}
@@ -1497,7 +1507,7 @@ function ModelFlyout({
                   const selected = item.id === currentId
                   const highlighted = index === active
                   const favorited = favorites.includes(item.id)
-                  const disabled = !source.available(item.harness)
+                  const disabled = !source.available(item.harness, directory)
                   // Favorites mix harnesses, so every row names its source.
                   // Provider first (OpenCode Go vs OpenCode), else harness.
                   const provenance = item.provider?.name ?? HARNESS_TITLE[item.harness]
@@ -1520,7 +1530,7 @@ function ModelFlyout({
                         aria-selected={selected}
                         aria-label={`${item.name}, ${provenance}`}
                         disabled={disabled}
-                        title={disabled ? harnessUnavailableHint(item.harness) : undefined}
+                        title={disabled ? harnessUnavailableHint(item.harness, directory) : undefined}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => onPick(item)}
                         className="flex min-w-0 flex-1 items-center gap-2 px-1.5 text-left text-[13px] disabled:cursor-not-allowed"

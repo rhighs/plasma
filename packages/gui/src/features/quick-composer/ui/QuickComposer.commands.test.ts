@@ -94,43 +94,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each(["Enter", "Tab"])(
-  "offers /operator and completes it with %s before submitting the prompt",
-  async (completionKey) => {
-    input("/")
-    expect(commands()?.textContent).toContain("Operator")
-    input("/op")
-    await key("ArrowDown")
-    await key("ArrowUp")
-    expect(commands()?.querySelector('[aria-selected="true"]')?.textContent).toContain("Operator")
-    await key(completionKey)
-    expect(prompt.value).toBe("/operator ")
-    expect(prompt.selectionStart).toBe(prompt.value.length)
-    expect(commands()).toBeNull()
-    expect(invoke).not.toHaveBeenCalledWith("quick_composer_submit", expect.anything())
-
-    input("/operator list my notes")
-    await key("Enter")
-    expect(invoke).toHaveBeenCalledWith("quick_composer_submit", {
-      request: expect.objectContaining({
-        prompt: "/operator list my notes",
-        reveal: false,
-      }),
-    })
-    expect(prompt.value).toBe("")
-  },
-)
-
-it("completes a command by mouse while preserving the rest of the prompt and caret", async () => {
-  input("  /op list my notes", 5)
-  await act(async () => commands()!.querySelector<HTMLButtonElement>('[role="option"]')!.click())
-  expect(prompt.value).toBe("  /operator list my notes")
-  expect(prompt.selectionStart).toBe("  /operator ".length)
-  expect(prompt.selectionEnd).toBe(prompt.selectionStart)
-  expect(document.activeElement).toBe(prompt)
-  expect(commands()).toBeNull()
-})
-
 it("closes command suggestions with Escape before dismissing the composer", async () => {
   input("/op")
   await key("Escape")
@@ -141,7 +104,7 @@ it("closes command suggestions with Escape before dismissing the composer", asyn
   expect(invoke).toHaveBeenCalledWith("quick_composer_dismiss")
 })
 
-it("does not suggest Operator inside normal text or paths and filters unknown commands", () => {
+it("does not suggest commands inside normal text or paths and filters unknown commands", () => {
   for (const text of ["Explain /op", "/tmp/project", "https://example.com", "> /op"]) {
     input(text)
     expect(commands()).toBeNull()
@@ -151,7 +114,7 @@ it("does not suggest Operator inside normal text or paths and filters unknown co
   expect(commands()?.querySelector('[role="option"]')).toBeNull()
 })
 
-it("preserves typed /operator for start-and-open and retains it after a failed launch", async () => {
+it("treats a retired /operator prefix as ordinary prompt text", async () => {
   input("/operator list my notes")
   vi.mocked(invoke).mockRejectedValueOnce(new Error("Could not start session"))
   await key("Enter", { metaKey: true })
@@ -181,10 +144,11 @@ function modePill() {
   return container.querySelector('[aria-label^="Turn off"]')
 }
 
-it("lists every mode command and launches each in its mode", async () => {
+it("lists every supported mode command and launches each in its mode", async () => {
   input("/")
   const listed = commands()!.textContent
-  for (const name of ["Plan", "Operator", "Orchestrator", "Draft"]) expect(listed).toContain(name)
+  for (const name of ["Plan", "Orchestrator", "Draft"]) expect(listed).toContain(name)
+  expect(listed).not.toContain("Operator")
 
   input("/orch")
   await key("Enter")

@@ -120,7 +120,16 @@ export const MailboxHandler = HttpApiBuilder.group(Api, "server.mailbox", (handl
             ...(ctx.payload.kind ? { kind: ctx.payload.kind } : {}),
             ...(ctx.payload.replyTo ? { replyTo: ctx.payload.replyTo } : {}),
           })
-          .pipe(Effect.mapError(missingSession)),
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "Session.NativeExecutionRequiredError"
+                ? new InvalidRequestError({
+                    kind: "native_session_required",
+                    message: `This operation is available only to native sessions: ${error.sessionID}`,
+                  })
+                : missingSession(error),
+            ),
+          ),
       )
   }),
 )

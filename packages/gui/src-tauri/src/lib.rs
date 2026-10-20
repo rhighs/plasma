@@ -1,6 +1,5 @@
 use tauri::Manager;
 
-mod account_identity;
 mod artifacts;
 mod assistant;
 #[cfg(target_os = "macos")]
@@ -10,33 +9,27 @@ mod automations;
 mod azure_devops;
 mod chat_background;
 mod checkpoint;
-mod codex_assistant_store;
 mod control;
-pub mod control_cli;
 mod external_editor;
 mod fs;
 mod gitlab;
-mod harness;
-mod harness_updates;
 mod inbox_media;
 mod jira;
-mod jsonc;
 mod linear;
 mod link_preview;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_background;
-mod mcp;
 mod menu;
 mod notes;
 mod notifications;
 mod pasteboard;
+mod process;
 mod project_logo;
 mod pty;
 #[cfg(target_os = "macos")]
 mod quick_composer;
-mod rate_limits;
 mod reminders;
 mod remote;
 mod remote_ssh;
@@ -55,9 +48,6 @@ mod window_transfer;
 mod windows;
 mod worktree_lifecycle;
 mod worktrees;
-
-// Phase 1 seam: spawn / kill harness children per Supercode thread.
-// Adapters own the protocol; this host only supervises processes.
 
 /// Project directory for new sessions — prefer cwd, else home.
 #[tauri::command]
@@ -266,12 +256,10 @@ pub fn run() {
         .register_uri_scheme_protocol(artifacts::HTML_SCHEME, |ctx, request| {
             artifacts::serve_html(ctx.app_handle(), &request)
         })
-        .manage(harness::HarnessHost::new())
         .manage(pty::PtyHost::new())
         .manage(remote::RemoteConnections::default())
         .manage(window_transfer::WindowTransferState::new())
         .setup(|app| {
-            harness::reap_orphaned_harness_processes();
             session_store::init(app.handle())?;
             control::init(app.handle())?;
             reminders::init(app.handle());
@@ -312,7 +300,6 @@ pub fn run() {
             remote::remote_ssh_cancel,
             control::control_enable,
             control::control_disable,
-            control::control_reply,
             control::control_save,
             control::control_load,
             control::control_scopes,
@@ -320,7 +307,6 @@ pub fn run() {
             control::control_attach_worker,
             control::control_authorize_turn,
             control::control_turn_finished,
-            control::app_cli_path,
             default_cwd,
             home_dir,
             supercode_service::supercode_service_endpoint,
@@ -454,41 +440,10 @@ pub fn run() {
             fs::save_generated_image,
             fs::delete_generated_images,
             fs::read_text_file,
-            fs::claude_shell_commands,
             fs::write_text_file,
             skills::list_skills,
             search::search_project,
             search::cancel_project_search,
-            harness::harness_resolve_codex,
-            harness::harness_resolve_opencode,
-            harness::harness_resolve_configured,
-            harness::harness_runtime_binary_paths,
-            harness::harness_resolve_claude,
-            harness::claude_mcp_list,
-            mcp::mcp_discover,
-            mcp::mcp_add,
-            harness::claude_mcp_add,
-            harness::claude_mcp_remove,
-            harness::mcp_provider_login,
-            harness::harness_free_port,
-            harness::harness_spawn,
-            codex_assistant_store::codex_assistant_store_prepare,
-            codex_assistant_store::codex_assistant_store_copy,
-            codex_assistant_store::codex_assistant_store_restore_agent_state,
-            harness::harness_write,
-            harness::harness_kill,
-            harness::harness_kill_all,
-            harness::harness_http,
-            harness::harness_sse_open,
-            harness::harness_sse_close,
-            harness::harness_exec,
-            harness_updates::harness_latest_version,
-            harness_updates::harness_update_check_claim,
-            harness_updates::harness_update,
-            harness::provider_account_remove,
-            account_identity::provider_account_identity,
-            rate_limits::fetch_claude_usage,
-            rate_limits::fetch_opencode_go_usage,
             pty::pty_spawn,
             pty::pty_write,
             pty::pty_resize,
@@ -651,7 +606,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             assistant_chat::window_closed(handle, &label);
             if !other_window {
-                reap_harness_children(handle);
+                reap_desktop_children(handle);
             }
         }
         tauri::RunEvent::ExitRequested { api, code, .. } => {
@@ -669,16 +624,13 @@ pub fn run() {
         }
         tauri::RunEvent::Exit => {
             handle.state::<remote::RemoteConnections>().shutdown();
-            reap_harness_children(handle);
+            reap_desktop_children(handle);
         }
         _ => {}
     });
 }
 
-fn reap_harness_children(handle: &tauri::AppHandle) {
-    if let Some(host) = handle.try_state::<harness::HarnessHost>() {
-        host.kill_all();
-    }
+fn reap_desktop_children(handle: &tauri::AppHandle) {
     if let Some(host) = handle.try_state::<pty::PtyHost>() {
         host.kill_all();
     }

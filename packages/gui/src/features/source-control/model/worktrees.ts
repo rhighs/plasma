@@ -168,10 +168,7 @@ export function sessionInWorktree(session: Session, tree: Worktree): Session {
         )
       : isBlankSession(session)
         ? session
-        : {
-            ...newSession(session.harness, session.cwd, session.model, session.runtimeMode, session.modelSettings),
-            providerAccountId: session.providerAccountId,
-          }
+        : newSession(session.harness, session.cwd, session.model, session.runtimeMode, session.modelSettings)
   return {
     ...target,
     worktreeRemoved: undefined,

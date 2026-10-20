@@ -8,6 +8,7 @@ import type {
   TurnIntent,
   TurnMetrics,
 } from "../../../features/sessions/model/session"
+import type { ServerHarnessProvider } from "../../../features/sessions/model/harnessIds"
 import type { UserQuestion } from "../../../features/sessions/model/userQuestion"
 
 export type HarnessEvent =
@@ -160,24 +161,13 @@ export class TurnNotReadyError extends Error {}
 
 export type HarnessSessionInput = {
   sessionId: string
+  /** Selects the configured server-owned Codex/Claude adapter, never a local CLI. */
+  serverHarnessProvider?: ServerHarnessProvider
   cwd: string
   model: string
   modelSettings?: Record<string, string>
-  providerAccountId?: string
   runtimeMode: RuntimeMode
-  /** Keep provider context in memory; Supercode owns the saved transcript. */
-  ephemeral?: boolean
-  /** Persist Codex context in Supercode's private Assistant store. */
-  codexStore?: "assistant"
   intent?: TurnIntent
-  /**
-   * This session drives Supercode's control CLI, which reaches the app over
-   * loopback. Sandboxes deny network by default, so a lead that cannot open
-   * that socket cannot supervise its agents at all.
-   */
-  controlsAgents?: boolean
-  /** Grants this normal turn access to Supercode's scoped app CLI. */
-  appAccess?: boolean
   onEvent: (event: HarnessEvent) => void
 }
 
@@ -192,6 +182,8 @@ export type CompactContextInput = HarnessSessionInput
 
 export type SteerTurnInput = {
   sessionId: string
+  /** Selects the configured server-owned Codex/Claude adapter, never a local CLI. */
+  serverHarnessProvider?: ServerHarnessProvider
   cwd: string
   model: string
   modelSettings?: Record<string, string>

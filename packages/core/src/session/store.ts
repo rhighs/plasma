@@ -12,6 +12,7 @@ import { MessageDecodeError } from "./error.js"
 import { SessionMessage } from "./message.js"
 import { Session } from "@supercode/schema/session"
 import { SessionMessageTable, SessionTable } from "./sql.js"
+import { HarnessSessionTable } from "../harness/sql.js"
 import { fromRow } from "./info.js"
 
 const ListInputBase = {
@@ -90,11 +91,22 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const { db } = yield* Database.Service
+    const info = Effect.fnUntraced(function* (row: typeof SessionTable.$inferSelect) {
+      if (row.execution_kind !== "harness") return fromRow(row)
+      const harness = yield* db
+        .select({ provider: HarnessSessionTable.provider })
+        .from(HarnessSessionTable)
+        .where(eq(HarnessSessionTable.session_id, row.id))
+        .get()
+        .pipe(Effect.orDie)
+      if (!harness) return yield* Effect.die(new Error(`Harness Session is not bound: ${row.id}`))
+      return fromRow(row, harness)
+    })
 
     return Service.of({
       get: Effect.fnUntraced(function* (sessionID) {
         const row = yield* db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get().pipe(Effect.orDie)
-        return row ? fromRow(row) : undefined
+        return row ? yield* info(row) : undefined
       }),
       list: Effect.fn("SessionStore.list")(function* (input = {}) {
         const direction = input.anchor?.direction ?? "next"
@@ -135,7 +147,7 @@ const layer = Layer.effect(
         const rows = yield* (input.limit === undefined ? query.all() : query.limit(input.limit).all()).pipe(
           Effect.orDie,
         )
-        return (direction === "previous" ? rows.toReversed() : rows).map((row) => fromRow(row))
+        return yield* Effect.forEach(direction === "previous" ? rows.toReversed() : rows, info)
       }),
       messages: Effect.fn("SessionStore.messages")(function* (input) {
         const direction = input.cursor?.direction ?? "next"

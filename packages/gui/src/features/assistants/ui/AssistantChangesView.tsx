@@ -4,7 +4,7 @@ import { Check, ChevronDown, FileDiff, FolderTree, GitBranch } from "../../../sh
 import { basename, gitLocateFiles, subscribeGitChanged, type GitDiffIndex } from "../../../platform/tauri/fs"
 import { prettyCwd, projectKey, projectName } from "../../../shared/lib/paths"
 import { sessionCheckpointStatus, subscribeReviewChanged } from "../../sessions/model/checkpoint"
-import type { HarnessId } from "../../sessions/model/session"
+import type { HarnessId, ServerHarnessProvider } from "../../sessions/model/session"
 import { useProjectAppearance } from "../../projects/hooks/useProjectAppearance"
 import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos"
 import { ProjectLogoIcon } from "../../projects/ui/ProjectLogoIcon"
@@ -39,6 +39,7 @@ export function AssistantChangesView({
   cwd,
   request,
   textHarness,
+  serverHarnessProvider,
   agentName,
   attachedProjects,
 }: {
@@ -46,6 +47,7 @@ export function AssistantChangesView({
   cwd: string
   request: AssistantChangesRequest
   textHarness?: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   /** The Assistant, named in the empty state. */
   agentName: string
   /** Projects given to the Assistant; each has a tab even before it has changes. */
@@ -110,6 +112,7 @@ export function AssistantChangesView({
                 files={entry.files}
                 onIndex={updateIndex}
                 textHarness={textHarness}
+                serverHarnessProvider={serverHarnessProvider}
                 onOpenFile={(path) => setDiff({ root: entry.root, path })}
               />
             </div>

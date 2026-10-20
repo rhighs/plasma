@@ -145,7 +145,7 @@ export function lastTurnRecall(session: Session): LastTurnRecall | null {
   const block = lastUserTurnBlock(session.blocks)
   if (!block?.text.trim() && !block?.attachments?.length) return null
   return {
-    text: isOperatorUserTurn(block) ? `/operator ${operatorUserPrompt(block)}` : block.text,
+    text: isOperatorUserTurn(block) ? operatorUserPrompt(block) : block.text,
     attachments: block.attachments ?? [],
   }
 }

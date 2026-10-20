@@ -27,7 +27,6 @@ describe("UsageFooter terminal control", () => {
   it("replaces the generic terminal button with the live process control", () => {
     const markup = renderToStaticMarkup(
       createElement(UsageFooter, {
-        providers: [],
         terminals: [
           {
             id: "terminal-1",
@@ -52,7 +51,6 @@ describe("UsageFooter terminal control", () => {
   it("keeps the generic terminal button when no process is running", () => {
     const markup = renderToStaticMarkup(
       createElement(UsageFooter, {
-        providers: [],
         onNewTerminal: vi.fn(),
       }),
     )
@@ -64,7 +62,6 @@ describe("UsageFooter terminal control", () => {
   it("marks the terminal button pressed only while the dock is open", () => {
     const open = renderToStaticMarkup(
       createElement(UsageFooter, {
-        providers: [],
         onNewTerminal: vi.fn(),
         onToggleProjectTerminal: vi.fn(),
         projectTerminalActive: true,
@@ -73,7 +70,6 @@ describe("UsageFooter terminal control", () => {
     )
     const collapsed = renderToStaticMarkup(
       createElement(UsageFooter, {
-        providers: [],
         onNewTerminal: vi.fn(),
         onToggleProjectTerminal: vi.fn(),
         projectTerminalActive: true,
@@ -95,7 +91,6 @@ describe("UsageFooter terminal control", () => {
     act(() =>
       root!.render(
         createElement(UsageFooter, {
-          providers: [],
           onNewTerminal,
           onToggleProjectTerminal,
           projectTerminalActive: true,
@@ -117,7 +112,6 @@ describe("UsageFooter terminal control", () => {
     act(() =>
       root!.render(
         createElement(UsageFooter, {
-          providers: [],
           onToggleProjectTerminal,
           projectTerminalActive,
         }),
@@ -137,7 +131,6 @@ describe("UsageFooter terminal control", () => {
     act(() =>
       root!.render(
         createElement(UsageFooter, {
-          providers: [],
           onNewTerminal,
           onToggleProjectTerminal,
           projectTerminalActive: false,

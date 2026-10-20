@@ -24,7 +24,7 @@ import { MOD } from "../../../platform/tauri/platform"
 import { invalidateWatchedFiles } from "../../files/model/fileWatch"
 import { recordInboxSelfActivity } from "../../inbox/model/inboxSelfActivity"
 import { keepSessionChanges, notifyReviewChanged, type CheckpointFile } from "../../sessions/model/checkpoint"
-import type { HarnessId } from "../../sessions/model/session"
+import type { HarnessId, ServerHarnessProvider } from "../../sessions/model/session"
 import { loadChangesView, saveChangesView, type ChangesView } from "../../settings/model/appearance"
 import {
   cachedIndex,
@@ -111,6 +111,7 @@ export function AssistantProjectCommit({
   index,
   reloadIndex,
   textHarness,
+  serverHarnessProvider,
   onOpenFile,
 }: {
   sessionId: string
@@ -121,6 +122,7 @@ export function AssistantProjectCommit({
   index: GitDiffIndex | null
   reloadIndex: () => void
   textHarness?: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   /** The file, opened with its changes over the list. */
   onOpenFile: (path: string) => void
 }) {
@@ -259,7 +261,7 @@ export function AssistantProjectCommit({
         )
 
   const openCreatedPr = async () => {
-    const content = await generatePrContent(root, textHarness)
+    const content = await generatePrContent(root, textHarness, serverHarnessProvider)
     if (!content) throw new Error("Could not prepare pull request content")
     const url = await gitPrCreate(root, content.title, content.body, content.base, content.head)
     const number = Number(/\/pull\/(\d+)(?:[/?#]|$)/.exec(url)?.[1])
@@ -279,7 +281,7 @@ export function AssistantProjectCommit({
     generateAbortRef.current = controller
     setBusy("generate")
     try {
-      const generated = await generateCommitMessage(root, textHarness, controller.signal)
+      const generated = await generateCommitMessage(root, textHarness, controller.signal, undefined, serverHarnessProvider)
       if (!controller.signal.aborted) setMessage(generated)
     } catch (error) {
       if (!controller.signal.aborted) fail(error)

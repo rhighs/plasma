@@ -156,15 +156,6 @@ export const Patch = Schema.Struct({
   goal: Schema.optionalKey(
     Schema.Struct({ auto_continue: field(Schema.Boolean), auto_complete: field(Schema.Boolean) }),
   ),
-  harness: Schema.optionalKey(
-    Schema.Struct({
-      enabled: field(Schema.Boolean),
-      default: field(ConfigHarness.Provider),
-      providers: Schema.optionalKey(
-        Schema.Struct({ codex: field(ConfigHarness.ProviderConfig), claude: field(ConfigHarness.ProviderConfig) }),
-      ),
-    }),
-  ),
   compaction: Schema.optionalKey(
     Schema.Struct({
       auto: field(Schema.Boolean),

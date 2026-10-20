@@ -1,4 +1,4 @@
-import type { HarnessId } from "../../sessions/model/session"
+import type { HarnessId, ServerHarnessProvider } from "../../sessions/model/session"
 import type { GitFileDiffKind, GitHistoryCommit } from "../../../platform/tauri/fs"
 import { GitChangesPanel } from "./GitChangesPanel"
 
@@ -6,6 +6,7 @@ type Props = {
   cwd: string
   enabled: boolean
   textHarness?: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   selectedPath?: string
   selectedKind?: GitFileDiffKind
   selectedSha?: string
@@ -18,6 +19,7 @@ export function SourceControl({
   cwd,
   enabled,
   textHarness,
+  serverHarnessProvider,
   selectedPath,
   selectedKind,
   selectedSha,
@@ -32,6 +34,7 @@ export function SourceControl({
         cwd={cwd}
         enabled={enabled}
         textHarness={textHarness}
+        serverHarnessProvider={serverHarnessProvider}
         selectedPath={selectedPath}
         selectedKind={selectedKind}
         selectedSha={selectedSha}

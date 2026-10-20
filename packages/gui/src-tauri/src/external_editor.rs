@@ -7,7 +7,7 @@ use serde::Serialize;
 
 #[cfg(target_os = "macos")]
 use crate::dirs_home;
-use crate::{fs::expand_home, harness};
+use crate::{fs::expand_home, process};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,7 +164,7 @@ fn resolve_editor(editor: &EditorDefinition) -> Option<EditorLauncher> {
     editor
         .commands
         .iter()
-        .find_map(|command| harness::resolve_gui_binary(command))
+        .find_map(|command| process::resolve_gui_binary(command))
         .map(EditorLauncher::Command)
 }
 
@@ -218,7 +218,7 @@ fn launch_editor_sync(editor_id: &str, cwd: &str) -> Result<(), String> {
         }
     };
 
-    harness::apply_gui_env(&mut command);
+    process::apply_gui_env(&mut command);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

@@ -1,0 +1,8 @@
+{"method":"thread/started","params":{"thread":{"id":"thr_main"}}}
+{"method":"turn/started","params":{"threadId":"thr_main","turn":{"id":"turn_main"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr_main","itemId":"msg_1","delta":"Hello "}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr_main","itemId":"msg_1","delta":"world"}}
+{"id":"approval_1","method":"item/commandExecution/requestApproval","params":{"threadId":"thr_main","itemId":"cmd_secret","command":"echo $SUPER_SECRET","reason":"SUPER_SECRET"}}
+{"method":"item/started","params":{"threadId":"thr_main","item":{"id":"agent_1","type":"collabAgentToolCall","tool":"spawnAgent","agentThreadId":"thr_worker","prompt":"Secret plan should never leak"}}}
+{"method":"item/completed","params":{"threadId":"thr_main","item":{"id":"agent_1","type":"collabAgentToolCall","tool":"spawnAgent","agentsStates":{"thr_worker":{"status":"completed"}}}}}
+{"method":"turn/completed","params":{"threadId":"thr_main","turn":{"id":"turn_main","status":"completed"}}}

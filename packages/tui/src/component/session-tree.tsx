@@ -19,6 +19,7 @@ import { ago, count, GLYPH, SEP, type Mark } from "./progress/format"
 import { live, stages, type Stage } from "./progress/pipeline"
 import { tone } from "./progress/pipeline-view"
 import { spinAt, useNow } from "./progress/pulse"
+import { harnessSessionLabel } from "../routes/session/harness-status"
 
 /** Below this width the sidebar has no columns to spend; the agent roster stays above the composer. */
 export const SIDEBAR_MIN_WIDTH = 100
@@ -392,6 +393,7 @@ function SessionRow(props: {
   const data = useData()
   const theme = useTheme()
   const meta = createMemo(() => usage(data.session.get(props.id), props.now()))
+  const harness = createMemo(() => harnessSessionLabel(data.session.get(props.id) ?? {}))
   return (
     <box height={1} flexDirection="row" gap={1} onMouseUp={props.onOpen}>
       <text wrapMode="none" flexShrink={0} fg={props.current ? theme.text.formfield.selected : theme.text.muted}>
@@ -401,8 +403,19 @@ function SessionRow(props: {
         {props.glyph}
       </text>
       <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={props.current ? theme.text.base : theme.text.muted}>
-        {Locale.truncateWidth(props.title, Math.max(4, props.width - 7 - (meta() ? stringWidth(meta()) + 1 : 0)))}
+        {Locale.truncateWidth(
+          props.title,
+          Math.max(
+            4,
+            props.width - 7 - (meta() ? stringWidth(meta()) + 1 : 0) - (harness() ? stringWidth(harness()!) + 1 : 0),
+          ),
+        )}
       </text>
+      <Show when={harness()}>
+        <text wrapMode="none" flexShrink={0} fg={theme.text.identity}>
+          {harness()}
+        </text>
+      </Show>
       <Show when={meta()}>
         <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
           {meta()}
@@ -425,6 +438,7 @@ function ChildRow(props: {
   const data = useData()
   const theme = useTheme()
   const meta = createMemo(() => usage(data.session.get(props.id), props.now()))
+  const harness = createMemo(() => harnessSessionLabel(data.session.get(props.id) ?? {}))
   return (
     <box height={1} flexDirection="row" gap={1} marginLeft={2} onMouseUp={props.onOpen}>
       <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
@@ -434,8 +448,19 @@ function ChildRow(props: {
         {props.glyph}
       </text>
       <text wrapMode="none" truncate flexGrow={1} minWidth={0} fg={theme.text.muted}>
-        {Locale.truncateWidth(props.title, Math.max(4, props.width - 11 - (meta() ? stringWidth(meta()) + 1 : 0)))}
+        {Locale.truncateWidth(
+          props.title,
+          Math.max(
+            4,
+            props.width - 11 - (meta() ? stringWidth(meta()) + 1 : 0) - (harness() ? stringWidth(harness()!) + 1 : 0),
+          ),
+        )}
       </text>
+      <Show when={harness()}>
+        <text wrapMode="none" flexShrink={0} fg={theme.text.identity}>
+          {harness()}
+        </text>
+      </Show>
       <Show when={meta()}>
         <text wrapMode="none" flexShrink={0} fg={theme.text.muted}>
           {meta()}

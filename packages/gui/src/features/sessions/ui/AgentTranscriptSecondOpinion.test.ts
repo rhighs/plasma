@@ -3,18 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import type { Block } from "../model/session"
 
-// Only "claude" is an installed/available harness in this test, the same
-// shape as a user who only enabled one harness in Settings.
-vi.mock("../../../integrations/harness/core/availability", () => ({
-  getHarnessAvailabilitySnapshot: () => 0,
-  hasProbedHarnessAvailability: () => true,
-  isHarnessAvailable: (harness: string) => harness === "claude",
-  probeHarnessAvailability: () => Promise.resolve(),
-  subscribeHarnessAvailability: () => () => undefined,
-}))
-
-vi.mock("../../../integrations/harness/core/registry", () => ({
-  refreshHarnessCatalogs: () => Promise.resolve(),
+// Only Claude is ready on the server in this test.
+vi.mock("../../../integrations/harness/providers/supercode/serverHarnessCapabilities", () => ({
+  getServerHarnessCapabilitiesSnapshot: () => 0,
+  isServerHarnessReady: (harness: string) => harness === "claude",
+  refreshServerHarnessCapabilities: () => Promise.resolve(),
+  subscribeServerHarnessCapabilities: () => () => undefined,
 }))
 
 import { AgentTranscript } from "./AgentTranscript"

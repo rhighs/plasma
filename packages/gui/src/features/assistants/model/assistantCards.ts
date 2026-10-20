@@ -1,8 +1,8 @@
 import { habitSchedule, type HabitSchedule } from "./assistantHabits"
 
 /**
- * Cards an Assistant puts in its chat beside its words, with the app CLI's
- * `chat.card`. A card names what it is about and the app shows its current
+ * Cards from earlier Assistant interactions may sit beside its words. A card
+ * names what it is about and the app shows its current
  * state when it is drawn, so a PR card posted while the PR was open says
  * "Merged" the next day.
  */

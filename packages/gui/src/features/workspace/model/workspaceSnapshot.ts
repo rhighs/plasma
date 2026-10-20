@@ -28,7 +28,9 @@ import type { InboxAskContext } from "../../inbox/model/inboxAsk"
 import {
   HARNESSES,
   RUNTIME_MODES,
+  isServerHarnessProvider,
   newSession,
+  serverHarnessProvider,
   type HarnessId,
   type RuntimeMode,
   type Session,
@@ -39,12 +41,12 @@ export type WorkspaceSessionStub = {
   id: string
   cwd: string
   harness: HarnessId
+  serverHarnessProvider?: Extract<HarnessId, "claude" | "codex">
   model: string
   modelSettings: Record<string, string>
   runtimeMode: RuntimeMode
   title: string
   providerSessionId?: string
-  providerAccountId?: string
   branch?: string
   worktreeCwd?: string
   worktreeRemoved?: boolean
@@ -309,17 +311,18 @@ export function hydrateWorkspaceSnapshot(
 
 function sessionStub(session: Session): WorkspaceSessionStub | null {
   if (!session.id) return null
+  const ownedProvider = serverHarnessProvider(session)
   return {
     id: session.id,
     cwd: session.cwd || "~",
     harness: session.harness,
+    ...(ownedProvider ? { serverHarnessProvider: ownedProvider } : {}),
     model: session.model,
     modelSettings: { ...session.modelSettings },
     runtimeMode: session.runtimeMode,
     title: session.title,
     ...(session.inboxAsk ? { inboxAsk: session.inboxAsk } : {}),
     ...(session.providerSessionId ? { providerSessionId: session.providerSessionId } : {}),
-    ...(session.providerAccountId ? { providerAccountId: session.providerAccountId } : {}),
     ...(session.branch ? { branch: session.branch } : {}),
     ...(session.worktreeCwd ? { worktreeCwd: session.worktreeCwd } : {}),
     ...(session.worktreeRemoved ? { worktreeRemoved: true } : {}),
@@ -328,6 +331,10 @@ function sessionStub(session: Session): WorkspaceSessionStub | null {
 
 function sessionFromStub(stub: WorkspaceSessionStub): Session {
   const session = newSession(stub.harness, stub.cwd, stub.model, stub.runtimeMode, stub.modelSettings)
+  const ownedProvider =
+    isServerHarnessProvider(stub.serverHarnessProvider) && stub.serverHarnessProvider === stub.harness
+      ? stub.serverHarnessProvider
+      : undefined
   return {
     ...session,
     id: stub.id,
@@ -337,8 +344,11 @@ function sessionFromStub(stub: WorkspaceSessionStub): Session {
     modelSettings: { ...stub.modelSettings },
     title: stub.title,
     ...(stub.inboxAsk ? { inboxAsk: stub.inboxAsk } : {}),
+    // A snapshot restores an existing conversation. An absent marker means
+    // legacy desktop ownership, even though newly created external sessions
+    // now default to the server bridge.
+    ...(ownedProvider ? { serverHarnessProvider: ownedProvider } : { serverHarnessProvider: undefined }),
     ...(stub.providerSessionId ? { providerSessionId: stub.providerSessionId } : {}),
-    ...(stub.providerAccountId ? { providerAccountId: stub.providerAccountId } : {}),
     ...(stub.branch ? { branch: stub.branch } : {}),
     ...(stub.worktreeCwd ? { worktreeCwd: stub.worktreeCwd } : {}),
     ...(stub.worktreeRemoved ? { worktreeRemoved: true } : {}),
@@ -352,6 +362,13 @@ function sanitizeStub(raw: unknown): WorkspaceSessionStub | null {
   const harness = asHarness(value.harness)
   const runtimeMode = asRuntimeMode(value.runtimeMode)
   if (!harness || !runtimeMode) return null
+  const rawServerHarnessProvider =
+    typeof value.serverHarnessProvider === "string" ? value.serverHarnessProvider.trim() : undefined
+  const ownedProvider =
+    isServerHarnessProvider(rawServerHarnessProvider) && rawServerHarnessProvider === harness
+      ? rawServerHarnessProvider
+      : undefined
+  if (rawServerHarnessProvider && !ownedProvider) return null
   const modelSettings =
     value.modelSettings && typeof value.modelSettings === "object" && !Array.isArray(value.modelSettings)
       ? Object.fromEntries(
@@ -364,6 +381,7 @@ function sanitizeStub(raw: unknown): WorkspaceSessionStub | null {
     id: value.id,
     cwd: typeof value.cwd === "string" && value.cwd.trim() ? value.cwd.trim() : "~",
     harness,
+    ...(ownedProvider ? { serverHarnessProvider: ownedProvider } : {}),
     model: typeof value.model === "string" ? value.model : "",
     modelSettings,
     runtimeMode,
@@ -371,9 +389,6 @@ function sanitizeStub(raw: unknown): WorkspaceSessionStub | null {
     ...(value.inboxAsk && typeof value.inboxAsk === "object" ? { inboxAsk: value.inboxAsk as InboxAskContext } : {}),
     ...(typeof value.providerSessionId === "string" && value.providerSessionId
       ? { providerSessionId: value.providerSessionId }
-      : {}),
-    ...(typeof value.providerAccountId === "string" && /^[A-Za-z0-9_-]+$/.test(value.providerAccountId)
-      ? { providerAccountId: value.providerAccountId }
       : {}),
     ...(typeof value.branch === "string" && value.branch.trim() ? { branch: value.branch.trim() } : {}),
     ...(typeof value.worktreeCwd === "string" && value.worktreeCwd.trim()

@@ -1,8 +1,11 @@
-import type { Block, HarnessId, TaskListMeta, TurnIntent } from "../../../features/sessions/model/session"
-import { invoke, isTauri } from "@tauri-apps/api/core"
-import type { GeneratedSessionTitle } from "../../../features/sessions/model/sessionTitle"
-import type { PrContent } from "../../../features/source-control/model/gitText"
-import { hasLiveCatalog } from "../../../features/sessions/model/models"
+import type {
+  Block,
+  HarnessId,
+  ServerHarnessProvider,
+  TaskListMeta,
+  TurnIntent,
+} from "../../../features/sessions/model/session"
+import { isServerHarnessProvider } from "../../../features/sessions/model/harnessIds"
 import type { UserQuestionReply } from "../../../features/sessions/model/userQuestion"
 import type { NativeCommandProvider } from "./nativeCommands"
 import type {
@@ -15,22 +18,13 @@ import type {
   SteerTurnInput,
 } from "./types"
 
-export type TitleInput = {
-  sessionId: string
-  cwd: string
-  message: string
-  providerAccountId?: string
-}
-
 /** One-shot, isolated text generation shared by titles and side questions. */
 export type TextPromptInput = {
   cwd: string
-  providerAccountId?: string
+  /** Selects the configured server-owned Codex/Claude adapter, never a local CLI. */
+  serverHarnessProvider?: ServerHarnessProvider
   model?: string
   modelSettings?: Record<string, string>
-  /** Codex defaults to unsaved threads; false allows resumable side questions. */
-  ephemeral?: boolean
-  codexStore?: "assistant"
   threadId?: string
   onThreadId?: (threadId: string) => void
   intent?: TurnIntent
@@ -62,59 +56,24 @@ export type HarnessAdapter = {
   respondQuestion?(sessionId: string, requestId: number, reply: UserQuestionReply): void
   /** Keep a timed question open once the user starts answering it. */
   keepQuestionOpen?(sessionId: string, requestId: number): void
-  /** Kill the child but keep resume state for later rebind. */
+  /** Detach the local event follower while the server retains the session. */
   stopSession(sessionId: string): Promise<void>
-  /** Drop resume state and kill the child (delete, harness switch, idle detach). */
+  /** Drop the local binding when the GUI forgets a session. */
   forgetSession(sessionId: string): Promise<void>
+  /** Permanently remove a server-owned session before dropping its local binding. */
+  deleteSession?(sessionId: string): Promise<void>
   /** Seed resume state from a restored Supercode session. */
-  bindSession(threadId: string, providerSessionId: string, cwd: string, providerAccountId?: string): void
+  bindSession(threadId: string, providerSessionId: string, cwd: string): void
   /** Seed provider task state from a restored session's persisted panels. */
   restoreTaskLists?(threadId: string, lists: TaskListMeta[]): void
-  /** Refresh the model catalog overlay when supported. */
-  refreshCatalog?(directory?: string): Promise<void>
-  /** Optional LLM tab title for the first turn. */
-  generateTitle?(input: TitleInput): Promise<GeneratedSessionTitle | null>
-  /** Optional LLM commit message from staged changes. */
-  generateCommitMessage?(cwd: string, signal?: AbortSignal, paths?: readonly string[]): Promise<string>
-  /** Optional LLM pull request title/body from branch diff context. */
-  generatePrContent?(cwd: string): Promise<(PrContent & { base: string; head: string }) | null>
-  /** Optional LLM branch name from a user message. */
-  generateBranchName?(cwd: string, message: string): Promise<string | null>
-  /** Optional warmup for text-generation backends. */
-  warmupText?(cwd: string): Promise<void>
   /** Run an isolated, read-only prompt without mutating the main session. */
   runTextPrompt?(input: TextPromptInput): Promise<string>
-  /** Stop an isolated text-generation backend. */
-  stopTextPrompt?(): Promise<void>
 }
 
 const adapters = new Map<HarnessId, HarnessAdapter>()
+const serverHarnessAdapters = new Map<ServerHarnessProvider, HarnessAdapter>()
+const sessionRoutes = new Map<string, Map<HarnessId, ServerHarnessProvider | undefined>>()
 
-/**
- * After a turn settles, keep the child warm for follow-ups, then park it.
- * Resume state stays, so the next prompt respawns instead of starting over.
- */
-export const HARNESS_IDLE_PARK_MS = 3 * 60_000
-
-/**
- * Each warm child is a CLI process of a few hundred MB, plus its MCP servers.
- * Past `limit` idle ones, the least recently settled is parked early, never
- * one `keep` claims (the conversation on screen) unless the limit is zero.
- * Running turns are not idle, so they never count.
- */
-export type HarnessIdleParkPolicy = {
-  limit: () => number
-  keep: (sessionId: string) => boolean
-}
-
-let idleParkPolicy: HarnessIdleParkPolicy = {
-  limit: () => Number.POSITIVE_INFINITY,
-  keep: () => false,
-}
-let idleLimitCheck: ReturnType<typeof setTimeout> | undefined
-
-/** Map order is settle order: the first entry has been idle longest. */
-const idleParkTimers = new Map<string, { harness: HarnessId; timer: ReturnType<typeof setTimeout> }>()
 const sessionOperationTails = new Map<string, Promise<void>>()
 const sessionSteerTails = new Map<string, Promise<void>>()
 const activeTurnSessions = new Set<string>()
@@ -137,12 +96,13 @@ function queueSessionOperation<T>(sessionId: string, operation: () => Promise<T>
 
 function queueSteerOperation<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
   const previousSteer = sessionSteerTails.get(sessionId) ?? Promise.resolve()
-  // A live turn must remain steerable while its long-running send is pending.
-  // Other provider-state operations still form a barrier for the steer.
-  const barrier = activeTurnSessions.has(sessionId)
+  const nonSteerOperationBarrier = activeTurnSessions.has(sessionId)
     ? Promise.resolve()
     : (sessionOperationTails.get(sessionId) ?? Promise.resolve())
-  const current = Promise.all([previousSteer.catch(() => undefined), barrier.catch(() => undefined)]).then(operation)
+  const current = Promise.all([
+    previousSteer.catch(() => undefined),
+    nonSteerOperationBarrier.catch(() => undefined),
+  ]).then(operation)
   const settled = current.then(
     () => undefined,
     () => undefined,
@@ -156,77 +116,88 @@ function queueSteerOperation<T>(sessionId: string, operation: () => Promise<T>):
   return current
 }
 
-function cancelIdlePark(sessionId: string): void {
-  const idle = idleParkTimers.get(sessionId)
-  if (idle) clearTimeout(idle.timer)
-  idleParkTimers.delete(sessionId)
-}
-
-function scheduleIdlePark(harness: HarnessId, sessionId: string): void {
-  cancelIdlePark(sessionId)
-  idleParkTimers.set(sessionId, {
-    harness,
-    timer: setTimeout(() => {
-      idleParkTimers.delete(sessionId)
-      void stopHarnessSession(harness, sessionId)
-    }, HARNESS_IDLE_PARK_MS),
-  })
-  // Checked once the settling operation has left the queue, so a session
-  // with a follow-up already queued is told apart from the one finishing.
-  if (idleLimitCheck === undefined) {
-    idleLimitCheck = setTimeout(enforceHarnessIdleLimit, 0)
-  }
-}
-
-export function configureHarnessIdlePark(policy: HarnessIdleParkPolicy) {
-  idleParkPolicy = policy
-}
-
-/** Park the longest-idle children past the limit; also run when it drops. */
-export function enforceHarnessIdleLimit(): void {
-  clearTimeout(idleLimitCheck)
-  idleLimitCheck = undefined
-  const limit = Math.max(0, idleParkPolicy.limit())
-  let excess = idleParkTimers.size - limit
-  for (const [sessionId, { harness }] of [...idleParkTimers]) {
-    if (excess <= 0) return
-    if (sessionOperationTails.has(sessionId)) continue
-    if (limit > 0 && idleParkPolicy.keep(sessionId)) continue
-    excess -= 1
-    void stopHarnessSession(harness, sessionId)
-  }
-}
-
-/** Test seam. */
-export function resetHarnessIdlePark(): void {
-  for (const { timer } of idleParkTimers.values()) clearTimeout(timer)
-  idleParkTimers.clear()
-  clearTimeout(idleLimitCheck)
-  idleLimitCheck = undefined
-  idleParkPolicy = {
-    limit: () => Number.POSITIVE_INFINITY,
-    keep: () => false,
-  }
-}
-
 export function registerHarness(adapter: HarnessAdapter): void {
+  if (isServerHarnessProvider(adapter.id)) {
+    throw new Error(`${adapter.id} must be registered as a server-owned harness`)
+  }
   adapters.set(adapter.id, adapter)
 }
 
+/**
+ * Server harness adapters are intentionally separate from the legacy adapter
+ * map: both may be Codex or Claude, but only this map may handle a session
+ * explicitly marked as server-owned.
+ */
+export function registerServerHarness(provider: ServerHarnessProvider, adapter: HarnessAdapter): void {
+  if (adapter.id !== "supercode") {
+    throw new Error(`${provider} must be registered through the Supercode server bridge`)
+  }
+  serverHarnessAdapters.set(provider, adapter)
+}
+
 export function getHarness(id: HarnessId): HarnessAdapter | undefined {
+  if (isServerHarnessProvider(id)) return undefined
   return adapters.get(id)
 }
 
 export function requireHarness(id: HarnessId): HarnessAdapter {
-  const adapter = adapters.get(id)
+  const adapter = getHarness(id)
   if (!adapter) {
+    if (isServerHarnessProvider(id)) {
+      throw new Error(`Legacy ${id} sessions are read-only; start a new server-owned session to continue`)
+    }
     throw new Error(`No harness adapter registered for "${id}"`)
   }
   return adapter
 }
 
-export function isLiveHarness(id: HarnessId): boolean {
-  return adapters.get(id)?.live === true
+function adapterFor(harness: HarnessId, serverHarnessProvider?: ServerHarnessProvider): HarnessAdapter | undefined {
+  if (isServerHarnessProvider(harness)) {
+    if (serverHarnessProvider !== harness) return undefined
+    const adapter = serverHarnessAdapters.get(serverHarnessProvider)
+    return adapter?.id === "supercode" ? adapter : undefined
+  }
+  if (serverHarnessProvider) return undefined
+  return adapters.get(harness)
+}
+
+function requireAdapter(harness: HarnessId, serverHarnessProvider?: ServerHarnessProvider): HarnessAdapter {
+  const adapter = adapterFor(harness, serverHarnessProvider)
+  if (adapter) return adapter
+  if (isServerHarnessProvider(harness)) {
+    throw new Error(`Legacy ${harness} sessions are read-only; start a new server-owned session to continue`)
+  }
+  if (serverHarnessProvider) {
+    throw new Error(`No server-owned ${serverHarnessProvider} harness adapter is registered`)
+  }
+  throw new Error(`No harness adapter registered for "${harness}"`)
+}
+
+function adapterForSession(harness: HarnessId, sessionId: string): HarnessAdapter | undefined {
+  return adapterFor(harness, sessionRoutes.get(sessionId)?.get(harness))
+}
+
+function rememberSessionRoute(
+  harness: HarnessId,
+  sessionId: string,
+  serverHarnessProvider?: ServerHarnessProvider,
+): void {
+  if (serverHarnessProvider && serverHarnessProvider !== harness)
+    throw new Error("A server harness provider must match the selected harness")
+  const routes = sessionRoutes.get(sessionId) ?? new Map<HarnessId, ServerHarnessProvider | undefined>()
+  routes.set(harness, serverHarnessProvider)
+  sessionRoutes.set(sessionId, routes)
+}
+
+function forgetSessionRoute(harness: HarnessId, sessionId: string): void {
+  const routes = sessionRoutes.get(sessionId)
+  if (!routes) return
+  routes.delete(harness)
+  if (routes.size === 0) sessionRoutes.delete(sessionId)
+}
+
+export function isLiveHarness(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  return adapterFor(id, serverHarnessProvider)?.live === true
 }
 
 export function listHarnesses(): HarnessAdapter[] {
@@ -235,18 +206,11 @@ export function listHarnesses(): HarnessAdapter[] {
 
 export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
   return queueSessionOperation(input.sessionId, async () => {
-    const adapter = requireHarness(input.harness)
+    const adapter = requireAdapter(input.harness, input.serverHarnessProvider)
     if (!adapter.live) {
       throw new Error(`${input.harness} is not connected yet`)
     }
-    cancelIdlePark(input.sessionId)
-    const controlled = typeof isTauri === "function" && isTauri()
-    if (controlled)
-      await invoke("control_authorize_turn", {
-        sessionId: input.sessionId,
-        cwd: input.cwd,
-        appAccess: input.appAccess === true,
-      })
+    rememberSessionRoute(input.harness, input.sessionId, input.serverHarnessProvider)
     activeTurnSessions.add(input.sessionId)
     try {
       await adapter.sendTurn({
@@ -258,43 +222,37 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
       })
     } finally {
       activeTurnSessions.delete(input.sessionId)
-      if (controlled) await invoke("control_turn_finished", { sessionId: input.sessionId })
-      scheduleIdlePark(input.harness, input.sessionId)
     }
   })
 }
 
-export function canCompactHarnessContext(id: HarnessId): boolean {
-  const adapter = adapters.get(id)
+export function canCompactHarnessContext(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  const adapter = adapterFor(id, serverHarnessProvider)
   return adapter?.live === true && adapter.compactContext != null
 }
 
 export function compactHarnessContext(input: CompactContextInput & { harness: HarnessId }): Promise<void> {
   return queueSessionOperation(input.sessionId, async () => {
-    const adapter = requireHarness(input.harness)
+    const adapter = requireAdapter(input.harness, input.serverHarnessProvider)
     if (!adapter.live) {
       throw new Error(`${input.harness} is not connected yet`)
     }
     if (!adapter.compactContext) {
       throw new Error(`${input.harness} does not support manual compaction`)
     }
-    cancelIdlePark(input.sessionId)
-    try {
-      await adapter.compactContext(input)
-    } finally {
-      scheduleIdlePark(input.harness, input.sessionId)
-    }
+    rememberSessionRoute(input.harness, input.sessionId, input.serverHarnessProvider)
+    await adapter.compactContext(input)
   })
 }
 
-export function canSteerHarness(id: HarnessId): boolean {
-  const adapter = adapters.get(id)
+export function canSteerHarness(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  const adapter = adapterFor(id, serverHarnessProvider)
   if (!adapter?.live) return false
   return adapter.canSteer !== false
 }
 
-export function canRewindHarnessLastTurn(id: HarnessId): boolean {
-  const adapter = adapters.get(id)
+export function canRewindHarnessLastTurn(id: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  const adapter = adapterFor(id, serverHarnessProvider)
   return adapter?.live === true && adapter.rewindLastTurn != null
 }
 
@@ -302,36 +260,30 @@ export function rewindHarnessLastTurn(
   input: RewindLastTurnInput & { harness: HarnessId },
 ): Promise<RewindLastTurnResult> {
   return queueSessionOperation(input.sessionId, async () => {
-    const adapter = requireHarness(input.harness)
+    const adapter = requireAdapter(input.harness, input.serverHarnessProvider)
     if (!adapter.rewindLastTurn) {
       throw new Error(`${input.harness} does not support editing the last message`)
     }
-    cancelIdlePark(input.sessionId)
-    try {
-      return await adapter.rewindLastTurn(input)
-    } finally {
-      scheduleIdlePark(input.harness, input.sessionId)
-    }
+    rememberSessionRoute(input.harness, input.sessionId, input.serverHarnessProvider)
+    return adapter.rewindLastTurn(input)
   })
 }
 
 export function steerHarnessTurn(input: SteerTurnInput & { harness: HarnessId }): Promise<void> {
   return queueSteerOperation(input.sessionId, async () => {
-    const adapter = requireHarness(input.harness)
+    const adapter = requireAdapter(input.harness, input.serverHarnessProvider)
     if (!adapter.live) {
       throw new Error(`${input.harness} is not connected yet`)
     }
-    cancelIdlePark(input.sessionId)
+    rememberSessionRoute(input.harness, input.sessionId, input.serverHarnessProvider)
     await adapter.steerTurn(input)
   })
 }
 
 export async function cancelHarnessTurn(harness: HarnessId, sessionId: string): Promise<void> {
-  const adapter = getHarness(harness)
+  const adapter = adapterForSession(harness, sessionId)
   if (!adapter?.live) return
-  cancelIdlePark(sessionId)
   await adapter.cancelTurn(sessionId)
-  scheduleIdlePark(harness, sessionId)
 }
 
 export function respondHarnessApproval(
@@ -340,7 +292,7 @@ export function respondHarnessApproval(
   requestId: number,
   decision: ApprovalDecision,
 ): void {
-  getHarness(harness)?.respondApproval(sessionId, requestId, decision)
+  adapterForSession(harness, sessionId)?.respondApproval(sessionId, requestId, decision)
 }
 
 export function respondHarnessQuestion(
@@ -349,25 +301,72 @@ export function respondHarnessQuestion(
   requestId: number,
   reply: UserQuestionReply,
 ): void {
-  getHarness(harness)?.respondQuestion?.(sessionId, requestId, reply)
+  adapterForSession(harness, sessionId)?.respondQuestion?.(sessionId, requestId, reply)
 }
 
 export function keepHarnessQuestionOpen(harness: HarnessId, sessionId: string, requestId: number): void {
-  getHarness(harness)?.keepQuestionOpen?.(sessionId, requestId)
+  adapterForSession(harness, sessionId)?.keepQuestionOpen?.(sessionId, requestId)
 }
 
 export async function stopHarnessSession(harness: HarnessId, sessionId: string): Promise<void> {
-  cancelIdlePark(sessionId)
-  const adapter = getHarness(harness)
+  const adapter = adapterForSession(harness, sessionId)
   if (!adapter?.live) return
   await adapter.stopSession(sessionId)
 }
 
 export async function forgetHarnessSession(harness: HarnessId, sessionId: string): Promise<void> {
-  cancelIdlePark(sessionId)
-  const adapter = getHarness(harness)
-  if (!adapter) return
-  await adapter.forgetSession(sessionId)
+  const adapter = adapterForSession(harness, sessionId)
+  if (!adapter) {
+    forgetSessionRoute(harness, sessionId)
+    return
+  }
+  try {
+    await adapter.forgetSession(sessionId)
+  } finally {
+    forgetSessionRoute(harness, sessionId)
+  }
+}
+
+/**
+ * Delete only an explicitly server-owned harness session. Forgetting a session
+ * remains a local detach so idle parking and legacy transcript cleanup cannot
+ * accidentally remove anything from the server.
+ */
+export async function deleteHarnessSession(input: {
+  harness: HarnessId
+  sessionId: string
+  serverHarnessProvider?: ServerHarnessProvider
+  providerSessionId?: string
+  cwd?: string
+  /** True only for an empty, idle draft that never reached the server. */
+  neverAdmitted?: boolean
+}): Promise<void> {
+  const routedProvider = sessionRoutes.get(input.sessionId)?.get(input.harness)
+  const provider = routedProvider ?? input.serverHarnessProvider
+  if (!isServerHarnessProvider(input.harness) || provider !== input.harness) return
+  if (routedProvider && routedProvider !== provider) return
+  const providerSessionId = input.providerSessionId
+  if (!providerSessionId) {
+    if (!routedProvider && input.neverAdmitted) return
+    throw new Error(`The server-owned ${provider} session is not bound for deletion`)
+  }
+
+  const adapter = serverHarnessAdapters.get(provider)
+  const deleteSession = adapter?.deleteSession
+  if (!adapter || !deleteSession) {
+    throw new Error(`No server-owned ${provider} deletion bridge is available`)
+  }
+
+  await queueSessionOperation(input.sessionId, async () => {
+    const currentProvider = sessionRoutes.get(input.sessionId)?.get(input.harness)
+    if (!currentProvider) {
+      rememberSessionRoute(input.harness, input.sessionId, provider)
+      adapter.bindSession(input.sessionId, providerSessionId, input.cwd ?? "~")
+    }
+    if (currentProvider && currentProvider !== provider) return
+    await deleteSession(input.sessionId)
+    forgetSessionRoute(input.harness, input.sessionId)
+  })
 }
 
 export function bindHarnessSession(
@@ -375,117 +374,21 @@ export function bindHarnessSession(
   threadId: string,
   providerSessionId: string,
   cwd: string,
-  providerAccountId?: string,
   /** Restored transcript, so the adapter can reseed its task state. */
   blocks?: Block[],
+  serverHarnessProvider?: ServerHarnessProvider,
 ): void {
-  const adapter = getHarness(harness)
-  adapter?.bindSession(threadId, providerSessionId, cwd, providerAccountId)
+  const adapter = requireAdapter(harness, serverHarnessProvider)
+  rememberSessionRoute(harness, threadId, serverHarnessProvider)
+  adapter.bindSession(threadId, providerSessionId, cwd)
   if (!blocks || !adapter?.restoreTaskLists) return
   const lists = blocks.flatMap((block) => (block.role === "tasks" && block.taskList ? [block.taskList] : []))
   if (lists.length > 0) adapter.restoreTaskLists(threadId, lists)
 }
 
-/**
- * Probe model lists only for the harnesses the caller actually needs.
- * Boot used to refresh every adapter; that spawned unused CLIs (Pi with
- * extensions can sit at ~1GB) even when the workspace never touched them.
- */
-/** `force` re-reads a catalog that already loaded, e.g. after a CLI update. */
-export async function refreshHarnessCatalogs(
-  ids: Iterable<HarnessId>,
-  options?: { force?: boolean; directory?: string },
-): Promise<void> {
-  const wanted = new Set(ids)
-  if (wanted.size === 0) return
-  await Promise.all(
-    [...adapters.values()]
-      .filter((adapter) => wanted.has(adapter.id))
-      .map(async (adapter) => {
-        if (!adapter.refreshCatalog) return
-        // `force` marks an explicit user action (opening the model dropdown);
-        // routine refreshes keep skipping adapters with a live catalog.
-        if (!options?.force && hasLiveCatalog(adapter.id)) return
-        await adapter.refreshCatalog(options?.directory).catch((error: unknown) => {
-          console.debug(`[supercode] ${adapter.id} catalog`, error)
-        })
-      }),
-  )
-}
-
-export async function generateHarnessTitle(
-  harness: HarnessId,
-  input: TitleInput,
-): Promise<GeneratedSessionTitle | null> {
-  const adapter = getHarness(harness)
-  if (!adapter?.generateTitle) return null
-  return adapter.generateTitle(input)
-}
-
-export async function generateHarnessCommitMessage(
-  harness: HarnessId,
-  cwd: string,
-  signal?: AbortSignal,
-  paths?: readonly string[],
-): Promise<string> {
-  const adapter = requireHarness(harness)
-  if (!adapter.generateCommitMessage) {
-    throw new Error(`${harness} does not support commit message generation`)
-  }
-  signal?.throwIfAborted()
-  return paths === undefined
-    ? adapter.generateCommitMessage(cwd, signal)
-    : adapter.generateCommitMessage(cwd, signal, paths)
-}
-
-export async function generateHarnessPrContent(
-  harness: HarnessId,
-  cwd: string,
-): Promise<(PrContent & { base: string; head: string }) | null> {
-  const adapter = getHarness(harness)
-  if (!adapter?.generatePrContent) return null
-  return adapter.generatePrContent(cwd)
-}
-
-export async function generateHarnessBranchName(
-  harness: HarnessId,
-  cwd: string,
-  message: string,
-): Promise<string | null> {
-  const adapter = getHarness(harness)
-  if (!adapter?.generateBranchName) return null
-  return adapter.generateBranchName(cwd, message)
-}
-
-export async function warmupHarnessText(harness: HarnessId, cwd: string): Promise<void> {
-  await getHarness(harness)?.warmupText?.(cwd)
-}
-
-export function canRunHarnessTextPrompt(harness: HarnessId): boolean {
-  const adapter = getHarness(harness)
+export function canRunHarnessTextPrompt(harness: HarnessId, serverHarnessProvider?: ServerHarnessProvider): boolean {
+  const adapter = adapterFor(harness, serverHarnessProvider)
   return adapter?.live === true && adapter.runTextPrompt != null
-}
-
-function stopTextPrompt(adapter: HarnessAdapter): Promise<void> {
-  return adapter.stopTextPrompt ? adapter.stopTextPrompt().catch(() => undefined) : Promise.resolve()
-}
-
-const activeTextPromptOwners = new Map<HarnessAdapter, Set<symbol>>()
-
-function beginTextPrompt(adapter: HarnessAdapter): symbol {
-  const owner = Symbol("text-prompt")
-  const owners = activeTextPromptOwners.get(adapter) ?? new Set<symbol>()
-  owners.add(owner)
-  activeTextPromptOwners.set(adapter, owners)
-  return owner
-}
-
-function finishTextPrompt(adapter: HarnessAdapter, owner: symbol, stopIfLast: boolean): void {
-  const owners = activeTextPromptOwners.get(adapter)
-  if (!owners?.delete(owner)) return
-  if (owners.size > 0) return
-  activeTextPromptOwners.delete(adapter)
-  if (stopIfLast) void stopTextPrompt(adapter)
 }
 
 function cancelledTextPrompt(): Error {
@@ -493,7 +396,7 @@ function cancelledTextPrompt(): Error {
 }
 
 export async function runHarnessTextPrompt(input: TextPromptInput & { harness: HarnessId }): Promise<string> {
-  const adapter = requireHarness(input.harness)
+  const adapter = requireAdapter(input.harness, input.serverHarnessProvider)
   if (!adapter.live) {
     throw new Error(`${input.harness} is not connected yet`)
   }
@@ -506,26 +409,14 @@ export async function runHarnessTextPrompt(input: TextPromptInput & { harness: H
     throw cancelledTextPrompt()
   }
 
-  const owner = beginTextPrompt(adapter)
-  let run: Promise<string>
-  try {
-    run = adapter.runTextPrompt(input)
-  } catch (error) {
-    finishTextPrompt(adapter, owner, false)
-    throw error
-  }
+  const run = adapter.runTextPrompt(input)
   if (!signal) {
-    try {
-      return await run
-    } finally {
-      finishTextPrompt(adapter, owner, false)
-    }
+    return run
   }
 
   let abortHandler: (() => void) | undefined
   const abortPromise = new Promise<never>((_, reject) => {
     abortHandler = () => {
-      finishTextPrompt(adapter, owner, false)
       reject(cancelledTextPrompt())
     }
     signal.addEventListener("abort", abortHandler, { once: true })
@@ -535,10 +426,5 @@ export async function runHarnessTextPrompt(input: TextPromptInput & { harness: H
     return await Promise.race([run, abortPromise])
   } finally {
     if (abortHandler) signal.removeEventListener("abort", abortHandler)
-    finishTextPrompt(adapter, owner, false)
   }
-}
-
-export async function stopHarnessTextPrompts(): Promise<void> {
-  await Promise.all([...adapters.values()].map(stopTextPrompt))
 }

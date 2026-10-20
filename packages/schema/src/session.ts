@@ -15,6 +15,7 @@ import { TokenUsage } from "./token-usage.js"
 import { Revert } from "./session-revert.js"
 import { SessionFork } from "./session-fork.js"
 import { Task } from "./task.js"
+import { Harness } from "./harness.js"
 
 export const ID = SessionID
 export type ID = SessionID
@@ -37,6 +38,10 @@ export const Resume = Schema.Struct({
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
   id: ID,
+  /** Absent only when decoding historical external data; persisted sessions always carry an immutable kind. */
+  executionKind: Harness.ExecutionKind.pipe(optional),
+  /** Present only for a server-owned harness session. */
+  harness: Harness.Binding.pipe(optional),
   parentID: ID.pipe(optional),
   fork: Schema.Struct({
     sessionID: ID,

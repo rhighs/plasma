@@ -226,7 +226,13 @@ it("generates from the active repo's staged changes", async () => {
   await render()
   await switchRepo("b")
   await click(active().querySelector('[aria-label="Generate commit message"]'))
-  expect(generateCommitMessage).toHaveBeenCalledExactlyOnceWith("/home/b", undefined, expect.any(AbortSignal))
+  expect(generateCommitMessage).toHaveBeenCalledExactlyOnceWith(
+    "/home/b",
+    undefined,
+    expect.any(AbortSignal),
+    undefined,
+    undefined,
+  )
   expect(gitCommit).not.toHaveBeenCalled()
   expect(active().querySelector("textarea")!.value).toBe("Generated message")
   await switchRepo("a")

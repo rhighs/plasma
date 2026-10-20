@@ -296,6 +296,60 @@ export function titleFromToolInput(name: string, kind: string, input: Record<str
   )
 }
 
+/**
+ * Read-only transcripts saved by older desktop harnesses still carry provider
+ * tool names. Keep their preview rendering here, at the presentation boundary,
+ * instead of retaining a provider protocol adapter merely to decode history.
+ */
+export function previewFromLegacyTool(
+  name: string,
+  input: Record<string, unknown>,
+  output?: string,
+): ToolPreview | undefined {
+  const normalized = name.toLowerCase()
+  const kind =
+    normalized.includes("bash") ||
+    normalized.includes("command") ||
+    normalized.includes("shell") ||
+    normalized.includes("terminal")
+      ? "execute"
+      : normalized.includes("edit") ||
+          normalized.includes("write") ||
+          normalized.includes("patch") ||
+          normalized.includes("replace") ||
+          normalized.includes("multiedit")
+        ? "edit"
+        : normalized === "read" || normalized.includes("read")
+          ? "read"
+          : normalized.includes("grep") ||
+              normalized.includes("glob") ||
+              normalized.includes("search") ||
+              normalized.includes("websearch")
+            ? "search"
+            : normalized === "skill" || normalized === "skills"
+              ? "skill"
+              : isAgentToolName(name)
+                ? "agent"
+                : name
+  const shellCommand = kind === "execute" ? extractShellCommand(input) : undefined
+  return extractToolPreview(
+    {
+      title: shellCommand ?? name,
+      name,
+      kind,
+      input,
+      rawInput: input,
+      content: output,
+    },
+    {
+      title: shellCommand ?? name,
+      name,
+      kind,
+      rawInput: input,
+    },
+  )
+}
+
 export function composeToolTitle(opts: {
   kind?: string
   title?: string

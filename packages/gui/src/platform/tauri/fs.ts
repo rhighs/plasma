@@ -34,18 +34,6 @@ export function invokeWorkspace<T>(command: string, args?: Record<string, unknow
 
 const invoke = invokeWorkspace
 
-export function claudeShellCommands(
-  providerSessionId: string,
-  providerAccountId: string | undefined,
-  toolIds: string[],
-): Promise<Record<string, string>> {
-  return invoke<Record<string, string>>("claude_shell_commands", {
-    providerSessionId,
-    providerAccountId,
-    toolIds,
-  })
-}
-
 export type FsEntry = {
   name: string
   path: string

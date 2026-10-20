@@ -21,6 +21,7 @@ import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionProjector } from "./projector.js"
 import { SessionMessageTable, SessionTable } from "./sql.js"
+import { SessionExecutionKind } from "./execution-kind.js"
 
 export const Data = SessionTransfer.Data
 export type Data = SessionTransfer.Data
@@ -34,11 +35,11 @@ export interface Interface {
   readonly export: (input: {
     sessionID: Session.ID
     sanitize?: boolean
-  }) => Effect.Effect<Data, Session.NotFoundError | Session.MessageDecodeError>
+  }) => Effect.Effect<Data, Session.NotFoundError | Session.MessageDecodeError | Session.NativeExecutionRequiredError>
   readonly import: (input: {
     data: Data
     location: Location.Ref
-  }) => Effect.Effect<Session.Info, ImportConflictError | Session.NotFoundError>
+  }) => Effect.Effect<Session.Info, ImportConflictError | Session.NotFoundError | Session.NativeExecutionRequiredError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@supercode/SessionTransfer") {}
@@ -55,13 +56,16 @@ const layer = Layer.effect(
 
     return Service.of({
       export: Effect.fn("SessionTransfer.export")(function* (input) {
+        const info = yield* sessions.get(input.sessionID)
+        yield* SessionExecutionKind.requireNative(info)
         const data = {
-          info: yield* sessions.get(input.sessionID),
+          info,
           messages: (yield* sessions.messages({ sessionID: input.sessionID, order: "asc" })).filter(isSettled),
         }
         return input.sanitize ? sanitize(data) : data
       }),
       import: Effect.fn("SessionTransfer.import")(function* (input) {
+        yield* SessionExecutionKind.requireNative(input.data.info)
         const sessionID = input.data.info.id
         const recorded = yield* db
           .select({ id: SessionTable.id })

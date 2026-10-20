@@ -8,6 +8,7 @@ import { Instance } from "../instance/service.js"
 import { RelativePath } from "../schema.js"
 import { Snapshot } from "../snapshot.js"
 import { SessionEvent } from "./event.js"
+import { SessionExecutionKind } from "./execution-kind.js"
 import { MessageNotFoundError } from "./error.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
@@ -25,6 +26,7 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
   messageID: SessionMessage.ID
   files?: boolean
 }) {
+  yield* SessionExecutionKind.requireNative(input.session)
   const instances = yield* Instance.Service
   const database = yield* Database.Service
   const bus = yield* Bus.Service
@@ -78,6 +80,7 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
 })
 
 export const clear = Effect.fn("SessionRevert.clear")(function* (session: SessionSchema.Info) {
+  yield* SessionExecutionKind.requireNative(session)
   const instances = yield* Instance.Service
   const database = yield* Database.Service
   const bus = yield* Bus.Service
@@ -107,6 +110,7 @@ export const clear = Effect.fn("SessionRevert.clear")(function* (session: Sessio
 })
 
 export const commit = Effect.fn("SessionRevert.commit")(function* (bus: Bus.Interface, session: SessionSchema.Info) {
+  yield* SessionExecutionKind.requireNative(session)
   if (!session.revert) return
   yield* bus.publish(SessionEvent.RevertEvent.Committed, {
     sessionID: session.id,

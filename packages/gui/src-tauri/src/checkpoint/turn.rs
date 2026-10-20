@@ -606,7 +606,7 @@ fn git_command(root: &Path, args: &[&str]) -> Command {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_LITERAL_PATHSPECS", "1")
-        .env("PATH", crate::harness::gui_search_path());
+        .env("PATH", crate::process::gui_search_path());
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",

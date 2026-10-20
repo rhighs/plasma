@@ -492,6 +492,7 @@ const layer = Layer.effectDiscard(
           .insert(SessionTable)
           .values({
             id: event.data.sessionID,
+            execution_kind: event.data.executionKind ?? "native",
             project_id: event.data.projectID,
             workspace_id: event.data.location.workspaceID ? Workspace.ID.make(event.data.location.workspaceID) : null,
             parent_id: event.data.parentID,

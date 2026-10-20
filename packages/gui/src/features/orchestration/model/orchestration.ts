@@ -49,7 +49,7 @@ export type WorkerPreparation = {
 export type OrchestrationHost = {
   session(id: string): Session | undefined
   sessions(): Session[]
-  choices(): { harness: HarnessId; models: { id: string; name: string }[] }[]
+  choices(directory: string): { harness: HarnessId; models: { id: string; name: string }[] }[]
   createWorker(run: OrchestrationRun, task: OrchestrationTask): Promise<WorkerPreparation>
   integrateWorker(run: OrchestrationRun, task: OrchestrationTask): Promise<{ files: string[]; alreadyApplied: number }>
   /** Returns false when unreviewed changes require the worktree to be kept. */
@@ -486,7 +486,7 @@ export class Orchestrator {
       !sameCheckout(lead.worktreeCwd ?? lead.cwd, proposal.checkoutCwd ?? proposal.cwd)
     )
       throw new Error("Return to the proposal's checkout before starting")
-    const available = this.host!.choices()
+    const available = this.host!.choices(lead.worktreeCwd ?? lead.cwd)
     const allowedModels = settings.choices.filter((choice) =>
       available.some(
         (entry) => entry.harness === choice.harness && entry.models.some((model) => model.id === choice.model),
@@ -554,7 +554,7 @@ export class Orchestrator {
       )
     const workspace = workspaceIdentity(lead.cwd, lead.worktreeCwd ?? lead.cwd, lead.branch)
     if (!Number.isInteger(maxWorkers) || maxWorkers < 1 || maxWorkers > 4) throw new Error("Choose 1 to 4 workers")
-    const available = this.host!.choices().map((choice) => choice.harness)
+    const available = this.host!.choices(workspace.checkoutCwd).map((choice) => choice.harness)
     if (!allowedHarnesses.length || allowedHarnesses.some((id) => !available.includes(id)))
       throw new Error("Choose installed worker harnesses")
     const previous = this.run(leadId)
@@ -772,7 +772,7 @@ export class Orchestrator {
       case "list":
         return {
           run: this.view(run),
-          harnesses: this.host!.choices()
+          harnesses: this.host!.choices(orchestrationCheckoutCwd(run))
             .filter((choice) => run.allowedHarnesses.includes(choice.harness))
             .map((choice) => ({
               ...choice,
@@ -800,7 +800,7 @@ export class Orchestrator {
         const harness = text(input.harness, "harness") as HarnessId
         if (!HARNESSES.includes(harness) || !run.allowedHarnesses.includes(harness))
           throw new Error(`Harness "${harness}" is not allowed in this run. Allowed: ${listed(run.allowedHarnesses)}.`)
-        const choice = this.host!.choices().find((entry) => entry.harness === harness)
+        const choice = this.host!.choices(orchestrationCheckoutCwd(run)).find((entry) => entry.harness === harness)
         if (!choice) throw new Error("Worker harness is unavailable")
         const permittedModels = choice.models.filter(
           (model) =>
@@ -1208,7 +1208,7 @@ export class Orchestrator {
           try {
             if (
               !this.host
-                .choices()
+                .choices(orchestrationCheckoutCwd(run))
                 .some(
                   (choice) => choice.harness === task.harness && choice.models.some((model) => model.id === task.model),
                 )

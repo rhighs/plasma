@@ -102,6 +102,28 @@ import type {
   SessionEnvironmentOutput,
   SessionViewInput,
   SessionViewOutput,
+  HarnessCapabilityInput,
+  HarnessCapabilityOutput,
+  HarnessConfigInput,
+  HarnessConfigOutput,
+  HarnessCreateInput,
+  HarnessCreateOutput,
+  HarnessDetailInput,
+  HarnessDetailOutput,
+  HarnessSnapshotInput,
+  HarnessSnapshotOutput,
+  HarnessLogInput,
+  HarnessLogOutput,
+  HarnessRunInput,
+  HarnessRunOutput,
+  HarnessSteerInput,
+  HarnessSteerOutput,
+  HarnessInterruptInput,
+  HarnessInterruptOutput,
+  HarnessInteractionRespondInput,
+  HarnessInteractionRespondOutput,
+  HarnessRecoverInput,
+  HarnessRecoverOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -710,7 +732,7 @@ export function make(options: ClientOptions) {
             method: "DELETE",
             path: `/api/session/${encodeURIComponent(input.sessionID)}`,
             successStatus: 204,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 503],
             empty: true,
           },
           requestOptions,
@@ -1179,6 +1201,138 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+    },
+    harness: {
+      capability: (input?: HarnessCapabilityInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessCapabilityOutput }>(
+          {
+            method: "GET",
+            path: `/api/harness/capability`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      config: (input?: HarnessConfigInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessConfigOutput }>(
+          {
+            method: "GET",
+            path: `/api/harness/config`,
+            query: { location: input?.["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      create: (input: HarnessCreateInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessCreateOutput }>(
+          {
+            method: "POST",
+            path: `/api/harness`,
+            body: { provider: input["provider"], title: input["title"], location: input["location"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      detail: (input: HarnessDetailInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessDetailOutput }>(
+          {
+            method: "GET",
+            path: `/api/harness/${encodeURIComponent(input.sessionID)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      snapshot: (input: HarnessSnapshotInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessSnapshotOutput }>(
+          {
+            method: "GET",
+            path: `/api/harness/${encodeURIComponent(input.sessionID)}/snapshot`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      log: (input: HarnessLogInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessLogOutput }>(
+          {
+            method: "GET",
+            path: `/api/harness/${encodeURIComponent(input.sessionID)}/log`,
+            query: { after: input["after"], limit: input["limit"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      run: (input: HarnessRunInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessRunOutput }>(
+          {
+            method: "POST",
+            path: `/api/harness/${encodeURIComponent(input.sessionID)}/run`,
+            body: { id: input["id"], text: input["text"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      steer: (input: HarnessSteerInput, requestOptions?: RequestOptions) =>
+        request<HarnessSteerOutput>(
+          {
+            method: "POST",
+            path: `/api/harness/${encodeURIComponent(input.sessionID)}/steer`,
+            body: { id: input["id"], text: input["text"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      interrupt: (input: HarnessInterruptInput, requestOptions?: RequestOptions) =>
+        request<HarnessInterruptOutput>(
+          {
+            method: "POST",
+            path: `/api/harness/${encodeURIComponent(input.sessionID)}/interrupt`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 503],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      interaction: {
+        respond: (input: HarnessInteractionRespondInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: HarnessInteractionRespondOutput }>(
+            {
+              method: "POST",
+              path: `/api/harness/${encodeURIComponent(input.sessionID)}/interaction/${encodeURIComponent(input.interactionID)}/respond`,
+              body: { outcome: input["outcome"], answer: input["answer"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409, 503],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+      },
+      recover: (input: HarnessRecoverInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: HarnessRecoverOutput }>(
+          {
+            method: "POST",
+            path: `/api/harness/${encodeURIComponent(input.sessionID)}/recover`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409, 503],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
     },
     message: {
       list: (input: MessageListInput, requestOptions?: RequestOptions) =>

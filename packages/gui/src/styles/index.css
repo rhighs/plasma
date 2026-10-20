@@ -780,7 +780,7 @@ html.has-user-accent .user-message-bubble {
 }
 
 /*
- * A freshly sent /operator turn lights up once: the bubble blooms with a warm
+ * A freshly sent Supercode turn lights up once: the bubble blooms with a warm
  * halo, a golden sheen sweeps across it, and sparkles drift up from a glow at
  * its base, twinkling as they rise and fading out past the top edge.
  */
@@ -929,7 +929,7 @@ html.theme-light .supercode-sparkles {
 }
 
 /*
- * Plan and Orchestrator turns share the /operator bloom and upward exit.
+ * Plan and Orchestrator turns share the warm bloom and upward exit.
  * Numbered plan marks and a small agent network keep their own shapes and
  * colors as they travel from the bottom of the bubble past its top edge.
  */
@@ -3462,7 +3462,7 @@ html.theme-light .btw-morph-frame {
 /*
  * Opening a side question: question marks drift up out of the composer into
  * the panel, wobbling as they rise, while the composer box glows and a sheen
- * crosses it. The /operator sparkles' cousin, in the accent color.
+ * crosses it. A related accent-color flourish.
  */
 .btw-burst {
   --burst-color: color-mix(

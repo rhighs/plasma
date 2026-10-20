@@ -25,14 +25,18 @@ const session = (id: string, title: string, parentID?: string) => ({
 const parent = session("ses_parent", "Supercode Remote Implementation plan")
 const child = session("ses_child", "Child work", parent.id)
 const other = session("ses_other", "Other work")
+type SessionFixture = ReturnType<typeof session> & {
+  executionKind?: "native" | "harness"
+  harness?: { provider: "codex" | "claude" }
+}
 
 async function render(
   width: number,
   existing?: Awaited<ReturnType<typeof tmpdir>>,
-  facts: Record<string, Partial<ReturnType<typeof session>>> = {},
+  facts: Record<string, Partial<SessionFixture>> = {},
 ) {
   const resolved = existing ?? (await tmpdir())
-  const everything = [parent, child, other].map((item) => ({ ...item, ...facts[item.id] }))
+  const everything: SessionFixture[] = [parent, child, other].map((item) => ({ ...item, ...facts[item.id] }))
   await mkdir(path.join(resolved.path, "test", "tui"), { recursive: true })
   await Bun.write(
     path.join(resolved.path, "test", "tui", "tabs.json"),
@@ -49,6 +53,33 @@ async function render(
     fetch: (url, request) => {
       if (url.pathname === "/api/session") return json({ data: everything, cursor: {} })
       if (url.pathname === "/api/session/active") return json({ data: { [child.id]: { type: "running" } } })
+      if (url.pathname === `/api/harness/${parent.id}/log`) return json({ data: [] })
+      if (url.pathname === `/api/harness/${parent.id}`) {
+        const found = everything.find((item) => item.id === parent.id)
+        if (found?.executionKind !== "harness") return undefined
+        return json({
+          data: {
+            snapshot: {
+              sessionID: found.id,
+              provider: found.harness?.provider ?? "codex",
+              lifecycle: "recovery-required",
+              freshness: "fresh",
+              cursor: { sessionID: found.id, watermark: 1 },
+              recoveryReason: "The prior server launch was interrupted.",
+              interactions: [],
+              work: [],
+              transcript: [],
+            },
+            capability: {
+              provider: found.harness?.provider ?? "codex",
+              readiness: { state: "ready" },
+              lifecycle: "recovery-required",
+              freshness: "fresh",
+              actions: { submit: false, interrupt: false, respond: false, recover: true, retry: false, newRun: false },
+            },
+          },
+        })
+      }
       const id = url.pathname.match(/^\/api\/session\/([^/]+)(\/.*)?$/)
       const found = everything.find((item) => item.id === id?.[1])
       if (!found) return undefined
@@ -180,6 +211,13 @@ test("a live run is a tree: the run expands into phases, a phase into its steps"
     // Wait until the app is on the session route: the tree marks the row it is inside.
     await draw(setup)
     await setup.waitForFrame((candidate) => candidate.includes("▸ ○ Supercode Remote"), { maxPasses: 80 })
+    // Built-in plugins install asynchronously. Confirm the workflow plugin registered before
+    // sending the live events this test exercises, otherwise the stream can legitimately drop them.
+    setup.mockInput.pressKey("p", { ctrl: true })
+    await setup.waitForFrame((candidate) => candidate.includes("commands") && candidate.includes("filter"))
+    await setup.mockInput.typeText("workflow")
+    await setup.waitForFrame((candidate) => candidate.includes("Workflow"))
+    setup.mockInput.pressEscape()
     // Runs and steps arrive as events, the way the plugin hears about them.
     const run = {
       id: "wfr_tree",
@@ -272,6 +310,29 @@ test("every row reports its session's outcome and use, and the foot totals the t
     expect(frame).toContain("2 open")
     // The foot totals the tree once: the money is a tree-level fact, so it lives here and not in rows.
     expect(frame).toMatch(/total\s+9\.5k · \$0\.34/)
+  } finally {
+    await setup[Symbol.asyncDispose]()
+    await state[Symbol.asyncDispose]()
+  }
+})
+
+test("harness rows and the opened session show server-backed provider and recovery state", async () => {
+  const { setup, state } = await render(terminalFor(100), undefined, {
+    ses_parent: { executionKind: "harness", harness: { provider: "codex" } },
+    ses_other: { executionKind: "harness", harness: { provider: "claude" } },
+  })
+  try {
+    const frame = await setup.waitForFrame(
+      (candidate) =>
+        candidate.includes("codex") &&
+        candidate.includes("claude code") &&
+        candidate.includes("Recovery required") &&
+        candidate.includes("recover"),
+    )
+    expect(frame).toContain("The prior server launch was interrupted.")
+    expect(frame).toContain("Harness input and recovery controls are shown above.")
+    expect(frame).not.toContain("new run")
+    expect(frame).not.toMatch(/^\s*› /m)
   } finally {
     await setup[Symbol.asyncDispose]()
     await state[Symbol.asyncDispose]()

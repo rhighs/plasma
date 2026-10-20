@@ -9,13 +9,25 @@ type Props = {
   busy?: boolean
   plan?: PlanBlockMeta
   harness?: HarnessId
+  directory?: string
   model?: string
   modelSettings?: Record<string, string>
   onOpen?: () => void
   onBuild?: (target?: PlanBuildTarget) => void
 }
 
-export function PlanPreview({ text, streaming, busy, plan, harness, model, modelSettings, onOpen, onBuild }: Props) {
+export function PlanPreview({
+  text,
+  streaming,
+  busy,
+  plan,
+  harness,
+  directory,
+  model,
+  modelSettings,
+  onOpen,
+  onBuild,
+}: Props) {
   const title = planTitle(text)
   const summary = planSummary(text)
   const buildDisabled =
@@ -84,6 +96,7 @@ export function PlanPreview({ text, streaming, busy, plan, harness, model, model
                   {harness ? (
                     <BuildTargetButton
                       from={harness}
+                      directory={directory}
                       model={model}
                       settings={modelSettings}
                       disabled={buildDisabled}

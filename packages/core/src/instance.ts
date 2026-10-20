@@ -54,6 +54,8 @@ import { Tool } from "./tool.js"
 import { ToolOutput } from "./tool-output.js"
 import { Vcs } from "./vcs.js"
 import { TaskRunner } from "./task/runner.js"
+import { HarnessController } from "./harness/controller.js"
+import { HarnessRuntime } from "./harness/runtime.js"
 
 export * as Instance from "./instance.js"
 export { Service, node, type Interface } from "./instance/service.js"
@@ -111,6 +113,8 @@ const nodes = [
   SessionRunnerLLM.node,
   Vcs.node,
   TaskRunner.node,
+  HarnessRuntime.node,
+  HarnessController.node,
   // Start repository watches only after boot-critical filesystem and Git work.
   LocationWatcher.node,
 ] as const satisfies readonly Node.LocationGraph<never, unknown>[]

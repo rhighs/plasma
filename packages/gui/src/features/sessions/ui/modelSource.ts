@@ -2,35 +2,37 @@ import { createContext, useContext } from "react"
 import { findModel, modelsFor, resolveModel, type AgentModel } from "../model/models"
 import type { HarnessId } from "../model/session"
 import {
-  hasProbedHarnessAvailability,
-  isHarnessAvailable,
-  probeHarnessAvailability,
-} from "../../../integrations/harness/core/availability"
-import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry"
+  isServerHarnessReady,
+  refreshServerHarnessCapabilities,
+} from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
+import { refreshSupercodeCatalog } from "../../../integrations/harness/providers/supercode/supercodeCatalog"
+import { createSupercodeTransport } from "../../../integrations/harness/providers/supercode/supercodeTransport"
 
-/** Where the model picker gets its models and provider availability. The
- * default is this computer's catalog; a remote session supplies its host's. */
+/** Where the model picker gets its server-owned models and readiness. */
 export type ModelSource = {
-  /** Present only for non-local sources; local sources use global stores. */
+  /** Present for a remote host source. */
   id?: string
   modelsFor(harness: HarnessId): AgentModel[]
   resolve(harness: HarnessId, id?: string): AgentModel
   find(id: string): AgentModel | undefined
-  available(harness: HarnessId): boolean
+  available(harness: HarnessId, directory?: string): boolean
   probed(): boolean
-  /** Refresh availability and catalogs, when the source supports it. */
+  /** Refresh server readiness and catalogs, when the source supports it. */
   refresh(harnesses: HarnessId[], directory?: string): void
 }
+
+const transport = createSupercodeTransport()
 
 export const LOCAL_MODEL_SOURCE: ModelSource = {
   modelsFor,
   resolve: resolveModel,
   find: findModel,
-  available: isHarnessAvailable,
-  probed: hasProbedHarnessAvailability,
-  refresh: (harnesses, directory) => {
-    void probeHarnessAvailability()
-    void refreshHarnessCatalogs(harnesses, { force: true, directory })
+  available: (harness, directory) => harness === "supercode" || isServerHarnessReady(harness, directory),
+  // Unknown server harnesses stay unavailable until the server reports them.
+  probed: () => true,
+  refresh: (_harnesses, directory) => {
+    void refreshServerHarnessCapabilities(transport, directory)
+    void refreshSupercodeCatalog(transport, directory).catch(() => undefined)
   },
 }
 

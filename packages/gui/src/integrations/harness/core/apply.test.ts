@@ -6,7 +6,7 @@ import {
   acknowledgeAssistantMessage,
   enqueueAssistantMessage,
 } from "../../../features/assistants/model/assistantMessaging"
-import { previewFromTool } from "../providers/claude/claudeProtocol"
+import { previewFromLegacyTool } from "./preview"
 import { appendUser, applyHarnessEvent, appendSteerUser, promoteLastAssistantToPlan, stopStreaming } from "./apply"
 
 let now = 0
@@ -78,7 +78,7 @@ describe("turn duration", () => {
     expect(session.blocks[0]?.turnModel).toEqual({
       harness: "claude",
       id: "claude:opus-5",
-      name: "Claude Opus 5",
+      name: "opus-5",
     })
   })
 
@@ -1216,7 +1216,7 @@ describe("tool enrichment", () => {
       ["Write", { file_path: "/notes.md", content: "  content\n" }],
       ["Write", { file_path: "/notes.md", content: "" }],
     ] as const) {
-      const preview = previewFromTool(name, input)!
+      const preview = previewFromLegacyTool(name, input)!
       let session = applyHarnessEvent(newSession("claude", "/repo"), {
         type: "tool.started",
         callId: "edit",

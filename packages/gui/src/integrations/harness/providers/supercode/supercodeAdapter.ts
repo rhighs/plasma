@@ -1,16 +1,47 @@
 import { registerHarness, type HarnessAdapter, type TextPromptInput } from "../../core/registry"
 import type { ApprovalDecision, HarnessEvent, SendTurnInput, SteerTurnInput } from "../../core/types"
-import { refreshSupercodeCatalog } from "./supercodeCatalog"
-import { createSupercodeTransport, type SupercodeTransport } from "./supercodeTransport"
+import { CUSTOM_OPTION_ID, type UserQuestionReply } from "../../../../features/sessions/model/userQuestion"
+import { serverHarnessPresentationRequestID, serverHarnessQuestionPrompt } from "./serverHarnessInteraction"
+import {
+  createSupercodeTransport,
+  eventsFromHarnessLog,
+  eventsFromHarnessSnapshot,
+  harnessTranscriptKey,
+  type SupercodeHarnessEvent,
+  type SupercodeHarnessLogEntry,
+  type SupercodeHarnessProvider,
+  type SupercodeHarnessSnapshot,
+  type SupercodeTransport,
+} from "./supercodeTransport"
 
 type BoundSession = {
   /** Provider-side session id. */
   sessionId: string
-  cwd: string
   /** Local listener for this session; detaching aborts it, nothing else. */
   abort: AbortController | null
   /** Callback that releases a pending `sendTurn` when the turn settles. */
   settled: (() => void) | null
+}
+
+type HarnessBoundSession = BoundSession & {
+  transcript: Set<string>
+  interactionIDs: Map<string, number>
+  interactions: Map<number, string>
+  interactionKinds: Map<string, "permission" | "question" | "approval">
+  run: { id: string; text: string; launchID?: string } | null
+}
+
+export type SupercodeAdapterOptions = {
+  /**
+   * Selects the explicit server-native harness bridge. Omit it to preserve
+   * the existing generic Supercode session transport, including model choice.
+   */
+  harnessProvider?: SupercodeHarnessProvider
+}
+
+export type SupercodeHarnessAdapter = HarnessAdapter & {
+  /** Permanently remove the bound server session, then detach this client. */
+  deleteSession(threadId: string): Promise<void>
 }
 
 /**
@@ -18,20 +49,32 @@ type BoundSession = {
  * approvals and execution; this adapter only translates GUI turns into server
  * commands and server activity into harness events.
  */
-export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAdapter {
+export function createSupercodeAdapter(
+  transport: SupercodeTransport,
+  options?: SupercodeAdapterOptions,
+): HarnessAdapter {
+  if (options?.harnessProvider) return createSupercodeHarnessAdapter(transport, options.harnessProvider)
+  return createNativeSupercodeAdapter(transport)
+}
+
+/**
+ * The original generic server-session adapter. It is intentionally kept
+ * separate from the external-harness path: arbitrary server models must not
+ * be reinterpreted as Codex or Claude process launches.
+ */
+function createNativeSupercodeAdapter(transport: SupercodeTransport): HarnessAdapter {
   const sessions = new Map<string, BoundSession>()
 
   const binding = (threadId: string): BoundSession => {
     const current = sessions.get(threadId)
     if (current) return current
-    const created: BoundSession = { sessionId: "", cwd: "~", abort: null, settled: null }
+    const created: BoundSession = { sessionId: "", abort: null, settled: null }
     sessions.set(threadId, created)
     return created
   }
 
   const ensureSession = async (input: SendTurnInput): Promise<string> => {
     const bound = binding(input.sessionId)
-    bound.cwd = input.cwd
     if (bound.sessionId) return bound.sessionId
     const created = await transport.createSession({
       title: input.text.slice(0, 60),
@@ -62,8 +105,8 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
     live: true,
     /**
      * Admits the prompt, then stays pending until the server reports the turn
-     * settled. The registry parks children and the UI clears `busy` when this
-     * resolves, so returning at admission would interrupt live work.
+     * settled. The UI clears `busy` when this resolves, so returning at
+     * admission would misrepresent live server work as complete.
      */
     async sendTurn(input: SendTurnInput) {
       const status = await transport.connect()
@@ -117,10 +160,9 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       bound.settled?.()
       sessions.delete(threadId)
     },
-    bindSession(threadId: string, providerSessionId: string, cwd: string) {
+    bindSession(threadId: string, providerSessionId: string) {
       const bound = binding(threadId)
       bound.sessionId = providerSessionId
-      bound.cwd = cwd
     },
     respondApproval(sessionId: string, requestId: number, decision: ApprovalDecision) {
       const bound = sessions.get(sessionId)
@@ -129,9 +171,6 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       void transport
         .reply({ sessionID: bound.sessionId, requestID: String(requestId), decision: reply })
         .catch(() => undefined)
-    },
-    async refreshCatalog(directory) {
-      await refreshSupercodeCatalog(transport, directory)
     },
     async compactContext(input) {
       const bound = binding(input.sessionId)
@@ -197,6 +236,338 @@ export function createSupercodeAdapter(transport: SupercodeTransport): HarnessAd
       }
     },
   }
+}
+
+/**
+ * A dedicated adapter mode for a configured, server-owned Codex or Claude
+ * harness. The provider is selected by the caller, not by a model string or
+ * any GUI-local launch setting.
+ */
+export function createSupercodeHarnessAdapter(
+  transport: SupercodeTransport,
+  provider: SupercodeHarnessProvider,
+): SupercodeHarnessAdapter {
+  const sessions = new Map<string, HarnessBoundSession>()
+
+  const binding = (threadId: string): HarnessBoundSession => {
+    const current = sessions.get(threadId)
+    if (current) return current
+    const created: HarnessBoundSession = {
+      sessionId: "",
+      abort: null,
+      settled: null,
+      transcript: new Set(),
+      interactionIDs: new Map(),
+      interactions: new Map(),
+      interactionKinds: new Map(),
+      run: null,
+    }
+    sessions.set(threadId, created)
+    return created
+  }
+
+  const ensureSession = async (input: SendTurnInput): Promise<string> => {
+    const bound = binding(input.sessionId)
+    if (bound.sessionId) return bound.sessionId
+    const detail = await transport.createHarnessSession({
+      provider,
+      title: input.text.slice(0, 60),
+      directory: input.cwd,
+    })
+    bound.sessionId = detail.snapshot.sessionID
+    // The server session ID, rather than a provider resume token, is persisted.
+    input.onEvent({ type: "session.providerBound", providerSessionId: bound.sessionId })
+    return bound.sessionId
+  }
+
+  const resolveInteraction = async (bound: HarnessBoundSession | undefined, requestId: number, kind?: "question") => {
+    if (!bound?.sessionId) return undefined
+    const sessionID = bound.sessionId
+    const detail = await transport.harnessDetail(sessionID)
+    // A live event identifies the pending request, but only the latest server
+    // action matrix authorizes this client to answer it.
+    if (!detail.capability.actions.respond) return undefined
+    const interactionID = bound.interactions.get(requestId)
+    if (interactionID && (kind === undefined || bound.interactionKinds.get(interactionID) === kind)) {
+      return { sessionID, interactionID }
+    }
+    const interaction = detail.snapshot.interactions.find(
+      (item) =>
+        item.status === "pending" &&
+        serverHarnessPresentationRequestID(item.id) === requestId &&
+        (kind === undefined || item.kind === kind),
+    )
+    return interaction ? { sessionID, interactionID: interaction.id } : undefined
+  }
+
+  const forward = (threadId: string, sessionID: string, onEvent: (event: HarnessEvent) => void): Promise<void> => {
+    const bound = binding(threadId)
+    bound.abort?.abort()
+    const abort = new AbortController()
+    bound.abort = abort
+    let waitingForSnapshot = true
+    let resolveSnapshot: () => void = () => undefined
+    let rejectSnapshot: (reason?: unknown) => void = () => undefined
+    const snapshotReady = new Promise<void>((resolve, reject) => {
+      resolveSnapshot = resolve
+      rejectSnapshot = reject
+    })
+    void transport
+      .followHarness({
+        sessionID,
+        signal: abort.signal,
+        onSnapshot(snapshot) {
+          // The transport re-reads an atomic snapshot after a cursor or log
+          // failure. Every snapshot is therefore authoritative, not merely
+          // the first one after binding.
+          for (const event of eventsFromHarnessSnapshot(snapshot, bound.transcript))
+            relayHarnessEvent(bound, event, onEvent)
+          for (const transcript of snapshot.transcript) bound.transcript.add(harnessTranscriptKey(transcript))
+          settleHarnessSnapshot(bound, snapshot)
+          waitingForSnapshot = false
+          resolveSnapshot()
+        },
+        onEvent(entry) {
+          if (entry.event.type === "harness.transcript.appended") {
+            bound.transcript.add(harnessTranscriptKey(entry.event.data.transcript))
+          }
+          for (const event of eventsFromHarnessLog(entry)) relayHarnessEvent(bound, event, onEvent)
+          settleHarnessLog(bound, entry)
+        },
+        onReconciliationError() {
+          onEvent({
+            type: "status",
+            key: "harness.replay",
+            text: "Harness activity updates failed; retrying reconciliation.",
+          })
+        },
+      })
+      .then(() => {
+        if (waitingForSnapshot) rejectSnapshot(new Error("Server harness follow ended before its initial snapshot"))
+      })
+      .catch((error) => {
+        if (waitingForSnapshot) rejectSnapshot(error)
+      })
+    return snapshotReady
+  }
+
+  const detach = (threadId: string, bound: HarnessBoundSession) => {
+    bound.abort?.abort()
+    bound.settled?.()
+    sessions.delete(threadId)
+  }
+
+  return {
+    id: "supercode",
+    live: true,
+    // Readiness currently qualifies interaction response, not a provider text
+    // steer. Keep it unavailable in the GUI until an admitted action can be
+    // surfaced dynamically rather than inferring it from adapter liveness.
+    canSteer: false,
+    async sendTurn(input: SendTurnInput) {
+      const status = await transport.connect()
+      if (status !== "connected") throw new Error("No Supercode server is connected")
+      const sessionID = await ensureSession(input)
+      const bound = binding(input.sessionId)
+      const run = pendingHarnessRun(bound, input.text)
+      let settle = () => undefined
+      const settled = new Promise<void>((resolve) => {
+        let done = false
+        settle = () => {
+          if (done) return
+          done = true
+          resolve()
+        }
+      })
+      bound.settled = settle
+      await forward(input.sessionId, sessionID, input.onEvent)
+      try {
+        const admitted = await transport.runHarness({ sessionID, text: input.text, id: run.id })
+        if (bound.run?.id === run.id) bound.run = { ...bound.run, launchID: admitted.launchID }
+        input.onAccepted?.()
+        await settled
+      } finally {
+        if (bound.settled === settle) bound.settled = null
+      }
+    },
+    async steerTurn(input: SteerTurnInput) {
+      const bound = binding(input.sessionId)
+      if (!bound.sessionId) return
+      const detail = await transport.harnessDetail(bound.sessionId)
+      // For a running harness, submit is the server's public text-input action
+      // and is true only when its admitted launch evidence permits a steer.
+      if (!detail.capability.actions.submit) return
+      await transport.steerHarness({
+        sessionID: bound.sessionId,
+        text: input.text,
+        ...(bound.run ? { id: bound.run.id } : {}),
+      })
+    },
+    async cancelTurn(threadId: string) {
+      const bound = sessions.get(threadId)
+      if (!bound?.sessionId) return
+      await transport.interruptHarness(bound.sessionId)
+    },
+    /** The server retains process ownership after this client detaches. */
+    async stopSession(threadId: string) {
+      const bound = sessions.get(threadId)
+      if (!bound) return
+      bound.abort?.abort()
+      bound.abort = null
+      bound.settled?.()
+    },
+    async forgetSession(threadId: string) {
+      const bound = sessions.get(threadId)
+      if (!bound) return
+      detach(threadId, bound)
+    },
+    async deleteSession(threadId: string) {
+      const bound = sessions.get(threadId)
+      if (!bound) return
+      if (bound.sessionId) await transport.deleteSession(bound.sessionId)
+      detach(threadId, bound)
+    },
+    bindSession(threadId: string, providerSessionId: string) {
+      const bound = binding(threadId)
+      bound.sessionId = providerSessionId
+    },
+    respondApproval(sessionId: string, requestId: number, decision: ApprovalDecision) {
+      void resolveInteraction(sessions.get(sessionId), requestId)
+        .then((interaction) => {
+          if (!interaction) return
+          return transport.respondHarnessInteraction({
+            sessionID: interaction.sessionID,
+            interactionID: interaction.interactionID,
+            outcome: decision === "allow" ? "accepted" : "declined",
+          })
+        })
+        .catch(() => undefined)
+    },
+    respondQuestion(sessionId: string, requestId: number, reply: UserQuestionReply) {
+      const answer = questionAnswer(reply)
+      void resolveInteraction(sessions.get(sessionId), requestId, "question")
+        .then((interaction) => {
+          if (!interaction) return
+          return transport.respondHarnessInteraction({
+            sessionID: interaction.sessionID,
+            interactionID: interaction.interactionID,
+            outcome: reply.kind === "answered" ? "accepted" : "declined",
+            ...(answer ? { answer } : {}),
+          })
+        })
+        .catch(() => undefined)
+    },
+  }
+}
+
+function relayHarnessEvent(
+  bound: HarnessBoundSession,
+  event: SupercodeHarnessEvent,
+  onEvent: (event: HarnessEvent) => void,
+): void {
+  if (event.type === "harness.interaction.requested") {
+    if (bound.interactionKinds.has(event.interactionID)) return
+    const requestId = interactionRequestID(bound, event.interactionID)
+    bound.interactionKinds.set(event.interactionID, event.kind)
+    if (event.kind === "question") {
+      const question = serverHarnessQuestionPrompt({
+        requestId,
+        interactionID: event.interactionID,
+        prompt: event.prompt,
+      })
+      onEvent({ type: "question.asked", ...question })
+      return
+    }
+    onEvent({
+      type: "approval.requested",
+      requestId,
+      title: event.prompt,
+      kind: event.kind,
+    })
+    return
+  }
+  if (event.type === "harness.interaction.resolved") {
+    const requestId = interactionRequestID(bound, event.interactionID)
+    if (bound.interactionKinds.get(event.interactionID) === "question") {
+      onEvent({
+        type: "question.resolved",
+        requestId,
+        decision: event.decision === "allow" ? "answered" : event.decision === "deny" ? "skipped" : "cancelled",
+      })
+      return
+    }
+    onEvent({
+      type: "approval.resolved",
+      requestId,
+      decision: event.decision,
+    })
+    return
+  }
+  onEvent(event)
+}
+
+function pendingHarnessRun(bound: HarnessBoundSession, text: string) {
+  if (bound.run?.text === text) return bound.run
+  const run = { id: `hrun_${crypto.randomUUID().replaceAll("-", "")}`, text }
+  bound.run = run
+  return run
+}
+
+function settleHarnessSnapshot(bound: HarnessBoundSession, snapshot: SupercodeHarnessSnapshot) {
+  const run = bound.run
+  if (!run || snapshot.run?.id !== run.id) return
+  if (
+    snapshot.run.status === undefined &&
+    snapshot.run.dispatch !== "indeterminate" &&
+    snapshot.lifecycle !== "recovery-required" &&
+    snapshot.launch?.status !== "recovery-required"
+  )
+    return
+  settleHarnessRun(bound, run.id)
+}
+
+function settleHarnessLog(bound: HarnessBoundSession, entry: SupercodeHarnessLogEntry) {
+  const run = bound.run
+  if (!run) return
+  if (
+    (entry.event.type === "harness.run.terminalized" || entry.event.type === "harness.run.dispatch-indeterminate") &&
+    entry.event.data.runID === run.id
+  ) {
+    settleHarnessRun(bound, run.id)
+    return
+  }
+  if (entry.event.type === "harness.launch.recovery-required" && entry.event.data.launchID === run.launchID) {
+    settleHarnessRun(bound, run.id)
+  }
+}
+
+function settleHarnessRun(bound: HarnessBoundSession, id: string) {
+  if (bound.run?.id !== id) return
+  bound.run = null
+  bound.settled?.()
+}
+
+function questionAnswer(reply: UserQuestionReply): string | undefined {
+  if (reply.kind === "skipped") return undefined
+  const custom = Object.values(reply.custom ?? {}).find((value) => value.trim())
+  if (custom) return custom.trim()
+  return Object.values(reply.answers)
+    .flat()
+    .find((value) => value !== CUSTOM_OPTION_ID && value.trim())
+    ?.trim()
+}
+
+/** Stable across reconnects so a restored pending interaction can still be answered. */
+function interactionRequestID(bound: HarnessBoundSession, interactionID: string): number {
+  const existing = bound.interactionIDs.get(interactionID)
+  if (existing !== undefined) return existing
+  let candidate = serverHarnessPresentationRequestID(interactionID)
+  while (bound.interactions.has(candidate) && bound.interactions.get(candidate) !== interactionID) {
+    candidate = candidate === 2_147_483_647 ? 1 : candidate + 1
+  }
+  bound.interactionIDs.set(interactionID, candidate)
+  bound.interactions.set(candidate, interactionID)
+  return candidate
 }
 
 /** `supercode:provider/model` (or the fallback id) → the server's model ref. */

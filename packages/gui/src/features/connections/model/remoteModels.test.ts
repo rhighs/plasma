@@ -35,10 +35,10 @@ it("uses only catalog settings for a newly chosen model", () => {
   })
 })
 
-it("describes a Claude model from built-in metadata when the host cannot", () => {
+it("retains only saved settings when the host cannot describe a model", () => {
   const controls = remoteModelControls(undefined, "claude", "claude:opus-5-5", { effort: "xhigh" }, "claude:opus-5-5")
   expect(controls.fallback).toBe("no-catalog")
-  expect(controls.settings.map((setting) => setting.id)).toEqual(["effort", "fast", "context"])
+  expect(controls.settings.map((setting) => setting.id)).toEqual(["effort"])
 })
 
 it("keeps another provider's saved settings without inventing Claude controls", () => {

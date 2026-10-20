@@ -122,6 +122,14 @@ describe("Config.Entry", () => {
 })
 
 describe("Config.Patch", () => {
+  test("keeps server-local harness launch settings out of the public patch surface", () => {
+    expect(
+      Schema.decodeUnknownSync(Config.Patch)({
+        harness: { providers: { codex: { executable: "C:\\server-only\\codex" } } },
+      }),
+    ).not.toHaveProperty("harness")
+  })
+
   test("carries an agent model and allows clearing it", () => {
     const decode = Schema.decodeUnknownSync(Config.Patch)
     expect(decode({ agents: { title: { model: "acme/small" } } })).toEqual({

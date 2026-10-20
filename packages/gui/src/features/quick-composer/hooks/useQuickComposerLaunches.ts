@@ -1,14 +1,14 @@
-import { probeHarnessAvailability } from "../../../integrations/harness/core/availability"
-import { refreshHarnessCatalogs } from "../../../integrations/harness/core/registry"
 import { useEffect, useRef } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { emit, listen, type Event } from "@tauri-apps/api/event"
+import { refreshServerHarnessCapabilities } from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
+import { refreshSupercodeCatalog } from "../../../integrations/harness/providers/supercode/supercodeCatalog"
+import { createSupercodeTransport } from "../../../integrations/harness/providers/supercode/supercodeTransport"
 import { loadQuickComposerEnabled } from "../../settings/model/settings"
 import { launchReceiver } from "../model/launchDelivery"
 import { prepareQuickComposerWhenIdle } from "../model/prepareQuickComposer"
 import {
   liveQuickCatalog,
-  isHarnessId,
   QUICK_COMPOSER_CATALOG_EVENT,
   QUICK_COMPOSER_CATALOG_REQUEST_EVENT,
   QUICK_COMPOSER_LAUNCH_EVENT,
@@ -16,6 +16,8 @@ import {
   setQuickComposerShortcut,
   type QuickLaunch,
 } from "../model/quickComposer"
+
+const transport = createSupercodeTransport()
 
 /**
  * Claims the global shortcut per the setting, answers the panel's requests for
@@ -60,15 +62,11 @@ export function useQuickComposerLaunches(onLaunch: (launch: QuickLaunch, id: str
     void Promise.all([
       subscribe(QUICK_COMPOSER_LAUNCH_EVENT, () => void take()),
       subscribe(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, (event) => {
-        void probeHarnessAvailability()
+        const directory = typeof event.payload === "string" ? event.payload : undefined
+        void refreshServerHarnessCapabilities(transport, directory)
           .then(async () => {
-            if (disposed) return
-            void emit(QUICK_COMPOSER_CATALOG_EVENT, liveQuickCatalog())
-            // Only probe the provider the user opened, like the workspace picker.
-            if (isHarnessId(event.payload)) {
-              await refreshHarnessCatalogs([event.payload])
-              if (!disposed) void emit(QUICK_COMPOSER_CATALOG_EVENT, liveQuickCatalog())
-            }
+            await refreshSupercodeCatalog(transport, directory)
+            if (!disposed) void emit(QUICK_COMPOSER_CATALOG_EVENT, liveQuickCatalog(directory))
           })
           .catch(() => undefined)
       }),

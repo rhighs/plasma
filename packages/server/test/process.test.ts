@@ -1,8 +1,80 @@
+import path from "node:path"
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { eq, sql } from "drizzle-orm"
+import { Bus } from "@supercode/core/bus"
+import { Database } from "@supercode/core/database/database"
+import { HarnessLaunchTable, HarnessSnapshotTable } from "@supercode/core/harness/sql"
+import { ProjectTable } from "@supercode/core/project/sql"
+import { AbsolutePath } from "@supercode/core/schema"
+import { Harness } from "@supercode/schema/harness"
+import { Project } from "@supercode/schema/project"
+import { SessionID } from "@supercode/schema/session-id"
+import { Context, Effect, Layer } from "effect"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerProcess } from "../src/process"
+import { createEmbeddedRoutes } from "../src/routes"
+
+const recoverySessionID = SessionID.make("ses_process_harness_recovery")
+const recoveryLaunchID = Harness.LaunchID.make("hlaunch_process_harness_recovery")
+
+it.live("recovers harness launches before exposing the no-lifecycle process", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const database = path.join(directory.path, "process-harness-recovery.sqlite")
+    const context = yield* Layer.build(
+      createEmbeddedRoutes({
+        database: { path: database },
+        models: { fetch: false },
+        config: { directory: directory.path, project: false, content: "{}" },
+        fs: { filewatcher: false },
+      }).pipe(Layer.provide(HttpServer.layerServices)),
+    )
+    const db = Context.get(context, Database.Service).db
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make(directory.path), sandboxes: [] })
+      .run()
+    yield* db.run(sql`
+      INSERT INTO session_v2 (id, execution_kind, project_id, slug, directory, version, time_created, time_updated)
+      VALUES (${recoverySessionID}, 'harness', ${Project.ID.global}, 'process-harness-recovery', ${directory.path}, 'test', 0, 0)
+    `)
+    const bus = Context.get(context, Bus.Service)
+    yield* bus.publish(Harness.Event.Bound, { sessionID: recoverySessionID, provider: "codex" })
+    yield* bus.publish(Harness.Event.Launch.Admitted, {
+      sessionID: recoverySessionID,
+      launchID: recoveryLaunchID,
+      provider: "codex",
+    })
+
+    yield* ServerProcess.start<never, never>({
+      hostname: "127.0.0.1",
+      port: 0,
+      password: "secret",
+      app: { version: "test-version" },
+      database: { path: database },
+      models: { fetch: false },
+      config: { directory: directory.path, project: false, content: "{}" },
+      fs: { filewatcher: false },
+    })
+
+    expect(
+      yield* db
+        .select({ lifecycle: HarnessSnapshotTable.lifecycle })
+        .from(HarnessSnapshotTable)
+        .where(eq(HarnessSnapshotTable.session_id, recoverySessionID))
+        .get(),
+    ).toEqual({ lifecycle: "recovery-required" })
+    expect(
+      yield* db
+        .select({ id: HarnessLaunchTable.id, status: HarnessLaunchTable.status })
+        .from(HarnessLaunchTable)
+        .where(eq(HarnessLaunchTable.id, recoveryLaunchID))
+        .get(),
+    ).toEqual({ id: recoveryLaunchID, status: "recovery-required" })
+  }),
+)
 
 it.live("authenticates API requests behind the frontend transform while allowing browser preflight", () =>
   Effect.gen(function* () {

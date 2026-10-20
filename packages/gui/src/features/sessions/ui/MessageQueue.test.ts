@@ -2,18 +2,25 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it, vi } from "vitest"
-import { assistantSessionCompletionMessage } from "../../assistants/model/assistantSessionCompletion"
+import type { QueuedMessage } from "../model/session"
 import { MessageQueue } from "./MessageQueue"
 
+function legacyCompletionMessage(sessionCount?: number): QueuedMessage {
+  return {
+    id: "assistant-completion-worker",
+    text: "Legacy completion report\n\nDone",
+    attachments: [],
+    assistantSessionCompletion: {
+      sessionId: "worker",
+      title: sessionCount ? `${sessionCount} session results` : "Agent session",
+      status: "completed",
+      ...(sessionCount ? { sessionCount } : {}),
+    },
+  }
+}
+
 it("labels a pending completion and offers removal without editing or steering it", () => {
-  const message = assistantSessionCompletionMessage({
-    sessionId: "worker",
-    requestId: "app-assistant-monitor",
-    project: "/code/project",
-    prompt: "Review",
-    session: undefined,
-    outcome: { status: "completed", text: "Done" },
-  })
+  const message = legacyCompletionMessage()
   const container = document.createElement("div")
   container.innerHTML = renderToStaticMarkup(
     createElement(MessageQueue, {
@@ -32,27 +39,14 @@ it("labels a pending completion and offers removal without editing or steering i
 })
 
 it("labels a combined report without exposing the app prompt", () => {
-  const message = assistantSessionCompletionMessage({
-    sessionId: "worker",
-    requestId: "request",
-    project: "/code/project",
-    prompt: "Review",
-    outcome: { status: "completed", text: "Done" },
-  })
-  message.assistantSessionCompletion!.sessionCount = 3
+  const message = legacyCompletionMessage(3)
   const markup = renderToStaticMarkup(createElement(MessageQueue, { messages: [message] }))
   expect(markup).toContain("3 sessions finished")
   expect(markup).not.toContain("Supercode completion notification")
 })
 
 it("does not offer moves across a completion notification", () => {
-  const completion = assistantSessionCompletionMessage({
-    sessionId: "worker",
-    requestId: "request",
-    project: "/code/project",
-    prompt: "Review",
-    outcome: { status: "completed", text: "Done" },
-  })
+  const completion = legacyCompletionMessage()
   const container = document.createElement("div")
   container.innerHTML = renderToStaticMarkup(
     createElement(MessageQueue, {

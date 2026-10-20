@@ -4,6 +4,7 @@ import { Context, Effect, Layer } from "effect"
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/unstable/http"
 import { SessionRestart } from "@supercode/core/session/execution/restart"
 import { Workflow } from "@supercode/core/workflow"
+import { HarnessRecovery } from "@supercode/core/harness/recovery"
 import type { LayerNode } from "@supercode/util/effect/layer-node"
 import { isAllowedCorsOrigin } from "./cors"
 import { createRoutes } from "./routes"
@@ -42,6 +43,9 @@ export const make = Effect.fn("ServerFetch.make")(function* (options: ServerOpti
     createRoutes(options, () => [], boot.overrides ?? []).pipe(Layer.provide(HttpServer.layerServices)),
   )
   // Finish reconstructing durable ownership before requests can mutate recovered work.
+  // Harness recovery only records that an earlier process lost ownership; it never
+  // adopts a provider child or routes through native Session recovery.
+  yield* Context.get(context, HarnessRecovery.Service).sweep
   // Session drains continue asynchronously after their Job records have been installed.
   yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions.pipe(
     Effect.andThen(Context.get(context, Workflow.Service).resumeRestarted),

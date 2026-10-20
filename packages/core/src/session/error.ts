@@ -6,10 +6,22 @@ import { Skill } from "@supercode/schema/skill"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionError } from "@supercode/schema/session-error"
+import { Harness } from "@supercode/schema/harness"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Session.NotFoundError", {
   sessionID: SessionSchema.ID,
 }) {}
+
+export class ExecutionKindConflictError extends Schema.TaggedError<ExecutionKindConflictError>()(
+  "Session.ExecutionKindConflict",
+  {
+    sessionID: SessionSchema.ID,
+    expected: Harness.ExecutionKind,
+    received: Harness.ExecutionKind,
+    expectedProvider: Harness.Provider.pipe(Schema.optional),
+    receivedProvider: Harness.Provider.pipe(Schema.optional),
+  },
+) {}
 
 export class MessageNotFoundError extends Schema.TaggedError<MessageNotFoundError>()("Session.MessageNotFoundError", {
   sessionID: SessionSchema.ID,

@@ -6,17 +6,17 @@ import {
   sendHarnessTurn,
 } from "../../../integrations/harness/core/registry"
 import { mergeStream } from "../../../integrations/harness/core/streamText"
-import type { HarnessId } from "./session"
+import type { HarnessId, ServerHarnessProvider } from "./session"
 
 const HANDOFF_TIMEOUT_MS = 45_000
 
 export async function requestOutgoingHandoff(input: {
   harness: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   sessionId: string
   cwd: string
   model: string
   modelSettings?: Record<string, string>
-  providerAccountId?: string
   userRequest: string
 }): Promise<string> {
   let brief = ""
@@ -26,11 +26,11 @@ export async function requestOutgoingHandoff(input: {
   try {
     await sendHarnessTurn({
       harness: input.harness,
+      serverHarnessProvider: input.serverHarnessProvider,
       sessionId: input.sessionId,
       cwd: input.cwd,
       model: input.model,
       modelSettings: input.modelSettings,
-      providerAccountId: input.providerAccountId,
       runtimeMode: "supervised",
       text: buildOutgoingHandoffPrompt(input.userRequest),
       onEvent: (event) => {

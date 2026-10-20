@@ -915,8 +915,8 @@ describe("sidebar orchestration card", () => {
     expect(card().dataset.orchestrationCard).toBe("true")
     // The lead card carries the sidebar's ordinary active treatment.
     expect(card().className).toContain("bg-selection")
-    // The lead names its own model, like every agent row beneath it.
-    expect(card().textContent).toContain("GPT-5.6-Sol")
+    // Before the server catalog lands, the lead still names its own saved model.
+    expect(card().textContent).toContain("gpt-5.6-sol")
     expect(card().textContent).not.toContain("Orchestrator")
     const orchestrationIcon = card().querySelector<HTMLButtonElement>("[data-orchestration-icon]")
     expect(orchestrationIcon).not.toBeNull()

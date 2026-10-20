@@ -45,7 +45,7 @@ enum Stage {
 
 /// One quit at a time, decided in one place. Quit events reach every window, so
 /// letting each answer for itself let an idle window exit the app while a busy
-/// one was still asking - killing agents nobody agreed to stop.
+/// one was still asking - discarding a workspace nobody agreed to close.
 struct QuitRun {
     id: u32,
     stage: Stage,
@@ -197,7 +197,7 @@ pub fn set_window_glass_enabled(
     false
 }
 
-/// Close with a running chat hides the webview so the harness child keeps going.
+/// Close with a running chat hides the webview while server-owned work continues.
 #[tauri::command]
 pub fn hide_window(window: WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|err| err.to_string())
@@ -314,8 +314,8 @@ fn record_reply(slot: &mut Option<QuitRun>, id: u32, label: &str, in_flight: u32
     }
 }
 
-/// Silence counts as busy. A window that never answered may well have a turn
-/// running, and guessing idle is what killed agents in the first place.
+/// Silence counts as busy. A window that never answered may still have a turn
+/// running, and guessing idle could discard its local workspace state.
 ///
 /// Closes once: a final reply and the poll timeout can land together, and
 /// asking twice would send a second dialog that cancels the first.
@@ -614,9 +614,6 @@ pub fn confirm_quit(app: AppHandle) {
     // Belt and braces. `RunEvent::Exit` reaps too, and it also runs before the
     // process is gone, but a macOS terminate that skips the run loop would not
     // reach it — and `kill_all`'s SIGKILL wait only works while we're alive.
-    if let Some(host) = app.try_state::<crate::harness::HarnessHost>() {
-        host.kill_all();
-    }
     if let Some(host) = app.try_state::<crate::pty::PtyHost>() {
         host.kill_all();
     }

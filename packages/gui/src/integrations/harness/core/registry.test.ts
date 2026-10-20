@@ -1,22 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { resetHarnessModelOverlays, setHarnessModels } from "../../../features/sessions/model/models"
-import { HARNESSES } from "../../../features/sessions/model/session"
+import { HARNESSES, type HarnessId } from "../../../features/sessions/model/session"
 import {
-  HARNESS_IDLE_PARK_MS,
   bindHarnessSession,
+  cancelHarnessTurn,
   canCompactHarnessContext,
   canRunHarnessTextPrompt,
   runHarnessTextPrompt,
   canRewindHarnessLastTurn,
   compactHarnessContext,
-  configureHarnessIdlePark,
-  enforceHarnessIdleLimit,
+  deleteHarnessSession,
+  forgetHarnessSession,
   getHarness,
   isLiveHarness,
   listHarnesses,
-  refreshHarnessCatalogs,
   registerHarness,
-  resetHarnessIdlePark,
+  registerServerHarness,
   sendHarnessTurn,
   type HarnessAdapter,
 } from "./registry"
@@ -40,30 +38,42 @@ function stub(id: HarnessId, extra: Partial<HarnessAdapter> = {}): HarnessAdapte
 
 describe("harness registry", () => {
   afterEach(() => {
-    resetHarnessModelOverlays()
-    resetHarnessIdlePark()
     vi.useRealTimers()
   })
 
   it("tracks live adapters", () => {
-    registerHarness(stub("claude"))
-    registerHarness(stub("codex"))
-    registerHarness(stub("opencode"))
-    expect(isLiveHarness("claude")).toBe(true)
-    expect(isLiveHarness("codex")).toBe(true)
-    expect(isLiveHarness("opencode")).toBe(true)
-    expect(
-      listHarnesses()
-        .map((a) => a.id)
-        .sort(),
-    ).toEqual(["claude", "codex", "opencode"])
+    registerHarness(stub("supercode"))
+    expect(isLiveHarness("supercode")).toBe(true)
+    expect(listHarnesses().map((a) => a.id)).toEqual(["supercode"])
+  })
+
+  it("keeps unmarked external sessions out of every local adapter path", async () => {
+    registerHarness(stub("supercode"))
+    expect(() => registerHarness(stub("claude"))).toThrow("must be registered as a server-owned harness")
+    expect(() => registerServerHarness("claude", stub("claude"))).toThrow("Supercode server bridge")
+    expect(isLiveHarness("claude")).toBe(false)
+    expect(isLiveHarness("codex")).toBe(false)
+    expect(isLiveHarness("claude", "codex")).toBe(false)
+    expect(getHarness("claude")).toBeUndefined()
+    expect(() => bindHarnessSession("claude", "legacy", "old_thread", "/repo")).toThrow("read-only")
+    await expect(
+      sendHarnessTurn({
+        harness: "codex",
+        sessionId: "legacy",
+        cwd: "/repo",
+        model: "codex:gpt-5.4",
+        runtimeMode: "supervised",
+        text: "Resume this old thread",
+        onEvent: () => undefined,
+      }),
+    ).rejects.toThrow("read-only")
   })
 
   it("announces readiness when the provider accepts, while preserving the caller's acceptance callback", async () => {
     let accepted!: () => void
     let finish!: () => void
     registerHarness(
-      stub("codex", {
+      stub("supercode", {
         async sendTurn(input) {
           accepted = () => input.onAccepted?.()
           await new Promise<void>((resolve) => {
@@ -75,10 +85,10 @@ describe("harness registry", () => {
     const onEvent = vi.fn()
     const onAccepted = vi.fn()
     const sending = sendHarnessTurn({
-      harness: "codex",
+      harness: "supercode",
       sessionId: "readiness",
       cwd: "/tmp",
-      model: "codex:gpt-5.4",
+      model: "supercode:default",
       runtimeMode: "supervised",
       text: "Hello",
       onEvent,
@@ -93,12 +103,128 @@ describe("harness registry", () => {
     await sending
   })
 
+  it("routes marked create, restore, and handoff sessions through the server adapter", async () => {
+    const serverCodex = vi.fn(async () => undefined)
+    const serverBind = vi.fn()
+    const serverCancel = vi.fn(async () => undefined)
+    registerServerHarness(
+      "codex",
+      stub("supercode", {
+        sendTurn: serverCodex,
+        bindSession: serverBind,
+        cancelTurn: serverCancel,
+      }),
+    )
+
+    await sendHarnessTurn({
+      harness: "codex",
+      serverHarnessProvider: "codex",
+      sessionId: "server-codex",
+      cwd: "/repo",
+      model: "codex:gpt-5.4",
+      runtimeMode: "supervised",
+      text: "Create on the server",
+      onEvent: () => undefined,
+    })
+    expect(serverCodex).toHaveBeenCalledOnce()
+
+    bindHarnessSession("codex", "restored-server-codex", "harness_1", "/repo", [], "codex")
+    await cancelHarnessTurn("codex", "restored-server-codex")
+    expect(serverBind).toHaveBeenCalledWith("restored-server-codex", "harness_1", "/repo")
+    expect(serverCancel).toHaveBeenCalledWith("restored-server-codex")
+
+    await expect(
+      sendHarnessTurn({
+        harness: "claude",
+        sessionId: "server-codex",
+        cwd: "/repo",
+        model: "claude:sonnet",
+        runtimeMode: "supervised",
+        text: "Continue with legacy Claude",
+        onEvent: () => undefined,
+      }),
+    ).rejects.toThrow("read-only")
+    await cancelHarnessTurn("codex", "server-codex")
+    expect(serverCancel).toHaveBeenCalledWith("server-codex")
+  })
+
+  it("deletes an explicitly server-owned session through its server bridge", async () => {
+    const deleteSession = vi.fn(async () => undefined)
+    registerServerHarness("codex", stub("supercode", { deleteSession }))
+    bindHarnessSession("codex", "delete-server", "server_1", "/repo", [], "codex")
+
+    await deleteHarnessSession({
+      harness: "codex",
+      sessionId: "delete-server",
+      providerSessionId: "server_1",
+    })
+
+    expect(deleteSession).toHaveBeenCalledExactlyOnceWith("delete-server")
+  })
+
+  it("keeps local detachment separate from server deletion", async () => {
+    const deleteSession = vi.fn(async () => undefined)
+    const forgetSession = vi.fn(async () => undefined)
+    registerHarness(stub("supercode", { deleteSession, forgetSession }))
+    bindHarnessSession("supercode", "local-detach", "session_1", "/repo")
+
+    await deleteHarnessSession({ harness: "supercode", sessionId: "local-detach" })
+    await forgetHarnessSession("supercode", "local-detach")
+
+    expect(deleteSession).not.toHaveBeenCalled()
+    expect(forgetSession).toHaveBeenCalledExactlyOnceWith("local-detach")
+  })
+
+  it("allows an empty, never-admitted server draft to be deleted locally", async () => {
+    const deleteSession = vi.fn(async () => undefined)
+    registerServerHarness("claude", stub("supercode", { deleteSession }))
+
+    await deleteHarnessSession({
+      harness: "claude",
+      sessionId: "empty-draft",
+      serverHarnessProvider: "claude",
+      neverAdmitted: true,
+    })
+
+    expect(deleteSession).not.toHaveBeenCalled()
+  })
+
+  it("fails closed for any server session without a persisted server id", async () => {
+    const deleteSession = vi.fn(async () => undefined)
+    registerServerHarness("claude", stub("supercode", { deleteSession }))
+    bindHarnessSession("claude", "unpersisted-server", "server_2", "/repo", [], "claude")
+
+    await expect(
+      deleteHarnessSession({
+        harness: "claude",
+        sessionId: "unpersisted-server",
+        serverHarnessProvider: "claude",
+        neverAdmitted: true,
+      }),
+    ).rejects.toThrow("not bound for deletion")
+
+    expect(deleteSession).not.toHaveBeenCalled()
+  })
+
+  it("refuses local deletion when an explicit server session cannot be controlled", async () => {
+    registerServerHarness("claude", stub("supercode", { deleteSession: undefined }))
+
+    await expect(
+      deleteHarnessSession({
+        harness: "claude",
+        sessionId: "unbound-server",
+        serverHarnessProvider: "claude",
+        providerSessionId: "server_2",
+      }),
+    ).rejects.toThrow("deletion bridge")
+  })
+
   it("advertises isolated text prompt support by harness", () => {
     registerBuiltinHarnesses()
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canRunHarnessTextPrompt(id)]))).toEqual({
       supercode: true,
-      claude: true,
-      codex: true,
+      claude: false,
+      codex: false,
     })
   })
 
@@ -106,23 +232,22 @@ describe("harness registry", () => {
     registerBuiltinHarnesses()
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canCompactHarnessContext(id)]))).toEqual({
       supercode: true,
-      claude: true,
-      codex: true,
+      claude: false,
+      codex: false,
     })
   })
   it("advertises and dispatches compaction only when an adapter supports it", async () => {
     const compactContext = vi.fn(async () => undefined)
-    registerHarness(stub("codex", { compactContext }))
-    registerHarness(stub("claude"))
+    registerHarness(stub("supercode", { compactContext }))
 
-    expect(canCompactHarnessContext("codex")).toBe(true)
+    expect(canCompactHarnessContext("supercode")).toBe(true)
     expect(canCompactHarnessContext("claude")).toBe(false)
 
     await compactHarnessContext({
-      harness: "codex",
+      harness: "supercode",
       sessionId: "compact-1",
       cwd: "/tmp",
-      model: "codex:gpt-5.4",
+      model: "supercode:default",
       runtimeMode: "supervised",
       onEvent: () => undefined,
     })
@@ -137,15 +262,14 @@ describe("harness registry", () => {
         runtimeMode: "supervised",
         onEvent: () => undefined,
       }),
-    ).rejects.toThrow("does not support manual compaction")
+    ).rejects.toThrow("read-only")
   })
   it("cancels an isolated text prompt through the adapter lifecycle", async () => {
     const runTextPrompt = vi.fn(() => new Promise<string>(() => undefined))
-    const stopTextPrompt = vi.fn(async () => undefined)
-    registerHarness(stub("claude", { runTextPrompt, stopTextPrompt }))
+    registerHarness(stub("supercode", { runTextPrompt }))
     const controller = new AbortController()
     const request = runHarnessTextPrompt({
-      harness: "claude",
+      harness: "supercode",
       cwd: "/tmp",
       prompt: "read-only question",
       signal: controller.signal,
@@ -155,33 +279,6 @@ describe("harness registry", () => {
 
     await expect(request).rejects.toThrow("By-the-way request cancelled")
     expect(runTextPrompt).toHaveBeenCalledOnce()
-    expect(stopTextPrompt).not.toHaveBeenCalled()
-  })
-
-  it("does not stop the shared text backend while another prompt is active", async () => {
-    const runTextPrompt = vi.fn(() => new Promise<string>(() => undefined))
-    const stopTextPrompt = vi.fn(async () => undefined)
-    registerHarness(stub("claude", { runTextPrompt, stopTextPrompt }))
-    const first = new AbortController()
-    const second = new AbortController()
-    const firstRequest = runHarnessTextPrompt({
-      harness: "claude",
-      cwd: "/tmp",
-      prompt: "first",
-      signal: first.signal,
-    })
-    const secondRequest = runHarnessTextPrompt({
-      harness: "claude",
-      cwd: "/tmp",
-      prompt: "second",
-      signal: second.signal,
-    })
-    first.abort()
-    await expect(firstRequest).rejects.toThrow("By-the-way request cancelled")
-    expect(stopTextPrompt).not.toHaveBeenCalled()
-    second.abort()
-    await expect(secondRequest).rejects.toThrow("By-the-way request cancelled")
-    expect(stopTextPrompt).not.toHaveBeenCalled()
   })
 
   it("exposes the edit-last-turn support matrix", () => {
@@ -189,7 +286,7 @@ describe("harness registry", () => {
     expect(Object.fromEntries(HARNESSES.map((id) => [id, canRewindHarnessLastTurn(id)]))).toEqual({
       supercode: false,
       claude: false,
-      codex: true,
+      codex: false,
     })
   })
 
@@ -202,186 +299,23 @@ describe("harness registry", () => {
   it("registers exactly the expected provider set", () => {
     registerBuiltinHarnesses()
     expect([...HARNESSES].sort()).toEqual(["claude", "codex", "supercode"])
-    // The adapter map is module-global and other tests register stubs in it;
-    // the closed set is the harness list, and every built-in must be in it.
+    // The desktop map owns only generic Supercode. External provider names
+    // resolve only through the separate, explicitly marked server bridge.
     expect(
       listHarnesses()
         .map((adapter) => adapter.id)
         .filter((id) => HARNESSES.includes(id))
         .sort(),
-    ).toEqual(["claude", "codex", "supercode"])
-    for (const id of HARNESSES) {
-      expect(isLiveHarness(id)).toBe(true)
-      expect(getHarness(id)).toBeDefined()
-    }
+    ).toEqual(["supercode"])
+    expect(isLiveHarness("supercode")).toBe(true)
+    expect(getHarness("supercode")).toBeDefined()
+    expect(isLiveHarness("claude")).toBe(false)
+    expect(isLiveHarness("codex")).toBe(false)
+    expect(isLiveHarness("claude", "claude")).toBe(true)
+    expect(isLiveHarness("codex", "codex")).toBe(true)
     const supercode = getHarness("supercode")!
     expect(supercode.canSteer).toBeUndefined()
     expect(supercode.bindSession).toBeTypeOf("function")
-  })
-
-  it("refreshes only the requested catalogs", async () => {
-    const opencode = vi.fn(async () => undefined)
-    const claude = vi.fn(async () => undefined)
-    registerHarness(stub("opencode", { refreshCatalog: opencode }))
-    registerHarness(stub("claude", { refreshCatalog: claude }))
-
-    await refreshHarnessCatalogs(["claude"])
-
-    expect(claude).toHaveBeenCalledOnce()
-    expect(opencode).not.toHaveBeenCalled()
-  })
-
-  it("does not spawn a catalog probe twice after a live list lands", async () => {
-    const opencode = vi.fn(async () => {
-      setHarnessModels("opencode", [
-        {
-          id: "opencode:glm-5",
-          harness: "opencode",
-          name: "GLM 5",
-          nativeId: "zai/glm-5",
-        },
-      ])
-    })
-    registerHarness(stub("opencode", { refreshCatalog: opencode }))
-
-    await refreshHarnessCatalogs(["opencode"])
-    await refreshHarnessCatalogs(["opencode"])
-
-    expect(opencode).toHaveBeenCalledOnce()
-  })
-
-  it("forces a catalog probe past the live-list skip on request", async () => {
-    const opencode = vi.fn(async () => {
-      setHarnessModels("opencode", [
-        {
-          id: "opencode:glm-5",
-          harness: "opencode",
-          name: "GLM 5",
-          nativeId: "zai/glm-5",
-        },
-      ])
-    })
-    registerHarness(stub("opencode", { refreshCatalog: opencode }))
-
-    await refreshHarnessCatalogs(["opencode"])
-    await refreshHarnessCatalogs(["opencode"], { force: true })
-
-    expect(opencode).toHaveBeenCalledTimes(2)
-  })
-
-  it("skips catalog refresh when no harness is in use", async () => {
-    const opencode = vi.fn(async () => undefined)
-    registerHarness(stub("opencode", { refreshCatalog: opencode }))
-    await refreshHarnessCatalogs([])
-    expect(opencode).not.toHaveBeenCalled()
-  })
-
-  it("parks a live child a few minutes after the turn settles", async () => {
-    vi.useFakeTimers()
-    const stopSession = vi.fn(async () => undefined)
-    registerHarness(stub("claude", { stopSession }))
-
-    await sendHarnessTurn({
-      harness: "claude",
-      sessionId: "s1",
-      cwd: "/tmp",
-      model: "claude:sonnet-5",
-      text: "hi",
-      runtimeMode: "supervised",
-      onEvent: () => undefined,
-    })
-
-    expect(stopSession).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(HARNESS_IDLE_PARK_MS - 1)
-    expect(stopSession).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(1)
-    expect(stopSession).toHaveBeenCalledWith("s1")
-  })
-  describe("idle limit", () => {
-    const turn = (sessionId: string) =>
-      sendHarnessTurn({
-        harness: "claude",
-        sessionId,
-        cwd: "/tmp",
-        model: "claude:sonnet-5",
-        text: "hi",
-        runtimeMode: "supervised",
-        onEvent: () => undefined,
-      })
-
-    it("parks the longest-idle child once too many are warm", async () => {
-      vi.useFakeTimers()
-      const stopSession = vi.fn(async () => undefined)
-      registerHarness(stub("claude", { stopSession }))
-      configureHarnessIdlePark({ limit: () => 2, keep: () => false })
-
-      for (const id of ["s1", "s2", "s3"]) await turn(id)
-      await vi.advanceTimersByTimeAsync(0)
-      expect(stopSession.mock.calls).toEqual([["s1"]])
-
-      // The rest still park on the idle timer.
-      await vi.advanceTimersByTimeAsync(HARNESS_IDLE_PARK_MS)
-      expect(stopSession.mock.calls.flat().sort()).toEqual(["s1", "s2", "s3"])
-    })
-
-    it("spares the conversation on screen and never counts a running turn", async () => {
-      vi.useFakeTimers()
-      const stopSession = vi.fn(async () => undefined)
-      let finishRunning!: () => void
-      registerHarness(
-        stub("claude", {
-          stopSession,
-          async sendTurn(input) {
-            if (input.sessionId !== "running") return
-            await new Promise<void>((resolve) => {
-              finishRunning = resolve
-            })
-          },
-        }),
-      )
-      configureHarnessIdlePark({
-        limit: () => 1,
-        keep: (id) => id === "viewed",
-      })
-
-      const running = turn("running")
-      await turn("viewed")
-      await turn("other")
-      await vi.advanceTimersByTimeAsync(0)
-      expect(stopSession.mock.calls).toEqual([["other"]])
-
-      finishRunning()
-      await running
-      await vi.advanceTimersByTimeAsync(0)
-      expect(stopSession.mock.calls).toEqual([["other"], ["running"]])
-    })
-
-    it("parks every idle child at a limit of zero, including the one on screen", async () => {
-      vi.useFakeTimers()
-      const stopSession = vi.fn(async () => undefined)
-      registerHarness(stub("claude", { stopSession }))
-      configureHarnessIdlePark({ limit: () => 0, keep: () => true })
-
-      await turn("viewed")
-      await vi.advanceTimersByTimeAsync(0)
-      expect(stopSession).toHaveBeenCalledWith("viewed")
-    })
-
-    it("applies a lowered limit straight away", async () => {
-      vi.useFakeTimers()
-      const stopSession = vi.fn(async () => undefined)
-      registerHarness(stub("claude", { stopSession }))
-      let limit = 3
-      configureHarnessIdlePark({ limit: () => limit, keep: () => false })
-
-      for (const id of ["s1", "s2", "s3"]) await turn(id)
-      await vi.advanceTimersByTimeAsync(0)
-      expect(stopSession).not.toHaveBeenCalled()
-
-      limit = 1
-      enforceHarnessIdleLimit()
-      expect(stopSession.mock.calls).toEqual([["s1"], ["s2"]])
-    })
   })
 
   it("serializes provider-state operations per session", async () => {
@@ -402,30 +336,30 @@ describe("harness registry", () => {
       }
       order.push(`end:${input.sessionId}`)
     })
-    registerHarness(stub("codex", { compactContext }))
+    registerHarness(stub("supercode", { compactContext }))
 
     const compact1 = compactHarnessContext({
-      harness: "codex",
+      harness: "supercode",
       sessionId: "s1",
       cwd: "/tmp",
-      model: "codex:gpt-5.4",
+      model: "supercode:default",
       runtimeMode: "supervised",
       onEvent: () => undefined,
     })
     await firstStarted
     const compact2 = compactHarnessContext({
-      harness: "codex",
+      harness: "supercode",
       sessionId: "s1",
       cwd: "/tmp",
-      model: "codex:gpt-5.4",
+      model: "supercode:default",
       runtimeMode: "supervised",
       onEvent: () => undefined,
     })
     const independent = compactHarnessContext({
-      harness: "codex",
+      harness: "supercode",
       sessionId: "s2",
       cwd: "/tmp",
-      model: "codex:gpt-5.4",
+      model: "supercode:default",
       runtimeMode: "supervised",
       onEvent: () => undefined,
     })
@@ -440,20 +374,20 @@ describe("harness registry", () => {
   it("binds a restored session and forwards its task panels", () => {
     const bindSession = vi.fn()
     const restoreTaskLists = vi.fn()
-    registerHarness(stub("claude", { bindSession, restoreTaskLists }))
+    registerHarness(stub("supercode", { bindSession, restoreTaskLists }))
     const taskList = {
-      key: "claude-tasks",
+      key: "supercode-tasks",
       items: [{ id: "1", text: "Write tests", status: "pending" as const }],
     }
 
-    bindHarnessSession("claude", "s1", "sess_1", "/repo", "work", [
+    bindHarnessSession("supercode", "s1", "sess_1", "/repo", [
       { id: "b1", role: "user", text: "go" },
       { id: "b2", role: "tasks", text: "Write tests", taskList },
     ])
-    bindHarnessSession("claude", "s2", "sess_2", "/repo")
+    bindHarnessSession("supercode", "s2", "sess_2", "/repo")
 
-    expect(bindSession).toHaveBeenCalledWith("s1", "sess_1", "/repo", "work")
-    expect(bindSession).toHaveBeenCalledWith("s2", "sess_2", "/repo", undefined)
+    expect(bindSession).toHaveBeenCalledWith("s1", "sess_1", "/repo")
+    expect(bindSession).toHaveBeenCalledWith("s2", "sess_2", "/repo")
     expect(restoreTaskLists).toHaveBeenCalledTimes(1)
     expect(restoreTaskLists).toHaveBeenCalledWith("s1", [taskList])
   })

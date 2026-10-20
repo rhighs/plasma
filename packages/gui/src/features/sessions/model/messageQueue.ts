@@ -7,19 +7,12 @@ export function resolveFollowUpBehavior(
   session: Session,
   options: {
     intent: TurnIntent
-    operatorCommand: boolean
     assistant: boolean
     steerable: boolean
     behavior: FollowUpBehavior
   },
 ): FollowUpBehavior {
-  if (
-    session.worktreePreparing ||
-    options.intent === "plan" ||
-    options.intent === "orchestrate" ||
-    options.operatorCommand
-  )
-    return "queue"
+  if (session.worktreePreparing || options.intent === "plan" || options.intent === "orchestrate") return "queue"
   if (options.assistant) return options.steerable ? "steer" : "queue"
   return options.behavior
 }

@@ -4,13 +4,12 @@ import { canDispatchQueuedHead } from "../../sessions/model/messageQueue"
 import { CONTINUE_PROMPT } from "../../sessions/model/inFlight"
 import { pendingComposerSwitch, planComposerSwitch, shouldAskOutgoingAgent } from "../../sessions/model/handoff"
 import { newSession, type Session } from "../../sessions/model/session"
-import { resumeAssistantUsageLimit, switchAssistantUsageLimitAccount } from "./assistantUsageLimit"
+import { resumeAssistantUsageLimit } from "./assistantUsageLimit"
 
 function limited(patch: Partial<Session> = {}): Session {
   return {
     ...newSession("claude", "/tmp/project"),
     providerSessionId: "old-thread",
-    providerAccountId: "default",
     blocks: [
       { id: "request", role: "user", text: "Fix the tests" },
       {
@@ -85,32 +84,12 @@ describe("Assistant usage recovery", () => {
     const resumed = resumeAssistantUsageLimit({
       ...original,
       harness: "codex",
-      providerAccountId: undefined,
       providerSessionId: undefined,
       pendingSwitch: plan.pending,
     })
     expect(pendingComposerSwitch(resumed)?.from).toBe("claude")
     expect(shouldAskOutgoingAgent(resumed)).toBe(false)
     expect(canDispatchQueuedHead(resumed)).toBe(true)
-  })
-
-  it("uses a fresh account-owned thread while preserving the conversation", () => {
-    const original = limited()
-    const resumed = switchAssistantUsageLimitAccount(original, "account-work")
-    expect(resumed.providerAccountId).toBe("account-work")
-    expect(resumed.providerSessionId).toBeUndefined()
-    expect(resumed.blocks.slice(0, 2)).toEqual(original.blocks)
-    expect(pendingComposerSwitch(resumed)).toMatchObject({
-      from: "claude",
-      fromProviderSessionId: "old-thread",
-      fromProviderAccountId: "default",
-      skipOutgoingRecap: true,
-    })
-    expect(shouldAskOutgoingAgent(resumed)).toBe(false)
-    expect(canDispatchQueuedHead(resumed)).toBe(true)
-    expect(switchAssistantUsageLimitAccount(original, "default")).toBe(original)
-    const legacy = limited({ providerAccountId: undefined })
-    expect(switchAssistantUsageLimitAccount(legacy, "default")).toBe(legacy)
   })
 
   it("shows recovery again if the replacement account also runs out", () => {

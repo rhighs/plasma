@@ -42,7 +42,7 @@ function makeMarks(): Mark[] {
 /**
  * A one-shot burst for opening a side question: question marks drift up out
  * of the composer into the panel as it opens, while the composer box glows
- * and a sheen crosses it. The /operator sparkles' cousin, in the accent color.
+ * and a sheen crosses it. A related accent-color flourish.
  */
 export function BtwQuestionBurst({ rect, onDone }: { rect: BurstRect; onDone: () => void }) {
   const [marks] = useState(makeMarks)

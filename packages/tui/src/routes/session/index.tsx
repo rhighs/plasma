@@ -115,6 +115,7 @@ import { withTimestampedFallback } from "@supercode/util/session-title-fallback"
 import { useSessionTabs, type ScrollAnchor } from "../../context/session-tabs"
 import { createSingleFlight } from "../../util/single-flight"
 import { SessionLocationMissing } from "./location-missing"
+import { HarnessSurface } from "./harness-surface"
 import { isRecord } from "../../util/record"
 import { createHistoryPrepend } from "./history"
 import { context, use, type PendingAction } from "./render-context"
@@ -164,6 +165,7 @@ export function Session(props: {
   const theme = useTheme()
   const promptRef = usePromptRef()
   const session = createMemo(() => data.session.get(route.sessionID))
+  const harnessSession = createMemo(() => session()?.executionKind === "harness")
   const messages = () => data.session.message.list(route.sessionID)
   const messageIndexes = createMemo(() => new Map(messages().map((message, index) => [message.id, index])))
   const legacy = createMemo(() => legacyTurns(messages()))
@@ -251,6 +253,7 @@ export function Session(props: {
     mode: "global",
     priority: 20,
     enabled: () =>
+      !harnessSession() &&
       !composer.open &&
       data.session.status(route.sessionID) === "running" &&
       (forms().length > 0 || promptedPermissions().length > 0),
@@ -270,7 +273,7 @@ export function Session(props: {
   // Child sessions have no prompt; Ctrl+C interrupts this child, never its parent.
   Keymap.createLayer(() => ({
     priority: 2,
-    enabled: () => !!session()?.parentID && data.session.status(route.sessionID) === "running",
+    enabled: () => !harnessSession() && !!session()?.parentID && data.session.status(route.sessionID) === "running",
     commands: [
       {
         id: "session.interrupt",
@@ -1596,6 +1599,9 @@ export function Session(props: {
         >
           <Show when={session()}>
             <ShortcutBar sessionID={route.sessionID} width={contentWidth()} />
+            <Show when={harnessSession()}>
+              <HarnessSurface sessionID={route.sessionID} />
+            </Show>
             <box flexGrow={1} minHeight={0} position="relative">
               <scrollbox
                 ref={(r) => {
@@ -1674,21 +1680,26 @@ export function Session(props: {
             <box flexShrink={0}>
               <DialogSheet />
               <Show when={dialog.stack.length === 0}>
-                <Show when={!composer.open && !disabled() && queuedPrompts().length > 0}>
-                  <QueuedPromptDock prompts={queuedPrompts()} onOpen={openQueuedPrompts} />
+                <Show when={!harnessSession()}>
+                  <Show when={!composer.open && !disabled() && queuedPrompts().length > 0}>
+                    <QueuedPromptDock prompts={queuedPrompts()} onOpen={openQueuedPrompts} />
+                  </Show>
+                  <SessionLiveLine sessionID={route.sessionID} />
+                  <Composer
+                    sessionID={route.sessionID}
+                    open={composer.open}
+                    defaultTab={composer.tab}
+                    onClose={() => {
+                      setComposer("open", false)
+                    }}
+                    visibleTerminalID={props.visibleTerminalID}
+                  />
                 </Show>
-                <SessionLiveLine sessionID={route.sessionID} />
-                <Composer
-                  sessionID={route.sessionID}
-                  open={composer.open}
-                  defaultTab={composer.tab}
-                  onClose={() => {
-                    setComposer("open", false)
-                  }}
-                  visibleTerminalID={props.visibleTerminalID}
-                />
               </Show>
               <Switch>
+                <Match when={harnessSession()}>
+                  <text fg={theme.text.muted}>Harness input and recovery controls are shown above.</text>
+                </Match>
                 <Match when={composer.open || (!!session()?.parentID && forms().length === 0)}>
                   <Show when={!composer.open && dialog.stack.length === 0 && session()?.parentID}>
                     <Slot path="session.child.top" input={{ sessionID: route.sessionID }} />

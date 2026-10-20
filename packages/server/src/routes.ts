@@ -39,6 +39,7 @@ import { SdkPlugins } from "@supercode/core/plugin/sdk"
 import { WellKnown } from "@supercode/core/wellknown"
 import { Workspace } from "@supercode/core/workspace"
 import { Watcher } from "@supercode/core/filesystem/watcher"
+import { HarnessRecovery } from "@supercode/core/harness/recovery"
 import { HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Context, Effect, Layer, Option } from "effect"
@@ -86,6 +87,7 @@ const applicationServiceNodes = [
   Channel.node,
   Team.node,
   Workflow.node,
+  HarnessRecovery.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 
@@ -180,6 +182,7 @@ function makeRoutes<AuthError, AuthServices>(
             PermissionSaved.Service,
             PluginUpdate.Service,
             Project.Service,
+            LocationServiceMap.Service,
             SkillUsage.Service,
             WellKnown.Service,
           )(context),

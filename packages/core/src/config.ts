@@ -360,6 +360,8 @@ export const layer = (options?: Options) =>
 
       const update = Effect.fn("Config.update")(
         function* (patch: Patch) {
+          if (Object.hasOwn(patch, "harness"))
+            return yield* new PatchInvalidError({ path: ["harness"], message: "harness settings are file-only" })
           const filepath = yield* globalFile()
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
           const before = yield* validate(text, filepath)

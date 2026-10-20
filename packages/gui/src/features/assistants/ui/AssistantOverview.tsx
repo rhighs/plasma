@@ -21,7 +21,7 @@ import {
   hasActiveSessionFilters,
   type SessionSidebarFilters,
 } from "../../sessions/model/sessionFilters"
-import { HARNESSES, type HarnessId } from "../../sessions/model/session"
+import { HARNESSES, type HarnessId, type ServerHarnessProvider } from "../../sessions/model/session"
 import { AssistantSidebar, AssistantSidebarHeader } from "./AssistantSidebar"
 import type { SessionChangeTotals } from "../../sessions/ui/SessionReview"
 import { AssistantChangesView, type AssistantChangesRequest } from "./AssistantChangesView"
@@ -48,6 +48,7 @@ export type AssistantOverviewChanges = {
   totals: SessionChangeTotals | null
   request: AssistantChangesRequest
   textHarness?: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   /** The projects the Assistant works on. */
   projects: readonly string[]
 }
@@ -267,6 +268,7 @@ export function AssistantOverview({
               cwd={changes.cwd}
               request={changes.request}
               textHarness={changes.textHarness}
+              serverHarnessProvider={changes.serverHarnessProvider}
               agentName={agent.name}
               attachedProjects={changes.projects}
             />

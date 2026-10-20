@@ -22,6 +22,7 @@ import {
 } from "./error.js"
 import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
+import { SessionExecutionKind } from "./execution-kind.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import { SessionPrompt } from "./prompt.js"
@@ -92,7 +93,8 @@ export const make = Effect.fn("Session.make")(function* () {
     sessionID: SessionSchema.ID,
     input: { permissions: Permission.Ruleset },
   ) {
-    yield* get(sessionID)
+    const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     yield* bus.publish(SessionEvent.Permissions, { sessionID, permissions: input.permissions })
   })
   const switchAgent = Effect.fn("Session.switchAgent")(function* (
@@ -123,7 +125,11 @@ export const make = Effect.fn("Session.make")(function* () {
       readonly sessionID: SessionSchema.ID
     }) => Effect.Effect<void, SessionInbox.LifecycleConflict>,
   ) =>
-    mutation({ sessionID, id: inboxID }).pipe(
+    Effect.gen(function* () {
+      const session = yield* get(sessionID)
+      yield* SessionExecutionKind.requireNative(session)
+      return yield* mutation({ sessionID, id: inboxID })
+    }).pipe(
       Effect.catchTag("SessionInbox.LifecycleConflict", () =>
         Effect.gen(function* () {
           yield* get(sessionID)
@@ -133,7 +139,8 @@ export const make = Effect.fn("Session.make")(function* () {
     )
 
   const inbox = Effect.fn("Session.inbox")(function* (sessionID: SessionSchema.ID) {
-    yield* get(sessionID)
+    const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     return yield* admission.list(sessionID)
   })
   const cancelInbox = Effect.fn("Session.cancelInbox")(
@@ -154,12 +161,14 @@ export const make = Effect.fn("Session.make")(function* () {
   /** New work accepts a staged revert. Callers hold `SessionInbox.serialized` for the Session. */
   const commitStaged = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
     const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     if (session.revert) yield* SessionRevert.commit(bus, session)
   })
   const prompt = Effect.fn("Session.prompt")((sessionID: SessionSchema.ID, input: PromptRequest) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const session = yield* get(sessionID)
+        yield* SessionExecutionKind.requireNative(session)
         const messageID = input.id ?? SessionMessage.ID.create()
         const wake = input.resume !== false ? execution.wake(sessionID) : Effect.void
         return yield* Effect.gen(function* () {
@@ -227,6 +236,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { id?: SessionMessage.ID; command: string },
   ) {
     const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
       const started = yield* SessionInbox.serialized(
@@ -278,6 +288,7 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { messageID?: SessionMessage.ID; skill: Skill.ID; resume?: boolean },
   ) {
     const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     const skill = yield* SessionSkill.get({ session, skill: input.skill }).pipe(
       Effect.provideService(Instance.Service, instances),
     )
@@ -306,7 +317,8 @@ export const make = Effect.fn("Session.make")(function* () {
     sessionID: SessionSchema.ID,
     input: { id?: SessionMessage.ID; delivery?: SessionInbox.Delivery },
   ) {
-    yield* get(sessionID)
+    const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     const inputID = input.id ?? SessionMessage.ID.create()
     return yield* SessionInbox.serialized(
       sessionID,
@@ -323,11 +335,13 @@ export const make = Effect.fn("Session.make")(function* () {
     ).pipe(Effect.catchTag("SessionInbox.LifecycleConflict", () => new CompactionConflictError({ sessionID, inputID })))
   })
   const wait = Effect.fn("Session.wait")(function* (sessionID: SessionSchema.ID) {
-    yield* get(sessionID)
+    const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     yield* execution.awaitIdle(sessionID)
   })
   const resume = Effect.fn("Session.resume")(function* (sessionID: SessionSchema.ID) {
-    yield* get(sessionID)
+    const session = yield* get(sessionID)
+    yield* SessionExecutionKind.requireNative(session)
     yield* execution.resume(sessionID)
   })
   const synthetic = Effect.fn("Session.synthetic")(
@@ -344,7 +358,8 @@ export const make = Effect.fn("Session.make")(function* () {
     ) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
-          yield* get(sessionID)
+          const session = yield* get(sessionID)
+          yield* SessionExecutionKind.requireNative(session)
           const inputID = input.id ?? SessionMessage.ID.create()
           const admittedInput = {
             type: "synthetic",
@@ -374,7 +389,13 @@ export const make = Effect.fn("Session.make")(function* () {
   )
   const interrupt = Effect.fn("Session.interrupt")(
     (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean; readonly awaitSettlement?: boolean }) =>
-      Effect.uninterruptible(execution.interrupt(sessionID, options)),
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const session = yield* get(sessionID)
+          yield* SessionExecutionKind.requireNative(session)
+          return yield* execution.interrupt(sessionID, options)
+        }),
+      ),
   )
   // Revert transitions share the inbox lock with admission and delivery, and run to completion once they hold it:
   // an interrupted restore would leave files partly reverted with no durable record of the revert.
@@ -387,6 +408,7 @@ export const make = Effect.fn("Session.make")(function* () {
       Effect.uninterruptible(
         Effect.gen(function* () {
           const session = yield* get(sessionID)
+          yield* SessionExecutionKind.requireNative(session)
           if (yield* execution.isActive(sessionID)) return yield* new BusyError({ sessionID })
           return yield* operation(session)
         }),

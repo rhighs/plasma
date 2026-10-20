@@ -21,6 +21,7 @@ Made by Superaligned · Bun monorepo · TypeScript · macOS and Linux · `github
 - [Configuration](#configuration)
   - [Annotated example](#annotated-example)
   - [Configuration reference](#configuration-reference)
+  - [Server-owned Codex and Claude harnesses](docs/harnesses.md)
   - [TUI settings](#tui-settings)
   - [Environment variables](#environment-variables)
 - [Features](#features)
@@ -368,6 +369,7 @@ The model IDs and the MCP URL are placeholders; the keys and shapes are real.
 | `permissions` | list of `{action, resource, effect}` | `[]` | Global rules, appended to every agent's rules. See [Autonomy and permissions](#autonomy-and-permissions). |
 | `agents` | map of agent ID → agent | — | Built-in overrides and new agents. See [`agents.<id>`](#agentsid). |
 | `commands` | map of name → `{template, description?, agent?, model?, subagent?}` | — | Prompt templates for the `/` list. |
+| `harness` | `{enabled?, default?, providers?}` | disabled | Server-owned Codex and Claude Code CLI selection. Profiles and executables remain server-local. See [server-owned harnesses](docs/harnesses.md). |
 | `mcp` | `{timeout?: {startup, catalog, execution}, servers?: {…}}` | — | MCP servers. See [MCP servers](#mcp-servers). |
 | `hooks` | map of event → list of `{command, matcher?, timeout?}` | — | See [Lifecycle hooks](#lifecycle-hooks). |
 | `workflow.verify` | list of shell commands | `[]` | Gate commands for workflows (tests, typecheck, lint). |
@@ -976,6 +978,7 @@ This section is written for coding agents that install, configure or change supe
 | `docs/workflows.md` | Workflows, tasks, mailbox, hooks. |
 | `docs/cheatsheet.md` | Every keybind (with its ID) and slash command. |
 | `docs/settings.md`, `docs/skills.md`, `docs/themes.md` | Settings page, skill locations, theme sources. |
+| `docs/harnesses.md` | Server-owned Codex and Claude Code configuration, state, recovery, and real-CLI test lane. |
 | `docs/upstream.md` | Upstream relationship and intentional divergences. |
 | `packages/schema/src/config.ts` | The config schema itself. |
 | `GET /openapi.json` | The live API schema of a running server (`supercode api` calls it). |

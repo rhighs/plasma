@@ -1,6 +1,7 @@
 import type { Supercode } from "./client.js"
 
 export * from "./generated/index.js"
+export type { ConfigPublicEntry as ConfigEntry } from "./generated/types.js"
 export { Supercode } from "./client.js"
 export type {
   AgentApi,

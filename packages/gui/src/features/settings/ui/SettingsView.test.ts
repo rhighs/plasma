@@ -2,16 +2,10 @@
 import { act, createElement, type ComponentProps } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { loadProjectProviderSettings } from "../../sessions/model/projectProviders"
 import { invoke } from "@tauri-apps/api/core"
-import { ask } from "@tauri-apps/plugin-dialog"
 import { SettingsView } from "./SettingsView"
 import { rememberNotificationProjects } from "../../notifications/model/notificationProjects"
 import { SETTINGS_INDEX, SETTINGS_SECTIONS, type SettingsSectionId } from "../model/settings"
-import { providerAccounts, saveProviderAccount } from "../../providers/model/providerAccounts"
-import { clearCachedRateLimits, setCachedRateLimits } from "../../providers/model/rateLimitsCache"
-import { HARNESSES, HARNESS_TITLE } from "../../sessions/model/session"
-import { saveMaskEmails, saveShowRemainingUsage } from "../model/displayPrefs"
 import { createAssistant, findAssistant, assistantLook, updateAssistant } from "../../assistants/model/assistant"
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -25,15 +19,6 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }))
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }))
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => true) }))
-vi.mock("../../../integrations/harness/core/availability", () => ({
-  isHarnessAvailable: (id: string) => id === "claude" || id === "cursor",
-  hasProbedHarnessAvailability: () => true,
-  getHarnessAvailabilitySnapshot: () => 0,
-  subscribeHarnessAvailability: () => () => {},
-  probeHarnessAvailability: async () => {},
-  harnessUnavailableHint: () => "",
-}))
 
 let container: HTMLDivElement
 let root: Root
@@ -85,11 +70,9 @@ beforeEach(() => {
   onSelectSection = vi.fn()
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined)
 })
-
 afterEach(async () => {
   await act(async () => root.unmount())
   container.remove()
-  clearCachedRateLimits()
   localStorage.clear()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -122,95 +105,6 @@ describe("settings pages", () => {
       })),
     )
     expect(toggle(assistant.id).getAttribute("aria-checked")).toBe("false")
-  })
-
-  it("blurs account emails by default and hides them when settings reopen", async () => {
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
-      if (command === "provider_account_identity") {
-        const { provider } = args as { provider: string }
-        return { email: `${provider}@example.com`, plan: "Pro" }
-      }
-      return undefined
-    })
-    await render("providers")
-
-    const emails = container.querySelectorAll<HTMLButtonElement>('[aria-label="Reveal email"]')
-    expect(emails).toHaveLength(2)
-    expect([...emails].every((email) => email.querySelector("span")?.className.includes("blur-[5px]"))).toBe(true)
-    expect(container.textContent).toContain("Pro")
-    await act(async () => emails[0].click())
-    expect(emails[0].getAttribute("aria-label")).toBe("Hide email")
-    expect(emails[0].querySelector("span")?.className).not.toContain("blur")
-    expect(emails[1].getAttribute("aria-label")).toBe("Reveal email")
-    await act(async () => emails[0].click())
-    expect(emails[0].getAttribute("aria-label")).toBe("Reveal email")
-
-    await act(async () => emails[0].click())
-    await render("general")
-    await render("providers")
-    expect(container.querySelector('[aria-label="Hide email"]')).toBeNull()
-    expect(container.querySelectorAll('[aria-label="Reveal email"]')).toHaveLength(2)
-  })
-
-  it("shows used usage and plain emails until the options are turned on", async () => {
-    saveMaskEmails(false)
-    vi.mocked(invoke).mockImplementation(async (command) =>
-      command === "provider_account_identity" ? { email: "user@example.com", plan: "Pro" } : undefined,
-    )
-    setCachedRateLimits("claude", "default", {
-      provider: "claude",
-      session: {
-        usedPercent: 23,
-        windowMinutes: 300,
-        resetsAt: Date.now() + 3_600_000,
-      },
-      weekly: null,
-      monthly: null,
-      resetCredits: null,
-      updatedAt: Date.now(),
-      error: null,
-      status: "ok",
-    })
-
-    await render("providers")
-
-    const used = container.querySelector('[aria-label="5h limit used"]')
-    expect(used?.getAttribute("aria-valuenow")).toBe("23")
-    expect(used?.querySelector("span")?.getAttribute("style")).toBe("width: 23%;")
-    expect(container.textContent).toContain("user@example.com")
-    expect(container.querySelector('[aria-label="Reveal email"]')).toBeNull()
-
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Show remaining usage"]')!.click())
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Mask account emails"]')!.click())
-
-    const remaining = container.querySelector('[aria-label="5h limit remaining"]')
-    expect(remaining?.getAttribute("aria-valuenow")).toBe("77")
-    expect(container.querySelectorAll('[aria-label="Reveal email"]').length).toBeGreaterThan(0)
-  })
-
-  it("shows account usage bars as remaining capacity", async () => {
-    saveShowRemainingUsage(true)
-    setCachedRateLimits("claude", "default", {
-      provider: "claude",
-      session: {
-        usedPercent: 23,
-        windowMinutes: 300,
-        resetsAt: Date.now() + 3_600_000,
-      },
-      weekly: null,
-      monthly: null,
-      resetCredits: null,
-      updatedAt: Date.now(),
-      error: null,
-      status: "ok",
-    })
-
-    await render("providers")
-
-    const bar = container.querySelector('[aria-label="5h limit remaining"]')
-    expect(bar?.getAttribute("aria-valuenow")).toBe("77")
-    expect(bar?.querySelector("span")?.getAttribute("style")).toBe("width: 77%;")
-    expect(bar?.parentElement?.textContent).toContain("77% left")
   })
 
   it("shows background effect choices above scope when artwork is available", async () => {
@@ -254,144 +148,6 @@ describe("settings pages", () => {
       "true",
     )
     expect(container.querySelector(".gradient-blur-background")).not.toBeNull()
-  })
-
-  it("manages named accounts independently for each supported provider", async () => {
-    saveProviderAccount({
-      id: "account-work",
-      provider: "codex",
-      label: "Wrk",
-    })
-    await render("providers")
-
-    expect(container.textContent).toContain("Claude Code")
-    expect(container.textContent).toContain("Codex")
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Rename Default account"]')!.click())
-    const defaultInput = container.querySelector<HTMLInputElement>('[aria-label="Rename Claude Code account"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(defaultInput, "Primary")
-      defaultInput.dispatchEvent(new Event("input", { bubbles: true }))
-    })
-    await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
-    expect(providerAccounts("claude")[0]?.label).toBe("Primary")
-
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Rename Wrk"]')!.click())
-    const input = container.querySelector<HTMLInputElement>('[aria-label="Rename Codex account"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Work")
-      input.dispatchEvent(new Event("input", { bubbles: true }))
-    })
-    await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
-    expect(providerAccounts("codex")[1]?.label).toBe("Work")
-
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remove Work"]')!.click())
-    expect(ask).toHaveBeenCalled()
-    expect(invoke).toHaveBeenCalledWith("provider_account_remove", {
-      provider: "codex",
-      accountId: "account-work",
-    })
-    expect(providerAccounts("codex")).toHaveLength(1)
-  })
-
-  it("validates and stores Codex binary overrides", async () => {
-    let failAutoCodex = false
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
-      const payload = args as { binaryPath?: string } | undefined
-      if (command === "harness_resolve_configured") {
-        return { path: payload?.binaryPath }
-      }
-      if (command === "harness_resolve_codex") {
-        if (failAutoCodex && payload?.binaryPath == null) {
-          throw new Error("Codex auto-detection failed")
-        }
-        return { path: payload?.binaryPath ?? "/auto/codex" }
-      }
-      if (command === "harness_exec") {
-        if (payload?.binaryPath === "/bad/codex") {
-          throw new Error("Codex failed to start")
-        }
-        return "codex-cli 0.156.1"
-      }
-      return undefined
-    })
-    await render("providers")
-
-    const details = container.querySelector<HTMLButtonElement>('[aria-label="Show Codex CLI details"]')!
-    await act(async () => details.click())
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Open Codex CLI location"]')!.click())
-    expect(invoke).toHaveBeenCalledWith("reveal_path", {
-      path: "/auto/codex",
-    })
-
-    const save = async (provider: "Codex", path: string) => {
-      const id = `${provider.toLowerCase()}-binary-path`
-      if (!document.querySelector(`#${id}`)) {
-        if (!document.querySelector(`[aria-label="Edit ${provider} CLI path"]`)) {
-          await act(async () =>
-            container.querySelector<HTMLButtonElement>(`[aria-label^="Show ${provider} CLI details"]`)!.click(),
-          )
-        }
-        await act(async () =>
-          document.querySelector<HTMLButtonElement>(`[aria-label="Edit ${provider} CLI path"]`)!.click(),
-        )
-      }
-      const input = document.querySelector<HTMLInputElement>(`#${id}`)!
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, path)
-        input.dispatchEvent(new Event("input", { bubbles: true }))
-      })
-      await act(async () => input.closest("form")!.requestSubmit())
-    }
-
-    await save("Codex", "/opt/codex/bin/codex")
-    expect(JSON.parse(localStorage.getItem("supercode.providerBinaryPaths.v1") ?? "{}")).toEqual({
-      codex: "/opt/codex/bin/codex",
-    })
-    await act(async () => details.click())
-    expect(document.body.textContent).toContain("/opt/codex/bin/codex")
-    expect(document.body.textContent).toContain("codex-cli 0.156.1")
-    expect(document.body.textContent).toContain("Restart required")
-    await save("Codex", "/bad/codex")
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Codex failed to start")
-    expect(container.textContent).not.toContain("/opt/codex/bin/codex")
-    expect(JSON.parse(localStorage.getItem("supercode.providerBinaryPaths.v1") ?? "{}").codex).toBe(
-      "/opt/codex/bin/codex",
-    )
-    await act(async () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-        .find((button) => button.textContent === "Cancel")!
-        .click(),
-    )
-    expect(document.querySelector('[aria-label="Retry Codex configured path"]')).not.toBeNull()
-
-    failAutoCodex = true
-    await save("Codex", "")
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Codex auto-detection failed")
-    expect(JSON.parse(localStorage.getItem("supercode.providerBinaryPaths.v1") ?? "{}").codex).toBe(
-      "/opt/codex/bin/codex",
-    )
-
-    failAutoCodex = false
-    await save("Codex", "")
-    expect(JSON.parse(localStorage.getItem("supercode.providerBinaryPaths.v1") ?? "{}").codex).toBeUndefined()
-    await act(async () => details.click())
-    expect(document.body.textContent).toContain("/auto/codex")
-    expect(document.body.textContent).toContain("Auto-detected")
-  })
-
-  it("offers manual auto-detect retry when a CLI is missing", async () => {
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "harness_resolve_codex") {
-        throw new Error("Codex CLI not found")
-      }
-      return undefined
-    })
-    await render("providers")
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Show Codex CLI details"]')!.click())
-    const retry = document.querySelector<HTMLButtonElement>('[aria-label="Retry Codex auto-detect"]')!
-    expect(retry).not.toBeNull()
-    await act(async () => retry.click())
-    expect(invoke).toHaveBeenCalledWith("harness_resolve_codex", undefined)
   })
 
   it("reopens, scrolls to, focuses and highlights the same project on a repeated notification settings request", async () => {
@@ -573,40 +329,6 @@ describe("settings pages", () => {
     },
   )
 
-  it("shows path details for every Agent CLI", async () => {
-    await render("providers")
-    expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "harness_exec")).toBe(false)
-    for (const harness of HARNESSES) {
-      expect(container.querySelector(`[aria-label="Show ${HARNESS_TITLE[harness]} CLI details"]`)).not.toBeNull()
-    }
-  })
-
-  it("returns focus to the CLI trigger when the details popover closes", async () => {
-    await render("providers")
-    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Show Codex CLI details"]')!
-    expect(trigger.getAttribute("aria-expanded")).toBe("false")
-    await act(async () => trigger.click())
-    expect(trigger.getAttribute("aria-expanded")).toBe("true")
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
-    })
-    expect(trigger.getAttribute("aria-expanded")).toBe("false")
-    expect(document.activeElement).toBe(trigger)
-  })
-
-  it("keeps location failures separate from CLI check failures", async () => {
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "harness_resolve_codex") return { path: "/auto/codex" }
-      if (command === "harness_exec") return "codex-cli 0.156.1"
-      if (command === "reveal_path") throw new Error("File manager unavailable")
-      return undefined
-    })
-    await render("providers")
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Show Codex CLI details"]')!.click())
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Open Codex CLI location"]')!.click())
-    expect(document.body.textContent).toContain("Could not open the CLI location: File manager unavailable")
-  })
-
   it("only tags rows that search can find", async () => {
     for (const section of SETTINGS_SECTIONS.map((item) => item.id)) {
       if (section === "skills") continue
@@ -671,7 +393,6 @@ describe("settings search", () => {
     expect(options().map((item) => item.querySelector("span")!.textContent)).toEqual([
       "Notifications",
       "Project notifications",
-      "Claude Code hooks",
       "General",
       "Inbox",
     ])
@@ -831,36 +552,5 @@ describe("settings search", () => {
     expect(onSelectSection).not.toHaveBeenCalled()
     const row = container.querySelector('[data-setting-id="sounds"]')!
     expect(row.className).toContain("bg-accent/10")
-  })
-})
-
-describe("providers scope inheritance", () => {
-  async function selectScope(label: string) {
-    const trigger = container.querySelector<HTMLButtonElement>('[aria-label^="Provider defaults scope"]')!
-    await act(async () => trigger.click())
-    const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
-      (node) => node.textContent?.trim() === label,
-    )
-    expect(option).toBeTruthy()
-    await act(async () => option!.click())
-  }
-
-  it("inherits the global default provider and picker visibility in project scope", async () => {
-    localStorage.setItem("supercode.lastModel", JSON.stringify({ harness: "claude", model: "claude:opus-5" }))
-    localStorage.setItem("supercode.hiddenPickerProviders", JSON.stringify(["codex"]))
-    await render("providers")
-
-    await selectScope("repo")
-
-    // A project with no overrides shows the inherited global default provider.
-    const claudeRow = container.querySelector('[aria-label^="Claude Code model"]')!.closest(".settings-row")!
-    const claudeDefault = Array.from(claudeRow.querySelectorAll<HTMLButtonElement>("button")).find(
-      (node) => node.textContent?.trim() === "Default",
-    )
-    expect(claudeDefault).toBeTruthy()
-
-    // Picker visibility inheritance itself is asserted by the global-scope
-    // tests; this project-scope pass only needs the inherited default.
-    expect(loadProjectProviderSettings("repo").hidden ?? []).not.toContain("claude")
   })
 })

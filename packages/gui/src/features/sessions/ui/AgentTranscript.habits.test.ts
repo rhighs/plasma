@@ -5,12 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { appendUser, applyHarnessEvent, stopStreaming } from "../../../integrations/harness/core/apply"
 import { copyMessage } from "../../../platform/tauri/clipboard"
 import { acknowledgeAssistantMessage } from "../../assistants/model/assistantMessaging"
-import {
-  enqueueAssistantSessionCompletion,
-  assistantSessionCompletionMessage,
-} from "../../assistants/model/assistantSessionCompletion"
 import { sanitizeSessionForPersist } from "../data/sessionStore"
-import { newSession, type Block } from "../model/session"
+import { newSession, type Block, type QueuedMessage } from "../model/session"
 import { AgentTranscript } from "./AgentTranscript"
 
 vi.mock("../../../platform/tauri/clipboard", () => ({
@@ -27,6 +23,19 @@ const report: Block = {
   role: "assistant",
   text: "CI failed on main.",
   assistantHabit: { id: "habit", name: "Morning check", at: postedAt },
+}
+
+function legacyCompletionMessage(requestId: string, sessionId: string, result: string): QueuedMessage {
+  return {
+    id: `assistant-completion-${requestId}`,
+    text: `Legacy completion report\n\n${result}`,
+    attachments: [],
+    assistantSessionCompletion: {
+      sessionId,
+      title: "Agent session",
+      status: "completed",
+    },
+  }
 }
 
 beforeEach(() => {
@@ -94,7 +103,7 @@ it("gives a standalone habit report its mascot, name, posting time and response 
 })
 
 it.each(["current", "older"])(
-  "continues the Assistant's reply with a delivered completion report in %s saved chats",
+  "continues the Assistant's reply with a delivered legacy completion report in %s saved chats",
   async (version) => {
     let session = appendUser(newSession("codex", "/tmp"), "Review the API")
     session = applyHarnessEvent(session, {
@@ -102,14 +111,8 @@ it.each(["current", "older"])(
       text: "I have started the review. I will let you know when it finishes.",
     })
     session = stopStreaming(session)
-    const notification = assistantSessionCompletionMessage({
-      requestId: "review",
-      sessionId: "worker",
-      project: "/tmp",
-      prompt: "Review the API",
-      outcome: { status: "completed", text: "The API fix passed all tests." },
-    })
-    session = enqueueAssistantSessionCompletion(session, notification)
+    const notification = legacyCompletionMessage("review", "worker", "The API fix passed all tests.")
+    session = { ...session, queuedMessages: [notification], queueStatus: "active" }
     session = acknowledgeAssistantMessage(session, notification, {
       mode: "new-turn",
       cards: {
@@ -186,14 +189,8 @@ it.each(["current", "older"])(
       expect(previousTurn.textContent).toContain("Captain Awesome")
       expect(previousTurn.textContent).not.toContain("worked for")
     }
-    const notification = assistantSessionCompletionMessage({
-      requestId: "review",
-      sessionId: "worker",
-      project: "/tmp",
-      prompt: "Quick review",
-      outcome: { status: "completed", text: "The checkout is clean." },
-    })
-    session = acknowledgeAssistantMessage(enqueueAssistantSessionCompletion(session, notification), notification, {
+    const notification = legacyCompletionMessage("review", "worker", "The checkout is clean.")
+    session = acknowledgeAssistantMessage({ ...session, queuedMessages: [notification], queueStatus: "active" }, notification, {
       mode: "new-turn",
       cards: {
         internal: true,

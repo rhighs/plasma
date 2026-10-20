@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { invoke } from "@tauri-apps/api/core"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { forgetHarnessSession } from "../../integrations/harness/core/registry"
-import { killAllChildren } from "../../integrations/harness/core/child"
 import { newSession } from "../../features/sessions/model/session"
 import { newTab } from "../../features/workspace/model/layout"
 import {
@@ -45,9 +44,6 @@ vi.mock("../../integrations/harness/core/registry", () => ({
   bindHarnessSession: vi.fn(),
   isLiveHarness: vi.fn(),
   forgetHarnessSession: vi.fn().mockResolvedValue(undefined),
-}))
-vi.mock("../../integrations/harness/core/child", () => ({
-  killAllChildren: vi.fn().mockResolvedValue(undefined),
 }))
 
 describe("project choices through lifecycle saves", () => {
@@ -214,7 +210,6 @@ describe("closing a busy window", () => {
       await closeBusyWindow()
       expect(ask).toHaveBeenCalled()
       expect(forgetHarnessSession).toHaveBeenCalledWith("claude", session.id)
-      expect(killAllChildren).not.toHaveBeenCalled()
       expect(invoke).toHaveBeenCalledWith("destroy_window")
       expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "confirm_quit")).toBe(false)
     } finally {
@@ -228,7 +223,6 @@ describe("closing a busy window", () => {
     try {
       await closeBusyWindow()
       expect(forgetHarnessSession).not.toHaveBeenCalled()
-      expect(killAllChildren).not.toHaveBeenCalled()
       expect(invoke).not.toHaveBeenCalled()
     } finally {
       release()

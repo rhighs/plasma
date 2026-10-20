@@ -81,7 +81,6 @@ describe.each([
     true,
     "supercode:grid-arcade-enabled-change",
   ],
-  ["supercode.claudeHooks", settings.loadClaudeHooks, settings.saveClaudeHooks, true, undefined],
   ["supercode.bodyGlass", appearance.loadBodyGlass, appearance.saveBodyGlass, appearance.BODY_GLASS_DEFAULT, undefined],
   ["supercode.projectRailOpen", appearance.loadProjectRailOpen, appearance.saveProjectRailOpen, true, undefined],
   [

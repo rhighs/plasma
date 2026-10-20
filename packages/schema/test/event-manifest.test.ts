@@ -6,6 +6,7 @@ import {
   Credential,
   FileSystem,
   Form,
+  Harness,
   Integration,
   Permission,
   PersistentPty,
@@ -111,6 +112,23 @@ describe("public event manifest", () => {
   test("derives durable definitions from explicit definition durability", () => {
     expect(Array.from(EventManifest.Durable.keys()).toSorted()).toEqual(
       [
+        "harness.bound.1",
+        "harness.conversation.identified.1",
+        "harness.launch.admitted.1",
+        "harness.launch.ended.1",
+        "harness.launch.recovery-required.1",
+        "harness.run.admitted.1",
+        "harness.run.dispatch-intended.1",
+        "harness.run.dispatch-acknowledged.1",
+        "harness.run.dispatch-indeterminate.1",
+        "harness.run.terminalized.1",
+        "harness.transcript.appended.1",
+        "harness.interaction.requested.1",
+        "harness.interaction.settled.1",
+        "harness.interaction.settled.2",
+        "harness.interaction.cancelled.1",
+        "harness.work.observed.1",
+        "harness.work.settled.1",
         "session.created.1",
         "session.deleted.2",
         "session.agent.selected.1",
@@ -167,6 +185,12 @@ describe("public event manifest", () => {
       SessionEvent.UsageRecorded,
       SessionEvent.MessageContentUpdated,
     ])
+    expect(Harness.Event.DurableDefinitions).toEqual([
+      ...Harness.Event.Definitions.filter((definition) => definition.durability === "durable"),
+      Harness.Event.Interaction.Settled,
+      Harness.Event.Interaction.SettledV1,
+    ])
+    expect(Harness.Event.EphemeralDefinitions).toEqual([Harness.Event.Interaction.Resolved])
     expect(EventManifest.Durable.get("session.forked.2")).toBe(SessionEvent.ForkedV2)
     expect(EventManifest.Durable.get("session.forked.3")).toBe(SessionEvent.Forked)
     expect(EventManifest.Latest.get("session.forked")).toBe(SessionEvent.Forked)

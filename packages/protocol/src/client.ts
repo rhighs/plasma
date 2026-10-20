@@ -40,6 +40,7 @@ export const groupNames = {
   "server.agent": "agent",
   "server.plugin": "plugin",
   "server.session": "session",
+  "server.harness": "harness",
   "server.message": "message",
   "server.model": "model",
   "server.generate": "generate",

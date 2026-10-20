@@ -114,7 +114,7 @@ impl PtyHost {
         // Quit and `Drop` both exit the process, so the SIGKILL has to land
         // before this returns. `terminate`'s detached escalate thread never gets
         // to run, and every shell is its own `setsid` session that outlives us.
-        crate::harness::terminate_all(&pids);
+        crate::process::terminate_all(&pids);
     }
 }
 
@@ -268,7 +268,7 @@ fn spawn_unix(
         .env("COLORTERM", "truecolor")
         .env("COLORFGBG", "15;0")
         .env("TERM_PROGRAM", "Supercode")
-        .env("PATH", crate::harness::gui_search_path());
+        .env("PATH", crate::process::gui_search_path());
     if let Some(home) = dirs_home() {
         cmd.env("HOME", &home);
     }
@@ -399,7 +399,7 @@ fn spawn_windows(
     cmd.env("COLORTERM", "truecolor");
     cmd.env("COLORFGBG", "15;0");
     cmd.env("TERM_PROGRAM", "Supercode");
-    cmd.env("PATH", crate::harness::gui_search_path());
+    cmd.env("PATH", crate::process::gui_search_path());
     if let Some(home) = dirs_home() {
         cmd.env("HOME", &home);
         cmd.env("USERPROFILE", &home);

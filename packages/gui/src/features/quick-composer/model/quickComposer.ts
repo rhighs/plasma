@@ -1,5 +1,5 @@
 import { parseQuickAttachments } from "./quickAttachments"
-import { isHarnessAvailable } from "../../../integrations/harness/core/availability"
+import { isServerHarnessReady } from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import { invoke } from "@tauri-apps/api/core"
 import { IS_MAC } from "../../../platform/tauri/platform"
 import { loadQuickComposerShortcut } from "../../settings/model/settings"
@@ -34,15 +34,16 @@ import {
 export const QUICK_COMPOSER_LAUNCH_EVENT = "quick_composer_launch"
 /** The panel hears this every time the shortcut brings it up. */
 export const QUICK_COMPOSER_SHOWN_EVENT = "quick_composer_shown"
-/** The panel asks workspace windows for the model lists their CLIs reported. */
+/** The panel asks workspace windows for server-reported model and readiness state. */
 export const QUICK_COMPOSER_CATALOG_REQUEST_EVENT = "quick_composer_catalog_request"
-/** Workspace windows answer with every live catalog they hold. */
+/** Workspace windows answer with the server catalog they hold. */
 export const QUICK_COMPOSER_CATALOG_EVENT = "quick_composer_catalog"
 
 const LAST_PROJECT_KEY = "supercode.quickComposerProject"
 
 /** Live model lists keyed by harness, as a workspace window knows them. */
 export type QuickCatalog = {
+  directory?: string
   models: Partial<Record<HarnessId, AgentModel[]>>
   availableHarnesses: HarnessId[]
 }
@@ -124,24 +125,27 @@ export function parseQuickLaunch(value: unknown): QuickLaunch | null {
 }
 
 /**
- * The panel is its own webview, so the catalogs a workspace window loaded
- * from each CLI are not in its memory. Only live ones travel: the built-in
- * fallback lists are already bundled on both sides.
+ * The panel is its own webview, so it receives the server catalog and
+ * readiness snapshot from a workspace window instead of probing locally.
  */
-export function liveQuickCatalog(): QuickCatalog {
+export function liveQuickCatalog(directory?: string): QuickCatalog {
   const catalog: QuickCatalog["models"] = {}
   for (const harness of HARNESSES) {
     if (hasLiveCatalog(harness)) catalog[harness] = modelsFor(harness)
   }
   return {
+    ...(directory ? { directory } : {}),
     models: catalog,
-    availableHarnesses: HARNESSES.filter(isHarnessAvailable),
+    availableHarnesses: HARNESSES.filter(
+      (harness) => harness === "supercode" || isServerHarnessReady(harness, directory),
+    ),
   }
 }
 
-export function applyQuickCatalog(value: unknown): HarnessId[] | null {
+export function applyQuickCatalog(value: unknown, directory?: string): HarnessId[] | null {
   if (!value || typeof value !== "object") return null
   const raw = value as Record<string, unknown>
+  if (raw.directory !== directory) return null
   if (!raw.models || typeof raw.models !== "object" || !Array.isArray(raw.availableHarnesses)) return null
   for (const [harness, models] of Object.entries(raw.models)) {
     if (!isHarnessId(harness) || !Array.isArray(models)) continue

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Attachment } from "../../../features/sessions/model/session"
 import { ATTACHMENT_ONLY_PROMPT, attachmentPathText, promptBlocks } from "../../../features/sessions/model/attachments"
-import { buildClaudeUserMessage } from "../providers/claude/claudeProtocol"
 
 const document: Attachment = {
   id: "document",
@@ -29,11 +28,6 @@ const folder: Attachment = {
   kind: "file",
   size: 4096,
   path: "/tmp/reports",
-}
-
-function claudeContent(text: string, attachments: Attachment[]) {
-  const result = buildClaudeUserMessage({ text, attachments })
-  return (result.message as { content: unknown[] }).content
 }
 
 describe("native file attachment formats", () => {
@@ -65,12 +59,8 @@ describe("native file attachment formats", () => {
     expect(promptBlocks("", [folder])).toEqual([{ type: "text", text: ATTACHMENT_ONLY_PROMPT }, ...expected])
   })
 
-  it("gives a folder to Claude and OpenCode as a path they can read", () => {
+  it("gives a folder to the server as a path it can read", () => {
     const folderText = expect.stringContaining("Attached folder")
-    expect(claudeContent("look", [folder])).toEqual([
-      { type: "text", text: "look" },
-      { type: "text", text: folderText },
-    ])
     expect(promptBlocks("look", [folder])).toEqual([
       { type: "text", text: "look" },
       { type: "text", text: folderText },
@@ -80,10 +70,6 @@ describe("native file attachment formats", () => {
 
 describe("attachment-only turns", () => {
   it("tells the model to read the attachments in the light of the conversation", () => {
-    expect(claudeContent("", [document])[0]).toEqual({
-      type: "text",
-      text: ATTACHMENT_ONLY_PROMPT,
-    })
     expect(promptBlocks("", [document])[0]).toEqual({
       type: "text",
       text: ATTACHMENT_ONLY_PROMPT,
@@ -95,50 +81,59 @@ describe("attachment-only turns", () => {
   })
 
   it("treats a whitespace-only draft as no text at all", () => {
-    expect(claudeContent("  ", [document])[0]).toEqual({
+    expect(promptBlocks("  ", [document])[0]).toEqual({
       type: "text",
       text: ATTACHMENT_ONLY_PROMPT,
     })
   })
 
   it("leaves a real message, and a turn with nothing attached, untouched", () => {
-    expect(claudeContent("Review", [document])[0]).toEqual({
+    expect(promptBlocks("Review", [document])[0]).toEqual({
       type: "text",
       text: "Review",
     })
     // No attachment means no stand-in, so a bare turn stays bare.
     expect(promptBlocks("")).toEqual([])
     expect(promptBlocks("   ")).toEqual([])
-    expect(claudeContent("", [])).toEqual([])
   })
 })
 
-describe("file paths in native harness prompts", () => {
+describe("file paths in server prompts", () => {
   it.each([
     ["report.pdf", "application/pdf", "file"],
     ["transcript.md", "text/markdown", "file"],
     ["server.log", "text/plain", "file"],
     ["recording.wav", "audio/wav", "audio"],
     ["archive.zip", "application/zip", "file"],
-  ] as const)("delivers %s in Claude and ACP prompts", (name, mimeType, kind) => {
+  ] as const)("delivers %s as a resource link", (name, mimeType, kind) => {
     const file = { ...document, name, mimeType, kind, path: `/tmp/${name}` }
-    const expected = `Attached file (read from disk): ${JSON.stringify(file.path)}`
-    expect(claudeContent("", [file])).toEqual([
+    expect(promptBlocks("", [file])).toEqual([
       { type: "text", text: ATTACHMENT_ONLY_PROMPT },
-      { type: "text", text: expected },
+      {
+        type: "resource_link",
+        uri: `file://${file.path}`,
+        name,
+        mimeType,
+        size: file.size,
+      },
     ])
   })
 
-  it("preserves native images alongside documents without duplicate path inputs", () => {
-    expect(claudeContent("Review", [image, document])).toEqual([
+  it("preserves images alongside documents without duplicate path inputs", () => {
+    expect(promptBlocks("Review", [image, document])).toEqual([
       { type: "text", text: "Review" },
       {
         type: "image",
-        source: { type: "base64", media_type: "image/png", data: "YWJj" },
+        mimeType: "image/png",
+        data: "YWJj",
+        uri: "file:///tmp/screenshot.png",
       },
       {
-        type: "text",
-        text: 'Attached file (read from disk): "/tmp/report.pdf"',
+        type: "resource_link",
+        uri: "file:///tmp/report.pdf",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        size: 100,
       },
     ])
   })
@@ -152,9 +147,15 @@ describe("file paths in native harness prompts", () => {
       path: "/tmp/drawing.svg",
     },
   ])("falls back for an image that cannot be embedded: $name", (file) => {
-    expect(claudeContent("", [file])).toEqual([
+    expect(promptBlocks("", [file])).toEqual([
       { type: "text", text: ATTACHMENT_ONLY_PROMPT },
-      { type: "text", text: attachmentPathText(file) },
+      {
+        type: "resource_link",
+        uri: `file://${file.path}`,
+        name: file.name,
+        mimeType: file.mimeType,
+        size: file.size,
+      },
     ])
   })
 
@@ -167,7 +168,6 @@ describe("file paths in native harness prompts", () => {
   )
   it("reports a missing source instead of silently dropping an attachment", () => {
     const files = [{ ...document, path: undefined }]
-    const builders = [() => claudeContent("Review", files), () => promptBlocks("Review", files)]
-    for (const build of builders) expect(build).toThrow(/report\.pdf.*no local file path/)
+    expect(() => promptBlocks("Review", files)).toThrow(/report\.pdf.*no local file path/)
   })
 })

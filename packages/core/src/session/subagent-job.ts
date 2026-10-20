@@ -224,7 +224,8 @@ export const make: Effect.Effect<
                 const cancelled = yield* jobs.cancel(sessionID, { generation })
                 const current = yield* sessions.get(sessionID).pipe(Effect.option)
                 const intent = current._tag === "Some" ? current.value.resume : undefined
-                if (intent?.taskID === recovery.taskID) yield* sessions.interrupt(sessionID, { awaitSettlement: true })
+                if (intent?.taskID === recovery.taskID)
+                  yield* sessions.interrupt(sessionID, { awaitSettlement: true }).pipe(Effect.orDie)
                 if (cancelled?.notificationID) yield* jobs.completeBackground(cancelled.notificationID)
               }),
           )
@@ -338,7 +339,7 @@ export const make: Effect.Effect<
     const job = yield* jobs.cancel(sessionID, taskID === undefined ? undefined : { generation: taskID })
     if (taskID !== undefined && job === undefined) return "cancelled" as const
     // A subsequent explicit resume must see the terminal child, not its interruption cleanup.
-    const interrupted = yield* sessions.interrupt(sessionID, { awaitSettlement: true })
+    const interrupted = yield* sessions.interrupt(sessionID, { awaitSettlement: true }).pipe(Effect.orDie)
     if (job?.status === "cancelled" && job.recovery?.kind === "subagent" && job.recovery.taskID !== null)
       yield* tasks.settle(sessionID, {
         status: "cancelled",
@@ -382,7 +383,7 @@ export function bound<E>(
       duration: Duration.millis(timeout),
       orElse: () =>
         services.jobs.wait({ id: recovery.childSessionID }).pipe(
-          Effect.andThen(services.sessions.interrupt(recovery.childSessionID)),
+          Effect.andThen(services.sessions.interrupt(recovery.childSessionID).pipe(Effect.orDie)),
           Effect.forkIn(services.scope),
           Effect.andThen(
             Effect.fail(

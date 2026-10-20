@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { bindHarnessSession, forgetHarnessSession, isLiveHarness } from "../../integrations/harness/core/registry"
-import { killAllChildren } from "../../integrations/harness/core/child"
 import {
   hasInFlightSessions,
   inFlightRefs,
@@ -308,14 +307,19 @@ async function loadResumedWorkspaceOnce(): Promise<ResumedWorkspace | null> {
 
 export function bindResumedSessions(sessions: Session[]): void {
   for (const session of sessions) {
-    if (session.worktreeRemoved || !session.providerSessionId || !isLiveHarness(session.harness)) continue
+    if (
+      session.worktreeRemoved ||
+      !session.providerSessionId ||
+      !isLiveHarness(session.harness, session.serverHarnessProvider)
+    )
+      continue
     bindHarnessSession(
       session.harness,
       session.id,
       session.providerSessionId,
       sessionWorkCwd(session),
-      session.providerAccountId,
       session.blocks,
+      session.serverHarnessProvider,
     )
   }
 }
@@ -434,7 +438,7 @@ async function confirmAndCloseWindow(
     quitting = true
     try {
       await persistQuitState(sessions, tabs, activeTabId, projectCwd, memory, "quit", projectTerminals, lastDockSide)
-      await reapWindowRuntime(sessions, tabs, projectTerminals, false)
+      await reapWindowRuntime(sessions, tabs, projectTerminals)
       await closeCurrentWindow()
     } catch {
       quitting = false
@@ -448,7 +452,6 @@ export async function reapWindowRuntime(
   sessions: Session[],
   tabs: WorkspaceTab[],
   projectTerminals: ProjectTerminalDock[] = [],
-  includeAllChildren = true,
 ): Promise<void> {
   await Promise.all(
     sessions.map((session) =>
@@ -456,9 +459,6 @@ export async function reapWindowRuntime(
     ),
   )
   await Promise.all([...terminalFileIds(tabs), ...projectTerminalFileIds(projectTerminals)].map((id) => killPty(id)))
-  // Catalog probes, title generators, and usage scrapers are not session
-  // children. Drop them so an unused Pi/Codex probe cannot outlive the window.
-  if (includeAllChildren) await killAllChildren().catch(() => undefined)
 }
 
 function terminalFileIds(tabs: WorkspaceTab[]): string[] {

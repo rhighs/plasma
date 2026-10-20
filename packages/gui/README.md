@@ -21,11 +21,17 @@ For release maintainers, [releasing](docs/releasing.md) describes the build matr
 
 ## Status
 
-The GUI has a Supercode adapter that connects to the local server through `@supercode/client`, discovers configured providers and models, and runs server-owned sessions. Claude Code and Codex CLI adapters also remain available. The desktop client does not start the Supercode server itself.
+The GUI is a Supercode server client. It connects to the local server through `@supercode/client`, discovers configured providers and models, and renders and controls server-owned sessions. It does not start the Supercode server itself.
 
-Use `/models` to browse models and `/connect` (or **Connect provider** in the picker) to connect providers with an API key or sign-in, including custom model endpoints. See [provider setup](docs/providers.md).
+Use `/models` to browse models and `/connect` (or **Connect provider** in the picker) to connect regular Supercode model providers with an API key or sign-in, including custom model endpoints. Those flows do not configure Codex or Claude Code harnesses; see [server-owned harnesses](../../docs/harnesses.md). See [provider setup](docs/providers.md).
 
-The port is still in progress: some session activity and other surfaces are incomplete. The app has its own identity (`dev.supercode.gui`), settings, and session database; it does not migrate another application's data. The native executable is `supercode-gui` (`supercode-gui.exe` on Windows). Legacy SSH host auto-installation is unavailable; local Supercode service discovery and the retained CLI adapters are the supported starting points.
+The port is still in progress: some session activity and other surfaces are incomplete. The app has its own identity (`dev.supercode.gui`), settings, and session database; it does not migrate another application's data. The native executable is `supercode-gui` (`supercode-gui.exe` on Windows). Legacy SSH host auto-installation is unavailable; local Supercode service discovery is the supported starting point.
+
+### Server-owned harnesses
+
+Codex and Claude Code are owned by the server, not the desktop app. The server selects the executable, reads its local configuration and absolute profile path, uses the server-local authentication context for launch, starts and stops the contained process, and retains the durable conversation binding. The GUI never launches a provider process, probes a local binary, sends credentials or profile paths, or imports a provider profile.
+
+The GUI renders the server's redacted readiness, atomic snapshot, durable replay, and live updates through the public client contract. An unmarked historical local Codex or Claude record is a transcript-only legacy archive; opening one cannot create, bind, import, resume, or recover a server harness process. A GUI reconnect or disconnect never transfers process ownership. If the server marks an unfinished provider delivery `recovery-required`, the GUI presents that state but does not replay or resume it; recovery is not silently automatic.
 
 ## Install the prerequisites
 
@@ -122,7 +128,7 @@ bun run dev service start
 
 The GUI discovers the live `local` or `stable` service registration under `~/.local/state/supercode/` (`%USERPROFILE%\.local\state\supercode\` on Windows). Use `/connect` in the GUI or **Connect provider** in its model picker, then choose a model under Supercode. Provider connections are shared with the TUI's `/connect` and `/settings` flows described in the [root quickstart](../../README.md#quickstart-5-minutes). To stop the source-run service later, run `bun run dev service stop`.
 
-You can open the GUI without a server or provider credentials. Agent execution requires a configured Supercode server, or a separately installed and authenticated Claude Code/Codex CLI. No `.env` file is required just to build and open the GUI.
+You can open the GUI without a server or provider credentials. Agent execution requires a configured Supercode server. The GUI has no local Codex or Claude Code fallback, even when either CLI is installed and authenticated on the desktop machine. No `.env` file is required just to build and open the GUI.
 
 ## Build and install the desktop app
 

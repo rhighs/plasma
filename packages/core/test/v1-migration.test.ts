@@ -65,6 +65,7 @@ const session = (
   time_idle: null,
   time_viewed: null,
   idle_outcome: null,
+    execution_kind: "native",
   time_compacting: 3,
   time_archived: null,
   time_suspended: null,

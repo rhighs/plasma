@@ -1,10 +1,10 @@
 import { stopStreaming } from "../../../integrations/harness/core/apply"
-import { forgetHarnessSession } from "../../../integrations/harness/core/registry"
+import { deleteHarnessSession, forgetHarnessSession } from "../../../integrations/harness/core/registry"
 import { buildDeterministicHandoff, completeHandoff, isPreparingHandoff, sessionChildHarnesses } from "./handoff"
 import { flushSessionCheckpoint } from "./checkpoint"
 import { isFilesystemTab, type WorkspaceTab } from "../../workspace/model/layout"
 import { orchestrator } from "../../orchestration/model/orchestration"
-import { newSession, type HarnessId, type RuntimeMode, type Session } from "./session"
+import { newSession, serverHarnessProvider, type HarnessId, type RuntimeMode, type Session } from "./session"
 import {
   deleteSession,
   setSessionArchived,
@@ -117,8 +117,20 @@ async function removeSession(
   }
   const harnesses: HarnessId[] = stopped ? sessionChildHarnesses(stopped) : [options.replacement.harness ?? "claude"]
   if (options.mode === "delete") {
-    // Release native processes before deleting the record, so a following
-    // worktree removal cannot race fire-and-forget cleanup.
+    const provider = stopped && serverHarnessProvider(stopped)
+    if (stopped && provider) {
+      await deleteHarnessSession({
+        harness: stopped.harness,
+        sessionId,
+        serverHarnessProvider: provider,
+        providerSessionId: stopped.providerSessionId,
+        cwd: stopped.cwd,
+        neverAdmitted:
+          !stopped.providerSessionId && stopped.blocks.length === 0 && !stopped.queuedMessages?.length && !stopped.busy,
+      })
+    }
+    // Release local bindings only after a server-owned session has accepted
+    // its destructive control request, so a local delete cannot orphan it.
     await Promise.all(harnesses.map((harness) => forgetHarnessSession(harness, sessionId)))
   }
 

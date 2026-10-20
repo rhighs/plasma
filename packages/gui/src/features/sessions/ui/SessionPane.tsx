@@ -18,9 +18,15 @@ import { LinkedWorkItemUpdateNotice } from "../../inbox/ui/LinkedWorkItemUpdateN
 import { SessionReview } from "./SessionReview"
 import { sessionEditPaths } from "../model/checkpointEdits"
 import { PromptOutline } from "./PromptOutline"
-import { canCompactHarnessContext, type ApprovalDecision, type UserQuestionReply } from "../../../integrations/harness"
+import {
+  canCompactHarnessContext,
+  canRunHarnessTextPrompt,
+  type ApprovalDecision,
+  type UserQuestionReply,
+} from "../../../integrations/harness"
 import { looksLikeProject, type RecentProject } from "../../projects/model/recents"
 import {
+  isLegacyReadOnlyHarnessSession,
   sessionDisplayTitle,
   sessionDraftBlock,
   sessionWorkCwd,
@@ -35,7 +41,6 @@ import {
   type WorkspaceMode,
   type ComposerTurnOptions,
 } from "../model/session"
-import { sessionHasBtwThreads, supportsBtwHarness } from "../model/btw"
 import { BtwSheet, useBtwConversation } from "./BtwSheet"
 import { AgentTranscript } from "./AgentTranscript"
 import { PooledTranscript, type TranscriptPool } from "./TranscriptPool"
@@ -54,8 +59,6 @@ import { AssistantComposer } from "../../assistants/ui/AssistantComposer"
 import type { LaunchedSessionView } from "../../assistants/model/assistantSpawnedSessions"
 import { ModelControlPills, ModelPicker } from "./ModelPicker"
 import { ContextMeter } from "./ContextMeter"
-import { UsageChips } from "../../../app/shell/UsageFooter"
-import type { RateLimitProvider } from "../../providers/model/rateLimits"
 import { AssistantUsageLimitNotice } from "../../assistants/ui/AssistantUsageLimitNotice"
 import { QuestionForm } from "./QuestionForm"
 import {
@@ -155,7 +158,6 @@ export type SessionPaneProps = {
   onUsageLimitResume: (sessionId: string) => void
   onUsageLimitResumeAtReset: (sessionId: string, enabled: boolean) => void
   onUsageLimitDismiss: (sessionId: string) => void
-  onUsageLimitAccountChange?: (sessionId: string, accountId: string) => void
   onInboxCardDismiss?: (sessionId: string) => void
   onLinkedWorkItemUpdateCardDismiss?: (sessionId: string) => void
   onNoteCardDismiss?: (sessionId: string) => void
@@ -228,7 +230,6 @@ export const SessionPane = memo(function SessionPane(props: SessionPaneProps) {
     )
   return <LocalSessionPane {...props} />
 })
-
 const LocalSessionPane = memo(function LocalSessionPane({
   remoteSession = false,
   remoteFeatures,
@@ -271,7 +272,6 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onUsageLimitResume,
   onUsageLimitResumeAtReset,
   onUsageLimitDismiss,
-  onUsageLimitAccountChange,
   onInboxCardDismiss,
   onLinkedWorkItemUpdateCardDismiss,
   onNoteCardDismiss,
@@ -322,6 +322,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   )
   const recallLastTurnRef = useRef<(() => void) | null>(null)
   const remote = remoteSession
+  const legacyReadOnly = !remote && isLegacyReadOnlyHarnessSession(session)
   // An Assistant's chat is a running conversation; what was said stays said.
   const editLastTurnSupported = !remote && !assistantForSession(session.id) && canEditLastTurn(session)
   const turnRecall = editLastTurnSupported ? lastTurnRecall(session) : null
@@ -395,6 +396,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
       void orchestrator.hydrate(session.id).catch(console.error)
   }, [remote, session.id, session.inboxAsk, session.worktreeRemoved])
   const [quoteRequest, setQuoteRequest] = useState<QuoteRequest>()
+  // The server bridge deliberately does not expose independent text runners.
+  // Do not let a server-owned conversation fall through to the legacy local
+  // Codex/Claude runner for `/btw` requests.
+  const canRunBtw = canRunHarnessTextPrompt(session.harness, session.serverHarnessProvider)
   const btw = useBtwConversation({
     available:
       !remote &&
@@ -404,7 +409,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
       !session.worktreeRemoved &&
       !!onBtwSubmit &&
       !!onBtwRetry &&
-      (supportsBtwHarness(session.harness) || sessionHasBtwThreads(session.blocks)),
+      canRunBtw,
     blocks: session.blocks,
     harness: session.harness,
     managed,
@@ -513,114 +518,136 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const dockComposer = remoteSessionLoading || (!draftBlock && (!isEmpty || inSplit || !!session.inboxAsk || !!agent))
   const composerDockMotion = useComposerDockMotion(dockComposer)
   const draftRef = useRef<string | undefined>(getComposerDraft(session.id))
+  const legacyReadOnlyNotice = legacyReadOnly ? (
+    <p
+      data-legacy-harness-read-only
+      className="mx-1.5 mb-1.5 rounded-md bg-content/5 px-3 py-2 text-xs text-content/65"
+    >
+      This older {session.harness === "claude" ? "Claude Code" : "Codex"} conversation is read-only. Start a new
+      conversation to continue through the Supercode server.
+    </p>
+  ) : null
   const composer = (
-    <Composer
-      key={session.id}
-      disabled={workspaceSwitchingSessionId === session.id}
-      remoteSession={remoteSession}
-      remoteFeatures={remoteFeatures}
-      allowedModelHarnesses={allowedModelHarnesses}
-      enabled={visible}
-      focused={focused && composerFocused && !btw.open}
-      focusToken={composerFocusToken}
-      hotkeys={focused && !btw.open}
-      shell={!dockComposer}
-      harness={session.harness}
-      model={session.model}
-      modelSettings={session.modelSettings}
-      runtimeMode={session.runtimeMode}
-      cwd={session.cwd}
-      executionCwd={workCwd}
-      sessionId={session.id}
-      compactSupported={canCompactHarnessContext(session.harness)}
-      recents={recents}
-      hideProjectPicker={!!session.inboxAsk || (hideProjectPicker ? !showDeckProjectPicker : false)}
-      hideBranchPicker={!!session.inboxAsk || managed}
-      hideTopBar={!!session.inboxAsk}
-      context={session.context}
-      quoteRequest={quoteRequest}
-      initialDraft={
-        draftRef.current ??
-        (session.inboxCard || session.noteCard || session.handoffCard ? undefined : session.composerSeed)
-      }
-      onDraftChange={(text) => {
-        draftRef.current = text
-        setComposerDraft(session.id, text)
-      }}
-      inboxCard={session.inboxCard}
-      noteCard={session.noteCard}
-      handoffCard={session.handoffCard}
-      question={session.pendingQuestion}
-      onQuoteRequestConsumed={acknowledgeQuote}
-      onInboxCardDismiss={() => onInboxCardDismiss?.(session.id)}
-      onNoteCardDismiss={() => onNoteCardDismiss?.(session.id)}
-      onHandoffCardDismiss={() => onHandoffCardDismiss?.(session.id)}
-      onQuestionReply={replyQuestion}
-      onQuestionInteraction={(id) => onQuestionInteraction?.(session.id, id)}
-      onFocus={() => onFocus(session.id)}
-      onCwdChange={(cwd) => onCwdChange(session.id, cwd)}
-      onBranchChange={() => onBranchChange(session.id)}
-      onWorktreeChange={onWorktreeChange ? (tree) => onWorktreeChange(session.id, tree) : undefined}
-      draftWorkspace={
-        !session.inboxAsk &&
-        !session.worktreeRemoved &&
-        !managed &&
-        (remote ? !remoteSessionStarted : (isEmpty || !!session.workspaceMode) && !session.worktreeCwd)
-      }
-      workspaceMode={session.workspaceMode}
-      worktreeBase={session.worktreeBase}
-      onWorkspaceModeChange={(mode, base) => onWorkspaceModeChange(session.id, mode, base)}
-      onWorktreeBaseChange={(base) => onWorktreeBaseChange(session.id, base)}
-      worktreeRemoved={session.worktreeRemoved}
-      onManageWorktrees={onManageWorktrees}
-      onNewTerminal={() => onNewTerminal(session.id)}
-      onModelChange={(harness, model) => {
-        onModelChange(session.id, harness, model)
-        const selected = resolveModel(harness, model)
-        // A new key restarts the animation and its cleanup timer on every pick.
-        const kind = isAstraModel(selected) ? "astra" : isOpus55Model(selected) ? "opus" : null
-        setModelWelcome(kind && { kind, run: ++modelWelcomeSequence.current })
-      }}
-      onModelSettingsChange={(settings) => onModelSettingsChange(session.id, settings)}
-      onRuntimeModeChange={(mode) => onRuntimeModeChange(session.id, mode)}
-      canSaveDraft={
-        (!remote || !!remoteFeatures?.draft) &&
-        !session.busy &&
-        !draftBlock &&
-        !session.inboxAsk &&
-        !session.inboxCard &&
-        !session.noteCard &&
-        !session.handoffCard
-      }
-      onSaveDraft={(text, attachments) => onSaveDraft(session.id, text, attachments)}
-      onSubmit={(text, attachments, options) => {
-        if (!dockComposer) composerDockMotion.captureLaunch()
-        return onSubmit(session.id, text, attachments, options)
-      }}
-      onBtwCommand={btw.openWith}
-      onStop={() => onStop(session.id)}
-      onCompactContext={() => onCompactContext(session.id)}
-      onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}
-      queuedMessages={session.queuedMessages}
-      queueStatus={session.queueStatus}
-      onDeleteQueuedMessage={(messageId) => onDeleteQueuedMessage(session.id, messageId)}
-      onEditQueuedMessage={(messageId, text) => onEditQueuedMessage(session.id, messageId, text)}
-      onQueuedMessageEditingChange={(messageId) => onQueuedMessageEditingChange(session.id, messageId)}
-      onSteerQueuedMessage={(messageId) => onSteerQueuedMessage(session.id, messageId)}
-      onResumeQueue={() => onResumeQueue(session.id)}
-      usageLimit={session.usageLimit}
-      onUsageLimitResume={() => onUsageLimitResume(session.id)}
-      onUsageLimitResumeAtReset={(enabled) => onUsageLimitResumeAtReset(session.id, enabled)}
-      onUsageLimitDismiss={() => onUsageLimitDismiss(session.id)}
-      onOpenFile={onOpenFile}
-      busy={!!session.busy}
-      editLastTurnSupported={editLastTurnSupported}
-      lastTurnRecall={turnRecall}
-      onRecallLastTurnReady={(recall) => {
-        recallLastTurnRef.current = recall
-      }}
-      onEditingLastTurnChange={setEditingLastTurn}
-    />
+    <>
+      {legacyReadOnlyNotice}
+      <Composer
+        key={session.id}
+        disabled={workspaceSwitchingSessionId === session.id || legacyReadOnly}
+        remoteSession={remoteSession}
+        remoteFeatures={remoteFeatures}
+        allowedModelHarnesses={allowedModelHarnesses}
+        enabled={visible}
+        focused={focused && composerFocused && !btw.open}
+        focusToken={composerFocusToken}
+        hotkeys={focused && !btw.open}
+        shell={!dockComposer}
+        harness={session.harness}
+        model={session.model}
+        modelSettings={session.modelSettings}
+        runtimeMode={session.runtimeMode}
+        cwd={session.cwd}
+        executionCwd={workCwd}
+        sessionId={session.id}
+        compactSupported={canCompactHarnessContext(session.harness, session.serverHarnessProvider)}
+        recents={recents}
+        hideProjectPicker={!!session.inboxAsk || (hideProjectPicker ? !showDeckProjectPicker : false)}
+        hideBranchPicker={!!session.inboxAsk || managed}
+        hideTopBar={!!session.inboxAsk}
+        context={session.context}
+        quoteRequest={quoteRequest}
+        initialDraft={
+          draftRef.current ??
+          (session.inboxCard || session.noteCard || session.handoffCard ? undefined : session.composerSeed)
+        }
+        onDraftChange={(text) => {
+          draftRef.current = text
+          setComposerDraft(session.id, text)
+        }}
+        inboxCard={session.inboxCard}
+        noteCard={session.noteCard}
+        handoffCard={session.handoffCard}
+        question={session.pendingQuestion}
+        onQuoteRequestConsumed={acknowledgeQuote}
+        onInboxCardDismiss={() => onInboxCardDismiss?.(session.id)}
+        onNoteCardDismiss={() => onNoteCardDismiss?.(session.id)}
+        onHandoffCardDismiss={() => onHandoffCardDismiss?.(session.id)}
+        onQuestionReply={replyQuestion}
+        onQuestionInteraction={(id) => onQuestionInteraction?.(session.id, id)}
+        onFocus={() => onFocus(session.id)}
+        onCwdChange={(cwd) => {
+          if (!legacyReadOnly) onCwdChange(session.id, cwd)
+        }}
+        onBranchChange={() => {
+          if (!legacyReadOnly) onBranchChange(session.id)
+        }}
+        onWorktreeChange={onWorktreeChange ? (tree) => onWorktreeChange(session.id, tree) : undefined}
+        draftWorkspace={
+          !session.inboxAsk &&
+          !session.worktreeRemoved &&
+          !managed &&
+          (remote ? !remoteSessionStarted : (isEmpty || !!session.workspaceMode) && !session.worktreeCwd)
+        }
+        workspaceMode={session.workspaceMode}
+        worktreeBase={session.worktreeBase}
+        onWorkspaceModeChange={(mode, base) => onWorkspaceModeChange(session.id, mode, base)}
+        onWorktreeBaseChange={(base) => onWorktreeBaseChange(session.id, base)}
+        worktreeRemoved={session.worktreeRemoved}
+        onManageWorktrees={onManageWorktrees}
+        onNewTerminal={() => onNewTerminal(session.id)}
+        onModelChange={(harness, model) => {
+          if (legacyReadOnly) return
+          onModelChange(session.id, harness, model)
+          const selected = resolveModel(harness, model)
+          // A new key restarts the animation and its cleanup timer on every pick.
+          const kind = isAstraModel(selected) ? "astra" : isOpus55Model(selected) ? "opus" : null
+          setModelWelcome(kind && { kind, run: ++modelWelcomeSequence.current })
+        }}
+        onModelSettingsChange={(settings) => {
+          if (!legacyReadOnly) onModelSettingsChange(session.id, settings)
+        }}
+        onRuntimeModeChange={(mode) => {
+          if (!legacyReadOnly) onRuntimeModeChange(session.id, mode)
+        }}
+        canSaveDraft={
+          (!remote || !!remoteFeatures?.draft) &&
+          !session.busy &&
+          !draftBlock &&
+          !session.inboxAsk &&
+          !session.inboxCard &&
+          !session.noteCard &&
+          !session.handoffCard
+        }
+        onSaveDraft={(text, attachments) => onSaveDraft(session.id, text, attachments)}
+        onSubmit={(text, attachments, options) => {
+          if (legacyReadOnly) return false
+          if (!dockComposer) composerDockMotion.captureLaunch()
+          return onSubmit(session.id, text, attachments, options)
+        }}
+        onBtwCommand={canRunBtw ? btw.openWith : undefined}
+        onStop={() => onStop(session.id)}
+        onCompactContext={() => onCompactContext(session.id)}
+        onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}
+        queuedMessages={session.queuedMessages}
+        queueStatus={session.queueStatus}
+        onDeleteQueuedMessage={(messageId) => onDeleteQueuedMessage(session.id, messageId)}
+        onEditQueuedMessage={(messageId, text) => onEditQueuedMessage(session.id, messageId, text)}
+        onQueuedMessageEditingChange={(messageId) => onQueuedMessageEditingChange(session.id, messageId)}
+        onSteerQueuedMessage={(messageId) => onSteerQueuedMessage(session.id, messageId)}
+        onResumeQueue={() => onResumeQueue(session.id)}
+        usageLimit={session.usageLimit}
+        onUsageLimitResume={() => onUsageLimitResume(session.id)}
+        onUsageLimitResumeAtReset={(enabled) => onUsageLimitResumeAtReset(session.id, enabled)}
+        onUsageLimitDismiss={() => onUsageLimitDismiss(session.id)}
+        onOpenFile={onOpenFile}
+        busy={!!session.busy}
+        editLastTurnSupported={editLastTurnSupported}
+        lastTurnRecall={turnRecall}
+        onRecallLastTurnReady={(recall) => {
+          recallLastTurnRef.current = recall
+        }}
+        onEditingLastTurnChange={setEditingLastTurn}
+      />
+    </>
   )
 
   return (
@@ -778,11 +805,11 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     modelSettings={session.modelSettings}
                     pendingQuestion={!!session.pendingQuestion}
                     backgroundTasks={session.backgroundTasks}
-                    onApproval={session.worktreeRemoved ? undefined : approve}
+                    onApproval={session.worktreeRemoved || legacyReadOnly ? undefined : approve}
                     onAddToChat={addSelectionToChat}
                     onSaveNote={notesEnabled ? saveNote : undefined}
                     onSendDraft={
-                      draftBlock
+                      draftBlock && !legacyReadOnly
                         ? (block) =>
                             onSubmit(session.id, block.text, block.attachments ?? [], {
                               draftBlockId: block.id,
@@ -889,6 +916,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
             >
               {agent ? (
                 <>
+                  {legacyReadOnlyNotice}
                   <MessageQueue
                     messages={visibleAssistantCompletionMessages(session)}
                     status={session.queueStatus}
@@ -907,12 +935,6 @@ const LocalSessionPane = memo(function LocalSessionPane({
                   {session.usageLimit ? (
                     <AssistantUsageLimitNotice
                       session={session}
-                      onModelChange={(harness, model) => onModelChange(session.id, harness, model)}
-                      onAccountChange={
-                        onUsageLimitAccountChange
-                          ? (accountId) => onUsageLimitAccountChange(session.id, accountId)
-                          : undefined
-                      }
                       onResume={() => onUsageLimitResume(session.id)}
                       onResumeAtReset={(enabled) => onUsageLimitResumeAtReset(session.id, enabled)}
                     />
@@ -921,7 +943,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     key={session.id}
                     sessionId={session.id}
                     name={agent.name}
-                    enabled={visible}
+                    enabled={visible && !legacyReadOnly}
                     quoteRequest={quoteRequest}
                     onQuoteRequestConsumed={acknowledgeQuote}
                     onDraftChange={(text) => {
@@ -929,27 +951,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     }}
                     focusToken={focused && composerFocused ? composerFocusToken : undefined}
                     onFocus={() => onFocus(session.id)}
-                    onSubmit={(text, attachments) => onSubmit(session.id, text, attachments)}
-                    // The plan's usage, as the session footer shows it,
-                    // which an Assistant in full view covers. Its account moves
-                    // with the usage-limit notice, not here. A narrow chat
-                    // drops it first, then shows the model controls as icons.
-                    tools={
-                      <div className="flex shrink-0 items-center gap-0.5 text-[11px] text-content/55 @max-md:hidden">
-                        <UsageChips
-                          providers={assistantUsageProviders(session.harness)}
-                          session={{
-                            id: session.id,
-                            harness: session.harness,
-                            model: session.model,
-                            providerAccountId: session.providerAccountId,
-                          }}
-                          project={session.cwd}
-                          accountPicker={false}
-                          variant="composer"
-                        />
-                      </div>
-                    }
+                    onSubmit={(text, attachments) => {
+                      if (legacyReadOnly) return false
+                      return onSubmit(session.id, text, attachments)
+                    }}
                     controls={
                       <>
                         <ModelPicker
@@ -962,8 +967,12 @@ const LocalSessionPane = memo(function LocalSessionPane({
                           hotkeys={focused && !btw.open}
                           variant="text"
                           labelClassName="@max-sm:hidden"
-                          onChange={(harness, model) => onModelChange(session.id, harness, model)}
-                          onSettingsChange={(settings) => onModelSettingsChange(session.id, settings)}
+                          onChange={(harness, model) => {
+                            if (!legacyReadOnly) onModelChange(session.id, harness, model)
+                          }}
+                          onSettingsChange={(settings) => {
+                            if (!legacyReadOnly) onModelSettingsChange(session.id, settings)
+                          }}
                         />
                         <ModelControlPills
                           harness={session.harness}
@@ -971,7 +980,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
                           values={session.modelSettings}
                           variant="text"
                           labelClassName="@max-sm:hidden"
-                          onSettingsChange={(settings) => onModelSettingsChange(session.id, settings)}
+                          onSettingsChange={(settings) => {
+                            if (!legacyReadOnly) onModelSettingsChange(session.id, settings)
+                          }}
                         />
                         {/* An Assistant is one long conversation; this is how full
                             its current thread is. It rotates threads itself,
@@ -1004,8 +1015,3 @@ const LocalSessionPane = memo(function LocalSessionPane({
     </div>
   )
 })
-
-/** The providers whose plan usage an Assistant on `harness` shows by its composer. */
-function assistantUsageProviders(harness: HarnessId): RateLimitProvider[] {
-  return harness === "claude" || harness === "codex" ? [harness] : []
-}

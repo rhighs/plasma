@@ -85,7 +85,6 @@ describe("working-copy context", () => {
       worktreeCwd: tree.path,
       branch: tree.branch!,
       providerSessionId: "existing-agent-thread",
-      providerAccountId: "work-account",
       context: { used: 12 },
       title: "Build feature",
       blocks: [{ id: "u", role: "user" as const, text: "Build feature" }],
@@ -113,7 +112,6 @@ describe("working-copy context", () => {
     expect(selected.model).toBe(source.model)
     expect(selected.modelSettings).toEqual(source.modelSettings)
     expect(selected.runtimeMode).toBe(source.runtimeMode)
-    expect(selected.providerAccountId).toBe(source.providerAccountId)
   })
 
   it("binds a session after the first user message even without a provider thread", () => {

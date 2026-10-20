@@ -1,6 +1,4 @@
 import type { AgentModel, ModelSetting, ModelSettingChoice } from "../../sessions/model/models"
-import { MODELS } from "../../sessions/model/models"
-import { CLAUDE_MODEL_CATALOG } from "../../../integrations/harness/providers/claude/claudeCatalog"
 import type { HostModelCatalog, RemoteProvider } from "./protocol"
 
 export type RemoteModelControls = {
@@ -36,86 +34,19 @@ const choice = (value: string, label = value): ModelSettingChoice => ({
   value,
   label,
 })
-const LABELS: Record<string, string> = {
-  none: "None",
-  minimal: "Minimal",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  max: "Max",
-  ultracode: "Ultracode",
-  ultrathink: "Ultrathink",
-}
-const effort = (id: string, values: string[]): ModelSetting => ({
-  id,
-  label: "Reasoning",
-  kind: "select",
-  value: "high",
-  options: values.map((value) => choice(value, LABELS[value] ?? value)),
-})
-const toggle = (id: string, label: string): ModelSetting => ({
-  id,
-  label,
-  kind: "toggle",
-  value: "false",
-  options: [choice("true", "On"), choice("false", "Off")],
-})
-
-/** Conservative definitions for settings the provider adapters understand,
- * used only when the host cannot describe the session's model. */
-function knownSetting(provider: RemoteProvider, id: string): ModelSetting | undefined {
-  if (provider === "codex") {
-    if (id === "reasoningEffort") return effort(id, ["low", "medium", "high", "xhigh"])
-    if (id === "serviceTier")
-      return {
-        id,
-        label: "Service Tier",
-        kind: "select",
-        value: "default",
-        options: [choice("default", "Standard"), choice("fast", "Fast")],
-      }
-    return undefined
-  }
-  if (provider !== "claude") return undefined
-  if (id === "effort") return effort(id, ["low", "medium", "high", "max", "ultrathink"])
-  if (id === "fast") return toggle(id, "Fast")
-  if (id === "thinking") return toggle(id, "Thinking")
-  if (id === "context")
-    return {
-      id,
-      label: "Context",
-      kind: "select",
-      value: "200k",
-      options: [choice("200k"), choice("1m", "1M")],
-    }
-  return undefined
-}
-
-function fallbackSettings(provider: RemoteProvider, modelId: string, saved: Record<string, string>): ModelSetting[] {
-  const known = findRemoteModel(
-    provider === "claude" ? CLAUDE_MODEL_CATALOG : MODELS.filter((model) => model.harness === provider),
-    modelId,
-  )?.settings
-  const ids = [
-    ...(provider === "codex" ? ["reasoningEffort"] : provider === "claude" ? ["effort"] : []),
-    ...Object.keys(saved),
-  ]
-  const settings = [...(known ?? [])]
-  for (const id of ids) {
-    if (settings.some((setting) => setting.id === id)) continue
-    const setting = knownSetting(provider, id)
-    if (setting) settings.push(setting)
-    else if (saved[id])
-      settings.push({
-        id,
-        label: id,
-        kind: "select",
-        value: saved[id],
-        options: [choice(saved[id])],
-      })
-  }
-  return settings
+/**
+ * A remote server owns its provider model vocabulary. When it does not send a
+ * catalog, retain only values that it previously accepted instead of guessing
+ * Claude or Codex-specific controls in the desktop client.
+ */
+function fallbackSettings(saved: Record<string, string>): ModelSetting[] {
+  return Object.entries(saved).map(([id, value]) => ({
+    id,
+    label: id,
+    kind: "select",
+    value,
+    options: [choice(value)],
+  }))
 }
 
 /** Keeps a saved value selectable even when the catalog no longer offers it. */
@@ -123,7 +54,7 @@ function withSaved(setting: ModelSetting, saved: string | undefined): ModelSetti
   if (!saved || setting.options.some((option) => option.value === saved)) return setting
   return {
     ...setting,
-    options: [...setting.options, choice(saved, `${LABELS[saved] ?? saved} (saved)`)],
+    options: [...setting.options, choice(saved, `${saved} (saved)`)],
   }
 }
 
@@ -148,13 +79,13 @@ export function remoteModelControls(
   const settings = [...(model?.settings ?? [])]
   let fallback: RemoteModelControls["fallback"]
   if (!model) {
-    settings.push(...fallbackSettings(provider, modelId, saved))
+    settings.push(...fallbackSettings(saved))
     fallback = listed ? "unlisted" : "no-catalog"
   }
   // Saved settings the current catalog entry no longer describes stay visible.
   for (const id of Object.keys(saved)) {
     if (settings.some((setting) => setting.id === id)) continue
-    const setting = knownSetting(provider, id) ?? {
+    const setting = {
       id,
       label: id,
       kind: "select" as const,

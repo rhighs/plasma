@@ -102,7 +102,7 @@ it("loads only whole lines within the memory budget", () => {
   expect(memoryWithinBudget("").lines).toBe(0)
 })
 
-it("says how to keep memory and update the soul only at the user's request", () => {
+it("keeps the Assistant's identity and persisted context without a local app CLI", () => {
   const look = {
     name: "Skull",
     mascot: "skull",
@@ -117,30 +117,12 @@ it("says how to keep memory and update the soul only at the user's request", () 
   expect(full).toContain("these 2 projects (supercode and site)")
   expect(full).toContain("- site: /code/site")
   expect(full).toContain("Be brief.")
-  expect(full).toContain("Only when the user asks you to change your soul or standing instructions")
-  expect(full).toContain("app soul.read {}")
-  expect(full).toContain(
-    'app soul.update {"text":"<complete updated Markdown>","expectedHash":"<hash from soul.read>"}',
-  )
-  expect(full).toContain("preserving the other instructions")
-  expect(full).toContain("Never change your soul on your own or edit its files directly")
-  expect(full).not.toContain("never edit that file yourself")
-  expect(full).toContain("app memory.add")
-  expect(full).toContain('app artifacts.write {"kind":"document"')
-  expect(full).toContain("Artifacts are separate from the user's Notes")
-  expect(full).toContain("without repeating its contents")
-  expect(full).not.toContain("app documents.write")
-  expect(full).toContain('"notifyOnComplete":true')
-  expect(full).toContain("Submitted sessions notify you on completion by default")
-  expect(full).toContain('set "notifyOnComplete":false on sessions.start')
-  expect(full).toContain("waits for every session in that group to stop")
-  expect(full).toContain("give one consolidated report")
-  expect(full).toContain("acknowledge the action in your current reply")
-  expect(full).toContain("dismisses your pending report for that session")
-  expect(full).toContain("do not generate a later completion notification")
-  expect(full).toContain("Sessions launched during later turns form separate groups")
-  expect(full).toContain("Topic notes, read on demand with memory.read: releases")
+  expect(full).toContain("Never claim to change standing instructions or memory")
+  expect(full).toContain("The memory below is context supplied by Supercode")
+  expect(full).toContain("1 additional memory topic notes are not included here")
   expect(full).toContain("releases are tag-triggered")
+  expect(full).not.toMatch(/\bapp\s+(?:soul|memory|artifacts|sessions|habits)\./)
+  expect(full).not.toContain("notifyOnComplete")
   const memoryOnly = assistantContext(look, files(), {
     soul: false,
     memory: true,

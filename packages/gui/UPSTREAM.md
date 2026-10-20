@@ -327,3 +327,14 @@ This pass supersedes the earlier statements that upstream naming, README, workfl
 | Attribution | Original MIT copyright/license preserved; NOTICE identifies third-party software; upstream names remain in provenance records only | source branding scan |
 
 Local validation: repository `bun run check`; complete native release suite on Windows (520 passed, 1 existing ignored SSH-fixture test). Platform build results are recorded by the root GUI release workflow, not inferred from the Windows build.
+
+## Divergence ledger — server-native harnesses (2026-10-18)
+
+This supersedes the U3 statements that retained direct Codex and Claude adapters. The historical U3 entries remain as a record of the initial server-connection work; they are not the current ownership model.
+
+| Area | Change | Reason | Verification |
+|---|---|---|---|
+| Harness authority | The desktop harness seam is a generic Supercode bridge plus an explicit server-harness marker. Direct Codex and Claude process hosts, protocol adapters, provider login/account/profile controls, and native ownership commands are removed. | The server is the sole executor and owns provider processes, profiles, authentication, and durable bindings. | `src/integrations/harness/core/registry.test.ts`, `src/integrations/harness/providers/supercode/{supercodeAdapter.test.ts,supercodeTransport.test.ts,serverHarnessDiscovery.test.ts,serverHarnessCapabilities.test.ts}`, and `bun run --cwd packages/gui typecheck` |
+| Client lifecycle | The GUI hydrates an atomic server snapshot, durable replay, then live updates through `@supercode/client`; it does not locally infer provider-process ownership or resume work. | Reconnects must observe the same server session and interaction state as the TUI without creating a second provider run. | Supercode bridge and discovery tests above |
+| Legacy desktop records | An unmarked historical local Codex or Claude record is transcript-only. It cannot create, bind, import a profile or resume identifier, or recover a server process. | Historical UI data must remain inspectable without becoming executable authority. | Server-harness discovery and session-store coverage |
+| Recovery | The GUI renders server-derived readiness and `recovery-required` state. It never silently retries, replays, or resumes an uncertain provider delivery. | A client cannot safely know whether an interrupted provider process completed work. | Server state and bridge tests above |

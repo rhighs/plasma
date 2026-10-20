@@ -7,20 +7,15 @@ const { DEFAULT_AVAILABLE } = vi.hoisted(() => ({
   DEFAULT_AVAILABLE: (harness: string) => harness === "claude",
 }))
 
-vi.mock("../../../integrations/harness/core/availability", () => ({
-  getHarnessAvailabilitySnapshot: () => 0,
-  hasProbedHarnessAvailability: () => true,
-  isHarnessAvailable: vi.fn(DEFAULT_AVAILABLE),
-  probeHarnessAvailability: () => Promise.resolve(),
-  subscribeHarnessAvailability: () => () => undefined,
-}))
-
-vi.mock("../../../integrations/harness/core/registry", () => ({
-  refreshHarnessCatalogs: () => Promise.resolve(),
+vi.mock("../../../integrations/harness/providers/supercode/serverHarnessCapabilities", () => ({
+  getServerHarnessCapabilitiesSnapshot: () => 0,
+  isServerHarnessReady: vi.fn(DEFAULT_AVAILABLE),
+  refreshServerHarnessCapabilities: () => Promise.resolve(),
+  subscribeServerHarnessCapabilities: () => () => undefined,
 }))
 
 import { SecondOpinionButton } from "./SecondOpinionButton"
-import { isHarnessAvailable } from "../../../integrations/harness/core/availability"
+import { isServerHarnessReady } from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import { resetHarnessModelOverlays, setHarnessModels } from "../model/models"
 
 let container: HTMLDivElement
@@ -61,7 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   resetHarnessModelOverlays()
-  vi.mocked(isHarnessAvailable).mockImplementation(DEFAULT_AVAILABLE)
+  vi.mocked(isServerHarnessReady).mockImplementation(DEFAULT_AVAILABLE)
   container.remove()
   vi.unstubAllGlobals()
 })
@@ -168,7 +163,7 @@ describe("secondary model target picker", () => {
     expect(modelLabels.some((text) => text?.includes("Quick Model"))).toBe(true)
   })
 
-  it("disables the second-opinion button once the current model is the only one left", () => {
+  it("keeps the second-opinion button available through the server model route", () => {
     setHarnessModels("claude", [{ id: "claude:review", harness: "claude", name: "Review Model" }])
     const onPick = vi.fn()
     act(() =>
@@ -183,20 +178,15 @@ describe("secondary model target picker", () => {
       ),
     )
 
-    const button = container.querySelector<HTMLButtonElement>(
-      '[aria-label="No different model available for a second opinion"]',
-    )
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Second opinion"]')
     expect(button).toBeTruthy()
-    expect(button?.disabled).toBe(true)
+    expect(button?.disabled).toBe(false)
   })
 
   it("keeps the button enabled for an installed provider whose catalog has not loaded yet", () => {
-    // Codex has no built-in fallback list in MODELS, so modelsFor("codex")
-    // is empty until its live catalog loads. If it is the only other
-    // installed provider, the button must stay enabled so the menu can
-    // open and refreshHarnessCatalogs can populate it - not get disabled
-    // first because the (not yet loaded) list looks empty.
-    vi.mocked(isHarnessAvailable).mockImplementation((harness: string) => harness === "codex")
+    // A server-ready harness can be selected before its presentation catalog
+    // arrives, so the action does not become unavailable during refresh.
+    vi.mocked(isServerHarnessReady).mockImplementation((harness: string) => harness === "codex")
     const onPick = vi.fn()
     act(() =>
       root.render(
@@ -213,5 +203,24 @@ describe("secondary model target picker", () => {
     const button = container.querySelector<HTMLButtonElement>('[aria-label="Second opinion"]')
     expect(button).toBeTruthy()
     expect(button?.disabled).toBe(false)
+  })
+
+  it("uses the session directory when checking a server harness", () => {
+    vi.mocked(isServerHarnessReady).mockImplementation(
+      (harness, directory) => harness === "claude" && directory === "/project/one",
+    )
+    const onPick = vi.fn()
+    act(() =>
+      root.render(
+        createElement(SecondOpinionButton, {
+          from: "codex",
+          directory: "/project/one",
+          onPick,
+        }),
+      ),
+    )
+
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Second opinion"]')?.disabled).toBe(false)
+    expect(isServerHarnessReady).toHaveBeenCalledWith("claude", "/project/one")
   })
 })

@@ -2,6 +2,7 @@ export * as ServerProcess from "./process"
 
 import { NodeHttpServer } from "@effect/platform-node"
 import { Bus } from "@supercode/core/bus"
+import { HarnessRecovery } from "@supercode/core/harness/recovery"
 import { SessionRestart } from "@supercode/core/session/execution/restart"
 import { Workflow } from "@supercode/core/workflow"
 import { InstallationEvent } from "@supercode/schema/installation-event"
@@ -101,6 +102,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )
+    yield* Context.get(context, HarnessRecovery.Service).sweep
     if (lifecycle) {
       yield* installRestartContinuity(
         Context.get(context, SessionRestart.Service),

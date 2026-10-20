@@ -153,7 +153,7 @@ describe("AgentTranscript collapsed work", () => {
     expect(markup).toContain("Checked commit: abc123\n\nRun tests: expected &lt;main&gt;, received &lt;script&gt;")
   })
 
-  it("hides provider authentication errors handled by the sign-in modal", () => {
+  it("renders server authentication errors without offering a desktop sign-in action", () => {
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {
         harness: "claude",
@@ -168,8 +168,8 @@ describe("AgentTranscript collapsed work", () => {
       }),
     )
 
-    expect(markup).not.toContain("Authentication required")
-    expect(markup).not.toContain("Sign in to Grok Build")
+    expect(markup).toContain("Authentication required")
+    expect(markup).toContain("Grok Build is not signed in.")
     expect(markup).not.toContain("<button")
   })
 
@@ -527,7 +527,7 @@ describe("AgentTranscript collapsed work", () => {
     // A row each, named, hopping while the run is live — no grouped header.
     expect(markup).toContain("Correctness review")
     expect(markup).toContain("Quality review")
-    expect(markup).toContain("Haiku 4.5")
+    expect(markup).toContain("claude-haiku-4-5")
     expect(markup).toContain("custom-review-model")
     expect(markup).toContain("mascot-active")
     expect(markup).not.toContain("are working")

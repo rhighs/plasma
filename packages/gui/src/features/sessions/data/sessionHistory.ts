@@ -85,6 +85,7 @@ export function summaryFromSession(session: Session, git?: SessionGitHint): Sess
     sidebarHidden: session.sidebarHidden,
     cwd: session.cwd,
     harness: session.harness,
+    ...(session.serverHarnessProvider === session.harness ? { serverHarnessProvider: session.serverHarnessProvider } : {}),
     model: session.model,
     runtimeMode: session.runtimeMode,
     title: session.title,

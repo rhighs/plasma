@@ -2,7 +2,6 @@ import { isEditTool } from "../../../integrations/harness/core/preview"
 import { compactCiRepairContext } from "../../inbox/model/ciRepair"
 import { limitSection } from "../../../shared/lib/jsonText"
 import { displayPath } from "../../../shared/lib/paths"
-import { sameProviderAccountId } from "../../providers/model/providerAccounts"
 import {
   HARNESS_TITLE,
   type Block,
@@ -11,6 +10,7 @@ import {
   type PendingHarnessSwitch,
   type SecondOpinionMeta,
   type Session,
+  serverHarnessProvider,
 } from "./session"
 
 export const HANDOFF_TITLE = "Handoff"
@@ -65,7 +65,7 @@ export type ComposerSwitchPlan =
   | {
       kind: "revert"
       restoreProviderSessionId?: string
-      restoreProviderAccountId?: string
+      restoreServerHarnessProvider?: Session["serverHarnessProvider"]
     }
   | { kind: "arm"; pending: PendingHarnessSwitch }
 
@@ -79,9 +79,9 @@ export function planComposerSwitch(session: Session, next: HarnessId): ComposerS
             restoreProviderSessionId: session.pendingSwitch.fromProviderSessionId,
           }
         : {}),
-      ...(session.pendingSwitch.fromProviderAccountId
+      ...(session.pendingSwitch.fromServerHarnessProvider
         ? {
-            restoreProviderAccountId: session.pendingSwitch.fromProviderAccountId,
+            restoreServerHarnessProvider: session.pendingSwitch.fromServerHarnessProvider,
           }
         : {}),
     }
@@ -97,7 +97,9 @@ export function planComposerSwitch(session: Session, next: HarnessId): ComposerS
       fromSettings: session.modelSettings,
       ...(session.usageLimit ? { skipOutgoingRecap: true } : {}),
       ...(session.providerSessionId ? { fromProviderSessionId: session.providerSessionId } : {}),
-      ...(session.providerAccountId ? { fromProviderAccountId: session.providerAccountId } : {}),
+      ...(serverHarnessProvider(session)
+        ? { fromServerHarnessProvider: serverHarnessProvider(session) }
+        : {}),
     },
   }
 }
@@ -110,14 +112,10 @@ export function sessionChildHarnesses(session: Session): HarnessId[] {
   return [...ids]
 }
 
-/** Account switches also retire the old thread, even within one provider. */
 export function pendingComposerSwitch(session: Session): PendingHarnessSwitch | null {
   const pending = session.pendingSwitch
-  return pending &&
-    (pending.from !== session.harness ||
-      !sameProviderAccountId(pending.fromProviderAccountId, session.providerAccountId))
-    ? pending
-    : null
+  if (!pending || pending.from === session.harness) return null
+  return pending
 }
 
 /** Session as of the end of this turn, so a later turn is not in the recap. */

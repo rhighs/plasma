@@ -5,6 +5,7 @@ import { SessionTitle } from "@supercode/core/session/title"
 import { SessionTransfer } from "@supercode/core/session/transfer"
 import { InstructionEntry } from "@supercode/core/session/instruction-entry"
 import { Form } from "@supercode/core/form"
+import { HarnessController } from "@supercode/core/harness/controller"
 import { DateTime, Effect, Stream } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Api } from "../api"
@@ -47,9 +48,20 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         sessionID: error.sessionID,
         message: `Session is busy: ${error.sessionID}`,
       })
+    const nativeSessionRequired = (error: Session.NativeExecutionRequiredError) =>
+      new InvalidRequestError({
+        kind: "native_session_required",
+        message: `This operation is available only to native sessions: ${error.sessionID}`,
+      })
+    const harnessRemovalUnavailable = () =>
+      new ServiceUnavailableError({
+        service: "harness",
+        message: "The server cannot safely delete this harness session until its provider process is stopped.",
+      })
     const pendingMutation = (effect: ReturnType<typeof session.cancelInbox>, conflict: string) =>
       effect.pipe(
         Effect.catchTag("Session.NotFoundError", missingSession),
+        Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
         Effect.catchTag(
           "Session.InboxConflictError",
           (error) => new ConflictError({ resource: error.inboxID, message: `${conflict}: ${error.inboxID}` }),
@@ -151,6 +163,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
                 Effect.catchTag(
                   "SessionTransfer.ImportConflictError",
                   (error) =>
@@ -171,6 +184,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               .export({ sessionID: ctx.params.sessionID, sanitize: ctx.query.sanitize })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
                 Effect.catchTag("Session.MessageDecodeError", failedMessageDecode),
               ),
           }
@@ -207,7 +221,35 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.remove",
         Effect.fn(function* (ctx) {
-          yield* session.remove(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          const info = yield* session
+            .get(ctx.params.sessionID)
+            .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          if (info.executionKind === "harness" || info.harness !== undefined) {
+            const controller = yield* HarnessController.Service
+            yield* controller
+              .remove({
+                sessionID: ctx.params.sessionID,
+                finalize: () => session.removeHarness(ctx.params.sessionID),
+              })
+              .pipe(
+                Effect.catchTags({
+                  "HarnessController.LiveBridgeUnavailable": harnessRemovalUnavailable,
+                  "HarnessController.RecoveryUnavailable": harnessRemovalUnavailable,
+                  "HarnessController.UnboundSession": harnessRemovalUnavailable,
+                  "HarnessProcess.Failure": harnessRemovalUnavailable,
+                  "Session.NotFoundError": missingSession,
+                  "Session.HarnessExecutionRequiredError": harnessRemovalUnavailable,
+                  "Session.NativeExecutionRequiredError": harnessRemovalUnavailable,
+                }),
+              )
+            return HttpApiSchema.NoContent.make()
+          }
+          yield* session
+            .remove(ctx.params.sessionID)
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -216,7 +258,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* (ctx) {
           yield* session
             .environment({ sessionID: ctx.params.sessionID, variables: ctx.payload.variables })
-            .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -226,6 +271,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           return {
             data: yield* session.fork({ sessionID: ctx.params.sessionID, ...ctx.payload }).pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Session.MessageNotFoundError", missingMessage),
               Effect.catchTag(
                 "Session.ForkBoundaryConflictError",
@@ -278,7 +324,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           if (ctx.payload.permissions !== undefined)
             yield* session
               .setPermissions({ sessionID: ctx.params.sessionID, permissions: ctx.payload.permissions })
-              .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+              .pipe(
+                Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+              )
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -293,6 +342,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Session.DestinationNotFoundError", (error) =>
                 Effect.fail(new InvalidRequestError({ message: `Directory does not exist: ${error.directory}` })),
               ),
@@ -324,6 +374,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
                 Effect.catchTag("Session.PromptConflictError", (error) =>
                   Effect.fail(
                     new ConflictError({
@@ -357,6 +408,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Command.NotFoundError", (error) =>
                 Effect.fail(
                   new CommandNotFoundError({
@@ -388,6 +440,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Session.SkillNotFoundError", (error) =>
                 Effect.fail(new SkillNotFoundError({ skill: error.skill, message: `Skill not found: ${error.skill}` })),
               ),
@@ -410,6 +463,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Session.SyntheticConflictError", (error) =>
                 Effect.fail(
                   new ConflictError({
@@ -427,7 +481,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* (ctx) {
           yield* session
             .shell({ sessionID: ctx.params.sessionID, id: ctx.payload.id, command: ctx.payload.command })
-            .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -439,6 +496,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               .compact({ sessionID: ctx.params.sessionID, id: ctx.payload.id, delivery: ctx.payload.delivery })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
                 Effect.catchTag("Session.CompactionConflictError", (error) =>
                   Effect.fail(
                     new ConflictError({
@@ -454,7 +512,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.wait",
         Effect.fn(function* (ctx) {
-          yield* session.wait(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          yield* session
+            .wait(ctx.params.sessionID)
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -471,6 +534,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               .stage({ ...ctx.params, ...ctx.payload })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
                 Effect.catchTag("Session.MessageNotFoundError", missingMessage),
                 Effect.catchTag("Session.BusyError", busySession),
                 Effect.catchTag("Snapshot.Error", failedSnapshot("stage session revert", ctx.params.sessionID)),
@@ -486,6 +550,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             .clear(ctx.params.sessionID)
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Session.BusyError", busySession),
               Effect.catchTag("Snapshot.Error", failedSnapshot("clear session revert", ctx.params.sessionID)),
             )
@@ -500,6 +565,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             .commit(ctx.params.sessionID)
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Session.BusyError", busySession),
             )
           return HttpApiSchema.NoContent.make()
@@ -535,6 +601,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           return {
             data: yield* session.diff({ sessionID: ctx.params.sessionID, ...ctx.query }).pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
               Effect.catchTag("Session.MessageNotFoundError", missingMessage),
               Effect.catchTag(
                 "Session.TurnRangeError",
@@ -551,7 +618,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           return {
             data: yield* session
               .inbox(ctx.params.sessionID)
-              .pipe(Effect.catchTag("Session.NotFoundError", missingSession)),
+              .pipe(
+                Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+              ),
           }
         }),
       )
@@ -560,6 +630,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* (ctx) {
           yield* session.cancelInbox({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID }).pipe(
             Effect.catchTag("Session.NotFoundError", missingSession),
+            Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
             Effect.catchTag("Session.InboxConflictError", () => Effect.void),
           )
           return HttpApiSchema.NoContent.make()
@@ -608,7 +679,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               Effect.mapError((error) =>
                 error._tag === "Session.NotFoundError"
                   ? missingSession(error)
-                  : new ServiceUnavailableError({ message: error.message, service: "session generation" }),
+                  : error._tag === "Session.NativeExecutionRequiredError"
+                    ? nativeSessionRequired(error)
+                    : new ServiceUnavailableError({ message: error.message, service: "session generation" }),
               ),
             )
           return { data }
@@ -626,19 +699,38 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.interrupt",
         Effect.fn(function* (ctx) {
-          return { interrupted: yield* session.interrupt(ctx.params.sessionID, { resume: ctx.query.resume }) }
+          return {
+            interrupted: yield* session
+              .interrupt(ctx.params.sessionID, { resume: ctx.query.resume })
+              .pipe(
+                Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+              ),
+          }
         }),
       )
       .handle(
         "session.retry",
         Effect.fn(function* (ctx) {
-          return { retried: yield* session.retry(ctx.params.sessionID) }
+          return {
+            retried: yield* session
+              .retry(ctx.params.sessionID)
+              .pipe(
+                Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+              ),
+          }
         }),
       )
       .handle(
         "session.background",
         Effect.fn(function* (ctx) {
-          yield* session.background(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          yield* session
+            .background(ctx.params.sessionID)
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.NativeExecutionRequiredError", nativeSessionRequired),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )

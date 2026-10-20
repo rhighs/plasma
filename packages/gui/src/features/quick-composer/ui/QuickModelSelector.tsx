@@ -24,6 +24,7 @@ import { filterQuickModels, QUICK_COMPOSER_CATALOG_REQUEST_EVENT } from "../mode
 type Props = {
   model: AgentModel
   values: Record<string, string>
+  directory?: string
   availableHarnesses: HarnessId[] | null
   onChange: (model: AgentModel) => void
   onSettingsChange: (values: Record<string, string>) => void
@@ -31,7 +32,15 @@ type Props = {
 }
 
 /** Inline model browser: providers share the full width above search/results. */
-export function QuickModelSelector({ model, values, availableHarnesses, onChange, onSettingsChange, onClose }: Props) {
+export function QuickModelSelector({
+  model,
+  values,
+  directory,
+  availableHarnesses,
+  onChange,
+  onSettingsChange,
+  onClose,
+}: Props) {
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot)
   useSyncExternalStore(subscribePickerVisibility, getPickerVisibilitySnapshot)
   const [tab, setTab] = useState<ModelPickerTab>(model.harness)
@@ -88,8 +97,8 @@ export function QuickModelSelector({ model, values, availableHarnesses, onChange
     searchRef.current?.focus({ preventScroll: true })
   }, [])
   useEffect(() => {
-    if (visibleTab !== "favorites") void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, visibleTab)
-  }, [visibleTab])
+    if (visibleTab !== "favorites") void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, directory ?? null)
+  }, [visibleTab, directory])
 
   useLayoutEffect(() => {
     const selected = models.findIndex((item) => item.id === model.id)

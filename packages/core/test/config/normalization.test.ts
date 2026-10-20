@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { Duration, Schema } from "effect"
 import { FastCheck } from "effect/testing"
 import { ConfigNormalize } from "@supercode/core/config/normalize"
-import { Info } from "@supercode/schema/config"
+import { HarnessConfig } from "@supercode/core/harness/config"
+import { Document, Info } from "@supercode/schema/config"
+import { Harness } from "@supercode/schema/harness"
 
 const options = { errors: "all", onExcessProperty: "ignore", propertyOrder: "original" } as const
 
@@ -49,6 +51,135 @@ function withoutEmptyCompatibilityContainers(input: Record<string, unknown>) {
 }
 
 describe("ConfigNormalize", () => {
+  test("normalizes server-owned harness configuration without credential or environment values", () => {
+    const secret = "do-not-store-this-harness-secret"
+    const result = normalized({
+      harness: {
+        enabled: true,
+        default: "codex",
+        credentials: secret,
+        providers: {
+          codex: {
+            executable: "/opt/supercode/bin/codex",
+            profile: "work",
+            environment: { TOKEN: secret },
+          },
+          claude: { enabled: false },
+        },
+      },
+    })
+
+    expect(result.encoded.harness).toEqual({
+      enabled: true,
+      default: "codex",
+      providers: {
+        codex: { executable: "/opt/supercode/bin/codex", profile: "work" },
+        claude: { enabled: false },
+      },
+    })
+    expect(JSON.stringify(result.encoded)).not.toContain(secret)
+    expect(decoded(result.encoded).harness).toMatchObject(result.encoded.harness as object)
+  })
+
+  test("resolves harness launch settings by document precedence without exposing or mutating them", () => {
+    const global = new Document({
+      type: "document",
+      info: new Info({
+        harness: {
+          enabled: true,
+          default: "codex",
+          providers: {
+            codex: { executable: "/opt/supercode/bin/codex", profile: "/profiles/global" },
+            claude: { executable: "/opt/supercode/bin/claude" },
+          },
+        },
+      }),
+    })
+    const project = new Document({
+      type: "document",
+      info: new Info({
+        harness: {
+          default: "claude",
+          providers: { codex: { profile: "/profiles/project" }, claude: { enabled: false } },
+        },
+      }),
+    })
+
+    const entries = [global, project]
+    const resolved = HarnessConfig.resolve(entries)
+    const launch = HarnessConfig.snapshot(resolved, "codex")
+    const reloadedEntries = [global]
+    const reloaded = HarnessConfig.resolve(reloadedEntries)
+
+    expect(resolved).toEqual({
+      enabled: true,
+      default: "claude",
+      providers: {
+        codex: { enabled: true, executable: "/opt/supercode/bin/codex", profile: "/profiles/project" },
+        claude: { enabled: false, executable: "/opt/supercode/bin/claude" },
+      },
+    })
+    expect(launch).toEqual({
+      provider: "codex",
+      enabled: true,
+      configurationRevision: expect.stringMatching(/^hcfg_[a-f0-9]{32}$/),
+      executable: "/opt/supercode/bin/codex",
+      environment: { CODEX_HOME: "/profiles/project" },
+    })
+    if (!launch) throw new Error("expected eligible launch settings")
+    expect(Object.isFrozen(launch)).toBe(true)
+    expect(Object.isFrozen(launch.environment)).toBe(true)
+    const reloadedLaunch = HarnessConfig.snapshot(reloaded, "codex")
+    expect(reloadedLaunch).toEqual({
+      provider: "codex",
+      enabled: true,
+      configurationRevision: expect.stringMatching(/^hcfg_[a-f0-9]{32}$/),
+      executable: "/opt/supercode/bin/codex",
+      environment: { CODEX_HOME: "/profiles/global" },
+    })
+    expect(HarnessConfig.snapshot(resolved, "codex")?.configurationRevision).toBe(launch.configurationRevision)
+    expect(reloadedLaunch?.configurationRevision).not.toBe(launch.configurationRevision)
+    expect(HarnessConfig.snapshot(resolved, "claude")).toBeUndefined()
+    expect(HarnessConfig.redact(global.info.harness)).toEqual({
+      enabled: true,
+      default: "codex",
+      providers: { codex: {}, claude: {} },
+    })
+    const evidence = HarnessConfig.launchEvidence(
+      launch,
+      Harness.Readiness.make({
+        state: "ready",
+        protocol: "codex-app-server",
+        evidence: { version: "1.2.3", authentication: "not-preflighted", capabilities: [] },
+      }),
+    )
+    expect(evidence?.configuration.revision).toBe(launch.configurationRevision)
+    expect(JSON.stringify(evidence)).not.toContain("/profiles/project")
+    expect(JSON.stringify(evidence)).not.toContain("/opt/supercode/bin/codex")
+  })
+
+  test("keeps malformed profile references server-local and unavailable instead of resolving them from a project", () => {
+    const resolved = HarnessConfig.resolve([
+      new Document({
+        type: "document",
+        info: new Info({
+          harness: {
+            enabled: true,
+            providers: { codex: { profile: "operator-work" }, claude: { profile: " ~/claude" } },
+          },
+        }),
+      }),
+    ])
+
+    expect(HarnessConfig.snapshot(resolved, "codex")).toBeUndefined()
+    expect(HarnessConfig.snapshot(resolved, "claude")).toBeUndefined()
+    expect(HarnessConfig.profileEnvironment("codex", "/profiles/codex")).toEqual({ CODEX_HOME: "/profiles/codex" })
+    expect(HarnessConfig.profileEnvironment("claude", "/profiles/claude")).toEqual({
+      CLAUDE_CONFIG_DIR: "/profiles/claude",
+    })
+    expect(HarnessConfig.profileEnvironment("codex", "operator-work")).toBeUndefined()
+  })
+
   test("ignores the removed permission_mode key", () => {
     const result = normalized({ permission_mode: "ask", shell: "bash" })
     expect(result.diagnostics).toEqual([])

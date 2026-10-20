@@ -1,11 +1,10 @@
 use std::io;
-use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::OnceLock;
 use windows_sys::Win32::System::{
     JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     },
     LibraryLoader::{
         SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -57,15 +56,6 @@ fn create_job() -> io::Result<OwnedHandle> {
     }
 }
 
-/// The app owns the only job handle. OS handle cleanup kills registered trees
-/// after a crash; unrelated children are never enrolled in this job.
-pub(crate) fn assign_child(process: RawHandle) -> io::Result<()> {
-    if unsafe { AssignProcessToJobObject(managed_job()?.as_raw_handle(), process) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 pub(crate) fn spawn_pty(
     slave: &dyn portable_pty::SlavePty,
     command: portable_pty::CommandBuilder,
@@ -74,63 +64,6 @@ pub(crate) fn spawn_pty(
     slave
         .spawn_command_in_job(command, job.as_handle())
         .map_err(|err| err.to_string())
-}
-
-pub(crate) fn spawn_managed(
-    command: &mut std::process::Command,
-) -> io::Result<std::process::Child> {
-    use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-    };
-    managed_job()?;
-    // Probes can exit or create descendants before spawn returns. Enroll them
-    // while suspended, then let the first thread run.
-    command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED);
-    let mut child = command.spawn()?;
-    if let Err(err) = assign_child(child.as_raw_handle()).and_then(|()| resume_child(child.id())) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(err);
-    }
-    Ok(child)
-}
-
-fn resume_child(pid: u32) -> io::Result<()> {
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::{
-        Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
-        },
-        Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
-    };
-    // Stable Rust does not expose Child's primary-thread handle. The suspended
-    // process has not run user code, so find that thread in the OS snapshot.
-    unsafe {
-        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        if raw == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        let snapshot = OwnedHandle::from_raw_handle(raw);
-        let mut entry: THREADENTRY32 = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of_val(&entry) as u32;
-        let mut found = Thread32First(snapshot.as_raw_handle(), &mut entry);
-        while found != 0 {
-            if entry.th32OwnerProcessID == pid {
-                let raw = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                if raw.is_null() {
-                    return Err(io::Error::last_os_error());
-                }
-                let thread = OwnedHandle::from_raw_handle(raw);
-                if ResumeThread(thread.as_raw_handle()) == u32::MAX {
-                    return Err(io::Error::last_os_error());
-                }
-                return Ok(());
-            }
-            found = Thread32Next(snapshot.as_raw_handle(), &mut entry);
-        }
-        Err(io::Error::other("Managed child has no primary thread"))
-    }
 }
 
 #[cfg(test)]
@@ -143,16 +76,6 @@ mod tests {
         GetCurrentProcess, OpenProcess, TerminateProcess, WaitForSingleObject,
         PROCESS_QUERY_INFORMATION,
     };
-
-    #[test]
-    fn managed_short_lived_command_preserves_exit_status() {
-        let mut command = Command::new("cmd.exe");
-        command.args(["/D", "/C", "exit", "7"]);
-        assert_eq!(
-            spawn_managed(&mut command).unwrap().wait().unwrap().code(),
-            Some(7)
-        );
-    }
 
     #[test]
     fn pty_rejects_an_invalid_job_without_unprotected_fallback() {
@@ -200,7 +123,6 @@ mod tests {
                 .args(["-n", "60", "127.0.0.1"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            let child = spawn_managed(&mut command).unwrap();
             let pair = portable_pty::native_pty_system()
                 .openpty(portable_pty::PtySize::default())
                 .unwrap();
@@ -284,7 +206,6 @@ mod tests {
             }
             crate::hide_window_console(&mut command);
             let external = command.spawn().unwrap();
-            println!("CHILD_PID={}", child.id());
             println!("TERMINAL_PID={}", terminal.process_id().unwrap());
             println!("DESCENDANT_PID={descendant_pid}");
             println!("EXTERNAL_PID={}", external.id());
@@ -333,7 +254,7 @@ mod tests {
             WaitForSingleObject(external.as_raw_handle(), 5000);
             assert_eq!(status, 258); // WAIT_TIMEOUT: still running
         }
-        for prefix in ["CHILD_PID=", "TERMINAL_PID=", "DESCENDANT_PID="] {
+        for prefix in ["TERMINAL_PID=", "DESCENDANT_PID="] {
             let pid: u32 = stdout
                 .lines()
                 .find_map(|line| line.strip_prefix(prefix))

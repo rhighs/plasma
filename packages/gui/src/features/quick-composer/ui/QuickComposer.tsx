@@ -39,7 +39,6 @@ import { HarnessIcon } from "../../sessions/ui/HarnessIcon"
 import { QuickModelSelector } from "./QuickModelSelector"
 import { QuickPermissionIcon, QuickPermissions } from "./QuickPermissions"
 import { useQuickPickerMotion } from "./useQuickPickerMotion"
-import { OPERATOR_COMMAND } from "../../sessions/model/operatorCommand"
 import { ORCHESTRATOR_COMMAND } from "../../sessions/model/orchestratorCommand"
 import { PLAN_COMMAND } from "../../sessions/model/plan"
 import { DRAFT_COMMAND } from "../../sessions/model/draftCommand"
@@ -63,7 +62,7 @@ import {
 const PROMPT_MAX_HEIGHT = 220
 
 /** Commands the floating composer offers after a leading `/`. */
-const MODE_COMMANDS = [PLAN_COMMAND, OPERATOR_COMMAND, ORCHESTRATOR_COMMAND, DRAFT_COMMAND]
+const MODE_COMMANDS = [PLAN_COMMAND, ORCHESTRATOR_COMMAND, DRAFT_COMMAND]
 const MODE_NAMES: ReadonlySet<string> = new Set(MODE_COMMANDS.map((command) => command.name))
 /** Sized for the 16px prompt, as the main composer's indent is for 14px. */
 const MODE_INDENT = "15px"
@@ -75,8 +74,7 @@ export function quickPromptMode(text: string): {
 } {
   const match = text.match(/^\/([a-z]+)(?=\s|$)\s*/)
   const mode = match?.[1] && MODE_NAMES.has(match[1]) ? match[1] : null
-  // The workspace reads Operator from the prompt itself.
-  if (!mode || mode === OPERATOR_COMMAND.name) return { prompt: text, mode }
+  if (!mode) return { prompt: text, mode }
   return { prompt: text.slice(match![0].length), mode }
 }
 
@@ -85,12 +83,15 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
   const [projectAppearance, setProjectAppearance] = useState(loadQuickProjectAppearance)
   const [availableHarnesses, setAvailableHarnesses] = useState<HarnessId[] | null>(null)
   const [cwd, setCwd] = useState(() => initialQuickProject(projects))
+  const cwdRef = useRef(cwd)
   const [choice, setChoice] = useState(initialQuickChoice)
   const [workspaceChoice, setWorkspaceChoice] = useState<QuickWorkspace>({
     cwd,
     mode: "current",
   })
   const workspace = workspaceForProject(workspaceChoice, cwd)
+  const catalogDirectory = workspace.tree?.path ?? cwd
+  const catalogDirectoryRef = useRef(catalogDirectory)
   const [gitOpen, setGitOpen] = useState(false)
   // Re-render when a workspace window's live catalog lands.
   const catalogVersion = useSyncExternalStore(subscribeModels, getModelSnapshot)
@@ -113,6 +114,10 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
   const queryRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
+  useEffect(() => {
+    catalogDirectoryRef.current = catalogDirectory
+  }, [catalogDirectory])
+
   const focusPrompt = useCallback(() => {
     requestAnimationFrame(() => {
       const field = promptRef.current
@@ -133,14 +138,18 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
       const nextChoice = initialQuickChoice()
       setProjects(nextProjects)
       setProjectAppearance(loadQuickProjectAppearance())
-
-      setCwd((current) => (current && nextProjects.includes(current) ? current : initialQuickProject(nextProjects)))
+      const currentCwd = cwdRef.current
+      const nextCwd = currentCwd && nextProjects.includes(currentCwd) ? currentCwd : initialQuickProject(nextProjects)
+      cwdRef.current = nextCwd
+      if (nextCwd !== currentCwd) catalogDirectoryRef.current = nextCwd
+      setCwd(nextCwd)
+      setAvailableHarnesses(null)
       setChoice(nextChoice)
       setModelSettings(loadLastModelSettings())
       setPicker(null)
       setSlash(null)
       setError(null)
-      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, nextChoice.harness)
+      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, catalogDirectoryRef.current ?? null)
       focusPrompt()
     }).then((stop) => {
       if (disposed) stop()
@@ -158,7 +167,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
     let disposed = false
     let unlisten: (() => void) | undefined
     void listen(QUICK_COMPOSER_CATALOG_EVENT, (event) => {
-      const available = applyQuickCatalog(event.payload)
+      const available = applyQuickCatalog(event.payload, catalogDirectoryRef.current ?? undefined)
       if (available) setAvailableHarnesses(available)
     }).then((stop) => {
       if (disposed) {
@@ -166,7 +175,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
         return
       }
       unlisten = stop
-      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, initialQuickChoice().harness)
+      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, catalogDirectoryRef.current ?? null)
     })
     return () => {
       disposed = true
@@ -260,8 +269,12 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
     if (picker === "project") {
       const path = projectOptions[index]
       if (!path) return
+      cwdRef.current = path
+      catalogDirectoryRef.current = path
       setCwd(path)
+      setAvailableHarnesses(null)
       setWorkspaceChoice({ cwd: path, mode: "current" })
+      void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, path)
     }
     closePicker()
   }
@@ -459,7 +472,12 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
           key={cwd}
           value={workspace}
           enabled={!busy && !picker}
-          onChange={setWorkspaceChoice}
+          onChange={(next) => {
+            catalogDirectoryRef.current = next.tree?.path ?? next.cwd
+            setAvailableHarnesses(null)
+            setWorkspaceChoice(next)
+            void emit(QUICK_COMPOSER_CATALOG_REQUEST_EVENT, catalogDirectoryRef.current ?? null)
+          }}
           onError={setError}
           onOpenChange={onGitOpenChange}
           onClose={focusPrompt}
@@ -696,6 +714,7 @@ export function QuickComposer({ onShown }: { onShown: () => void }) {
             <QuickModelSelector
               model={model}
               values={settings}
+              directory={catalogDirectory ?? undefined}
               availableHarnesses={availableHarnesses}
               onChange={(selected) => {
                 setChoice({ harness: selected.harness, model: selected.id })

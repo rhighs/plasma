@@ -118,7 +118,6 @@ it("deletes the Assistant's chat before replacing it with an empty provider sess
     runtimeMode: "auto-accept-edits" as const,
     busy: true,
     providerSessionId: "old-provider",
-    providerAccountId: "old-account",
     blocks: [{ id: "message", role: "user" as const, text: "Old conversation" }],
     queuedMessages: [{ id: "queued", text: "Old queued message", attachments: [] }],
     context: { used: 90_000 },
@@ -151,7 +150,6 @@ it("deletes the Assistant's chat before replacing it with an empty provider sess
   expect(fresh.id).not.toBe(current.id)
   expect(fresh.blocks).toEqual([])
   expect(fresh.providerSessionId).toBeUndefined()
-  expect(fresh.providerAccountId).toBeUndefined()
   expect(fresh.queuedMessages).toBeUndefined()
   expect(fresh.context).toBeUndefined()
   expect(fresh).toMatchObject({

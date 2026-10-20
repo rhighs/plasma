@@ -4,15 +4,5 @@ fn main() {
     if let Some(code) = supercode_gui_lib::ssh_askpass::maybe_run() {
         std::process::exit(code);
     }
-    if std::env::args().nth(1).as_deref() == Some("control") {
-        std::process::exit(supercode_gui_lib::control_cli::run(
-            std::env::args().skip(2).collect(),
-        ));
-    }
-    if std::env::args().nth(1).as_deref() == Some("app") {
-        std::process::exit(supercode_gui_lib::control_cli::run_app(
-            std::env::args().skip(2).collect(),
-        ));
-    }
     supercode_gui_lib::run()
 }

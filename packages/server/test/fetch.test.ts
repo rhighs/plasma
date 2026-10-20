@@ -7,6 +7,7 @@ import { Integration } from "@supercode/schema/integration"
 import { ServerInfo } from "@supercode/protocol/groups/server"
 import { Deferred, Effect, Fiber, Layer, Schedule, Schema } from "effect"
 import { SessionRestart } from "@supercode/core/session/execution/restart"
+import { HarnessRecovery } from "@supercode/core/harness/recovery"
 import { makeGlobalNode } from "@supercode/util/effect/app-node"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
@@ -36,6 +37,27 @@ it.live("finishes restart ownership recovery before exposing the fetch handler",
     })
     const building = yield* ServerFetch.make(options, {
       overrides: [SessionRestart.node.replace(replacement)],
+    }).pipe(Effect.forkScoped)
+    yield* Deferred.await(entered)
+    expect((yield* Fiber.join(building).pipe(Effect.timeoutOption("20 millis")))._tag).toBe("None")
+    yield* Deferred.succeed(release, undefined)
+    expect(typeof (yield* Fiber.join(building))).toBe("function")
+  }),
+)
+
+it.live("finishes harness recovery before exposing the fetch handler", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const replacement = makeGlobalNode({
+      service: HarnessRecovery.Service,
+      layer: Layer.succeed(HarnessRecovery.Service, {
+        sweep: Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      }),
+      deps: [],
+    })
+    const building = yield* ServerFetch.make(options, {
+      overrides: [HarnessRecovery.node.replace(replacement)],
     }).pipe(Effect.forkScoped)
     yield* Deferred.await(entered)
     expect((yield* Fiber.join(building).pipe(Effect.timeoutOption("20 millis")))._tag).toBe("None")

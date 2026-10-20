@@ -95,7 +95,7 @@ export const MailboxGroup = HttpApiGroup.make("server.mailbox")
         replyTo: Schema.optional(Mailbox.ID),
       }),
       success: Mailbox.Info,
-      error: SessionNotFoundError,
+      error: [InvalidRequestError, SessionNotFoundError],
     }).annotateMerge(docs("mailbox.send", "Send message", "Send a durable message to a session from the user.")),
   )
   .annotateMerge(OpenApi.annotations({ title: "mailbox", description: "Durable messages between sessions." }))

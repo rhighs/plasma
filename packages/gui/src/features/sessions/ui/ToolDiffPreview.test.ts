@@ -2,14 +2,14 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { previewFromTool } from "../../../integrations/harness/providers/claude/claudeProtocol"
+import { previewFromLegacyTool } from "../../../integrations/harness/core/preview"
 import { ToolDiffPreview } from "./ToolDiffPreview"
 import { AgentTranscript } from "./AgentTranscript"
 import type { Block } from "../model/session"
 
 let container: HTMLDivElement
 let root: Root
-const preview = previewFromTool("Edit", {
+const preview = previewFromLegacyTool("Edit", {
   file_path: "/Users/me/Documents/notes.md",
   old_string: "  before\nkeep",
   new_string: "  after\nkeep",
@@ -72,7 +72,7 @@ describe("tool diff popovers", () => {
       act(() =>
         root.render(
           createElement(ToolDiffPreview, {
-            preview: previewFromTool("Write", {
+            preview: previewFromLegacyTool("Write", {
               file_path: "notes.md",
               content: "",
             })!,

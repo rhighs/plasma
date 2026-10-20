@@ -112,7 +112,7 @@ import {
   saveSessionSidebarFilters,
   type SessionSidebarFilters,
 } from "../../features/sessions/model/sessionFilters"
-import type { HarnessId, LinkedWorkItem } from "../../features/sessions/model/session"
+import type { HarnessId, LinkedWorkItem, ServerHarnessProvider } from "../../features/sessions/model/session"
 import type { LiveAgent } from "../../features/sessions/model/liveAgents"
 import type { SessionSummary } from "../../features/sessions/data/sessionStore"
 import type { SettingsSectionId } from "../../features/settings/model/settings"
@@ -268,6 +268,7 @@ type Props = {
   selectedDiffKind?: GitFileDiffKind
   selectedCommitSha?: string
   textHarness?: HarnessId
+  serverHarnessProvider?: ServerHarnessProvider
   recents?: RecentProject[]
   busyProjectPaths?: Iterable<string>
   liveAgents?: LiveAgent[]
@@ -365,6 +366,7 @@ function SidebarComponent({
   selectedDiffKind,
   selectedCommitSha,
   textHarness,
+  serverHarnessProvider,
   recents = [],
   busyProjectPaths,
   liveAgents = [],
@@ -1859,6 +1861,7 @@ function SidebarComponent({
               cwd={gitRoot}
               enabled={panelOpen}
               textHarness={textHarness}
+              serverHarnessProvider={serverHarnessProvider}
               selectedPath={selectedDiffPath}
               selectedKind={selectedDiffKind}
               selectedSha={selectedCommitSha}

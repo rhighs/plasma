@@ -216,7 +216,7 @@ it("runs a due habit in a hidden session and posts what it found", async () => {
   const [assistantId, habit, text, name] = host.post.mock.calls[0]
   expect([assistantId, habit.id, text, name]).toEqual(["assistant", "h1", "CI is red on main since #712.", "Skull"])
   const prompt = host.run.mock.calls[0][1] as string
-  expect(prompt.startsWith("/operator ")).toBe(true)
+  expect(prompt.startsWith("/operator ")).toBe(false)
   expect(prompt).toContain("Habit: Morning CI check")
   const runId = host.add.mock.calls[0][0].id
   // Nobody watches a habit's run, so it never stops to ask before each step.

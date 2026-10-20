@@ -262,14 +262,14 @@ fn path_has_dotdot(path: &str) -> bool {
 }
 
 fn github_auth_token() -> Option<String> {
-    let program = crate::harness::resolve_gui_binary("gh")?;
+    let program = crate::process::resolve_gui_binary("gh")?;
     let home = dirs_home()?;
     let mut cmd = Command::new(program);
     cmd.current_dir(&home)
         .args(["auth", "token"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GH_PAGER", "cat");
-    crate::harness::apply_gui_env(&mut cmd);
+    crate::process::apply_gui_env(&mut cmd);
     crate::hide_window_console(&mut cmd);
     let output = cmd.output().ok()?;
     if !output.status.success() {

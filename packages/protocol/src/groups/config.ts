@@ -1,15 +1,31 @@
 import { Config } from "@supercode/schema/config"
 import { ConfigShell } from "@supercode/schema/config/shell"
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { ConfigGlobalInvalidError, ConfigInvalidError } from "../errors.js"
+import { HarnessPublicConfig } from "./harness.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
+
+const strict = <S extends Schema.Top>(schema: S) => schema.annotate({ parseOptions: { onExcessProperty: "error" } })
+
+/** Public config documents preserve normal settings while redacting server-local harness launch references. */
+export const PublicConfigInfo = Schema.Struct({
+  ...Struct.omit(Config.Info.fields, ["harness"]),
+  harness: HarnessPublicConfig.pipe(Schema.optional),
+}).annotate({ identifier: "Config.PublicInfo" })
+
+export const PublicConfigEntry = Schema.Union([
+  Schema.Struct({ ...Struct.omit(Config.Document.fields, ["info"]), info: PublicConfigInfo }).annotate({
+    identifier: "Config.PublicDocument",
+  }),
+  Config.Directory,
+]).annotate({ identifier: "Config.PublicEntry" })
 
 export const ConfigGroup = HttpApiGroup.make("server.config")
   .add(
     HttpApiEndpoint.get("config.get", "/api/config", {
       query: LocationQuery,
-      success: Schema.Array(Config.Entry),
+      success: Schema.Array(PublicConfigEntry),
     })
       .annotateMerge(locationQueryOpenApi)
       .annotateMerge(
@@ -34,7 +50,10 @@ export const ConfigGroup = HttpApiGroup.make("server.config")
   )
   .add(
     HttpApiEndpoint.patch("config.update", "/api/experimental/config", {
-      payload: Config.Patch,
+      // The public patch surface is deliberately narrower than the full config
+      // document. In particular, clients cannot write server-local harness
+      // executable or profile settings by smuggling an unknown `harness` key.
+      payload: strict(Config.Patch),
       success: HttpApiSchema.NoContent,
       error: [ConfigInvalidError, ConfigGlobalInvalidError],
     }).annotateMerge(

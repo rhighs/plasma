@@ -24,6 +24,7 @@ export const SessionTable = sqliteTable(
   "session_v2",
   {
     id: text().$type<SessionSchema.ID>().primaryKey(),
+    execution_kind: text().$type<NonNullable<Session.Info["executionKind"]>>().notNull().default("native"),
     project_id: text()
       .$type<Project.ID>()
       .notNull()

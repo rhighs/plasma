@@ -1,7 +1,7 @@
 //! Tray icon: the way back to a window that closing hid.
 //!
-//! Windows only. Closing a window hides it so the harness children keep
-//! running, and a hidden window drops off the taskbar, so without this the
+//! Windows only. Closing a window hides it while server-owned session work
+//! continues, and a hidden window drops off the taskbar, so without this the
 //! windows would be unreachable.
 
 use tauri::menu::{MenuBuilder, MenuItemBuilder};

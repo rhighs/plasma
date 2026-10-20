@@ -11,8 +11,16 @@ import { newSession, type Session } from "./session"
 import type { SessionWorkspaceRemoval } from "./sessionWorkspaceLifecycle"
 import { createSessionRemover } from "./sessionRemoval"
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  deleteHarnessSession: vi.fn(),
+  forgetHarnessSession: vi.fn(),
+  invoke: vi.fn(),
+}))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }))
+vi.mock("../../../integrations/harness/core/registry", () => ({
+  deleteHarnessSession: mocks.deleteHarnessSession,
+  forgetHarnessSession: mocks.forgetHarnessSession,
+}))
 
 function deferred() {
   let resolve!: () => void
@@ -22,16 +30,24 @@ function deferred() {
   return { promise, resolve }
 }
 
-function fixture(mode: "archive" | "delete", preserveOpenFiles = false) {
+function fixture(
+  mode: "archive" | "delete",
+  preserveOpenFiles = false,
+  serverBacked = false,
+  emptyServerDraft = false,
+) {
   const closing: Session = {
-    ...newSession("cursor", "/tmp/project"),
-    busy: true,
-    blocks: [
-      { id: "user", role: "user", text: "hello" },
-      { id: "answer", role: "assistant", text: "partial", streaming: true },
-    ],
-    queuedMessages: [{ id: "queued", text: "next", attachments: [] }],
-    queueStatus: "active",
+    ...newSession(serverBacked ? "codex" : "cursor", "/tmp/project"),
+    ...(serverBacked && !emptyServerDraft ? { providerSessionId: "server_1" } : {}),
+    busy: !emptyServerDraft,
+    blocks: emptyServerDraft
+      ? []
+      : [
+          { id: "user", role: "user", text: "hello" },
+          { id: "answer", role: "assistant", text: "partial", streaming: true },
+        ],
+    ...(emptyServerDraft ? {} : { queuedMessages: [{ id: "queued", text: "next", attachments: [] }] }),
+    ...(emptyServerDraft ? {} : { queueStatus: "active" as const }),
   }
   const other = newSession("cursor", "/tmp/project")
   let state = {
@@ -88,7 +104,11 @@ function fixture(mode: "archive" | "delete", preserveOpenFiles = false) {
   }
 }
 
-afterEach(() => mocks.invoke.mockReset())
+afterEach(() => {
+  mocks.deleteHarnessSession.mockReset()
+  mocks.forgetHarnessSession.mockReset()
+  mocks.invoke.mockReset()
+})
 
 describe.each(["archive", "delete"] as const)("%s lifecycle", (mode) => {
   it("keeps dirty files and terminals open when removing through the CLI", async () => {
@@ -258,4 +278,62 @@ it("archives the flushed transcript after cancellation, with streaming stopped",
   })
   expect(args.session.blocks.at(-1).streaming).toBeFalsy()
   expect(mocks.invoke.mock.calls.map(([name]) => name)).toEqual(["session_upsert", "session_set_archived"])
+})
+
+it("deletes a server-backed session before its local record", async () => {
+  const f = fixture("delete", false, true)
+  const remote = deferred()
+  mocks.deleteHarnessSession.mockImplementation(async () => remote.promise)
+
+  const removing = f.run()
+  await vi.waitFor(() => expect(mocks.deleteHarnessSession).toHaveBeenCalledOnce())
+  expect(mocks.invoke).not.toHaveBeenCalled()
+  expect(mocks.deleteHarnessSession).toHaveBeenCalledWith({
+    harness: "codex",
+    sessionId: f.closing.id,
+    serverHarnessProvider: "codex",
+    providerSessionId: "server_1",
+    cwd: "/tmp/project",
+    neverAdmitted: false,
+  })
+
+  remote.resolve()
+  await removing
+  expect(mocks.invoke.mock.calls.map(([name]) => name)).toContain("session_delete")
+})
+
+it("retains the local record when server-backed deletion cannot be confirmed", async () => {
+  const f = fixture("delete", false, true)
+  mocks.deleteHarnessSession.mockRejectedValue(new Error("server deletion unavailable"))
+
+  await expect(f.run()).rejects.toThrow("server deletion unavailable")
+
+  expect(mocks.invoke).not.toHaveBeenCalled()
+  expect(f.read().sessions.map((session) => session.id)).toContain(f.closing.id)
+})
+
+it("locally removes an untouched server-selected draft", async () => {
+  const f = fixture("delete", false, true, true)
+
+  await f.run()
+
+  expect(mocks.deleteHarnessSession).toHaveBeenCalledWith({
+    harness: "codex",
+    sessionId: f.closing.id,
+    serverHarnessProvider: "codex",
+    providerSessionId: undefined,
+    cwd: "/tmp/project",
+    neverAdmitted: true,
+  })
+  expect(mocks.invoke.mock.calls.map(([name]) => name)).toContain("session_delete")
+})
+
+it("keeps server control out of archive and local-only removal", async () => {
+  const archived = fixture("archive", false, true)
+  await archived.run()
+  expect(mocks.deleteHarnessSession).not.toHaveBeenCalled()
+
+  const local = fixture("delete")
+  await local.run()
+  expect(mocks.deleteHarnessSession).not.toHaveBeenCalled()
 })

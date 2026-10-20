@@ -60,7 +60,6 @@ import { LaunchedSessionCard } from "../../assistants/ui/LaunchedSessionCard"
 import type { MessageDelivery } from "../../assistants/model/assistantMessaging"
 import { assistantReactionBlocks } from "../../assistants/model/assistantReaction"
 import type { ApprovalDecision } from "../../../integrations/harness"
-import { isHarnessAuthError, supportsHarnessLogin } from "../../../integrations/harness/core/authSupport"
 import { isEditTool, isReadTool, isSearchTool, stubFilePreview } from "../../../integrations/harness/core/preview"
 import { copyMessage } from "../../../platform/tauri/clipboard"
 import type { Attachment } from "../model/session"
@@ -298,13 +297,8 @@ function AgentTranscriptComponent({
   const isAssistantChat = !!agentMascot
   const blocks = useMemo(() => {
     // An Assistant's reaction sits on the message it answers, not in a bubble.
-    const chatBlocks = isAssistantChat ? assistantReactionBlocks(sourceBlocks) : sourceBlocks
-    if (!harness || !supportsHarnessLogin(harness)) return chatBlocks
-    const visibleBlocks = chatBlocks.filter(
-      (block) => !(block.role === "system" && block.notice === "error" && isHarnessAuthError(block.text)),
-    )
-    return visibleBlocks.length === chatBlocks.length ? chatBlocks : visibleBlocks
-  }, [harness, isAssistantChat, sourceBlocks])
+    return isAssistantChat ? assistantReactionBlocks(sourceBlocks) : sourceBlocks
+  }, [isAssistantChat, sourceBlocks])
   const editableUserBlockId = useMemo(() => lastUserTurnBlock(blocks)?.id, [blocks])
   const lockOverscroll = useLockOverscroll<HTMLDivElement>()
   const scroller = useRef<HTMLDivElement>(null)
@@ -1356,6 +1350,7 @@ function AgentTranscriptComponent({
               {settled && !reactedOnly && (durationMs != null || standaloneReply || (inlineWork && firstWork >= 0)) ? (
                 <TurnDuration
                   revealOnHover={inlineWork}
+                  directory={cwd}
                   elapsedMs={durationMs ?? null}
                   label={standaloneReply ? (agentName ?? habit?.name) : undefined}
                   metrics={hideTurnMetrics ? undefined : userBlock?.turnMetrics}
@@ -1521,6 +1516,7 @@ function backgroundLabel(tasks: string[]): string {
  */
 function TurnDuration({
   elapsedMs,
+  directory,
   label: completionLabel,
   metrics,
   labelHidden = false,
@@ -1538,6 +1534,7 @@ function TurnDuration({
   revealOnHover = false,
 }: {
   elapsedMs: number | null
+  directory?: string
   label?: string
   metrics?: TurnMetrics
   /** True when the fold line above already keeps the time for this turn. */
@@ -1586,10 +1583,13 @@ function TurnDuration({
             <ListBullet className="size-3.5" strokeWidth={1.75} />
           </button>
         ) : null}
-        {fromHarness && onHandoff ? <HandoffButton from={fromHarness} onPick={onHandoff} /> : null}
+        {fromHarness && onHandoff ? (
+          <HandoffButton from={fromHarness} directory={directory} onPick={onHandoff} />
+        ) : null}
         {fromHarness && onSecondOpinion ? (
           <SecondOpinionButton
             from={fromHarness}
+            directory={directory}
             fromModel={fromModel}
             onPick={onSecondOpinion}
             includeCurrent
@@ -1966,6 +1966,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
           busy={planBusy}
           plan={block.plan}
           harness={planHarness}
+          directory={cwd}
           model={planModel}
           modelSettings={planModelSettings}
           onOpen={onOpenPlan ? () => onOpenPlan(block.id) : undefined}

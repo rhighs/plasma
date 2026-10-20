@@ -15,9 +15,9 @@ import {
 } from "./models"
 import { loadProjectProviderSettings } from "./projectProviders"
 
-import type { HarnessId } from "./harnessIds"
+import { isServerHarnessProvider, type HarnessId, type ServerHarnessProvider } from "./harnessIds"
 
-export { HARNESSES, type HarnessId } from "./harnessIds"
+export { HARNESSES, isServerHarnessProvider, type HarnessId, type ServerHarnessProvider } from "./harnessIds"
 
 export type BlockRole =
   | "user"
@@ -416,6 +416,12 @@ export type Session = {
   inboxAsk?: InboxAskContext
   id: string
   harness: HarnessId
+  /**
+   * Present only when this Codex/Claude conversation was explicitly admitted
+   * as a server-owned harness. It is an ownership marker, not a local launch
+   * setting or credential reference.
+   */
+  serverHarnessProvider?: ServerHarnessProvider
   model: string
   modelSettings: Record<string, string>
   runtimeMode: RuntimeMode
@@ -451,14 +457,9 @@ export type Session = {
   ephemeral?: boolean
   /** Provider-side conversation id (Cursor ACP session id). */
   providerSessionId?: string
-  /** Named local credential profile used by Claude or Codex. */
-  providerAccountId?: string
   /** Context-window level reported by the harness. Absent until it reports. */
   context?: ContextUsage
-  /**
-   * Composer switched providers, but the previous child is still live.
-   * Handoff runs on the next send, not on picker change.
-   */
+  /** Composer switched providers; handoff runs on the next send, not picker change. */
   pendingSwitch?: PendingHarnessSwitch
   /** Last known branch in the session's working copy. */
   branch?: string
@@ -495,10 +496,11 @@ export type Session = {
 
 export type PendingHarnessSwitch = {
   from: HarnessId
+  /** Preserves server ownership while a pending handoff retires its old route. */
+  fromServerHarnessProvider?: ServerHarnessProvider
   fromModel: string
   fromSettings: Record<string, string>
   fromProviderSessionId?: string
-  fromProviderAccountId?: string
   /** The outgoing provider is exhausted; build the recap from the transcript. */
   skipOutgoingRecap?: boolean
 }
@@ -515,6 +517,10 @@ export const HARNESS_TITLE: Record<HarnessId, string> = {
   codex: "Codex",
 }
 
+/**
+ * New external-harness conversations start on the server-owned bridge.
+ * Existing unmarked records deliberately remain on their legacy desktop route.
+ */
 export function newSession(
   harness: HarnessId = "claude",
   cwd = "~",
@@ -526,6 +532,7 @@ export function newSession(
   return {
     id: crypto.randomUUID(),
     harness,
+    ...(isServerHarnessProvider(harness) ? { serverHarnessProvider: harness } : {}),
     model: resolved.id,
     modelSettings: preferredModelSettings(resolved, modelSettings),
     runtimeMode,
@@ -533,6 +540,36 @@ export function newSession(
     cwd,
     blocks: [],
   }
+}
+
+/** Start an explicitly server-owned Codex or Claude conversation. */
+export function newServerHarnessSession(
+  provider: ServerHarnessProvider,
+  cwd = "~",
+  model?: string,
+  runtimeMode: RuntimeMode = DEFAULT_RUNTIME_MODE,
+  modelSettings?: Record<string, string>,
+): Session {
+  return {
+    ...newSession(provider, cwd, model, runtimeMode, modelSettings),
+    serverHarnessProvider: provider,
+  }
+}
+
+/** A malformed persisted marker must never make a legacy transcript executable. */
+export function serverHarnessProvider(
+  session: Pick<Session, "harness" | "serverHarnessProvider">,
+): ServerHarnessProvider | undefined {
+  if (!isServerHarnessProvider(session.serverHarnessProvider)) return undefined
+  return session.serverHarnessProvider === session.harness ? session.serverHarnessProvider : undefined
+}
+
+/**
+ * Conversations created before server ownership are kept for their transcript
+ * only. Their desktop process state is deliberately not revived.
+ */
+export function isLegacyReadOnlyHarnessSession(session: Pick<Session, "harness" | "serverHarnessProvider">): boolean {
+  return isServerHarnessProvider(session.harness) && !serverHarnessProvider(session)
 }
 
 /** New conversation using the Providers defaults. */
@@ -569,7 +606,11 @@ function projectSessionChoice(
 export function newSessionForProject(seed: Session | undefined, cwd: string): Session {
   const { harness, model } = projectSessionChoice(seed, cwd)
   const carriesSeed = model != null && model === seed?.model && harness === seed?.harness
-  return newSession(harness, cwd, model, seed?.runtimeMode, carriesSeed ? seed?.modelSettings : undefined)
+  const serverProvider = seed && serverHarnessProvider(seed)
+  return {
+    ...newSession(harness, cwd, model, seed?.runtimeMode, carriesSeed ? seed?.modelSettings : undefined),
+    ...(harness === seed?.harness && serverProvider ? { serverHarnessProvider: serverProvider } : {}),
+  }
 }
 
 /**
@@ -588,17 +629,24 @@ export function retargetSessionToProject(session: Session, cwd: string): Session
     model: resolved.id,
     modelSettings: preferredModelSettings(resolved, carriesSeed ? session.modelSettings : undefined),
     title: HARNESS_LABEL[harness],
-    ...(harness === session.harness ? {} : { providerSessionId: undefined, providerAccountId: undefined }),
-    // The account was chosen for the old project. The new project reads its
-    // own stored choice, so a stamp carried over would show the wrong account.
-    ...(cwd === session.cwd ? {} : { providerAccountId: undefined }),
+    ...(harness === session.harness
+      ? {}
+      : {
+          providerSessionId: undefined,
+          ...(isServerHarnessProvider(harness)
+            ? { serverHarnessProvider: harness }
+            : { serverHarnessProvider: undefined }),
+        }),
     ...(resolved.id === session.model ? {} : { context: dropContextWindow(session.context) }),
   }
 }
 
 /** New conversation carrying another session's harness, model and settings. */
 export function newSessionLike(seed: Session | undefined, cwd: string): Session {
-  return newSession(seed?.harness ?? "claude", cwd, seed?.model, seed?.runtimeMode, seed?.modelSettings)
+  return {
+    ...newSession(seed?.harness ?? "claude", cwd, seed?.model, seed?.runtimeMode, seed?.modelSettings),
+    ...(seed && serverHarnessProvider(seed) ? { serverHarnessProvider: seed.serverHarnessProvider } : {}),
+  }
 }
 
 /** First line of a prompt, truncated for the tab strip. */

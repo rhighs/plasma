@@ -19,7 +19,7 @@ import { isImagePath, isVideoPath } from "../model/filePreview"
 import type { TerminalMetaPatch } from "../../terminal/model/terminalTab"
 import type { EditorNavigationTarget } from "../../search/model/search"
 import { editorPathsEqual } from "../../search/model/search"
-import type { PlanBuildTarget, Session } from "../../sessions/model/session"
+import { sessionWorkCwd, type PlanBuildTarget, type Session } from "../../sessions/model/session"
 import { Play } from "../../../shared/ui/icons"
 import { BuildTargetButton } from "../../sessions/ui/SecondOpinionButton"
 import { loadDiffViewer, subscribeDiffViewer } from "../../settings/model/settings"
@@ -302,6 +302,7 @@ function PlanSurface({
             {session && !remote ? (
               <BuildTargetButton
                 from={session.harness}
+                directory={sessionWorkCwd(session)}
                 model={session.model}
                 settings={session.modelSettings}
                 disabled={buildDisabled}

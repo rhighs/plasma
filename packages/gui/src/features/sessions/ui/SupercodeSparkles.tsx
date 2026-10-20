@@ -33,7 +33,7 @@ function makeSparkles(): Sparkle[] {
   }).sort(() => Math.random() - 0.5)
 }
 
-/** A one-shot burst of rising sparkles inside a freshly sent /operator bubble. */
+/** A one-shot burst of rising sparkles inside a legacy Supercode bubble. */
 export function SupercodeSparkles({ blockId, startedAt }: { blockId: string; startedAt?: number }) {
   const active = useTurnCelebration(blockId, startedAt, CELEBRATE_MS)
   const [sparkles] = useState(makeSparkles)

@@ -27,7 +27,6 @@ function mountSessions(strict = false) {
   const blank: Session = {
     ...newSession("claude", "/repo"),
     id: "blank",
-    providerAccountId: "default",
   }
   const background: Session = {
     ...newSession("claude", "/repo"),
@@ -78,9 +77,9 @@ function mountSessions(strict = false) {
   return () => snapshot
 }
 
-function chooseAccount(sessions: Session[]): Session[] {
+function changeRuntimeMode(sessions: Session[]): Session[] {
   return sessions.map((session) =>
-    session.id === "blank" ? { ...session, providerAccountId: "account-work" } : session,
+    session.id === "blank" ? { ...session, runtimeMode: "auto-accept-edits" } : session,
   )
 }
 
@@ -92,48 +91,45 @@ function flushBackground(queue: HarnessEventQueue) {
   queue.flush()
 }
 
-it("keeps a fresh account choice when another session flushes before render", () => {
+it("keeps a fresh session choice when another session flushes before render", () => {
   const state = mountSessions()
   act(() => {
-    state().update(chooseAccount)
-    expect(state().current()[0].providerAccountId).toBe("account-work")
+    state().update(changeRuntimeMode)
+    expect(state().current()[0].runtimeMode).toBe("auto-accept-edits")
     flushBackground(state().queue)
   })
 
-  expect(state().sessions[0].providerAccountId).toBe("account-work")
+  expect(state().sessions[0].runtimeMode).toBe("auto-accept-edits")
   expect(state().sessions[1].blocks[0].text).toBe("Still working")
 })
 
-it("keeps background output when the account changes later in the same batch", () => {
+it("keeps background output when the session changes later in the same batch", () => {
   const state = mountSessions()
   act(() => {
     flushBackground(state().queue)
-    state().update(chooseAccount)
+    state().update(changeRuntimeMode)
   })
 
-  expect(state().sessions[0].providerAccountId).toBe("account-work")
+  expect(state().sessions[0].runtimeMode).toBe("auto-accept-edits")
   expect(state().sessions[1].blocks[0].text).toBe("Still working")
 })
 
-it("preserves other pending React changes while switching accounts and flushing", () => {
+it("preserves other pending React changes while changing a session and flushing", () => {
   const state = mountSessions()
   act(() => {
     state().rename("Draft title")
-    state().update(chooseAccount)
+    state().update(changeRuntimeMode)
     flushBackground(state().queue)
   })
 
   expect(state().sessions[0].title).toBe("Draft title")
-  expect(state().sessions[0].providerAccountId).toBe("account-work")
+  expect(state().sessions[0].runtimeMode).toBe("auto-accept-edits")
   expect(state().sessions[1].blocks[0].text).toBe("Still working")
 })
 
-it("retains a newly opened account session during a background flush", () => {
+it("retains a newly opened session during a background flush", () => {
   const state = mountSessions()
-  const opened = {
-    ...newSession("claude", "/repo"),
-    providerAccountId: "account-work",
-  }
+  const opened = newSession("claude", "/repo")
   act(() => {
     state().update((current) => [...current, opened])
     flushBackground(state().queue)
@@ -141,20 +137,20 @@ it("retains a newly opened account session during a background flush", () => {
 
   expect(state().sessions).toHaveLength(3)
   expect(state().sessions[2]).toBe(opened)
-  expect(state().sessions[0].providerAccountId).toBe("default")
+  expect(state().sessions[0].runtimeMode).toBe("supervised")
   expect(state().sessions[1].blocks[0].text).toBe("Still working")
 })
 
-it("preserves the account and a single copy of streamed output in Strict Mode", () => {
+it("preserves the session change and a single copy of streamed output in Strict Mode", () => {
   const state = mountSessions(true)
   act(() => {
     state().rename("Draft title")
-    state().update(chooseAccount)
+    state().update(changeRuntimeMode)
     flushBackground(state().queue)
   })
 
   expect(state().sessions[0].title).toBe("Draft title")
-  expect(state().sessions[0].providerAccountId).toBe("account-work")
+  expect(state().sessions[0].runtimeMode).toBe("auto-accept-edits")
   expect(state().sessions[1].blocks).toHaveLength(1)
   expect(state().sessions[1].blocks[0].text).toBe("Still working")
 })

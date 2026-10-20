@@ -1,10 +1,31 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import type { SupercodeHarnessCapability } from "../../../integrations/harness/providers/supercode/supercodeTransport"
+import {
+  refreshServerHarnessCapabilities,
+  resetServerHarnessCapabilities,
+} from "../../../integrations/harness/providers/supercode/serverHarnessCapabilities"
 import { newTab } from "../../workspace/model/layout"
 import { newSession, type HarnessId, type Session } from "../../sessions/model/session"
 import { planProjectOpenRun, type ProjectOpenStep } from "./projectOpenRun"
 import { collectWorkspaceSnapshot, hydrateWorkspaceSnapshot } from "../../workspace/model/workspaceSnapshot"
 
-function chat(id: string, cwd: string, harness: HarnessId = "cursor"): Session {
+function readyCapability(provider: "claude" | "codex"): SupercodeHarnessCapability {
+  return {
+    provider,
+    readiness: { state: "ready" },
+    lifecycle: "ready",
+    actions: {
+      submit: true,
+      interrupt: false,
+      respond: false,
+      recover: false,
+      retry: false,
+      newRun: true,
+    },
+  }
+}
+
+function chat(id: string, cwd: string, harness: HarnessId = "claude"): Session {
   return {
     ...newSession(harness, cwd),
     id,
@@ -13,7 +34,7 @@ function chat(id: string, cwd: string, harness: HarnessId = "cursor"): Session {
 }
 
 function blank(id: string, cwd: string): Session {
-  return { ...newSession("cursor", cwd), id }
+  return { ...newSession("claude", cwd), id }
 }
 
 /** Two projects open, `/beta` active; `/alpha` is the first in the list. */
@@ -35,6 +56,18 @@ function creates(steps: ProjectOpenStep[]) {
 }
 
 describe("planning a run of folders", () => {
+  beforeEach(async () => {
+    resetServerHarnessCapabilities()
+    const source = {
+      harnessCapabilities: async () => [readyCapability("claude"), readyCapability("codex")],
+    }
+    await Promise.all(
+      ["/one", "/two", "/three"].map((directory) => refreshServerHarnessCapabilities(source, directory)),
+    )
+  })
+
+  afterEach(() => resetServerHarnessCapabilities())
+
   it("gives every folder its own session and tab, in selection order", () => {
     const state = workspace()
     const steps = planProjectOpenRun({
@@ -92,7 +125,7 @@ describe("planning a run of folders", () => {
       paths: ["/one", "/two"],
     })
 
-    expect(creates(steps).map((step) => step.session.harness)).toEqual(["cursor", "cursor"])
+    expect(creates(steps).map((step) => step.session.harness)).toEqual(["claude", "claude"])
   })
 
   it("reuses the active blank session for the first folder only", () => {

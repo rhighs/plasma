@@ -82,6 +82,26 @@ describe("Session.remove", () => {
     }),
   )
 
+  it.effect("removes an idle harness session after controlled finalization", () =>
+    Effect.gen(function* () {
+      const temporary = yield* tmpdirScoped()
+      const session = yield* Session.Service
+      const harness = yield* session.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(temporary.path) }),
+        executionKind: "harness",
+        harness: { provider: "codex" },
+      })
+
+      expect(yield* Effect.flip(session.remove(harness.id))).toMatchObject({
+        _tag: "Session.NativeExecutionRequiredError",
+        sessionID: harness.id,
+      })
+      yield* session.removeHarness(harness.id)
+
+      expect((yield* session.list()).data).toEqual([])
+    }),
+  )
+
   it.live("removes unloaded sessions and children without initializing an instance", () =>
     Effect.gen(function* () {
       const temporary = yield* tmpdirScoped()

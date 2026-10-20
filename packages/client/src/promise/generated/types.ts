@@ -26,6 +26,10 @@ export type PluginFeatures = { server?: true; tui?: true; rpc?: true }
 
 export type PluginState = { status: "active" } | { status: "failed"; error: string; ref?: string }
 
+export type HarnessExecutionKind = "native" | "harness"
+
+export type HarnessProvider = "codex" | "claude"
+
 export type SessionForkBoundary =
   | { type: "empty" }
   | { type: "before"; messageID: string }
@@ -232,6 +236,98 @@ export type FormOption = { value: string; label: string; description?: string }
 export type FormExternalField = { key: string; type: "external"; url: string; title?: string; description?: string }
 
 export type FormValue = string | number | "Infinity" | "-Infinity" | "NaN" | boolean | Array<string>
+
+export type HarnessProtocol = "codex-app-server" | "claude-stream-json"
+
+export type HarnessProviderVersion = string
+
+export type HarnessAuthenticationEvidence = "not-preflighted"
+
+export type HarnessProtocolCapability = "conversation-resume" | "interaction-response" | "steer" | "worker-observation"
+
+export type HarnessLifecycle =
+  | "ready"
+  | "launching"
+  | "running"
+  | "waiting"
+  | "stopping"
+  | "settled"
+  | "recovery-required"
+
+export type HarnessActions = {
+  submit: boolean
+  interrupt: boolean
+  respond: boolean
+  steer?: boolean
+  recover: boolean
+  retry: boolean
+  newRun: boolean
+}
+
+export type HarnessFreshness = "initial-sync" | "stale-reconciling" | "fresh" | "replay-failed"
+
+export type HarnessLaunchConfiguration = {
+  revision?: string
+  executable: "configured" | "provider-default"
+  profile: "configured" | "provider-default"
+  environment: "minimal-allowlist"
+}
+
+export type HarnessPublicProviderConfig = { enabled?: boolean | undefined }
+
+export type HarnessReplayCursor = { sessionID: string; watermark: number }
+
+export type HarnessRun = {
+  id: string
+  launchID: string
+  text: string
+  dispatch: "admitted" | "intended" | "acknowledged" | "indeterminate"
+  status?: "succeeded" | "failed" | "interrupted"
+  reason?: string
+}
+
+export type HarnessInteractionState = {
+  id: string
+  runID: string
+  kind: "permission" | "question" | "approval"
+  prompt: string
+  status: "pending" | "settled" | "cancelled"
+  outcome?: "accepted" | "declined"
+}
+
+export type HarnessWorkState = {
+  id: string
+  runID: string
+  parentID?: string
+  title: string
+  status: "running" | "settled" | "failed"
+}
+
+export type HarnessTranscript = {
+  runID: string
+  ordinal: number
+  kind: "input" | "output" | "reasoning" | "tool" | "status"
+  text: string
+}
+
+export type HarnessInteraction = {
+  id: string
+  runID: string
+  kind: "permission" | "question" | "approval"
+  prompt: string
+}
+
+export type HarnessWork = {
+  id: string
+  runID: string
+  parentID?: string
+  title: string
+  status: "running" | "settled" | "failed"
+}
+
+export type HarnessSteerResponse = { accepted: boolean }
+
+export type HarnessInterruptResponse = { interrupted: boolean }
 
 export type ModelReasoningField = "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
 
@@ -541,6 +637,8 @@ export type ConfigWorkflow = {
   size?: "small" | "medium" | "large" | "unrestricted"
 }
 
+export type HarnessPublicProviderConfig1 = { enabled?: boolean | null }
+
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
 
 export type MailboxInfo1 = {
@@ -640,6 +738,10 @@ export type ConfigProviderSettings = {
 export type PermissionRule = { action: string; resource: string; effect: PermissionEffect }
 
 export type PluginInfo = { id?: string; source: PluginSource; features: PluginFeatures; state: PluginState }
+
+export type HarnessBinding = { provider: HarnessProvider }
+
+export type HarnessConversation = { id: string; provider: HarnessProvider }
 
 export type SessionRevert = {
   messageID: string
@@ -1156,6 +1258,115 @@ export type SessionCompactionDelta = {
   type: "session.compaction.delta"
   location?: LocationRef
   data: { sessionID: string; text: string }
+}
+
+export type HarnessBound = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.bound"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; provider: HarnessProvider }
+}
+
+export type HarnessLaunchEnded = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.launch.ended"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; launchID: string; reason: "exited" | "interrupted" | "failed"; exitCode: number | null }
+}
+
+export type HarnessLaunchRecoveryRequired = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.launch.recovery-required"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; launchID: string; reason: string }
+}
+
+export type HarnessRunAdmitted = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.run.admitted"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; runID: string; launchID: string; text: string }
+}
+
+export type HarnessRunDispatchIntended = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.run.dispatch-intended"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; runID: string; launchID: string }
+}
+
+export type HarnessRunDispatchAcknowledged = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.run.dispatch-acknowledged"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; runID: string; launchID: string }
+}
+
+export type HarnessRunDispatchIndeterminate = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.run.dispatch-indeterminate"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; runID: string; launchID: string; reason: string }
+}
+
+export type HarnessRunTerminalized = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.run.terminalized"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; runID: string; status: "succeeded" | "failed" | "interrupted" }
+}
+
+export type HarnessInteractionResolved = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.interaction.resolved"
+  location?: LocationRef
+  data: { sessionID: string; interactionID: string; outcome: "accepted" | "declined" }
+}
+
+export type HarnessInteractionCancelled = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.interaction.cancelled"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; interactionID: string }
+}
+
+export type HarnessWorkSettled = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.work.settled"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; workID: string; status: "settled" | "failed" }
 }
 
 export type FilesystemChanged = {
@@ -1685,6 +1896,62 @@ export type FormMultiselectField = {
 
 export type FormAnswer = { [x: string]: FormValue }
 
+export type HarnessReadinessEvidence = {
+  version: HarnessProviderVersion
+  authentication: HarnessAuthenticationEvidence
+  capabilities: Array<HarnessProtocolCapability>
+}
+
+export type HarnessLaunchEvidence = {
+  configuration: HarnessLaunchConfiguration
+  protocol: HarnessProtocol
+  version: HarnessProviderVersion
+  authentication: HarnessAuthenticationEvidence
+  capabilities: Array<HarnessProtocolCapability>
+}
+
+export type HarnessPublicConfig = {
+  enabled?: boolean | undefined
+  default?: HarnessProvider | undefined
+  providers?:
+    | { codex?: HarnessPublicProviderConfig | undefined; claude?: HarnessPublicProviderConfig | undefined }
+    | undefined
+}
+
+export type HarnessInteractionResponse = { data: HarnessInteractionState }
+
+export type HarnessTranscriptAppended = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.transcript.appended"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; transcript: HarnessTranscript }
+}
+
+export type HarnessInteractionRequested = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.interaction.requested"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; interaction: HarnessInteraction }
+}
+
+export type HarnessWorkObserved = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.work.observed"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; work: HarnessWork }
+}
+
+export type HarnessRunResponse = { data: HarnessRun }
+
 export type ModelCompatibility = {
   reasoningField?: ModelReasoningField
   requireReasoning?: boolean
@@ -2046,6 +2313,12 @@ export type ConfigHooks = {
 
 export type ConfigCompat = { claude?: ConfigCompatClaude }
 
+export type HarnessPublicConfig1 = {
+  enabled?: boolean | null
+  default?: HarnessProvider | null
+  providers?: { codex?: HarnessPublicProviderConfig1 | null; claude?: HarnessPublicProviderConfig1 | null } | null
+}
+
 export type WorkflowDefinition = {
   name: string
   description?: string
@@ -2091,6 +2364,16 @@ export type ProviderInfo = {
 }
 
 export type PermissionRuleset = Array<PermissionRule>
+
+export type HarnessConversationIdentified = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.conversation.identified"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; conversation: HarnessConversation }
+}
 
 export type SessionRevertStaged = {
   id: string
@@ -2276,6 +2559,67 @@ export type FormField =
 
 export type FormState = { status: "pending" } | { status: "answered"; answer: FormAnswer } | { status: "cancelled" }
 
+export type HarnessReadyReadiness = { state: "ready"; protocol: HarnessProtocol; evidence?: HarnessReadinessEvidence }
+
+export type HarnessLaunch = {
+  id: string
+  provider: HarnessProvider
+  status: "active" | "ended" | "recovery-required"
+  reason?: string
+  exitCode?: number
+  evidence?: HarnessLaunchEvidence
+}
+
+export type HarnessReplayFact =
+  | { type: "harness.bound"; data: { sessionID: string; provider: HarnessProvider } }
+  | { type: "harness.conversation.identified"; data: { sessionID: string; conversation: HarnessConversation } }
+  | {
+      type: "harness.launch.admitted"
+      data: { sessionID: string; launchID: string; provider: HarnessProvider; evidence?: HarnessLaunchEvidence }
+    }
+  | {
+      type: "harness.launch.ended"
+      data: {
+        sessionID: string
+        launchID: string
+        reason: "exited" | "interrupted" | "failed"
+        exitCode: number | null
+      }
+    }
+  | { type: "harness.launch.recovery-required"; data: { sessionID: string; launchID: string; reason: string } }
+  | { type: "harness.run.admitted"; data: { sessionID: string; runID: string; launchID: string; text: string } }
+  | { type: "harness.run.dispatch-intended"; data: { sessionID: string; runID: string; launchID: string } }
+  | { type: "harness.run.dispatch-acknowledged"; data: { sessionID: string; runID: string; launchID: string } }
+  | {
+      type: "harness.run.dispatch-indeterminate"
+      data: { sessionID: string; runID: string; launchID: string; reason: string }
+    }
+  | {
+      type: "harness.run.terminalized"
+      data: { sessionID: string; runID: string; status: "succeeded" | "failed" | "interrupted" }
+    }
+  | { type: "harness.transcript.appended"; data: { sessionID: string; transcript: HarnessTranscript } }
+  | { type: "harness.interaction.requested"; data: { sessionID: string; interaction: HarnessInteraction } }
+  | {
+      type: "harness.interaction.settled"
+      data: { sessionID: string; interactionID: string; outcome?: "accepted" | "declined" }
+    }
+  | { type: "harness.interaction.cancelled"; data: { sessionID: string; interactionID: string } }
+  | { type: "harness.work.observed"; data: { sessionID: string; work: HarnessWork } }
+  | { type: "harness.work.settled"; data: { sessionID: string; workID: string; status: "settled" | "failed" } }
+
+export type HarnessLaunchAdmitted = {
+  id: string
+  created: number
+  metadata?: { [x: string]: any }
+  type: "harness.launch.admitted"
+  durable: { aggregateID: string; seq: number; version: 1 }
+  location?: LocationRef
+  data: { sessionID: string; launchID: string; provider: HarnessProvider; evidence?: HarnessLaunchEvidence }
+}
+
+export type HarnessConfigResponse = { data: HarnessPublicConfig }
+
 export type FormField1 =
   | FormStringField1
   | FormNumberField1
@@ -2367,6 +2711,8 @@ export type SessionPermissions = {
 
 export type SessionInfo = {
   id: string
+  executionKind?: HarnessExecutionKind
+  harness?: HarnessBinding
   parentID?: string
   fork?: { sessionID: string; boundary: SessionForkBoundary }
   projectID: string
@@ -2404,190 +2750,185 @@ export type SessionCreated = {
     model?: ModelRef
     metadata?: SessionMetadata
     permissions?: PermissionRuleset
+    executionKind?: HarnessExecutionKind
+    harness?: HarnessBinding
     version: string
   }
 }
 
-export type ConfigEntry =
-  | {
-      type: "document"
-      path?: string
-      info: {
-        $schema?: string
-        shell?: string
-        model?: string | { providerID: string; model: string; variant?: string }
-        model_tiers?: {
-          fast?: string | { providerID: string; model: string; variant?: string }
-          standard?: string | { providerID: string; model: string; variant?: string }
-          strong?: string | { providerID: string; model: string; variant?: string }
+export type ConfigPublicInfo = {
+  $schema?: string
+  shell?: string
+  model?: string | { providerID: string; model: string; variant?: string }
+  model_tiers?: {
+    fast?: string | { providerID: string; model: string; variant?: string }
+    standard?: string | { providerID: string; model: string; variant?: string }
+    strong?: string | { providerID: string; model: string; variant?: string }
+  }
+  default_agent?: string
+  update?: "disable" | "notify" | "auto"
+  share?: "manual" | "auto" | "disabled"
+  enterprise?: { url?: string }
+  username?: string
+  permissions?: PermissionRuleset
+  agents?: {
+    [x: string]: {
+      model?: string | { providerID: string; model: string; variant?: string }
+      request?: { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } }
+      system?: string
+      description?: string
+      mode?: "subagent" | "primary" | "all"
+      hidden?: boolean
+      color?: string
+      steps?: number
+      timeout?: number
+      disabled?: boolean
+      permissions?: PermissionRuleset
+    }
+  }
+  snapshots?: boolean
+  prompt_suggestion?: boolean
+  watcher?: { ignore?: Array<string> }
+  formatter?:
+    | boolean
+    | {
+        [x: string]: {
+          disabled?: boolean
+          command?: Array<string>
+          environment?: { [x: string]: string }
+          extensions?: Array<string>
         }
-        default_agent?: string
-        update?: "disable" | "notify" | "auto"
-        share?: "manual" | "auto" | "disabled"
-        enterprise?: { url?: string }
-        username?: string
-        permissions?: PermissionRuleset
-        agents?: {
-          [x: string]: {
-            model?: string | { providerID: string; model: string; variant?: string }
-            request?: { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } }
-            system?: string
-            description?: string
-            mode?: "subagent" | "primary" | "all"
-            hidden?: boolean
-            color?: string
-            steps?: number
-            timeout?: number
+      }
+  lsp?:
+    | boolean
+    | {
+        [x: string]:
+          | { disabled: true }
+          | {
+              command: Array<string>
+              extensions?: Array<string>
+              disabled?: boolean
+              env?: { [x: string]: string }
+              initialization?: { [x: string]: JsonValue }
+            }
+      }
+  media?: { image?: { auto_resize?: boolean; max_width?: number; max_height?: number; max_base64_bytes?: number } }
+  tool_output?: { max_lines?: number; max_bytes?: number }
+  mcp?: {
+    timeout?: { startup?: number; catalog?: number; execution?: number }
+    servers?: {
+      [x: string]:
+        | {
+            type: "local"
+            command: Array<string>
+            cwd?: string
+            environment?: { [x: string]: string }
             disabled?: boolean
-            permissions?: PermissionRuleset
+            codemode?: boolean
+            timeout?: { startup?: number; catalog?: number; execution?: number }
+            protocol?: McpProtocol
           }
-        }
-        snapshots?: boolean
-        prompt_suggestion?: boolean
-        watcher?: { ignore?: Array<string> }
-        formatter?:
-          | boolean
-          | {
-              [x: string]: {
-                disabled?: boolean
-                command?: Array<string>
-                environment?: { [x: string]: string }
-                extensions?: Array<string>
-              }
-            }
-        lsp?:
-          | boolean
-          | {
-              [x: string]:
-                | { disabled: true }
-                | {
-                    command: Array<string>
-                    extensions?: Array<string>
-                    disabled?: boolean
-                    env?: { [x: string]: string }
-                    initialization?: { [x: string]: JsonValue }
-                  }
-            }
-        media?: {
-          image?: { auto_resize?: boolean; max_width?: number; max_height?: number; max_base64_bytes?: number }
-        }
-        tool_output?: { max_lines?: number; max_bytes?: number }
-        mcp?: {
-          timeout?: { startup?: number; catalog?: number; execution?: number }
-          servers?: {
-            [x: string]:
+        | {
+            type: "remote"
+            url: string
+            headers?: { [x: string]: string }
+            oauth?:
               | {
-                  type: "local"
-                  command: Array<string>
-                  cwd?: string
-                  environment?: { [x: string]: string }
-                  disabled?: boolean
-                  codemode?: boolean
-                  timeout?: { startup?: number; catalog?: number; execution?: number }
-                  protocol?: McpProtocol
+                  client_id?: string
+                  client_secret?: string
+                  scope?: string
+                  callback_port?: number
+                  redirect_uri?: string
+                  auth_server_metadata_url?: string
                 }
-              | {
-                  type: "remote"
-                  url: string
-                  headers?: { [x: string]: string }
-                  oauth?:
-                    | {
-                        client_id?: string
-                        client_secret?: string
-                        scope?: string
-                        callback_port?: number
-                        redirect_uri?: string
-                        auth_server_metadata_url?: string
-                      }
-                    | false
-                  disabled?: boolean
-                  codemode?: boolean
-                  timeout?: { startup?: number; catalog?: number; execution?: number }
-                  protocol?: McpProtocol
-                }
+              | false
+            disabled?: boolean
+            codemode?: boolean
+            timeout?: { startup?: number; catalog?: number; execution?: number }
+            protocol?: McpProtocol
           }
-        }
-        compaction?: { auto?: boolean; keep?: { tokens?: number }; buffer?: number }
-        skills?: Array<string>
-        commands?: {
-          [x: string]: {
-            template: string
-            description?: string
-            agent?: string
-            model?: string | { providerID: string; model: string; variant?: string }
-            subagent?: boolean
-            subtask?: boolean
-          }
-        }
-        instructions?: Array<string>
-        references?: {
-          [x: string]:
-            | string
-            | { repository: string; branch?: string; description?: string; hidden?: boolean }
-            | { path: string; description?: string; hidden?: boolean }
-        }
-        websearch?: false | { provider: "random" | (string & {}) }
-        plugins?: Array<string | { package: string; options?: { [x: string]: JsonValue } }>
-        worktree?: ConfigWorktree
-        warming?: boolean | { prompt?: string; interval?: string; duration?: string }
-        hooks?: ConfigHooks
-        compat?: ConfigCompat
-        goal?: ConfigGoal
-        workflow?: ConfigWorkflow
-        providers?: {
-          [x: string]: {
-            canonical?: string
-            name?: string
-            env?: Array<string>
-            package?: string
-            settings?: ConfigProviderSettings
+    }
+  }
+  compaction?: { auto?: boolean; keep?: { tokens?: number }; buffer?: number }
+  skills?: Array<string>
+  commands?: {
+    [x: string]: {
+      template: string
+      description?: string
+      agent?: string
+      model?: string | { providerID: string; model: string; variant?: string }
+      subagent?: boolean
+      subtask?: boolean
+    }
+  }
+  instructions?: Array<string>
+  references?: {
+    [x: string]:
+      | string
+      | { repository: string; branch?: string; description?: string; hidden?: boolean }
+      | { path: string; description?: string; hidden?: boolean }
+  }
+  websearch?: false | { provider: "random" | (string & {}) }
+  plugins?: Array<string | { package: string; options?: { [x: string]: JsonValue } }>
+  worktree?: ConfigWorktree
+  warming?: boolean | { prompt?: string; interval?: string; duration?: string }
+  hooks?: ConfigHooks
+  compat?: ConfigCompat
+  goal?: ConfigGoal
+  workflow?: ConfigWorkflow
+  providers?: {
+    [x: string]: {
+      canonical?: string
+      name?: string
+      env?: Array<string>
+      package?: string
+      settings?: ConfigProviderSettings
+      headers?: { [x: string]: string }
+      body?: { [x: string]: JsonValue }
+      models?: {
+        [x: string]: {
+          modelID?: string
+          family?: string
+          name?: string
+          compatibility?: ModelCompatibility
+          package?: string
+          settings?: ConfigModelSettings
+          headers?: { [x: string]: string }
+          body?: { [x: string]: JsonValue }
+          capabilities?: { tools?: boolean; input?: Array<string>; output?: Array<string> }
+          variants?: Array<{
+            id: string
+            settings?: ConfigModelSettings
             headers?: { [x: string]: string }
             body?: { [x: string]: JsonValue }
-            models?: {
-              [x: string]: {
-                modelID?: string
-                family?: string
-                name?: string
-                compatibility?: ModelCompatibility
-                package?: string
-                settings?: ConfigModelSettings
-                headers?: { [x: string]: string }
-                body?: { [x: string]: JsonValue }
-                capabilities?: { tools?: boolean; input?: Array<string>; output?: Array<string> }
-                variants?: Array<{
-                  id: string
-                  settings?: ConfigModelSettings
-                  headers?: { [x: string]: string }
-                  body?: { [x: string]: JsonValue }
-                }>
-                cost?:
-                  | {
-                      tier?: { type: "context"; size: number }
-                      input: MoneyUSDPerMillionTokens
-                      output: MoneyUSDPerMillionTokens
-                      cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
-                    }
-                  | Array<{
-                      tier?: { type: "context"; size: number }
-                      input: MoneyUSDPerMillionTokens
-                      output: MoneyUSDPerMillionTokens
-                      cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
-                    }>
-                disabled?: boolean
-                limit?: { context?: number; input?: number; output?: number }
+          }>
+          cost?:
+            | {
+                tier?: { type: "context"; size: number }
+                input: MoneyUSDPerMillionTokens
+                output: MoneyUSDPerMillionTokens
+                cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
               }
-            }
-          }
-        }
-        experimental?: {
-          portable_shell_scanner?: boolean
-          subagent_depth?: number
-          subagent_timeout?: number
-          policies?: Array<{ action: "provider.use" | "permission"; resource: string; effect: "allow" | "deny" }>
+            | Array<{
+                tier?: { type: "context"; size: number }
+                input: MoneyUSDPerMillionTokens
+                output: MoneyUSDPerMillionTokens
+                cache?: { read?: MoneyUSDPerMillionTokens; write?: MoneyUSDPerMillionTokens }
+              }>
+          disabled?: boolean
+          limit?: { context?: number; input?: number; output?: number }
         }
       }
     }
-  | { type: "directory"; path: string }
+  }
+  experimental?: {
+    portable_shell_scanner?: boolean
+    subagent_depth?: number
+    subagent_timeout?: number
+    policies?: Array<{ action: "provider.use" | "permission"; resource: string; effect: "allow" | "deny" }>
+  }
+  harness?: HarnessPublicConfig1 | null
+}
 
 export type SessionInboxUser = {
   id: string
@@ -2641,9 +2982,37 @@ export type SessionMessageAssistantTool1 = {
 
 export type FormFields = [FormField, ...Array<FormField>]
 
+export type HarnessReadiness =
+  | HarnessReadyReadiness
+  | { state: "unavailable"; reason?: string }
+  | { state: "missing" }
+  | { state: "unusable" }
+  | { state: "incompatible" }
+  | { state: "authentication-required"; detail?: string }
+  | { state: "configuration-required"; detail?: string }
+
+export type HarnessSnapshot = {
+  sessionID: string
+  provider: HarnessProvider
+  lifecycle: HarnessLifecycle
+  freshness: HarnessFreshness
+  cursor?: HarnessReplayCursor
+  recoveryReason?: string
+  conversation?: HarnessConversation
+  launch?: HarnessLaunch
+  run?: HarnessRun
+  interactions: Array<HarnessInteractionState>
+  work: Array<HarnessWorkState>
+  transcript: Array<HarnessTranscript>
+}
+
+export type HarnessLogEntry = { seq: number; eventID: string; event: HarnessReplayFact; created: number }
+
 export type FormFields2 = [FormField1, ...Array<FormField1>]
 
 export type SessionsResponse = { data: Array<SessionInfo>; cursor: { previous?: string | null; next?: string | null } }
+
+export type ConfigPublicDocument = { type: "document"; path?: string; info: ConfigPublicInfo }
 
 export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
 
@@ -2695,7 +3064,22 @@ export type IntegrationOAuthMethod = { id: string; type: "oauth"; label: string;
 
 export type IntegrationKeyMethod = { type: "key"; label?: string; form?: FormFields }
 
+export type HarnessCapabilitySnapshot = {
+  provider: HarnessProvider
+  readiness: HarnessReadiness
+  lifecycle: HarnessLifecycle
+  actions: HarnessActions
+  freshness?: HarnessFreshness
+  launchEvidence?: HarnessLaunchEvidence
+}
+
+export type HarnessSnapshotResponse = { data: HarnessSnapshot }
+
+export type HarnessLogResponse = { data: Array<HarnessLogEntry> }
+
 export type FormInfo1 = { id: string; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields2 }
+
+export type ConfigPublicEntry = ConfigPublicDocument | { type: "directory"; path: string }
 
 export type SessionMessageInfo =
   | SessionMessageAgentSelected
@@ -2725,6 +3109,10 @@ export type IntegrationMethod =
   | IntegrationCommandMethod
   | IntegrationKeyMethod
   | IntegrationEnvMethod
+
+export type HarnessCapabilitiesResponse = { data: Array<HarnessCapabilitySnapshot> }
+
+export type HarnessDetail = { snapshot: HarnessSnapshot; capability: HarnessCapabilitySnapshot }
 
 export type FormCreated = {
   id: string
@@ -2830,6 +3218,8 @@ export type IntegrationInfo = {
   connections: Array<ConnectionInfo>
 }
 
+export type HarnessDetailResponse = { data: HarnessDetail }
+
 export type V2Event =
   | LocationShutdown
   | ModelsDevRefreshed
@@ -2892,6 +3282,22 @@ export type V2Event =
   | SessionRevertStaged
   | SessionRevertCleared
   | SessionRevertCommitted
+  | HarnessBound
+  | HarnessConversationIdentified
+  | HarnessLaunchAdmitted
+  | HarnessLaunchEnded
+  | HarnessLaunchRecoveryRequired
+  | HarnessRunAdmitted
+  | HarnessRunDispatchIntended
+  | HarnessRunDispatchAcknowledged
+  | HarnessRunDispatchIndeterminate
+  | HarnessRunTerminalized
+  | HarnessTranscriptAppended
+  | HarnessInteractionRequested
+  | HarnessInteractionResolved
+  | HarnessInteractionCancelled
+  | HarnessWorkObserved
+  | HarnessWorkSettled
   | FilesystemChanged
   | FilesystemEdited
   | ReferenceUpdated
@@ -3483,6 +3889,8 @@ export type SessionImportInput = {
   readonly info: {
     readonly info: {
       readonly id: string
+      readonly executionKind?: "native" | "harness"
+      readonly harness?: { readonly provider: "codex" | "claude" }
       readonly parentID?: string
       readonly fork?: {
         readonly sessionID: string
@@ -3807,6 +4215,8 @@ export type SessionImportInput = {
   readonly messages: {
     readonly info: {
       readonly id: string
+      readonly executionKind?: "native" | "harness"
+      readonly harness?: { readonly provider: "codex" | "claude" }
       readonly parentID?: string
       readonly fork?: {
         readonly sessionID: string
@@ -4131,6 +4541,8 @@ export type SessionImportInput = {
   readonly location?: {
     readonly info: {
       readonly id: string
+      readonly executionKind?: "native" | "harness"
+      readonly harness?: { readonly provider: "codex" | "claude" }
       readonly parentID?: string
       readonly fork?: {
         readonly sessionID: string
@@ -5951,6 +6363,87 @@ export type SessionViewInput = {
 
 export type SessionViewOutput = void
 
+export type HarnessCapabilityInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type HarnessCapabilityOutput = HarnessCapabilitiesResponse["data"]
+
+export type HarnessConfigInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type HarnessConfigOutput = HarnessConfigResponse["data"]
+
+export type HarnessCreateInput = {
+  readonly provider: {
+    readonly provider: "codex" | "claude"
+    readonly title?: string | undefined
+    readonly location?: { readonly directory: string } | undefined
+  }["provider"]
+  readonly title?: {
+    readonly provider: "codex" | "claude"
+    readonly title?: string | undefined
+    readonly location?: { readonly directory: string } | undefined
+  }["title"]
+  readonly location?: {
+    readonly provider: "codex" | "claude"
+    readonly title?: string | undefined
+    readonly location?: { readonly directory: string } | undefined
+  }["location"]
+}
+
+export type HarnessCreateOutput = HarnessDetailResponse["data"]
+
+export type HarnessDetailInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type HarnessDetailOutput = HarnessDetailResponse["data"]
+
+export type HarnessSnapshotInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type HarnessSnapshotOutput = HarnessSnapshotResponse["data"]
+
+export type HarnessLogInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly after?: { readonly after?: number | undefined; readonly limit?: number | undefined }["after"]
+  readonly limit?: { readonly after?: number | undefined; readonly limit?: number | undefined }["limit"]
+}
+
+export type HarnessLogOutput = HarnessLogResponse["data"]
+
+export type HarnessRunInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly id?: { readonly id?: string | undefined; readonly text: string }["id"]
+  readonly text: { readonly id?: string | undefined; readonly text: string }["text"]
+}
+
+export type HarnessRunOutput = HarnessRunResponse["data"]
+
+export type HarnessSteerInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly id?: { readonly id?: string | undefined; readonly text: string }["id"]
+  readonly text: { readonly id?: string | undefined; readonly text: string }["text"]
+}
+
+export type HarnessSteerOutput = HarnessSteerResponse
+
+export type HarnessInterruptInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type HarnessInterruptOutput = HarnessInterruptResponse
+
+export type HarnessInteractionRespondInput = {
+  readonly sessionID: { readonly sessionID: string; readonly interactionID: string }["sessionID"]
+  readonly interactionID: { readonly sessionID: string; readonly interactionID: string }["interactionID"]
+  readonly outcome: { readonly outcome: "accepted" | "declined"; readonly answer?: string | undefined }["outcome"]
+  readonly answer?: { readonly outcome: "accepted" | "declined"; readonly answer?: string | undefined }["answer"]
+}
+
+export type HarnessInteractionRespondOutput = HarnessInteractionResponse["data"]
+
+export type HarnessRecoverInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type HarnessRecoverOutput = HarnessDetailResponse["data"]
+
 export type MessageListInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly limit?: {
@@ -7019,7 +7512,7 @@ export type ConfigGetInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
 }
 
-export type ConfigGetOutput = Array<ConfigEntry>
+export type ConfigGetOutput = Array<ConfigPublicEntry>
 
 export type ConfigShellsOutput = Array<ConfigShellOption>
 

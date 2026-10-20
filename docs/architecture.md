@@ -22,6 +22,7 @@ Dependency direction (enforced by import-boundary tests): `schema → core, prot
 |---|---|---|
 | Sessions | core `Session`, `SessionStore`, `SessionProjector` (global) | Durable prompt admission goes through `session_inbox`; the projector writes `session_message` rows. History reads cache decoded rows between steps (`session/history.ts`). |
 | Execution | core `SessionExecution` + `SessionRunCoordinator` (process-global, keyed by Session ID) | One busy period per Session; interrupt is acknowledged immediately and settles asynchronously; a user stop or a declined permission releases the execution claim, a shutdown keeps it for restart recovery. |
+| Codex and Claude harnesses | core `HarnessRuntime`, `HarnessController`, and contained process bridge | The server is the only process owner. It persists an external-harness snapshot and ordered replay log; TUI and GUI use the generated client only. Ambiguous delivery becomes `recovery-required`, never an automatic replay. See [server-owned harnesses](harnesses.md). |
 | Model steps | core `SessionStep` / runner | One `llm.stream` per attempt. Streams carry an abort signal and fail after the provider's `chunkTimeout` (otherwise `SUPERCODE_STREAM_IDLE_TIMEOUT_MS`, default 10 min) without data, or after the provider's `timeout` in total; either failure feeds the retry and continuation policy. |
 | Tasks | core `Task` (global, `task` table) + `TaskRunner` (per location) | Every subagent, workflow task and teammate is a task row with a status; `TaskRunner` is the only launcher, wraps the child Session in a `Job`, applies timeouts, worktree isolation (kept whenever it has changes) and settles the task. Parent interrupt cascades to foreground children. |
 | Workflows | core `Workflow` + `WorkflowStore` (global, `workflow_run` / `workflow_step` tables) | Scripts from built-ins, `~/.config/supercode/workflows` and `.supercode/workflows`. Each step is journaled with an input fingerprint; resume and retry replay completed steps. One active or paused run per Session; runs still running at boot are marked paused. |
@@ -43,3 +44,7 @@ Dependency direction (enforced by import-boundary tests): `schema → core, prot
 3. Stream events are published on the bus; the projector turns them into `session_message` updates; the server's event feed forwards them to the TUI, which updates its store.
 4. Tool calls run inside the step; permission checks create pending requests that the TUI answers.
 5. When the context nears the model window, compaction writes a checkpoint; history reads start at the latest completed checkpoint while older rows stay in the database.
+
+Harness-backed sessions use a separate external-process path: clients create or control them through the typed server
+contract, then reconcile from a server snapshot plus ordered replay cursor. They never inherit the native runner's
+restart behavior, because an external CLI may have received work just before a server loss.
